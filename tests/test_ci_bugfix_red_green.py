@@ -11,13 +11,6 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts.ci_bugfix_policy import (
-    classify_pull_request,
-    evaluate_policy,
-    find_bug_issues,
-    parse_closing_issues,
-    parse_no_regression_reason,
-)
 from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
@@ -25,6 +18,7 @@ from scripts.ci_bugfix_red_green import (
     touched_nodes_in_module,
     verify_red_green,
 )
+from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, product_paths
 from scripts.ci_test_dependencies import ROOT
 
 REPO = "WGSExtract/wgsextract-cli"
@@ -39,170 +33,6 @@ GIT_COMMIT = (
     "commit",
     "-qm",
 )
-
-
-@pytest.mark.parametrize(
-    ("body", "expected"),
-    [
-        ("Fixes #123", [123]),
-        ("closes: #42", [42]),
-        ("(AI): Resolves #99 (crash on empty BAM)", [99]),
-        ("Fix #10, closed #20 and fixed #10", [10, 20]),
-        ("Closes wgsextract/wgsextract-cli#55", [55]),
-        ("Resolved https://github.com/WGSExtract/wgsextract-cli/issues/77", [77]),
-        ("Closes other-org/other-repo#88", []),
-        ("Fixes https://github.com/other-org/other-repo/issues/88", []),
-        ("(AI): Part of #2290\nRefs #100\nSee #101\nRelated to #102", []),
-        ("bug-fixes #12\nunfixes #13\nFixes #0\nCloses #123abc", []),
-        (
-            "<!-- Fixes #1 -->\n"
-            "`Closes #2`\n"
-            "```md\nResolves #3\n```\n"
-            "~~~\nFixes #4\n~~~\n"
-            "Fixes #5\n",
-            [5],
-        ),
-        ("(Closes #64).", [64]),
-    ],
-)
-def test_2290_parse_closing_issues(body: str, expected: list[int]) -> None:
-    assert parse_closing_issues(body, REPO) == expected
-
-
-@pytest.mark.parametrize(
-    ("body", "expected"),
-    [
-        ("No-regression-test: docs-only wording fix", "docs-only wording fix"),
-        (
-            "- **No-regression-test:** Windows `.bat` installer only",
-            "Windows `.bat` installer only",
-        ),
-        (
-            "no-regression-test:   untestable on Linux runner  ",
-            "untestable on Linux runner",
-        ),
-        ("No-regression-test: ", None),
-        ("No-regression-test: TBD", None),
-        ("No-regression-test: N/A", None),
-        ("No-regression-test: -----", None),
-        ("No-regression-test: fix", None),
-        ("<!-- No-regression-test: hidden comment -->", None),
-        ("```\nNo-regression-test: example in fenced block\n```", None),
-        ("No escape hatch here", None),
-    ],
-)
-def test_2290_parse_no_regression_reason(body: str, expected: str | None) -> None:
-    assert parse_no_regression_reason(body) == expected
-
-
-def test_2290_find_bug_issues_filters_non_bugs_prs_and_missing() -> None:
-    issues: dict[int, dict[str, Any] | None] = {
-        10: {"labels": [{"name": "enhancement"}]},
-        20: {"labels": [{"name": "Bug"}, {"name": "cli"}]},
-        30: {
-            "labels": [{"name": "bug"}],
-            "pull_request": {"url": "https://example/30"},
-        },
-        40: None,
-        50: {"labels": [{"name": "bug"}]},
-    }
-    assert find_bug_issues([50, 10, 20, 30, 40, 20], issues.__getitem__) == (20, 50)
-
-
-def test_2290_evaluate_policy_covers_draft_exempt_error_and_run() -> None:
-    draft = evaluate_policy(
-        is_draft=True,
-        pr_body="Fixes #10",
-        pr_labels=[],
-        bug_issues=[10],
-    )
-    assert draft.status == "skip-draft"
-    assert not draft.required
-
-    non_bug = evaluate_policy(
-        is_draft=False,
-        pr_body="Closes #10",
-        pr_labels=[],
-        bug_issues=[],
-    )
-    assert non_bug.status == "not-applicable"
-    assert not non_bug.required
-
-    exempt = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10\nNo-regression-test: Windows batch installer only",
-        pr_labels=["no-regression-test"],
-        bug_issues=[10],
-    )
-    assert exempt.status == "exempt"
-    assert not exempt.required
-    assert exempt.reason == "Windows batch installer only"
-
-    missing_reason = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10",
-        pr_labels=["NO-REGRESSION-TEST"],
-        bug_issues=[10],
-    )
-    assert missing_reason.status == "error-missing-reason"
-    assert missing_reason.required
-    assert (
-        missing_reason.error and "No-regression-test: <reason>" in missing_reason.error
-    )
-
-    reason_without_label = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10\nNo-regression-test: trying to skip without label",
-        pr_labels=[],
-        bug_issues=[10],
-    )
-    assert reason_without_label.status == "run"
-    assert reason_without_label.required
-    assert reason_without_label.should_run_tests
-
-
-def test_2290_classify_pull_request_skips_issue_api_when_no_closing_refs() -> None:
-    issue_calls: list[int] = []
-
-    def fetch_issue(number: int) -> dict[str, Any] | None:
-        issue_calls.append(number)
-        return {"labels": [{"name": "bug"}]}
-
-    decision = classify_pull_request(
-        pr_number=99,
-        event_draft=False,
-        repository=REPO,
-        fetch_pr=lambda _n: {
-            "draft": False,
-            "body": "(AI): Part of #2290 (not closing)",
-            "labels": [],
-        },
-        fetch_issue=fetch_issue,
-    )
-    assert decision.status == "not-applicable"
-    assert issue_calls == []
-
-
-def test_2290_classify_pull_request_honors_live_draft_status() -> None:
-    pr_calls: list[int] = []
-    decision = classify_pull_request(
-        pr_number=101,
-        event_draft=True,
-        repository=REPO,
-        fetch_pr=lambda n: pr_calls.append(n) or {},
-        fetch_issue=lambda _n: None,
-    )
-    assert decision.status == "skip-draft"
-    assert pr_calls == []
-
-    live_draft = classify_pull_request(
-        pr_number=102,
-        event_draft=False,
-        repository=REPO,
-        fetch_pr=lambda _n: {"draft": True, "body": "Fixes #1", "labels": []},
-        fetch_issue=lambda _n: {"labels": [{"name": "bug"}]},
-    )
-    assert live_draft.status == "skip-draft"
 
 
 def test_2290_touched_nodes_in_module_targets_only_changed_tests() -> None:
@@ -354,7 +184,7 @@ def test_2290_fixture_repo_rejects_green_to_green_test(tmp_path: Path) -> None:
     assert _worktree_count(repo) == 1
 
 
-def test_2290_fixture_repo_rejects_failing_head_and_missing_tests(
+def test_2290_fixture_repo_neutral_without_tests_and_fails_broken_head(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -372,8 +202,8 @@ def test_2290_fixture_repo_rejects_failing_head_and_missing_tests(
         python_executable=sys.executable,
         bug_issues=[125],
     )
-    assert no_test.passed is False
-    assert no_test.classification == "no-tests"
+    assert (no_test.outcome, no_test.classification) == ("neutral", "no-tests")
+    assert no_test.passed is True
 
     _write_files(
         repo,
@@ -391,6 +221,37 @@ def test_2290_fixture_repo_rejects_failing_head_and_missing_tests(
     )
     assert broken.passed is False
     assert broken.classification == "head-failed"
+
+
+def test_2290_fixture_repo_test_only_diff_is_neutral_without_running(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(9, 0) == 9\n"
+            ),
+            "docs/flake.md": "Pinned the flaky input.\n",
+        },
+    )
+    head = _commit(repo, "fix a flaky test")
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[129],
+    )
+    assert (verdict.outcome, verdict.classification) == (
+        "neutral",
+        "no-product-change",
+    )
+    assert verdict.targets == ()
 
 
 def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
@@ -423,8 +284,9 @@ def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
         python_executable=sys.executable,
         bug_issues=[126],
     )
-    assert import_verdict.passed is True
+    assert import_verdict.outcome == "pass"
     assert import_verdict.classification == "red-green-collection"
+    assert "weak" in import_verdict.summary
 
     repo2, base2 = _make_fixture_repo(tmp_path / "overlay")
     _write_files(
@@ -453,7 +315,99 @@ def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
     assert overlay_verdict.classification == "red-green"
 
 
-def test_2290_fixture_repo_rejects_all_skipped_on_head(tmp_path: Path) -> None:
+def test_2290_fixture_repo_prefers_assertion_red_over_collection_error(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": (
+                "def add(a: int, b: int) -> int:\n"
+                "    return a + b\n"
+                "\n"
+                "def mul(a: int, b: int) -> int:\n"
+                "    return a * b\n"
+            ),
+            "tests/test_a_mul.py": (
+                "from demo.calc import mul\n"
+                "\n"
+                "def test_mul():\n"
+                "    assert mul(3, 4) == 12\n"
+            ),
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_positive_sum():\n"
+                "    assert add(2, 3) == 5\n"
+            ),
+        },
+    )
+    head = _commit(repo, "fix add, add mul and tests")
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[130],
+    )
+    assert verdict.classification == "red-green"
+    assert any("test_positive_sum" in item for item in verdict.red_tests)
+
+
+def test_2290_fixture_repo_parent_conftest_crash_is_parent_error(
+    tmp_path: Path,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": (
+                "def add(a: int, b: int) -> int:\n"
+                "    return a + b\n"
+                "\n"
+                "def mul(a: int, b: int) -> int:\n"
+                "    return a * b\n"
+            ),
+            "tests/conftest.py": (
+                "import pytest\n"
+                "\n"
+                "from demo.calc import mul\n"
+                "\n"
+                "@pytest.fixture\n"
+                "def product():\n"
+                "    return mul\n"
+            ),
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_product(product):\n"
+                "    assert product(3, 4) == 12\n"
+            ),
+        },
+    )
+    head = _commit(repo, "conftest imports a name the fix adds")
+    verdict = verify_red_green(
+        repo=repo,
+        base=base,
+        head=head,
+        python_executable=sys.executable,
+        bug_issues=[131],
+    )
+    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-error")
+    assert "also passed" not in verdict.summary
+    assert "ImportError" in verdict.summary or "mul" in verdict.summary
+
+
+def test_2290_fixture_repo_skipped_tests_on_runner_are_neutral(
+    tmp_path: Path,
+) -> None:
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
@@ -476,8 +430,78 @@ def test_2290_fixture_repo_rejects_all_skipped_on_head(tmp_path: Path) -> None:
         python_executable=sys.executable,
         bug_issues=[128],
     )
-    assert verdict.passed is False
-    assert verdict.classification == "no-head-passes"
+    assert (verdict.outcome, verdict.classification) == ("neutral", "no-head-passes")
+
+    _write_files(
+        repo,
+        {
+            "tests/test_calc.py": (
+                "from demo.calc import add\n"
+                "\n"
+                "def test_zero_identity():\n"
+                "    assert add(5, 0) == 5\n"
+                "\n"
+                "def test_zero_again():\n"
+                "    assert add(7, 0) == 7\n"
+            ),
+        },
+    )
+    partly = verify_red_green(
+        repo=repo,
+        base=base,
+        head=_commit(repo, "add a test that runs here"),
+        python_executable=sys.executable,
+        bug_issues=[128],
+    )
+    assert (partly.outcome, partly.classification) == (
+        "neutral",
+        "green-green-skipped",
+    )
+
+
+def test_2290_evaluate_red_green_parent_timeout_is_neutral() -> None:
+    head = PytestRunResult(
+        passed=frozenset({("tests.test_x", "test_a")}),
+        failed=frozenset(),
+        skipped=frozenset(),
+        collection_errors=(),
+        exit_code=0,
+        timed_out=False,
+    )
+    parent = PytestRunResult(
+        passed=frozenset(),
+        failed=frozenset(),
+        skipped=frozenset(),
+        collection_errors=(),
+        exit_code=-1,
+        timed_out=True,
+    )
+    verdict = evaluate_red_green(
+        head, parent, targets=["tests/test_x.py"], parent_sha="a" * 40
+    )
+    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-timeout")
+
+
+# Prefixes that aren't top-level directories keep the test-input scanner
+# (scripts/ci_test_dependencies.py) from treating these paths as test inputs.
+@pytest.mark.parametrize(
+    ("paths", "product"),
+    [
+        (["app/tests/test_example.py", "app/docs/example.md"], []),
+        (["desktop/tests/example.test.mjs", "desktop/devdocs/example.md"], []),
+        (["installer/tests/example.c"], []),
+        (
+            ["example_installer.bat", "app/tests/test_example.py"],
+            ["example_installer.bat"],
+        ),
+        (["tools/test_example.py"], ["tools/test_example.py"]),
+        (["app/docs/data/example.json"], ["app/docs/data/example.json"]),
+    ],
+)
+def test_2290_product_paths_ignore_tests_and_markdown(
+    paths: list[str], product: list[str]
+) -> None:
+    assert product_paths(paths) == product
 
 
 def test_2290_cli_verify_and_classify_outputs(
@@ -644,7 +668,7 @@ def test_2290_cli_verify_and_classify_outputs(
     assert ex["run_tests"] == "false"
 
 
-def test_2290_pr_ci_wires_bugfix_red_green_with_read_only_permissions() -> None:
+def test_2290_pr_ci_wires_advisory_bugfix_red_green_read_only() -> None:
     workflow_text = (ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
     parsed = yaml.safe_load(workflow_text)
     jobs = parsed["jobs"]
@@ -669,9 +693,26 @@ def test_2290_pr_ci_wires_bugfix_red_green_with_read_only_permissions() -> None:
     assert "needs.changes.outputs.bugfix_red_green == 'true'" in job_text
     assert "persist-credentials: false" in job_text
     assert "uses: ./.github/actions/setup-pixi" in job_text
-    assert "scripts.ci_bugfix_red_green preflight" in job_text
-    assert "scripts.ci_bugfix_red_green verify" in job_text
+    assert bugfix_job["timeout-minutes"] == 15
 
+    # Base policy code decides when the base has it, so a PR can't loosen it.
+    steps = {step.get("id"): step for step in bugfix_job["steps"]}
+    assert "git archive HEAD^1 scripts" in steps["policy-root"]["run"]
+    classify_run = next(
+        step["run"]
+        for step in jobs["changes"]["steps"]
+        if step.get("id") == "bugfix-check"
+    )
+    assert "git archive HEAD^1 scripts" in classify_run
+    for step_id, command in (("policy", "preflight"), ("verify", "verify")):
+        assert (
+            f'"$POLICY_ROOT/scripts/ci_bugfix_red_green.py" {command}'
+            in (steps[step_id]["run"])
+        )
+
+    # Advisory period: failures are reported, not gating.
+    assert steps["policy"]["continue-on-error"] is True
+    assert steps["verify"]["continue-on-error"] is True
     for gate in ("ready-gate", "required"):
-        assert "bugfix-red-green" in jobs[gate]["needs"]
-    assert '"bugfix-red-green": "${{ needs.bugfix-red-green.result }}"' in workflow_text
+        assert "bugfix-red-green" not in jobs[gate]["needs"]
+    assert "needs.bugfix-red-green" not in workflow_text

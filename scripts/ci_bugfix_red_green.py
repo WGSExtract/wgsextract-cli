@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Require bug-closing PRs to include a test that fails on the merge-base and passes on head."""
+"""Check that a bug-closing PR's changed tests fail on the parent and pass on head.
+
+The parent is the merge-base of `--base` and `--head`; in CI that is the merge
+commit's first parent, the current tip of the base branch. Verdict rules live in
+`scripts/ci_bugfix_verdict.py`.
+"""
 
 from __future__ import annotations
 
@@ -11,12 +16,9 @@ import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Literal
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -26,6 +28,14 @@ from scripts.ci_bugfix_policy import (  # noqa: E402
     issues_phrase,
     live_decision,
 )
+from scripts.ci_bugfix_verdict import (  # noqa: E402
+    PytestRunResult,
+    RedGreenVerdict,
+    evaluate_red_green,
+    no_product_change_verdict,
+    no_python_tests_verdict,
+    parse_junit,
+)
 from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import is_test_filename  # noqa: E402
 from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
@@ -33,40 +43,10 @@ from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
 DEFAULT_TIMEOUT_SECONDS = 120.0
+# Assertion reds in other modules must still run when one module fails to import.
+PARENT_PYTEST_ARGS = ("--continue-on-collection-errors",)
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-
-VerdictClass = Literal[
-    "red-green",
-    "red-green-collection",
-    "green-green",
-    "head-failed",
-    "no-head-passes",
-    "no-tests",
-    "parent-timeout",
-]
-
-
-@dataclass(frozen=True)
-class TestRunResult:
-    passed: frozenset[tuple[str, str]]
-    failed: frozenset[tuple[str, str]]
-    skipped: frozenset[tuple[str, str]]
-    collection_errors: tuple[tuple[str, str, str], ...]
-    exit_code: int
-    timed_out: bool
-    stdout: str = ""
-    stderr: str = ""
-
-
-@dataclass(frozen=True)
-class RedGreenVerdict:
-    passed: bool
-    classification: VerdictClass
-    summary: str
-    targets: tuple[str, ...] = ()
-    red_tests: tuple[str, ...] = ()
-    collection_errors: tuple[str, ...] = ()
 
 
 def resolve_commit(repo: Path, ref: str) -> str:
@@ -81,6 +61,14 @@ def resolve_merge_base(repo: Path, base: str, head: str) -> str:
     if not OID_RE.fullmatch(sha):
         raise ValueError(f"Expected 40-char merge-base SHA, got {sha!r}")
     return sha
+
+
+def changed_paths(repo: Path, parent_sha: str, head_sha: str) -> list[str]:
+    """Return every POSIX path changed between `parent_sha` and `head_sha`."""
+    raw = git_bytes(
+        "diff", "--name-only", "--no-renames", "-z", parent_sha, head_sha, cwd=repo
+    )
+    return [path for path in raw.decode("utf-8").split("\0") if path]
 
 
 def changed_tests_entries(
@@ -274,48 +262,6 @@ def detached_worktree(repo: Path, commit: str, directory: Path) -> Iterator[Path
         )
 
 
-def parse_junit(
-    junit_path: Path,
-) -> tuple[
-    frozenset[tuple[str, str]],
-    frozenset[tuple[str, str]],
-    frozenset[tuple[str, str]],
-    tuple[tuple[str, str, str], ...],
-]:
-    if not junit_path.is_file():
-        return frozenset(), frozenset(), frozenset(), ()
-    root = ET.parse(junit_path).getroot()
-    passed: set[tuple[str, str]] = set()
-    failed: set[tuple[str, str]] = set()
-    skipped: set[tuple[str, str]] = set()
-    collection_errors: list[tuple[str, str, str]] = []
-    for case in root.iter("testcase"):
-        classname = case.attrib.get("classname", "")
-        name = case.attrib.get("name", "")
-        key = (classname, name)
-        error = case.find("error")
-        failure = case.find("failure")
-        skip = case.find("skipped")
-        if error is not None:
-            message = error.attrib.get("message", "") or (error.text or "")
-            if classname == "" or "collection" in message.casefold():
-                collection_errors.append((classname, name, message.strip()))
-            else:
-                failed.add(key)
-        elif failure is not None:
-            failed.add(key)
-        elif skip is not None:
-            skipped.add(key)
-        else:
-            passed.add(key)
-    return (
-        frozenset(passed),
-        frozenset(failed),
-        frozenset(skipped),
-        tuple(collection_errors),
-    )
-
-
 def run_pytest(
     tree: Path,
     targets: Sequence[str],
@@ -325,7 +271,7 @@ def run_pytest(
     python_executable: str = sys.executable,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
-) -> TestRunResult:
+) -> PytestRunResult:
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         (str(tree / "src"), str(tree), str(tree / "tests"))
@@ -371,7 +317,7 @@ def run_pytest(
             else (exc.stderr or "")
         )
     passed, failed, skipped, collection_errors = parse_junit(junit_path)
-    return TestRunResult(
+    return PytestRunResult(
         passed=passed,
         failed=failed,
         skipped=skipped,
@@ -380,111 +326,6 @@ def run_pytest(
         timed_out=timed_out,
         stdout=stdout,
         stderr=stderr,
-    )
-
-
-def _format_case(case: tuple[str, str]) -> str:
-    classname, name = case
-    return f"{classname}::{name}" if classname else name
-
-
-def evaluate_red_green(
-    head_run: TestRunResult,
-    parent_run: TestRunResult | None,
-    *,
-    targets: Sequence[str],
-    parent_sha: str,
-    bug_issues: Sequence[int] = (),
-) -> RedGreenVerdict:
-    target_tuple = tuple(targets)
-    if head_run.timed_out:
-        return RedGreenVerdict(
-            passed=False,
-            classification="head-failed",
-            summary="Changed tests timed out on HEAD.",
-            targets=target_tuple,
-        )
-    if (
-        head_run.collection_errors
-        or head_run.failed
-        or head_run.exit_code not in (0, 5)
-    ):
-        return RedGreenVerdict(
-            passed=False,
-            classification="head-failed",
-            summary=(
-                "Changed tests did not pass cleanly on HEAD "
-                f"(exit {head_run.exit_code}, failed={len(head_run.failed)}, "
-                f"collection_errors={len(head_run.collection_errors)})."
-            ),
-            targets=target_tuple,
-        )
-    if not head_run.passed:
-        return RedGreenVerdict(
-            passed=False,
-            classification="no-head-passes",
-            summary=(
-                f"PR closes {issues_phrase(bug_issues)}, but no changed test "
-                "ran and passed on HEAD (all skipped or uncollected). Add a "
-                "runnable regression test or apply the "
-                f"'{EXEMPT_LABEL}' label with a 'No-regression-test: <reason>' "
-                "line in the PR body."
-            ),
-            targets=target_tuple,
-        )
-    assert parent_run is not None
-    red_cases = sorted(head_run.passed & parent_run.failed)
-    if red_cases:
-        formatted = tuple(_format_case(case) for case in red_cases)
-        return RedGreenVerdict(
-            passed=True,
-            classification="red-green",
-            summary=(
-                f"Red->green verified against merge-base {parent_sha[:12]}: "
-                f"{len(formatted)} test(s) failed on merge-base and passed on HEAD "
-                f"({', '.join(formatted[:5])})."
-            ),
-            targets=target_tuple,
-            red_tests=formatted,
-        )
-    if parent_run.collection_errors:
-        errors = tuple(
-            f"{name}: {msg.splitlines()[0]}" if msg else name
-            for _, name, msg in parent_run.collection_errors
-        )
-        return RedGreenVerdict(
-            passed=True,
-            classification="red-green-collection",
-            summary=(
-                f"Red->green verified via collection/import error on merge-base "
-                f"{parent_sha[:12]} while {len(head_run.passed)} test(s) passed "
-                f"on HEAD ({'; '.join(errors[:3])})."
-            ),
-            targets=target_tuple,
-            collection_errors=errors,
-        )
-    if parent_run.timed_out:
-        return RedGreenVerdict(
-            passed=False,
-            classification="parent-timeout",
-            summary=(
-                f"Changed tests timed out on merge-base {parent_sha[:12]} "
-                "before any failure was recorded."
-            ),
-            targets=target_tuple,
-        )
-    return RedGreenVerdict(
-        passed=False,
-        classification="green-green",
-        summary=(
-            f"PR closes {issues_phrase(bug_issues)}, but all "
-            f"{len(head_run.passed)} changed test(s) that passed on HEAD also "
-            f"passed on merge-base {parent_sha[:12]}. Add or strengthen a test "
-            "that reproduces the bug on the merge-base, or apply the "
-            f"'{EXEMPT_LABEL}' label with a 'No-regression-test: <reason>' "
-            "line in the PR body."
-        ),
-        targets=target_tuple,
     )
 
 
@@ -498,6 +339,27 @@ def _is_clean_head(repo: Path, head_sha: str) -> bool:
     )
 
 
+def neutral_before_tests(
+    repo: Path,
+    parent_sha: str,
+    head_sha: str,
+    head_tree: Path,
+    bug_issues: Sequence[int],
+) -> tuple[list[tuple[str, str]], list[str], RedGreenVerdict | None]:
+    """Return changed `tests/` entries, pytest targets and any neutral verdict."""
+    paths = changed_paths(repo, parent_sha, head_sha)
+    neutral = no_product_change_verdict(paths)
+    if neutral is not None:
+        return [], [], neutral
+    entries = changed_tests_entries(repo, parent_sha, head_sha)
+    targets = select_changed_test_targets(
+        repo, parent_sha, head_sha, head_tree, entries
+    )
+    if not targets:
+        return entries, [], no_python_tests_verdict(paths, bug_issues)
+    return entries, targets, None
+
+
 def verify_red_green(
     *,
     repo: Path,
@@ -507,10 +369,9 @@ def verify_red_green(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     bug_issues: Sequence[int] = (),
 ) -> RedGreenVerdict:
-    """Verify at least one changed test fails on merge-base and passes on head."""
+    """Run the changed tests on head and on the parent, then classify the result."""
     head_sha = resolve_commit(repo, head)
     parent_sha = resolve_merge_base(repo, base, head_sha)
-    entries = changed_tests_entries(repo, parent_sha, head_sha)
     with tempfile.TemporaryDirectory(prefix="bugfix-red-green-") as tmp_name:
         tmp = Path(tmp_name)
         if _is_clean_head(repo, head_sha):
@@ -519,7 +380,6 @@ def verify_red_green(
                 head_tree=repo,
                 parent_sha=parent_sha,
                 head_sha=head_sha,
-                entries=entries,
                 tmp=tmp,
                 python_executable=python_executable,
                 timeout=timeout,
@@ -531,7 +391,6 @@ def verify_red_green(
                 head_tree=head_tree,
                 parent_sha=parent_sha,
                 head_sha=head_sha,
-                entries=entries,
                 tmp=tmp,
                 python_executable=python_executable,
                 timeout=timeout,
@@ -545,27 +404,16 @@ def _run_verification_with_head(
     head_tree: Path,
     parent_sha: str,
     head_sha: str,
-    entries: Sequence[tuple[str, str]],
     tmp: Path,
     python_executable: str,
     timeout: float,
     bug_issues: Sequence[int],
 ) -> RedGreenVerdict:
-    targets = select_changed_test_targets(
-        repo, parent_sha, head_sha, head_tree, entries
+    entries, targets, neutral = neutral_before_tests(
+        repo, parent_sha, head_sha, head_tree, bug_issues
     )
-    if not targets:
-        return RedGreenVerdict(
-            passed=False,
-            classification="no-tests",
-            summary=(
-                f"PR closes {issues_phrase(bug_issues)} without adding or "
-                "changing any Python test under tests/. Add a regression test "
-                "that fails on the merge-base and passes on HEAD, or apply the "
-                f"'{EXEMPT_LABEL}' label with a 'No-regression-test: <reason>' "
-                "line in the PR body."
-            ),
-        )
+    if neutral is not None:
+        return neutral
     head_run = run_pytest(
         head_tree,
         targets,
@@ -590,7 +438,6 @@ def _run_verification_with_head(
         )
     with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
         overlay_test_changes(repo, parent_tree, head_sha, entries)
-        parent_extra = ("--maxfail=1",) if not head_run.skipped else ()
         parent_run = run_pytest(
             parent_tree,
             targets,
@@ -598,7 +445,7 @@ def _run_verification_with_head(
             basetemp=tmp / "parent-tmp",
             python_executable=python_executable,
             timeout=timeout,
-            extra_args=parent_extra,
+            extra_args=PARENT_PYTEST_ARGS,
         )
     return evaluate_red_green(
         head_run,
@@ -683,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
             elif decision.required:
                 _append_summary(
                     args.summary,
-                    f"Bugfix red->green: required for {issues_phrase(decision.bug_issues)} "
+                    f"Bugfix red->green: applies to {issues_phrase(decision.bug_issues)} "
                     f"(status={decision.status}).",
                 )
             print(
@@ -718,21 +565,23 @@ def main(argv: list[str] | None = None) -> int:
             repo = args.repo.resolve()
             head_sha = resolve_commit(repo, args.head)
             parent_sha = resolve_merge_base(repo, args.base, head_sha)
-            entries = changed_tests_entries(repo, parent_sha, head_sha)
-            targets = select_changed_test_targets(
-                repo, parent_sha, head_sha, repo, entries
+            _entries, targets, neutral = neutral_before_tests(
+                repo, parent_sha, head_sha, repo, decision.bug_issues
             )
-            if not targets:
-                message = (
-                    f"PR closes {issues_phrase(decision.bug_issues)} without "
-                    "adding or changing any Python test under tests/. Add a "
-                    "regression test that fails on the merge-base and passes on "
-                    f"HEAD, or apply the '{EXEMPT_LABEL}' label with a "
-                    "'No-regression-test: <reason>' line in the PR body."
+            if neutral is not None:
+                _write_outputs(
+                    args.output,
+                    {
+                        "run_tests": "false",
+                        "bug_issues": json.dumps(list(decision.bug_issues)),
+                    },
                 )
-                print(f"::error::{message}")
-                _append_summary(args.summary, f"Bugfix red->green failed: {message}")
-                return 1
+                note = (
+                    f"Bugfix red->green ({neutral.classification}): {neutral.summary}"
+                )
+                print(note)
+                _append_summary(args.summary, note)
+                return 0
             _write_outputs(
                 args.output,
                 {
@@ -754,8 +603,9 @@ def main(argv: list[str] | None = None) -> int:
             bug_issues=bug_issues,
         )
         prefix = "" if verdict.passed else "::error::"
-        print(f"{prefix}{verdict.summary}")
-        _append_summary(args.summary, verdict.summary)
+        line = f"Bugfix red->green ({verdict.classification}): {verdict.summary}"
+        print(f"{prefix}{line}")
+        _append_summary(args.summary, line)
         return 0 if verdict.passed else 1
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"::error::Bugfix red->green check error: {exc}", file=sys.stderr)

@@ -34,6 +34,8 @@ REASON_LINE_RE = re.compile(
     r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?no-regression-test(?:\*\*)?[ \t]*:[ \t]*(.+?)[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
+# A deleted issue answers 410 Gone; treat it like a missing one.
+MISSING_API_RE = re.compile(r"\bHTTP (?:404|410)\b")
 TRANSIENT_API_RE = re.compile(
     r"\bHTTP (?:408|429|5\d\d)\b|rate limit exceeded|"
     r"connection (?:reset|refused)|timed? out|timeout|unexpected EOF|"
@@ -215,7 +217,7 @@ def evaluate_policy(
 def gh_api_json(
     path: str,
     *,
-    allow_404: bool = False,
+    allow_missing: bool = False,
     timeout: float = 30.0,
 ) -> dict[str, Any] | None:
     """Read a JSON object from the GitHub REST API with bounded transient retries."""
@@ -239,7 +241,7 @@ def gh_api_json(
                 if isinstance(exc.stderr, bytes)
                 else (exc.stderr or "")
             ).strip()
-            if allow_404 and "HTTP 404" in stderr:
+            if allow_missing and MISSING_API_RE.search(stderr):
                 return None
             timed_out = isinstance(exc, subprocess.TimeoutExpired)
             if delay and (timed_out or TRANSIENT_API_RE.search(stderr)):
@@ -250,7 +252,8 @@ def gh_api_json(
     raise AssertionError("unreachable")
 
 
-def load_pr_event(event_path: Path) -> tuple[int, bool]:
+def load_pr_event(event_path: Path) -> tuple[int, bool, str | None]:
+    """Return the PR number, draft flag and body (None when the payload omits it)."""
     data: object = json.loads(event_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("pull_request"), dict):
         raise ValueError("Event payload does not contain pull_request metadata")
@@ -258,7 +261,10 @@ def load_pr_event(event_path: Path) -> tuple[int, bool]:
     number = pr.get("number")
     if not isinstance(number, int) or isinstance(number, bool) or number < 1:
         raise ValueError("Invalid pull_request.number in event payload")
-    return number, bool(pr.get("draft", False))
+    body: str | None = None
+    if "body" in pr:
+        body = pr["body"] if isinstance(pr["body"], str) else ""
+    return number, bool(pr.get("draft", False)), body
 
 
 def classify_pull_request(
@@ -268,9 +274,13 @@ def classify_pull_request(
     repository: str,
     fetch_pr: Callable[[int], dict[str, Any]],
     fetch_issue: Callable[[int], dict[str, Any] | None],
+    event_body: str | None = None,
 ) -> PolicyDecision:
     if event_draft:
         return PolicyDecision(status="skip-draft")
+    # Most PRs close no issue; skip the API calls when the event body says so.
+    if event_body is not None and not parse_closing_issues(event_body, repository):
+        return PolicyDecision(status="not-applicable")
     pr = fetch_pr(pr_number)
     is_draft = bool(pr.get("draft", False))
     raw_body = pr.get("body")
@@ -291,7 +301,7 @@ def classify_pull_request(
 
 
 def live_decision(event_path: Path, repository: str) -> PolicyDecision:
-    pr_number, event_draft = load_pr_event(event_path)
+    pr_number, event_draft, event_body = load_pr_event(event_path)
 
     def fetch_pr(number: int) -> dict[str, Any]:
         pr = gh_api_json(f"repos/{repository}/pulls/{number}")
@@ -300,7 +310,7 @@ def live_decision(event_path: Path, repository: str) -> PolicyDecision:
         return pr
 
     def fetch_issue(number: int) -> dict[str, Any] | None:
-        return gh_api_json(f"repos/{repository}/issues/{number}", allow_404=True)
+        return gh_api_json(f"repos/{repository}/issues/{number}", allow_missing=True)
 
     return classify_pull_request(
         pr_number=pr_number,
@@ -308,4 +318,5 @@ def live_decision(event_path: Path, repository: str) -> PolicyDecision:
         repository=repository,
         fetch_pr=fetch_pr,
         fetch_issue=fetch_issue,
+        event_body=event_body,
     )
