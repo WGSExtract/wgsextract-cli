@@ -259,9 +259,10 @@ export async function startPreview(
         stdio: ["ignore", "pipe", "pipe", "ipc"],
       });
       live.add(child);
-      exited = once(child, "exit")
+      const spawned = child;
+      exited = once(spawned, "exit")
         .catch(() => undefined)
-        .finally(() => live.delete(child));
+        .finally(() => live.delete(spawned));
       const closed = once(child, "close").catch(() => undefined);
       let logs = "";
       let stdout = "";
