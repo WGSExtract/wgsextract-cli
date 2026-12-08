@@ -59,10 +59,13 @@ test(
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
-    await formats.getByRole("radio", { name: /^CRAM.*3\.5 kB.*Unknown/ }).waitFor();
+    await formats.getByRole("radio", { name: /^CRAM.*3\.5 kB/ }).waitFor();
     await formats.getByRole("radio", { name: /^BAM.*5\.2 kB/ }).waitFor();
     await formats.getByRole("radio", { name: /^FASTQ.*7\.9 kB.*Under an hour/ }).waitFor();
-    await action.getByText(/9 kB available/).waitFor();
+    assert.equal(await formats.getByText(/Unknown|Select to estimate/i).count(), 0);
+    await action.getByText(/Output: 3\.5 kB.*Disk 9 kB available · 2 kB needed/).waitFor();
+    assert.equal(await action.locator(".estimate-summary").count(), 1);
+    assert.equal(await action.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     assert.equal(await page.getByRole("radio", { name: /Subset reads/ }).isVisible(), false);
     await page.getByText("More options", { exact: true }).click();
     const versions = page.getByRole("group", { name: "CRAM version" });
@@ -73,10 +76,9 @@ test(
     assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
     await estimate;
     await page.getByRole("radio", { name: /Subset reads/ }).check();
-    await page
-      .getByRole("status")
-      .filter({ hasText: /Output: Unknown/ })
-      .waitFor();
+    await action.getByText("Disk 9 kB available · 2 kB needed", { exact: true }).waitFor();
+    assert.equal(await action.locator(".estimate-summary").count(), 1);
+    assert.equal(await action.getByText(/Output:|Temporary space:|Time:|Unknown|Recheck estimate/i).count(), 0);
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
     await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();

@@ -17,23 +17,26 @@
   } = $props();
 
   const progress = $derived(store.progress(job));
+  const transferFacts = $derived(
+    [
+      numberReported(progress?.bytes_done)
+        ? j.transferred(
+            bytes(progress.bytes_done),
+            numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
+          )
+        : "",
+      numberReported(progress?.eta_s) && !store.disconnected
+        ? j.estimate(duration(progress.eta_s), progress.fraction_scope === "job")
+        : "",
+    ].filter(Boolean)
+  );
 </script>
 
 <div class="row-transfer">
   <Status tone="being_made">{job.cancel_requested ? j.stopping : statusLabel[job.status]}</Status>
   {#if job.status === "running"}
     <progress aria-label={j.progressFor(name)} max="1" value={fraction(progress)}></progress>
-    <small class="transfer-meta">
-      {#if numberReported(progress?.bytes_done)}
-        {j.transferred(
-          bytes(progress.bytes_done),
-          numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
-        )} ·
-      {/if}
-      {numberReported(progress?.eta_s) && !store.disconnected
-        ? j.estimate(duration(progress.eta_s), progress.fraction_scope === "job")
-        : j.etaUnknown}
-    </small>
+    {#if transferFacts.length}<small class="transfer-meta">{transferFacts.join(" · ")}</small>{/if}
   {/if}
   <a class="transfer-link" href={jobHref(job.id)}>{j.result}</a>
 </div>

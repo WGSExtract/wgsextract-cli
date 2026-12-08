@@ -1,13 +1,16 @@
 import { untrack } from "svelte";
-import { ApiError, estimate, type Estimate } from "../tools/api.ts";
-import { bytes } from "../jobs/format.ts";
+import { ApiError, estimate } from "../tools/api.ts";
 import type { Parameters } from "./operations.ts";
 import { dependencyRecheck } from "../settings/dependency-route.ts";
+import type { GuidedEstimate } from "./estimate-format.ts";
 
-type GuidedEstimate = Estimate & {
-  wall_time_class?: "under_hour" | "one_to_four_hours" | "over_four_hours" | null;
-  disk?: { paths: string[]; estimated_bytes: number | null; available_bytes: number | null }[] | null;
-};
+export {
+  availableBytes,
+  estimatedBytes,
+  estimatedTime,
+  estimateParts,
+  type GuidedEstimate,
+} from "./estimate-format.ts";
 
 type Check =
   | { key: string; state: "checking" | "unavailable" }
@@ -21,10 +24,17 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
   let activeTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
     const recheck = () => {
-      revision += 1;
+      if (getParams()) revision += 1;
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && getParams()) revision += 1;
     };
     window.addEventListener(dependencyRecheck, recheck);
-    return () => window.removeEventListener(dependencyRecheck, recheck);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener(dependencyRecheck, recheck);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   });
   const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
 
@@ -102,20 +112,3 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
 }
 
 export type Preflight = ReturnType<typeof usePreflight>;
-
-export function estimatedBytes(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? bytes(value) : "Unknown";
-}
-
-export function estimatedTime(value: GuidedEstimate["wall_time_class"]) {
-  switch (value) {
-    case "under_hour":
-      return "Under an hour";
-    case "one_to_four_hours":
-      return "1–4 hours";
-    case "over_four_hours":
-      return "Over 4 hours";
-    default:
-      return "Unknown";
-  }
-}
