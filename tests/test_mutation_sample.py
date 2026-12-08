@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from scripts import mutation_sample
@@ -197,16 +198,6 @@ def test_2454_cli_rejects_non_positive_mutants() -> None:
     assert exc_info.value.code == 2
 
 
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
 @pytest.mark.parametrize("mode", ["timeout", "interrupt"])
 def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
@@ -255,7 +246,7 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
             assert pid_file.is_file()
             child_pid = int(pid_file.read_text(encoding="utf-8"))
             observed["child_pid"] = child_pid
-            observed["alive_before"] = _pid_alive(child_pid)
+            observed["alive_before"] = psutil.pid_exists(child_pid)
             if mode == "interrupt":
                 raise KeyboardInterrupt
             return super().communicate(input=input, timeout=0.05)
@@ -271,7 +262,7 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                 assert not passed
                 # The child must already be dead before `replaced()` restores the module.
                 assert module.read_text(encoding="utf-8") == mutated_source
-                assert not _pid_alive(observed["child_pid"])
+                assert not psutil.pid_exists(observed["child_pid"])
         else:
             with pytest.raises(KeyboardInterrupt):
                 with mutation_sample.replaced(module, mutated_source):
@@ -284,13 +275,13 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                     except KeyboardInterrupt:
                         # The child must already be dead before `replaced()` restores.
                         assert module.read_text(encoding="utf-8") == mutated_source
-                        assert not _pid_alive(observed["child_pid"])
+                        assert not psutil.pid_exists(observed["child_pid"])
                         raise
         assert observed["alive_before"] is True
         assert module.read_text(encoding="utf-8") == original_source
     finally:
         child_pid = observed.get("child_pid")
-        if isinstance(child_pid, int) and _pid_alive(child_pid):
+        if isinstance(child_pid, int) and psutil.pid_exists(child_pid):
             if sys.platform == "win32":
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(child_pid)],
@@ -303,3 +294,81 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                     os.kill(child_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups only")
+def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = tmp_path / "orphan_mod.py"
+    original_source = "SPAWN = False\n"
+    mutated_source = "SPAWN = True\n"
+    module.write_text(original_source, encoding="utf-8")
+    pid_file = tmp_path / "orphan.pid"
+    (tmp_path / "test_orphan_mod.py").write_text(
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "import orphan_mod\n"
+        "def test_spawn_orphan():\n"
+        "    if not orphan_mod.SPAWN:\n"
+        "        return\n"
+        "    child = subprocess.Popen(\n"
+        "        [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "        stdin=subprocess.DEVNULL,\n"
+        "        stdout=subprocess.DEVNULL,\n"
+        "        stderr=subprocess.DEVNULL,\n"
+        "    )\n"
+        f"    target = Path({str(pid_file)!r})\n"
+        "    tmp = target.with_suffix('.tmp')\n"
+        "    tmp.write_text(str(child.pid), encoding='utf-8')\n"
+        "    tmp.replace(target)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mutation_sample, "ROOT", tmp_path)
+
+    real_popen = subprocess.Popen
+    observed: dict[str, Any] = {}
+
+    class InterruptAfterLeaderReaped(real_popen[bytes]):
+        def communicate(
+            self, input: bytes | None = None, timeout: float | None = None
+        ) -> tuple[bytes, bytes]:
+            super().communicate(input=input, timeout=timeout)
+            assert self.returncode is not None
+            assert pid_file.is_file()
+            child_pid = int(pid_file.read_text(encoding="utf-8"))
+            observed["child_pid"] = child_pid
+            observed["leader_reaped"] = self.returncode is not None
+            observed["alive_before"] = psutil.pid_exists(child_pid)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "Popen", InterruptAfterLeaderReaped)
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            with mutation_sample.replaced(module, mutated_source):
+                try:
+                    mutation_sample.run_tests(
+                        ["test_orphan_mod.py"],
+                        timeout=30.0,
+                        allow_collection_errors=True,
+                    )
+                except KeyboardInterrupt:
+                    # Descendant must be dead before `replaced()` restores the module.
+                    assert module.read_text(encoding="utf-8") == mutated_source
+                    assert not psutil.pid_exists(observed["child_pid"])
+                    raise
+        assert observed["leader_reaped"] is True
+        assert observed["alive_before"] is True
+        assert module.read_text(encoding="utf-8") == original_source
+    finally:
+        child_pid = observed.get("child_pid")
+        if (
+            sys.platform != "win32"
+            and isinstance(child_pid, int)
+            and psutil.pid_exists(child_pid)
+        ):
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

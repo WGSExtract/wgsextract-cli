@@ -234,13 +234,10 @@ def replaced(path: Path, text: str) -> Iterator[None]:
 
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Kill and reap ``process`` and every descendant in its process group."""
-    if process.returncode is not None:
-        if process.stderr is not None:
-            with suppress(OSError):
-                process.stderr.close()
-        return
     try:
         if sys.platform == "win32":
+            if process.returncode is not None:
+                return
             with suppress(OSError, subprocess.SubprocessError):
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(process.pid)],
@@ -257,7 +254,7 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
                 process.wait(timeout=10)
             return
         pgid = process.pid
-        with suppress(ProcessLookupError):
+        with suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
         with suppress(OSError):
             process.wait()
