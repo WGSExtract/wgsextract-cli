@@ -146,7 +146,7 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Approving a BAM's online-only index doesn't approve an unrelated library
-    FASTA's online-only .fai for find_fasta_by_signature or, for vcf/pharmcat,
+    FASTA's online-only .fai for find_fasta_by_signature or, for health/pgx,
     matching_alignment_fastas."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)

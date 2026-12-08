@@ -4,7 +4,7 @@
   confirmation listed. Reference discovery during the job no longer reads, or
   on Windows downloads, other online-only files: the `.fai` index of an
   unrelated library FASTA while matching a BAM or CRAM's sequence dictionary
-  (as in `vcf pharmcat`), or a candidate FASTA while sampling a VCF's
+  (as in `health pgx`), or a candidate FASTA while sampling a VCF's
   reference bases to find its build
   ([#2274](https://github.com/WGSExtract/wgsextract-cli/issues/2274)).
 - Preflight for `extract y-mt-extract` no longer downloads an online-only
