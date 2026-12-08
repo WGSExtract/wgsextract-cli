@@ -372,7 +372,7 @@ test("Windows installer lifecycle runs installed for every user, for the current
   // The AllUsers runs pass none, so an elevated administrator's default must be an install for every user,
   // over a 0.14 copy too.
   assert.match(lifecycle, /\$arguments = if \(\$DefaultScope\) \{ "\/S" \} else \{ "\/S \/\$Scope" \}/);
-  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\n/);
+  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\r?\n/);
   // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
   assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
   assert.match(lifecycle, /& gh release download \$tags\[0\]/);
