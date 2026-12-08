@@ -750,6 +750,11 @@ test(
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
     await strip.getByText("50%", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByRole("navigation", { name: "WGS Extract" }).locator("progress").count(),
+      0,
+      "Sidebar hides the running tool job already shown in ToolRunStrip (#2286)"
+    );
     assert.equal(await strip.getByLabel("Recorded command").textContent(), recorded);
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();

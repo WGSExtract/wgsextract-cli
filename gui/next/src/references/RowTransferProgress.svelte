@@ -1,6 +1,7 @@
 <script lang="ts">
   import Status from "../components/Status.svelte";
   import { fraction, type Job } from "../jobs/api.ts";
+  import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { numberReported } from "../jobs/details.ts";
   import { bytes, duration, jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
@@ -17,6 +18,8 @@
   } = $props();
 
   const progress = $derived(store.progress(job));
+  const progressClaims = getProgressClaims();
+  $effect(() => (job.status === "running" ? progressClaims.claim(job.id) : undefined));
 </script>
 
 <div class="row-transfer">
