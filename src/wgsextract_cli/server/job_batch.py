@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from . import job_api, preflight
+from . import job_api, online_only_approval, preflight
 from .http_request import read_json_body
 from .job_queue import AnalysisBatch
 from .operations import Operation, RequestError, find
@@ -32,7 +32,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         )
     body = read_json_body(handler)
     if (
-        not set(query) <= {"allow_online_only"}
+        not set(query) <= {"allow_online_only", online_only_approval.QUERY}
         or not isinstance(body, dict)
         or set(body) not in ({"op", "jobs"}, {"jobs"})
     ):
@@ -72,7 +72,8 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
             submission = manager.prepare_submission(
                 op, offline, server.guard, allow_online_only=allow_online_only
             )
-            submission.require_admissible(allow_online_only=allow_online_only)
+            submission.require_valid()
+            submission.require_confirmed_reference(allow_online_only=allow_online_only)
             if mixed and name in CALLER_OPERATIONS:
                 diagnostics, _, _ = preflight.inspect_submission(
                     name, submission, server.guard, caller_checks=True
@@ -86,6 +87,18 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                 raise
             raise RequestError(error.status, error.code, f"{name}: {error}") from error
         submissions[job_id] = op, submission
+    # One approval covers the online-only files of all members, named together.
+    online_only_approval.require_online_only_approval(
+        tuple(
+            dict.fromkeys(
+                path
+                for _, submission in submissions.values()
+                for path in submission.online_only
+            )
+        ),
+        allow_online_only=allow_online_only,
+        digest=job_api.online_only_digest(query),
+    )
 
     batch = AnalysisBatch()
     admitted = []
@@ -102,6 +115,8 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                     "total": len(submissions),
                 },
                 allow_online_only=allow_online_only,
+                # The batch approval above covered this member's files.
+                online_only_digest=submission.online_only_digest,
             )
             admitted.append(job_id)
     except Exception:
@@ -147,7 +162,7 @@ def contract(errors: dict[str, Any]) -> dict[str, Any]:
         "post": {
             "operationId": "submit_analysis_batch",
             "summary": "Queue a group of offline analyses together",
-            "parameters": [job_api.ALLOW_ONLINE_ONLY],
+            "parameters": [job_api.ALLOW_ONLINE_ONLY, job_api.ONLINE_ONLY_DIGEST],
             "requestBody": {
                 "required": True,
                 "content": {

@@ -324,6 +324,7 @@ class JobManager:
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
+        online_only_digest: str | None = None,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -342,6 +343,7 @@ class JobManager:
             batch=batch,
             origin=origin,
             allow_online_only=allow_online_only,
+            online_only_digest=online_only_digest,
         )
 
     def submit_prepared(
@@ -356,8 +358,11 @@ class JobManager:
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
+        online_only_digest: str | None = None,
     ) -> JobSnapshot:
-        submission.require_admissible(allow_online_only=allow_online_only)
+        submission.require_admissible(
+            allow_online_only=allow_online_only, online_only_digest=online_only_digest
+        )
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
