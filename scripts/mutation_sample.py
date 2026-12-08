@@ -8,8 +8,10 @@ mutation tool is needed.
 
 Each mutant is written over the module in this checkout and the original
 bytes and timestamps are restored afterwards, also on Ctrl-C. Run it in a
-worktree with nothing else running there. Bytecode isn't written while a
-mutant is in place, so no stale ``.pyc`` can outlive it.
+worktree with nothing else running there. The target module's cached bytecode
+is removed before and after each mutant, and bytecode writes are disabled
+while tests run, so stale ``.pyc`` files can neither mask a mutant nor
+outlive it.
 
   python scripts/mutation_sample.py                      # the fixed sample
   python scripts/mutation_sample.py --json out/mutants.json
@@ -24,6 +26,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import random
@@ -32,7 +35,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -178,6 +181,36 @@ class ModuleScore:
         return sum(mutant.killed for mutant in self.mutants)
 
 
+def invalidate_bytecode(path: Path) -> None:
+    """Remove cached bytecode for ``path`` so imports read the current source."""
+    candidates = {path, path.resolve()}
+    cache_dirs = {candidate.parent / "__pycache__" for candidate in candidates}
+    if sys.implementation.cache_tag is not None:
+        prefixes = {
+            None,
+            sys.pycache_prefix,
+            os.environ.get("PYTHONPYCACHEPREFIX") or None,
+        }
+        saved_prefix = sys.pycache_prefix
+        try:
+            for prefix in prefixes:
+                sys.pycache_prefix = prefix
+                for candidate in candidates:
+                    cache_dirs.add(
+                        Path(importlib.util.cache_from_source(str(candidate))).parent
+                    )
+        finally:
+            sys.pycache_prefix = saved_prefix
+    stem_prefixes = tuple(f"{candidate.stem}." for candidate in candidates)
+    for cache_dir in cache_dirs:
+        if not cache_dir.is_dir():
+            continue
+        for entry in cache_dir.iterdir():
+            if entry.suffix == ".pyc" and entry.name.startswith(stem_prefixes):
+                with suppress(OSError):
+                    entry.unlink(missing_ok=True)
+
+
 @contextmanager
 def replaced(path: Path, text: str) -> Iterator[None]:
     """Put ``text`` in ``path``; restore its bytes and times, even on SIGTERM."""
@@ -190,25 +223,40 @@ def replaced(path: Path, text: str) -> Iterator[None]:
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
         path.write_text(text, encoding="utf-8")
+        invalidate_bytecode(path)
         yield
     finally:
         path.write_bytes(original)
         os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        invalidate_bytecode(path)
         signal.signal(signal.SIGTERM, previous)
 
 
-def run_tests(tests: list[str], timeout: float) -> tuple[bool, float]:
+def run_tests(
+    tests: list[str], timeout: float, *, allow_collection_errors: bool = False
+) -> tuple[bool, float]:
     """Whether the tests pass, and how long they took."""
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    command = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider"]
+    if allow_collection_errors:
+        # Turn mutant-broken imports during collection into rc 1 (a kill),
+        # while genuine interruptions (2) and usage/config errors (4) still abort.
+        command.append("--continue-on-collection-errors")
+    command.extend(tests)
     started = time.monotonic()
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
-             *tests],
-            cwd=ROOT, env=environment, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+            command, cwd=ROOT, env=environment, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE if allow_collection_errors else subprocess.DEVNULL,
+            timeout=timeout, check=False,
         )  # fmt: skip
     except subprocess.TimeoutExpired:  # A hang the tests notice is a kill.
+        return False, time.monotonic() - started
+    if (
+        allow_collection_errors
+        and completed.returncode == 4
+        and b"ImportError while loading conftest" in (completed.stderr or b"")
+    ):
         return False, time.monotonic() - started
     if completed.returncode not in {0, 1}:
         raise SystemExit(
@@ -229,7 +277,11 @@ def score(module: str, tests: list[str], count: int, seed: int) -> ModuleScore:
     mutants = []
     for site in sample(module, source, count, seed):
         with replaced(path, mutant(source, site)):
-            survived, took = run_tests(tests, timeout=max(60.0, 3 * seconds))
+            survived, took = run_tests(
+                tests,
+                timeout=max(60.0, 3 * seconds),
+                allow_collection_errors=True,
+            )
         mutants.append(Mutant(labels[site], not survived, round(took, 1)))
         state = "survived" if survived else "killed"
         print(f"  {module}:{labels[site]}: {state}", flush=True)
@@ -238,7 +290,11 @@ def score(module: str, tests: list[str], count: int, seed: int) -> ModuleScore:
 
 
 def compare(
-    scores: list[ModuleScore], baseline: dict[str, dict[str, Any]]
+    scores: list[ModuleScore],
+    baseline: dict[str, dict[str, Any]],
+    *,
+    seed: int | None = None,
+    baseline_seed: int | None = None,
 ) -> list[str]:
     """Modules whose tests kill fewer mutants than the baseline recorded."""
     worse = []
@@ -246,16 +302,31 @@ def compare(
         before = baseline.get(result.module)
         if before is None:
             continue
-        killed_before = sum(m["killed"] for m in before["mutants"])
-        if result.sha256 == before["sha256"]:  # The same mutants: compare kills.
+        before_mutants = before["mutants"]
+        killed_before = sum(m["killed"] for m in before_mutants)
+        same_seed = seed is None or baseline_seed is None or seed == baseline_seed
+        same_sites = [m.site for m in result.mutants] == [
+            m["site"] for m in before_mutants
+        ]
+        same_sample = result.sha256 == before["sha256"] and same_seed and same_sites
+        if same_sample:
             if result.killed < killed_before:
                 worse.append(f"{result.module}: {result.killed} < {killed_before}")
-        elif result.killed * len(before["mutants"]) < killed_before * len(
-            result.mutants
-        ):  # The module changed, so its sample did: compare kill rates.
+        elif not result.mutants:
+            if result.sites > 0 and killed_before > 0:
+                worse.append(
+                    f"{result.module}: 0/0 < {killed_before}/{len(before_mutants)} "
+                    "(sample changed)"
+                )
+        elif result.killed * len(before_mutants) < killed_before * len(result.mutants):
+            reason = (
+                "source changed"
+                if result.sha256 != before["sha256"]
+                else "sample changed"
+            )
             worse.append(
                 f"{result.module}: {result.killed}/{len(result.mutants)} < "
-                f"{killed_before}/{len(before['mutants'])} (source changed)"
+                f"{killed_before}/{len(before_mutants)} ({reason})"
             )
     return worse
 
@@ -271,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
         "--baseline", type=Path, help="fail if a module kills fewer than this"
     )
     args = parser.parse_args(argv)
+    if args.mutants < 1:
+        parser.error("--mutants must be at least 1")
     if args.tests and not args.module:
         parser.error("--tests needs --module")
     modules = (
@@ -311,7 +384,12 @@ def main(argv: list[str] | None = None) -> int:
         args.json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        worse = compare(scores, baseline["modules"])
+        worse = compare(
+            scores,
+            baseline["modules"],
+            seed=args.seed,
+            baseline_seed=baseline.get("seed"),
+        )
         for line in worse:
             print(f"mutation score dropped: {line}")
         return 1 if worse else 0

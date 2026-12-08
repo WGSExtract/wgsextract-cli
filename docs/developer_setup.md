@@ -645,7 +645,7 @@ pixi run -e dev python scripts/mutation_sample.py \
 
 `--baseline` exits 1 when a module's tests kill fewer mutants than the
 committed baseline: fewer kills of the same mutants, or a lower kill rate once
-the module itself changed. A speed-up PR runs it on its base and its head and
+the module or sample changed. A speed-up PR runs it on its base and its head and
 reports both. The script writes each mutant over the module and restores the
 original afterwards, so run it in a worktree where nothing else is running.
 
