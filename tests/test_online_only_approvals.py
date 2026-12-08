@@ -6,7 +6,8 @@ import hashlib
 import io
 import os
 import subprocess
-from collections.abc import Callable, Iterator
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -376,22 +377,31 @@ def test_2351_chip_reference_lookup_lists_a_bounded_folder(
     listed: list[str] = []
     real_scandir = os.scandir
 
-    def counting_scandir(path: Any = ".") -> Any:
-        listing = real_scandir(path)
+    class _Counted:
+        def __init__(self, path: Any = ".") -> None:
+            self._listing = real_scandir(path)
 
-        class _Counted:
-            def __enter__(self) -> Iterator[os.DirEntry[str]]:
-                listing.__enter__()
-                return (listed.append(entry.name) or entry for entry in listing)
+        def __enter__(self) -> _Counted:
+            self._listing.__enter__()
+            return self
 
-            def __exit__(self, *exc: object) -> None:
-                listing.__exit__(*exc)
+        def __exit__(self, *exc: Any) -> Any:
+            return self._listing.__exit__(*exc)
 
-        return _Counted()
+        def __iter__(self) -> _Counted:
+            return self
 
-    monkeypatch.setattr(os, "scandir", counting_scandir)
+        def __next__(self) -> os.DirEntry[Any]:
+            entry = next(self._listing)
+            listed.append(entry.name)
+            return entry
 
-    assert find_local_fasta_for_build("hg38") is None
+        def close(self) -> None:
+            self._listing.close()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", _Counted)
+        assert find_local_fasta_for_build("hg38") is None
     assert len(listed) == 257
 
 
@@ -461,7 +471,18 @@ def test_2351_alignment_discloses_and_then_accepts_an_explicit_refs_aligner_inde
     assert refused is None
 
 
-@pytest.mark.parametrize("aligner", ["minimap2", "bonefish"])
+@pytest.mark.parametrize(
+    "aligner",
+    [
+        "minimap2",
+        pytest.param(
+            "bonefish",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="bonefish requires WSL on Windows"
+            ),
+        ),
+    ],
+)
 def test_2351_long_read_realign_refuses_an_undisclosed_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, aligner: str
 ) -> None:
