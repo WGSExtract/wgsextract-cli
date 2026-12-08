@@ -134,8 +134,8 @@ class AncestryAdmixtureParams(DownloadParams):
     )
     paint: str | None = param(
         None,
-        help="Also paint each chromosome with local ancestry, continental (K=7) "
-        "or by region. A BAM/CRAM or gVCF is read through its diploid FASTA, "
+        help="Also paint each chromosome with local ancestry, by the seven "
+        "continental genetic regions or by region. A BAM/CRAM or gVCF is read through its diploid FASTA, "
         "made first when missing",
         choices=("continental", "regions"),
     )

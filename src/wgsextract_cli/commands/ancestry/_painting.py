@@ -149,7 +149,15 @@ def report(
 
 def _colours(result: painting.Painting) -> dict[int, str]:
     ranked = [int(j) for j in np.argsort(-result.shares) if result.shares[j] > 0]
-    return {j: _COLOURS[n % len(_COLOURS)] for n, j in enumerate(ranked)}
+    return {j: _colour(n) for n, j in enumerate(ranked)}
+
+
+def _colour(n: int) -> str:
+    """The palette, then distinct hues a golden angle apart, so the 37
+    regions never share a colour."""
+    if n < len(_COLOURS):
+        return _COLOURS[n]
+    return f"hsl({(n - len(_COLOURS)) * 137.508 % 360:.0f},55%,50%)"
 
 
 def card_html(

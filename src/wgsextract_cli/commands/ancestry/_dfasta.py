@@ -154,8 +154,19 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         "threads": params.threads,
         "sample": params.sample,
     }
-    run_to_fasta(with_config_defaults(RawToFastaParams(**given), keep=given))
-    for record in reversed(current_result().outputs):
+    # The nested run records into this command's result, which keeps the
+    # dFASTA and gVCF it writes as outputs with their lineage; its metrics
+    # describe raw to-fasta, not ancestry, and would make a first run's
+    # manifest differ from a later one that reuses the file, so they are
+    # dropped.
+    result = current_result()
+    metrics = dict(result.metrics)
+    try:
+        run_to_fasta(with_config_defaults(RawToFastaParams(**given), keep=given))
+    finally:
+        result.metrics.clear()
+        result.add_metrics(**metrics)
+    for record in reversed(result.outputs):
         if record.role == ROLE:
             return str(record.path)
     raise WGSExtractError("Making the diploid FASTA wrote no file.")
