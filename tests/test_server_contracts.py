@@ -33,6 +33,8 @@ from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
+from wgsextract_cli.server.job_failure import advice_line
+from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.operations import operations
 
@@ -157,6 +159,31 @@ def test_2009_saved_job_failures_have_guidance_and_preserve_details(
         if reason == "missing_tool":
             assert listed["failure"]["tools"] == ["somalier"]
         assert listed["error"]["message"] == message
+
+
+def test_2444_server_fallback_messages_use_new_page_names() -> None:
+    assert advice_line({"reason": "missing_tool", "tools": ["somalier"]}) == (
+        "Missing programs: somalier. Install the missing programs in Installed programs, then run again."
+    )
+    assert advice_line({"reason": "missing_tool"}) == (
+        "A required program is missing. Install the missing programs in Installed programs, then run again."
+    )
+    tools_job = Job(
+        id="from-tasks",
+        op="lineage/y",
+        kind="job",
+        params={},
+        origin={"surface": "tools"},
+    )
+    assert origin_label(tools_job) == "From Tasks → Y haplogroup"
+    deps_job = Job(
+        id="deps-check",
+        op="deps/list",
+        kind="query",
+        params={},
+        origin={"surface": "automatic"},
+    )
+    assert origin_label(deps_job) == "Automatic: Installed programs check"
 
 
 def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
