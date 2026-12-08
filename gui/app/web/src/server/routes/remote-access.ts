@@ -17,6 +17,7 @@ import {
 } from "../remote-access-config.js";
 import {
     buildSessionCookie,
+    hasSessionCookie,
     isValidSessionId,
     type RemoteAccessStore,
     type RemoteSessionSummary,
@@ -167,6 +168,7 @@ export async function serveRemoteAccessStatus(
             hostName: hostname(),
             sessions,
             pendingRevocations: store.hasPendingRevocations(),
+            sessionsUnreadable: store.activeStoreReadError() !== undefined,
             ...listenerFields(listener),
         });
         return;
@@ -356,6 +358,10 @@ export function remoteAccessPostRoutes(
                 // A retry after a failed write no longer finds its session in memory; it succeeds only
                 // once that revocation is on disk, so a restart can't restore the session.
                 await store.flushPendingRevocations();
+                // While the sessions file can't be read, this cookie's session may still be in it and become valid
+                // again once it can be read, so the sign-out fails instead of reporting success (#2377).
+                const readError = store.activeStoreReadError();
+                if (readError && hasSessionCookie(request)) throw readError;
             }
             response.setHeader("set-cookie", buildSessionCookie("", { https: isHttpsRequest(request), clear: true }));
             json(response, { ok: true });
@@ -437,7 +443,11 @@ export function remoteAccessPostRoutes(
                 const sessions = config.enabled && config.passwordHash
                     ? await store.listSessions(passwordFingerprint(config.passwordHash))
                     : [];
-                return { sessions, pendingRevocations: store.hasPendingRevocations() };
+                return {
+                    sessions,
+                    pendingRevocations: store.hasPendingRevocations(),
+                    sessionsUnreadable: store.activeStoreReadError() !== undefined,
+                };
             });
         }),
     };

@@ -3841,6 +3841,7 @@
 "next.settings.remoteAccess.saveError" = "Could not update remote access settings. Try again."
 "next.settings.remoteAccess.savePassword" = "Save password"
 "next.settings.remoteAccess.sessionsTitle" = "Signed-in devices"
+"next.settings.remoteAccess.sessionsUnreadable" = "The list of signed-in devices can’t be read, so they can’t connect now, but they could connect again once it can be read. Select Sign out all devices to sign them all out."
 "next.settings.remoteAccess.signOut" = "Sign out"
 "next.settings.remoteAccess.signOutAll" = "Sign out all devices"
 "next.settings.remoteAccess.signOutDevice" = "Sign out %{device}"

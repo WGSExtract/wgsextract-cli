@@ -3841,6 +3841,7 @@
 "next.settings.remoteAccess.saveError" = "Não foi possível atualizar as configurações de acesso remoto. Tente novamente."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Salvar senha"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Dispositivos conectados"  # i18n-source-hash:09828eac
+"next.settings.remoteAccess.sessionsUnreadable" = "Não foi possível ler a lista de dispositivos conectados. Esses dispositivos não conseguem se conectar agora, mas poderão voltar a se conectar quando a lista puder ser lida. Selecione Desconectar todos os dispositivos para desconectar todos."  # i18n-source-hash:7de00f5f
 "next.settings.remoteAccess.signOut" = "Desconectar"  # i18n-source-hash:dc1649a1
 "next.settings.remoteAccess.signOutAll" = "Desconectar todos os dispositivos"  # i18n-source-hash:f14a0719
 "next.settings.remoteAccess.signOutDevice" = "Desconectar %{device}"  # i18n-source-hash:55622acc

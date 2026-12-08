@@ -3841,6 +3841,7 @@
 "next.settings.remoteAccess.saveError" = "Fernzugriffseinstellungen konnten nicht aktualisiert werden. Versuchen Sie es erneut."  # i18n-source-hash:98fb0194
 "next.settings.remoteAccess.savePassword" = "Passwort speichern"  # i18n-source-hash:7da2cef1
 "next.settings.remoteAccess.sessionsTitle" = "Angemeldete Geräte"  # i18n-source-hash:09828eac
+"next.settings.remoteAccess.sessionsUnreadable" = "Die Liste der angemeldeten Geräte kann nicht gelesen werden. Diese Geräte können sich jetzt nicht verbinden, könnten es aber wieder, sobald die Liste lesbar ist. Wählen Sie „Alle Geräte abmelden“, um alle abzumelden."  # i18n-source-hash:7de00f5f
 "next.settings.remoteAccess.signOut" = "Abmelden"  # i18n-source-hash:dc1649a1
 "next.settings.remoteAccess.signOutAll" = "Alle Geräte abmelden"  # i18n-source-hash:f14a0719
 "next.settings.remoteAccess.signOutDevice" = "%{device} abmelden"  # i18n-source-hash:55622acc
