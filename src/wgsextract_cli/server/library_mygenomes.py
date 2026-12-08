@@ -13,6 +13,7 @@ import os
 import stat
 import sys
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,17 +54,18 @@ def canonical_dir(path: Path) -> Path:
 
 def _dataless_basename(parent: Path, name: str, info: os.stat_result) -> str | None:
     """Recover the on-disk spelling without opening the file or picking another hard link."""
-    folded = name.casefold()
-    matching_case = None
+    folded = unicodedata.normalize("NFC", name).casefold()
+    matching_name = None
     with os.scandir(parent) as listing:
         for entry in listing:
             if entry.name == name:
                 return name
-            if entry.name.casefold() == folded and os.path.samestat(
+            entry_folded = unicodedata.normalize("NFC", entry.name).casefold()
+            if entry_folded == folded and os.path.samestat(
                 info, entry.stat(follow_symlinks=False)
             ):
-                matching_case = entry.name
-    return matching_case
+                matching_name = entry.name
+    return matching_name
 
 
 def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:

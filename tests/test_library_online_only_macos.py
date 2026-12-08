@@ -183,24 +183,29 @@ def test_load_mygenomes_catalog_keeps_macos_placeholder_without_opening_it(
     assert attempts == []
 
 
-def test_canonical_file_keeps_the_on_disk_case_when_macos_file_becomes_dataless(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("on_disk_name", "alias_name"),
+    [("Sample.vcf", "sample.vcf"), ("Jose\u0301.vcf", "José.vcf")],
+    ids=["case", "unicode-normalization"],
+)
+def test_canonical_file_keeps_the_on_disk_spelling_when_macos_file_becomes_dataless(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_disk_name: str, alias_name: str
 ) -> None:
-    sample = _vcf(tmp_path.resolve() / "Sample.vcf", "LAB1234")
-    alias = sample.with_name("sample.vcf")
+    sample = _vcf(tmp_path.resolve() / on_disk_name, "LAB1234")
+    alias = sample.with_name(alias_name)
     has_alias = alias.exists()
     before = library_mygenomes.canonical_file(
         alias if has_alias and sys.platform == "darwin" else sample
     )
     assert before is not None
-    # Where the volume is case-sensitive, simulate the differently cased lookup.
+    # Simulate the alias lookup on volumes that do not recognize it natively.
     if not has_alias:
         real_stat = os.stat
 
-        def case_insensitive_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        def stat_with_alias(path: Any, *args: Any, **kwargs: Any) -> Any:
             return real_stat(sample if path == alias else path, *args, **kwargs)
 
-        monkeypatch.setattr(os, "stat", case_insensitive_stat)
+        monkeypatch.setattr(os, "stat", stat_with_alias)
     _patch_macos_stat_flags(monkeypatch, {sample: _SF_DATALESS})
     attempts = _forbid_reads(monkeypatch, {sample, alias})
 
