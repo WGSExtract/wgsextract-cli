@@ -1,8 +1,8 @@
 name: vep-rs
 
-# Builds the vep-rs conda package (packaging/vep-rs) for every platform the
-# CLI supports, on every change to it, and publishes a set to a release when
-# asked: Actions > vep-rs > Run workflow, with a new tag such as vep-rs-2.
+# Builds the vep-rs conda package (packaging/vep-rs) on matching PRs and by
+# dispatch, adding Intel macOS only when publishing a release:
+# Actions > vep-rs > Run workflow, with a new tag such as vep-rs-2.
 # Then pin pixi.toml's vep-rs feature to the new assets' URLs and SHA-256s.
 
 on:
@@ -35,12 +35,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: linux-64, runner: ubuntu-latest }
-          - { platform: linux-aarch64, runner: ubuntu-24.04-arm }
-          - { platform: osx-64, runner: macos-15-intel }
-          - { platform: osx-arm64, runner: macos-latest }
-          - { platform: win-64, runner: windows-latest }
+        include: >-
+          ${{ fromJSON(format('[
+            {{"platform":"linux-64","runner":"ubuntu-latest"}},
+            {{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm"}},
+            {{"platform":"osx-arm64","runner":"macos-latest"}},
+            {{"platform":"win-64","runner":"windows-latest"}}{0}
+          ]', github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+          && ', {"platform":"osx-64","runner":"macos-15-intel"}' || '')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:

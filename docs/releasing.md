@@ -196,9 +196,10 @@ before preflight was introduced. Start or retry Release from `main`.
   platform lacks a uniquely matched updater artifact with a nonempty signature.
   See [gui/devdocs/distribution.md](../gui/devdocs/distribution.md).
 - **Trying a change first.** *Run workflow* on *GUI distribution* (or
-  `gh workflow run gui-distribution.yml --ref BRANCH`) builds unsigned
-  installers as run artifacts without releasing anything; the Install Lab can
-  test them (section 3).
+  `gh workflow run gui-distribution.yml --ref BRANCH`) without a tag builds
+  unsigned Linux, Apple Silicon macOS, and Windows installers as run artifacts;
+  the Install Lab can test them (section 3). The Intel macOS installer is built
+  only for tagged release candidates and repairs of published releases.
 - **The main site's deploy key.** The *App release watch* workflow updates
   the v6 row of `README.md` in
   [WGSExtract/wgsextract.github.io](https://github.com/WGSExtract/wgsextract.github.io)

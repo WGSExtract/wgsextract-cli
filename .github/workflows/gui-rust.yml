@@ -94,12 +94,13 @@ jobs:
     runs-on: ${{ fromJSON('{"tauri-linux":"ubuntu-24.04","tauri-macos-arm64":"macos-latest","tauri-macos-x64":"macos-15-intel","tauri-windows":"windows-latest"}')[matrix.artifact_name] }}
     timeout-minutes: 90
     outputs:
-      # Every matrix job exports the same list, not just its own target.
+      # Release builds validate the full requested list, not just this job's target.
       targets: ${{ inputs.targets }}
     strategy:
       fail-fast: false
       matrix:
         artifact_name: ${{ fromJSON(inputs.targets) }}
+        exclude: ${{ fromJSON(inputs.tag != '' && '[]' || '[{"artifact_name":"tauri-macos-x64"}]') }}
     defaults:
       run:
         working-directory: gui

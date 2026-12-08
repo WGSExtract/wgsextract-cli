@@ -81,7 +81,7 @@ def workflow_concurrency(workflow: Path) -> dict[str, str]:
 
 def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
     """Render the draft-dependent group for a fixed PR and run."""
-    return render_concurrency_group(
+    return render_workflow_expressions(
         workflow_concurrency(workflow)["group"],
         {
             "inputs.build-installers": False,
@@ -94,8 +94,8 @@ def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
     )
 
 
-def render_concurrency_group(
-    group: str, values: dict[str, str | bool | tuple[str, ...]]
+def render_workflow_expressions(
+    template: str, values: dict[str, str | bool | tuple[str, ...]]
 ) -> str:
     def render(expression: re.Match[str]) -> str:
         source = expression[1]
@@ -152,11 +152,11 @@ def render_concurrency_group(
                     return left != right
                 if isinstance(node.ops[0], ast.Eq):
                     return left == right
-            raise AssertionError(f"Unsupported concurrency expression: {source}")
+            raise AssertionError(f"Unsupported workflow expression: {source}")
 
         return str(value(tree.body))
 
-    return re.sub(r"\$\{\{(.*?)\}\}", render, group)
+    return re.sub(r"\$\{\{(.*?)\s+\}\}", render, template)
 
 
 @pytest.mark.parametrize(
@@ -180,7 +180,7 @@ def test_1492_windows_shard_planning_uses_effective_certification(
     assert f"WINDOWS_CERTIFIED: *{anchor}" in planner
     assert '[ "$WINDOWS_CERTIFIED" != true ]' in planner
     assert (
-        render_concurrency_group(
+        render_workflow_expressions(
             expression,
             {
                 "steps.diff.outputs.move_modules": moves,
@@ -195,7 +195,7 @@ def test_1488_noop_pr_runs_do_not_queue_behind_failure_observers() -> None:
     concurrency = workflow_concurrency(WORKFLOWS / "rerun_lost_runners.yml")
 
     def group(event: str, run_id: str, *labels: str) -> str:
-        return render_concurrency_group(
+        return render_workflow_expressions(
             concurrency["group"],
             {
                 "github.event_name": event,
@@ -241,6 +241,72 @@ def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> N
     assert "continue-on-error" not in validation
     assert "gh release upload" in upload and "gh release upload" not in validation
     assert "Only Release preflight may supply assets for a draft." in upload
+
+
+def render_matrix_array(expression: str, context: dict[str, str]) -> list:
+    expression = " ".join(expression.splitlines())
+    assert expression.startswith("${{ fromJSON(") and expression.endswith(") }}")
+    json_expression = expression.removeprefix("${{ fromJSON(").removesuffix(") }}")
+    return json.loads(
+        render_workflow_expressions("${{ " + json_expression + " }}", context)
+    )
+
+
+@pytest.mark.parametrize("tag", ["", "v1.2.3"])
+def test_gui_distribution_builds_intel_macos_only_for_a_release_tag(tag: str) -> None:
+    distribution = yaml.load(
+        (WORKFLOWS / "gui-distribution.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )["jobs"]
+    call = distribution["tauri"]
+    workflow = WORKFLOWS.parents[1] / call["uses"]
+    source = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    defaults = source["on"]["workflow_call"]["inputs"]
+    context = {
+        "inputs.tag": render_workflow_expressions(
+            call["with"]["tag"], {"inputs.tag": tag}
+        ),
+        "inputs.targets": call["with"].get("targets", defaults["targets"]["default"]),
+    }
+    matrix = source["jobs"]["tauri"]["strategy"]["matrix"]
+    targets = set(render_matrix_array(matrix["artifact_name"], context))
+    targets.difference_update(
+        row["artifact_name"] for row in render_matrix_array(matrix["exclude"], context)
+    )
+    expected = {"tauri-linux", "tauri-macos-arm64", "tauri-windows"}
+    if tag:
+        expected.add("tauri-macos-x64")
+    assert targets == expected
+    assert matches_workflow_condition(distribution["assets"]["if"], context) is bool(
+        tag
+    )
+
+
+@pytest.mark.parametrize("workflow", ["fastvep.yml", "vep_rs.yml"])
+@pytest.mark.parametrize(
+    ("event", "tag", "releasing"),
+    [
+        ("pull_request", "", False),
+        ("push", "package-1", False),
+        ("workflow_dispatch", "", False),
+        ("workflow_dispatch", "package-1", True),
+    ],
+)
+def test_conda_builds_intel_macos_only_on_publish_dispatch(
+    workflow: str, event: str, tag: str, releasing: bool
+) -> None:
+    jobs = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))["jobs"]
+    context = {"github.event_name": event, "inputs.release_tag": tag}
+    matrix = jobs["build"]["strategy"]["matrix"]
+    rows = render_matrix_array(matrix["include"], context)
+    platforms = {row["platform"] for row in rows}
+    expected = {"linux-64", "linux-aarch64", "osx-arm64", "win-64"}
+    intel_rows = [row["platform"] for row in rows if row["runner"] == "macos-15-intel"]
+    if releasing:
+        expected.add("osx-64")
+    assert platforms == expected
+    assert intel_rows == (["osx-64"] if releasing else [])
+    assert matches_workflow_condition(jobs["publish"]["if"], context) is releasing
 
 
 @pytest.mark.parametrize(
@@ -301,7 +367,7 @@ def test_1929_weekly_crons_only_publish_their_own_measurement() -> None:
     concurrency = workflow_concurrency(workflow)
 
     def group(cron: str, run_id: str) -> str:
-        return render_concurrency_group(
+        return render_workflow_expressions(
             concurrency["group"],
             {"github.event.schedule": cron, "github.run_id": run_id},
         )
@@ -566,14 +632,14 @@ def test_1929_trusted_mac_certification_replaces_only_the_regular_hosted_lane(
     mac_certificate: bool, move_modules: str, runs_hosted: bool
 ) -> None:
     jobs = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))["jobs"]
-    macos_arm64 = render_concurrency_group(
+    macos_arm64 = render_workflow_expressions(
         jobs["changes"]["outputs"]["macos_arm64"],
         {
             "steps.diff.outputs.move_modules": move_modules,
             "steps.cert.outputs.macos_arm64": "true" if mac_certificate else "",
         },
     ).lower()
-    condition = render_concurrency_group(
+    condition = render_workflow_expressions(
         "${{ " + jobs["macos"]["if"] + " }}",
         {
             "github.event.pull_request.draft": False,
@@ -594,7 +660,7 @@ def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() 
         assert output is not None
         assert "steps.diff.outputs.move_modules == '[]' &&" in output[1]
         assert (
-            render_concurrency_group(
+            render_workflow_expressions(
                 output[1],
                 {
                     "steps.diff.outputs.move_modules": '["wgsextract_cli.old"]',
@@ -644,7 +710,7 @@ def test_1554_superseded_runs_cancel_only_for_the_same_pr(workflow: Path) -> Non
             concurrency["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
             {"inputs.build-installers": False, "github.event_name": event},
         ) == (event == "pull_request")
-        rendered = render_concurrency_group(
+        rendered = render_workflow_expressions(
             concurrency["group"],
             {
                 "inputs.build-installers": False,
