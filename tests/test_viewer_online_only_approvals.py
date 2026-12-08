@@ -447,3 +447,197 @@ def test_2368_script_takes_each_approved_path_from_its_own_argument(
         )
     ]
     assert json.loads(capsys.readouterr().out) == {"problem": "referenceMissing"}
+
+
+def test_2404_script_reads_approved_paths_from_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2404_file")
+    calls: list[tuple[Any, ...]] = []
+
+    def fake_resolve(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append((*args, kwargs))
+        return {"problem": "referenceMissing"}
+
+    monkeypatch.setattr(module, "resolve_reference", fake_resolve)
+    file_paths = [
+        "C:\\Users\\me\\refs\\-odd, name.fa",
+        "/refs/line\nbreak.fa.fai",
+        "/refs/café.fa",
+    ]
+    approvals_file = tmp_path / "approvals.json"
+    approvals_file.write_text(json.dumps(file_paths), encoding="utf-8")
+
+    module.main(
+        [
+            "/data/sample.bam",
+            "/cfg/config.toml",
+            "--mito-origin",
+            "--approved-online-only",
+            "/refs/inline.fa",
+            "--approved-online-only-file",
+            str(approvals_file),
+        ]
+    )
+    assert calls == [
+        (
+            "/data/sample.bam",
+            "/cfg/config.toml",
+            {
+                "mito": True,
+                "approved_online_only": ["/refs/inline.fa", *file_paths],
+            },
+        )
+    ]
+    assert json.loads(capsys.readouterr().out) == {"problem": "referenceMissing"}
+
+
+def test_2404_approval_file_carries_64_long_windows_paths_within_cmdline_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = _load_viewer_reference_module("viewer_reference_2404_windows_budget")
+    seen: list[list[str]] = []
+
+    def fake_resolve(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(list(kwargs["approved_online_only"]))
+        return {"fasta": "C:\\refs\\hg38.fa", "locus": "chr1:1-100"}
+
+    monkeypatch.setattr(module, "resolve_reference", fake_resolve)
+    long_dir = (
+        "C:\\Users\\researcher\\OneDrive - University Medical Center\\"
+        "WGSExtract\\reference\\genomes\\" + "nested-reference-archive\\" * 16
+    )
+    long_paths: list[str] = []
+    for index in range(32):
+        stem = f"hg38-reference-{index:02d}-"
+        pad = "x" * max(1, 533 - len(long_dir) - len(stem) - len(".fa"))
+        fasta = f"{long_dir}{stem}{pad}.fa"
+        long_paths.extend([fasta, f"{fasta}.fai"])
+    assert len(long_paths) == 64
+    assert all(530 <= len(p) <= 545 for p in long_paths)
+    # Passing these inline as --approved-online-only PATH pairs would exceed Windows's 32,767-char limit.
+    inline_cmdline = " ".join(f"--approved-online-only {p}" for p in long_paths)
+    assert len(inline_cmdline) > 32_767
+
+    approvals_file = tmp_path / "approvals.json"
+    approvals_file.write_text(json.dumps(long_paths), encoding="utf-8")
+    argv = [
+        "C:\\in\\sample.bam",
+        "C:\\cfg\\config.toml",
+        "--approved-online-only-file",
+        str(approvals_file),
+    ]
+    assert len(" ".join(argv)) < 2_000
+
+    module.main(argv)
+    assert seen == [long_paths]
+    assert json.loads(capsys.readouterr().out) == {
+        "fasta": "C:\\refs\\hg38.fa",
+        "locus": "chr1:1-100",
+    }
+
+
+def test_2404_approval_file_proceeds_and_keeps_64_path_cap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2404_caps")
+    genomes, config = _library(tmp_path)
+    online_only: dict[int, tuple[int, int]] = {}
+    _patch_cloud_stats(monkeypatch, online_only)
+    _vcf_header_tools(monkeypatch, _VCF_HEADER)
+    monkeypatch.setattr(
+        vcf_reference,
+        "identify_vcf_reference",
+        lambda *_args, **_kw: SimpleNamespace(build=None, naming=None),
+    )
+    for number in range(32):
+        for file in _reference(genomes, f"hg38-{number:02d}.fa"):
+            online_only[file.stat().st_ino] = _ONLINE_ONLY
+    vcf = genomes.parent / "sample.vcf"
+    vcf.write_text(_VCF_HEADER, encoding="utf-8")
+
+    # First run discloses all 64 online-only files.
+    module.main([str(vcf), str(config)])
+    problem = json.loads(capsys.readouterr().out)
+    assert problem["problem"] == "trackOnlineOnly"
+    assert len(problem["onlineOnlyPaths"]) == 64
+
+    # Retrying with the 64 paths in --approved-online-only-file leaves no unapproved files.
+    approvals_file = tmp_path / "approvals.json"
+    approvals_file.write_text(json.dumps(problem["onlineOnlyPaths"]), encoding="utf-8")
+    module.main(
+        [str(vcf), str(config), "--approved-online-only-file", str(approvals_file)]
+    )
+    assert json.loads(capsys.readouterr().out) == {"problem": "referenceMissing"}
+
+    # One more unapproved online-only file still hits the 64-path cap.
+    extra_fasta, _extra_fai = _reference(genomes, "hg38-extra.fa")
+    online_only[extra_fasta.stat().st_ino] = _ONLINE_ONLY
+    module.main(
+        [str(vcf), str(config), "--approved-online-only-file", str(approvals_file)]
+    )
+    assert json.loads(capsys.readouterr().out) == {"problem": "onlineOnlyTooMany"}
+
+
+def test_2404_invalid_approval_file_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    module = _load_viewer_reference_module("viewer_reference_2404_invalid")
+    called = False
+
+    def fail_if_called(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {}
+
+    monkeypatch.setattr(module, "resolve_reference", fail_if_called)
+
+    cases: list[Path] = [tmp_path / "missing.json"]
+    for name, content in [
+        ("bad-json.json", "{not-json"),
+        ("not-list.json", json.dumps({"path": "/a"})),
+        ("empty-entry.json", json.dumps(["/a", ""])),
+        ("non-string.json", json.dumps(["/a", 42])),
+        ("nul-entry.json", json.dumps(["/a\x00b"])),
+        (
+            "too-many.json",
+            json.dumps([f"/refs/f{i}.fa" for i in range(66)]),
+        ),
+        (
+            "too-large.json",
+            json.dumps(["/" + "a" * module.MAX_APPROVAL_FILE_BYTES]),
+        ),
+    ]:
+        bad = tmp_path / name
+        bad.write_text(content, encoding="utf-8")
+        cases.append(bad)
+
+    if hasattr(os, "O_NOFOLLOW"):
+        target = tmp_path / "target.json"
+        target.write_text(json.dumps(["/refs/hg38.fa"]), encoding="utf-8")
+        link = tmp_path / "link.json"
+        link.symlink_to(target)
+        cases.append(link)
+
+    for bad_path in cases:
+        with pytest.raises(SystemExit) as exc:
+            module.main(
+                [
+                    "/data/sample.bam",
+                    "/cfg/config.toml",
+                    "--approved-online-only-file",
+                    str(bad_path),
+                ]
+            )
+        assert exc.value.code != 0
+    assert not called
