@@ -136,8 +136,8 @@ def test_regional_file_not_matching_its_pin_is_refused(
 
 
 @needs_htslib
-def test_regional_file_built_for_another_base_is_refused(
-    tmp_path, sample, regions, monkeypatch
+def test_regional_file_built_for_another_base_is_skipped(
+    tmp_path, sample, regions, monkeypatch, caplog
 ):
     other = dict(sample, sha256="f" * 64)
     monkeypatch.setattr(
@@ -145,8 +145,9 @@ def test_regional_file_built_for_another_base_is_refused(
     )
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     result = _run(sample, raw, outdir=tmp_path / "out")
-    assert result.exit_code != 0
-    assert result.error and "another version" in result.error.message
+    assert result.exit_code == 0, result.error
+    assert not _rows(tmp_path / "out" / "kit.ancestry.tsv", "regions")
+    assert "built for another version" in caplog.text
 
 
 @needs_htslib
@@ -249,3 +250,29 @@ def test_personal_report_shows_the_regions_largest_first(tmp_path, sample, regio
     assert "<h3>Regions</h3>" in html
     markdown = next(folder.glob("*_personal_report.md")).read_text(encoding="utf-8")
     assert "Regions:" in markdown
+
+
+@needs_htslib
+def test_cancelling_the_regional_download_cancels_the_run(
+    tmp_path, sample, monkeypatch
+):
+    monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+    token = api.CancelToken()
+    published = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+
+    def download(url, dest, *_args, **_kwargs):
+        if url == ancestry_reference.REGIONS_URL:
+            token.cancel()
+            return False
+        Path(dest).write_bytes(published.read_bytes())
+        return True
+
+    monkeypatch.setattr(ancestry_reference, "download_file", download)
+    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    params = api.AncestryAdmixtureParams(
+        input=raw, ref=tmp_path / "library", bootstrap=0, threads=2,
+        outdir=tmp_path / "out", download=True,
+    )  # fmt: skip
+    result = api.ancestry.admixture(params, cancel=token, check=False)
+    assert (result.status, result.exit_code) == ("cancelled", 130)
+    assert not (tmp_path / "out" / "kit.ancestry.tsv").exists()

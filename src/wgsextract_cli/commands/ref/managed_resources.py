@@ -455,14 +455,22 @@ def verify_resource(
                     "The regional ancestry reference is outside the library's "
                     "allowed folders."
                 )
-            ancestry_reference.load_regions(library)
+            if ancestry_reference.load_regions(library) is None:
+                raise WGSExtractError(
+                    "The regional ancestry reference was built for another "
+                    f"version of {ancestry_reference.NAME}."
+                )
         if ancestry_reference.painting_installed(library):
             if not _file(ancestry_reference.painting_path(library)):
                 raise WGSExtractError(
                     "The chromosome painting reference is outside the library's "
                     "allowed folders."
                 )
-            ancestry_reference.load_painting(library)
+            if ancestry_reference.load_painting(library) is None:
+                raise WGSExtractError(
+                    "The chromosome painting reference was built for another "
+                    f"version of {ancestry_reference.REGIONS_NAME}."
+                )
     elif kind == "bootstrap":
         _verify_bootstrap(library)
     elif kind == "ybrowse":
