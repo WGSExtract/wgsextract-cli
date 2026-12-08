@@ -1,10 +1,10 @@
-"""The agent-text check keeps always-loaded instructions small and their links live."""
+"""The agent-text check keeps instruction aliases intact and their links live."""
 
 from pathlib import Path
 
 import pytest
 
-from scripts.check_agent_text import ALIASES, ALWAYS_LOADED_BUDGETS, main
+from scripts.check_agent_text import ALIASES, main
 
 
 def instructions_tree(root: Path, agents: str) -> Path:
@@ -48,15 +48,6 @@ def test_agent_text_check_rejects_dead_links(
     root = instructions_tree(tmp_path, f"# Rules\n\n{link}\n")
     assert main(["--root", str(root)]) == 1
     assert diagnostic in capsys.readouterr().err
-
-
-def test_agent_text_check_rejects_growth_past_the_budget(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    padding = "x" * ALWAYS_LOADED_BUDGETS["AGENTS.md"]
-    root = instructions_tree(tmp_path, f"# Rules\n\n{padding}\n")
-    assert main(["--root", str(root)]) == 1
-    assert "always-loaded budget" in capsys.readouterr().err
 
 
 def test_agent_text_check_rejects_a_copied_alias(

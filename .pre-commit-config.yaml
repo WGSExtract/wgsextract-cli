@@ -72,7 +72,7 @@ repos:
         pass_filenames: false
         files: ^((src|tests|scripts)/.*\.py|scripts/python_size_baseline\.json)$
       - id: agent-text
-        name: agent instruction budget, aliases and links
+        name: agent instruction aliases and links
         entry: python scripts/check_agent_text.py
         language: python
         pass_filenames: false

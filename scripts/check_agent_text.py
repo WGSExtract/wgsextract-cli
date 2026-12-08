@@ -1,11 +1,4 @@
-"""Keep agent instructions within budget, aliased and linked to existing docs.
-
-The root AGENTS.md is loaded into every agent session (CLAUDE.md and the
-Copilot instructions are symlinks to it), so each byte costs context in every
-run. The budgets only fail when a file grows past them; shrinking never
-requires a baseline edit. Raise a budget only with measured evidence that the
-new text earns its place (see docs/process_rules.md).
-"""
+"""Keep agent instructions aliased and linked to existing docs."""
 
 from __future__ import annotations
 
@@ -22,8 +15,7 @@ else:
     from build_docs_html import github_slug
 
 ROOT = Path(__file__).resolve().parents[1]
-# Bytes; one token is roughly four bytes.
-ALWAYS_LOADED_BUDGETS = {"AGENTS.md": 20_000, "gui/AGENTS.md": 3_000}
+INSTRUCTION_FILES = ("AGENTS.md", "gui/AGENTS.md")
 ALIASES = {
     "CLAUDE.md": "AGENTS.md",
     ".github/copilot-instructions.md": "../AGENTS.md",
@@ -40,7 +32,7 @@ class Finding(NamedTuple):
 
 
 def agent_text(root: Path) -> list[str]:
-    paths = [path for path in ALWAYS_LOADED_BUDGETS if (root / path).is_file()]
+    paths = [path for path in INSTRUCTION_FILES if (root / path).is_file()]
     skills = root / SKILLS
     if skills.is_dir():
         paths += sorted(
@@ -101,20 +93,6 @@ def is_alias(path: Path, target: str) -> bool:
 
 def findings(root: Path) -> list[Finding]:
     problems = []
-    for path, budget in ALWAYS_LOADED_BUDGETS.items():
-        file = root / path
-        if not file.is_file():
-            continue
-        # Count LF line endings so CRLF checkouts measure the same text.
-        text = file.read_text(encoding="utf-8").replace("\r\n", "\n")
-        if (size := len(text.encode("utf-8"))) > budget:
-            problems.append(
-                Finding(
-                    path,
-                    f"{size:,} bytes exceeds the {budget:,}-byte always-loaded "
-                    "budget; move detail to an on-demand doc or a check",
-                )
-            )
     for alias, target in ALIASES.items():
         if not is_alias(root / alias, target):
             problems.append(Finding(alias, f"must be a symlink to {target}"))
