@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import path from "node:path";
 import type { LooseRecord } from "../../../shared/types.js";
 import { viewerResultLocus } from "../../../shared/viewer-result.js";
 import { isViewerBuild, resultSampleTrack } from "../../../shared/viewer-rows.js";
@@ -19,6 +20,24 @@ type LibrarySnapshot = {
     unlisted?: LibraryFile[];
 };
 
+// Bounds on one request's approvals: a path no longer than PATH_MAX.
+const maxApprovedOnlineOnly = 64;
+const maxApprovedPathLength = 4096;
+
+/** The online-only files the person approved after the viewer named them; nothing else online-only is read. */
+function approvedOnlineOnlyPaths(value: unknown): string[] {
+    if (value === undefined) return [];
+    if (Array.isArray(value) && value.length <= maxApprovedOnlineOnly &&
+        value.every((file: unknown): file is string => typeof file === "string" && file.length > 0 && file.length <= maxApprovedPathLength)) {
+        return value;
+    }
+    throw new HttpError(400, "Invalid online-only approvals.");
+}
+
+function onlineOnlyProblem(file: string) {
+    return { problem: "trackOnlineOnly", fileName: path.basename(file), onlineOnlyPaths: [file] };
+}
+
 /** Re-read provenance from the local CLI. The caller may choose a locus but no paths or reference. */
 export async function openContextViewer(body: LooseRecord, context: RequestHandlerContext, files: ViewerFiles, signal: AbortSignal) {
     const { fileId, jobId, outputIndex, locus, build } = body;
@@ -30,6 +49,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
     if (!library && !result && !jobInput) throw new HttpError(400, "Invalid viewer selection.");
     if (locus !== undefined && (typeof locus !== "string" || locus.length > 128)) throw new HttpError(400, "Invalid viewer locus.");
     if (build !== undefined && !isViewerBuild(build)) throw new HttpError(400, "Invalid viewer build.");
+    const approved = new Set(approvedOnlineOnlyPaths(body.approvedOnlineOnly));
     if (context.manifest.id !== "wgs-extract") throw new HttpError(403, "The viewer requires the WGS Extract bundle.");
     const jobServer = context.jobServer;
     const address = jobServer?.activeAddress();
@@ -55,7 +75,9 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             const file = [...people.filter((person) => !person.removed).flatMap((person) => person.files), ...unassigned]
                 .find((file) => file.id === fileId);
             if (file?.status === "being_made") return { problem: "trackUnavailable" };
-            if (file?.status === "online_only" && body.confirmOnlineOnly !== true) return { problem: "trackOnlineOnly" };
+            if (file?.status === "online_only" && file.location && !approved.has(file.location)) {
+                return onlineOnlyProblem(file.location);
+            }
             input = file?.location;
         } else if (result || jobInput) {
             const snapshot = await read(`/jobs/${jobId}`);
@@ -108,9 +130,11 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         const current = async () => !signal.aborted && !context.setupContextChanging && jobServer === context.jobServer &&
             jobServer.activeAddress() === address && key === (await viewerLibraries(context)).key;
         if (!await current()) return { problem: "libraryUnavailable" };
-        if (!library && body.confirmOnlineOnly !== true) {
+        // The track was approved as the Library or job named it; the script reads it by its canonical path.
+        const trackApproved = approved.has(input) || approved.has(requested);
+        if (!library && !trackApproved) {
             if (await isOnlineOnlyPath(requested, { signal, checkOnlineOnly: context.isOnlineOnlyPath })) {
-                return { problem: "trackOnlineOnly" };
+                return onlineOnlyProblem(requested);
             }
             const snapshot = await read("/library?include_unlisted=1");
             if (snapshot.ok) {
@@ -119,7 +143,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
                 for (const candidate of known) {
                     if (candidate.status === "online_only" && candidate.location &&
                         await sameViewerOutput(candidate.location, requested)) {
-                        return { problem: "trackOnlineOnly" };
+                        return onlineOnlyProblem(requested);
                     }
                 }
             } else {
@@ -127,7 +151,8 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             }
         }
         const opened = await openLibraryViewer(
-            requested, position, context, files, [], build, scopedPath, body.confirmOnlineOnly === true,
+            requested, position, context, files, [], build, scopedPath,
+            trackApproved ? [...new Set([...approved, requested])] : [...approved],
         );
         if ("id" in opened) {
             try {

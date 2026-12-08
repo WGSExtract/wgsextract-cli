@@ -229,7 +229,11 @@ def test_2253_vcf_reference_skips_online_only_fasta_and_retains_local_fallback(
     monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_viewer_run)
 
     result = module.resolve_reference(str(vcf), str(config))
-    assert result == {"problem": "trackOnlineOnly", "fileName": online_fa.name}
+    assert result == {
+        "problem": "trackOnlineOnly",
+        "fileName": online_fa.name,
+        "onlineOnlyPaths": [str(online_fa)],
+    }
     assert faidx_targets == []
     assert attempts == []
 
@@ -320,6 +324,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": fasta.name,
+            "onlineOnlyPaths": [str(fasta)],
         }
         assert attempts == []
 
@@ -332,6 +337,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": manifest.name,
+            "onlineOnlyPaths": [str(manifest)],
         }
         assert attempts == []
 
@@ -345,7 +351,9 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
             mp, {fasta.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
         )
         with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
-            module.resolve_reference(str(bam), str(config), allow_online_only=True)
+            module.resolve_reference(
+                str(bam), str(config), approved_online_only=[str(fasta)]
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -779,7 +787,7 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
 def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2253: confirming the primary file (allow_online_only=True) in viewer_reference
+    """#2253: approving the primary file in viewer_reference
     must not implicitly approve reads of optional online-only cytoband/gene tables
     during initial locus selection (both alignment and VCF fallback paths)."""
     module = _load_viewer_reference_module("viewer_reference_2253_optional_tables")
@@ -850,7 +858,9 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
     monkeypatch.setattr(viewer_region, "_first_mapped_position", lambda *_a: 1000)
 
     # Path 1 (viewer_reference.py:277): alignment primary confirmation.
-    bam_result = module.resolve_reference(str(bam), str(config), allow_online_only=True)
+    bam_result = module.resolve_reference(
+        str(bam), str(config), approved_online_only=[str(bam)]
+    )
     assert bam_result["fasta"] == str(fasta)
     assert bam_result["locus"].startswith("chr1:")
 
@@ -882,7 +892,9 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
         viewer_region, "_first_variant_record", lambda *_a: ("chr1", 50_000_000)
     )
 
-    vcf_result = module.resolve_reference(str(vcf), str(config), allow_online_only=True)
+    vcf_result = module.resolve_reference(
+        str(vcf), str(config), approved_online_only=[str(vcf)]
+    )
     assert vcf_result["fasta"] == str(fasta)
     assert vcf_result["locus"].startswith("chr1:")
     assert attempts == []

@@ -1,7 +1,10 @@
 """Resolve the viewer's reference locally using the CLI's sequence dictionary."""
 
+import argparse
 import json
-import sys
+import os
+from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -17,24 +20,99 @@ def mitochondrial_origin(fasta: str, lengths: dict[str, int]) -> str:
     return (mito_origin(sequence) or "unrecognised") if sequence else ""
 
 
-def _online_only_fasta_dependency(
-    fasta: str, *, include_fasta: bool = True, include_fai: bool = True
-) -> str | None:
-    from wgsextract_cli.core.paths import is_cloud_offline_path
+class OnlineOnlyApprovals:
+    """The online-only files the person was shown and approved. The viewer
+    reads no other online-only file: reading one downloads it."""
+
+    def __init__(self, paths: Iterable[str] = ()) -> None:
+        self._keys = {_online_only_key(path) for path in paths}
+
+    def allows(self, path: str | Path) -> bool:
+        return _online_only_key(path) in self._keys
+
+    def unapproved(self, paths: Iterable[Path]) -> list[Path]:
+        from wgsextract_cli.core.paths import is_cloud_offline_path
+
+        return [
+            path
+            for path in paths
+            if is_cloud_offline_path(path) and not self.allows(path)
+        ]
+
+
+def _online_only_key(path: str | Path) -> str:
+    return os.path.normcase(os.path.abspath(os.fspath(path)))
+
+
+def _online_only_problem(files: list[Path]) -> dict[str, Any]:
+    """Name every file to approve; the request that approves them proceeds."""
+    return {
+        "problem": "trackOnlineOnly",
+        "fileName": ", ".join(file.name for file in files),
+        "onlineOnlyPaths": [os.path.abspath(file) for file in files],
+    }
+
+
+def _sampled_files(fasta: str) -> list[Path]:
+    """The files VCF detection reads to sample a candidate FASTA, index first."""
+    files = [Path(f"{fasta}.fai"), Path(fasta)]
+    if fasta.lower().endswith((".gz", ".bgz", ".bgzf")):
+        files.append(Path(f"{fasta}.gzi"))
+    return files
+
+
+def _fasta_files(fasta: str, *, dictionary: bool = False) -> list[Path]:
+    """Every file the viewer reads for a FASTA it selects, index first."""
+    from wgsextract_cli.core.ref_library.assets import reference_dict_path
     from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
-    candidates: list[Path] = []
-    if include_fai:
-        candidates.append(Path(f"{fasta}.fai"))
-    if include_fasta:
-        candidates.append(Path(fasta))
-        if fasta.lower().endswith((".gz", ".bgz", ".bgzf")):
-            candidates.append(Path(f"{fasta}.gzi"))
-        candidates.append(manifest_path(Path(fasta)))
-    for candidate in candidates:
-        if is_cloud_offline_path(candidate):
-            return candidate.name
-    return None
+    files = [*_sampled_files(fasta), manifest_path(Path(fasta))]
+    if dictionary:
+        files.append(Path(reference_dict_path(fasta)))
+    return files
+
+
+def _candidate_index(
+    fasta: str, approvals: OnlineOnlyApprovals, *, dictionary: bool = False
+) -> tuple[dict[str, int] | None, list[Path]]:
+    """A candidate's contig lengths, or None when its index is online-only and
+    unapproved, with the candidate's files that still need approval."""
+    from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+
+    files = _fasta_files(fasta, dictionary=dictionary)
+    blocked = approvals.unapproved(files)
+    index = files[0]
+    if index in blocked:
+        return None, blocked
+    return read_fai_lengths(fasta, allow_online_only=approvals.allows(index)), blocked
+
+
+def _detection_blockers(root: str, approvals: OnlineOnlyApprovals) -> list[Path] | None:
+    """The unapproved online-only files VCF body sampling could read in the
+    genomes folder, or None when the folder can't be listed within bounds."""
+    from wgsextract_cli.core.ref_library.assets import (
+        ReferenceProbe,
+        is_fasta_path,
+        reference_genomes_dir,
+    )
+
+    folder = Path(reference_genomes_dir(root))
+    if not folder.is_dir():
+        return []
+    limit = ReferenceProbe().max_entries
+    try:
+        with os.scandir(folder) as listing:
+            names = [entry.name for entry in islice(listing, limit + 1)]
+    except OSError:
+        return None
+    if len(names) > limit:
+        return None
+    return [
+        file
+        for name in sorted(names)
+        if is_fasta_path(name)
+        for file in approvals.unapproved(_sampled_files(str(folder / name)))
+    ]
 
 
 def _vcf_fallback_fasta(
@@ -44,9 +122,8 @@ def _vcf_fallback_fasta(
     candidates: list[str | None],
     directories: list[Path],
     root: str,
-    *,
-    allow_online_only: bool = False,
-) -> tuple[tuple[str, dict[str, int]] | None, str | None]:
+    approvals: OnlineOnlyApprovals,
+) -> tuple[tuple[str, dict[str, int]] | None, list[Path]]:
     """Match an installed FASTA for a VCF using Basic Info's workspace build or
     layered VCF reference detection when exact ##contig equality doesn't match."""
     from wgsextract_cli.core import sample_workspace
@@ -56,7 +133,6 @@ def _vcf_fallback_fasta(
         canonical_build,
     )
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.ref_library.assets import read_fai_lengths
     from wgsextract_cli.core.utils import run_command
     from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
@@ -67,26 +143,19 @@ def _vcf_fallback_fasta(
         if fact and isinstance(fact.value, str):
             recorded_build = canonical_build(fact.value)
 
+    # Detection's one switch lets it read the input and every candidate it
+    # samples, so it's on only when none of those is online-only and unapproved.
+    blockers = _detection_blockers(root, approvals)
     detection = identify_vcf_reference(
         input_path,
         ref_lib_dir=root,
         header=header,
         allow_body_sampling=recorded_build is None,
-        allow_online_only=allow_online_only,
+        allow_online_only=blockers == [],
     )
     build = detection.build or recorded_build
     if not build:
-        if not allow_online_only:
-            for fasta in candidates:
-                if not fasta or not any(
-                    Path(fasta).resolve().is_relative_to(directory.resolve())
-                    for directory in directories
-                ):
-                    continue
-                offline = _online_only_fasta_dependency(fasta)
-                if offline is not None:
-                    return None, offline
-        return None, None
+        return None, blockers or []
 
     present_contigs: list[str] = []
     tabix = get_tool_path("tabix")
@@ -104,19 +173,17 @@ def _vcf_fallback_fasta(
             else "Num"
         )
 
-    online_only_dep: str | None = None
+    pending: list[Path] = []
     for fasta in candidates:
         if not fasta or not any(
             Path(fasta).resolve().is_relative_to(directory.resolve())
             for directory in directories
         ):
             continue
-        if not allow_online_only:
-            fai_offline = _online_only_fasta_dependency(fasta, include_fasta=False)
-            if fai_offline is not None:
-                online_only_dep = online_only_dep or fai_offline
-                continue
-        installed = read_fai_lengths(fasta, allow_online_only=allow_online_only)
+        installed, blocked = _candidate_index(fasta, approvals)
+        if installed is None:
+            pending = pending or blocked
+            continue
         if not installed:
             continue
         chr1 = next(
@@ -140,13 +207,11 @@ def _vcf_fallback_fasta(
             continue
         elif naming == "Num" and "1" not in installed:
             continue
-        if not allow_online_only:
-            fasta_offline = _online_only_fasta_dependency(fasta, include_fai=False)
-            if fasta_offline is not None:
-                online_only_dep = online_only_dep or fasta_offline
-                continue
-        return (fasta, installed), None
-    return None, online_only_dep
+        if blocked:
+            pending = pending or blocked
+            continue
+        return (fasta, installed), []
+    return None, pending
 
 
 def resolve_reference(
@@ -154,16 +219,14 @@ def resolve_reference(
     config_path: str,
     mito: bool = False,
     *,
-    allow_online_only: bool = False,
+    approved_online_only: Iterable[str] = (),
 ) -> dict[str, Any]:
     from wgsextract_cli.core.alignment.metadata import get_bam_header
     from wgsextract_cli.core.artifact_facts import index_paths
     from wgsextract_cli.core.config import reload_settings, set_config_path
     from wgsextract_cli.core.dependencies import get_tool_path
-    from wgsextract_cli.core.paths import is_cloud_offline_path
     from wgsextract_cli.core.ref_library.assets import (
         header_sequences,
-        read_fai_lengths,
         reference_dict_path,
         reference_fasta_candidates,
         reference_genomes_dir,
@@ -176,13 +239,15 @@ def resolve_reference(
 
     set_config_path(config_path)
     reload_settings()
+    approvals = OnlineOnlyApprovals(approved_online_only)
     is_cram = input_path.lower().endswith(".cram")
     is_alignment = is_cram or input_path.lower().endswith(".bam")
     kind = "cram" if is_cram else "bam" if is_alignment else "vcf"
-    if not allow_online_only:
-        for required in (input_path, *index_paths(input_path, kind)):
-            if is_cloud_offline_path(required):
-                return {"problem": "trackOnlineOnly", "fileName": Path(required).name}
+    track_blocked = approvals.unapproved(
+        [Path(input_path), *map(Path, index_paths(input_path, kind))]
+    )
+    if track_blocked:
+        return _online_only_problem(track_blocked)
     tool = get_tool_path("samtools" if is_alignment else "bcftools")
     if not tool:
         return {"problem": "headerToolMissing"}
@@ -218,10 +283,13 @@ def resolve_reference(
         )
     )
     unverified = False
-    online_only_dep: str | None = None
+    # The first skipped candidate's files to approve, if nothing local matches.
+    pending: list[Path] = []
     sequences = header_sequences(header)
     if is_cram and any(not row.get("M5") for row in sequences):
         return {"problem": "referenceUnverified"}
+    # Never compute a whole-genome dictionary or follow CRAM URs.
+    checks_dictionary = any(row.get("M5") for row in sequences)
     if lengths:
         for fasta in candidates:
             if not fasta or not any(
@@ -229,24 +297,23 @@ def resolve_reference(
                 for directory in directories
             ):
                 continue
-            if not allow_online_only:
-                fai_offline = _online_only_fasta_dependency(fasta, include_fasta=False)
-                if fai_offline is not None:
-                    online_only_dep = online_only_dep or fai_offline
-                    continue
-            installed = read_fai_lengths(fasta, allow_online_only=allow_online_only)
+            installed, blocked = _candidate_index(
+                fasta, approvals, dictionary=checks_dictionary
+            )
+            if installed is None:
+                pending = pending or blocked
+                continue
             if not all(
                 installed.get(name) == length for name, length in lengths.items()
             ):
                 continue
-            # Never compute a whole-genome dictionary or follow CRAM URs.
-            if any(row.get("M5") for row in sequences):
+            if checks_dictionary:
                 dictionary = Path(reference_dict_path(fasta))
                 if not dictionary.is_file():
                     unverified = True
                     continue
-                if not allow_online_only and is_cloud_offline_path(dictionary):
-                    online_only_dep = online_only_dep or dictionary.name
+                if dictionary in blocked:
+                    pending = pending or blocked
                     continue
                 checksums = {
                     row.get("SN"): row.get("M5", "").lower()
@@ -257,11 +324,9 @@ def resolve_reference(
                     for row in sequences
                 ):
                     continue
-            if not allow_online_only:
-                fasta_offline = _online_only_fasta_dependency(fasta, include_fai=False)
-                if fasta_offline is not None:
-                    online_only_dep = online_only_dep or fasta_offline
-                    continue
+            if blocked:
+                pending = pending or blocked
+                continue
             verify_if_recorded(Path(fasta))
             from viewer_region import choose_initial_locus
 
@@ -274,7 +339,7 @@ def resolve_reference(
                     tool,
                     is_alignment,
                     reflib_root=root,
-                    # Confirming the primary file does not approve optional online-only tables.
+                    # Approving files never approves optional online-only tables.
                     allow_online_only=False,
                 ),
                 # Only asked for rCRS-numbered positions, such as haplogroup variants.
@@ -283,16 +348,10 @@ def resolve_reference(
                 ),
             }
     if not is_alignment:
-        matched, fallback_offline = _vcf_fallback_fasta(
-            input_path,
-            header,
-            lengths,
-            candidates,
-            directories,
-            root,
-            allow_online_only=allow_online_only,
+        matched, fallback_pending = _vcf_fallback_fasta(
+            input_path, header, lengths, candidates, directories, root, approvals
         )
-        online_only_dep = online_only_dep or fallback_offline
+        pending = pending or fallback_pending
         if matched is not None:
             fasta, installed = matched
             verify_if_recorded(Path(fasta))
@@ -308,7 +367,7 @@ def resolve_reference(
                     tool,
                     False,
                     reflib_root=root,
-                    # Confirming the primary file does not approve optional online-only tables.
+                    # Approving files never approves optional online-only tables.
                     allow_online_only=False,
                 ),
                 **(
@@ -317,20 +376,35 @@ def resolve_reference(
                     else {}
                 ),
             }
-    if online_only_dep is not None:
-        return {"problem": "trackOnlineOnly", "fileName": online_only_dep}
+    if pending:
+        return _online_only_problem(pending)
     return {"problem": "referenceUnverified" if unverified else "referenceMissing"}
 
 
-if __name__ == "__main__":
-    flags = sys.argv[3:]
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input")
+    parser.add_argument("config")
+    parser.add_argument("--mito-origin", action="store_true")
+    parser.add_argument(
+        "--approved-online-only",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="an online-only file the person was shown and approved; repeatable",
+    )
+    args = parser.parse_args(argv)
     print(
         json.dumps(
             resolve_reference(
-                sys.argv[1],
-                sys.argv[2],
-                mito="--mito-origin" in flags,
-                allow_online_only="--allow-online-only" in flags,
+                args.input,
+                args.config,
+                mito=args.mito_origin,
+                approved_online_only=args.approved_online_only,
             )
         )
     )
+
+
+if __name__ == "__main__":
+    main()

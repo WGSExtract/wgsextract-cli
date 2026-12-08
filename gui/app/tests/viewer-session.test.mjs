@@ -289,9 +289,10 @@ test("Next honors the volume's native case rules and denies traversal even withi
     assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
 });
 
-test("#2223: contextual viewer checks online-only availability for result and job-input links and supports confirm-and-retry", async (t) => {
+test("#2223, #2368: contextual viewer names online-only files and reads only the approved paths", async (t) => {
     const f = await fixture(t);
     const fileId = "b".repeat(64);
+    const requested = await realpath(f.input);
     let resolverCalls = 0;
     const defaultRunProcess = f.context.runProcess;
     f.context.runProcess = async (script, args, options) => {
@@ -306,46 +307,48 @@ test("#2223: contextual viewer checks online-only availability for result and jo
         "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
         "/v1/jobs/in-job": { id: "in-job", status: "succeeded", result: { inputs: [{ role: "input", path: f.input, size_bytes: 5 }] } },
     });
-    for (const selection of [
-        { source: "library", fileId },
-        { source: "result", jobId: "res-job", outputIndex: 0 },
-        { source: "job-input", jobId: "in-job" },
-    ]) {
-        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly" });
+    const selections = [
+        [{ source: "library", fileId }, f.input],
+        [{ source: "result", jobId: "res-job", outputIndex: 0 }, requested],
+        [{ source: "job-input", jobId: "in-job" }, requested],
+    ];
+    for (const [selection, named] of selections) {
+        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly", fileName: "sample.bam", onlineOnlyPaths: [named] });
     }
     assert.equal(resolverCalls, 0);
+    assert.equal((await next({ source: "library", fileId, approvedOnlineOnly: "all" })).status, 400);
 
-    // Retrying with confirmOnlineOnly opens the viewer and forwards --allow-online-only.
+    // Retrying with the named path opens the viewer and forwards exactly the approved files.
     const seenFlags = [];
     f.context.runProcess = async (script, args, options) => {
         seenFlags.push(args.slice(2));
         return defaultRunProcess(script, args, options);
     };
-    for (const selection of [
-        { source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true },
-        { source: "job-input", jobId: "in-job", confirmOnlineOnly: true },
-    ]) {
-        const opened = await (await next(selection)).json();
+    for (const [selection, named] of selections) {
+        const opened = await (await next({ ...selection, approvedOnlineOnly: [named] })).json();
         assert.ok(opened.id && opened.files, opened.problem);
         await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
     }
-    assert.deepEqual(seenFlags, [["--allow-online-only"], ["--allow-online-only"]]);
+    const trackFlags = [...new Set([f.input, requested])].map((file) => `--approved-online-only=${file}`);
+    assert.deepEqual(seenFlags, [trackFlags, [`--approved-online-only=${requested}`], [`--approved-online-only=${requested}`]]);
 
-    // When a result/job-input file is evicted outside the library snapshot, viewer-reference catches it too.
+    // viewer-reference names a reference file the track's approval doesn't cover; approving it proceeds.
     const outsideNext = await contextViewer(t, f, {
         "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
     });
+    const dictionary = path.join(f.root, "reference", "hs38.dict");
     f.context.runProcess = async (script, args, options) => {
-        if (!args.includes("--allow-online-only")) {
-            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict" }), stderr: "" };
+        if (!args.includes(`--approved-online-only=${dictionary}`)) {
+            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] }), stderr: "" };
         }
         return defaultRunProcess(script, args, options);
     };
-    assert.deepEqual(
-        await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0 })).json(),
-        { problem: "trackOnlineOnly", fileName: "hs38.dict" },
-    );
-    const confirmed = await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true })).json();
+    const selection = { source: "result", jobId: "res-job", outputIndex: 0 };
+    const problem = await (await outsideNext(selection)).json();
+    assert.deepEqual(problem, { problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] });
+    const unrelated = await (await outsideNext({ ...selection, approvedOnlineOnly: [path.join(f.root, "reference", "other.dict")] })).json();
+    assert.deepEqual(unrelated, problem);
+    const confirmed = await (await outsideNext({ ...selection, approvedOnlineOnly: problem.onlineOnlyPaths })).json();
     assert.ok(confirmed.id && confirmed.files, confirmed.problem);
     await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
 });
@@ -1184,7 +1187,7 @@ test("#2253: local viewer track omits online-only optional annotation files with
     const next = await contextViewer(t, f, {
         "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }], unassigned: [] },
     });
-    const confirmed = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    const confirmed = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
     assertOptionalOmitted(confirmed);
     await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
 
@@ -1193,7 +1196,7 @@ test("#2253: local viewer track omits online-only optional annotation files with
     if (process.platform !== "win32") {
         for (const file of optionalPaths) await chmod(file, 0o644);
     }
-    const hydrated = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    const hydrated = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
     assert.equal(hydrated.problem, undefined);
     assert.equal(hydrated.files.genes.features.length, 1);
     assert.equal(hydrated.files.cytobands.features.length, 1);

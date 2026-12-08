@@ -11,6 +11,7 @@
   import { accessText } from "./text.ts";
   import { remoteViewerProblemMessage } from "./remote-viewer.ts";
   import {
+    approveOnlineOnly,
     resolveViewer,
     viewerFileProblem,
     viewerFormat,
@@ -52,10 +53,12 @@
   let iframeVersion = $state(0);
   let reopenedPosition = $state("");
   let onlineDialog = $state<HTMLDialogElement>();
-  let confirmedOnlineOnly = $state(false);
+  // Online-only files approved in this view: only the ones a problem named.
+  let approvedOnlineOnly: readonly string[] = [];
   const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
   const problemFile = $derived(result && "fileName" in result ? result.fileName : undefined);
+  const problemOnlineOnly = $derived(result && "onlineOnlyPaths" in result ? (result.onlineOnlyPaths ?? []) : []);
   const remoteSession = $derived(entry.source === "remote");
   const revoked = new SvelteSet<string>();
 
@@ -65,7 +68,7 @@
     void viewerPost("close", { id }, keepalive).catch(() => {});
   }
 
-  async function load(confirmOnlineOnly = confirmedOnlineOnly) {
+  async function load() {
     const attempt = ++request;
     if (session?.id) revoke(session.id);
     result = undefined;
@@ -83,7 +86,7 @@
         if (entry.source === "remote") revoke(entry.presentation.id);
         return;
       }
-      const opened = await resolveViewer(confirmOnlineOnly ? { ...entry, confirmOnlineOnly: true } : entry);
+      const opened = await resolveViewer(approveOnlineOnly(entry, approvedOnlineOnly));
       if (current && attempt === request) result = opened;
       else if ("id" in opened && opened.id) revoke(opened.id);
     } catch {
@@ -333,7 +336,7 @@
             t.problems.libraryUnavailable}
         </p>
         <div class="viewer-recovery">
-          {#if problem === "trackOnlineOnly"}
+          {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
             <button class="ui-button" data-size="small" type="button" onclick={() => onlineDialog?.showModal()}>
               {text.downloadAndContinue}
             </button>
@@ -355,13 +358,13 @@
         </div>
       </div>
     </div>
-    {#if problem === "trackOnlineOnly"}
+    {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
       <OnlineOnlyDialog
         bind:dialog={onlineDialog}
         name={problemFile ?? entry.name}
         confirm={() => {
-          confirmedOnlineOnly = true;
-          void load(true);
+          approvedOnlineOnly = [...approvedOnlineOnly, ...problemOnlineOnly];
+          void load();
         }}
       />
     {/if}
