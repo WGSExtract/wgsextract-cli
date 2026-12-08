@@ -12,6 +12,7 @@ import hashlib
 import json
 import random
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -195,28 +196,42 @@ def raw_23andme(sample: dict, path: Path) -> Path:
     return path
 
 
-def regions_file(fixture: dict, dest: Path, extra: int = 3, seed: int = 5) -> str:
+def regions_file(
+    fixture: dict,
+    dest: Path,
+    extra: int = 3,
+    seed: int = 5,
+    rows: Sequence[int] | None = None,
+) -> str:
     """A regional view for ``fixture``'s reference at ``dest``: its first seven
     regions are the K=7 components (so the person's regional shares are the
-    K=7 truth), then ``extra`` random ones. Returns its SHA-256."""
+    K=7 truth), then ``extra`` random ones. Returns its SHA-256.
+
+    With ``rows`` the file holds only those rows of the base reference and names
+    them itself, as the v2 view does; without it the file matches the base row
+    for row, as v1 does."""
     with np.load(fixture["reflib"] / "ancestry" / NAME) as data:
         p7 = data["P7"]
     rng = np.random.default_rng(seed)
     others = np.round(rng.beta(0.5, 0.5, size=(len(p7), extra)) * 65535)
     names = [f"Region {j + 1}" for j in range(7 + extra)]
+    p = np.concatenate([p7, others.astype(np.uint16)], axis=1)
     info = {
-        "version": 1,
+        "version": 1 if rows is None else 2,
         "base_sha256": fixture["sha256"],
         "regions": [
             {"name": name, "region": "AFR", "populations": {f"Pop{j}": 10}}
             for j, name in enumerate(names)
         ],
     }
+    arrays: dict[str, np.ndarray] = {"info": np.array(json.dumps(info))}
+    if rows is None:
+        arrays["P"] = p
+    else:
+        picked = np.array(sorted(rows), dtype=np.int32)
+        arrays["P"] = p[picked]
+        arrays["rows"] = picked
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as f:
-        np.savez_compressed(
-            f,
-            P=np.concatenate([p7, others.astype(np.uint16)], axis=1),
-            info=np.array(json.dumps(info)),
-        )
+        np.savez_compressed(f, **arrays)
     return hashlib.sha256(dest.read_bytes()).hexdigest()

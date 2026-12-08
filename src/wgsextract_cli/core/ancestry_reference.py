@@ -145,18 +145,46 @@ class RegionalReference:
         with np.load(path, allow_pickle=False) as data:
             self._p = data["P"]
             self.info: dict[str, Any] = json.loads(str(data["info"]))
+            # v1 matches the base reference row for row. From v2 the file holds
+            # only the sites it shares with the base and names them itself.
+            self._rows = data["rows"] if "rows" in data.files else None
         self.path = path
 
     @property
     def version(self) -> int:
         return int(self.info["version"])
 
+    @property
+    def sites(self) -> int:
+        return int(self._p.shape[0])
+
     def frequencies(self) -> np.ndarray:
-        """(sites, regions) alt-allele frequency, rows as the base reference's."""
+        """(sites, regions) alt-allele frequency, rows as the file's own."""
         import numpy as np
 
         p: np.ndarray = self._p.astype(np.float64) / 65535.0
         return p
+
+    def select(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The frequencies for the base-reference ``rows`` a sample has data at,
+        and a mask saying which of those rows they are, so that the caller drops
+        the same rows from its genotype likelihoods.
+
+        A file that matches the base row for row uses all of them. One with its
+        own site list is intersected with the sample's, which is why the caller
+        must check how many sites are left before fitting.
+        """
+        import numpy as np
+
+        p = self.frequencies()
+        if self._rows is None:
+            return p[rows], np.ones(len(rows), dtype=bool)
+        order = np.argsort(self._rows)
+        sorted_rows = self._rows[order]
+        at = np.searchsorted(sorted_rows, rows)
+        at = np.clip(at, 0, len(sorted_rows) - 1)
+        used = sorted_rows[at] == rows
+        return p[order[at[used]]], used
 
     def components(self) -> list[Component]:
         """Each region, with its source populations (and their training

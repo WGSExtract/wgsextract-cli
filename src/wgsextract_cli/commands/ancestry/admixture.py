@@ -675,17 +675,32 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         for k, projection in projections.items()
     ]
     if regions is not None:
-        logging.info(f"Estimating regional proportions from {n:,} sites...")
-        views.append((
-            REGIONS_VIEW,
-            ancestry.project(
-                regions.frequencies()[genotypes.rows],
-                genotypes.likelihoods,
-                bootstrap=params.bootstrap,
-            ),
-            regions.components(),
-        ))  # fmt: skip
-    else:
+        p_regions, used = regions.select(genotypes.rows)
+        regional = int(used.sum())
+        if regional < MIN_SITES:
+            logging.warning(
+                f"Skipping the regional view: it shares only {regional:,} sites "
+                f"with this file ({MIN_SITES:,} are needed). The K=7 and K=12 "
+                "views are unaffected."
+            )
+        else:
+            if regional < WARN_SITES:
+                logging.warning(
+                    f"The regional view has {regional:,} sites here (under "
+                    f"{WARN_SITES:,}), so its intervals are wide; read a group of "
+                    "neighbouring regions together."
+                )
+            logging.info(f"Estimating regional proportions from {regional:,} sites...")
+            views.append((
+                REGIONS_VIEW,
+                ancestry.project(
+                    p_regions,
+                    genotypes.likelihoods[used],
+                    bootstrap=params.bootstrap,
+                ),
+                regions.components(),
+            ))  # fmt: skip
+    if regions is None:
         logging.info(
             "The regional view isn't installed; run 'wgsextract ref ancestry "
             "--install' (or add --download) to add it."
