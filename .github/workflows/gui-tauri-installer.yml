@@ -50,7 +50,8 @@ jobs:
           }
           exit 0
 
-      # The runner's account is an administrator, so the installer's default is an install for every user.
+      # The runner's account is an administrator, so the installer's default, run here with no scope flag,
+      # is an install for every user.
       - name: Validate the lifecycle installed for every user
         shell: pwsh
         timeout-minutes: 15
@@ -70,6 +71,16 @@ jobs:
         shell: pwsh
         timeout-minutes: 15
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -ReplaceCurrentUserInstall -LogDirectory tmp\tauri-lifecycle\replace-current-user
+
+      # A step killed at its time limit writes no summary, so keep the lifecycle logs.
+      - name: Upload lifecycle logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tauri-lifecycle-logs
+          path: gui/tmp/tauri-lifecycle/**
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload Tauri installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

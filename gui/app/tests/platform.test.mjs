@@ -369,7 +369,10 @@ test("Windows installer lifecycle runs installed for every user, for the current
   const workflow = await readFile(new URL("../../../.github/workflows/gui-tauri-installer.yml", import.meta.url), "utf8");
 
   // installMode "both": the installer takes MultiUser.nsh's scope flags, and its folder depends on the scope.
-  assert.match(lifecycle, /\$arguments = "\/S \/\$Scope"/);
+  // The plain AllUsers run passes none, so an elevated administrator's default must be an install for every user.
+  assert.match(lifecycle, /\$arguments = if \(\$DefaultScope\) \{ "\/S" \} else \{ "\/S \/\$Scope" \}/);
+  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers" -and -not \$ReplaceCurrentUserInstall/);
+  assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
   // Run in place of the self-copying uninstaller, so the lifecycle waits for the uninstall to finish.
   assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);
   assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);

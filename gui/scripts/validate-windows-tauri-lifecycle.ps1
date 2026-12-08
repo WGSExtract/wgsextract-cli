@@ -56,6 +56,9 @@ $CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\$ProductNam
 # Releases up to 0.14 installed for the current user only, here.
 $LegacyCurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA $ProductName
 $InstallDirectory = if ($InstallScope -eq "AllUsers") { $AllUsersInstallDirectory } else { $CurrentUserInstallDirectory }
+# An elevated administrator's default is an install for every user (#2154), as in a silent admin install or an
+# update, so the plain AllUsers run passes no scope flag.
+$InstallWithDefaultScope = $InstallScope -eq "AllUsers" -and -not $ReplaceCurrentUserInstall
 $UninstallKeyPath = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$ProductName"
 # Where the installer records the folder (MANUPRODUCTKEY) and installs the next time; a silent uninstall keeps
 # it. Its manufacturer is the second part of the identifier, dev.wgsextract-gui.
@@ -195,6 +198,7 @@ function Write-Summary {
         stages = $script:StageResults
         installScope = $InstallScope
         replaceCurrentUserInstall = [bool]$ReplaceCurrentUserInstall
+        installWithDefaultScope = $InstallWithDefaultScope
         installDirectory = $InstallDirectory
         workspaceDirectory = $WorkspaceDirectory
         setupLog = $SetupLog
@@ -438,11 +442,13 @@ function Install-App {
         [Parameter(Mandatory = $true)][string]$Scope,
         [Parameter(Mandatory = $true)][string]$Directory,
         [switch]$PassDirectory,
+        # Run the installer without a scope flag; the checks below prove it chose $Scope.
+        [switch]$DefaultScope,
         [string]$Name = "install"
     )
 
     $resolvedInstaller = Resolve-InstallerPath
-    $arguments = "/S /$Scope"
+    $arguments = if ($DefaultScope) { "/S" } else { "/S /$Scope" }
     if ($PassDirectory) {
         $arguments += " /D=$Directory"
     }
@@ -868,7 +874,9 @@ try {
             Install-App -Scope "CurrentUser" -Directory $LegacyCurrentUserInstallDirectory -PassDirectory -Name "install-current-user-copy"
         }
     }
-    Invoke-Stage -Name "install" -ScriptBlock { Install-App -Scope $InstallScope -Directory $InstallDirectory }
+    Invoke-Stage -Name "install" -ScriptBlock {
+        Install-App -Scope $InstallScope -Directory $InstallDirectory -DefaultScope:$InstallWithDefaultScope
+    }
     if ($ReplaceCurrentUserInstall) {
         Invoke-Stage -Name "current-user-copy-replaced" -ScriptBlock { Assert-CurrentUserCopyReplaced }
     }

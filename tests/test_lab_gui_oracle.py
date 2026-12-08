@@ -181,6 +181,30 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
     assert current.excuse_leftovers(added) == (added, [])
 
 
+def test_windows_app_is_expected_in_the_per_user_folder_the_installer_uses(tmp_path):
+    # Since #2154 a standard user's install goes to %LOCALAPPDATA%\Programs, not
+    # %LOCALAPPDATA%; the lifecycle check in CI asserts the installer's folder.
+    lifecycle = (
+        LAB_SCRIPTS.parents[1]
+        / "gui"
+        / "scripts"
+        / "validate-windows-tauri-lifecycle.ps1"
+    ).read_text(encoding="utf-8")
+    assert (
+        '$CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\\$ProductName"'
+        in lifecycle
+    )
+    app = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
+    assert f"file\t{app}/wgsextract-gui.exe" in gui_oracle.WINDOWS.installed
+
+    inventory = tmp_path / "inventory-after_uninstall.txt"
+    inventory.write_text("", encoding="utf-8")
+    evidence_mutations.WINDOWS_GUI_MUTATIONS["app-still-running"](tmp_path)
+    assert inventory.read_text(encoding="utf-8").splitlines() == [
+        f"proc\t{app}/node/node.exe"
+    ]
+
+
 @pytest.mark.parametrize(
     ("meta", "home"),
     [

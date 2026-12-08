@@ -74,7 +74,8 @@ MACOS_TAURI = replace(
     install_marker=_WORKSPACE_MARKER,
     emptied_preferences="/Library/Preferences/dev.wgsextract-gui.plist",
 )
-_WIN_APP = "C:/Users/lab user/AppData/Local/WGSExtract"
+# A standard user's install: for the current user, in FOLDERID_UserProgramFiles (#2154).
+_WIN_APP = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
 WINDOWS = AppPlatform(
     steps=[
         "download_installer",
