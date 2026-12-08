@@ -289,7 +289,9 @@ def main() -> None:
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
-        tests = moves.tests
+        # Pure-move selection replaces affected tests while cli=true suppresses
+        # docs_tests, so keep repository-wide guards explicitly (#2425).
+        tests = sorted({*moves.tests, *repository_guard_targets(paths)})
     if args.ready:
         tests = ready_test_selection(paths, tests)
     if args.print_tests:

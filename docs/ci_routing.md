@@ -860,9 +860,11 @@ They add no CLI lane, and a path read only by a guard doesn't start one. Alone
 they run in the documentation job (and in generic certification). A diff that
 touches CI paths runs them in the `ci-policy` job instead, because
 `ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
-With product changes the CLI lanes collect them, except that the Ubuntu
-symbol-mode impact gate (`scripts/ci_impact_gate.py`) can replace the selection
-with symbol candidates; the other OS lanes keep them unless certified. In the
+With product changes the CLI lanes collect them, including pure-move PRs
+(`scripts/ci_moves.py` / `scripts/ci_changes.py`) and the Ubuntu symbol-mode
+impact gate (`scripts/ci_impact_gate.py`, which inherits `docs_test_targets`
+into its shared set). Smoke-only OS lanes (`os_selection` when `cli=false`)
+omit them because `docs_tests` or `ci_tests` runs them instead. In the
 merge queue the documentation or `ci-policy` job runs them for non-CLI entries,
 and the queue smoke suite runs them whenever it has runners, so CLI entries
 scan the merged tree too. The selector cannot import a guard's skip rules, so
