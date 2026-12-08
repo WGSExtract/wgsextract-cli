@@ -102,11 +102,13 @@ PACKAGE_SMOKE_FILES = frozenset(
         "scripts/package_smoke.py",
     }
 )
-PACKAGE_BUILD_HOOK_MODULES = (
+PACKAGE_SMOKE_ROOT_MODULES = (
     "scripts.build_package_artifacts",
     "scripts.gen_server_openapi",
     HELP_INDEX,
+    CLI_MAIN,
 )
+PACKAGE_SMOKE_PREFIXES = ("src/wgsextract_cli/", "scripts/")
 
 
 def ci_path(path: str) -> bool:
@@ -587,7 +589,7 @@ def os_selection(
 
 
 def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool:
-    """True when build config, build hooks, or any module they reach changed."""
+    """True when build config, build hooks, CLI entry point, or reached modules changed."""
     if any(path in PACKAGE_SMOKE_FILES for path in paths):
         return True
     python_paths = [path for path in paths if path.endswith(".py")]
@@ -597,20 +599,20 @@ def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool
     graph = import_graph(root)
     by_path = selection_context(root).by_path
     reached: set[str] = set()
-    for hook in PACKAGE_BUILD_HOOK_MODULES:
-        if hook in graph.files:
-            reached.update(graph.reaches(hook, imports_only=True))
+    for root_module in PACKAGE_SMOKE_ROOT_MODULES:
+        if root_module in graph.files:
+            reached.update(graph.reaches(root_module, imports_only=True))
     unsafe_hook = bool(reached & graph.unsafe)
     for path in python_paths:
         module = by_path.get(path)
         if module is not None:
             if module in reached:
                 return True
-            if unsafe_hook and path.startswith(("src/wgsextract_cli/", "scripts/")):
+            if unsafe_hook and path.startswith(PACKAGE_SMOKE_PREFIXES):
                 return True
-        elif path.startswith("src/wgsextract_cli/"):
-            # Deleted or moved package modules fail open so broken hook imports
-            # are caught before release.
+        elif path.startswith(PACKAGE_SMOKE_PREFIXES):
+            # Deleted or moved package/script modules fail open so broken
+            # hook or entry-point imports are caught before release.
             return True
     return False
 

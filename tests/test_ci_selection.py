@@ -977,6 +977,7 @@ def test_2292_bare_helper_import_selects_its_importer(tmp_path: Path) -> None:
         ("src/wgsextract_cli/server/reference_probe.py", True),
         ("src/wgsextract_cli/core/bwa_mem2.py", True),
         ("src/wgsextract_cli/cli/help_index.py", True),
+        ("src/wgsextract_cli/main.py", True),
         ("docs/ci_routing.md", False),
         ("AGENTS.md", False),
         ("gui/app/shared/config.ts", False),
@@ -1009,6 +1010,20 @@ def test_2397_package_smoke_routes_build_config_hooks_and_reached_modules(
             ),
             True,
         ),
+        (
+            (
+                "src/wgsextract_cli/main.py",
+                "import unlisted_runtime_dep\nfrom . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n",
+            ),
+            True,
+        ),
+        (
+            (
+                "src/wgsextract_cli/entry_helper.py",
+                "import unlisted_runtime_dep\n\ndef boot() -> None:\n    pass\n",
+            ),
+            True,
+        ),
         (("docs/guide.md", "updated docs\n"), False),
         (("src/wgsextract_cli/isolated_worker.py", "VALUE = 2\n"), False),
     ],
@@ -1029,6 +1044,10 @@ def test_2397_router_cli_routes_package_smoke_from_git_diff(
                 "from wgsextract_cli.server.http_api import openapi_document\n"
             ),
             "src/wgsextract_cli/__init__.py": "",
+            "src/wgsextract_cli/main.py": (
+                "from . import entry_helper\n\ndef main() -> None:\n    entry_helper.boot()\n"
+            ),
+            "src/wgsextract_cli/entry_helper.py": "def boot() -> None:\n    pass\n",
             "src/wgsextract_cli/server/__init__.py": "",
             "src/wgsextract_cli/server/http_api.py": (
                 "from . import reference_probe\n"
@@ -1060,6 +1079,12 @@ def test_2397_router_cli_routes_package_smoke_from_git_diff(
     )
     assert ready_output["package_smoke"] == str(expected).lower()
 
+    queue_output = dict(
+        line.split("=", 1)
+        for line in run_router(tmp_path, base, "--queue").splitlines()
+    )
+    assert queue_output["package_smoke"] == str(expected).lower()
+
     draft_output = dict(
         line.split("=", 1)
         for line in run_router(tmp_path, base, "--draft").splitlines()
@@ -1067,24 +1092,32 @@ def test_2397_router_cli_routes_package_smoke_from_git_diff(
     assert draft_output["package_smoke"] == "false"
 
 
-def test_2397_deleted_package_module_fails_open_to_package_smoke(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("deleted_paths", "expected"),
+    [
+        (["src/wgsextract_cli/server/deleted_module.py"], True),
+        (["scripts/json_lines.py"], True),
+        (["scripts/json_lines.py", "scripts/json_lines_v2.py"], True),
+        (["tests/deleted_test.py"], False),
+    ],
+)
+def test_2397_deleted_package_or_script_module_fails_open_to_package_smoke(
+    tmp_path: Path, deleted_paths: list[str], expected: bool
 ) -> None:
     root = repository(
         tmp_path,
         {
-            "scripts/gen_server_openapi.py": "from wgsextract_cli.server import http_api\n",
+            "scripts/gen_server_openapi.py": (
+                "from scripts.json_lines import dump_json\n"
+                "from wgsextract_cli.server import http_api\n"
+            ),
+            "scripts/json_lines_v2.py": "def dump_json() -> None:\n    pass\n",
             "src/wgsextract_cli/__init__.py": "",
             "src/wgsextract_cli/server/__init__.py": "",
             "src/wgsextract_cli/server/http_api.py": "X = 1\n",
         },
     )
-    assert (
-        package_smoke_required(
-            ["src/wgsextract_cli/server/deleted_module.py"], repository=root
-        )
-        is True
-    )
+    assert package_smoke_required(deleted_paths, repository=root) is expected
 
 
 def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
@@ -1093,6 +1126,8 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
     job = workflow.split("\n  package-smoke:\n", 1)[1].split("\n  pages:\n", 1)[0]
     assert "github.event.pull_request.draft != true" in job
     assert "needs.changes.outputs.package_smoke == 'true'" in job
+    assert "event_name == 'pull_request'" not in job
+    assert "event_name != 'merge_group'" not in job
     assert "pixi run -e dev --no-install package-smoke" in job
     for gate in ("ready-gate", "required"):
         block = workflow.split(f"\n  {gate}:\n", 1)[1].split("\n  required:\n", 1)[0]
