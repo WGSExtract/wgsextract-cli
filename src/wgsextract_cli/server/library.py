@@ -135,8 +135,12 @@ def _header_only(path: Path, size: int) -> bool:
     return True
 
 
-def _linked(info: os.stat_result) -> bool:
+def is_linked(info: os.stat_result) -> bool:
+    """Return True for symlinks and link or unknown Windows reparse points."""
     return is_reparse_link(info)
+
+
+_linked = is_linked
 
 
 def _file_info(path: Path, entry_info: os.stat_result) -> os.stat_result | None:

@@ -205,6 +205,11 @@ class LibraryRegistry:
                 pass
         return scanned
 
+    def read_registry(self) -> Registry:
+        """Return a consistent snapshot of the persisted registry."""
+        with self.lock:
+            return self._read()
+
     def _read(self) -> Registry:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
