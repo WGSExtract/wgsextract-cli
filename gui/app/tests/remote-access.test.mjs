@@ -2136,7 +2136,10 @@ test("#2273: a store that reloads its file keeps pending revocations out until a
 
 let activeStoreFileIoPatch;
 
-/** Fails or holds renames onto one store file and fails or holds one read of it, so a test can order a load against a write. */
+/**
+ * Fails or holds renames onto one store file and fails or holds one read of it, so a test can order a load against a
+ * write. Setting `failingReadCode` fails every read of it until it is cleared.
+ */
 function controlStoreFileIo(t, file) {
     if (!activeStoreFileIoPatch) {
         const require = createRequire(import.meta.url);
@@ -2193,6 +2196,7 @@ function controlStoreFileIo(t, file) {
     let readFailureCode;
     const control = {
         failRenames: false,
+        failingReadCode: undefined,
         failNextRead(code) {
             readFailureCode = code;
         },
@@ -2224,9 +2228,9 @@ function controlStoreFileIo(t, file) {
             return hold;
         },
         hasReadHold: () => Boolean(readHold),
-        hasReadFailure: () => Boolean(readFailureCode),
+        hasReadFailure: () => Boolean(readFailureCode ?? control.failingReadCode),
         takeReadFailure() {
-            const code = readFailureCode;
+            const code = readFailureCode ?? control.failingReadCode;
             readFailureCode = undefined;
             return code;
         },
@@ -2305,6 +2309,12 @@ test("#2334: a store reload that overlaps a revocation retry to the same file ca
     assert.equal(store.hasPendingRevocations(), false);
     assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
 });
+
+/** Matches the error a store file that can't be read or parsed fails a session change with; `causeCode` is its read error. */
+function isUnreadableStoreError(causeCode) {
+    return (error) => error.code === "remote_session_store_unreadable"
+        && (causeCode === undefined || error.cause?.code === causeCode);
+}
 
 /** Creates a store over switchable files: secondFile has one session, and firstFile is loaded with an earlier-expiring and a live session. */
 async function setupSwitchableSessionStores(t) {
@@ -2544,7 +2554,7 @@ test("#2358: a read error on the original store file fails the logout and keeps 
     firstIo.failNextRead("EBUSY");
 
     setStoreFile(secondFile);
-    await assert.rejects(() => store.revokeSession(live.session.id), { code: "EBUSY" });
+    await assert.rejects(() => store.revokeSession(live.session.id), isUnreadableStoreError("EBUSY"));
     assert.equal(store.hasPendingRevocations(), true, "An unreadable store file must not drop the revocation");
     assert.ok((await readIds(firstFile)).includes(live.session.id));
     setStoreFile(firstFile);
@@ -2610,6 +2620,8 @@ async function reloadFirstStoreDuringReadError(t, stores) {
     setStoreFile(firstFile);
     firstIo.failNextRead("EBUSY");
     assert.deepEqual(await store.listSessions(fp), [], "An unreadable store file must authenticate no session");
+    // A failed read is retried on the next request, so fail that one too.
+    firstIo.failNextRead("EBUSY");
     assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
     assert.deepEqual((await readIds(firstFile)).sort(), [expiring.session.id, live.session.id].sort());
     setStoreFile(secondFile);
@@ -2638,7 +2650,7 @@ test("#2358: logout after a transient read error on a reloaded store revokes the
     const firstIo = await reloadFirstStoreDuringReadError(t, stores);
 
     firstIo.failNextRead("EBUSY");
-    await assert.rejects(() => store.revokeSession(live.session.id), { code: "EBUSY" });
+    await assert.rejects(() => store.revokeSession(live.session.id), isUnreadableStoreError("EBUSY"));
     assert.equal(store.hasPendingRevocations(), true, "An unreadable store file must not drop the revocation");
     assert.ok((await readIds(firstFile)).includes(live.session.id));
 
@@ -2650,6 +2662,111 @@ test("#2358: logout after a transient read error on a reloaded store revokes the
     const restarted = new RemoteAccessStore({ storePath: () => firstFile });
     assert.equal(await restarted.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
 });
+
+test("#2377: revoking one session after a failed reload of the active store rewrites its file and keeps the other session", async (t) => {
+    const { firstFile, secondFile, fp, store, second, expiring, live, setStoreFile, readIds } = await setupSwitchableSessionStores(t);
+    const firstIo = controlStoreFileIo(t, firstFile);
+    setStoreFile(secondFile);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+    setStoreFile(firstFile);
+    firstIo.failNextRead("EBUSY");
+    assert.deepEqual(await store.listSessions(fp), [], "An unreadable store file must authenticate no session");
+
+    // The reload inside the revocation fails again, so the revocation rewrites the file from disk, not from memory.
+    firstIo.failNextRead("EBUSY");
+    assert.equal(await store.revokeSession(live.session.id), true);
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    assert.equal((await store.authenticate(`wgse_session=${expiring.cookieValue}`, fp))?.id, expiring.session.id);
+    assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+    assert.deepEqual(await readIds(secondFile), [second.session.id]);
+});
+
+/** Kinds of active store file a reload can't read: a persistent read error, and contents that aren't a session list. */
+const unreadableActiveStores = {
+    "an unreadable": {
+        causeCode: "EBUSY",
+        break: (io) => { io.failingReadCode = "EBUSY"; },
+        repair: (io) => { io.failingReadCode = undefined; },
+    },
+    "a corrupt": {
+        causeCode: undefined,
+        break: async (_io, file) => { await writeFile(file, "[{\"id\": truncated"); },
+        repair: async (_io, file, bytes) => { await writeFile(file, bytes); },
+    },
+};
+
+/** Loads the first store, switches to the second, then makes the first unreadable and switches back to reload it. */
+async function reloadUnreadableActiveStore(t, stores, kind) {
+    const { firstFile, secondFile, fp, store, second, setStoreFile } = stores;
+    const firstIo = controlStoreFileIo(t, firstFile);
+    const originalBytes = await readFile(firstFile);
+    setStoreFile(secondFile);
+    assert.deepEqual((await store.listSessions(fp)).map((s) => s.id), [second.session.id]);
+    await kind.break(firstIo, firstFile);
+    // Read the bytes synchronously: the test's own readFile goes through the failing read control too.
+    const brokenBytes = readFileSync(firstFile);
+    setStoreFile(firstFile);
+    assert.deepEqual(await store.listSessions(fp), [], "A store file that can't be read must authenticate no session");
+    return {
+        assertUnchanged: (message) => assert.deepEqual(readFileSync(firstFile), brokenBytes, message),
+        repair: () => kind.repair(firstIo, firstFile, originalBytes),
+    };
+}
+
+for (const [label, kind] of Object.entries(unreadableActiveStores)) {
+    test(`#2377: with ${label} active store, revoking one session fails without writing and other sessions stay valid`, async (t) => {
+        const stores = await setupSwitchableSessionStores(t);
+        const { firstFile, fp, store, expiring, live, readIds } = stores;
+        const active = await reloadUnreadableActiveStore(t, stores, kind);
+
+        await assert.rejects(() => store.revokeSession(live.session.id), isUnreadableStoreError(kind.causeCode));
+        active.assertUnchanged("A failed revocation must not write over a store file it couldn't read");
+        assert.equal(store.hasPendingRevocations(), true, "The revocation stays pending until the store file can be read");
+
+        await active.repair();
+        assert.equal((await store.authenticate(`wgse_session=${expiring.cookieValue}`, fp))?.id, expiring.session.id);
+        assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+        await store.flushPendingRevocations();
+        assert.equal(store.hasPendingRevocations(), false);
+        assert.deepEqual(await readIds(firstFile), [expiring.session.id]);
+    });
+
+    test(`#2377: with ${label} active store, Sign out all fails without writing it and still signs out the other stores`, async (t) => {
+        const stores = await setupSwitchableSessionStores(t);
+        const { firstFile, secondFile, fp, store, second, expiring, live, readIds } = stores;
+        const active = await reloadUnreadableActiveStore(t, stores, kind);
+
+        await assert.rejects(() => store.revokeAll(), isUnreadableStoreError(kind.causeCode));
+        active.assertUnchanged("A failed Sign out all must not write over a store file it couldn't read");
+        assert.deepEqual(await readIds(secondFile), [], "Sign out all still sweeps every other known store file");
+
+        await active.repair();
+        for (const session of [expiring, live, second]) {
+            assert.equal(await store.authenticate(`wgse_session=${session.cookieValue}`, fp), undefined);
+        }
+        await store.flushPendingRevocations();
+        assert.deepEqual(await readIds(firstFile), []);
+    });
+
+    test(`#2377: with ${label} active store, a new or refreshed session fails without writing it`, async (t) => {
+        const stores = await setupSwitchableSessionStores(t);
+        const { firstFile, fp, store, expiring, live, setNowMs, readIds } = stores;
+        const active = await reloadUnreadableActiveStore(t, stores, kind);
+
+        await assert.rejects(() => store.createSession(fp, "Mozilla/5.0 (iPad) Safari/604.1"), isUnreadableStoreError(kind.causeCode));
+        // A minute later a valid session's last-seen time would be saved, but the unreadable file authenticates none.
+        setNowMs(Date.parse("2026-06-02T00:01:00.000Z"));
+        assert.equal(await store.authenticate(`wgse_session=${live.cookieValue}`, fp), undefined);
+        await store.sweepExpired();
+        active.assertUnchanged("No session change may write over a store file it couldn't read");
+        assert.equal(store.hasPendingRevocations(), false);
+
+        await active.repair();
+        assert.equal((await store.authenticate(`wgse_session=${live.cookieValue}`, fp))?.id, live.session.id);
+        assert.deepEqual((await readIds(firstFile)).sort(), [expiring.session.id, live.session.id].sort());
+    });
+}
 
 test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
     let env;
