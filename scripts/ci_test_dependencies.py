@@ -190,6 +190,13 @@ TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
     "justfile": ("tests/test_command_renames.py",),
 }
 
+# Tests that scan every repository text file, Markdown included. #2386's
+# gui/next/tests/*.ts-only change merged red main because no import or literal
+# input selected the retired-command scan (#2425). The selector must not import
+# their skip rules, so every changed path selects them; without a CLI lane
+# they run in the documentation lane.
+REPOSITORY_GUARD_TESTS = ("tests/test_command_renames.py",)
+
 
 def schema_path(path: str) -> bool:
     return fnmatch.fnmatchcase(path, SCHEMA_INPUTS)
@@ -231,6 +238,13 @@ def target_exists(target: str, repository: Path) -> bool:
     return (repository / target.split("::", 1)[0]).is_file()
 
 
+def repository_guard_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+    """Repository-wide scans run for any change."""
+    if not paths:
+        return []
+    return [test for test in REPOSITORY_GUARD_TESTS if target_exists(test, repository)]
+
+
 def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
     """Find source guards for the bounded merge-group smoke suite."""
     return {
@@ -262,11 +276,12 @@ def docs_test_targets(
     """Select light checks; a full CLI lane already collects all these tests."""
     if cli:
         return []
+    guards = repository_guard_targets(paths, repository=repository)
     present = [
         target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
     ]
     if not present:
-        return []
+        return guards
     selected = set()
     inputs = test_inputs(repository)
     for path in paths:
@@ -303,7 +318,7 @@ def docs_test_targets(
                 )
             ):
                 selected.add(target)
-    return [target for target in present if target in selected]
+    return [target for target in present if target in selected] + guards
 
 
 class TestInputs:

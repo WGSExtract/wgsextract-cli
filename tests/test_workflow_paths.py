@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_changes import routes
+from scripts.ci_test_dependencies import REPOSITORY_GUARD_TESTS, docs_test_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
 )
@@ -200,9 +201,9 @@ def test_review_911_inline_events_keep_unfiltered_pushes(
 def test_docs_fast_path_909_pr_prose_runs_only_area_checks(paths: list[str]) -> None:
     assert triggered_workflows(paths, "pull_request") == {"pr_ci.yml"}
     selected = routes(paths)
-    assert selected["docs"] == any(
-        path.startswith(("site_src/", "gui/site_src/")) for path in paths
-    )
+    # Prose runs only the repository-wide scans (#2425) in the docs lane.
+    assert selected["docs"]
+    assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
     assert not any(selected[area] for area in ("cli", "native"))
 
 

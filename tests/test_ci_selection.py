@@ -22,7 +22,11 @@ from scripts.ci_select_tests import (
     ready_test_selection,
     select_tests,
 )
-from scripts.ci_test_dependencies import ROOT, docs_test_targets
+from scripts.ci_test_dependencies import (
+    REPOSITORY_GUARD_TESTS,
+    ROOT,
+    docs_test_targets,
+)
 from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import run_router
 
@@ -614,8 +618,9 @@ def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     paths = ["docs/data/configuration-guide.md"]
     assert routes(paths)["docs"]
     assert not routes(paths)["cli"]
-    assert docs_test_targets(paths) == ["tests/test_site_references.py"]
-    assert select_tests(paths) == ["tests/test_site_references.py"]
+    expected = ["tests/test_site_references.py", *REPOSITORY_GUARD_TESTS]
+    assert docs_test_targets(paths) == expected
+    assert select_tests(paths) == sorted(expected)
 
 
 def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
@@ -629,9 +634,10 @@ def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
 
 def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
     paths = [".github/copilot-instructions.md", ".github/README.md"]
-    assert select_tests(paths) == []
+    # Only the repository-wide scans (#2425), in the documentation lane.
+    assert select_tests(paths) == list(REPOSITORY_GUARD_TESTS)
     assert ci_test_targets(paths) == []
-    assert not any(routes(paths).values())
+    assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
 
 @pytest.mark.parametrize(
@@ -822,7 +828,7 @@ def test_2292_gui_python_selects_root_readers_of_its_area(
     selected = select_tests([path])
     assert selected != "all"
     assert readers <= set(selected)
-    assert routes([path])["cli"] == bool(selected)
+    assert routes([path])["cli"] == bool(set(selected) - set(REPOSITORY_GUARD_TESTS))
 
 
 def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
@@ -869,7 +875,8 @@ def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
 def test_2292_root_tool_config_selects_only_its_readers(
     path: str, readers: list[str]
 ) -> None:
-    assert select_tests([path]) == readers
+    # Repository-wide scans (#2425) run in the documentation lane on their own.
+    assert select_tests([path]) == sorted({*readers, *REPOSITORY_GUARD_TESTS})
     assert routes([path])["cli"] == bool(readers)
 
 
