@@ -58,47 +58,72 @@ class _StringConstants(ast.NodeTransformer):
         return node
 
 
-def literal_ci_tests(source: str) -> tuple[str, ...] | None:
-    """Read CI_TESTS from registry source as data, or None if it isn't a literal.
+REGISTRY_MAX_BYTES = 1_000_000
 
-    Earlier module-level string constants (such as SITE_SOURCE_TEST) are
-    substituted; anything else that needs evaluation fails closed.
+
+def _bound_names(node: ast.AST) -> set[str]:
+    """Names a node binds, or mentions anywhere inside an assignment target."""
+    if isinstance(node, ast.Name):
+        return set() if isinstance(node.ctx, ast.Load) else {node.id}
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return {node.name}
+    if isinstance(node, ast.alias):
+        return {(node.asname or node.name).split(".")[0]}
+    if isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+        return {node.name} if node.name else set()
+    if isinstance(node, ast.MatchMapping):
+        return {node.rest} if node.rest else set()
+    if isinstance(node, ast.Global | ast.Nonlocal):
+        return set(node.names)
+    targets: list[ast.expr]
+    if isinstance(node, ast.Assign | ast.Delete):
+        targets = node.targets
+    elif isinstance(
+        node,
+        ast.AugAssign
+        | ast.AnnAssign
+        | ast.For
+        | ast.AsyncFor
+        | ast.comprehension
+        | ast.NamedExpr,
+    ):
+        targets = [node.target]
+    elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+        targets = [node.optional_vars]
+    else:
+        return set()
+    return {
+        name.id
+        for target in targets
+        for name in ast.walk(target)
+        if isinstance(name, ast.Name)
+    }
+
+
+def _registry_expression(module: ast.Module) -> ast.expr | None:
+    """Return CI_TESTS's value with earlier string constants substituted.
+
+    The only accepted binding is one top-level ``CI_TESTS = ...``. A string
+    constant rebound by any other statement is dropped, so it fails closed.
     """
-    try:
-        module = ast.parse(source)
-    except SyntaxError:
-        return None
-    stores = [
-        node
-        for node in ast.walk(module)
-        if isinstance(node, ast.Name)
-        and node.id == "CI_TESTS"
-        and isinstance(node.ctx, ast.Store)
-    ]
-    if len(stores) != 1:
-        return None
+    binders = [node for node in ast.walk(module) if "CI_TESTS" in _bound_names(node)]
     constants: dict[str, str] = {}
-    registry: ast.expr | None = None
     for statement in module.body:
-        if isinstance(statement, ast.Assign):
-            targets = statement.targets
-        elif isinstance(statement, ast.AugAssign | ast.AnnAssign):
-            targets = [statement.target]
-        else:
-            continue
-        names = {
-            node.id
-            for target in targets
-            for node in ast.walk(target)
-            if isinstance(node, ast.Name)
-        }
-        if "CI_TESTS" in names:
-            if not isinstance(statement, ast.Assign) or len(targets) != 1:
-                return None
-            registry = _StringConstants(dict(constants)).visit(statement.value)
-        elif (
+        if (
             isinstance(statement, ast.Assign)
-            and all(isinstance(target, ast.Name) for target in targets)
+            and len(statement.targets) == 1
+            and isinstance(statement.targets[0], ast.Name)
+            and statement.targets[0].id == "CI_TESTS"
+        ):
+            target = statement.targets[0]
+            if any(node is not statement and node is not target for node in binders):
+                return None
+            value = _StringConstants(dict(constants)).visit(statement.value)
+            return value if isinstance(value, ast.expr) else None
+        names = {name for node in ast.walk(statement) for name in _bound_names(node)}
+        if (
+            isinstance(statement, ast.Assign)
+            and all(isinstance(target, ast.Name) for target in statement.targets)
             and isinstance(statement.value, ast.Constant)
             and isinstance(statement.value.value, str)
         ):
@@ -106,11 +131,24 @@ def literal_ci_tests(source: str) -> tuple[str, ...] | None:
         else:
             for name in names:
                 constants.pop(name, None)
-    if registry is None:
+    return None
+
+
+def literal_ci_tests(source: bytes) -> tuple[str, ...] | None:
+    """Read CI_TESTS from registry source as data, or None if it isn't a literal.
+
+    Earlier module-level string constants (such as SITE_SOURCE_TEST) are
+    substituted; anything else that needs evaluation fails closed, as does
+    source over REGISTRY_MAX_BYTES or not in UTF-8.
+    """
+    if len(source) > REGISTRY_MAX_BYTES:
         return None
     try:
+        registry = _registry_expression(ast.parse(source.decode("utf-8")))
+        if registry is None:
+            return None
         tests = ast.literal_eval(registry)
-    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError):
         return None
     if not isinstance(tests, tuple | list) or not all(
         isinstance(test, str) for test in tests
@@ -128,11 +166,7 @@ def head_ci_tests(head: str) -> tuple[str, ...] | None:
     )
     if result.returncode != 0:
         return None
-    try:
-        source = result.stdout.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    return literal_ci_tests(source)
+    return literal_ci_tests(result.stdout)
 
 
 def main() -> None:

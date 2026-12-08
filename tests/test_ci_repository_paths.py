@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_repository_paths import CI_TEST_REGISTRY, literal_ci_tests
+from scripts.ci_repository_paths import (
+    CI_TEST_REGISTRY,
+    REGISTRY_MAX_BYTES,
+    literal_ci_tests,
+)
 from scripts.ci_select_tests import CI_TESTS
 from scripts.ci_test_dependencies import ROOT
 from tests.ci_routing_helpers import run_router, stage_router
@@ -102,8 +106,44 @@ def commit_new_ci_test(root: Path, edit_registry: Callable[[str], str]) -> None:
 
 
 def test_2384_main_ci_test_registry_stays_readable_as_data() -> None:
-    source = (ROOT / CI_TEST_REGISTRY).read_text(encoding="utf-8")
+    source = (ROOT / CI_TEST_REGISTRY).read_bytes()
     assert literal_ci_tests(source) == CI_TESTS
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(b'CI_TESTS = "tests/test_ci_a.py"\n', id="bare-string"),
+        pytest.param(b'CI_TESTS = {"tests/test_ci_a.py"}\n', id="set"),
+        pytest.param(b'CI_TESTS = ("tests/test_ci_a.py", 1)\n', id="non-string"),
+        pytest.param(b'CI_TESTS = ("a",)\nCI_TESTS = ("b",)\n', id="two-stores"),
+        pytest.param(b'CI_TESTS: tuple[str, ...] = ("a",)\n', id="annotated"),
+        pytest.param(b'CI_TESTS = ()\nCI_TESTS += ("a",)\n', id="augmented"),
+        pytest.param(b'CI_TESTS, = (("a",),)\n', id="tuple-unpack"),
+        pytest.param(
+            b'CI_TESTS = ("a",)\n_d = {}\n_d[CI_TESTS] = ("b",)\n', id="subscript"
+        ),
+        pytest.param(b'A = "a"\nA = 1\nCI_TESTS = (A,)\n', id="rebound-int"),
+        pytest.param(
+            b'A = "a"\nimport os as A\nCI_TESTS = (A,)\n', id="rebound-import"
+        ),
+        pytest.param(b'A = "a"\ndef A(): pass\nCI_TESTS = (A,)\n', id="rebound-def"),
+        pytest.param(
+            b'A = "a"\nfor A in "b": pass\nCI_TESTS = (A,)\n', id="rebound-for"
+        ),
+        pytest.param(
+            b'A = "a"\nwith open("f") as A: pass\nCI_TESTS = (A,)\n', id="rebound-with"
+        ),
+        pytest.param(b'CI_TESTS = ("\xff",)\n', id="non-utf8"),
+        pytest.param(b"CI_TESTS = (\n", id="syntax-error"),
+        pytest.param(b'CI_TESTS = ("a"' + b' + ""' * 1000 + b",)\n", id="deep-chain"),
+        pytest.param(
+            b'CI_TESTS = ("a",)\n#' + b"x" * REGISTRY_MAX_BYTES + b"\n", id="oversize"
+        ),
+    ],
+)
+def test_2384_head_registry_reader_fails_closed(source: bytes) -> None:
+    assert literal_ci_tests(source) is None
 
 
 def test_2384_ready_router_accepts_a_ci_test_registered_by_the_head(
