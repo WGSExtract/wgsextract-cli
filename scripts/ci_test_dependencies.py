@@ -12,7 +12,7 @@ import fnmatch
 import os
 import sys
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Container, Iterator
 from functools import cache
 from pathlib import Path
 from typing import TypeAlias
@@ -330,7 +330,7 @@ class TestInputs:
         root: Path,
         test: Path,
         tree: ast.Module,
-        top_directories: frozenset[str],
+        top_directories: Container[str],
     ) -> None:
         self.root = root
         self.test = test
@@ -432,11 +432,29 @@ class TestInputs:
         return None
 
 
-def _probe(root: Path, query: str) -> bool:
-    """Answer a recorded filesystem query: 'd:' is_dir, 'f:' is_file. An
-    absolute path in a query replaces ``root``."""
-    path = root / query[2:]
-    return path.is_dir() if query[0] == "d" else path.is_file()
+def _probe(root: Path, top_directories: frozenset[str], query: str) -> bool:
+    """Answer a recorded filesystem query: 'd:' is_dir, 'f:' is_file of a
+    path under ``root`` (an absolute one replaces it), 't:' whether a name is
+    a top-level folder."""
+    kind, name = query[0], query[2:]
+    if kind == "t":
+        return name in top_directories
+    path = root / name
+    return path.is_dir() if kind == "d" else path.is_file()
+
+
+class _RecordedTopDirectories:
+    """Top-level folder names that record each membership question."""
+
+    def __init__(self, names: frozenset[str], probes: dict[str, bool]) -> None:
+        self.names = names
+        self.probes = probes
+
+    def __contains__(self, name: object) -> bool:
+        answer = name in self.names
+        if isinstance(name, str):
+            self.probes["t:" + name] = answer
+        return answer
 
 
 @cache
@@ -450,10 +468,11 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
     )
     tests = sorted((root / "tests").rglob("*.py"))
     sources = {test: test.read_bytes() for test in tests}
+    # The scan's filesystem questions are recorded and checked again instead
+    # of keyed, so a checkout's clone (without ignored folders) shares it.
     key = digest(
         Path(__file__).read_bytes(),
         sys.version.encode(),
-        "\0".join(sorted(top_directories)).encode(),
         *(
             part
             for test, source in sources.items()
@@ -461,30 +480,38 @@ def test_inputs(root: Path = ROOT) -> dict[str, frozenset[str]]:
         ),
     )
 
+    def answer(query: str) -> bool:
+        return _probe(root, top_directories, query)
+
     def build() -> tuple[dict[str, list[str]], dict[str, bool]]:
         probes: dict[str, bool] = {}
-        found = _scan_test_inputs(root, top_directories, sources, probes)
+        recorded = _RecordedTopDirectories(top_directories, probes)
+        found = _scan_test_inputs(root, recorded, sources, probes, answer)
         return {path: sorted(readers) for path, readers in found.items()}, probes
 
-    found = validated("test-inputs", key, build, lambda query: _probe(root, query))
+    found = validated("test-inputs", key, build, answer)
     return {path: frozenset(readers) for path, readers in found.items()}
 
 
 def _scan_test_inputs(
     root: Path,
-    top_directories: frozenset[str],
+    top_directories: Container[str],
     sources: dict[Path, bytes],
     probes: dict[str, bool],
+    answer: Callable[[str], bool],
 ) -> dict[str, set[str]]:
     """Scan test sources, recording each filesystem query in ``probes``."""
+    prefix = os.path.join(root, "")
 
     def ask(kind: str, path: Path) -> bool:
-        try:
-            query = f"{kind}:{path.relative_to(root).as_posix()}"
-        except ValueError:  # e.g. root.with_suffix(".py") for `from . import x`
-            query = f"{kind}:{path}"
+        text = str(path)
+        # A lexical relative path, as Path.relative_to gives, but cheaper.
+        if text.startswith(prefix):
+            query = f"{kind}:{text[len(prefix) :].replace(os.sep, '/')}"
+        else:  # e.g. root.with_suffix(".py") for `from . import x`
+            query = f"{kind}:{'.' if text == str(root) else text}"
         if query not in probes:
-            probes[query] = _probe(root, query)
+            probes[query] = answer(query)
         return probes[query]
 
     def is_dir(path: Path) -> bool:

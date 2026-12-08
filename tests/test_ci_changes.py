@@ -866,8 +866,12 @@ def _scans_repository(test: Path, source: str) -> bool:
     Known blind spots, none used in tests/ today: argument-less ``ROOT.walk()``,
     bare ``walk(ROOT)`` after ``from os import walk``, ``os.walk(str(ROOT))``,
     scans relative to the working directory, a ``ROOT`` imported from a helper,
-    scans inside ``async def`` and scans delegated to helper modules or scripts.
+    scans inside ``async def``, scans delegated to helper modules or scripts and
+    an ``ls-files`` literal written with escapes or split across literals.
     """
+    # Each scan below names walk/glob or the ls-files literal: skip the parse.
+    if not any(token in source for token in ("walk", "glob", "ls-files")):
+        return False
     tree = ast.parse(source)
     top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
     resolver = RepositoryInputs(ROOT, test, tree, top_directories)

@@ -8,7 +8,9 @@ import logging
 import os
 import re
 import shlex
+from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -114,16 +116,6 @@ _ALLOWED_PREFIXES = ("docs/release-notes/v",)
 # them in command/code/op/identifier contexts rather than bare prose.
 _ENGLISH_PHRASE_COMMANDS = frozenset({"panel audit"})
 _SINGLE_WORD_COMMANDS = frozenset({"align", "realign", "basecall"})
-# A literal in every alternative of _retired_patterns' phrase pattern.
-_PHRASE_ANCHORS = (
-    *_ENGLISH_PHRASE_COMMANDS,
-    "wgsextract ",
-    "/ops/",
-    "api.align",
-    "AlignParams",
-    "RealignParams",
-    "BasecallParams",
-)
 _HEALTH_PREFIX_RX = re.compile(r'["\']health["\']\s*,\s*$')
 
 
@@ -755,8 +747,23 @@ def test_migrate_paths_rewrites_phase2_reads_and_upgrades_v1_marker(
     assert subset_job["result"]["command"] == "reads subset"
 
 
+class _AnchoredPattern(NamedTuple):
+    """A pattern each of whose matches contains one of ``anchors``: text
+    without them is skipped instead of scanned."""
+
+    rx: re.Pattern[str]
+    anchors: tuple[str, ...]
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        if any(anchor in text for anchor in self.anchors):
+            yield from self.rx.finditer(text)
+
+
 def _retired_patterns() -> tuple[
-    re.Pattern[str], re.Pattern[str], re.Pattern[str], list[tuple[str, re.Pattern[str]]]
+    _AnchoredPattern,
+    _AnchoredPattern,
+    _AnchoredPattern,
+    list[tuple[str, re.Pattern[str]]],
 ]:
     unambiguous = [
         k
@@ -771,21 +778,27 @@ def _retired_patterns() -> tuple[
             return rf"(?<!health{re.escape(sep)}){re.escape(token)}"
         return re.escape(token)
 
-    cmd_rx = re.compile(
-        r"(?<![A-Za-z0-9_-])("
-        + "|".join(
-            _guard_new_prefix(k, " ")
-            for k in sorted(unambiguous, key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+    cmd_rx = _AnchoredPattern(
+        re.compile(
+            r"(?<![A-Za-z0-9_-])("
+            + "|".join(
+                _guard_new_prefix(k, " ")
+                for k in sorted(unambiguous, key=len, reverse=True)
+            )
+            + r")(?![A-Za-z0-9_/-])"
+        ),
+        tuple(unambiguous),
     )
-    op_rx = re.compile(
-        r"(?<![A-Za-z0-9_-])("
-        + "|".join(
-            _guard_new_prefix(k, "/")
-            for k in sorted(unambiguous_ops, key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+    op_rx = _AnchoredPattern(
+        re.compile(
+            r"(?<![A-Za-z0-9_-])("
+            + "|".join(
+                _guard_new_prefix(k, "/")
+                for k in sorted(unambiguous_ops, key=len, reverse=True)
+            )
+            + r")(?![A-Za-z0-9_/-])"
+        ),
+        tuple(unambiguous_ops),
     )
     phrase_parts = []
     for phrase in sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True):
@@ -795,7 +808,6 @@ def _retired_patterns() -> tuple[
     single_alt = "|".join(
         re.escape(w) for w in sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True)
     )
-    # Keep _PHRASE_ANCHORS listing a literal that each of these parts needs.
     phrase_parts.extend(
         [
             rf"(?<=wgsextract )(?:{single_alt})(?![A-Za-z0-9_/-])",
@@ -804,7 +816,17 @@ def _retired_patterns() -> tuple[
             r"(?<![A-Za-z0-9_])(?:AlignParams|RealignParams|BasecallParams)(?![A-Za-z0-9_])",
         ]
     )
-    phrase_rx = re.compile("|".join(phrase_parts))
+    # A literal that each part above contains.
+    phrase_anchors = (
+        *_ENGLISH_PHRASE_COMMANDS,
+        "wgsextract ",
+        "/ops/",
+        "api.align",
+        "AlignParams",
+        "RealignParams",
+        "BasecallParams",
+    )
+    phrase_rx = _AnchoredPattern(re.compile("|".join(phrase_parts)), phrase_anchors)
 
     pair_rxs: list[tuple[str, re.Pattern[str]]] = []
     for old in sorted(RENAMED_COMMANDS):
@@ -1030,11 +1052,10 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 hits.add(m.group(1))
             for m in op_rx.finditer(text):
                 hits.add(m.group(1))
-            # Each pattern needs a literal; skip the regex scan without it.
-            if any(anchor in text for anchor in _PHRASE_ANCHORS):
-                for m in phrase_rx.finditer(text):
-                    hits.add(m.group(0))
+            for m in phrase_rx.finditer(text):
+                hits.add(m.group(0))
             for label, rx in pair_rxs:
+                # Both quoted words must appear for the pattern to match.
                 if not all(
                     f'"{word}"' in text or f"'{word}'" in text for word in label.split()
                 ):
