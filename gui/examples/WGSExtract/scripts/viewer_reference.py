@@ -24,6 +24,9 @@ def mitochondrial_origin(fasta: str, lengths: dict[str, int]) -> str:
 # viewer-context.ts). A problem never names more files than this leaves room for.
 MAX_APPROVED_ONLINE_ONLY = 64
 
+# The most stdout openLibraryViewer (viewer-session.ts) reads from this script.
+MAX_RESPONSE_BYTES = 65_536
+
 
 class OnlineOnlyApprovals:
     """The online-only files the person was shown and approved. The viewer
@@ -57,14 +60,28 @@ def _online_only_problem(
     files: list[Path], approvals: OnlineOnlyApprovals
 ) -> dict[str, Any]:
     """Name every file to approve; the request that approves them proceeds,
-    unless it would carry more approvals than one request may."""
+    unless it would carry more approvals than one request may, or naming them
+    would print more than the viewer reads."""
     if approvals.count + len(files) > MAX_APPROVED_ONLINE_ONLY:
         return {"problem": "onlineOnlyTooMany"}
-    return {
+    problem = {
         "problem": "trackOnlineOnly",
         "fileName": ", ".join(file.name for file in files),
         "onlineOnlyPaths": [os.path.abspath(file) for file in files],
     }
+    if _printed_bytes(problem) > MAX_RESPONSE_BYTES:
+        return {"problem": "onlineOnlyTooMany"}
+    return problem
+
+
+def _response_text(response: dict[str, Any]) -> str:
+    return json.dumps(response)
+
+
+def _printed_bytes(response: dict[str, Any]) -> int:
+    """The bytes main prints for a response, with print's newline, which is
+    two bytes on Windows."""
+    return len(_response_text(response).encode("utf-8")) + len(os.linesep)
 
 
 def _sampled_files(fasta: str) -> list[Path]:
@@ -410,7 +427,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     print(
-        json.dumps(
+        _response_text(
             resolve_reference(
                 args.input,
                 args.config,

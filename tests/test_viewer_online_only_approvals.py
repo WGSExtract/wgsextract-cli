@@ -354,6 +354,47 @@ def test_2368_a_problem_never_names_more_files_than_one_request_may_approve(
     }
 
 
+def test_2368_naming_files_past_the_viewers_output_limit_reports_too_many(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from wgsextract_cli.core import vcf_reference
+
+    module = _load_viewer_reference_module("viewer_reference_2368_output")
+    _vcf_header_tools(monkeypatch, _VCF_HEADER)
+    monkeypatch.setattr(
+        vcf_reference,
+        "identify_vcf_reference",
+        lambda *_args, **_kw: SimpleNamespace(build=None, naming=None),
+    )
+    online_only: dict[int, tuple[int, int]] = {}
+    _patch_cloud_stats(monkeypatch, online_only)
+
+    def problem_for(folder: str, prefix: str) -> tuple[dict[str, Any], int]:
+        # 32 online-only FASTAs and their indexes: 64 files, as many as one
+        # request may approve.
+        genomes, config = _library(tmp_path / folder)
+        for number in range(32):
+            for file in _reference(genomes, f"{prefix}-{number:02d}.fa"):
+                online_only[file.stat().st_ino] = _ONLINE_ONLY
+        vcf = genomes.parent / "sample.vcf"
+        vcf.write_text(_VCF_HEADER, encoding="utf-8")
+        module.main([str(vcf), str(config)])
+        printed = capsys.readouterr().out
+        return json.loads(printed), len(printed.encode("utf-8"))
+
+    short, _size = problem_for("short", "hg38")
+    assert short["problem"] == "trackOnlineOnly"
+    assert len(short["onlineOnlyPaths"]) == 64
+
+    # json.dumps escapes each "é" to six bytes, so naming these 64 files would
+    # print more than openLibraryViewer's 65,536 bytes of stdout.
+    long_named, size = problem_for("long", "é" * 100)
+    assert long_named == {"problem": "onlineOnlyTooMany"}
+    assert size <= module.MAX_RESPONSE_BYTES
+
+
 def test_2368_approving_a_case_different_path_does_not_approve_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
