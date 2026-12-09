@@ -17,6 +17,10 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli.registration.mygenomes import register as register
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.genome_library import GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
@@ -37,7 +41,11 @@ from wgsextract_cli.core.mygenomes.plan import (
     set_primary,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
-from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline_path,
+    online_only_message,
+)
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -136,6 +144,7 @@ def _show_singlets(params: MyGenomesShowParams) -> None:
         human_output(f"  {row['tester']}: {row['path']}")
 
 
+@without_dataless_materialization()
 def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
@@ -172,12 +181,15 @@ def _report_changes(done: list[dict[str, Any]]) -> None:
         human_output("Nothing new to add.")
 
 
+@without_dataless_materialization()
 def run_import(params: MyGenomesImportParams) -> None:
     if is_cloud_offline_path(params.plan):
-        raise UsageError(online_only_message(params.plan))
+        raise OnlineOnlyError(params.plan)
     try:
         plan = json.loads(params.plan.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
+        if dataless_read_refused(e):
+            raise OnlineOnlyError(params.plan) from e
         raise UsageError(f"Can't read the plan {params.plan}: {e}") from None
     if isinstance(plan, dict) and isinstance(plan.get("details"), dict):
         plan = plan["details"]  # a whole 'scan --json' result
@@ -186,6 +198,7 @@ def run_import(params: MyGenomesImportParams) -> None:
     _report_changes(apply_plan(plan, params.library))
 
 
+@without_dataless_materialization()
 def run_add(params: MyGenomesAddParams) -> None:
     if params.entry is not None:
         target = entry(params.entry, params.library)
