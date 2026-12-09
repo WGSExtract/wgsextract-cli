@@ -1290,6 +1290,8 @@
 "next.data.field.output-profile" = "Perfil de saída CRAM"  # i18n-source-hash:f2731555
 "next.data.field.output-r2" = "FASTQ de saída da Leitura 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.pacbio" = "Leituras PacBio HiFi"  # i18n-source-hash:9f3558c7
+"next.data.field.paint" = "Pintura cromossômica"  # i18n-source-hash:021785df
+"next.data.field.paint-help" = "Também colorir cada trecho de cada cromossomo pela sua ancestralidade provável, por continente ou por região. Um BAM/CRAM ou gVCF é lido pelo seu FASTA diploide, criado primeiro quando não existir."  # i18n-source-hash:5faa2d0d
 "next.data.field.pairs" = "Tecido GTEx para pares"  # i18n-source-hash:b07f5f55
 "next.data.field.pairs-help" = "Usar os pares significativos do GTEx deste tecido em vez dos dados de mapeamento fino SuSiE."  # i18n-source-hash:5d7251c1
 "next.data.field.panel-audit-vcf-help" = "Um VCF, gVCF ou BCF anotado local."  # i18n-source-hash:700713df
