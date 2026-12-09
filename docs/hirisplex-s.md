@@ -24,19 +24,30 @@ gzip, or ZIP). Coordinates are supported on GRCh37, GRCh38 and T2T CHM13 v2.0
 primary autosomes, with or without the `chr` prefix. Use `--build` if the input
 has no assembly metadata or its build could only be guessed. Microarray files
 must match the marker's rsID and position; use files with forward-strand
-genotypes or a recognised vendor-strand correction.
+genotypes or a recognised vendor-strand correction. The strand-quirks
+catalogue cannot resolve the palindromic markers `rs1805009`, `rs16891982`,
+`rs6119471` and `rs1545397`. The export reports them as `NA` with an
+unknown-strand warning unless the file has a `# strand: forward` header
+line. Add this line only to a copy whose genotypes you have independently
+verified are on the forward strand for that build. A vendor name, its
+standard header, or matching positions do not establish probe orientation.
 
 The file `<input>_hirisplex-s.csv` follows the [calculator's upload
 template](https://hirisplex.erasmusmc.nl/examples/hirisplexs.csv): the header
 contains `sampleid` and 41 marker columns, and the single data row contains
 allele counts (`0`, `1`, `2`) or `NA`. The results list markers that are
 missing/unusable and those with low coverage separately; both are `NA` in the
-CSV. A BAM/CRAM or a VCF with sample depth at the site uses a default minimum
-of 10 reads (`--min-dp` overrides it). A VCF record without depth, a microarray
-file, or a diploid FASTA cannot be checked for low coverage. Only explicit
-VCF genotypes are read: an absent marker is not inferred to be homozygous
-reference, and gVCF blocks are not expanded. Filtered, ambiguous or
-unsupported calls also become `NA`.
+CSV. A BAM/CRAM or a VCF with usable sample depth at the site uses a default
+minimum of 10 reads (`--min-dp` overrides it). A VCF record without depth, a
+microarray file, or a diploid FASTA cannot be checked for low coverage.
+BAM/CRAM calls also require genotype quality of at least 20. The exporter
+uses the gap in genotype likelihoods (`PL`) for reference calls where
+bcftools does not emit `GQ`. The caller caps depth at 250 per input;
+`--min-dp` above 250 is rejected for BAM/CRAM. The pileup uses mapping quality of at least 10 and base quality
+of at least 13. VCF site filters other than `PASS` or `.` and sample-level
+`FORMAT/FT` values other than `PASS` make a genotype `NA` (the `FT` field
+may be absent). Absent SNPs, ambiguous calls and unsupported alleles are
+also `NA`; the exporter does not expand gVCF blocks into SNP genotypes.
 
 ## Panel sources and allele orientation
 
@@ -59,9 +70,16 @@ unsupported calls also become `NA`.
   and forward `G` for `rs6119471_C`, as the manual's strand note explains.
 - The panel has 40 SNPs plus the MC1R single-A insertion, `rs312262906`
   (N29insA, [merged into rs796296176](https://www.ncbi.nlm.nih.gov/snp/rs796296176)).
-  The export uses sequence-defined evidence for that insertion. A generic
-  microarray `I/D` genotype cannot identify which repeat allele was measured,
-  so that marker is `NA` for microarray files.
+  In VCF/BCF, the record must include an allele matching this insertion, or
+  explicitly call homozygous reference across the entire repeat and both
+  flanks (for example, a covering gVCF reference block or a spanning
+  all-sites record). SNP-only records and unrelated indels cannot establish
+  a zero dosage. For a BAM/CRAM zero dosage, usable reads from at least
+  `--min-dp` distinct fragments (and at least one even with `--min-dp 0`)
+  must span and match the repeat and both flanks without an indel there.
+  Coverage at individual bases is not enough. A generic microarray `I/D`
+  genotype cannot identify which repeat allele was measured, so that marker
+  is `NA` for microarray files.
 
 The Python API is `api.extract.hirisplex_s`; the local server advertises it
 as `extract/hirisplex-s`. Neither provides a prediction or an upload operation.

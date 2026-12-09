@@ -157,24 +157,163 @@ def test_vcf_lists_absent_low_depth_and_filtered_separately(tmp_path):
         _run(source, tmp_path, sample="personal-name", build="37")
 
 
+def _small_vcf(path: Path, rows: list[str], *meta: str) -> Path:
+    path.write_text(
+        "\n".join(
+            [
+                "##fileformat=VCFv4.2",
+                "##contig=<ID=chr1,length=248956422>",
+                *meta,
+                '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+                '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tother\tselected",
+                *rows,
+            ]
+        )
+        + "\n",
+        encoding="ascii",
+        newline="\n",
+    )
+    return path
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("evidence", "expected"),
+    [
+        ("snps-only", "NA"),
+        ("unrelated-indel", "NA"),
+        ("matching-indel", "0"),
+        ("all-sites-span", "0"),
+        ("gvcf-block", "0"),
+        ("short-gvcf-block", "NA"),
+        ("low-depth-gvcf-block", "NA"),
+    ],
+)
+def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
+    tmp_path, evidence, expected
+):
+    pos = 89919342
+    if evidence == "snps-only":
+        rows = [
+            (pos + i, base, "G", ".", "GT:DP", "0/0:24")
+            for i, base in enumerate("CAAC")
+        ]
+    elif evidence == "unrelated-indel":
+        rows = [(pos, "C", "CT", ".", "GT:DP", "0/0:24")]
+    elif evidence == "matching-indel":
+        rows = [(pos + 2, "A", "AA", ".", "GT:DP", "0/0:24")]
+    elif evidence == "all-sites-span":
+        rows = [(pos, "CAAC", ".", ".", "GT:DP", "0/0:24")]
+    else:
+        end = pos + (2 if evidence == "short-gvcf-block" else 3)
+        depth = 5 if evidence == "low-depth-gvcf-block" else 15
+        rows = [
+            (pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP:MIN_DP", f"0/0:24:{depth}")
+        ]
+    source = _small_vcf(
+        tmp_path / "source.vcf",
+        [
+            f"chr16\t{p}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\t{fmt}\t./.\t{gt}"
+            for p, ref, alt, info, fmt, gt in rows
+        ],
+        "##contig=<ID=chr16>",
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">',
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
+    )
+    if evidence == "gvcf-block":
+        source = Path(bgzip_index(source))
+    assert _rows(_run(source, tmp_path, sample="selected"))[0] == expected
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("sample", "ft", "expected"),
+    [("selected", "LowQual", "NA"), ("selected", ".", "NA"), ("other", "LowQual", "2")],
+)
+def test_vcf_uses_selected_samples_format_ft(tmp_path, sample, ft, expected):
+    source = _small_vcf(
+        tmp_path / "filtered.vcf",
+        [f"chr16\t89919683\t.\tG\tA\t.\tPASS\t.\tGT:DP:FT\t1/1:24:PASS\t1/1:24:{ft}"],
+        "##contig=<ID=chr16>",
+        '##FORMAT=<ID=FT,Number=1,Type=String,Description="Genotype filter">',
+    )
+    assert _rows(_run(source, tmp_path, sample=sample))[1] == expected
+
+
+@needs_htslib
+def test_vcf_repairs_partial_contig_dictionary_before_selecting_records(tmp_path):
+    source = _small_vcf(
+        tmp_path / "partial.vcf",
+        ["chr15\t28120472\t.\tA\tG\t.\tPASS\t.\tGT:DP\t./.:.\t0/0:24"],
+    )
+    values = dict(
+        zip(
+            (m.column for m in PANEL),
+            _rows(_run(source, tmp_path, sample="selected")),
+            strict=True,
+        )
+    )
+    assert {column: dosage for column, dosage in values.items() if dosage != "NA"} == {
+        "rs12913832_T": "2",
+    }
+
+
 def test_microarray_requires_matching_rsid_and_coordinate_and_refuses_generic_indel(
     tmp_path,
 ):
     source = tmp_path / "personal-name.txt.gz"
     with gzip.open(source, "wt", encoding="ascii") as stream:
         stream.write(
-            "# 23andMe\n# reference human assembly build 37\n# rsid\tchromosome\tposition\tgenotype\n"
+            "# 23andMe\n# reference human assembly build 37\n# strand: forward\n# rsid\tchromosome\tposition\tgenotype\n"
         )
         for m, dosage in zip(PANEL, DOSAGES, strict=True):
             pos = m.grch37 + int(m.rsid == "rs11547464")
             gt = m.counted * int(dosage) + m.other * (2 - int(dosage))
             stream.write(
-                f"{m.rsid}\t{m.chrom}\t{pos}\t{'ID' if m.is_insertion else gt}\n"
+                f"{m.rsid}\t{m.chrom}\t{pos}\t{'ID' if m.is_insertion else gt.lower()}\n"
             )
     output = _run(source, tmp_path)
     assert _rows(output) == ["NA", "NA", *DOSAGES[2:]]
     assert output.details["missing_markers"] == ["rs312262906", "rs11547464"]
     assert output.details["low_coverage_markers"] == []
+
+
+@pytest.mark.parametrize("forward", [False, True])
+def test_microarray_palindromic_markers_need_explicit_forward_strand(tmp_path, forward):
+    source = tmp_path / "strand.txt"
+    # A reverse-strand CC at rs6119471 must not silently give 0: its verified
+    # forward genotype would be GG and counts two copies of the genomic allele.
+    genotypes = {
+        "rs6119471": "GG" if forward else "CC",
+        "rs1545397": "TT",
+        "rs16891982": "CG",
+        "rs1805009": "CC",
+    }
+    source.write_text(
+        "# 23andMe\n# oriented with respect to the plus strand on the human reference sequence\n"
+        "# reference human assembly build 37\n"
+        + ("# strand: forward\n" if forward else "")
+        + "".join(
+            f"{m.rsid}\t{m.chrom}\t{m.grch37}\t{genotypes[m.rsid]}\n"
+            for m in PANEL
+            if m.rsid in genotypes
+        ),
+        encoding="ascii",
+    )
+    result = _run(source, tmp_path)
+    values = dict(zip((m.rsid for m in PANEL), _rows(result), strict=True))
+    assert {rsid: values[rsid] for rsid in genotypes} == (
+        {"rs6119471": "2", "rs1545397": "2", "rs16891982": "1", "rs1805009": "2"}
+        if forward
+        else dict.fromkeys(genotypes, "NA")
+    )
+    assert ("Microarray strand unknown for:" in result.text) is not forward
+    if not forward:
+        assert (
+            "Microarray strand unknown for: rs1545397, rs16891982, rs1805009, rs6119471."
+            in result.text
+        )
 
 
 @pytest.fixture
@@ -221,13 +360,33 @@ def test_dfasta_exports_snvs_and_sequence_defined_insertion(tmp_path, mini_panel
     assert _rows(_run(fasta, tmp_path)) == DOSAGES
 
 
+def _write_alignment(tmp_path, fmt, ref, reference, lines):
+    sam = tmp_path / "personal-name.sam"
+    header = ["@HD\tVN:1.6\tSO:coordinate", f"@SQ\tSN:chr16\tLN:{len(reference)}"]
+    sam.write_text("\n".join(header + lines) + "\n", encoding="ascii", newline="\n")
+    source = tmp_path / f"personal-name.{fmt}"
+    run_command(
+        [
+            "samtools",
+            "view",
+            "-C" if fmt == "cram" else "-b",
+            "-T",
+            ref,
+            "-o",
+            source,
+            sam,
+        ]
+    )
+    run_command(["samtools", "index", source])
+    return source
+
+
 @needs_htslib
 @pytest.mark.parametrize("fmt", ["bam", "cram"])
 def test_alignment_calls_all_41_at_target_sites(tmp_path, mini_panel, fmt):
     panel, reference = mini_panel
     ref = write_fasta(tmp_path / "reference.fa", {"chr16": reference})
-    sam = tmp_path / "personal-name.sam"
-    lines = ["@HD\tVN:1.6\tSO:coordinate", f"@SQ\tSN:chr16\tLN:{len(reference)}"]
+    lines = []
     for m, copies in zip(panel, DOSAGES, strict=True):
         pos = m.grch38
         start = pos - 20
@@ -244,25 +403,84 @@ def test_alignment_calls_all_41_at_target_sites(tmp_path, mini_panel, fmt):
             lines.append(
                 f"{m.rsid}_{i}\t{16 if i % 2 else 0}\tchr16\t{start}\t60\t{cigar}\t*\t0\t0\t{seq}\t{qual}"
             )
-    sam.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
-    source = tmp_path / f"personal-name.{fmt}"
-    run_command(
-        [
-            "samtools",
-            "view",
-            "-C" if fmt == "cram" else "-b",
-            "-T",
-            ref,
-            "-o",
-            source,
-            sam,
-        ]
-    )
-    run_command(["samtools", "index", source])
+    source = _write_alignment(tmp_path, fmt, ref, reference, lines)
     assert _rows(_run(source, tmp_path, ref=ref, build="38")) == DOSAGES
     low_depth = _run(source, tmp_path / "strict-depth", ref=ref, build="38", min_dp=31)
     assert _rows(low_depth) == ["NA"] * 41
     assert low_depth.details["low_coverage_markers"] == [m.rsid for m in PANEL]
+
+
+@needs_htslib
+@pytest.mark.parametrize("span", [False, True])
+def test_alignment_insertion_reference_needs_usable_spanning_reads(
+    tmp_path, mini_panel, span
+):
+    panel, reference = mini_panel
+    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
+    pos = panel[0].grch38
+    # Both halves have ample depth. Half-read pairs alone cannot determine
+    # the length of the repeat, even at high per-base DP and GQ.
+    intervals = [(pos - 10, 24)] if span else [(pos - 10, 12), (pos + 2, 12)]
+    lines = [
+        f"read_{start}_{i}\t0\tchr16\t{start}\t60\t{length}M\t*\t0\t0\t"
+        f"{reference[start - 1 : start + length - 1]}\t{'I' * length}"
+        for start, length in intervals
+        for i in range(30)
+    ]
+    bam = _write_alignment(tmp_path, "bam", ref, reference, lines)
+    assert _rows(_run(bam, tmp_path, ref=ref, build="38"))[0] == ("0" if span else "NA")
+
+
+@needs_htslib
+@pytest.mark.parametrize(("min_dp", "expected"), [(250, "0"), (251, None)])
+def test_alignment_min_dp_cap(tmp_path, mini_panel, min_dp, expected):
+    panel, reference = mini_panel
+    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
+    pos = panel[1].grch38
+    start = pos - 10
+    read = reference[start - 1 : start + 20]
+    lines = [
+        f"read_{i}\t0\tchr16\t{start}\t60\t21M\t*\t0\t0\t{read}\t{'I' * 21}"
+        for i in range(260)
+    ]
+    bam = _write_alignment(tmp_path, "bam", ref, reference, lines)
+    if expected is None:
+        with pytest.raises(
+            api.CommandFailed, match="--min-dp cannot exceed 250 for BAM/CRAM"
+        ):
+            _run(bam, tmp_path, ref=ref, build="38", min_dp=min_dp)
+    else:
+        assert (
+            _rows(_run(bam, tmp_path, ref=ref, build="38", min_dp=min_dp))[1]
+            == expected
+        )
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("alt_reads", "base_quality", "expected"),
+    [(8, 20, "NA"), (8, 40, "1"), (1, 13, "NA")],
+)
+def test_alignment_filters_genotype_quality_even_at_sufficient_depth(
+    tmp_path, mini_panel, alt_reads, base_quality, expected
+):
+    panel, reference = mini_panel
+    ref = write_fasta(tmp_path / "ref.fa", {"chr16": reference})
+    marker = panel[1]
+    start = marker.grch38 - 10
+    read = reference[start - 1 : start + 20]
+    alt = read[:10] + marker.counted + read[11:]
+    # At DP 10, 8 ALT reads give GQ 7 at BQ 20 and GQ 46 at BQ 40.
+    # The 1 ALT reference call has no GQ and must fail on its PL gap.
+    qualities = "I" * 10 + chr(33 + base_quality) + "I" * 10
+    lines = [
+        f"read_{i}\t{16 if i % 2 else 0}\tchr16\t{start}\t60\t21M\t*\t0\t0\t{alt if i < alt_reads else read}\t{qualities}"
+        for i in range(10)
+    ]
+    bam = _write_alignment(tmp_path, "bam", ref, reference, lines)
+    result = _run(bam, tmp_path, ref=ref, build="38")
+    assert _rows(result)[1] == expected
+    assert result.details["low_coverage_markers"] == []
 
 
 def test_server_exposes_the_local_operation_and_disclosure():
