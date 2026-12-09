@@ -2,6 +2,7 @@
   import { formText } from "./form-text.ts";
   import { message as uiText } from "../locale.ts";
   import { onMount, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
@@ -202,6 +203,7 @@
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
   const hasSourceError = $derived(sourceRows.some((field) => field !== mate && errors[field.name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
+  const compactActions = new MediaQuery("(max-width: 600px)");
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(toolOutputPreview(op, recipe, drafts));
   const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
@@ -239,6 +241,8 @@
   const incomplete = $derived(Object.values(pending ? pendingProblems : (validation?.problems ?? {}))[0]);
   const replayBlocked = $derived(toolSubmission.isReplayBlocked(submission, { blocked, incomplete, preflightError }));
   const estimates = $derived(plan && estimateSummary(plan));
+  const actionDetail = $derived(blocked || message || incomplete || estimates);
+  const actionDiagnostic = $derived(blockingDiagnostic ?? preflightError);
   const downloadProps = $derived({
     params: validation?.params,
     origin: validation && toolOrigin(person, file, library?.people, multiSelected, validation.params),
@@ -849,7 +853,21 @@
       />
       <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} {...downloadProps} />
     </div>
-    <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
+    {#snippet actionDetails()}
+      <div class="action-details">
+        <div>{output}{typeof outdir === "string" && outdir ? ` · ${outdir}` : ""}</div>
+        {#if actionDetail}<div>{actionDetail}</div>{/if}
+      </div>
+    {/snippet}
+    {#if compactActions.current && !job}
+      <div class="action-context">{@render actionDetails()}</div>
+    {/if}
+    <section
+      class="sticky-actions actionbar"
+      class:compact-actions={compactActions.current}
+      class:in-flow={compactActions.current && Boolean(job || actionDiagnostic)}
+      aria-label={formText.toolActions}
+    >
       {#if job}
         {#key job}<ToolRunStrip
             id={job}
@@ -873,11 +891,9 @@
             message,
             incomplete,
           })}
-          {output}
-          location={typeof outdir === "string" ? outdir : undefined}
-          detail={blocked || message || incomplete || estimates || undefined}
+          details={compactActions.current ? undefined : actionDetails}
           error={message}
-          diagnostic={blockingDiagnostic ?? preflightError}
+          diagnostic={actionDiagnostic}
           {op}
           {...downloadProps}
         />
@@ -998,6 +1014,25 @@
     margin-inline: 0;
     padding-inline: var(--sp-4);
     box-shadow: none;
+  }
+  .action-details {
+    color: var(--c-text-3);
+    font-size: var(--fs-sm);
+    overflow-wrap: anywhere;
+  }
+  .action-context {
+    margin-block-start: var(--sp-3);
+  }
+  .compact-actions {
+    gap: var(--sp-1);
+    padding-block-start: var(--sp-2);
+  }
+  .compact-actions:not(.in-flow) {
+    display: grid;
+    justify-content: stretch;
+  }
+  .actionbar.in-flow {
+    position: static;
   }
   .actions {
     display: flex;

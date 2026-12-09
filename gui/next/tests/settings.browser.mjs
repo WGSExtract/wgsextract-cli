@@ -140,6 +140,33 @@ test("the German interface language applies live at 1024px and shares Classic's 
   assert.equal(saved, null);
 });
 
+test("Setup uses one Check again button for a failed plan and the installed-program inventory", async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+  let planRequests = 0;
+  let inventoryRequests = 0;
+  await page.route("**/api/next/setup", (route) => {
+    planRequests++;
+    return route.fulfill(planRequests === 1 ? { status: 503 } : { json: { revision: 4, steps: [] } });
+  });
+  await page.route("**/api/next/tools", (route) => {
+    inventoryRequests++;
+    return route.fulfill({ json: { status: "ok", tools: [] } });
+  });
+
+  await page.goto(`${url}/next/setup`);
+  const planError = page.getByRole("alert").filter({ hasText: "Couldn’t read the setup steps." });
+  await planError.waitFor();
+  const recheck = page.getByRole("button", { name: "Check again", exact: true });
+  await recheck.waitFor();
+  assert.equal(await recheck.count(), 1);
+  const inventory = page.waitForResponse(`${url}/api/next/tools`);
+  await recheck.click();
+  assert.equal((await inventory).ok(), true);
+  await planError.waitFor({ state: "detached" });
+  assert.equal(planRequests, 2);
+  assert.equal(inventoryRequests, 2);
+});
+
 const setupStream = (route, ...events) =>
   route.fulfill({
     contentType: "application/x-ndjson",

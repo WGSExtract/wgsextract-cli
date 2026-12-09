@@ -65,6 +65,10 @@
     }
   }
 
+  export function retryPlan() {
+    if (!checking && !setup && error) void load();
+  }
+
   onMount(() => void load());
   onDestroy(() => {
     scope.abort();
@@ -111,8 +115,6 @@
         </button>
       {/if}
     </div>
-  {:else if error}
-    <button class="utility-button" type="button" onclick={load}>{t.check}</button>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />

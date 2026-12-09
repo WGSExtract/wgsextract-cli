@@ -122,11 +122,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 10px;
-    padding: 8px 12px;
     margin-block-end: var(--sp-3);
-    border: 1px solid var(--c-border);
-    border-radius: var(--v2-r);
-    background: var(--c-surface);
     color: var(--c-text-2);
     font-size: var(--fs-sm);
   }
