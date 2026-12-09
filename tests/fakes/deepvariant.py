@@ -438,6 +438,7 @@ class FakeDeepVariant:
 
     def __init__(self, root: Path, samtools: str, bcftools: str) -> None:
         self.root, self.bin = root, root / "bin"
+        self.samtools, self.bcftools = samtools, bcftools
         self.bin.mkdir(parents=True)
         self._state: dict[str, object] = {
             "fail": None,
