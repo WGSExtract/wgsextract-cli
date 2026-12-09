@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools
 from tests.test_online_only_files import (
@@ -139,14 +140,14 @@ def run_approved_job(
             "wgsextract_cli.server.job_invocation.recorded_invocation",
             lambda *_a, **_kw: None,
         )
-        assert (
-            server_worker._run(
+        with record_consent_access() as access:
+            status = server_worker._run(
                 {key: request[key] for key in request if key != "workspace_lease"},
                 io.StringIO(""),
                 io.StringIO(),
             )
-            == 0
-        )
+        access.assert_disclosed(paths=submission.online_only)
+    assert status == 0
     return submission.online_only, observed[0]
 
 
@@ -170,7 +171,6 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     other_fai = Path(f"{other}.fai")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, bai, other_fai)
-    attempts = _forbid_reads(monkeypatch, {other_fai})
 
     def select() -> tuple[str | None, list[str]]:
         library = ReferenceLibrary(
@@ -191,7 +191,6 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
 
     assert disclosed == (bai,)
     assert selected == (str(match), [str(match)])
-    assert attempts == []
 
 
 def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
@@ -214,14 +213,15 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     )
     _use_library(tmp_path, monkeypatch, reflib)
     _offline(monkeypatch, vcf, online)
-    attempts = _forbid_reads(monkeypatch, {online})
     faidx: list[str] = []
 
     def fake_run_command(
         cmd: list[str], **_kwargs: Any
     ) -> subprocess.CompletedProcess[str]:
         assert cmd[1] == "faidx", cmd
-        faidx.append(cmd[2])
+        # Model the native tool's FASTA open; the Python audit hook cannot see it.
+        with Path(cmd[2]).open("rb"):
+            faidx.append(cmd[2])
         stdout = "".join(f">{region}\nA\n" for region in cmd[3:])
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
@@ -240,7 +240,6 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     assert faidx == [str(local)]
     assert isinstance(detection, vcf_reference.VcfReferenceDetection)
     assert detection.build == "hg38"
-    assert attempts == []
 
 
 def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
@@ -638,7 +637,6 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     )
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
-    attempts = _forbid_reads(monkeypatch, {fasta})
     hashed: list[Path] = []
     monkeypatch.setattr(
         "wgsextract_cli.core.ref_library.download_manifest.file_digest",
@@ -656,7 +654,6 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     assert disclosed == ()
     assert selected == str(fasta)
     assert hashed == []
-    assert attempts == []
 
 
 def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
