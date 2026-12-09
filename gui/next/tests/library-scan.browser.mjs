@@ -227,7 +227,7 @@ test("#2198: create an empty person from the Library and from Add", async (t) =>
   await dialog.getByRole("button", { name: "Create person" }).click();
   await dialog.waitFor({ state: "detached" });
   const libraryTable = page.getByRole("table", { name: "Library" });
-  await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor();
+  await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
   await libraryTable.getByText("No files").waitFor();
 
   await page.goto(`${previewUrl}/next/add`);
@@ -239,7 +239,13 @@ test("#2198: create an empty person from the Library and from Add", async (t) =>
   await addDialog.waitFor({ state: "detached" });
   await page.getByText("Elena added to the library.").waitFor();
   // #2309: one folder scan; the separate recursive scan action is gone.
-  assert.equal(await page.getByRole("button", { name: "Find genome files in a folder" }).count(), 0);
+  const actions = await page.locator(".drop-actions").getByRole("button").allTextContents();
+  assert.deepEqual(actions.map((label) => label.trim()).sort(), [
+    "Add person without files",
+    "Choose a folder",
+    "Choose files",
+    "Scan a folder",
+  ]);
 });
 
 test("#2198: read-only sessions hide empty-person creation and folder scanning", async (t) => {
@@ -266,7 +272,7 @@ test("#2309: a limited quick scan offers Scan deeper, with progress, cancel and 
   await page.getByRole("button", { name: "Scan folder" }).click();
 
   // The quick scan says where it stopped and offers a deeper scan
-  await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
   await page.getByText("The scan stopped 8 folders deep, so files in deeper folders weren't checked.").waitFor();
   await page.getByText("Skipped 3 symbolic links. Scan the folders they point to separately").waitFor();
   assert.equal(state.scanBodies[0].depth, "quick");
@@ -278,15 +284,15 @@ test("#2309: a limited quick scan offers Scan deeper, with progress, cancel and 
   await page.getByRole("button", { name: "Cancel scan" }).click();
   await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
   assert.equal(state.cancelled, 1);
-  await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
-  assert.equal(await page.getByRole("checkbox", { name: "S202", exact: true }).count(), 0);
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: bob.name, exact: true }).count(), 0);
 
   // Scanning deeper again runs to the end and shows what the quick scan missed
   state.deepState = undefined;
   await deeper.click();
   await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
   state.finish = true;
-  await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Scan deeper" }).count(), 0);
   assert.equal(await page.getByText(/The scan stopped/).count(), 0);
   assert.equal(state.deepStarts, 2);
@@ -320,7 +326,7 @@ async function openScanPage(t, { discovery }) {
 async function openScan(t, fixture) {
   const page = await openScanPage(t, fixture);
   await page.getByRole("button", { name: "Scan folder" }).click();
-  await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
   return page;
 }
 
@@ -343,7 +349,7 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   const { state, changeLibrary } = fixture;
   const page = await openScanPage(t, fixture);
   const scan = page.getByRole("button", { name: "Scan folder" });
-  const proposal = page.getByRole("checkbox", { name: "S101", exact: true });
+  const proposal = page.getByRole("checkbox", { name: alice.name, exact: true });
   const importButton = page.getByRole("button", { name: "Import selected (1)" });
   const stale = page.getByText("The library changed since this scan. Refresh the library");
 
@@ -394,7 +400,7 @@ test("#2251: a library refresh while a folder scan is pending blocks import unti
   changeLibrary();
   await waitForPollToReachPage();
   state.finish = true;
-  await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
   await stale.waitFor();
   const deepImport = page.getByRole("button", { name: "Import selected (2)" });
   assert.equal(await deepImport.isDisabled(), true);
@@ -433,7 +439,7 @@ test("#2309: an import refused as stale scans again instead of resending its dec
   await page.getByRole("button", { name: "Scan folder" }).click();
   state.finish = true;
   await page.getByRole("button", { name: "Scan deeper" }).click();
-  await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
   state.conflicts = 1;
   await page.getByRole("button", { name: "Import selected (2)" }).click();
   await rescanned.waitFor();
@@ -454,7 +460,7 @@ test("#2309: an import refused as stale scans again instead of resending its dec
     const starts = state.deepStarts;
     await page.getByRole("button", { name: "Scan folder" }).click();
     await page.getByRole("button", { name: "Scan deeper" }).click();
-    await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+    await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
     state.importRefusals.push(refusal);
     await page.getByRole("button", { name: "Import selected (2)" }).click();
     await rescanned.waitFor();
@@ -480,8 +486,8 @@ test("#2309: a progress check that crosses a cancel never shows the discarded de
     assert.ok(state.raceAnswered, race);
     // The "done" that crossed the cancel arrived and changed nothing
     await new Promise((resolve) => setTimeout(resolve, 500));
-    await page.getByRole("checkbox", { name: "S101", exact: true }).waitFor();
-    assert.equal(await page.getByRole("checkbox", { name: "S202", exact: true }).count(), 0, race);
+    await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: bob.name, exact: true }).count(), 0, race);
     await page.getByRole("button", { name: "Scan deeper" }).waitFor();
   }
   assert.equal(state.cancelled, 2);
@@ -550,7 +556,7 @@ test("#2309: Check again shows the finished deep plan after a failed cancel", as
   await page.getByRole("alert").getByText("Couldn't cancel the deeper scan. Try again.").waitFor();
   state.finish = true;
   await checkAgain.click();
-  await page.getByRole("checkbox", { name: "S202", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
   assert.equal(state.cancelled, 0);
 });
 
@@ -567,14 +573,16 @@ test("#2309: a deep plan larger than a request imports by scan ID with only the 
         scanFile(first + n, folder, `${key}_${String(n).padStart(5, "0")}_${"x".repeat(80)}.vcf`, "vcf")
       )
     );
-  state.deepPlan = plan("deep", [many("s303", 0), many("s404", 2000)]);
+  const excluded = many("s303", 0);
+  const included = many("s404", 2000);
+  state.deepPlan = plan("deep", [excluded, included]);
   assert.ok(Buffer.byteLength(JSON.stringify(state.deepPlan)) > 1 << 20);
   state.finish = true;
   const page = await openScan(t, fixture);
 
   await page.getByRole("button", { name: "Scan deeper" }).click();
-  await page.getByRole("checkbox", { name: "S404", exact: true }).waitFor();
-  await page.getByRole("checkbox", { name: "S303", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: included.name, exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: excluded.name, exact: true }).uncheck();
   await page.getByRole("button", { name: "Import selected (2000)" }).click();
   await page.getByText("Imported 0 file(s) into the library.").waitFor();
   const [sent] = state.imports;

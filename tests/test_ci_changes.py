@@ -195,6 +195,7 @@ def test_1199_optional_caller_and_router_changes_exercise_integrations(
     [
         ("README.md", False),
         ("gui/app/shared/config.ts", False),
+        ("gui/next/tests/jobs.browser.mjs", False),
         ("src/wgsextract_cli/core/contamination.py", True),
     ],
 )
@@ -214,8 +215,8 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     consumer.write_text(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
-    (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
-    (tmp_path / "tests" / "test_command_renames.py").write_text("", encoding="utf-8")
+    for test_path in ("tests/test_server_paths.py", *REPOSITORY_GUARD_TESTS):
+        (tmp_path / test_path).write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -227,18 +228,17 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     output = run_router(
         tmp_path, base, "--queue", "--certified", "linux-x64", "generic"
     )
-    selected = dict(line.split("=", 1) for line in output.splitlines())
-    assert json.loads(selected["queue_runners"]) == (
+    lanes = dict(line.split("=", 1) for line in output.splitlines())
+    assert json.loads(lanes["queue_runners"]) == (
         ["ubuntu-latest", "windows-latest"] if runtime else []
     )
     for lane in ("ubuntu", "windows", "optional"):
-        assert json.loads(selected[f"{lane}_tests"]) == []
-    assert selected["test_certified"] == "false"
-    tests = json.loads(selected["queue_tests"])
-    assert ("tests/test_server_paths.py" in tests) is runtime
+        assert json.loads(lanes[f"{lane}_tests"]) == []
+    assert lanes["test_certified"] == "false"
+    assert ("tests/test_server_paths.py" in json.loads(lanes["queue_tests"])) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
-    assert "tests/test_command_renames.py" in json.loads(selected[guard_suite])
+    assert set(REPOSITORY_GUARD_TESTS) <= set(json.loads(lanes[guard_suite]))
 
 
 @pytest.mark.skipif(

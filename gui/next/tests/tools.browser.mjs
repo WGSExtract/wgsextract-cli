@@ -19,9 +19,9 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await page.goto(`${url}/next/task/combine-split?tool=merge-fastq`);
   await page
     .getByRole("navigation", { name: "Choose what to do" })
-    .getByRole("link", { name: "FASTQ-Dateien zusammenführen", exact: true })
+    .getByRole("link", { name: "FASTQ-Dateien zusammenführen", exact: true }) // locator-guard: dynamic — translation under test
     .waitFor();
-  await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
+  await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByText("Join sequencing lanes", { exact: true }).count(), 0);
   await assertMainFits(page);
 });
@@ -135,8 +135,8 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
   assert.match(await setup.getAttribute("href"), /^\/next\/programs\?tool=freebayes&from=task%2Fvariants/);
-  await matrix.getByText("This host has no compatible GPU.").waitFor();
-  await matrix.getByText("This alignment is not from Nanopore.").waitFor();
+  await matrix.getByText("This host has no compatible GPU.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+  await matrix.getByText("This alignment is not from Nanopore.").waitFor(); // locator-guard: dynamic — mocked caller diagnostic
   const review = matrix.getByRole("button", { name: "Review batch" });
   assert.ok(await review.isDisabled());
   await matrix.getByRole("button", { name: "Select none" }).click();
@@ -145,10 +145,10 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     await matrix.getByRole("checkbox", { name, exact: true }).check();
   await review.click();
   const confirm = page.getByRole("dialog", { name: "Review variant calls" });
-  await confirm.getByText("synthetic.bam").waitFor();
+  await confirm.getByText("synthetic.bam").waitFor(); // locator-guard: dynamic — fixture filename
   assert.equal(submissions, 0);
-  await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
-  await page.getByText("Batch results · 3 of 3 finished").click();
+  await confirm.getByRole("button", { name: "Start 3 jobs" }).click(); // locator-guard: dynamic — fixture batch count
+  await page.getByText("Batch results · 3 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
   for (const [index, label] of [
     "bcftools · SNPs",
     "GATK HaplotypeCaller · SNPs + indels",
@@ -254,8 +254,8 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     }
     if (slug === "merge-raw") {
       await page.getByText("Unassigned Library files", { exact: true }).click();
-      await page.getByRole("checkbox", { name: "first.txt", exact: true }).check();
-      await page.getByRole("checkbox", { name: "second.txt", exact: true }).check();
+      await page.getByRole("checkbox", { name: "first.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
+      await page.getByRole("checkbox", { name: "second.txt", exact: true }).check(); // locator-guard: dynamic — fixture filename
       const priority = page.getByRole("list", { name: "Files in priority order" });
       await priority.getByRole("button", { name: "Move second.txt earlier" }).click();
       assert.match(await priority.getByRole("listitem").first().textContent(), /1\. second\.txt/);
@@ -264,7 +264,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       const input = page.locator("#tool-field-vcf_input");
       if (!(await input.isVisible())) await page.getByRole("button", { name: "Change", exact: true }).click();
       await input.fill("/allowed/calls.vcf.gz");
-      await actions.getByRole("status").getByText("Destructive actions are disabled.", { exact: true }).waitFor();
+      await actions.getByRole("status").getByText("Destructive actions are disabled.", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
       assert.ok(await actions.getByRole("button", { name }).isDisabled());
     }
   }
@@ -397,7 +397,7 @@ test(
     );
 
     await checkbox("Compare with family roles from your Library").check();
-    await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor();
+    await page.getByRole("row", { name: "Child Father Mother Unknown (0)" }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     await page.getByText(/Parent links shown here are inferred/).waitFor();
     await page.getByText(/Input checks passed/).waitFor();
     assert.deepEqual(estimates.at(-1).inputs, [
@@ -409,9 +409,9 @@ test(
 
     await page.getByRole("button", { name: "Add a file…" }).click();
     const picker = page.getByRole("dialog", { name: "Choose input file" });
-    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click(); // locator-guard: dynamic — fixture directory name
     await picker.getByRole("textbox", { name: "File name" }).waitFor();
-    assert.equal(await picker.getByRole("button", { name: "blocks.g.vcf.gz" }).count(), 0);
+    assert.equal(await picker.getByRole("button", { name: "blocks.g.vcf.gz" }).count(), 0); // locator-guard: dynamic — fixture filename
     await picker.getByRole("textbox", { name: "File name" }).fill("cousin.somalier");
     await picker.getByRole("button", { name: "Use this file name" }).click();
     await page.getByText("4 files selected", { exact: true }).waitFor();
@@ -558,7 +558,7 @@ test(
     }
     await page.clock.runFor(800);
     await strip.getByText("Ready", { exact: true }).waitFor();
-    assert.equal(await strip.getByText("Old input was unavailable").count(), 0);
+    assert.equal(await strip.getByText("Old input was unavailable").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(estimateCalls.length, 3);
     assert.deepEqual(submissions, []);
     await strip.getByRole("button", { name: "Recheck" }).waitFor();
@@ -719,7 +719,7 @@ test(
     const button = (name) => strip.getByRole("button", { name, exact: true });
     await strip.getByText("Blocked", { exact: true }).waitFor();
     await strip.getByText("The file is missing an index", { exact: true }).waitFor();
-    assert.equal(await strip.getByText("No usable index was found.", { exact: false }).isVisible(), false);
+    assert.equal(await strip.getByText("No usable index was found.", { exact: false }).isVisible(), false); // locator-guard: dynamic — mocked diagnostic or log line
     await strip.getByRole("link", { name: "Open index repair" }).waitFor();
     blocked = false;
     await button("Recheck").click();
@@ -749,7 +749,7 @@ test(
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
-    await strip.getByText("50%", { exact: true }).waitFor();
+    await strip.getByText("50%", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(
       await nav.getByRole("progressbar").count(),
       0,
@@ -784,7 +784,7 @@ test(
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
     await status.getByText("Failed", { exact: true }).waitFor();
-    await status.getByText("Could not read the alignment.").waitFor();
+    await status.getByText("Could not read the alignment.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     try {
       const logRequest = (request) => new URL(request.url()).pathname.endsWith("/sample-2/log");
       const firstLog = page.waitForRequest(logRequest);
@@ -799,7 +799,7 @@ test(
       await aborted;
       await disclosure.press("Enter");
       await opened.waitFor();
-      await strip.getByText("Fixture command exited before writing results.").waitFor();
+      await strip.getByText("Fixture command exited before writing results.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     } finally {
       releaseLog.resolve();
     }
@@ -904,10 +904,10 @@ test(
 
     await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
-    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await formats.getByRole("button", { name: "Select None" }).click();
-    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
 
@@ -1141,7 +1141,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
   await runButton.click();
 
-  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" });
+  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" }); // locator-guard: dynamic — confirmation title composed with the tool action
   await dialog.waitFor();
   assert.equal(submissions.length, 0);
   const dialogText = await dialog.innerText();
@@ -1223,7 +1223,7 @@ test(
 
     const compat = page.getByRole("region", { name: "Input compatibility" });
     await compat
-      .getByText("Illumina, DNBSEQ, Ultima, PacBio HiFi, PacBio CLR, and Oxford Nanopore", { exact: true })
+      .getByText("Illumina, DNBSEQ, Ultima, PacBio HiFi, PacBio CLR, and Oxford Nanopore", { exact: true }) // locator-guard: dynamic — assembled from fixture values and UI strings
       .waitFor();
     assert.doesNotMatch(await compat.innerText(), /\b(?:illumina|dnbseq|ultima|pacbio|hifi|clr|ont|nanopore)\b/);
 
@@ -1236,7 +1236,7 @@ test(
     assert.ok(optionLabels.includes("PacBio CLR"));
     assert.ok(!optionLabels.includes("ont"));
     assert.ok(!optionLabels.includes("nanopore"));
-    assert.equal(await page.getByText("Sequencing platform (default: illumina).").count(), 0);
+    assert.equal(await page.getByText("Sequencing platform (default: illumina).").count(), 0); // locator-guard: dynamic — assert fixture schema help stays hidden
     assert.equal(await page.getByText(/Raw CLI help/).count(), 0);
     await page.getByRole("combobox", { name: "Option", exact: true }).waitFor();
     await assertMainFits(page);
@@ -1293,10 +1293,10 @@ test(
 
     await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
-    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await formats.getByRole("button", { name: "Select None" }).click();
-    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
     await input.fill("/allowed/sample.bam");
@@ -1423,10 +1423,10 @@ test(
 
     await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
-    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await formats.getByRole("button", { name: "Select None" }).click();
-    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
 
@@ -1514,10 +1514,10 @@ test(
 
     await page.goto(`${url}/next/task/microarray?tool=microarray`);
     const formats = page.getByRole("group", { name: "Which files" });
-    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await formats.getByRole("button", { name: "Select None" }).click();
-    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
     await input.fill("/allowed/sample.bam");

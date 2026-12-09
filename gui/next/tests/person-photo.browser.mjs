@@ -224,7 +224,7 @@ test(
     });
 
     await page.goto(`${url}/next/people/ada-lovelace-${slugFor(adaId)}`);
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // First GET fails transiently (503) -> shows initials without locking out recovery.
     const sidebarAda = page.locator("nav.sidebar a.person-nav", { hasText: "Ada Lovelace" });
@@ -236,9 +236,9 @@ test(
 
     // Navigating away and back re-renders the same avatar version on the same Avatar instance -> recovers and loads image.
     await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
     await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
     await headerImg.waitFor();
     assert.equal(await headerImg.evaluate((img) => img.naturalWidth > 0), true);
 
@@ -281,7 +281,7 @@ test(
       "GH"
     );
     await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
     await headerImg.waitFor();
 
     if (browser.browserType().name() === "chromium") {
@@ -307,7 +307,7 @@ test(
     await uploadStarted.promise;
     await page.getByRole("button", { name: "Saving photo…" }).waitFor();
     await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
     const uploadFailureDone = page.waitForResponse(
       (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "POST"
@@ -321,7 +321,7 @@ test(
 
     // Navigating to another person while a removal is pending must not disable the new person or leak Ada's error.
     await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
     const deleteGate = Promise.withResolvers();
     pendingDeleteGate = deleteGate;
     deleteStarted = Promise.withResolvers();
@@ -329,7 +329,7 @@ test(
     await deleteStarted.promise;
     await page.getByRole("button", { name: "Removing photo…" }).waitFor();
     await sidebarGrace.click();
-    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor();
+    await page.getByRole("heading", { name: "Grace Hopper" }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(await page.getByRole("button", { name: "Choose photo…" }).isDisabled(), false);
     const deleteFailureDone = page.waitForResponse(
       (res) => res.url().includes(`/v1/library/people/${adaId}/photo`) && res.request().method() === "DELETE"
@@ -343,7 +343,7 @@ test(
 
     // Return to Ada and retry remove photo -> succeeds, restores fallback initials, hides Remove photo.
     await sidebarAda.click();
-    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace" }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.getByRole("button", { name: "Remove photo" }).click();
     await page.waitForFunction(() => !document.querySelector("header.person-heading img"));
     assert.equal(deleteCalls, 3);

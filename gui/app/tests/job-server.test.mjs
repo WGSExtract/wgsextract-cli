@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const { createProcessManager } =
@@ -1188,6 +1189,22 @@ test(
   },
 );
 
+const stopTimeoutMs = 5_000;
+
+async function expectJobServerStopTimeout(t, attempt, expected, beforeTimeout = nextTurn) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const rejected = assert.rejects(attempt(), expected);
+    // Let any pending tree-stop failure settle, or wait for a specific process event.
+    await Promise.race([beforeTimeout(), rejected]);
+    t.mock.timers.tick(stopTimeoutMs);
+    await rejected;
+  } finally {
+    // Successful stops below wait on real process exit, not the mocked clock.
+    t.mock.timers.reset();
+  }
+}
+
 test("#2197: stop rejects when a hung process never exits and blocks restarts until it exits", async (t) => {
   const bundleRoot = await mkdtemp(
     path.join(tmpdir(), "wgsextract-gui-hung-stop-"),
@@ -1236,22 +1253,24 @@ test("#2197: stop rejects when a hung process never exits and blocks restarts un
     bundleRoot,
     hungRunProcess,
     undefined,
-    { stopTimeoutMs: 80 },
+    { stopTimeoutMs },
   );
   const addr = await server.address();
   assert.equal(addr?.token, "hung-token-1");
   assert.equal(spawnCount, 1);
 
-  await assert.rejects(
-    server.stop(addr),
+  await expectJobServerStopTimeout(
+    t,
+    () => server.stop(addr),
     /Timed out waiting for job server to stop/,
   );
   assert.equal(aborted, true);
   assert.equal(server.activeAddress(), undefined);
 
   // While the first server has not exited, neither address() nor another stop() starts a second server.
-  await assert.rejects(
-    server.address(),
+  await expectJobServerStopTimeout(
+    t,
+    () => server.address(),
     (error) =>
       error.status === 503 &&
       error.code === "job_server_stopping" &&
@@ -1263,8 +1282,9 @@ test("#2197: stop rejects when a hung process never exits and blocks restarts un
     "must not start a second server before the first process exits",
   );
 
-  await assert.rejects(
-    server.stop(),
+  await expectJobServerStopTimeout(
+    t,
+    () => server.stop(),
     (error) =>
       error.status === 503 &&
       error.code === "job_server_stopping" &&
@@ -1349,7 +1369,7 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
     bundleRoot,
     manager.runProcess,
     undefined,
-    { stopTimeoutMs: 120 },
+    { stopTimeoutMs },
   );
   const first = await server.address();
   assert.ok(first);
@@ -1360,12 +1380,13 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
 
   // Even though runProcess rejects with "Process cancelled." after terminateTree fails,
   // stop() must wait on confirmed exit, time out, and keep blocking replacements.
-  await assert.rejects(
-    server.stop(first),
+  await expectJobServerStopTimeout(
+    t,
+    () => server.stop(first),
     /Timed out waiting for job server to stop/,
   );
   assert.equal(isAlive(firstPid), true);
-  await assert.rejects(server.address(), /Job server is still stopping/);
+  await expectJobServerStopTimeout(t, () => server.address(), /Job server is still stopping/);
   assert.equal(
     Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8")),
     firstPid,
@@ -1384,12 +1405,13 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
 
 test(
   "#2254: createJobServer keeps restart barrier after failed stop when wrapper exits while descendant stays alive, then recovers",
-  { skip: process.platform === "win32" },
+  { skip: process.platform === "win32", timeout: 20_000 },
   async (t) => {
     const bundleRoot = await mkdtemp(
       path.join(tmpdir(), "wgsextract-gui-wrapper-descendant-"),
     );
-    const { terminateProcessTree } = await import("../dist/web/src/server/process-tree.js");
+    const { isProcessGroupAlive, terminateProcessTree } = await import("../dist/web/src/server/process-tree.js");
+    const wrapperClosed = Promise.withResolvers();
     let failKill = true;
     const manager = createProcessManager({
       maxOutputBytes: 65_536,
@@ -1398,6 +1420,11 @@ test(
       terminateTree: async (pid, graceMs, signal) => {
         if (failKill) throw new Error("simulated wrapper tree kill failure");
         await terminateProcessTree(pid, graceMs, signal);
+      },
+      isTreeAlive: (pid) => {
+        // Failed-stop liveness checks begin after the wrapper has exited and closed stdio.
+        wrapperClosed.resolve();
+        return isProcessGroupAlive(pid);
       },
     });
     let wrapperPid;
@@ -1451,7 +1478,7 @@ test(
         "while [ ! -s ready.json ]; do sleep 0.02; done",
         "cat ready.json",
         "echo",
-        "while :; do sleep 1; done",
+        "while :; do sleep 1 </dev/null >/dev/null 2>&1; done",
         "",
       ].join("\n"),
     );
@@ -1467,7 +1494,7 @@ test(
       bundleRoot,
       manager.runProcess,
       undefined,
-      { stopTimeoutMs: 140 },
+      { stopTimeoutMs },
     );
     const first = await server.address();
     assert.ok(first);
@@ -1476,16 +1503,21 @@ test(
     assert.equal(isAlive(wrapperPid), true);
     assert.equal(isAlive(descendantPid), true);
 
-    // Stop fails while tree termination throws, and the wrapper dies and closes stdio while descendant survives.
-    const firstStop = server.stop(first);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    process.kill(wrapperPid, "SIGKILL");
-    await assert.rejects(firstStop, /Timed out waiting for job server to stop/);
+    // Expire the failed stop only after the wrapper dies and closes stdio with its descendant still alive.
+    await expectJobServerStopTimeout(
+      t,
+      () => server.stop(first),
+      /Timed out waiting for job server to stop/,
+      () => {
+        process.kill(wrapperPid, "SIGKILL");
+        return wrapperClosed.promise;
+      },
+    );
     assert.equal(isAlive(wrapperPid), false, "wrapper exited and closed stdio");
     assert.equal(isAlive(descendantPid), true, "descendant job server is still alive");
 
     // Restart barrier must remain active even though the wrapper exited and closed stdio.
-    await assert.rejects(server.address(), /Job server is still stopping/);
+    await expectJobServerStopTimeout(t, () => server.address(), /Job server is still stopping/);
     assert.equal(
       Number(await readFile(path.join(bundleRoot, "descendant.pid"), "utf8")),
       descendantPid,

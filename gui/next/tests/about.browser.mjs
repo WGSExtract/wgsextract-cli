@@ -151,12 +151,12 @@ test("#2204: About dialog shows localized labels and fallbacks when CLI version 
   await page.locator('html[lang="de"]').waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
 
-  const dialog = page.getByRole("dialog", { name: "Über WGS Extract" });
+  const dialog = page.getByRole("dialog", { name: "Über WGS Extract" }); // locator-guard: dynamic — translation under test
   await dialog.waitFor();
   const list = dialog.locator("dl.about-versions");
   assert.deepEqual(await list.locator("dt").allTextContents(), ["App-Version", "Paketversion", "CLI-Version"]);
   assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0 (Entwicklung)", "0.14.0", "Nicht verfügbar"]);
-  await dialog.getByRole("button", { name: "Versionen kopieren" }).click();
+  await dialog.getByRole("button", { name: "Versionen kopieren" }).click(); // locator-guard: dynamic — translation under test
   await dialog.getByRole("status").filter({ hasText: "Versionen kopiert." }).waitFor();
   assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
     "App version: 0.14.0 (dev)\nBundle version: 0.14.0\nCLI version: unknown",

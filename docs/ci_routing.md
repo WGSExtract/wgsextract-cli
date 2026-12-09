@@ -915,15 +915,15 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 
 #### Repository guards
 
-`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists tests that
-scan every text file in the checkout, Markdown included; today that is
-`tests/test_command_renames.py`, whose retired-command scan walks the whole
-repository. No import or path literal connects them to the files they read, so
-#2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the
-scan and merged red main (#2425). Every non-empty diff now selects these guards.
-They add no CLI lane, and a path read only by a guard doesn't start one. Alone
-they run in the documentation job (and in generic certification). A diff that
-touches CI paths runs them in the `ci-policy` job instead, because
+`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists checks of
+repository contents. The retired-command scan in `tests/test_command_renames.py`
+walks the whole repository, Markdown included. No import or path literal linked
+it to #2386 (a `gui/next/tests/*.ts`-only change listing retired op names), so that
+change skipped the scan and merged red main (#2425). Every non-empty diff now
+selects these guards. They add no CLI lane, and a path read only by a guard
+doesn't start one. Alone they run in the documentation job (and in generic
+certification). A diff that touches CI paths runs them in the `ci-policy` job
+instead, because
 `ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
 With product changes the CLI lanes collect them, including pure-move PRs
 (`scripts/ci_moves.py` / `scripts/ci_changes.py`) and the Ubuntu symbol-mode
@@ -948,6 +948,29 @@ test job at all.
 `tests/test_ci_changes.py` statically finds root tests that call `os.walk`,
 `rglob`, a recursive glob or `git ls-files` on the repository root (directly or
 through a helper parameter) and fails until they are declared here.
+
+##### GUI test locator guard
+
+`python scripts/check_test_locators.py` (stdlib on Python 3.11+) checks
+JavaScript and TypeScript tests under `gui/next/tests` and `gui/app/tests`.
+It checks string literals in `getByRole` names and `getByText`, `getByLabel`, and
+`getByPlaceholder` arguments against the built-in and WGS Extract Classic English
+catalogues and hard-coded render-source text. It normalizes whitespace, checks
+`exact: true` case-sensitively, and otherwise looks for a case-insensitive
+substring. The same rules apply to rendered `%{name}` and `{{name}}` templates,
+with bounded placeholder values and a static word from the template required
+when matching through a placeholder. It does not evaluate the JavaScript or
+check regex and computed arguments.
+For intentional non-English locators, fixture values, or assertions that obsolete
+copy stays absent, put `// locator-guard: dynamic — reason` on the locator line or
+the line containing its string. The comment applies only to the last literal
+locator on that line. Prefer reusing a fixture value if it already has a variable.
+
+`tests/test_check_test_locators.py` uses the repository-guard routing above and
+checks the merged tree in `required` without launching a browser. Its regression
+covers #2451: #2420 added a locator for “Run again offline” while #2428
+independently renamed the button to “Run again”. This detects text drift, not
+whether a string is rendered in a given component or reachable in a given state.
 
 ### Test result cache
 
