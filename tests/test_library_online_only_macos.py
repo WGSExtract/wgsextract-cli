@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import ctypes
 import errno
 import gzip
@@ -345,16 +346,20 @@ def mac_thread_io_policy(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _refuse_open_after_stat(
-    monkeypatch: pytest.MonkeyPatch, path: Path, policy: Any
+    monkeypatch: pytest.MonkeyPatch, path: Path, policy: Any, *, after: int = 0
 ) -> list[Path]:
     attempts: list[Path] = []
     original = Path.open
 
     def evicted(target: Path, *args: Any, **kwargs: Any) -> Any:
+        nonlocal after
         if target == path:
-            attempts.append(target)
-            assert policy.current() == 1
-            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(target))
+            if after:
+                after -= 1
+            else:
+                attempts.append(target)
+                assert policy.current() == 1
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(target))
         return original(target, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", evicted)
@@ -459,8 +464,7 @@ def test_browse_lists_a_file_whose_open_is_refused_as_online_only(
 
 def _write_legacy_registry(
     tmp_path: Path,
-    sample: Path,
-    location: dict[str, str],
+    locations: dict[Path, dict[str, str]],
     *,
     people: dict[str, dict[str, str]] | None = None,
 ) -> Path:
@@ -478,6 +482,7 @@ def _write_legacy_registry(
                         "fingerprint": "legacy",
                         **location,
                     }
+                    for sample, location in locations.items()
                 },
                 "people": people or {},
                 "visibility": {},
@@ -504,7 +509,7 @@ def test_get_library_keeps_a_registry_assignment_evicted_before_fingerprinting(
         if durable
         else {"root": _id(intake), "path": sample.name}
     )
-    _write_legacy_registry(tmp_path, sample, location)
+    _write_legacy_registry(tmp_path, {sample: location})
     attempts = _refuse_os_open_after_stat(
         monkeypatch,
         sample,
@@ -529,7 +534,7 @@ def test_create_person_inventory_keeps_a_registry_assignment_evicted_after_stat(
     managed.mkdir()
     intake = tmp_path.resolve() / "intake"
     sample = _vcf(intake / "sample.vcf", "LAB1234")
-    _write_legacy_registry(tmp_path, sample, {"location": str(sample)})
+    _write_legacy_registry(tmp_path, {sample: {"location": str(sample)}})
 
     with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
         with monkeypatch.context() as patches:
@@ -567,8 +572,7 @@ def test_startup_migration_guards_catalog_reads_and_canonical_file_eviction(
     bob_id = _id(entry.folder)
     registry = _write_legacy_registry(
         tmp_path,
-        sample,
-        {"location": str(sample)},
+        {sample: {"location": str(sample)}},
         people={bob_id: {"note": "legacy note"}},
     )
     original = Path.open
@@ -598,6 +602,50 @@ def test_startup_migration_guards_catalog_reads_and_canonical_file_eviction(
     persisted = json.loads(registry.read_text(encoding="utf-8"))
     assert _id(sample) in persisted["assignments"]
     assert bob_id not in persisted["people"]
+
+
+@pytest.mark.parametrize("placeholder_flag", [True, False], ids=["flagged", "raced"])
+def test_startup_migration_keeps_a_person_with_an_evicted_file_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    placeholder_flag: bool,
+) -> None:
+    managed = tmp_path / "managed"
+    intake = tmp_path.resolve() / "intake"
+    local = _vcf(intake / "local.vcf", "LAB1234")
+    evicted = _vcf(intake / "evicted.vcf", "LAB1234")
+    edit = {"name": "Alice edited", "note": "legacy note"}
+    registry = _write_legacy_registry(
+        tmp_path,
+        {path: {"location": str(path)} for path in (local, evicted)},
+        people={"1" * 32: edit},
+    )
+    before = registry.read_bytes()
+    with monkeypatch.context() as patches:
+        if placeholder_flag:
+            _patch_macos_stat_flags(patches, {evicted: _SF_DATALESS})
+            # Simulate the flag without substituting Darwin path lookups on Linux.
+            patches.setattr(library_mygenomes, "sys", sys)
+            attempts = _forbid_reads(patches, {evicted})
+        else:
+            attempts = _refuse_open_after_stat(patches, evicted, mac_thread_io_policy)
+        with _serve(tmp_path, [managed], mygenomes_root=managed):
+            pass
+        assert attempts == ([] if placeholder_flag else [evicted])
+        assert not list(managed.rglob("genome-config.toml"))
+        assert registry.read_bytes() == before
+
+    with _serve(tmp_path, [managed], mygenomes_root=managed) as client:
+        [person] = _inventory(client)["people"]
+        assert person["name"] == edit["name"]
+        assert person["note"] == edit["note"]
+        assert {file["name"] for file in person["files"]} == {local.name, evicted.name}
+    [config] = managed.rglob("genome-config.toml")
+    assert config.is_file()
+    persisted = json.loads(registry.read_text(encoding="utf-8"))
+    assert persisted["assignments"] == {}
+    assert persisted["people"] == {}
 
 
 def test_get_library_keeps_a_catalogued_fastq_evicted_before_readiness_probe(
@@ -630,6 +678,86 @@ def test_get_library_keeps_a_vcf_evicted_during_readiness_header_probe(
     root = tmp_path.resolve() / "library"
     sample = _vcf(root / "Alice" / "LAB1234.vcf", "LAB1234")
     attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        [file] = person["files"]
+        assert file["name"] == sample.name
+        assert file["status"] == "online_only"
+        assert "selection" not in file
+    assert attempts == [sample]
+
+
+def test_get_library_keeps_a_dfasta_evicted_during_readiness_header_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    root = tmp_path.resolve() / "library"
+    sample = root / "Alice" / "sample.dfna"
+    sample.parent.mkdir(parents=True)
+    sample.write_bytes(b">chr1 [format=wgse-diploid-fasta/1]\nACGT\n")
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        [file] = person["files"]
+        assert file["name"] == sample.name
+        assert file["status"] == "online_only"
+        assert "selection" not in file
+    assert attempts == [sample]
+
+
+@pytest.mark.parametrize("read", ["bgzf", "gzip", "order"])
+def test_get_library_recovers_a_vcf_evicted_after_readiness_header_probe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    read: str,
+) -> None:
+    root = tmp_path.resolve() / "library"
+    suffix = ".vcf.gz" if read == "gzip" else ".vcf"
+    sample = _vcf(root / "Alice" / ("LAB1234" + suffix), "LAB1234")
+    if read == "gzip":
+        sample.write_bytes(gzip.compress(sample.read_bytes()))
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        with monkeypatch.context() as patches:
+            if read == "bgzf":
+                original = builtins.open
+                attempts = []
+
+                def evicted(path: Any, *args: Any, **kwargs: Any) -> Any:
+                    if path == str(sample):
+                        attempts.append(sample)
+                        assert mac_thread_io_policy.current() == 1
+                        raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), path)
+                    return original(path, *args, **kwargs)
+
+                patches.setattr(builtins, "open", evicted)
+            else:
+                # Leave the two Path.open calls in probe_vcf_header alone.
+                attempts = _refuse_open_after_stat(
+                    patches, sample, mac_thread_io_policy, after=2
+                )
+            [person] = _inventory(client, including_unlisted=True)["people"]
+            [file] = person["files"]
+            assert file["status"] == "online_only"
+            assert "selection" not in file
+        assert attempts == [sample]
+
+        # The same path and stamp must not retain a cached refusal or blocker.
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        [file] = person["files"]
+        assert file["status"] == "ready"
+        assert file["readiness"]["quick_compress"] is True
+        assert "selection" in file
+
+
+def test_get_library_marks_a_file_evicted_during_selection_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    root = tmp_path.resolve() / "library"
+    sample = _vcf(root / "Alice" / "LAB1234.vcf", "LAB1234")
+    attempts = _refuse_os_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
 
     with _serve(tmp_path, [root], browse_roots=[root]) as client:
         [person] = _inventory(client, including_unlisted=True)["people"]

@@ -10,9 +10,12 @@ from __future__ import annotations
 import stat
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -39,7 +42,7 @@ from .library_mygenomes import canonical_dir, canonical_file
 from .operations import PathGuard, RequestError
 
 if TYPE_CHECKING:
-    from .library_registry import PersonEdit, Registry, ResolvedScan
+    from .library_registry import Assignment, PersonEdit, Registry, ResolvedScan
     from .transport import LibraryPerson
 
 
@@ -153,26 +156,29 @@ def _registration_origin(
 
 
 def _release_from_other_entries(
-    known: Iterable[Entry], path: Path, *, keep_folder: Path | None
+    known: Iterable[Entry], paths: list[Path], *, keep_folder: Path | None
 ) -> list[Entry]:
-    """Take ``path`` out of every entry but ``keep_folder``'s, in memory only.
+    """Take ``paths`` out of every entry but ``keep_folder``'s, in memory only.
 
     Every such catalog is checked writable before any is changed. Returns
-    the changed entries, which the caller saves after the file's new owner
-    so a failed save never leaves the file without a record.
+    the changed entries, which the caller saves after the files' new owner
+    so a failed save never leaves a file without a record.
     """
     keep_key = path_key(keep_folder) if keep_folder is not None else None
-    owners = [
-        other
-        for other in known
-        if path_key(other.folder) != keep_key
-        and (
-            other.find(path) is not None or path.absolute().is_relative_to(other.folder)
-        )
-    ]
-    for other in owners:
-        check_entry_writable(other)
-    return [other for other in owners if remove_files(other, [path])]
+    owners: list[tuple[Entry, list[Path]]] = []
+    for other in known:
+        if path_key(other.folder) == keep_key:
+            continue
+        owned = [
+            path
+            for path in paths
+            if other.find(path) is not None
+            or path.absolute().is_relative_to(other.folder)
+        ]
+        if owned:
+            check_entry_writable(other)
+            owners.append((other, owned))
+    return [other for other, owned in owners if remove_files(other, owned)]
 
 
 def register_in_mygenomes(
@@ -196,6 +202,30 @@ def register_in_mygenomes(
     known = mygenomes_entries(canon_root, include_removed=True)
     origin = _registration_origin(known, selection_path, current_origin)
     cf = catalog_file(selection_path, canon_root, origin=origin, user=True)
+    return _register_catalog_files(
+        canon_root,
+        known,
+        [cf],
+        person_id=person_id,
+        name=name,
+        existing_files=existing_files,
+        existing_note=existing_note,
+        existing_relationship=existing_relationship,
+    )
+
+
+def _register_catalog_files(
+    canon_root: Path,
+    known: list[Entry],
+    files: list[CatalogFile],
+    *,
+    person_id: str | None,
+    name: str,
+    existing_files: Iterable[tuple[Path, Origin | None]] = (),
+    existing_note: str = "",
+    existing_relationship: str = "",
+    legacy_edit: PersonEdit | None = None,
+) -> tuple[str, Entry]:
     target: Entry | None = None
     target_folder: Path | None = None
     if person_id is not None:
@@ -205,9 +235,8 @@ def register_in_mygenomes(
             check_entry_writable(target)
             target.removed = False
     # Every catalog is checked before a new entry folder is made.
-    released = _release_from_other_entries(
-        known, selection_path, keep_folder=target_folder
-    )
+    paths = [file.path for file in files]
+    released = _release_from_other_entries(known, paths, keep_folder=target_folder)
     if target is None:
         target = create_entry(name, "genome", canon_root)
         if existing_note:
@@ -215,8 +244,9 @@ def register_in_mygenomes(
         if existing_relationship:
             target.relationship = existing_relationship
         promoted: list[CatalogFile] = []
+        selected = {path_key(path) for path in paths}
         for path, path_origin in existing_files:
-            if path_key(path) == path_key(selection_path):
+            if path_key(path) in selected:
                 continue
             try:
                 promoted.append(
@@ -230,11 +260,24 @@ def register_in_mygenomes(
                 continue
         if promoted:
             add_files(target, promoted)
-    add_files(target, [cf])
+    if legacy_edit:
+        _apply_person_metadata(target, legacy_edit)
+    # Preserve primary selection in registration order, even though we save once.
+    for file in files:
+        add_files(target, [file])
     save_entry(target)
     for other in released:
         save_entry(other)
     return _id(canonical_dir(target.folder)), target
+
+
+def _apply_person_metadata(target: Entry, changes: PersonEdit) -> None:
+    if "name" in changes:
+        target.name = changes["name"]
+    if "note" in changes:
+        target.note = changes["note"]
+    if "relationship" in changes:
+        target.relationship = changes["relationship"]
 
 
 def edit_person_in_mygenomes(
@@ -279,12 +322,7 @@ def edit_person_in_mygenomes(
                 target.set_primary(key, None)
             save_entry(target)
         return True
-    if "name" in changes:
-        target.name = changes["name"]
-    if "note" in changes:
-        target.note = changes["note"]
-    if "relationship" in changes:
-        target.relationship = changes["relationship"]
+    _apply_person_metadata(target, changes)
     if "first_tested" in changes:
         set_entry_metadata(target, first_tested=changes["first_tested"])
     save_entry(target)
@@ -398,74 +436,72 @@ def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> b
     canon_root = canonical_dir(mygenomes_root)
     modified = False
 
-    # First, migrate person edits for entries that already exist in mygenomes_root.
-    if canon_root.is_dir():
-        for person_id in list(registry.people):
-            edit = registry.people[person_id]
-            found = _find_entry_by_person_id(
-                canon_root, person_id, include_removed=True
-            )
-            if found is None:
-                continue
-            target, _ = found
-            if edit.get("removed"):
-                if not target.removed:
-                    edit_person_in_mygenomes(canon_root, person_id, edit)
-            else:
-                if "name" in edit:
-                    target.name = edit["name"]
-                if "note" in edit:
-                    target.note = edit["note"]
-                if "relationship" in edit:
-                    target.relationship = edit["relationship"]
-                save_entry(target)
-            del registry.people[person_id]
-            modified = True
-
-    # Next, migrate explicit file assignments grouped by person.
-    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
-    for file_id, assignment in list(registry.assignments.items()):
+    grouped: dict[str, list[tuple[str, Assignment, Path]]] = {}
+    deferred: set[str] = set()
+    for file_id, assignment in registry.assignments.items():
         location = assignment.get("location")
         if not isinstance(location, str) or not location:
             continue
-        resolved = canonical_file(Path(location))
-        if resolved is None:
+        person_id = assignment["person"]
+        try:
+            resolved = canonical_file(Path(location), refuse_dataless=True)
+        except OnlineOnlyError:
+            deferred.add(person_id)
             continue
-        grouped.setdefault(assignment["person"], []).append(
-            (file_id, {"assignment": assignment, "path": resolved[0]})
-        )
-    for person_id, items in grouped.items():
-        edit = registry.people.get(person_id, {})
+        if resolved is not None:
+            grouped.setdefault(person_id, []).append((file_id, assignment, resolved[0]))
+
+    # Edits for people with assignments are saved with the prepared files.
+    for person_id, edit in list(registry.people.items()):
+        if person_id in deferred or (person_id in grouped and not edit.get("removed")):
+            continue
+        found = _find_entry_by_person_id(canon_root, person_id)
+        if found is None:
+            continue
+        target, _ = found
         if edit.get("removed"):
-            for file_id, _ in items:
-                registry.assignments.pop(file_id, None)
-            registry.people.pop(person_id, None)
-            modified = True
+            if not target.removed:
+                edit_person_in_mygenomes(canon_root, person_id, edit)
+        else:
+            _apply_person_metadata(target, edit)
+            save_entry(target)
+        del registry.people[person_id]
+        modified = True
+
+    for person_id, items in grouped.items():
+        if person_id in deferred:
             continue
-        name = edit.get("name") or items[0][1]["assignment"]["name"]
-        note = edit.get("note", "")
-        relationship = edit.get("relationship", "")
-        target_person_id: str | None = person_id
-        migrated_any = False
-        for file_id, item in items:
+        edit = registry.people.get(person_id, {})
+        if not edit.get("removed"):
             try:
-                target_person_id, _ = register_in_mygenomes(
+                known = mygenomes_entries(canon_root, include_removed=True)
+                # Prepare all files before writing anything for this person. A
+                # dataless refusal must leave their assignments and edit together.
+                files = [
+                    catalog_file(
+                        path,
+                        canon_root,
+                        origin=_registration_origin(
+                            known, path, registry.origins.get(file_id)
+                        ),
+                        user=True,
+                    )
+                    for file_id, _, path in items
+                ]
+                _register_catalog_files(
                     canon_root,
-                    item["path"],
-                    person_id=target_person_id,
-                    name=name,
-                    current_origin=registry.origins.get(file_id),
-                    existing_note=note,
-                    existing_relationship=relationship,
+                    known,
+                    files,
+                    person_id=person_id,
+                    name=edit.get("name") or items[0][1]["name"],
+                    legacy_edit=edit,
                 )
             except Exception:
                 continue
-            registry.assignments.pop(file_id, None)
-            migrated_any = True
-            modified = True
-        if migrated_any and person_id in registry.people:
-            del registry.people[person_id]
-            modified = True
+        for file_id, _, _ in items:
+            del registry.assignments[file_id]
+        registry.people.pop(person_id, None)
+        modified = True
     return modified
 
 

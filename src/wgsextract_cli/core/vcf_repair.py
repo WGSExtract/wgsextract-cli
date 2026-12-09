@@ -105,7 +105,9 @@ def gzip_copy_problem(
         generation = stamp if stamp is not None else file_generation(path)
         problem = _gzip_copy_problem(path, generation)
         return problem if file_generation(path) == generation else _GZIP_UNVERIFIED
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return _GZIP_UNVERIFIED
 
 
@@ -180,7 +182,10 @@ def vcf_order_problem(
                 return None
         with path.open("rb") as stream:
             return _scan_order(stream, COPY_BYTES)
-    except OSError:
+    except OSError as error:
+        # A refusal can clear without changing the file stamp; don't cache it.
+        if dataless_read_refused(error):
+            raise
         return "The VCF could not be read to check its sort order."
 
 

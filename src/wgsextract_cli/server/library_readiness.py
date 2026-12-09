@@ -140,7 +140,9 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         compressed = path.name.lower().endswith((".gz", ".bgz"))
         try:
             indexable = is_bgzf(str(path)) if compressed else True
-        except WGSExtractError:
+        except WGSExtractError as error:
+            if (cause := error.__cause__) is not None and dataless_read_refused(cause):
+                raise cause from None
             indexable = False
         return HeaderFacts(
             build=build,
@@ -154,7 +156,9 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
             return HeaderFacts(indexable=False, variant_problem=probe.problem)
         try:
             indexable = is_bgzf(str(path))
-        except WGSExtractError:
+        except WGSExtractError as error:
+            if (cause := error.__cause__) is not None and dataless_read_refused(cause):
+                raise cause from None
             return HeaderFacts(
                 indexable=False,
                 variant_problem="The VCF compression header could not be read.",
