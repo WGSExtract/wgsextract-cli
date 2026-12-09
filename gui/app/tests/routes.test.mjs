@@ -12,7 +12,7 @@ import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
-const { bundleStateIO, loadBundleState, replaceBundleContext, saveBundleState } = await import("../dist/web/src/server/bundle-state.js");
+const { bundleStateIO, loadBundleState, replaceBundleContext } = await import("../dist/web/src/server/bundle-state.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
 const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/server/request-guard.js");
@@ -4023,8 +4023,8 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
   assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
 });
 
-test("#2187: bundle replacement drains state-file reads and writes admitted before commit", async (t) => {
-  const { tempRoot } = await withTestServer(t);
+test("#2187: bundle replacement drains HTTP saves paused at state-file reads and writes", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t);
   const bundleRoot = path.join(tempRoot, "schedule-state");
   await mkdir(bundleRoot);
   let readState;
@@ -4034,9 +4034,10 @@ test("#2187: bundle replacement drains state-file reads and writes admitted befo
 
   for (const pauseAt of ["write", "read"]) {
     await exploreSchedules(async ({ hold }) => {
-      const context = { bundleGeneration: 0 };
+      context.bundleRoot = bundleRoot;
+      context.bundleGeneration = 0;
+      context.setupRevision = 0;
       const admitted = Promise.withResolvers();
-      const writeReleased = Promise.withResolvers();
       let disk = JSON.stringify({ fieldValues: { sample: "before" } });
       let sampleAtCommit;
       const pause = async (stage) => {
@@ -4051,27 +4052,24 @@ test("#2187: bundle replacement drains state-file reads and writes admitted befo
       writeState = async (text) => {
         await pause("write");
         disk = text;
-        writeReleased.resolve();
       };
-      // Enter the in-memory seam before exploring. The real lock's I/O is not a scheduled step.
-      const saved = saveBundleState({ fieldValues: { sample: "saved" } }, bundleRoot);
-      await Promise.race([admitted.promise, saved.then(() => assert.fail(`Save never reached state-file ${pauseAt}`))]);
-      const replacement = Promise.withResolvers();
+      // Enter the in-memory seam before exploring; HTTP and lock I/O are not scheduled steps.
+      const saved = apiFetch(baseURL, "/api/state/save", {
+        body: { bundleGeneration: 0, state: { fieldValues: { sample: "saved" } } },
+      });
+      await Promise.race([admitted.promise, saved.then(({ status }) => assert.fail(`Save returned ${status} before state-file ${pauseAt}`))]);
+      let replacement;
       return {
         operations: {
           replace() {
-            const result = replaceBundleContext(context, async () => bundleRoot, () => {
+            replacement = replaceBundleContext(context, async () => bundleRoot, () => {
               sampleAtCommit = JSON.parse(disk).fieldValues.sample;
             });
-            replacement.resolve(result);
           },
-          write: () => writeReleased.promise,
         },
-        async check(outcomes) {
-          assert.equal(outcomes.replace.status, "fulfilled");
-          assert.equal(outcomes.write.status, "fulfilled");
-          // The real lock is released outside the explorer; wait for both operations before replay.
-          await Promise.all([saved, replacement.promise]);
+        async check() {
+          const [response] = await Promise.all([saved, replacement]);
+          assert.equal(response.status, 200, `an admitted HTTP save paused at state-file ${pauseAt} must commit`);
           assert.equal(sampleAtCommit, "saved", "bundle replacement must not overtake an admitted write");
           assert.equal(context.bundleGeneration, 1);
         },
@@ -4080,7 +4078,7 @@ test("#2187: bundle replacement drains state-file reads and writes admitted befo
   }
 });
 
-test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle switches during async reads", async (t) => {
+test("#2187: /api/next/settings and /api/manifest reject with 409 if a bundle switch starts or completes during async reads", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
   const { baseURL, context, tempRoot } = await withTestServer(t, { manifest });
@@ -4091,7 +4089,11 @@ test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle 
     await writeFile(path.join(bundles[index], "state.json"), JSON.stringify({ colorTheme: theme }));
   }
 
-  for (const route of ["/api/next/settings", "/api/manifest"]) {
+  for (const { route, draining } of [
+    { route: "/api/next/settings", draining: false },
+    { route: "/api/manifest", draining: false },
+    { route: "/api/manifest", draining: true },
+  ]) {
     await exploreSchedules(async ({ hold }) => {
       const loadStarted = Promise.withResolvers();
       let replyReleased = false;
@@ -4117,13 +4119,17 @@ test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle 
         operations: {
           replace() {
             switchedBeforeReply = !replyReleased;
-            if (switchedBeforeReply) install(1);
+            if (!switchedBeforeReply) return;
+            // While admitted writes drain, the flag is the only change to the captured bundle context.
+            if (draining) context.setupContextChanging = true;
+            else install(1);
           },
         },
         async check() {
           const result = await response;
+          context.setupContextChanging = false;
           if (switchedBeforeReply) {
-            assert.equal(result.status, 409, `${route} must not return stale settings under the replacement generation`);
+            assert.equal(result.status, 409, `${route} must refuse while the switch ${draining ? "is draining writes" : "has already committed"}`);
             assert.match((await result.json()).error, /setupBundleChanged/);
           } else {
             assert.equal(result.status, 200);
