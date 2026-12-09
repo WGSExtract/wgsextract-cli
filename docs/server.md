@@ -739,6 +739,10 @@ beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
 
+On Windows and macOS, library scans don't open files marked online-only by
+the filesystem. Library imports refuse a selected online-only file; make it
+available on this device before adding it.
+
 The local view includes a `selection` on a listed file if it can be
 registered through an explicit browse root. It has the same root ID,
 root-relative path and file version as a browse result; pass them with the

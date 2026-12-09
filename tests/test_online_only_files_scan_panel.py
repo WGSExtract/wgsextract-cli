@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import sys
 import time
 import zipfile
 from pathlib import Path
@@ -277,7 +276,6 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
     assert attempts == []
 
 
-@pytest.mark.skipif(sys.platform == "darwin", reason="#2443")
 def test_2253_library_import_refuses_online_only_file_by_scan_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -391,10 +389,6 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
     assert attempts == []
 
 
-@pytest.mark.xfail(
-    sys.platform == "darwin",
-    reason="#2443: macOS opens a file by path to canonicalise it for origin marks",
-)
 def test_2309_library_scan_with_origin_marks_never_opens_online_only_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

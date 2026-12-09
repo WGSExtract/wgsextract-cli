@@ -188,6 +188,8 @@ def _report_changes(done: list[dict[str, Any]]) -> None:
 
 
 def run_import(params: MyGenomesImportParams) -> None:
+    if is_cloud_offline_path(params.plan):
+        raise UsageError(online_only_message(params.plan))
     try:
         plan = json.loads(params.plan.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:

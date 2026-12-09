@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import socket
 import sys
@@ -181,16 +180,6 @@ def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
 
 
 _flag = job_api.flag
-
-
-def _wait(query: dict[str, list[str]]) -> float:
-    try:
-        seconds = float(query.get("wait", ["0"])[-1])
-        if not math.isfinite(seconds):
-            raise ValueError
-    except ValueError:
-        raise RequestError(400, "usage", "wait must be a number of seconds.") from None
-    return min(max(seconds, 0.0), MAX_WAIT_SECONDS)
 
 
 Route = Callable[["Handler", re.Match[str], dict[str, list[str]]], None]
@@ -447,7 +436,7 @@ class Handler(LimitedHandler):
         if job_id is not None:
             self.server.manager.check_job_id(job_id)
         op = find(match["op"])
-        wait = _wait(query)
+        wait = job_api.wait_seconds(query)
         params = decode_body(raw, self.headers)
         card = _flag(query, "card") if "card" in query else None
         origin = submitted_origin(
@@ -505,7 +494,7 @@ class Handler(LimitedHandler):
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
-        wait = _wait(query)
+        wait = job_api.wait_seconds(query)
         if wait and not job.done:
             with self.server.wait_slot():
                 job = self.server.manager.wait(job.id, wait) or job

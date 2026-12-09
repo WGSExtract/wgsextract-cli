@@ -1,6 +1,6 @@
 """Bind an online-only approval to the exact list its refusal disclosed (#2375).
 
-Admission refuses a job that would read Windows online-only files with 409
+Admission refuses a job that would read online-only files with 409
 ``file_online_only``, naming them and a digest of the list. A job whose
 reference FASTA admission couldn't confirm is refused with 409
 ``reference_unconfirmed`` and a digest the same way (#2411); when it also has

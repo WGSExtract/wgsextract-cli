@@ -5,7 +5,7 @@ from typing import Any, is_typeddict
 
 from wgsextract_cli.core.output_schema import Shape, output_schema
 
-from . import transport
+from . import transport, transport_library_scan
 
 
 def response(description: str, schema: str) -> dict[str, Any]:
@@ -45,7 +45,8 @@ def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, 
     }
     models = {
         model: Shape(name, additional=name not in exact_requests)
-        for name, model in vars(transport).items()
+        for module in (transport, transport_library_scan)
+        for name, model in vars(module).items()
         if is_typeddict(model) and not name.endswith("Required")
     }
     components: dict[str, object] = {}

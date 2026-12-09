@@ -45,10 +45,11 @@ so scan the folders they point to separately. A file or folder you name
 through a link is still scanned. A scan skips reference libraries and DNA-test
 header templates, and stops 64 folders deep or after 2,000,000 entries; a
 plan from a scan that stopped early has `limited`, naming the limit it hit.
-On Windows it lists an online-only cloud file with `online_only` and never
-opens or downloads it. macOS online-only files are not detected yet
-([#2443](https://github.com/WGSExtract/wgsextract-cli/issues/2443)). It
-groups files like this:
+
+On Windows and macOS, scans don't open files marked online-only by the
+filesystem and leave them unselected in the plan. If any selected file is
+online-only when you import, nothing is added. Make those files available on
+this device or unselect them before retrying. A scan groups files like this:
 
 - **Lab sample IDs.** Labs name every file of a test after the ID they
   assigned, e.g. `70123456789012.bam` and
