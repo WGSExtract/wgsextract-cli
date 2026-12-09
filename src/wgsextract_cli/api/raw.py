@@ -6,6 +6,7 @@ from wgsextract_cli.core.results import CommandResult
 
 from ._runtime import CancelToken, ProgressCallback, execute
 from ._specs.raw import RawFromFastaParams as RawFromFastaParams
+from ._specs.raw import RawInfoParams as RawInfoParams
 from ._specs.raw import RawToFastaParams as RawToFastaParams
 
 
@@ -35,3 +36,16 @@ def from_fasta(
     return execute(
         params, run_from_fasta, progress=progress, cancel=cancel, check=check
     )
+
+
+def info(
+    params: RawInfoParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Inspect a diploid consensus FASTA (``.dfna``/``.dfna.gz``)."""
+    from wgsextract_cli.commands.raw_info import run_raw_info
+
+    return execute(params, run_raw_info, progress=progress, cancel=cancel, check=check)

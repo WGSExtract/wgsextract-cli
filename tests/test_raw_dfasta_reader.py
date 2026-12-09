@@ -110,15 +110,22 @@ def test_info_routing_handles_dfasta_cleanly(
         gzip.compress(b">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n")
     )
     parser, base_parser = build_parser()
+    args, _ = parse_args(parser, base_parser, ["info", "--input", str(dfna)])
+    assert args._command == "raw info"
+    args_det, _ = parse_args(
+        parser, base_parser, ["info", "--input", str(dfna), "--detailed"]
+    )
+    assert args_det._command == "raw info" and args_det.detailed
+
     with pytest.raises(SystemExit) as exc:
-        parse_args(parser, base_parser, ["info", "--input", str(dfna)])
+        parse_args(parser, base_parser, ["info", "--input", str(dfna), "--csv"])
     assert exc.value.code == 2
-    assert "diploid consensus FASTA" in capsys.readouterr().err
+    assert "raw info" in capsys.readouterr().err
 
     result = api.info.info(InfoParams(input=dfna), check=False)
     assert result.exit_code == 2
     assert result.error is not None
-    assert "raw from-fasta" in result.error.message
+    assert "raw info" in result.error.message
 
 
 def test_mygenomes_classify_and_facts_for_dfasta(tmp_path: Path) -> None:
