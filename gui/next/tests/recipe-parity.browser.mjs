@@ -148,12 +148,12 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   const formats = page.getByRole("group", { name: "Which files" });
   assert.equal(await formats.getByRole("checkbox").count(), 34);
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
-  await formats.getByRole("button", { name: "Select All" }).click();
+  await formats.getByRole("button", { name: "Select all" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
   assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
-  await formats.getByRole("button", { name: "Select Recommended" }).click();
+  await formats.getByRole("button", { name: "Select recommended" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
-  await formats.getByRole("button", { name: "Select None" }).click();
+  await formats.getByRole("button", { name: "Select none" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 0);
   await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
   await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
@@ -285,7 +285,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
 
   // Submitting valid formats locks the form while preserving checked state on the matrix.
-  await formats.getByRole("button", { name: "Select Recommended" }).click();
+  await formats.getByRole("button", { name: "Select recommended" }).click();
   await checkButton.click();
   await start.and(page.locator(":enabled")).waitFor();
   await page.route("**/v1/ops/microarray", async (route) => {

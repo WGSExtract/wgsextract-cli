@@ -4,7 +4,7 @@
   let { title, description, actions }: { title: string; description?: string; actions?: Snippet } = $props();
 </script>
 
-<div class="sheet empty-state">
+<div class="empty-state">
   <h2>{title}</h2>
   {#if description}<p>{description}</p>{/if}
   {#if actions}<div class="state-actions">{@render actions()}</div>{/if}
@@ -13,10 +13,9 @@
 <style>
   .empty-state {
     display: grid;
-    justify-items: center;
-    gap: 8px;
-    padding: 38px 20px;
-    text-align: center;
+    justify-items: start;
+    gap: var(--sp-2);
+    padding-block: var(--sp-4);
   }
   h2,
   p {
@@ -33,7 +32,6 @@
   .state-actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
     gap: 8px;
     margin-top: 3px;
   }

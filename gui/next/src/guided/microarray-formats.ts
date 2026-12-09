@@ -1,4 +1,4 @@
-import { message } from "../locale.ts";
+import { formatList, message } from "../locale.ts";
 
 export type MicroarrayCategoryId = "combined" | "consumer" | "reich";
 export type MicroarrayFootnote = "build36" | "build38";
@@ -429,6 +429,25 @@ const specById = new Map<string, MicroarrayFormatSpec>(microarrayFormatSpecs.map
 const groupById = new Map<string, MicroarrayGroupSpec>(microarrayGroups.map((group) => [group.id, group]));
 const combinedV5Aliases = new Set(["all", "combined_all", "combined_v5", "combinedkit_v5"]);
 const extraAadrAliases = new Set(["aadr_1240k+ho", "aadr_1240k_ho"]);
+// Matches is_t2t_build in wgsextract_cli/core/builds.py (not other T2T assemblies).
+const chm13Builds = new Set([
+  "t2t",
+  "t2tv20",
+  "t2tv2",
+  "t2tv2.0",
+  "chm13",
+  "chm13v2",
+  "chm13v2.0",
+  "t2t chm13",
+  "t2t-chm13",
+  "t2t-chm13v2.0",
+  "t2tv20a",
+  "t2tv11",
+  "t2tv10",
+  "t2tv09",
+  "hppv11",
+  "hppv1",
+]);
 
 export function normalizeFormatKey(id: string): string {
   return id.trim().toLowerCase().replaceAll("-", "_");
@@ -454,6 +473,12 @@ export function formatDisplayName(id: string): string {
   const group = groupById.get(spec.groupId);
   const vendor = group ? groupLabel(group) : spec.vendorLabel;
   return `${vendor} · ${spec.version}`;
+}
+
+export function recommendedMicroarraySummary(): string {
+  return message("next.ui.guided.dnaTest.recommended-summary", {
+    formats: formatList(recommendedMicroarrayFormats.map(formatDisplayName)),
+  });
 }
 
 export function isFormatEnabled(id: string, opts: { aadr2mInstalled: boolean }): boolean {
@@ -513,6 +538,14 @@ export function hasAadrFormat(selected: readonly string[]): boolean {
     const norm = normalizeFormatKey(id);
     return specById.get(norm)?.outputKind === "aadr_panel" || extraAadrAliases.has(norm);
   });
+}
+
+export function showCombinedKitOmission(selected: readonly string[], sourceBuild?: string | null): boolean {
+  return (
+    selected.some((id) => normalizeFormatKey(id) === "all") &&
+    hasAadrFormat(selected) &&
+    !chm13Builds.has(sourceBuild?.trim().toLowerCase() ?? "")
+  );
 }
 
 function classifyFormatOutput(id: string): { kind: MicroarrayOutputKind; key: string; files: number } {

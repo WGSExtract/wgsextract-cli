@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { JobsApi } from "../jobs/api.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { SubmissionOrigin } from "../jobs/origin.ts";
@@ -9,9 +10,7 @@
 
   let {
     status,
-    output,
-    location,
-    detail,
+    details,
     error,
     diagnostic,
     diagnostics,
@@ -25,9 +24,7 @@
     onPendingChange,
   }: {
     status: string;
-    output: string;
-    location?: string;
-    detail?: string;
+    details?: Snippet;
     error?: string;
     diagnostic?: Partial<Diagnostic>;
     diagnostics?: readonly Diagnostic[];
@@ -45,8 +42,7 @@
 
 <div class="action-summary">
   <strong role="status">{status}</strong>
-  <span>{output}{location ? ` · ${location}` : ""}</span>
-  {#if detail}<span>{detail}</span>{/if}
+  {@render details?.()}
   {#if error}<span class="visually-hidden" role="alert">{error}</span>{/if}
   {#if diagnostic}
     <FailureNotice {diagnostic} {op} announce="status" inline actions={download ? downloadAction : undefined} />
@@ -77,10 +73,5 @@
   }
   strong {
     font-variant-numeric: tabular-nums;
-  }
-  span {
-    display: block;
-    color: var(--c-text-3);
-    font-size: 13px;
   }
 </style>

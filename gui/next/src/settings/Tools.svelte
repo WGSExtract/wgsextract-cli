@@ -251,7 +251,7 @@
       </tr>
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
-    <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
+    <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
     <section class="utility-section" aria-labelledby="tool-inventory-title">
       <TableControls
         bind:query

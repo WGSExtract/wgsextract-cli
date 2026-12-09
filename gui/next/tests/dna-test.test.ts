@@ -21,6 +21,7 @@ import {
   unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
+import { recommendedMicroarraySummary, showCombinedKitOmission } from "../src/guided/microarray-formats.ts";
 
 const options: DnaOptions = {
   input: "/samples/input.vcf.gz",
@@ -52,6 +53,21 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
   );
   assert.deepEqual(recommendedMicroarrayFormats, ["all", "23andme_v5", "23andme_v35"]);
   assert.deepEqual(defaultDnaOptions.selected, ["all", "23andme_v5", "23andme_v35"]);
+});
+
+test("recommendedMicroarraySummary names the recommended formats in preset order", () => {
+  assert.equal(recommendedMicroarraySummary(), "Recommended: CombinedKit v5, 23andMe · v5, and 23andMe · v3+v5");
+});
+
+test("showCombinedKitOmission distinguishes CHM13 from other and unknown source builds", () => {
+  const formats = ["all", "aadr_1240k"];
+  assert.equal(showCombinedKitOmission(formats, "GRCh38"), true);
+  assert.equal(showCombinedKitOmission(formats, "T2T HG002"), true);
+  assert.equal(showCombinedKitOmission(formats), true);
+  assert.equal(showCombinedKitOmission(formats, " CHM13v2.0 "), false);
+  assert.equal(showCombinedKitOmission(formats, "T2T"), false);
+  assert.equal(showCombinedKitOmission(["all"], "GRCh38"), false);
+  assert.equal(showCombinedKitOmission(["aadr_1240k"], "GRCh38"), false);
 });
 
 test("#2201: presets select Recommended, All (excluding uninstalled AADR 2M), and None", () => {

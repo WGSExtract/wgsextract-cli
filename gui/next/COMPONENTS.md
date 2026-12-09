@@ -14,9 +14,11 @@ shell in `App.svelte` and `src/styles/shell.css` owns layout and navigation.
   inserting a breadcrumb above the page title. Learn restores focus to that link
   on browser Back when the reader followed it. Use a generic computer label
   in the top bar; the actual hostname is disclosed only under Settings → About.
-- Use `.sheet` for a single flat surface; add `.sheet-rows` for direct-child
-  hairlines, `.sheet-row` and `.sheet-row-main` for a label/body and trailing
-  action, or `.sheet-pad` for prose. Use a native `.data-table` with scoped
+- Use `.sheet` for grouped content such as a form or table, not for empty
+  states or standalone notes. Use `.settings-rows` for Settings groups with
+  top rules but no enclosing border. Within a sheet, use `.sheet-rows` for
+  direct-child hairlines, `.sheet-row` and `.sheet-row-main` for a label/body
+  and trailing action, or `.sheet-pad` for padding. Use a native `.data-table` with scoped
   headings, `.num` for numbers, and a labelled `.table-scroll` region if
   the table can't reflow.
 - Use `.ui-button` on a native button or link, with `data-kind="primary"` for
