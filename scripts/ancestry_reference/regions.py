@@ -124,9 +124,12 @@ MIN_PER_REGION = 10
 # here. East African Nilotic (Masai) and Tai (Thai, Lao) lost to Horn of
 # African and Southern Chinese Tai-Kadai, both being admixed with them;
 # Baltic (Lithuanian, Estonian) and Central European (Czech, Hungarian) were
-# not separable from v1's Finnish, Eastern European and Western European at
-# this site count, though real genomes from them did land on the right region
-# when they had their own column. Egyptian,
+# not separable from v1's Finnish, Eastern European and Western European,
+# though real genomes from them did land on the right region when they had
+# their own column. A later pilot ruled out the site count as the cause: at
+# 410,442 sites, 28 times the number here, both still score exactly 0.00, so
+# the columns are collinear with their neighbours rather than short of
+# information (docs/ancestry-regions-v3-scope.md). Egyptian,
 # Assyrian and Anatolian (Turkish) each sat between Levantine, Iranian and the
 # Caucasus and were described as mixtures of them; Scandinavian and Icelandic
 # and East Slavic were not separable from v1's British and Irish, Western

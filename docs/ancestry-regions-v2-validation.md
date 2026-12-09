@@ -207,8 +207,21 @@ and Measurement 5 as deciding which regions belong.
   and `REGIONS_SHA256` bumped to it.
 - Regions have no entries in the GUI colour map
   (`gui/next/src/guided/ancestry-colours.ts`), so every region renders with
-  the fallback colour. That is pre-existing for v1, not introduced here.
-- Gaps that remain: Poland and Germany (the array panel has no group from
-  either with ten unrelated individuals), the Andes (no Quechua or Aymara),
-  the Baltics and central Europe (samples exist but are not separable at this
-  site count), and Egypt, Anatolia and the Maghreb for the same reason.
+  the fallback colour. That is pre-existing for v1, not introduced here;
+  addressed separately on `claude/ancestry-region-colours-31d7c3`, not yet
+  merged.
+- Poland, Germany and the Andes are gaps for want of samples: the array panel
+  has no Polish or German group with ten unrelated individuals (one Polish
+  individual, no German), and no Quechua or Aymara.
+- The Baltics, central Europe, the East Slavic area, Scandinavia, Egypt,
+  Anatolia and the Maghreb are **not** gaps awaiting a bigger panel. They have
+  samples, and `ancestry-regions-v3-scope.md` (on branch
+  `claude/ancestry-v3-panel-scope-936ce4`) measured what a bigger site set
+  does for them: at 410,442 sites, 28 times this file's 14,844, the Baltic,
+  Central European and East Slavic candidates still score exactly 0.00
+  own-region-largest, and Scandinavian only wobbles around 0.40 without
+  reaching the 0.50 threshold. Collinearity is a property of the frequency
+  vectors, so more sites cut variance without creating divergence: every
+  added site is near-identical between two near-identical columns. These
+  populations are not separable from their neighbours at this kind of
+  reference, which is a statement about them, not an open item.
