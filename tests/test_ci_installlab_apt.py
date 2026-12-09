@@ -17,6 +17,8 @@ from scripts.installlab.apt_cache import (
     staged_cache,
 )
 
+CI_POLICY = True
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts" / "installlab"
 WORKFLOW = ROOT / ".github" / "workflows" / "install_lab.yml"

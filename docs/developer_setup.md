@@ -426,6 +426,37 @@ it under `## Deprecated` in a release-note fragment in
 command keeps working, warns `deprecated_command` when run, and is listed apart
 in the help and docs.
 
+### Merging BuiltinStrings locale tables locally
+
+`just setup` registers a repository-local Git driver for the four flat,
+key-sorted tables in `gui/resources/BuiltinStrings`. In an existing Pixi dev
+checkout, install the same driver without rerunning setup:
+
+```bash
+git config --local merge.builtin-strings.name "Merge BuiltinStrings by key"
+git config --local merge.builtin-strings.driver 'pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py "%O" "%A" "%B"'
+```
+
+The driver runs code from the local checkout: use it only in trusted developer
+checkouts. Keep one quoted string assignment per line, sorted by key. The
+three-way merge keeps independent key changes and their inline comments,
+including translation source hashes. If both sides change the same key
+differently, the driver writes conflict markers around that key and leaves the
+file unmerged. If the layout is unsupported, it leaves the file unmerged
+without writing markers. To recreate the file from the index using a text
+merge instead, override the driver for this command (this discards any edits
+made while resolving the conflict):
+
+```bash
+git -c 'merge.builtin-strings.driver=git merge-file -L ours -L base -L theirs "%A" "%O" "%B"' checkout --conflict=merge -- <path>
+```
+
+Resolve the key and its translations before staging. Run `just gui-lint` after
+resolving locale conflicts; do not refresh hashes to hide stale translations.
+
+GitHub does not run this driver. If GitHub reports a conflict, merge locally
+with the driver configured and push the resulting merge commit after review.
+
 ### Running state and worker threads
 
 What a running command reads (its result, progress callback, cancel token,
@@ -494,39 +525,6 @@ module level. Runners, CLI registration and API facades import parameter types
 from the shared specification modules. Keep specifications independent of
 runners, including path helpers used by parameter methods. Put help text and
 other runner-consumed declarations in a shared module, not a dispatch facade.
-
-### Python module size ratchet
-
-`pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
-The default hard ceiling is 800 physical lines. The desktop app (`gui/`) keeps
-its own policy; generated run outputs, scratch work and environments are not
-scanned.
-
-On 2026-12-08, the one-time baseline pinned each previously unlisted file over
-800 lines at its current size in `scripts/python_size_baseline.json`. Existing
-per-file ceilings were left unchanged, preserving any reserved headroom.
-Exceeding the applicable ceiling fails with `python_size_exceeded`. Do not add
-new entries or raise ceilings: entries may only shrink or be removed. Shorten a
-module or split it where that gives the code a clearer boundary.
-
-After shortening, splitting or deleting an outlier, run
-`pixi run python scripts/check_python_size.py --refresh` and commit the reduced
-baseline. Refresh only lowers/removes existing ceilings: it cannot grandfather
-a new megafile or increase a budget, and refuses to write while a new/growing
-module violates its ceiling. Removed files emit a non-blocking
-`python_size_stale_baseline` warning rather than failing CI; clean them up with
-`--refresh` in periodic maintenance or remove only that entry if other budgets
-still reserve in-flight work. Global refresh also removes entries for files
-at or below 800 lines.
-Wait for reserved pre-policy versions to land before globally refreshing their
-budgets; individual ceilings may be edited downward in the meantime.
-
-The same guard runs in pre-commit, PR, merge-group and nightly lint, and
-exact-head generic certification. Before enqueueing, check the prospective
-merged tree for files close to their ceiling. The merge group enforces the
-ceilings on the actual merged tree. The checker uses no network, extra
-dependencies or environment settings. To scan a separate checkout, use the
-run-specific `--root`/`--baseline` arguments.
 
 ## Network access in new features
 

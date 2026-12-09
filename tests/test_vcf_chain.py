@@ -27,10 +27,10 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
-from tests.tool_version_cache import cached_tool_version
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.commands.vcf import chain as chain_mod
-from wgsextract_cli.core import dependency_checks, stop
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -68,7 +68,7 @@ def _run_main_in_process(
 
 @pytest.fixture(autouse=True)
 def _in_process_chain_children(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(dependency_checks, "get_tool_version", cached_tool_version)
+    install_tool_version_cache(monkeypatch)
 
     def run_step_command(command: list[str], **kwargs: Any) -> Any:
         if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:

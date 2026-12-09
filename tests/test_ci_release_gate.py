@@ -15,6 +15,8 @@ from tests.test_github_actions_policy import (
     matches_workflow_condition,
 )
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 TAG = "v1.2.3"
 SHA = "a" * 40

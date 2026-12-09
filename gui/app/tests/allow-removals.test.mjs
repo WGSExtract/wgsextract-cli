@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +10,6 @@ import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { cliRemovalArguments, readAllowRemovals } = await import("../dist/web/src/server/allow-removals.js");
 const { createJobServer } = await import("../dist/web/src/server/job-server.js");
-const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
@@ -227,49 +226,43 @@ test("#2195: cliRemovalArguments and readAllowRemovals fail closed and preserve 
 
 test("#2195: createJobServer passes --allow-destructive only when config.toml opts in", async (t) => {
   const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgse-job-server-removals-"));
-  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
-  t.after(async () => {
-    await manager.terminateAllProcesses();
-    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  });
-
-  const fakeCliServer = `
-import { writeFileSync } from "node:fs";
-import path from "node:path";
-const destructive = process.argv.includes("--allow-destructive");
-writeFileSync(path.join(${JSON.stringify(bundleRoot)}, "last-argv.json"), JSON.stringify(process.argv.slice(2)));
-console.log(JSON.stringify({
-  url: "http://127.0.0.1:45678/v1",
-  token: "synthetic-token",
-  ...(destructive ? { destructive_allowed: true, reference_removal: true } : {}),
-}));
-setInterval(() => {}, 60_000);
-`;
-  await writeFile(path.join(bundleRoot, "server.mjs"), fakeCliServer);
-  const wrapper = path.join(bundleRoot, "run-wgsextract.sh");
-  await writeFile(wrapper, '#!/bin/sh\nexec "$@"\n');
-  await chmod(wrapper, 0o755);
-  await writeFile(path.join(bundleRoot, "run-wgsextract.ps1"), "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n");
-
-  const configPath = path.join(bundleRoot, "config.toml");
-  const spec = {
-    command: { executable: wrapper, arguments: [process.execPath, "{{bundleRoot}}/server.mjs", "serve", "--ready-json"] },
-    startupTimeoutSeconds: 10,
+  let launchArgs;
+  const runProcess = (_executable, args, { onStdout, signal }) => {
+    launchArgs = args;
+    const destructive = args.includes("--allow-destructive");
+    onStdout(JSON.stringify({
+      url: "http://127.0.0.1:45678/v1",
+      token: "synthetic-token",
+      ...(destructive ? { destructive_allowed: true, reference_removal: true } : {}),
+    }) + "\n");
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => {
+        resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+      }, { once: true });
+    });
   };
-
-  // Default (no config.toml): no --allow-destructive.
+  const configPath = path.join(bundleRoot, "config.toml");
   const jobServer = createJobServer(
-    spec,
+    { command: { executable: "wgsextract", arguments: ["serve", "--ready-json"] } },
     bundleRoot,
-    manager.runProcess,
+    runProcess,
     async () => "off",
     { readAllowRemovals: () => readAllowRemovals(configPath) },
   );
+  t.after(async () => {
+    try {
+      await jobServer.stop();
+    } finally {
+      await rm(bundleRoot, { recursive: true, force: true });
+    }
+  });
+
+  // Default (no config.toml): no --allow-destructive.
   const defaultAddress = await jobServer.address();
   assert.ok(defaultAddress);
   assert.equal(defaultAddress.destructiveAllowed, false);
   assert.equal(defaultAddress.referenceRemoval, undefined);
-  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+  assert.equal(launchArgs.includes("--allow-destructive"), false);
 
   // Stop, enable in config.toml, start again: passes --allow-destructive and reports destructiveAllowed: true.
   await jobServer.stop();
@@ -278,9 +271,8 @@ setInterval(() => {}, 60_000);
   assert.ok(optedInAddress);
   assert.equal(optedInAddress.destructiveAllowed, true);
   assert.equal(optedInAddress.referenceRemoval, true);
-  const optedInArgv = JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8"));
-  assert.equal(optedInArgv.includes("--allow-destructive"), true);
-  assert.equal(optedInArgv.includes("--network"), true);
+  assert.equal(launchArgs.includes("--allow-destructive"), true);
+  assert.equal(launchArgs.includes("--network"), true);
 
   // Stop, disable again: returns to no --allow-destructive.
   await jobServer.stop();
@@ -288,7 +280,7 @@ setInterval(() => {}, 60_000);
   const disabledAgain = await jobServer.address();
   assert.ok(disabledAgain);
   assert.equal(disabledAgain.destructiveAllowed, false);
-  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+  assert.equal(launchArgs.includes("--allow-destructive"), false);
 });
 
 test("#2195: remote/phone sessions cannot remove catalog reference genomes even when allow_removals is enabled", async (t) => {

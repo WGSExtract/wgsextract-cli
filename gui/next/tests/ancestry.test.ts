@@ -115,6 +115,80 @@ test("regional components have distinct shades that stay in their reference regi
   }
 });
 
+test("#2349: the regional view lists named regions, not the reference file's version", () => {
+  const metrics = {
+    ancestry_regions_version: 1,
+    ancestry_regions_italian: 0.3,
+    ancestry_regions_italian_lower: 0.2,
+    ancestry_regions_italian_upper: 0.4,
+    ancestry_regions_levantine: 0.7,
+    ancestry_k7_european: 1,
+  };
+  assert.deepEqual(ancestryRows(metrics, "regions"), [
+    { key: "ancestry_regions_levantine", label: "levantine", share: 0.7, interval: [] },
+    { key: "ancestry_regions_italian", label: "italian", share: 0.3, interval: [0.2, 0.4] },
+  ]);
+  assert.deepEqual(ancestryRows({ ancestry_regions_version: 1 }, "regions"), []);
+});
+
+test("#2349: each of the 37 regions has its own shade in its continent's hue family", () => {
+  const families = {
+    sub_saharan_african: [
+      "senegambian",
+      "sierra_leonean",
+      "nigerian",
+      "east_and_southern_african_bantu_speaking",
+      "central_african_rainforest_forager",
+      "southern_african_khoe_san",
+    ],
+    middle_eastern: ["north_african", "levantine", "arabian_bedouin"],
+    european: [
+      "british_and_irish",
+      "western_european",
+      "finnish",
+      "eastern_european",
+      "iberian",
+      "basque",
+      "italian",
+      "sardinian",
+      "north_caucasian",
+    ],
+    central_and_south_asian: [
+      "gujarati",
+      "south_indian",
+      "bengali",
+      "punjabi_and_sindhi",
+      "pashtun_and_burusho",
+      "kalash",
+      "baloch_and_brahui",
+    ],
+    east_asian: [
+      "japanese",
+      "northern_han_chinese",
+      "southern_han_chinese",
+      "vietnamese_and_cambodian",
+      "dai",
+      "southwest_chinese_highland",
+      "mongolic_and_tungusic",
+      "siberian_yakut",
+    ],
+    indigenous_american: ["indigenous_north_and_central_american", "indigenous_amazonian"],
+    oceanian: ["papuan", "melanesian_bougainville"],
+  };
+  const unknown = ancestryColour("ancestry_regions_future_region");
+  const seen = new Set([unknown]);
+  for (const [parent, regions] of Object.entries(families)) {
+    const parentColour = ancestryColour(`ancestry_k7_${parent}`);
+    for (const region of regions) {
+      const colour = ancestryColour(`ancestry_regions_${region}`);
+      assert.ok(colour.includes(parentColour), region);
+      assert.ok(!seen.has(colour), region);
+      seen.add(colour);
+    }
+  }
+  assert.equal(seen.size, 38);
+});
+
 test("guided results use distinct output directories even beside the same source", () => {
   assert.equal(runFolder("/data/WGSEv6/reads.bam", "first"), "/data/WGSEv6/ancestry-first");
   assert.equal(runFolder("/data/WGSEv6/reads.bam", "second"), "/data/WGSEv6/ancestry-second");

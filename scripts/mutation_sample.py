@@ -40,6 +40,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 ROOT = Path(__file__).resolve().parents[1]
 # A fixed sample of modules that #2297's test speed-ups touch, each with the
 # focused tests that cover it. Keep it fixed so scores compare across PRs.
@@ -238,8 +240,37 @@ def replaced(path: Path, text: str) -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+def _posix_group_descendants(pgid: int) -> list[psutil.Process]:
+    descendants: list[psutil.Process] = []
+    if sys.platform != "win32":
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return descendants
+        except PermissionError:
+            pass
+        for pid in psutil.pids():
+            if pid == pgid:
+                continue
+            with suppress(ProcessLookupError, PermissionError, psutil.Error):
+                if os.getpgid(pid) == pgid:
+                    descendants.append(psutil.Process(pid))
+    return descendants
+
+
+def _descendant_is_alive(descendant: psutil.Process) -> bool:
+    try:
+        return bool(
+            descendant.is_running() and descendant.status() != psutil.STATUS_ZOMBIE
+        )
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+
+
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
-    """Kill and reap ``process`` and every descendant in its process group."""
+    """Kill the process group, reap its leader and wait for descendants to exit."""
     try:
         if sys.platform == "win32":
             if process.returncode is not None:
@@ -260,16 +291,24 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
                 process.wait(timeout=10)
             return
         pgid = process.pid
+        # macOS can stop reporting group membership before a dying orphan's
+        # status changes to zombie or its PID disappears.
+        descendants = _posix_group_descendants(pgid)
         with suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
         with suppress(OSError):
             process.wait()
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
-            try:
-                os.killpg(pgid, 0)
-            except (ProcessLookupError, PermissionError):
-                break
+            descendants = [
+                child for child in descendants if _descendant_is_alive(child)
+            ]
+            if not descendants:
+                # Also check for members that forked after the snapshot.
+                try:
+                    os.killpg(pgid, 0)
+                except (ProcessLookupError, PermissionError):
+                    break
             time.sleep(0.01)
     finally:
         if process.stderr is not None:
@@ -308,14 +347,15 @@ def run_tests(
             stderr=stderr_target,
             start_new_session=True,
         )
+    timed_out = False
     try:
         _, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:  # A hang the tests notice is a kill.
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
         _terminate_process_group(process)
+    if timed_out:  # A hang the tests notice is a kill.
         return False, time.monotonic() - started
-    except BaseException:
-        _terminate_process_group(process)
-        raise
     if (
         allow_collection_errors
         and process.returncode == 4

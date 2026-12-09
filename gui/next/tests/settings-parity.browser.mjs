@@ -57,7 +57,7 @@ test("#2009: Settings resolves config and folder access paths in every language"
       await configPath.waitFor();
       assert.equal(await configPath.textContent(), config);
       await page.getByRole("main").getByText(`${workspace}/samples`, { exact: true }).waitFor();
-      await page.getByRole("main").getByText("/fixture/app/out", { exact: true }).waitFor();
+      await page.getByRole("main").getByText("/fixture/app/out", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
       assert.doesNotMatch(await page.getByRole("main").innerText(), /\{\{/);
     });
   }
@@ -136,7 +136,7 @@ test("#2009: folder choices show saved paths and only move files after confirmat
   const referenceReview = row("Reference Data library").getByRole("group", { name: "Change Reference Data library?" });
   await referenceReview.getByRole("button", { name: "Change setting only" }).click();
   await referenceReview.waitFor({ state: "hidden" });
-  await row("Reference Data library").getByText("/fixture/new", { exact: true }).waitFor();
+  await row("Reference Data library").getByText("/fixture/new", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   assert.deepEqual(writes, [{ reference_library: "/fixture/new" }]);
   await choose("My Genomes library").click();
   const libraryReview = row("My Genomes library").getByRole("group", { name: "Change My Genomes library?" });
@@ -151,7 +151,7 @@ test("#2009: folder choices show saved paths and only move files after confirmat
   await libraryReview.getByRole("button", { name: "Move contents" }).click();
   await reloaded;
   await folderGroup.getByText("Library and log folders", { exact: true }).click();
-  await row("My Genomes library").getByText("/fixture/new", { exact: true }).waitFor();
+  await row("My Genomes library").getByText("/fixture/new", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   await page.setViewportSize({ width: 420, height: 800 });
   await assertMainFits(page);
   await mkdir(shots, { recursive: true });

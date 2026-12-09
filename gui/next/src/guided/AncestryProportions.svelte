@@ -26,11 +26,18 @@
     params?: Parameters;
     runs: Map<string, AncestryRun>;
   } = $props();
-  let level = $state<"7" | "12">("7");
-  const continental = $derived(ancestryRows(metrics ?? {}, 7));
-  const regional = $derived(ancestryRows(metrics ?? {}, 12));
-  const regionalShown = $derived(Boolean(regional.length && (level === "12" || !continental.length)));
-  const rows = $derived(regionalShown ? regional : continental);
+  let level = $state<"7" | "12" | "regions">("7");
+  const views = $derived(
+    (
+      [
+        ["7", message("next.guided.ancestry.continental"), ancestryRows(metrics ?? {}, 7)],
+        ["12", message("next.guided.ancestry.regional"), ancestryRows(metrics ?? {}, 12)],
+        ["regions", message("next.guided.ancestry.regions"), ancestryRows(metrics ?? {}, "regions")],
+      ] as const
+    ).filter(([, , shown]) => shown.length)
+  );
+  // The chosen view, or the first one this result has.
+  const rows = $derived((views.find(([value]) => value === level) ?? views[0])?.[2] ?? []);
   const hasIntervals = $derived(rows.some(({ interval }) => interval.length === 2));
   const evidence = $derived(
     [
@@ -55,14 +62,11 @@
 <section class="guided-section" aria-labelledby="guided-proportions">
   <div class="guided-flex ancestry-heading">
     <h2 id="guided-proportions">{message("next.ui.guided.ancestryProportions.ancestry-proportions")}</h2>
-    {#if continental.length && regional.length}
+    {#if views.length > 1}
       <Segmented
         label={message("next.ui.guided.ancestryProportions.level-of-detail")}
-        options={[
-          { value: "7", label: message("next.guided.ancestry.continental") },
-          { value: "12", label: message("next.guided.ancestry.regional") },
-        ] as const}
-        value={level}
+        options={views.map(([value, label]) => ({ value, label }))}
+        value={views.some(([value]) => value === level) ? level : views[0][0]}
         change={(value: typeof level) => {
           level = value;
         }}

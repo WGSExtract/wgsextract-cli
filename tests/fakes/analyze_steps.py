@@ -21,10 +21,9 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index
-from tests.tool_version_cache import cached_tool_version
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands import _analyze_workflows as wf
-from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -234,7 +233,7 @@ class FakeSteps:
             return run_command(command, **kwargs)
 
         monkeypatch.setattr(wf, "run_command", run_step)
-        monkeypatch.setattr(dependency_checks, "get_tool_version", cached_tool_version)
+        install_tool_version_cache(monkeypatch)
         data = home / "data"
         data.mkdir()
         self.config = get_config_path().read_text(encoding="utf-8")

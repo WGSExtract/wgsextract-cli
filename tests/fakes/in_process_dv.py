@@ -35,8 +35,8 @@ from tests.fakes.in_process_dv_tools import (
     needs_real_subprocess,
     run_dv_command,
 )
-from tests.tool_version_cache import cached_tool_version
-from wgsextract_cli.core import containers, dependency_checks, process_registry, utils
+from tests.tool_version_cache import install_tool_version_cache
+from wgsextract_cli.core import containers, process_registry, utils
 
 
 class _FakeProcess:
@@ -523,4 +523,4 @@ def enable_in_process_dv(
     monkeypatch.setattr(process_registry, "terminate_trees", patched_terminate_trees)
     monkeypatch.setattr(utils, "terminate_trees", patched_terminate_trees)
     monkeypatch.setattr(containers, "terminate_trees", patched_terminate_trees)
-    monkeypatch.setattr(dependency_checks, "get_tool_version", cached_tool_version)
+    install_tool_version_cache(monkeypatch)

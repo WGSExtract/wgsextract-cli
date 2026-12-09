@@ -14,6 +14,8 @@ import yaml
 
 from scripts import ci_capacity, ci_capacity_macos
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 PR_HEAD = "a" * 40
 PR_BASE = "b" * 40
@@ -373,12 +375,14 @@ def mac_jobs(*states: str) -> list[dict[str, Any]]:
     return [{**job, "labels": ["macos-26"]} for job in jobs(*states)]
 
 
-def mac_route(certificate: str) -> dict[str, Any]:
+def mac_route(
+    certificate: str, *, path: str = "tests/test_table_writer.py"
+) -> dict[str, Any]:
     repo = f"repos/{REPO}"
     verifier = f"{repo}/contents/scripts/ci_certifications.py"
     return {
         f"{repo}/compare/{PR_BASE}...{PR_HEAD}?per_page=1": {
-            "files": [{"filename": "tests/test_table_writer.py", "status": "modified"}]
+            "files": [{"filename": path, "status": "modified"}]
         },
         f"{verifier}?ref={PR_BASE}": {"sha": "trusted"},
         f"{verifier}?ref={PR_HEAD}": {"sha": "trusted"},
@@ -581,6 +585,33 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
             "!**/*.md",
             *(f"!{p}" for p in excludes),
         }, workflow
+
+
+@pytest.mark.parametrize(
+    ("workflow", "recipe"), [("fastvep.yml", "fastvep"), ("vep_rs.yml", "vep-rs")]
+)
+def test_release_package_pr_forecasts_one_mac_slot(
+    workflow: str, recipe: str, capsys: Any
+) -> None:
+    fake = FakeActions(
+        snapshot(endpoints=mac_route("success", path=f"packaging/{recipe}/recipe.yaml"))
+    )
+    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["candidate"][workflow] == 1
+
+
+@pytest.mark.parametrize("workflow", ["fastvep.yml", "vep_rs.yml"])
+@pytest.mark.parametrize(
+    ("event", "slots"), [("pull_request", 1), ("workflow_dispatch", 2)]
+)
+def test_release_package_pending_mac_slots(
+    workflow: str, event: str, slots: int, capsys: Any
+) -> None:
+    package = run(3, event, path=f".github/workflows/{workflow}")
+    fake = FakeActions(snapshot((package, "queued", [])))
+    _, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
+    assert report["macos"]["fan_out_pending"] == slots
 
 
 def test_1929_every_macos_workflow_has_a_pending_fan_out_rule() -> None:

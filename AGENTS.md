@@ -18,8 +18,7 @@ users. Keep machine-specific details out of tracked files.
 Fix red main before resuming the issue queue. Keep merged-tree guards and
 exact-head certification intact. Add a regression for each confirmed selector miss.
 
-Split large Python modules only where it gives the code a clearer boundary;
-`scripts/check_python_size.py` enforces the [size ratchet](docs/developer_setup.md#python-module-size-ratchet).
+Split large modules only where it gives the code a clearer boundary.
 
 ## Supervisor model and issue queue
 

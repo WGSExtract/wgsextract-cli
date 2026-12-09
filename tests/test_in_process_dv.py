@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import require_runnable, snp_sample, vcf_calls
 from tests.test_deepvariant import (
@@ -21,9 +22,10 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     linux_x86 as linux_x86,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import containers
+from wgsextract_cli.core import containers, dependency_checks
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import (
@@ -214,3 +216,93 @@ def test_snp_sample_cram_cache_preserves_per_sample_ur(tmp_path: Path) -> None:
         assert not any(
             f"UR:{first.ref}" in line for line in sq_lines if sample is second
         )
+
+
+def test_tool_version_cache_matches_production_semantics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reuse_tool_versions: None,
+) -> None:
+    """Unified tool version cache mirrors production gating, errors, and keys."""
+    import platform
+
+    calls_log = tmp_path / "calls.log"
+    bindir = tmp_path / "bin"
+
+    def probe_count() -> int:
+        if not calls_log.exists():
+            return 0
+        return len(calls_log.read_text(encoding="utf-8").splitlines())
+
+    def write_fake(body: str, *, suffix: str = "") -> Path:
+        script = (
+            "import pathlib, sys\n"
+            f"with pathlib.Path({str(calls_log)!r}).open('a', encoding='utf-8') as f:\n"
+            "    f.write('call\\n')\n"
+            f"{body}\n"
+        )
+        launcher = python_tool(bindir, "samtools", script)
+        if HOST_IS_WINDOWS and suffix:
+            launcher.write_bytes(
+                launcher.read_bytes() + f"rem {suffix}\r\n".encode("ascii")
+            )
+        return launcher
+
+    path_result: list[str | None] = [None]
+    monkeypatch.setattr(dependency_checks, "get_tool_path", lambda _t: path_result[0])
+    monkeypatch.setattr(
+        dependency_checks, "assert_native_windows_command", lambda _cmd: None
+    )
+    monkeypatch.setattr(
+        dependency_checks, "unsupported_windows_arm64_tool", lambda _t: None
+    )
+    monkeypatch.setattr(dependency_checks, "tool_unsupported_reason", lambda _t: None)
+
+    assert dependency_checks.get_tool_version("samtools") is None
+    assert probe_count() == 0
+
+    failing = write_fake("print('missing lib', file=sys.stderr)\nsys.exit(127)")
+    path_result[0] = str(failing)
+    assert dependency_checks.get_tool_version("samtools") == "Error: missing lib"
+    assert dependency_checks.get_tool_version("samtools") == "Error: missing lib"
+    assert probe_count() == 2
+
+    v1 = write_fake(
+        "print('samtools 1.21')\nprint('Using htslib 1.21')", suffix="v1-banner"
+    )
+    path_result[0] = str(v1)
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.21"
+    clear_tool_caches()
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.21"
+    assert dependency_checks.get_tool_version("samtools", full_banner=True) == (
+        "samtools 1.21\nUsing htslib 1.21"
+    )
+    assert probe_count() == 3
+
+    v2 = write_fake(
+        "print('samtools 1.22')\nprint('Using htslib 1.22')\n# distinct size",
+        suffix="v2-banner-updated",
+    )
+    path_result[0] = str(v2)
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.22"
+    assert probe_count() == 4
+
+    monkeypatch.setattr(platform, "machine", lambda: "riscv64-test-arch")
+    assert dependency_checks.get_tool_version("samtools") == "samtools 1.22"
+    assert probe_count() == 5
+
+    monkeypatch.setattr(
+        dependency_checks, "tool_unsupported_reason", lambda _t: "unsupported arch"
+    )
+    assert dependency_checks.get_tool_version("samtools") == "Error: unsupported arch"
+    assert probe_count() == 5
+
+    def _reject_windows(_cmd: list[str]) -> None:
+        raise ValueError("not native arm64")
+
+    monkeypatch.setattr(dependency_checks, "tool_unsupported_reason", lambda _t: None)
+    monkeypatch.setattr(
+        dependency_checks, "assert_native_windows_command", _reject_windows
+    )
+    assert dependency_checks.get_tool_version("samtools") == "Error: not native arm64"
+    assert probe_count() == 5

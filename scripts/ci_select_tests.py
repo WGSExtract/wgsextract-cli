@@ -23,6 +23,7 @@ from scripts.ci_test_dependencies import (
     docs_test_targets,
     gui_python_readers,
     is_test_filename,
+    marked_test_modules,
     repository_guard_targets,
     schema_path,
     target_exists,
@@ -31,53 +32,6 @@ from scripts.ci_test_dependencies import (
 
 SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 NATIVE_UPSTREAM_TEST = "tests/test_ci_native_upstream.py"
-CI_TESTS = (
-    "tests/test_ci_changes.py",
-    "tests/test_ci_bugfix_policy.py",
-    "tests/test_ci_bugfix_red_green.py",
-    "tests/test_ci_bugfix_verdict.py",
-    "tests/test_ci_landing.py",
-    "tests/test_ci_required.py",
-    "tests/test_ci_scan_cache.py",
-    "tests/test_ci_selection.py",
-    "tests/test_ci_repository_paths.py",
-    "tests/test_ci_pr_metadata.py",
-    "tests/test_github_actions_policy.py",
-    "tests/test_macos_runner_policy.py",
-    "tests/test_ci_installlab_apt.py",
-    "tests/test_ci_codeql_scope_policy.py",
-    "tests/test_ci_main_dedupe_policy.py",
-    "tests/test_workflow_readiness.py",
-    "tests/test_workflow_paths.py",
-    SITE_SOURCE_TEST,
-    "tests/test_python_size.py",
-    "tests/test_ci_tighten_size_ceilings.py",
-    "tests/test_test_smells.py",
-    "tests/test_mypy_policy.py",
-    "tests/test_ci_certify.py",
-    "tests/test_ci_certify_remote.py",
-    "tests/test_ci_reference_store.py",
-    "tests/test_ci_scheduling.py",
-    "tests/test_ci_moves.py",
-    "tests/test_ci_impact_scopes.py",
-    "tests/test_ci_impact_shadow.py",
-    "tests/test_ci_impact_symbols.py",
-    "tests/test_ci_impact_wide.py",
-    "tests/test_ci_impact_gate.py",
-    "tests/test_ci_impact_fetch.py",
-    "tests/test_ci_auto_merge_watch.py",
-    "tests/test_ci_release_latest.py",
-    "tests/test_ci_release_gate.py",
-    "tests/test_ci_release_gate_reuse.py",
-    "tests/test_ci_capacity.py",
-    "tests/test_ci_cache_prune.py",
-    "tests/test_ci_efficiency_report.py",
-    "tests/test_ci_test_usefulness.py",
-    "tests/test_ci_test_budget.py",
-    "tests/test_check_remote_resources.py",
-    "tests/test_maintainer_downloads.py",
-    NATIVE_UPSTREAM_TEST,
-)
 CI_TEST_HELPERS = frozenset(
     {"tests/ci_certify_helpers.py", "tests/ci_routing_helpers.py"}
 )
@@ -125,15 +79,24 @@ PACKAGE_SMOKE_ROOT_MODULES = (
 PACKAGE_SMOKE_PREFIXES = ("src/wgsextract_cli/", "scripts/")
 
 
-def ci_path(path: str) -> bool:
+def ci_policy_tests(repository: Path = ROOT) -> frozenset[str]:
+    return marked_test_modules(repository.resolve(), "CI_POLICY")
+
+
+def ci_path(
+    path: str,
+    removed_ci_tests: frozenset[str] = frozenset(),
+    *,
+    repository: Path = ROOT,
+) -> bool:
     return not path.endswith(".md") and (
-        path in CI_TESTS
+        path in removed_ci_tests
+        or (path.startswith("tests/") and path in ci_policy_tests(repository))
         or path in CI_TEST_HELPERS
         or path
         in {
             "scripts/check_remote_resources.py",
-            "scripts/check_python_size.py",
-            "scripts/python_size_baseline.json",
+            "scripts/check_test_locators.py",
             "scripts/test_smells.py",
             "scripts/ci_test_budget_baseline.json",
         }
@@ -550,13 +513,18 @@ def _glob_inputs(root: Path) -> tuple[tuple[str, frozenset[str]], ...]:
 
 
 def select_tests(
-    paths: list[str], *, repository: Path = ROOT, known_only: bool = False
+    paths: list[str],
+    *,
+    repository: Path = ROOT,
+    known_only: bool = False,
+    removed_ci_tests: frozenset[str] = frozenset(),
 ) -> list[str] | str:
     """Return affected files, or 'all' for uncertainty unless collecting known users."""
     root = repository.resolve()
     graph = import_graph(root)
     context = selection_context(root)
     tests = context.tests
+    policy_tests = ci_policy_tests(root)
     selected = {
         target.split("::")[0]
         for target in docs_test_targets(paths, repository=root)
@@ -576,8 +544,9 @@ def select_tests(
     for path in paths:
         if path.endswith(".md") or path in GENERATED_DOCS:
             continue
-        if ci_path(path):
-            selected.update(test for test in CI_TESTS if test in tests)
+        is_ci = ci_path(path, removed_ci_tests, repository=root)
+        if is_ci:
+            selected.update(policy_tests & tests.keys())
         schema = schema_path(path)
         if not known_only and (
             path in {"pyproject.toml", "pixi.toml", "pixi.lock"}
@@ -590,6 +559,7 @@ def select_tests(
             or (
                 path.startswith("tests/")
                 and path not in CI_TEST_HELPERS
+                and path not in removed_ci_tests
                 and (
                     Path(path).name == "conftest.py"
                     or path.startswith(("tests/fixtures/", "tests/data/"))
@@ -606,8 +576,8 @@ def select_tests(
             )
             if path == pattern or fnmatch.fnmatchcase(path, pattern)
             for test in modules
-            if ci_path(path)
-            or test not in CI_TESTS
+            if is_ci
+            or test not in policy_tests
             or test in EXPLICIT_TEST_INPUTS.get(path, ())
             or test in TOOL_CONFIG_READERS.get(path, ())
         }
@@ -615,13 +585,13 @@ def select_tests(
             readers.update(
                 test
                 for test in gui_python_readers(path, inputs)
-                if test not in CI_TESTS or ci_path(path)
+                if test not in policy_tests or is_ci
             )
         if schema:
             readers.update(SCHEMA_SCRIPT_READERS)
         selected.update(readers & tests.keys())
         reader_modules = {by_path[reader] for reader in readers if reader in by_path}
-        reader_closures = direct_closures if ci_path(path) else closures
+        reader_closures = direct_closures if is_ci else closures
         selected.update(
             test
             for test, reached in reader_closures.items()
@@ -630,11 +600,11 @@ def select_tests(
         if path in tests:
             selected.add(path)
         if path in by_path:
-            (ci_modules if ci_path(path) else changed_modules).add(by_path[path])
+            (ci_modules if is_ci else changed_modules).add(by_path[path])
         elif not known_only and not schema and path not in TOOL_CONFIG_READERS:
             if path.startswith("src/wgsextract_cli/") or (
                 not readers
-                and not ci_path(path)
+                and not is_ci
                 and (
                     (path.endswith(".py") and not path.startswith("gui/"))
                     or not path.startswith(("gui/", "native/", "site/", "site_src/"))
@@ -656,7 +626,11 @@ def select_tests(
 
 
 def ready_test_selection(
-    paths: list[str], selection: list[str] | str, *, repository: Path = ROOT
+    paths: list[str],
+    selection: list[str] | str,
+    *,
+    repository: Path = ROOT,
+    removed_ci_tests: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Omit measured slow modules only from broad, unproven fallback coverage."""
     if isinstance(selection, list):
@@ -664,7 +638,9 @@ def ready_test_selection(
     from scripts.ci_test_tiers import fast_test
 
     root = repository.resolve()
-    known = select_tests(paths, repository=root, known_only=True)
+    known = select_tests(
+        paths, repository=root, known_only=True, removed_ci_tests=removed_ci_tests
+    )
     assert isinstance(known, list)
     return sorted(
         set(known) | {test for test in selection_context(root).tests if fast_test(test)}
@@ -722,13 +698,28 @@ def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool
     return False
 
 
-def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+def ci_test_targets(
+    paths: list[str],
+    *,
+    repository: Path = ROOT,
+    removed_ci_tests: frozenset[str] = frozenset(),
+) -> list[str]:
     """Baseline policy checks plus actual CI script/action dependency readers."""
     selected = select_tests(
-        [path for path in paths if ci_path(path)], repository=repository
+        [
+            path
+            for path in paths
+            if ci_path(path, removed_ci_tests, repository=repository)
+        ],
+        repository=repository,
+        removed_ci_tests=removed_ci_tests,
     )
     if isinstance(selected, str):
-        return [test for test in CI_TESTS if target_exists(test, repository)]
+        return sorted(
+            test
+            for test in ci_policy_tests(repository)
+            if target_exists(test, repository)
+        )
     if any(
         path.startswith(("native/", "packaging/")) and not path.endswith(".md")
         for path in paths
