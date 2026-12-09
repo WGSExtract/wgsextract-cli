@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import ast
 from typing import TYPE_CHECKING
 
 import pytest
 
-from scripts.check_env_settings import find_new_environment_sites, main
+from scripts.check_env_settings import (
+    environment_sites,
+    find_new_environment_sites,
+    main,
+)
 from scripts.ci_select_tests import ci_path, ci_test_targets
 from scripts.ci_test_dependencies import docs_test_targets
 
@@ -75,6 +80,65 @@ def test_environment_sites_include_imported_apis_and_dynamic_keys(
         "src/example.py: 1 sites of expandvars() '$IMPORTED' (allowed 0) at lines 15",
         "src/example.py: 1 sites of environ.get() 'STAR' (allowed 0) at lines 17",
         "src/example.py: 1 sites of expandvars() '$STAR' (allowed 0) at lines 18",
+    ]
+
+
+def test_function_and_class_local_aliases_do_not_leak_to_other_scopes() -> None:
+    tree = ast.parse(
+        """
+def reader():
+    from os import environ as env
+    def nested():
+        return env.get("CLOSURE")
+    return nested()
+
+def options(env):
+    return env.get("PARAMETER")
+
+class Settings:
+    from os import environ as class_env
+    setting = class_env.get("CLASS")
+
+    def options(self):
+        return class_env.get("NOT_CLASS_SCOPE")
+
+env.get("NOT_FUNCTION_SCOPE")
+class_env.get("NOT_CLASS_SCOPE")
+"""
+    )
+    assert sorted(site for _, site in environment_sites(tree)) == [
+        "environ.get() 'CLASS'",
+        "environ.get() 'CLOSURE'",
+    ]
+
+
+def test_local_bindings_shadow_enclosing_environment_aliases() -> None:
+    tree = ast.parse(
+        """
+from os import environ as env
+
+def options(env):
+    return env.get("PARAMETER")
+
+def defaults():
+    env = {}
+    return env.get("LOCAL")
+
+class Settings:
+    env = {}
+    setting = env.get("CLASS_LOCAL")
+
+    def get(self, default=env.get("CLASS_DEFAULT")):
+        return env.get("MODULE")
+
+def use_comprehension(items):
+    values = [env.get("LOOP") for env in items]
+    return values, env.get("AFTER_LOOP")
+"""
+    )
+    assert sorted(site for _, site in environment_sites(tree)) == [
+        "environ.get() 'AFTER_LOOP'",
+        "environ.get() 'MODULE'",
     ]
 
 

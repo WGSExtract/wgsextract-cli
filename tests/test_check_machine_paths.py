@@ -84,6 +84,38 @@ def test_machine_references_detect_shell_remotes_and_alternate_home_layouts() ->
     ]
 
 
+def test_machine_references_detect_home_relative_shell_remotes() -> None:
+    host = "fixture-host"
+    source = (
+        f"scp {host}:reports/ out/\n"
+        f"rsync out/ builder@{host}:data\n"
+        f"rsync out/ builder@{host}:~/data\n"
+        f"scp out/ 'builder@{host}:../reports/'\n"
+    )
+    assert list(machine_references(source)) == [
+        (line, "fixture-host") for line in range(1, 5)
+    ]
+
+
+def test_machine_references_skip_ssh_options_before_destination() -> None:
+    local = "fixture-host" + ".local"
+    source = (
+        "ssh -p 2222 fixture-host\n"
+        "ssh -o X=y builder@fixture-host\n"
+        f"ssh -i key {local}\n"
+        'ssh -v -i "key file" -oX=y -p2222 -- fixture-host\n'
+        "ssh -voparity=value fixture-host\n"
+        "ssh -i key-without-destination\n"
+    )
+    assert list(machine_references(source)) == [
+        (1, "fixture-host"),
+        (2, "fixture-host"),
+        (3, local),
+        (4, "fixture-host"),
+        (5, "fixture-host"),
+    ]
+
+
 def test_machine_references_ignore_relative_paths_and_non_machine_hosts() -> None:
     assert not list(
         machine_references(
@@ -93,7 +125,8 @@ def test_machine_references_ignore_relative_paths_and_non_machine_hosts() -> Non
             "https://u:pw@host.org/path https://test-user:pw@host.org/path "
             "https://x/path http://host:8000 https://mock/path "
             "https://example.org/var/home/fixture ./mnt/c/Users/fixture\n"
-            "rsync rsync://example.org/path out/"
+            "rsync rsync://example.org/path out/\n"
+            r"scp C:\temp D:reports e:/scripts out/"
         )
     )
 

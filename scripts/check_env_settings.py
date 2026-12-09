@@ -1,8 +1,8 @@
 """Ratchet Python process-environment access sites in the CLI's src/ tree.
 
-This is a syntactic check. It follows simple name aliases within a file and
-counts bindings that expose an environment API, but doesn't trace values
-through object attributes, calls, or imports from other application modules.
+This is a syntactic check. It follows simple aliases in their lexical scopes
+without tracking rebinding order, object attributes, calls, or imports from
+other application modules.
 """
 
 from __future__ import annotations
@@ -19,10 +19,42 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path("scripts/check_env_settings_allowlist.json")
 _ENV_APIS = {"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"}
 _KEY_METHODS = {"get", "pop", "setdefault", "__getitem__", "__setitem__", "__delitem__"}
+_FUNCTION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_DEFINITION_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_COMPREHENSION_SCOPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def _environment_bindings(nodes: list[ast.AST]) -> dict[str, str]:
-    bindings: dict[str, str] = {}
+def _local_names(scope: ast.AST, nodes: list[ast.AST]) -> set[str]:
+    names: set[str] = set()
+    if isinstance(scope, _FUNCTION_SCOPES):
+        names.update(
+            arg.arg
+            for arg in ast.iter_child_nodes(scope.args)
+            if isinstance(arg, ast.arg)
+        )
+    for node in nodes:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names.add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(
+                alias.asname or alias.name.split(".")[0] for alias in node.names
+            )
+        elif isinstance(node, _DEFINITION_SCOPES):
+            names.add(node.name)
+        elif (
+            isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar))
+            and node.name
+        ):
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def _environment_bindings(
+    nodes: list[ast.AST], inherited: Mapping[str, str], local_names: set[str]
+) -> dict[str, str]:
+    bindings = {name: api for name, api in inherited.items() if name not in local_names}
     assignments: list[tuple[str, ast.expr]] = []
     for node in nodes:
         if isinstance(node, ast.Import):
@@ -62,6 +94,49 @@ def _environment_bindings(nodes: list[ast.AST]) -> dict[str, str]:
         bindings.update(resolved)
 
 
+def _scoped_environment_bindings(
+    tree: ast.Module, nodes: list[ast.AST], parents: Mapping[ast.AST, ast.AST]
+) -> dict[ast.AST, dict[str, str]]:
+    node_scopes: dict[ast.AST, ast.AST] = {tree: tree}
+    scope_nodes: dict[ast.AST, list[ast.AST]] = {tree: []}
+    for node in nodes[1:]:
+        # AST operators and expression contexts are shared between parents.
+        if isinstance(
+            node, (ast.operator, ast.unaryop, ast.boolop, ast.cmpop, ast.expr_context)
+        ):
+            continue
+        parent = parents[node]
+        scope = node_scopes[parent]
+        # Defaults, annotations, decorators and bases use the enclosing scope.
+        if isinstance(parent, _DEFINITION_SCOPES) and isinstance(node, ast.stmt):
+            scope = parent
+        elif isinstance(parent, ast.Lambda) and node is parent.body:
+            scope = parent
+        elif isinstance(parent, _COMPREHENSION_SCOPES):
+            scope = parent
+        elif isinstance(parent, ast.comprehension) and node is parent.iter:
+            container = parents[parent]
+            assert isinstance(container, _COMPREHENSION_SCOPES)
+            if parent is container.generators[0]:
+                scope = node_scopes[container]
+        node_scopes[node] = scope
+        scope_nodes.setdefault(scope, []).append(node)
+
+    scope_bindings: dict[ast.AST, dict[str, str]] = {}
+    for scope, members in scope_nodes.items():
+        inherited = {}
+        if scope is not tree:
+            outer = node_scopes[scope]
+            # Class locals aren't visible to enclosed functions or classes.
+            while isinstance(outer, ast.ClassDef):
+                outer = node_scopes[outer]
+            inherited = scope_bindings[outer]
+        scope_bindings[scope] = _environment_bindings(
+            members, inherited, _local_names(scope, members)
+        )
+    return {node: scope_bindings[scope] for node, scope in node_scopes.items()}
+
+
 def _binding(node: ast.AST, bindings: Mapping[str, str]) -> str | None:
     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
         return bindings.get(node.id)
@@ -95,7 +170,7 @@ def environment_sites(tree: ast.Module) -> Iterator[tuple[int, str]]:
     """Yield (line, API/operation/key) independent of formatting and line shifts."""
     nodes = list(ast.walk(tree))
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
-    bindings = _environment_bindings(nodes)
+    bindings = _scoped_environment_bindings(tree, nodes, parents)
     constants: dict[str, ast.Constant] = {}
     for node in nodes:
         if (
@@ -116,7 +191,7 @@ def environment_sites(tree: ast.Module) -> Iterator[tuple[int, str]]:
     for node in nodes:
         if not isinstance(node, (ast.Attribute, ast.Name)):
             continue
-        api = _binding(node, bindings)
+        api = _binding(node, bindings[node])
         if api is None or api in {"os", "os.path"}:
             continue
         parent = parents[node]

@@ -88,6 +88,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["pixi.lock"], {"cli"}),
         (["scripts/installlab/lab.py"], {"cli"}),
         ([".github/actions/download-cache/action.yml"], {"docs"}),
+        ([".pre-commit-config.yaml"], {"docs"}),
         (["install.sh"], {"cli"}),
         (["uninstall.sh"], {"cli"}),
         (["uninstall_windows.bat"], {"cli"}),

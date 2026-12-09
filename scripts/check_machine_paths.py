@@ -53,9 +53,32 @@ _REMOTE_COMMAND = re.compile(r"(?:^\s*|[`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ 
 _SSH_DESTINATION = re.compile(
     rf"(?:[\w.-]+@)?(?P<host>{_SHELL_HOST})(?=[\s\"'`]|$)", _HOST_FLAGS
 )
+_SSH_OPTIONS_WITH_ARGUMENT = frozenset("BbcDEeFIiJLlmOoPpQRSWw")
+_SHELL_ARGUMENT = re.compile(r"""(?:[^\s"'`;|&<>]+|"[^"]*"|'[^']*')+[ \t]*""")
 _REMOTE_PATH = re.compile(
-    rf"(?<![\w.@/-])(?P<host>{_SHELL_HOST})(?=:(?:/(?!/)|~))", _HOST_FLAGS
+    rf"(?<![\w.@/\\:=-])(?:[\w.-]+@|(?![a-z]:))(?P<host>{_SHELL_HOST})"
+    r"(?=:(?!//)[^\s\"'`\\:;|&<>])",
+    _HOST_FLAGS,
 )
+
+
+def _ssh_destination_offset(line: str, start: int) -> int:
+    while line.startswith("-", start) and (
+        option := _SHELL_ARGUMENT.match(line, start)
+    ):
+        start = option.end()
+        flags = option[0].rstrip()
+        if flags == "--":
+            break
+        for index, flag in enumerate(flags[1:], 1):
+            if flag in _SSH_OPTIONS_WITH_ARGUMENT:
+                if index == len(flags) - 1:
+                    argument = _SHELL_ARGUMENT.match(line, start)
+                    if argument is None:
+                        return len(line)
+                    start = argument.end()
+                break
+    return start
 
 
 def _host_references(line: str) -> Iterator[str]:
@@ -67,7 +90,8 @@ def _host_references(line: str) -> Iterator[str]:
     }
     for command in _REMOTE_COMMAND.finditer(line):
         if command[1] == "ssh":
-            if match := _SSH_DESTINATION.match(line, command.end()):
+            start = _ssh_destination_offset(line, command.end())
+            if match := _SSH_DESTINATION.match(line, start):
                 hosts[match.span("host")] = match["host"]
         else:
             for match in _REMOTE_PATH.finditer(line, command.end()):

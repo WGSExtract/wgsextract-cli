@@ -95,6 +95,7 @@ def ci_path(
         or path in CI_TEST_HELPERS
         or path
         in {
+            ".pre-commit-config.yaml",
             "scripts/check_env_settings.py",
             "scripts/check_env_settings_allowlist.json",
             "scripts/check_machine_paths.py",
