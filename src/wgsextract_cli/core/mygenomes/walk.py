@@ -110,6 +110,10 @@ class WalkedFile:
     folder: PinnedFolder
 
     @property
+    def resolved_key(self) -> str:
+        return path_key(self.folder.path / self.path.name)
+
+    @property
     def online_only(self) -> bool:
         return is_cloud_offline(self.info)
 
@@ -211,6 +215,7 @@ class FolderWalk:
     def _names(self, folder: PinnedFolder) -> list[str]:
         """The folder's names, read no further than the entry limit could
         reach (one more, so the walk sees the limit) or a cancel."""
+        self.check_cancel()
         room = None
         if self.limits.entries is not None:
             room = max(self.limits.entries - self.entries, 0) + 1
@@ -277,11 +282,13 @@ class FolderWalk:
                 continue
             if not stat.S_ISREG(info.st_mode):
                 continue
-            key = path_key(resolved)
+            walked = WalkedFile(path / name, info, folder)
+            key = walked.resolved_key
             if key not in self._seen:
                 self._seen.add(key)
-                yield WalkedFile(path / name, info, folder)
+                yield walked
         for name in subfolders:
+            self.check_cancel()
             if self._stopped:
                 return
             if self.limits.depth is not None and depth >= self.limits.depth:
