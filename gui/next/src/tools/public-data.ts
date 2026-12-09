@@ -42,8 +42,14 @@ export function selectionFor(target: PublicDownloadTarget, params?: Params): Dow
 // state from here instead of offering a second approval for the same data.
 const unresolvedDownloads = new Map<string, string>();
 
-export function selectionKey(selection: DownloadSelection): string {
-  return JSON.stringify(selection);
+export function selectionKey({ kind, id, options = {} }: DownloadSelection): string {
+  // Preflight can relabel the same request after some of its assets arrive.
+  const sortedOptions = Object.fromEntries(
+    Object.keys(options)
+      .sort()
+      .map((key) => [key, options[key]])
+  );
+  return JSON.stringify({ kind, id, options: sortedOptions });
 }
 
 export function unresolvedDownload(key: string): string | undefined {

@@ -106,7 +106,10 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
                 + polarity_spec["size"]
             )
             assert plan["download_bytes"] == expected_bytes
-            assert meta["license"] in plan["licences"]
+            assert (
+                f"{meta['name']} {meta['version']}: {meta['license']}"
+                in plan["licences"]
+            )
             assert polarity_spec["license"] in plan["licences"]
 
             # With --pos-file, polarity module is neither required nor disclosed.
@@ -348,6 +351,33 @@ def test_2224_analysis_download_rejects_non_string_tree_with_400(
                     status,
                     body,
                 )
+
+
+@needs_htslib
+def test_2224_default_yfull_download_discloses_bundled_dataset_licences(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "lineage/y", "options": {"input": str(calls)}},
+        )
+
+    assert status == 200, plan
+    expected = {"CC-BY-4.0", "CC-BY-SA (version not stated)"}
+    for tree_id in ("ftdna", "isogg", "yfull_v10"):
+        entry = yleaf_trees.tree_metadata(tree_id)
+        expected.add(f"{entry['name']} {entry['version']}: {entry['license']}")
+    assert set(plan["licences"]) == expected
 
 
 @needs_htslib

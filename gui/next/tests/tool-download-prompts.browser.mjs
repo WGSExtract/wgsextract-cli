@@ -129,9 +129,9 @@ test(
     // Open disclosure and decline: nothing sent.
     await review.click();
     const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });
-    await dialog.getByText("https://ftp.ncbi.nlm.nih.gov", { exact: true }).waitFor();
-    await dialog.getByText("/fixtures/references/downloads", { exact: true }).waitFor();
-    await dialog.getByText("NCBI molecular data: unrestricted redistribution", { exact: true }).waitFor();
+    await dialog.getByText("https://ftp.ncbi.nlm.nih.gov", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent origin
+    await dialog.getByText("/fixtures/references/downloads", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent folder
+    await dialog.getByText("NCBI molecular data: unrestricted redistribution", { exact: true }).waitFor(); // locator-guard: dynamic — mocked licence notice
     await dialog.getByText(/403/).waitFor();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -228,7 +228,7 @@ test(
     );
 
     await page.goto(`${url}${fixtureToolHref("pgs")}`);
-    await page.getByLabel("Trait", { exact: true }).selectOption("height");
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
     await page.getByText("GRCh37", { exact: true }).click();
 
     const actions = page.getByRole("region", { name: "Tool actions" });
@@ -239,12 +239,12 @@ test(
     // Decline sends nothing.
     await review.click();
     const dialog = page.getByRole("dialog", { name: "Review download and run" });
-    await dialog.getByText("https://www.pgscatalog.org", { exact: true }).waitFor();
-    await dialog.getByText("https://ftp.ebi.ac.uk", { exact: true }).waitFor();
-    await dialog.getByText("/allowed/pgs_catalog", { exact: true }).waitFor();
-    await dialog.getByText("PGS obtained from the Catalog should be cited appropriately", { exact: true }).waitFor();
+    await dialog.getByText("https://www.pgscatalog.org", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent origin
+    await dialog.getByText("https://ftp.ebi.ac.uk", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent origin
+    await dialog.getByText("/allowed/pgs_catalog", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent folder
+    await dialog.getByText("PGS obtained from the Catalog should be cited appropriately", { exact: true }).waitFor(); // locator-guard: dynamic — mocked licence notice
     await dialog.getByText("Public files (2)").click();
-    await dialog.getByText("PGS000297.json", { exact: true }).waitFor();
+    await dialog.getByText("PGS000297.json", { exact: true }).waitFor(); // locator-guard: dynamic — mocked consent file
     assert.equal(downloadCalls[0].kind, "analysis");
     assert.equal(downloadCalls[0].id, "health/pgs");
     assert.equal(downloadCalls[0].options.network, undefined);
@@ -451,7 +451,7 @@ test(
     });
 
     await page.goto(`${url}${fixtureToolHref("pgs")}`);
-    await page.getByLabel("Trait", { exact: true }).selectOption("height");
+    await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
     await page.getByText("GRCh37", { exact: true }).click();
 
     const actions = page.getByRole("region", { name: "Tool actions" });
@@ -550,7 +550,7 @@ test(
     const tool = fixtureToolHref("pgs");
     await page.goto(`${url}${tool}`);
     async function selectRun() {
-      await page.getByLabel("Trait", { exact: true }).selectOption("height");
+      await page.getByLabel("Trait", { exact: true }).selectOption("height"); // locator-guard: dynamic — field label supplied by the PGS recipe
       await page.getByText("GRCh37", { exact: true }).click();
     }
     await selectRun();

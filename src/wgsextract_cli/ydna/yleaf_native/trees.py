@@ -162,11 +162,24 @@ class TreeDownloadAsset:
 
 
 def _archive_licenses(
-    primary: str | None,
     files: dict[str, Any],
     third_party: dict[str, Any],
+    *,
+    build: str | None = None,
 ) -> tuple[str, ...]:
-    terms: list[str] = [primary] if primary else []
+    """Notices for registered datasets present in this shared Yleaf archive."""
+    terms: list[str] = []
+    for meta in MANIFEST["trees"].values():
+        if meta["data"] != "yleaf" or not meta.get("license"):
+            continue
+        if meta["tree"] in files or (
+            build is not None
+            and any(
+                meta[key].format(build=build) in files
+                for key in ("positions", "positions_ancient")
+            )
+        ):
+            terms.append(f"{meta['name']} {meta['version']}: {meta['license']}")
     for name in files:
         entry = third_party.get(name)
         licence = entry.get("license") if isinstance(entry, dict) else None
@@ -227,7 +240,6 @@ def tree_download_assets(
     archives = assets["archives"]
     third_party = assets.get("third_party", {})
     data_root = archive_root(assets, base)
-    tree_licence = str(meta["license"]) if not modular and meta.get("license") else None
     prediction = archives["hg_prediction_tables"]
     found: list[TreeDownloadAsset] = [
         TreeDownloadAsset(
@@ -239,7 +251,7 @@ def tree_download_assets(
             size=prediction["size"]
             if isinstance(prediction.get("size"), int)
             else None,
-            licenses=_archive_licenses(tree_licence, prediction["files"], third_party),
+            licenses=_archive_licenses(prediction["files"], third_party),
         )
     ]
     if not modular:
@@ -254,9 +266,7 @@ def tree_download_assets(
                     extract_root=data_root,
                     files=asset["files"],
                     size=asset["size"] if isinstance(asset.get("size"), int) else None,
-                    licenses=_archive_licenses(
-                        tree_licence, asset["files"], third_party
-                    ),
+                    licenses=_archive_licenses(asset["files"], third_party, build=key),
                 )
             )
     for module in required_modules(tree_id, use_panel=use_panel):

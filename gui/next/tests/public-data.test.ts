@@ -169,6 +169,30 @@ test("#2224: ReferenceRequestError carries optional machine error code", () => {
   assert.equal(err.code, "analysis_download_unavailable");
 });
 
+test("#2224: selectionKey recovers a pending ancestry download after its label changes", () => {
+  const target = { kind: "analysis", id: "ancestry/admixture", label: "HGDP+1KG ancestry reference" } as const;
+  const params = { input: "/allowed/sample.vcf", paint: "/allowed/painting.tsv" };
+  const key = selectionKey(selectionFor(target, params));
+  const relabelled = {
+    ...selectionFor(
+      { ...target, label: "HGDP+1KG regional ancestry reference" },
+      {
+        paint: params.paint,
+        input: params.input,
+      }
+    ),
+    note: "Only painting data is missing",
+  };
+
+  rememberUnresolvedDownload(key, "approval-ancestry");
+  try {
+    assert.equal(unresolvedDownload(selectionKey(relabelled)), "approval-ancestry");
+    assert.notEqual(selectionKey(selectionFor(target, { input: params.input })), key);
+  } finally {
+    forgetUnresolvedDownload(key, "approval-ancestry");
+  }
+});
+
 test("#2224: an unresolved download outlives its prompt until its own job resolves it", () => {
   const target = { kind: "analysis", id: "health/pgs", label: "Polygenic score data" } as const;
   const key = selectionKey(selectionFor(target, { input: "/allowed/sample.vcf", build: "GRCh38", network: "off" }));
