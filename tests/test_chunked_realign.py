@@ -95,9 +95,9 @@ def ont(tmp_path_factory):
         *(f"@SQ\tSN:{n}\tLN:{length}" for n, length in CONTIGS.items()),
         "@RG\tID:r\tPL:ONT\tSM:HG002",
     ]
+    # sam_to_bam supplies the BAI needed by region reads and _serving().
     bam = sam_to_bam([*header, *(r[2] for r in records), *unmapped], root / "x.bam")
-    # Small slices, so that a CRAM's index splits its contigs, and slices
-    # spanning two contigs, as for a whole genome's small contigs.
+    # Small CRAM slices split contigs in the index and can span two contigs.
     cram = str(root / "x.cram")
     run_command(["samtools", "view", "-C", "-T", ref,
                  "--output-fmt-option", "seqs_per_slice=20",
