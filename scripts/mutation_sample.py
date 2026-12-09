@@ -308,14 +308,15 @@ def run_tests(
             stderr=stderr_target,
             start_new_session=True,
         )
+    timed_out = False
     try:
         _, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:  # A hang the tests notice is a kill.
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    finally:
         _terminate_process_group(process)
+    if timed_out:  # A hang the tests notice is a kill.
         return False, time.monotonic() - started
-    except BaseException:
-        _terminate_process_group(process)
-        raise
     if (
         allow_collection_errors
         and process.returncode == 4
