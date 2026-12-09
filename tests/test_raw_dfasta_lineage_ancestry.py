@@ -19,11 +19,11 @@ from tests.test_lineage_haplogroups import _calls as haplogrep_calls
 from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from wgsextract_cli import api
 from wgsextract_cli.commands.ancestry import relate as relate_cmd
+from wgsextract_cli.commands.ancestry._dfasta_relate import prepare_dfasta_somalier_vcf
 from wgsextract_cli.core import ancestry_reference
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.quick_sex import detect_sex
-from wgsextract_cli.core.raw.dfasta_ancestry import prepare_dfasta_somalier_vcf
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM_MD5,
