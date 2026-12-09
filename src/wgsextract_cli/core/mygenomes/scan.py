@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -49,7 +50,12 @@ from wgsextract_cli.core.mygenomes.not_genomes import (
     may_be_header_template,
     reference_roots,
 )
-from wgsextract_cli.core.mygenomes.walk import DEEP_LIMITS, FolderWalk, WalkedFile
+from wgsextract_cli.core.mygenomes.walk import (
+    DEEP_LIMITS,
+    FolderWalk,
+    WalkedFile,
+    file_fingerprint,
+)
 from wgsextract_cli.core.paths import dataless_read_refused
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
@@ -66,6 +72,7 @@ class Found:
     ids: list[str]
     facts: dict[str, Any]
     size: int
+    fingerprint: str
     catalogued_in: str = ""
     online_only: bool = False
     # The origin the library's entries already give the file, which a scan
@@ -97,6 +104,7 @@ class Found:
             "role": self.role,
             "origin": self.origin,
             "size": self.size,
+            "fingerprint": self.fingerprint,
         }
         if self.archive:
             shown["archive"] = True
@@ -164,8 +172,8 @@ _HEADER_ROLES = frozenset({"alignment", "vcf", "fasta"})
 
 def _read(walked: WalkedFile) -> tuple[Role, bool, dict[str, Any]] | None:
     """A file's role, whether it is an archive, and its facts, read through
-    the walk's descriptor; None for a DNA-test header template. An
-    online-only file is never opened."""
+    the walk's descriptor; None for a refused open or a DNA-test header
+    template. An online-only file is never opened."""
     name = walked.path.name
     role = suffix_role(name)
     template = (
@@ -176,8 +184,14 @@ def _read(walked: WalkedFile) -> tuple[Role, bool, dict[str, Any]] | None:
         return None if template else (role or "other", False, {})
     if not (template or needs_contents(name) or role in _HEADER_ROLES):
         return role or "other", False, {}
-    try:
-        with walked.open() as stream:
+    with ExitStack() as opened:
+        try:
+            stream = opened.enter_context(walked.open())
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise
+            return None
+        try:
             if template and header_only(stream.read(HEADER_TEMPLATE_BYTES)):
                 return None
             stream.seek(0)
@@ -186,10 +200,10 @@ def _read(walked: WalkedFile) -> tuple[Role, bool, dict[str, Any]] | None:
                 return role, archive, {}
             stream.seek(0)
             return role, archive, file_facts_from_stream(stream, name, role, archive)
-    except OSError as error:
-        if dataless_read_refused(error):
-            raise
-        return role or "other", False, {}
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise
+            return role or "other", False, {}
 
 
 def _found(
@@ -223,6 +237,7 @@ def _found(
         id_tokens(path.name),
         facts,
         walked.info.st_size,
+        file_fingerprint(walked.folder.path, walked.info),
         catalogued.get(path_key(path), ""),
         online_only=online_only,
         recorded=recorded,

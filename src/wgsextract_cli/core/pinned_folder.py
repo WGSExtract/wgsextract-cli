@@ -347,9 +347,11 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
     return PinnedFolder(path, fd)
 
 
-def pin_folder(folder: str | os.PathLike[str]) -> PinnedFolder:
-    """Open ``folder`` as resolved now, using a handle walk when supported."""
-    return _walk(os.path.realpath(folder), readable=True)
+def pin_folder(folder: str | os.PathLike[str], *, resolve: bool = True) -> PinnedFolder:
+    """Open ``folder`` using a handle walk when supported. With ``resolve``
+    false the absolute folder path is already known and must not redirect."""
+    real = os.path.realpath(folder) if resolve else os.fspath(folder)
+    return _walk(real, readable=True)
 
 
 def open_staged(

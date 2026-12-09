@@ -10,8 +10,6 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -30,6 +28,7 @@ from tests.library_scan_helpers import (
 from tests.server_helpers import TOKEN, Client
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.mygenomes import scan as scan_module
+from wgsextract_cli.core.mygenomes.files import Role
 from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanCancelled, ScanLimits
 from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
@@ -487,6 +486,44 @@ def test_an_import_by_scan_id_rechecks_each_file_on_disk(
         assert os.path.realpath(notes.parent) not in listed
 
 
+@pytest.mark.parametrize("swap", ["symlink", "regular", "symlink_at_apply"])
+def test_import_by_scan_id_refuses_a_file_swapped_after_scanning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    if swap.startswith("symlink") and sys.platform == "win32":
+        pytest.skip("symbolic links need privileges on Windows")
+    intake = tmp_path / "intake"
+    sample = intake / "Alice" / "AL123.vcf"
+    outside = tmp_path / "outside" / "secret.vcf"
+    _write_vcf(sample, sample="AL123")
+    _write_vcf(outside, sample="OUTSIDE")
+    with _scan_server(tmp_path, intake) as client:
+        scan_id, plan = _deep_plan(client, intake)
+        assert "fingerprints" not in plan
+
+        def replace_sample() -> None:
+            sample.rename(tmp_path / "original.vcf")
+            if swap == "regular":
+                outside.replace(sample)
+            else:
+                sample.symlink_to(outside)
+
+        if swap == "symlink_at_apply":
+            real_apply = library_scan_http.apply_plan
+
+            def swap_then_apply(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+                replace_sample()
+                return real_apply(*args, **kwargs)
+
+            monkeypatch.setattr(library_scan_http, "apply_plan", swap_then_apply)
+        else:
+            replace_sample()
+
+        status, refused = _import_by_id(client, scan_id, _decisions(plan))
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+        assert _library(client)["people"] == []
+
+
 @pytest.mark.skipif(
     sys.platform == "win32", reason="symbolic links need privileges on Windows"
 )
@@ -501,22 +538,20 @@ def test_import_rechecks_an_ancestor_swapped_between_file_validations(
     _write_raw_kit(kit)
     _write_vcf(vcf)
     _write_vcf(outside / vcf.name, sample="OUTSIDE")
-    real_open = Path.open
+    real_classify = library_scan_http.classify_stream
 
-    @contextmanager
-    def swap_after_reading_kit(stream: BinaryIO) -> Iterator[BinaryIO]:
-        with stream:
-            yield stream
-        alice.rename(tmp_path / "Alice-moved")
-        alice.symlink_to(outside, target_is_directory=True)
-
-    def swapping_open(path: Path, *args: Any, **kwargs: Any) -> Any:
-        stream = real_open(path, *args, **kwargs)
-        return swap_after_reading_kit(stream) if path == kit.resolve() else stream
+    def swap_after_classifying_kit(stream: BinaryIO, name: str) -> tuple[Role, bool]:
+        result = real_classify(stream, name)
+        if name == kit.name:
+            alice.rename(tmp_path / "Alice-moved")
+            alice.symlink_to(outside, target_is_directory=True)
+        return result
 
     with _scan_server(tmp_path, intake) as client:
         version = _library(client)["version"]
-        monkeypatch.setattr(Path, "open", swapping_open)
+        monkeypatch.setattr(
+            library_scan_http, "classify_stream", swap_after_classifying_kit
+        )
         status, result = client.request(
             "POST",
             "/library/import",

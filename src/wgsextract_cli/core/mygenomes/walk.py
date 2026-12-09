@@ -25,6 +25,7 @@ desktop's "Scan deeper") at ``DEEP_LIMITS``. Either says which limit it hit.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import threading
@@ -83,6 +84,19 @@ class ScanCancelled(Exception):
     """The scan was cancelled before it finished."""
 
 
+def _file_stat(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
+
+
+def file_fingerprint(parent: Path, info: os.stat_result) -> str:
+    """Bind a listed file to its resolved parent and stat generation. The
+    timestamps also catch ordinary in-place changes and inode reuse."""
+    data = (
+        os.fsencode(path_key(parent)) + b"\0" + repr(_file_stat(info)).encode("ascii")
+    )
+    return hashlib.sha256(data).hexdigest()
+
+
 @dataclass(frozen=True)
 class WalkedFile:
     """A regular file a walk found: never a link, ``info`` read without
@@ -103,8 +117,8 @@ class WalkedFile:
         fd = self.folder.open(self.path.name, os.O_RDONLY | _NONBLOCK)
         try:
             opened = os.fstat(fd)
-            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(
-                opened, self.info
+            if not stat.S_ISREG(opened.st_mode) or _file_stat(opened) != _file_stat(
+                self.info
             ):
                 raise OSError(f"{self.path} changed while it was scanned")
             stream = os.fdopen(fd, "rb")

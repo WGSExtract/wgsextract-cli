@@ -173,7 +173,7 @@ class _ListedWalk(FolderWalk):
         references: tuple[Path, ...] = (),
     ) -> Iterator[WalkedFile]:
         info = os.stat_result((stat.S_IFREG | 0o644, 0, 0, 1, 0, 0, 100, 0, 0, 0))
-        folder: Any = None
+        folder = PinnedFolder(self.root, None)
         for name in self.names:
             self.entries += 1
             yield WalkedFile(self.root / name, info, folder)
@@ -314,12 +314,15 @@ def test_a_junction_in_a_scanned_tree_is_skipped_and_counted(tmp_path: Path) -> 
 
 
 @_symlinks
-def test_a_link_swapped_in_after_listing_is_not_followed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("suffix", ["vcf", "bam", "cram", "txt", "dfna", "zip"])
+def test_a_link_swapped_in_after_listing_is_not_proposed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
 ) -> None:
     outside = _vcf(tmp_path / "outside" / "secret.vcf", "SECRET_OUTSIDE")
     root = tmp_path / "results"
-    swapped = _vcf(root / "AL123.vcf", "AL123")
+    local = _vcf(root / "AL123_calls.vcf", "AL123")
+    swapped = root / f"AL123.{suffix}"
+    swapped.touch()
     real_open = PinnedFolder.open
 
     def swap_then_open(
@@ -334,8 +337,59 @@ def test_a_link_swapped_in_after_listing_is_not_followed(
     plan = scan([root], [], tmp_path / "library")
     assert swapped.is_symlink()
     assert "SECRET_OUTSIDE" not in str(plan)
-    [entry] = plan["entries"]
-    assert [f.get("stats") for f in entry["files"]] == [None]
+    assert _names(plan) == {local.name}
+
+
+@pytest.mark.parametrize("swap", ["symlink", "regular"])
+@pytest.mark.parametrize("suffix", ["vcf", "fastq"])
+def test_cli_add_refuses_a_file_swapped_after_scanning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap: str, suffix: str
+) -> None:
+    if swap == "symlink" and sys.platform == "win32":
+        pytest.skip("symbolic links need privileges on Windows")
+    root = tmp_path / "results"
+    sample = (
+        _vcf(root / "AL123.vcf", "AL123")
+        if suffix == "vcf"
+        else _fastq(root / "AL123_R1.fastq")
+    )
+    outside = _vcf(tmp_path / "outside" / "secret.vcf", "SECRET_OUTSIDE")
+    library = tmp_path / "library"
+    real_scan = scan
+
+    def scan_then_swap(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        plan = real_scan(*args, **kwargs)
+        assert _names(plan) == {sample.name}
+        sample.rename(tmp_path / "original.vcf")
+        if swap == "symlink":
+            sample.symlink_to(outside)
+        else:
+            outside.replace(sample)
+        return plan
+
+    monkeypatch.setattr("wgsextract_cli.commands.mygenomes.scan", scan_then_swap)
+    code, result = _cli(
+        "--json", "mygenomes", "add", str(root), "--mygenomes-library", str(library)
+    )
+    assert code != 0, result
+    assert "the file changed or is unsafe" in str(result)
+    assert _mg(library, "list")["entries"] == []
+
+
+def test_a_recoverable_header_read_failure_keeps_the_verified_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = _vcf(tmp_path / "results" / "AL123.vcf", "AL123")
+
+    def unreadable_header(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("header read failed")
+
+    monkeypatch.setattr(scan_module, "file_facts_from_stream", unreadable_header)
+    plan = scan([sample.parent], [], tmp_path / "library")
+    [proposal] = plan["entries"]
+    [file] = proposal["files"]
+    assert file["name"] == sample.name
+    assert "stats" not in file
 
 
 def test_scans_never_propose_reference_folders_or_header_templates(

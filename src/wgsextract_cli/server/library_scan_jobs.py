@@ -65,7 +65,8 @@ class _DeepScan:
             "progress": progress,
         }
         if self.plan is not None:
-            shown["plan"] = self.plan
+            # Fingerprints authenticate the retained paths, not client decisions.
+            shown["plan"] = {k: v for k, v in self.plan.items() if k != "fingerprints"}
         if self.error is not None:
             shown["error"] = self.error
         return shown

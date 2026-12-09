@@ -27,6 +27,7 @@ from wgsextract_cli.core import dataless_io, paths
 from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
@@ -602,7 +603,20 @@ def test_library_import_returns_online_only_when_header_open_is_refused(
         status, plan = client.request("POST", "/library/scan", {"path": str(intake)})
         assert status == 200, plan
         version = _inventory(client)["version"]
-        attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+        attempts: list[Path] = []
+        real_open = PinnedFolder.open
+
+        def evicted(
+            folder: PinnedFolder, name: str, flags: int, mode: int = 0o666
+        ) -> int:
+            target = folder.path / name
+            if target == sample:
+                attempts.append(target)
+                assert mac_thread_io_policy.current() == 1
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(target))
+            return real_open(folder, name, flags, mode)
+
+        monkeypatch.setattr(PinnedFolder, "open", evicted)
         status, refused = client.request(
             "POST", "/library/import", {"version": version, "plan": plan}
         )

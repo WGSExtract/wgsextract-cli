@@ -25,17 +25,20 @@ from wgsextract_cli.core.mygenomes.files import (
     LayoutMode,
     Origin,
     OriginMode,
-    classify,
+    classify_stream,
     needs_contents,
     suffix_role,
 )
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.mygenomes.plan import apply_plan
+from wgsextract_cli.core.mygenomes.plan import (
+    PlanFileChanged,
+    apply_plan,
+    open_plan_file,
+)
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
 from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
-    is_cloud_offline,
     is_reparse_link,
     online_only_message,
 )
@@ -134,6 +137,7 @@ def _enrich_proposal(
                 # Importing an online-only file is refused; offer it unticked.
                 "include": f.get("include", True) is not False and not online_only,
                 **({"online_only": True} if online_only else {}),
+                "fingerprint": f.get("fingerprint"),
             }
         )
     existing = str(item.get("existing") or "")
@@ -396,8 +400,14 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
             for proposal in result[section]
             for f in proposal["files"]
         )
+        fingerprints: dict[int, str] = {}
         for number, file in enumerate(listed):
             file["id"] = number
+            fingerprint = file.pop("fingerprint")
+            if depth == "deep" and fingerprint is not None:
+                fingerprints[number] = fingerprint
+        if depth == "deep":
+            result["fingerprints"] = fingerprints
         if "limited" in plan:
             result["limited"] = plan["limited"]
         if "skipped_links" in plan:
@@ -413,6 +423,8 @@ def _validated_plan_files(
     raw_files: object,
     root_pairs: tuple[tuple[str, Path], ...],
     listings: dict[Path, _Listing],
+    *,
+    retained: bool,
 ) -> list[dict[str, Any]]:
     """An import's files, each re-checked: in the allowed folders with no
     link on its path, a regular file, not online-only, and a genome file by
@@ -435,30 +447,23 @@ def _validated_plan_files(
         candidate = _walk_allowed_path(
             raw_path, root_pairs, want_dir=False, listings=listings
         )
+        expected = listed.get("fingerprint") if retained else ""
+        if not isinstance(expected, str) or (retained and not expected):
+            raise RequestError(403, "path_not_allowed", "Scan that folder again.")
+        # Never trust client-supplied role or identity. Classify through the
+        # verified descriptor and pass its fingerprint on to the apply step.
         try:
-            resolved = canonical_file(candidate, refuse_dataless=True)
+            with open_plan_file(candidate, expected, resolve_parent=False) as opened:
+                stream, _info, fingerprint = opened
+                role, _archive = classify_stream(stream, candidate.name)
+        except PlanFileChanged as error:
+            raise RequestError(403, "path_not_allowed", str(error)) from error
         except OnlineOnlyError as error:
             raise RequestError(409, "online_only", str(error)) from error
-        if resolved is None:
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Only regular local non-symlink files can be imported.",
-            )
-        canon_path, info = resolved
-        if not any(canon_path.is_relative_to(root) for _, root in root_pairs):
-            raise RequestError(
-                403, "path_not_allowed", "That file is outside the allowed folders."
-            )
-        if is_cloud_offline(info):
-            raise RequestError(409, "online_only", online_only_message(canon_path))
-        # Never trust client-supplied role; classify server-side.
-        try:
-            role, _archive = classify(canon_path)
         except OSError as error:
             if dataless_read_refused(error):
                 raise RequestError(
-                    409, "online_only", online_only_message(canon_path)
+                    409, "online_only", online_only_message(candidate)
                 ) from error
             raise
         if role not in _GENOME_ROLES:
@@ -466,8 +471,9 @@ def _validated_plan_files(
         origin = listed.get("origin")
         validated.append(
             {
-                "path": str(canon_path),
+                "path": str(candidate),
                 "role": role,
+                "fingerprint": fingerprint,
                 "origin": origin if origin in ("lab", "generated") else "",
                 "include": True,
             }
@@ -497,6 +503,7 @@ def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]
         for item in retained[section]
     }
     files = {f["id"]: f for _section, item in proposals.values() for f in item["files"]}
+    fingerprints = retained["fingerprints"]
     decided: dict[str, Any] = {"schema": PLAN_SCHEMA, "entries": [], "singlets": []}
     keys: set[str] = set()
     ids: set[int] = set()
@@ -532,7 +539,13 @@ def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]
                         f"An import can name at most {MAX_IMPORT_FILES:,} files.",
                     )
                 ids.add(file_id)
-                listed.append({"path": files[file_id]["path"], "origin": origin})
+                listed.append(
+                    {
+                        "path": files[file_id]["path"],
+                        "origin": origin,
+                        "fingerprint": fingerprints.get(file_id),
+                    }
+                )
         section, item = proposals[key]
         decided[section].append(
             {
@@ -594,7 +607,10 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
                 files = _validated_plan_files(
-                    item.get("files", []), root_pairs, listings
+                    item.get("files", []),
+                    root_pairs,
+                    listings,
+                    retained=scan_id is not None,
                 )
                 if not files:
                     continue
@@ -637,6 +653,8 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 mygenomes_root,
                 marked=_registry_origin(marks) if marks else None,
             )
+        except PlanFileChanged as exc:
+            raise RequestError(403, "path_not_allowed", str(exc)) from None
         except OnlineOnlyError as exc:
             raise RequestError(409, "online_only", str(exc)) from None
         except (UsageError, WGSExtractError) as exc:
