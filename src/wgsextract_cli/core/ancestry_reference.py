@@ -21,6 +21,13 @@ reference populations (supervised, unlike K=7 and K=12), aligned row for row
 with the first file's sites and pinned to its SHA-256. ``ref ancestry
 --install`` installs both; ``ancestry admixture`` adds the regional view when
 it is installed (or downloads it with ``--download``).
+
+A third, optional file, ``wgsextract-ancestry-painting-hgdp1kg-v1.npz``, is
+chromosome painting's chip reference (#2353): the same regions' allele
+frequencies at about 1.4M sites that consumer chips test (the base sites are
+LD-pruned, and a chip tests only 20k-37k of them), from gnomAD's phased
+HGDP+1KG genotypes and pinned to the regional view's SHA-256. ``--paint``
+uses it for chip-density inputs.
 """
 
 from __future__ import annotations
@@ -55,6 +62,12 @@ REGIONS_URL = (
     f"ancestry-regions-1/{REGIONS_NAME}"
 )
 REGIONS_SHA256 = "221ea8b78c8edfdbf93284cb393ec8721cd234f3e65c4808602fb148e1bad443"
+PAINTING_NAME = "wgsextract-ancestry-painting-hgdp1kg-v1.npz"
+PAINTING_URL = (
+    "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+    f"ancestry-painting-1/{PAINTING_NAME}"
+)
+PAINTING_SHA256 = "ba3e6e23f37c21cec0428804d31f495af92a1cbd9abc72962aecf07c6ec5a96a"
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}
 SOURCE = (
@@ -81,7 +94,10 @@ class Sites:
     alt: list[str]
 
 
-class AncestryReference:
+class SiteReference:
+    """A reference file of sites on GRCh38, GRCh37 and T2T-CHM13 with alleles:
+    what the genotype readers need."""
+
     def __init__(self, path: Path) -> None:
         import numpy as np
 
@@ -116,6 +132,16 @@ class AncestryReference:
             [b.decode().upper() for b in self._arrays["alt"][order]],
         )
 
+    def allele_frequency(self) -> np.ndarray:
+        """Each site's alt-allele frequency over the training samples."""
+        raise NotImplementedError
+
+
+class AncestryReference(SiteReference):
+    def allele_frequency(self) -> np.ndarray:
+        frequency: np.ndarray = self._arrays["pca_frequency"]
+        return frequency
+
     def frequencies(self, k: int) -> np.ndarray:
         """(sites, K) alt-allele frequency of each component."""
         import numpy as np
@@ -134,6 +160,32 @@ class AncestryReference:
             for key, value in self._arrays.items()
             if key.startswith("pca_")
         }
+
+
+class PaintingReference(SiteReference):
+    """Chromosome painting's chip reference: the regional view's frequencies
+    at the chip sites, columns as the regional view's."""
+
+    def frequencies(self) -> np.ndarray:
+        """(sites, regions) alt-allele frequency."""
+        import numpy as np
+
+        p: np.ndarray = self._arrays["P"].astype(np.float64) / 65535.0
+        return p
+
+    def allele_frequency(self) -> np.ndarray:
+        """The regions' frequencies weighted by their training samples."""
+        import numpy as np
+
+        weights = np.array(list(self.info["region_samples"].values()), dtype=np.float64)
+        frequency: np.ndarray = self.frequencies() @ (weights / weights.sum())
+        return frequency
+
+    @property
+    def temper(self) -> float:
+        """The exponent painting puts on each site's emission: nearby chip
+        sites are in linkage disequilibrium, so each counts for less."""
+        return float(self.info["temper"])
 
 
 class RegionalReference:
@@ -208,6 +260,14 @@ def regions_installed(reflib: str | None = None) -> bool:
     return regions_path(reflib).is_file()
 
 
+def painting_path(reflib: str | None = None) -> Path:
+    return folder(reflib) / PAINTING_NAME
+
+
+def painting_installed(reflib: str | None = None) -> bool:
+    return painting_path(reflib).is_file()
+
+
 def install(
     reflib: str | None = None,
     progress: ProgressCallback | None = None,
@@ -250,6 +310,30 @@ def install_regions(
     ):
         raise WGSExtractError(
             f"Could not download the regional ancestry reference {REGIONS_NAME}."
+        )
+    return dest
+
+
+def install_painting(
+    reflib: str | None = None,
+    progress: ProgressCallback | None = None,
+    cancel: CancelEvent | None = None,
+) -> Path:
+    """Download the painting reference if it isn't there; returns its path."""
+    dest = painting_path(reflib)
+    if dest.is_file() and _sha256(dest) == PAINTING_SHA256:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not download_file(
+        PAINTING_URL,
+        str(dest),
+        progress,
+        cancel,
+        expected_sha256=PAINTING_SHA256,
+        resolve_release_digest=False,
+    ):
+        raise WGSExtractError(
+            f"Could not download the chromosome painting reference {PAINTING_NAME}."
         )
     return dest
 
@@ -345,3 +429,59 @@ def load_regions(
         )
         return None
     return regions
+
+
+@functools.lru_cache(maxsize=1)
+def _load_painting(file: str, mtime: float) -> PaintingReference:
+    return PaintingReference(Path(file))
+
+
+def load_painting(
+    reflib: str | None = None,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelEvent | None = None,
+) -> PaintingReference | None:
+    """The verified painting reference, downloaded first when missing if this
+    run may download; None when it is missing and can't be downloaded
+    (painting then uses the base sites). An installed file that fails its pin
+    is an error, as for the other files."""
+    from wgsextract_cli.core.network_policy import (
+        DownloadRequired,
+        NetworkRestricted,
+        require_download,
+    )
+
+    file = painting_path(reflib)
+    if not file.is_file():
+        try:
+            require_download(
+                "HGDP+1KG chromosome painting reference",
+                "wgsextract ref ancestry --install",
+            )
+            install_painting(reflib, progress, cancel)
+        except (DownloadRequired, NetworkRestricted):
+            return None
+        except WGSExtractError as error:
+            # A cancelled download also fails install_painting; stop the run.
+            from wgsextract_cli.core.operation_signals import checkpoint
+
+            checkpoint()
+            if cancel is not None and cancel.is_set():
+                raise
+            logging.warning(f"{error} Painting from the base sites instead.")
+            return None
+    if _sha256(file) != PAINTING_SHA256:
+        raise WGSExtractError(
+            f"The chromosome painting reference {file} doesn't match its pinned "
+            "SHA-256; delete it ('wgsextract ref ancestry --delete') and run again."
+        )
+    painting = _load_painting(str(file), file.stat().st_mtime)
+    if painting.info.get("regions_sha256") != REGIONS_SHA256:
+        # Its columns wouldn't be the regional view's: paint the base sites.
+        logging.warning(
+            f"The chromosome painting reference {file.name} was built for another "
+            f"version of {REGIONS_NAME}; painting from the base sites instead."
+        )
+        return None
+    return painting

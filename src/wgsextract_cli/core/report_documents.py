@@ -334,7 +334,6 @@ class ReportAncestryRequired(ReportSectionDocument):
 class ReportAncestryFields(TypedDict, total=False):
     evidence: str | None
     metrics: dict[str, object]
-    # The optional regional view (#2349): shares of named regions, largest first.
     regions: list[ReportAncestryRegionDocument]
 
 

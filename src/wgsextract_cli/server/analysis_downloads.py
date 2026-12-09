@@ -27,10 +27,16 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         library = ancestry_reference.library_for(
             str(params.ref) if params.ref else None
         )
-        return [
+        files = [
             (ancestry_reference.URL, ancestry_reference.path(library)),
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
         ]
+        if params.paint:
+            files.append((
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ))  # fmt: skip
+        return files
     if not isinstance(params, HealthPgsParams):
         return []
     from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
