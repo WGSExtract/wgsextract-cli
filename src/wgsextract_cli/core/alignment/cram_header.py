@@ -6,7 +6,7 @@ import zlib
 from pathlib import Path
 from typing import BinaryIO
 
-from wgsextract_cli.core.paths import dataless_open_refused
+from wgsextract_cli.core.paths import dataless_read_refused
 
 _HEADER_LIMIT = 64 << 20
 
@@ -114,7 +114,9 @@ def read_cram_header_stream(
     try:
         stream.seek(0)
         return _sam_header(stream, limit)
-    except (OSError, ValueError, zlib.error):
+    except (OSError, ValueError, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
         return None
 
 
@@ -124,6 +126,6 @@ def read_cram_header(path: Path, *, limit: int = _HEADER_LIMIT) -> str | None:
         with path.open("rb") as stream:
             return read_cram_header_stream(stream, limit=limit)
     except (OSError, ValueError, zlib.error) as error:
-        if dataless_open_refused(error):
+        if dataless_read_refused(error):
             raise
         return None

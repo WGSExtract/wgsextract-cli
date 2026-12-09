@@ -24,7 +24,7 @@ from wgsextract_cli.core.mygenomes.files import (
     microarray_vendor_stream,
 )
 from wgsextract_cli.core.paths import (
-    dataless_open_refused,
+    dataless_read_refused,
     is_cloud_offline,
     is_cloud_offline_path,
 )
@@ -85,7 +85,7 @@ def mtdna_fasta_build(path: Path) -> str | None:
             return None
         data = path.read_bytes()
     except OSError as error:
-        if dataless_open_refused(error):
+        if dataless_read_refused(error):
             raise
         return None
     return _mtdna_fasta_build_bytes(data)
@@ -96,7 +96,9 @@ def mtdna_fasta_build_stream(stream: BinaryIO) -> str | None:
     try:
         stream.seek(0)
         data = stream.read(_MT_FASTA_LIMIT + 1)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     if len(data) > _MT_FASTA_LIMIT:
         return None

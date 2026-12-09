@@ -16,7 +16,7 @@ from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import (
-    dataless_open_refused,
+    dataless_read_refused,
     is_cloud_offline,
     is_reparse_link,
     stat_identity_time_ns,
@@ -376,7 +376,7 @@ def scan_library(
                             ):
                                 continue
                         except OSError as error:
-                            if not dataless_open_refused(error):
+                            if not dataless_read_refused(error):
                                 raise
                             online_only = True
                             kind = _kind(path, allow_read=False)

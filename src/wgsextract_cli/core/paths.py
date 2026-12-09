@@ -121,7 +121,7 @@ def is_reparse_link(info: os.stat_result) -> bool:
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
 
 
-def dataless_open_refused(error: BaseException) -> bool:
+def dataless_read_refused(error: BaseException) -> bool:
     return (
         sys.platform == "darwin"
         and isinstance(error, OSError)

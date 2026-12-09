@@ -23,7 +23,7 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.naming import id_tokens
 from wgsextract_cli.core.mygenomes.scan import Found, Proposal, group_found
-from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 
 from .library import _id, _kind, _linked, _reference_roots
 from .library_browse import (
@@ -129,7 +129,9 @@ def _safe_stream_facts(
     try:
         stream.seek(0)
         return file_facts_from_stream(stream, name, role, archive=is_zip)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return {}
 
 
@@ -393,7 +395,7 @@ def scan_folder(
                                 online_only=online_only,
                             )
                         except (OSError, ValueError, RequestError) as error:
-                            if dataless_open_refused(error):
+                            if dataless_read_refused(error):
                                 raise _online_only(item.name) from error
                             continue
                     subdirs.sort(key=lambda pair: pair[0])

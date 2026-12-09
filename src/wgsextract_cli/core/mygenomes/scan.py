@@ -42,7 +42,7 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
-from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
 
@@ -187,7 +187,7 @@ def _found(
         role, archive = classify(path)
         facts = {} if online_only else file_facts(path, role, archive)
     except OSError as error:
-        if not dataless_open_refused(error):
+        if not dataless_read_refused(error):
             raise
         online_only = True
         role, archive, facts = suffix_role(path.name) or "other", False, {}

@@ -26,7 +26,7 @@ from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
 from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
 from wgsextract_cli.core.paths import (
-    dataless_open_refused,
+    dataless_read_refused,
     is_cloud_offline,
     online_only_message,
 )
@@ -407,7 +407,7 @@ def _validated_plan_files(
         try:
             role, _archive = classify(canon_path)
         except OSError as error:
-            if dataless_open_refused(error):
+            if dataless_read_refused(error):
                 raise RequestError(
                     409, "online_only", online_only_message(canon_path)
                 ) from error

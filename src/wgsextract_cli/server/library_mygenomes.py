@@ -26,7 +26,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 )
 from wgsextract_cli.core.mygenomes.files import microarray_vendor
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
@@ -96,7 +96,7 @@ def canonical_file(
             finally:
                 os.close(fd)
         except OSError as error:
-            if not dataless_open_refused(error):
+            if not dataless_read_refused(error):
                 return None
             if refuse_dataless:
                 raise OnlineOnlyError(path) from error

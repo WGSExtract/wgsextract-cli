@@ -22,7 +22,10 @@ class OnlineOnlyError(UsageError):
 
 @contextmanager
 def without_dataless_materialization() -> Iterator[None]:
-    """Set policy only for the calling thread and restore it even on failure."""
+    """Set policy only for the calling thread and restore it even on failure.
+
+    Darwin may refuse a read with EDEADLK even when opening the file succeeded.
+    """
     if sys.platform != "darwin":
         yield
         return

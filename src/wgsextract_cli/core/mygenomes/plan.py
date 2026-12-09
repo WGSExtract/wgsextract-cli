@@ -41,7 +41,7 @@ from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.library import entries as library_entries
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline_path
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline_path
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -70,7 +70,7 @@ def catalog_file(
         chosen: Role = next((r for r in ROLES if r == role), found)
         facts = file_facts(path, chosen, archive)
     except OSError as error:
-        if dataless_open_refused(error):
+        if dataless_read_refused(error):
             raise OnlineOnlyError(path) from error
         raise
     resolved_origin = (

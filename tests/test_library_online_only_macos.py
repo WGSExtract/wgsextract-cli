@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import io
 import json
 import os
 import sys
@@ -433,3 +434,30 @@ def test_library_import_returns_online_only_when_header_open_is_refused(
         assert (status, refused["error"]["code"]) == (409, "online_only")
         assert _inventory(client)["people"] == []
     assert attempts == [sample]
+
+
+@pytest.mark.parametrize("suffix", ["vcf", "cram", "txt", "zip"])
+def test_catalog_file_refuses_a_dataless_read_after_open_succeeds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    suffix: str,
+) -> None:
+    sample = tmp_path / f"LAB1234.{suffix}"
+    sample.touch()
+    original = Path.open
+
+    class DatalessStream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            assert mac_thread_io_policy.current() == 1
+            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(sample))
+
+    def open_without_materializing(target: Path, *args: Any, **kwargs: Any) -> Any:
+        if target == sample:
+            return DatalessStream(b"\0" * 64)
+        return original(target, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_without_materializing)
+    with pytest.raises(UsageError, match="available on this device"):
+        catalog_file(sample, tmp_path / "managed")
+    assert mac_thread_io_policy.current() == 2

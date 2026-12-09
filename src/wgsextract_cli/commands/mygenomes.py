@@ -42,7 +42,7 @@ from wgsextract_cli.core.mygenomes.plan import (
 )
 from wgsextract_cli.core.mygenomes.scan import scan
 from wgsextract_cli.core.paths import (
-    dataless_open_refused,
+    dataless_read_refused,
     is_cloud_offline_path,
     online_only_message,
 )
@@ -188,7 +188,7 @@ def run_import(params: MyGenomesImportParams) -> None:
     try:
         plan = json.loads(params.plan.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        if dataless_open_refused(e):
+        if dataless_read_refused(e):
             raise OnlineOnlyError(params.plan) from e
         raise UsageError(f"Can't read the plan {params.plan}: {e}") from None
     if isinstance(plan, dict) and isinstance(plan.get("details"), dict):
