@@ -426,6 +426,30 @@ it under `## Deprecated` in a release-note fragment in
 command keeps working, warns `deprecated_command` when run, and is listed apart
 in the help and docs.
 
+### Merging BuiltinStrings locale tables locally
+
+`just setup` registers a repository-local Git driver for the four flat,
+key-sorted tables in `gui/resources/BuiltinStrings`. In an existing Pixi dev
+checkout, install the same driver without rerunning setup:
+
+```bash
+git config --local merge.builtin-strings.name "Merge BuiltinStrings by key"
+git config --local merge.builtin-strings.driver 'pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py "%O" "%A" "%B"'
+```
+
+The driver runs code from the local checkout: use it only in trusted developer
+checkouts. Keep one quoted string assignment per line, sorted by key. The
+three-way merge keeps independent key changes and their inline comments,
+including translation source hashes. It leaves a file unmerged if both sides
+change the same key differently, or if the layout is unsupported. If Git leaves
+an unmerged file without conflict markers, use `git checkout --conflict=merge
+-- <path>` to see the ordinary text merge. Resolve the key and its translations
+before staging. Run `just gui-lint` after resolving locale conflicts; do not
+refresh hashes to hide stale translations.
+
+GitHub does not run this driver. If GitHub reports a conflict, merge locally
+with the driver configured and push the resulting merge commit after review.
+
 ### Running state and worker threads
 
 What a running command reads (its result, progress callback, cancel token,

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from scripts.ci_scan_cache import digest, validated
+from scripts.ci_test_markers import has_test_marker
 
 ROOT = Path(__file__).resolve().parents[1]
 Value: TypeAlias = Path | str | None
@@ -193,13 +194,6 @@ TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
     "justfile": ("tests/test_command_renames.py",),
 }
 
-# Tests that scan every repository text file, Markdown included. #2386's
-# gui/next/tests/*.ts-only change merged red main because no import or literal
-# input selected the retired-command scan (#2425). The selector must not import
-# their skip rules, so every changed path selects them; without a CLI lane
-# they run in the documentation lane.
-REPOSITORY_GUARD_TESTS = ("tests/test_command_renames.py",)
-
 
 def schema_path(path: str) -> bool:
     return fnmatch.fnmatchcase(path, SCHEMA_INPUTS)
@@ -245,7 +239,7 @@ def repository_guard_targets(paths: list[str], *, repository: Path = ROOT) -> li
     """Repository-wide scans run for any change."""
     if not paths:
         return []
-    return [test for test in REPOSITORY_GUARD_TESTS if target_exists(test, repository)]
+    return sorted(marked_test_modules(repository.resolve(), "REPOSITORY_GUARD"))
 
 
 def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
@@ -270,6 +264,15 @@ def test_module_paths(root: Path) -> Iterator[Path]:
         path
         for path in (root / "tests").rglob("*.py")
         if is_test_filename(path.name) and path.is_file()
+    )
+
+
+@cache
+def marked_test_modules(root: Path, marker: str) -> frozenset[str]:
+    return frozenset(
+        test.relative_to(root).as_posix()
+        for test in test_module_paths(root)
+        if has_test_marker(test.read_bytes(), marker)
     )
 
 

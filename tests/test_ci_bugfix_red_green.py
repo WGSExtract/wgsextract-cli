@@ -22,6 +22,8 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_test_dependencies import ROOT
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 GIT_COMMIT = (
     "git",

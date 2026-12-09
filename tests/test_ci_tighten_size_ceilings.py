@@ -14,6 +14,8 @@ from scripts import ci_tighten_size_ceilings as tightener
 from scripts import validate_github_actions as actions_policy
 from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_condition
 
+CI_POLICY = True
+
 
 def _write_repo(
     root: Path,

@@ -23,12 +23,14 @@ from scripts.ci_select_tests import (
     select_tests,
 )
 from scripts.ci_test_dependencies import (
-    REPOSITORY_GUARD_TESTS,
     ROOT,
     docs_test_targets,
+    repository_guard_targets,
 )
 from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import run_router
+
+CI_POLICY = True
 
 
 @pytest.mark.parametrize(
@@ -618,7 +620,7 @@ def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     paths = ["docs/data/configuration-guide.md"]
     assert routes(paths)["docs"]
     assert not routes(paths)["cli"]
-    expected = ["tests/test_site_references.py", *REPOSITORY_GUARD_TESTS]
+    expected = ["tests/test_site_references.py", *repository_guard_targets(paths)]
     assert docs_test_targets(paths) == expected
     assert select_tests(paths) == sorted(expected)
 
@@ -634,8 +636,7 @@ def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
 
 def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
     paths = [".github/copilot-instructions.md", ".github/README.md"]
-    # Only the repository-wide scans (#2425), in the documentation lane.
-    assert select_tests(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert select_tests(paths) == repository_guard_targets(paths)
     assert ci_test_targets(paths) == []
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
@@ -828,7 +829,8 @@ def test_2292_gui_python_selects_root_readers_of_its_area(
     selected = select_tests([path])
     assert selected != "all"
     assert readers <= set(selected)
-    assert routes([path])["cli"] == bool(set(selected) - set(REPOSITORY_GUARD_TESTS))
+    product = set(selected).difference(repository_guard_targets([path]))
+    assert routes([path])["cli"] == bool(product)
 
 
 def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
@@ -875,8 +877,8 @@ def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
 def test_2292_root_tool_config_selects_only_its_readers(
     path: str, readers: list[str]
 ) -> None:
-    # Repository-wide scans (#2425) run in the documentation lane on their own.
-    assert select_tests([path]) == sorted({*readers, *REPOSITORY_GUARD_TESTS})
+    expected = sorted(set(readers).union(repository_guard_targets([path])))
+    assert select_tests([path]) == expected
     assert routes([path])["cli"] == bool(readers)
 
 
@@ -1149,8 +1151,7 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
 
 
 def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:
-    # Build docs-only paths dynamically so test_inputs() does not record this
-    # synthetic fixture as a real repository reader of those files.
+    # Build synthetic paths dynamically so the input scanner ignores them.
     regen_script = "/".join(("scripts", "regen.py"))
     regen_test = "/".join(("tests", "test_regen.py"))
     newlines_test = "/".join(("tests", "test_text_newlines.py"))
@@ -1173,7 +1174,6 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
         [regen_test, newlines_test],
         repository=root,
     ) == [regen_test]
-    # Deleting a CI_TESTS module triggers the "all" fallback in ci_test_targets.
     assert ci_test_targets(["tests/test_ci_capacity.py"], repository=root) == [
         "tests/test_ci_changes.py"
     ]

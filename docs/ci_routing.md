@@ -529,9 +529,14 @@ Use the existing ready router, not a separate path allowlist:
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 
 Mixed diffs take the union; a policy or site edit cannot mask a CLI input.
-The ready router checks new `tests/test_ci_*.py` modules against the head's
-`CI_TESTS` registry, read as a literal from `git show` without running PR code.
-If that registry isn't a literal, routing keeps main's and fails closed.
+Add `CI_POLICY = True` at module level to a test in the CI-policy lane. The
+selector discovers those modules under `tests/`, without importing them. New
+`tests/test_ci_*.py` modules must declare the marker; a small legacy exception
+set in `scripts/ci_repository_paths.py` preserves other lanes. The ready router
+checks the declaration in the changed test's PR head Git blob, not by importing
+PR code or trusting its working-tree copy. A missing, computed, rebound, or
+unreadable declaration does not register a test. Deletions keep their previous
+classification using the merge-base blob.
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability
@@ -918,8 +923,8 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 
 #### Repository guards
 
-`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists tests that
-scan every text file in the checkout, Markdown included; today that is
+Declare `REPOSITORY_GUARD = True` at module level in a test that scans every
+text file in the checkout, Markdown included. Today that is
 `tests/test_command_renames.py`, whose retired-command scan walks the whole
 repository. No import or path literal connects them to the files they read, so
 #2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the

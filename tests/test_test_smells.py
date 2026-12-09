@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+CI_POLICY = True
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "test_smells.py"
 
 OLD = """from unittest.mock import patch

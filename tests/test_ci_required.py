@@ -18,6 +18,8 @@ from tests.test_ci_changes import (
     workflow_shell as workflow_shell,
 )
 
+CI_POLICY = True
+
 
 @LINUX_BASH
 @pytest.mark.parametrize("failures", [2, 3])

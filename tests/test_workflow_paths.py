@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_changes import routes
-from scripts.ci_test_dependencies import REPOSITORY_GUARD_TESTS, docs_test_targets
+from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
 )
@@ -18,6 +18,8 @@ from tests.test_github_actions_policy import (
 from tests.test_github_actions_policy import (
     triggered_workflows as triggered_workflows,
 )
+
+CI_POLICY = True
 
 
 @pytest.mark.parametrize("action", ["synchronize", "ready_for_review"])
@@ -203,7 +205,7 @@ def test_docs_fast_path_909_pr_prose_runs_only_area_checks(paths: list[str]) -> 
     selected = routes(paths)
     # Prose runs only the repository-wide scans (#2425) in the docs lane.
     assert selected["docs"]
-    assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert docs_test_targets(paths) == repository_guard_targets(paths)
     assert not any(selected[area] for area in ("cli", "native"))
 
 

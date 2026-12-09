@@ -26,14 +26,14 @@ from tests.test_github_actions_policy import (
     triggered_workflows as triggered_workflows,
 )
 
+CI_POLICY = True
+
 
 def test_1495_windows_cert_does_not_skip_the_pinned_fresh_install() -> None:
     pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     caller = pr.split("\n  windows:\n", 1)[1].split("\n\n", 1)[0]
-    assert (
-        "|| contains(needs.changes.outputs.windows_tests, 'tests/test_imputation.py')"
-        in caller
-    )
+    test = "'tests/test_imputation.py'"
+    assert f"|| contains(needs.changes.outputs.windows_tests, {test})" in caller
     assert "platform-certified:" in caller
     windows = (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
     install, suite = windows.split("\n  imputation-install:\n", 1)[1].split(

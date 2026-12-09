@@ -20,6 +20,8 @@ import pytest
 from scripts import check_remote_resources as checks
 from tests.http_server import DownloadHTTPServer
 
+CI_POLICY = True
+
 
 @dataclass(frozen=True)
 class Reply:

@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 import tomllib
 
+CI_POLICY = True
+
 
 def assert_core_mypy_policy(root: Path) -> None:
     for name in ("mypy.ini", ".mypy.ini"):

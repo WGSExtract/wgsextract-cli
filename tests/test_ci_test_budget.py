@@ -6,6 +6,8 @@ import pytest
 
 from scripts.ci_test_budget import main, make_baseline, read_junit, ready_summary
 
+CI_POLICY = True
+
 REGULAR = "tests/test_server_paths_schema.py"
 DOCS = "tests/test_cli_help.py"
 FILES = {REGULAR, DOCS}
