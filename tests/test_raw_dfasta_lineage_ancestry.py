@@ -567,3 +567,83 @@ def test_ancestry_roh_dfasta_exact_parity_with_vcf(tmp_path: Path):
         assert list(csv.DictReader(f1, delimiter="\t")) == list(
             csv.DictReader(f2, delimiter="\t")
         )
+
+
+@pytest.mark.usefixtures("mini_tree")
+def test_stage5_review_regressions(tmp_path: Path) -> None:
+    """Regressions for quick_sex noise/chrX-only/scope, mt zero warnings, and Y accession."""
+    from wgsextract_cli.commands._lineage.dfasta_yprivate import select_dfasta_y_calls
+    from wgsextract_cli.core import read_scope
+
+    # 1a. chrX-only unindexed .dfna must return Unknown (not Female).
+    x_only = tmp_path / "x_only.dfna"
+    x_only.write_text(
+        f">chrX [LN=200] [format={DIPLOID_FASTA_FORMAT_VERSION}]\n"
+        + ("R" * 200)
+        + "\n",
+        encoding="utf-8",
+    )
+    assert detect_sex(x_only).value == "Unknown"
+
+    # 1b. Real GRCh38 female with 100 bp chrY noise (>=50 bp, <1%) still detects Female.
+    x_len, y_len = 156_040_895, 57_227_415
+    x_seq = bytearray(b"A" * x_len)
+    for pos in range(3_000_000, 150_000_000, 1_000):
+        x_seq[pos] = ord("R")
+    y_seq = bytearray(b"N" * y_len)
+    # 100 called bp inside nonpar chrY window (~18.5 Mb region) -> <0.01 fraction
+    for offset in range(100):
+        y_seq[20_000_000 + offset] = ord("A")
+    grch38_female = _write_indexed_dfna(
+        tmp_path / "female38.dfna.gz",
+        {"chrX": x_seq.decode("ascii"), "chrY": y_seq.decode("ascii")},
+        sample="F38",
+        reference="GRCh38",
+    )
+    assert detect_sex(grch38_female).value == "Female"
+
+    # 1c. read_scope blocks .fai sidecar access cleanly.
+    with read_scope.limited_to(lambda p: not str(p).endswith(".fai")):
+        ev = detect_sex(grch38_female)
+        assert ev.value == "Unknown"
+        assert "unavailable" in ev.method
+
+    # 2. Multi-contig lineage mt emits 0 contigs_skipped warnings.
+    rcrs_seq, _ = pinned_sequences()
+    mt_chars = list(rcrs_seq)
+    mt_chars[72] = "G"
+    mt_chars[262] = "R"  # heteroplasmy
+    dfna_multi = _write_indexed_dfna(
+        tmp_path / "multi_mt.dfna.gz",
+        {"chr1": "ACGT" * 25, "chr2": "ACGT" * 25, "chrM": "".join(mt_chars)},
+        sample="MTWARN",
+        reference="GRCh38",
+        md5s={"chrM": RCRS_MD5},
+    )
+    tool = fake_haplogrep(tmp_path)
+    mt_res = api.lineage.mt(
+        api.LineageMtParams(
+            input=dfna_multi,
+            outdir=tmp_path / "mt_multi_out",
+            haplogrep_path=tool,
+        )
+    )
+    assert mt_res.exit_code == 0
+    assert not any(w.get("code") == "contigs_skipped" for w in mt_res.warnings)
+
+    # 3. lineage y-private supports RefSeq primary Y accession vs chrY ref.
+    y_dfna = _write_indexed_dfna(
+        tmp_path / "acc_y.dfna.gz",
+        {"NC_000024.10": "ACGTACGTAC"},
+        sample="YACC",
+    )
+    y_ref = write_fasta(tmp_path / "ref_y.fa", {"chrY": "ACGTAGGTAC"})
+    y_out = tmp_path / "y_acc.vcf"
+    select_dfasta_y_calls(str(y_dfna), str(y_ref), "NC_000024.10", [(0, 10)], y_out)
+    lines = [
+        ln
+        for ln in y_out.read_text(encoding="utf-8").splitlines()
+        if not ln.startswith("#")
+    ]
+    assert len(lines) == 1
+    assert lines[0].startswith("NC_000024.10\t6\t.\tG\tC\t")
