@@ -63,7 +63,7 @@ test(
     await depth.fill("10");
     await depth.clear();
     await more.click();
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     assert.equal(await run.isDisabled(), true);
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     const preview = page.getByRole("region", { name: "Output preview" });
@@ -131,35 +131,52 @@ test(
     const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const ftdnaV1 = page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const ftdnaV4y = page.getByRole("checkbox", { name: "FTDNA (Y only) · v4y", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    const selfDecode = page.getByRole("checkbox", { name: "SelfDecode · v1", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
     assert.equal(await aadr1240k.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
 
-    // Non-Build-37 formats and disabled AADR 2M expose their build/reason via aria-describedby.
-    assert.equal(await t23v5.getAttribute("aria-describedby"), null);
-    assert.equal(await ftdnaV1.getAttribute("aria-describedby"), "dna-test-formats-build36");
-    assert.equal(await page.locator("#dna-test-formats-build36").textContent(), "Build 36 (NCBI36)");
-    assert.equal(await ftdnaV4y.getAttribute("aria-describedby"), "dna-test-formats-build38");
-    assert.equal(await selfDecode.getAttribute("aria-describedby"), "dna-test-formats-build38");
-    assert.equal(await page.locator("#dna-test-formats-build38").textContent(), "Build 38 (GRCh38)");
-    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
-    assert.match(
-      (await page.locator("#dna-test-formats-aadr-2m-missing").textContent()) ?? "",
-      /AADR 2M is unavailable until the AADR v66\.p1 2M SNP panel/
-    );
-
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
+    assert.equal(await matrix.getByRole("region").count(), 0);
+    const wgse = matrix.getByRole("group", { name: "WGSE", exact: true });
+    await wgse.waitFor();
+    await matrix.getByRole("group", { name: "Consumer Tests", exact: true }).waitFor();
+    await matrix.getByRole("group", { name: "Reich Lab · Research panels", exact: true }).waitFor();
 
-    // Select All checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
-    await page.getByRole("button", { name: "Select All" }).click();
+    // Read the browser's computed descriptions, not just the aria-describedby attributes.
+    if (page.context().browser().browserType().name() === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+        for (const [name, description] of [
+          ["23andMe · v5", undefined],
+          ["FamilyTreeDNA · v1", "Build 36 (NCBI36)"],
+          ["FTDNA (Y only) · v4y", "Build 38 (GRCh38)"],
+          ["SelfDecode · v1", "Build 38 (GRCh38)"],
+          ["AADR · 2M", "AADR 2M is unavailable until the AADR v66.p1 2M SNP panel (~135 MB) is installed locally."],
+        ]) {
+          assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
+          const checkbox = nodes.find(
+            (node) => !node.ignored && node.role?.value === "checkbox" && node.name?.value === name
+          );
+          assert.ok(checkbox, `Missing checkbox in the Chromium accessibility tree: ${name}`);
+          assert.equal(checkbox.description?.value, description, name);
+        }
+      } finally {
+        await cdp.detach();
+      }
+    }
+
+    const omittedNote = wgse.getByText("CombinedKit v5 is not saved when you select an AADR panel.", { exact: true });
+    assert.equal(await omittedNote.count(), 0);
+
+    // Select all checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
+    await page.getByRole("button", { name: "Select all" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 33);
+    await omittedNote.waitFor();
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
@@ -168,8 +185,8 @@ test(
       .waitFor();
     await assertMainFits(page);
 
-    // Select None clears everything and disables Make the files.
-    await page.getByRole("button", { name: "Select None" }).click();
+    // Select none clears everything and disables Make the files.
+    await page.getByRole("button", { name: "Select none" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 0);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
@@ -178,27 +195,28 @@ test(
     await aadr1240k.check();
     await preview.getByText("1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
+    assert.equal(await omittedNote.count(), 0);
     await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await preview.getByText("2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
     // Mixed consumer + AADR omits the implicit CombinedKit v5 as well.
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await t23v5.check();
     await aadr1240k.check();
     await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
-    // Select Recommended restores Classic's 3 recommended formats.
-    await page.getByRole("button", { name: "Select Recommended" }).click();
+    // Select recommended restores Classic's 3 recommended formats.
+    await page.getByRole("button", { name: "Select recommended" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
 
     // Choose alternate vendor revisions plus bundled AADR 1240K opt-in.
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
@@ -337,7 +355,6 @@ test(
 
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await aadr2m.isDisabled(), true);
-    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
 
     const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
     await install.click();
@@ -359,12 +376,12 @@ test(
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
     await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
 
-    await page.getByRole("button", { name: "Select All" }).click();
+    await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 34);
     assert.equal(await aadr2m.isChecked(), true);
 
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await aadr2m.check();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr.vcf.gz");
     await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
@@ -653,7 +670,7 @@ test(
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-uninstall.vcf.gz");
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
 
@@ -847,7 +864,7 @@ test(
     await aadr2m.and(page.locator(":enabled")).waitFor();
     const sourceInput = page.getByRole("textbox", { name: "Made from" });
     await sourceInput.fill("/data/aadr-uncertain.vcf.gz");
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
 
@@ -1071,7 +1088,7 @@ test(
     const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-overlap.vcf.gz");
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
 
@@ -1152,7 +1169,7 @@ test(
     await aadr2m.and(page.locator(":enabled")).waitFor();
     const sourceInput = page.getByRole("textbox", { name: "Made from" });
     await sourceInput.fill("/data/aadr-refresh-fail.vcf.gz");
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
 

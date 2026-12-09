@@ -906,7 +906,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
@@ -1295,7 +1295,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
@@ -1425,7 +1425,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
@@ -1516,7 +1516,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
