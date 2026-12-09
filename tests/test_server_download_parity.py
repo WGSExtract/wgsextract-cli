@@ -210,9 +210,10 @@ def test_ancestry_paint_download_review_includes_all_reference_assets(
         assert set(plan["files"]) == {
             ancestry_reference.NAME,
             ancestry_reference.REGIONS_NAME,
+            ancestry_reference.PAINTING_REGIONS_NAME,
             ancestry_reference.PAINTING_NAME,
         }
-        assert plan["download_bytes"] == 109_000_000
+        assert plan["download_bytes"] == 120_000_000
 
         status, install_plan = client.request(
             "POST", "/downloads", {"kind": "resource", "id": "ancestry"}

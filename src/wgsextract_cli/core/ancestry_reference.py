@@ -86,6 +86,7 @@ PAINTING_SHA256 = "ba3e6e23f37c21cec0428804d31f495af92a1cbd9abc72962aecf07c6ec5a
 APPROX_DOWNLOAD_SIZES = {
     URL: 16_000_000,
     REGIONS_URL: 10_000_000,
+    PAINTING_REGIONS_URL: 11_000_000,
     PAINTING_URL: 83_000_000,
 }
 # The reference's coordinate sets, by the CLI's canonical build names.
