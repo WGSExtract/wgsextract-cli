@@ -19,13 +19,18 @@ from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, yfull_realign
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import WGSExtractError
-from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.ref_library.assets import (
+    reference_dict_path,
+    sequence_signature,
+)
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.operations import PathGuard
 from wgsextract_cli.server.reference_probe import (
-    read_bounded_fai_lengths,
     t2t_diagnostics,
+    y_mt_reference,
 )
 
 CONTIGS = ("chr1", "chrY", "chrM")
@@ -499,7 +504,13 @@ def test_2188_yfull_t2t_tilde_ref_library_expanded_in_preflight_and_execution(
 
 
 def _subset_y_mt_cram(
-    tmp_path: Path, seqs: dict[str, str], source_fasta: Path, name: str = "subset.cram"
+    tmp_path: Path,
+    seqs: dict[str, str],
+    source_fasta: Path,
+    name: str = "subset.cram",
+    *,
+    signature: str | None = None,
+    signature_record: str = "@CO",
 ) -> Path:
     """Build a Y/MT-only CRAM whose @SQ is a strict subset of ``source_fasta``."""
     lines = [
@@ -508,6 +519,11 @@ def _subset_y_mt_cram(
         f"@SQ\tSN:chrM\tLN:{len(seqs['chrM'])}",
         "@RG\tID:rg1\tSM:s1\tPL:ILLUMINA",
     ]
+    if signature:
+        if signature_record == "@RG":
+            lines[-1] += f"\tDS:MD5:{signature}"
+        else:
+            lines.append(f"@CO\tMD5:{signature}")
     for contig in ("chrY", "chrM"):
         genome = seqs[contig]
         for i, start in enumerate(range(100, 1500, 300)):
@@ -683,6 +699,7 @@ def test_2228_yfull_subset_cram_unsuitable_library_references_still_block(
             outdir=tmp_path / "out_multi",
             threads=1,
             memory=None,
+            y_mt_reference=True,
         ).ref
         is None
     )
@@ -742,9 +759,6 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
     run_command(["samtools", "faidx", str(wrong_fasta)])
     wrong_fai = Path(f"{wrong_fasta}.fai")
 
-    guard = PathGuard([tmp_path])
-    assert read_bounded_fai_lengths(wrong_fasta, guard) == ("ok", {"chr1": 500})
-
     with _serve(tmp_path, [tmp_path], network="off") as client:
         # Within 8 MiB: clashing .fai is inspected and blocks with reference_mismatch.
         status, small_report = client.request(
@@ -761,14 +775,18 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
             },
         )
         assert status == 200 and not small_report["ready"], small_report
+        with pytest.raises(WGSExtractError, match="chr1 is 500 bp there") as clash:
+            run_wgsextract(
+                "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
+            )
         assert any(
-            d["code"] == "reference_mismatch" for d in small_report["diagnostics"]
+            d["code"] == "reference_mismatch" and d["message"] == str(clash.value)
+            for d in small_report["diagnostics"]
         )
 
         # Above 8 MiB: .fai is not opened and blocks with reference_metadata_unavailable
         # instead of silently reporting no clash.
         os.truncate(wrong_fai, _METADATA_LIMIT + 1)
-        assert read_bounded_fai_lengths(wrong_fasta, guard) == ("uninspectable", {})
         with _forbid_open(monkeypatch, wrong_fai):
             status, huge_report = client.request(
                 "POST",
@@ -795,6 +813,12 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
             d["code"] == "reference_mismatch" for d in huge_report["diagnostics"]
         )
 
+        with _forbid_open(monkeypatch, wrong_fai):
+            with pytest.raises(WGSExtractError, match=r"wrong\.fa\.fai.*inspect"):
+                run_wgsextract(
+                    "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
+                )
+
         # Subset CRAM with a library FASTA whose .fai exceeds 8 MiB (and no .dict) stays unconfirmed.
         rng = random.Random(2230)
         seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}
@@ -805,28 +829,156 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         Path(reference_dict_path(hs38_gz)).unlink()
         os.truncate(Path(f"{hs38_gz}.fai"), _METADATA_LIMIT + 1)
 
-        # deps ready (yfull_realign) and preflight both honor the 8 MiB guard without opening the .fai.
+        # Configured, directory and explicit FASTA all stop at the same bound.
         hs38_fai = Path(f"{hs38_gz}.fai")
         monkeypatch.setitem(config.settings, "reference_library", str(ref_lib))
         with _forbid_open(monkeypatch, hs38_fai):
-            assert yfull_realign.yfull_realign_mappers(cram, ref=ref_lib) == ("bwa",)
-            status, cram_report = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "extract/y-mt-extract",
-                    "params": {
-                        "input": str(cram),
-                        "ref": str(ref_lib),
-                        "outdir": str(tmp_path),
-                        "t2t": True,
+            for ref in (None, ref_lib, hs38_gz):
+                extra = ["--ref", str(ref)] if ref is not None else []
+                assert yfull_realign.yfull_realign_mappers(cram, ref=ref) == ("bwa",)
+                status, cram_report = client.request(
+                    "POST",
+                    "/estimate",
+                    {
+                        "op": "extract/y-mt-extract",
+                        "params": {
+                            "input": str(cram),
+                            "outdir": str(tmp_path),
+                            "t2t": True,
+                            **({"ref": str(ref)} if ref is not None else {}),
+                        },
                     },
-                },
-            )
-        assert status == 200 and not cram_report["ready"], cram_report
-        assert any(
-            d["code"] == "reference_unconfirmed"
-            and d["severity"] == "error"
-            and hs38_fai.name in d["message"]
-            for d in cram_report["diagnostics"]
-        ), cram_report
+                )
+                assert status == 200 and not cram_report["ready"], cram_report
+                assert any(
+                    d["code"] == "reference_unconfirmed"
+                    and d["severity"] == "error"
+                    and hs38_fai.name in d["message"]
+                    for d in cram_report["diagnostics"]
+                ), cram_report
+                with pytest.raises(
+                    WGSExtractError, match=r"hs38\.fa\.gz\.fai.*inspect"
+                ):
+                    run_wgsextract(
+                        "extract", "y-mt-extract", "--input", str(cram), *extra
+                    )
+
+
+@pytest.mark.parametrize("signature_record", ["@CO", "@RG"])
+@needs_tools("samtools", "bgzip", "bwa")
+def test_2270_yfull_subset_cram_uses_header_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signature_record: str
+) -> None:
+    library = tmp_path / "refs"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    _bind_default_library(library, monkeypatch)
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    rng = random.Random(2270)
+    seqs = {c: "".join(rng.choice("ACGT") for _ in range(3000)) for c in CONTIGS}
+    plain = write_fasta(tmp_path / "full.fa", seqs)
+    if signature_record == "@CO":
+        # Find a full FASTA by its signature, not the wrong-M5 subset FASTA.
+        full = _write_bgzf_fasta(plain, genomes / "full.fa.gz")
+        signature = sequence_signature({c: len(s) for c, s in seqs.items()})
+    else:
+        # A catalog signature can also re-resolve a wrong default build
+        # without a FASTA with that exact sequence-dictionary signature.
+        full = _write_bgzf_fasta(plain, genomes / "hg38.fa.gz")
+        _write_bgzf_fasta(plain, genomes / "hg19.fa.gz")
+        signature = next(
+            sig for sig, model in REFERENCE_MODELS.items() if model[0] == "hg38"
+        )
+    _write_bgzf_fasta(
+        write_fasta(tmp_path / "wrong.fa", {"chrY": "T" * 3000, "chrM": seqs["chrM"]}),
+        genomes / "subset.fa.gz",
+    )
+    _write_bgzf_fasta(
+        write_fasta(tmp_path / "chm13.fa", {**seqs, "chrY": seqs["chrY"] + "A"}),
+        genomes / _extract_yfull.T2T_FASTA,
+    )
+    cram = _subset_y_mt_cram(
+        tmp_path, seqs, full, signature=signature, signature_record=signature_record
+    )
+    header = read_cram_header(cram)
+    assert header is not None
+    selection = y_mt_reference(library, header, PathGuard([tmp_path]), cram=True)
+    assert selection.cram_source(header).fasta == full
+    base = base_args(
+        cram, ref=library, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
+    )
+    assert base.ref == str(full)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(cram), "outdir": str(tmp_path), "t2t": True},
+            },
+        )
+    assert status == 200 and estimate["ready"], estimate
+    run_wgsextract(
+        "extract",
+        "y-mt-extract",
+        "--input",
+        str(cram),
+        "--outdir",
+        str(tmp_path),
+        "--threads",
+        "1",
+    )
+    assert {name.split("_")[0] for name in _names(tmp_path / "subset_Y_MT.bam")} == {
+        "chrY",
+        "chrM",
+    }
+
+
+@needs_tools("samtools", "bgzip")
+def test_2270_yfull_blocks_truncated_reference_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "refs"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    _bind_default_library(library, monkeypatch)
+    monkeypatch.setitem(config.settings, "reference_library", str(library))
+    seqs = {"chrY": "A" * 3000, "chrM": "C" * 3000}
+    right = _write_bgzf_fasta(
+        write_fasta(tmp_path / "right.fa", seqs), genomes / "z-right.fa.gz"
+    )
+    cram = _subset_y_mt_cram(tmp_path, seqs, right)
+    for index in range(257):
+        (genomes / f"not-a-reference-{index}").touch()
+    wrong = _write_bgzf_fasta(
+        write_fasta(tmp_path / "wrong.fa", {**seqs, "chrY": "T" * 3000}),
+        genomes / "a-wrong.fa.gz",
+    )
+    # The same signature can match both FASTAs; a full sort picks the wrong
+    # one's bytes, so a partial scan must not confirm the earlier-created one.
+    assert base_args(
+        cram, ref=library, outdir=tmp_path, threads=1, memory=None
+    ).ref == str(wrong)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(cram), "outdir": str(tmp_path)},
+            },
+        )
+    assert status == 200 and not estimate["ready"], estimate
+    assert any(
+        d["code"] == "reference_unconfirmed"
+        and d["severity"] == "error"
+        and genomes.name in d["message"]
+        for d in estimate["diagnostics"]
+    )
+    with (
+        _forbid_open(monkeypatch, Path(f"{wrong}.fai")),
+        pytest.raises(WGSExtractError, match=r"genomes.*could not be inspected"),
+    ):
+        run_wgsextract(
+            "extract", "y-mt-extract", "--input", str(cram), "--threads", "1"
+        )

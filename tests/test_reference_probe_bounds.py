@@ -47,10 +47,10 @@ from wgsextract_cli.server.job_paths import Submission, prepare_submission
 from wgsextract_cli.server.operations import PathGuard, RequestError, operations
 from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
-    cram_source_reference,
     local_reference,
     realign_source_reference,
     unconfirmed_message,
+    y_mt_reference,
 )
 
 
@@ -206,9 +206,8 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
         )
         assert reference == ProbedReference(None, {}, [], dict_path)
     # Nor for an explicit CRAM --ref: preflight_yfull checks only a null FASTA.
-    assert cram_source_reference(
-        fasta, header, PathGuard([tmp_path])
-    ) == ProbedReference(None, {}, [], dict_path)
+    source = y_mt_reference(fasta, header, PathGuard([tmp_path]), cram=True)
+    assert source.cram_source(header) == ProbedReference(None, {}, [], dict_path)
 
 
 @needs_tools("bcftools")

@@ -42,7 +42,7 @@ from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
-from wgsextract_cli.server.reference_probe import read_bounded_fai_lengths
+from wgsextract_cli.server.reference_probe import y_mt_reference
 
 _HG38_CHR1 = 248_956_422
 _HG19_CHR1 = 249_250_621
@@ -246,14 +246,17 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
 def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """y-mt-extract's explicit --ref check (read_bounded_fai_lengths) treats an
+    """y-mt-extract's explicit --ref check treats an
     online-only .fai as absent instead of downloading it."""
     fasta = _fasta(tmp_path, "hg38.fa", _HG38_CHR1)
     fai = Path(f"{fasta}.fai")
     _offline(monkeypatch, fai)
     attempts = _forbid_reads(monkeypatch, {fai})
 
-    assert read_bounded_fai_lengths(fasta, PathGuard([tmp_path])) == ("missing", {})
+    header = f"@SQ\tSN:chr1\tLN:{_HG38_CHR1 + 1}\n"
+    source = y_mt_reference(fasta, header, PathGuard([tmp_path]), cram=False)
+    assert source.reference.fasta == fasta
+    assert not source.reference.lengths and source.clash is None
     assert attempts == []
 
 

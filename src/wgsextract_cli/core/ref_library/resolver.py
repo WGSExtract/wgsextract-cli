@@ -3,6 +3,7 @@ import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -226,13 +227,15 @@ def resolve_metadata_reference(
     header: str = "",
     input_path: PathInput | None = None,
     probe: ReferenceProbe = _PREFLIGHT_PROBE,
+    use_online_approvals: bool = False,
 ) -> ReferenceSelection:
-    """``ReferenceLibrary``'s FASTA, selected by the same code in probe mode:
-    from the input's ``header`` instead of samtools, recording no sample facts
-    and never opening online-only files or anything beyond ``probe``'s
-    bounds."""
+    """``ReferenceLibrary``'s FASTA in probe mode: no samtools, sample-fact
+    writes or reads beyond ``probe``'s bounds. Only a worker may use the
+    job's existing approvals to read online-only metadata."""
     with (
-        execution_context.bound(approved_online_only=frozenset()),
+        nullcontext()
+        if use_online_approvals
+        else execution_context.bound(approved_online_only=frozenset()),
         sample_workspace.recording_paused(),
     ):
         try:
@@ -385,17 +388,8 @@ class ReferenceLibrary:
         download it. Nothing records the FASTA as checked, so a tool that then
         reads an online-only FASTA must still refuse it
         (``refuse_unapproved_online_only_reference``)."""
-        from .download_manifest import manifest_path, verify_if_recorded
-
-        if not self.fasta:
-            return
-        fasta = Path(self.fasta)
-        if execution_context.current().server_job and (
-            execution_context.is_unapproved_online_only(fasta)
-            or execution_context.is_unapproved_online_only(manifest_path(fasta))
-        ):
-            return
-        verify_if_recorded(fasta)
+        if self.fasta:
+            verify_reference_fasta(Path(self.fasta))
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
@@ -822,6 +816,18 @@ class ReferenceLibrary:
                 if found:
                     return found
         return None
+
+
+def verify_reference_fasta(fasta: Path) -> None:
+    """Verify a managed FASTA offline without recalling undisclosed files."""
+    from .download_manifest import manifest_path, verify_if_recorded
+
+    if execution_context.current().server_job and (
+        execution_context.is_unapproved_online_only(fasta)
+        or execution_context.is_unapproved_online_only(manifest_path(fasta))
+    ):
+        return
+    verify_if_recorded(fasta)
 
 
 def header_contig_lengths(header: str) -> dict[str, int]:

@@ -51,8 +51,8 @@ from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
 from wgsextract_cli.server.job_paths import online_only_input_entries
 from wgsextract_cli.server.operations import PathGuard, operations, params_from_json
 from wgsextract_cli.server.reference_probe import (
-    cram_source_reference,
     local_reference,
+    y_mt_reference,
 )
 
 # A seed takes about 26 ms on a Linux workstation and 1.7x that on CI Linux.
@@ -405,7 +405,7 @@ def _seed_problems(
     with _preflight_bounds(layout.forbidden):
         generic = local_reference(ref, bam, header, guard, operation="vcf/call")
         base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
-        cram = cram_source_reference(ref, header, guard)
+        cram = y_mt_reference(ref, header, guard, cram=True).cram_source(header)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
     # (or the explicit --ref it refuses).
     worker = ReferenceLibrary(
