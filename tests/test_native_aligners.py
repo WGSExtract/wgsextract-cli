@@ -14,6 +14,7 @@ minimap2 cases live in the sibling test_native_aligners_* modules.
 """
 
 import json
+import shutil
 from argparse import Namespace
 from pathlib import Path
 
@@ -22,12 +23,13 @@ import pytest
 from tests.fake_tool_launchers import only_tools, python_tool
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import run_wgsextract, write_fasta
-from tests.prepared_data import sparse_truncate
+from tests.prepared_data import copy_prepared, prepared_files, sparse_truncate
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from tests.test_realign import _args as _realign_args
 from tests.test_realign import _old_alignment
 from wgsextract_cli.commands import realign
-from wgsextract_cli.core import native_aligners, results
+from wgsextract_cli.core import bwa_mem2, native_aligners, results
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.memory import (
     bwa_gpu_memory,
     estimate_mapping_memory,
@@ -484,9 +486,36 @@ def _mem3_reads(tmp_path, **options):
     """Reads whose reference has bwa's index and bwa-mem2's, which bwa-mem3
     maps with."""
     reads = _short_reads(tmp_path, **options)
-    for indexer in (["bwa", "index"], ["bwa-mem2", "index"]):
-        _run_tool([*indexer, reads.ref])
+    _index_mem3_reference(reads.ref)
     return reads
+
+
+def _index_mem3_reference(ref: str) -> None:
+    """Build the real indexes once; each test can delete or resize its copies."""
+    fasta = Path(ref)
+    content = fasta.read_bytes()
+    for tool, suffixes in (
+        ("bwa", bwa_index.INDEX_SUFFIXES),
+        ("bwa-mem2", bwa_mem2.INDEX_SUFFIXES),
+    ):
+        _copy_reference_index(fasta, content, tool, suffixes)
+
+
+def _copy_reference_index(
+    fasta: Path, content: bytes, tool: str, suffixes: tuple[str, ...]
+) -> None:
+    executable = shutil.which(tool)
+    assert executable is not None, f"{tool} missing from the fixture PATH"
+
+    def build(root: Path) -> None:
+        cached_fasta = root / "ref.fa"
+        cached_fasta.write_bytes(content)
+        _run_tool([tool, "index", str(cached_fasta)])
+
+    names = tuple("ref.fa" + suffix for suffix in suffixes)
+    prepared = prepared_files(content, str(Path(executable).resolve()), names, build)
+    for name, suffix in zip(names, suffixes, strict=True):
+        copy_prepared(prepared / name, Path(f"{fasta}{suffix}"))
 
 
 def _run_tool(argv):
@@ -512,8 +541,7 @@ def _mem3_realign_source(tmp_path):
     genome = _short_reads(tmp_path / "reads").genome[:6_000]
     (tmp_path / "old").mkdir()
     ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": genome}))
-    for indexer in (["bwa", "index"], ["bwa-mem2", "index"]):
-        _run_tool([*indexer, ref])
+    _index_mem3_reference(ref)
     source, _ = _old_alignment(tmp_path, genome)
     return source, ref
 
