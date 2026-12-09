@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from wgsextract_cli.core.artifacts import ArtifactRecord
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.provenance_records import Fingerprint
 from wgsextract_cli.core.result_warnings import Scalar
 
@@ -96,7 +97,8 @@ def fingerprint(path: str | os.PathLike[str]) -> str | None:
     process substitution would block or drain the input the command needs.
     """
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode) or is_cloud_offline(info):
             return None
         with open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size

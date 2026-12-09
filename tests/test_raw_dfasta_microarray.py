@@ -93,7 +93,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     # chr1:2 = het SNV (C/T -> CT)
     # chr1:5 = hom-alt SNV (A->G -> GG)
     # chr1:9-11 = het deletion covering pos 10 -> non-SNV (--)
-    # chr1:15 = insertion anchor with hom-ref base -> AA
+    # chr1:15 = insertion anchor with hom-ref base -> non-SNV (--) per #1249
     # chr1:50 = unread (outside reference blocks -> N -> --)
     # chrM:5 = hom-alt SNV (A->G -> GG in CombinedKit, G in 23andMe MT)
     gvcf_body = (
@@ -159,6 +159,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
     assert calls["rs2"] == "CT"
     assert calls["rs3"] == "GG"
     assert calls["rs4"] == "--"
+    assert calls["rs5"] == "--"
     assert calls["rs6"] == "--"
     assert calls["rsM5"] == "GG"
 
@@ -281,3 +282,132 @@ def test_dfasta_microarray_rejects_sample_and_dp_gq_flags(tmp_path: Path) -> Non
     assert r_dp.exit_code == 2
     assert r_dp.error is not None
     assert "per-site DP/GQ" in r_dp.error.message
+
+
+@needs_htslib
+def test_dfasta_microarray_review_regressions(tmp_path: Path) -> None:
+    library = tmp_path / "library"
+    head_dir = library / "raw_file_templates" / "head"
+    body_dir = library / "raw_file_templates" / "body"
+    head_dir.mkdir(parents=True)
+    body_dir.mkdir(parents=True)
+
+    chr1_seq = "ACGTACGTACGTACGTACGT" + ("A" * 40)
+    chry_seq = "GATCACAGGTCTATCACCCT"
+    ref = write_fasta(library / "hg19.fa", {"chr1": chr1_seq, "chrY": chry_seq})
+    # Test targets:
+    # - rsDelAnchor at chr1:9 (immediately left of chr1:10 'D' het-del -> -- per #1249)
+    # - rs1 at chr1:1 ('A' -> AA)
+    # - rsY at chrY:5 (chrY is all-N in female dfna -> retained as '--' with absent_contig)
+    plain_tab = tmp_path / "targets.tab"
+    plain_tab.write_text(
+        "chr1\t1\trs1\nchr1\t9\trsDelAnchor\nchrY\t5\trsY\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tab = tmp_path / "targets.tab.gz"
+    with tab.open("wb") as out_f:
+        run_command(["bgzip", "-c", str(plain_tab)], stdout=out_f)
+    run_command(
+        ["tabix", "-s", "1", "-b", "2", "-e", "2", str(tab)], capture_output=True
+    )
+    (head_dir / "23andMe_V4.txt").write_text(
+        "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8", newline="\n"
+    )
+    (body_dir / "23andMe_V4.txt").write_text(
+        "rs1\t1\t1\nrsDelAnchor\t1\t9\nrsY\tY\t5\n", encoding="utf-8", newline="\n"
+    )
+    # Female .dfna with whitespace in sample name, het-del at chr1:10 ('D'), all-N chrY.
+    seq_chars = list(chr1_seq)
+    seq_chars[9] = "D"  # pos10 = 1-based 10 -> pos9 (left anchor) must become '--'
+    dfna = tmp_path / "My Sample.dfna.gz"
+    dfna.write_bytes(
+        gzip.compress(
+            (
+                f">chr1 [LN={len(chr1_seq)}] [name=Alice Smith] [format=wgse-diploid-fasta/1]\n"
+                + "".join(seq_chars)
+                + "\n"
+                + f">chrY [LN={len(chry_seq)}]\n"
+                + ("N" * len(chry_seq))
+                + "\n"
+            ).encode()
+        )
+    )
+
+    out1 = tmp_path / "out1"
+    res1 = api.microarray.generate(
+        MicroarrayParams(
+            input=dfna,
+            ref=ref,
+            ref_vcf_tab=tab,
+            outdir=out1,
+            formats="all",
+            call_reasons=True,
+        )
+    )
+    assert res1.exit_code == 0
+    # Input filenames strip to My Sample / My_Sample depending on template_prefix; read actual kit.
+    kits = list(out1.glob("*_CombinedKit.txt"))
+    assert len(kits) == 1
+    rows = _data_rows(kits[0])
+    calls = {line.split("\t")[0]: line.split("\t")[3] for line in rows}
+    assert calls["rs1"] == "AA"
+    assert calls["rsDelAnchor"] == "--"
+    assert calls["rsY"] == "--"
+    reasons_files = list(out1.glob("*_reasons.tsv"))
+    assert len(reasons_files) == 1
+    assert "absent_contig" in reasons_files[0].read_text(encoding="utf-8")
+
+    # Re-run into the exact same outdir with comma-separated --region (exercises tabix -f + multi-region).
+    res2 = api.microarray.generate(
+        MicroarrayParams(
+            input=dfna,
+            ref=ref,
+            ref_vcf_tab=tab,
+            outdir=out1,
+            formats="all",
+            region="chr1:1-5,chrY:1-10",
+        )
+    )
+    assert res2.exit_code == 0
+    calls2 = {
+        line.split("\t")[0]: line.split("\t")[3]
+        for line in _data_rows(list(out1.glob("*_CombinedKit.txt"))[0])
+    }
+    assert calls2["rs1"] == "AA"
+    assert calls2.get("rsDelAnchor", "--") == "--"
+
+    # Build / length mismatch between .dfna and --ref must raise cleanly.
+    wrong_ref = write_fasta(
+        tmp_path / "wrong_ref.fa", {"chr1": "ACGT" * 25, "chrY": chry_seq}
+    )
+    bad = api.microarray.generate(
+        MicroarrayParams(
+            input=dfna, ref=wrong_ref, ref_vcf_tab=tab, outdir=tmp_path / "bad"
+        ),
+        check=False,
+    )
+    assert bad.exit_code != 0 and bad.error is not None
+    assert "length mismatch" in bad.error.message
+
+    # Region-sliced .dfna (>chr1:1-60) must map coordinates properly instead of all '--'.
+    sliced = tmp_path / "sliced.dfna"
+    sliced.write_text(
+        f">chr1:1-{len(chr1_seq)} [LN={len(chr1_seq)}] [name=Alice]\n"
+        + "".join(seq_chars)
+        + "\n",
+        encoding="utf-8",
+    )
+    out_slice = tmp_path / "out_slice"
+    res_slice = api.microarray.generate(
+        MicroarrayParams(
+            input=sliced, ref=ref, ref_vcf_tab=tab, outdir=out_slice, formats="all"
+        )
+    )
+    assert res_slice.exit_code == 0
+    slice_calls = {
+        line.split("\t")[0]: line.split("\t")[3]
+        for line in _data_rows(list(out_slice.glob("*_CombinedKit.txt"))[0])
+    }
+    assert slice_calls["rs1"] == "AA"
+    assert slice_calls["rsDelAnchor"] == "--"

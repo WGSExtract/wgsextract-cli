@@ -481,7 +481,8 @@ class Genotypes:
         self.db.execute(
             "CREATE TABLE calls (chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, gt TEXT, filter TEXT)"
         )
-        if is_dfasta_path(vcf):
+        self.is_dfasta = is_dfasta_path(vcf)
+        if self.is_dfasta:
             if sample is not None:
                 raise UsageError("--sample requires VCF input.")
             positions = pgs_sites.load(self.db, (scoring.sites() for scoring in scores))
@@ -647,6 +648,8 @@ class Genotypes:
                 return None, "no_call"
         if states is not None:
             return self._evidence_reference(variant, states, reference, None)
+        if self.is_dfasta:
+            return None, "missing"
         reason = "confident_reference" if confident is not None else ""
         if reason and reference is not None:
             base = reference.base(chrom, pos)

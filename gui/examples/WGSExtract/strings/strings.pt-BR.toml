@@ -432,6 +432,8 @@
 "actions.mygenomes.mygenomes-add-selected.tooltip" = "Adicionar as propostas marcadas à biblioteca."  # i18n-source-hash:4a25fe57
 "actions.mygenomes.mygenomes-remove-proposed.title" = "Remover das propostas"  # i18n-source-hash:48e7bd77
 "actions.mygenomes.mygenomes-remove-proposed.tooltip" = "Remover as propostas marcadas da lista de propostas, deixando seus arquivos como estão. Nada é adicionado à biblioteca nem removido dela."  # i18n-source-hash:d058d7db
+"actions.mygenomes.mygenomes-close-proposals.title" = "Fechar"  # i18n-source-hash:bbfa773e
+"actions.mygenomes.mygenomes-close-proposals.tooltip" = "Limpar o campo Pasta de resultados e ocultar as entradas propostas."  # i18n-source-hash:d4a59d3c
 "actions.mygenomes.mygenomes-proposals.disabledTooltip" = "Marque primeiro propostas na lista."  # i18n-source-hash:2b4fc2cd
 "library.tags.lab" = "Original do laboratório"  # i18n-source-hash:a5a84922
 "library.tags.generated" = "Gerado"  # i18n-source-hash:8eefdd52

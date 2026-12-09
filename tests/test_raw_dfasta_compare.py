@@ -188,3 +188,81 @@ def test_raw_compare_rejects_two_non_dfasta_files(tmp_path: Path) -> None:
     assert res.exit_code != 0
     assert res.error is not None
     assert "microarray compare" in res.error.message
+
+
+@needs_htslib
+def test_raw_compare_review_regressions(tmp_path: Path) -> None:
+    """Cover T/U equivalence, insertion allele decoding, mixed --region, PAR/hg18, and default outdir."""
+    # 1. T vs U exact match, [alleles=AT,GC] vs RY equivalence, missing insertion contig not counted as match.
+    p1 = tmp_path / "f1.dfna"
+    p1.write_text(
+        ">chr1 [LN=5] [name=S1] [reference=hg19] [format=wgse-diploid-fasta/1]\n"
+        "TcaAA\n"
+        ">chr1_2 [LN=2] [anchor=chr1:2] [alleles=AT,GC]\n"
+        "RY\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    p2 = tmp_path / "f2.dfna"
+    p2.write_text(
+        ">chr1 [LN=5] [name=S2] [reference=hg19] [format=wgse-diploid-fasta/1]\n"
+        "UcaAA\n"
+        ">chr1_2 [LN=2] [anchor=chr1:2] [alleles=AT,GC]\n"
+        "RY\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # 2. Mixed indexed + unindexed --region.
+    f1 = _bgzip_faidx(p1, tmp_path / "f1.dfna.gz")
+    out_mixed = tmp_path / "mixed_out"
+    res_mixed = api.raw.compare(
+        RawCompareParams(
+            input=f1, input2=p2, region="chr1:1-3", outdir=out_mixed, html=False
+        )
+    )
+    assert res_mixed.exit_code == 0
+    tm = res_mixed.details["totals"]
+    assert tm["exact_matches"] == 3  # T==U, c==c, a==a
+    assert tm["mismatches"] == 0
+    assert (
+        tm["insertion_matches"] == 1
+    )  # pos 2 only; missing pos 3 ins contig not counted!
+
+    # 3. RawCompareParams default outdir -> WGSEv6/ beside --input + implied_paths.
+    default_params = RawCompareParams(input=f1, input2=p2, html=False)
+    assert default_params.output_folder() == f1.parent / "WGSEv6"
+    assert ("outdir", f1.parent / "WGSEv6") in list(default_params.implied_paths())
+    res_default = api.raw.compare(default_params)
+    assert res_default.exit_code == 0
+    assert (f1.parent / "WGSEv6" / "f1_vs_f2_mismatches.tsv").is_file()
+
+    # 4. Microarray: PAR/indel/hg18 build mismatch, unknown --region error, zero-overlap contig omitted.
+    chip = tmp_path / "chip_b36.txt"
+    chip.write_text(
+        "# build 36\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rsX\tPAR1\t10\tAA\n"
+        "rsInd\t1\t1\tII\n"
+        "rs1\t1\t1\tTT\n"
+        "rsMiss\t9\t1\tAA\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    bad_reg = api.raw.compare(
+        RawCompareParams(
+            input=f1, input2=chip, region="chr99:1-5", outdir=tmp_path / "bad"
+        ),
+        check=False,
+    )
+    assert bad_reg.exit_code != 0
+
+    chip_out = tmp_path / "chip_out"
+    res_chip = api.raw.compare(
+        RawCompareParams(input=f1, input2=chip, outdir=chip_out, html=False)
+    )
+    assert res_chip.exit_code == 0
+    assert res_chip.details["build_mismatch"] is True
+    contig_names = [c["name"] for c in res_chip.details["contigs"]]
+    assert "9" not in contig_names  # no 0-site bogus contig row
+    assert res_chip.details["totals"]["non_snv_skipped"] == 1
+    assert res_chip.details["totals"]["exact_matches"] == 1  # chr1:1 T vs TT

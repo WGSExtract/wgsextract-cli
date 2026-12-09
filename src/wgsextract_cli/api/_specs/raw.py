@@ -245,6 +245,15 @@ class RawInfoParams(Params):
     )
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
 
+    def detailed_html_folder(self) -> Path:
+        """Default destination for detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
+        if self.outdir is not None:
+            return absolute_path(self.outdir)
+        parent = absolute_path(self.input).parent
+        if parent.name.lower() in {"wgsev6", "wgse"}:
+            return parent
+        return parent / "WGSEv6"
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         for name, path in (
             ("input", self.input),
@@ -253,6 +262,8 @@ class RawInfoParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
+        if (self.detailed or self.verify_md5) and self.html and self.outdir is None:
+            yield "outdir", self.detailed_html_folder()
         if self.verify_md5:
             yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
 
@@ -295,6 +306,17 @@ class RawCompareParams(Params):
         if self.max_mismatches < 0:
             raise UsageError("--max-mismatches must be >= 0.")
 
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         for name, path in (
             ("input", self.input),
@@ -304,6 +326,8 @@ class RawCompareParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
+        if self.outdir is None:
+            yield "outdir", self.output_folder()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -349,7 +373,7 @@ class RawPhaseParams(Params):
         action="boolean_optional",
     )
     threads: int | None = threads_param()
-    outdir: Path | None = outdir_param("beside --input")
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -357,6 +381,17 @@ class RawPhaseParams(Params):
             raise UsageError(
                 "raw phase requires at least one parent dFASTA (--mother and/or --father)."
             )
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         for name, path in (
@@ -367,3 +402,5 @@ class RawPhaseParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

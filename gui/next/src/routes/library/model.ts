@@ -1,7 +1,7 @@
 import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
-import { message } from "../../locale.ts";
+import { formatList, message } from "../../locale.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { fileLinkSlug, jobLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
 import { text } from "../../strings.ts";
@@ -68,9 +68,15 @@ export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder
 export const isGeneratedFile = (file: GenomeFile) =>
   file.origin === "generated" || (file.origin === undefined && isGeneratedSubfolder(file));
 export const fileUnverified = (file: GenomeFile) =>
+  file.status !== "online_only" &&
   !isGeneratedFile(file) &&
   ((isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
     Boolean(file.readiness?.variant_check_pending));
+
+export function onlineOnlyReason(files: readonly GenomeFile[]) {
+  const names = [...new Set(files.filter(({ status }) => status === "online_only").map(({ name }) => name))];
+  return names.length ? text.makeAvailableFirst(formatList(names)) : undefined;
+}
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {
@@ -192,7 +198,9 @@ export function fileKind(kind: string) {
         ? "dFASTA"
         : kind === "FASTQ"
           ? text.readsSource
-          : text.callsSource;
+          : kind === "unknown"
+            ? text.unknown
+            : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {

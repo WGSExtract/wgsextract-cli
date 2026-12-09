@@ -88,7 +88,8 @@ def render_phase_html(result: PhaseResult) -> str:
             f"<td>{c.length:,}</td><td>{c.called:,}</td><td>{c.het_total:,}</td>"
             f"<td>{c.het_phased:,}</td><td>{c.het_unphased:,}</td>"
             f"<td>{esc(_fmt_pct(c.phase_rate))}</td>"
-            f"<td>{c.mendelian_violations:,}</td></tr>"
+            f"<td>{c.mendelian_violations:,}</td>"
+            f"<td>{c.ins_phased:,}</td><td>{c.ins_unphased:,}</td></tr>"
         )
     return (
         "<!doctype html>\n<html lang='en'><head><meta charset='utf-8'>"
@@ -111,6 +112,7 @@ def render_phase_html(result: PhaseResult) -> str:
         "<th>Contig</th><th>Mode</th><th>Length</th><th>Called</th>"
         "<th>Het Total</th><th>Phased</th><th>Unphased</th>"
         "<th>Phase Rate</th><th>Mendelian Err</th>"
+        "<th>Ins Phased</th><th>Ins Unphased</th>"
         "</tr></thead><tbody>"
         + "\n".join(rows_html)
         + "</tbody></table></body></html>\n"

@@ -17,6 +17,26 @@ def mitochondrial_origin(fasta: str, lengths: dict[str, int]) -> str:
     return (mito_origin(sequence) or "unrecognised") if sequence else ""
 
 
+def _online_only_fasta_dependency(
+    fasta: str, *, include_fasta: bool = True, include_fai: bool = True
+) -> str | None:
+    from wgsextract_cli.core.paths import is_cloud_offline_path
+    from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+
+    candidates: list[Path] = []
+    if include_fai:
+        candidates.append(Path(f"{fasta}.fai"))
+    if include_fasta:
+        candidates.append(Path(fasta))
+        if fasta.lower().endswith((".gz", ".bgz", ".bgzf")):
+            candidates.append(Path(f"{fasta}.gzi"))
+        candidates.append(manifest_path(Path(fasta)))
+    for candidate in candidates:
+        if is_cloud_offline_path(candidate):
+            return candidate.name
+    return None
+
+
 def _vcf_fallback_fasta(
     input_path: str,
     header: str,
@@ -24,7 +44,9 @@ def _vcf_fallback_fasta(
     candidates: list[str | None],
     directories: list[Path],
     root: str,
-) -> tuple[str, dict[str, int]] | None:
+    *,
+    allow_online_only: bool = False,
+) -> tuple[tuple[str, dict[str, int]] | None, str | None]:
     """Match an installed FASTA for a VCF using Basic Info's workspace build or
     layered VCF reference detection when exact ##contig equality doesn't match."""
     from wgsextract_cli.core import sample_workspace
@@ -50,10 +72,21 @@ def _vcf_fallback_fasta(
         ref_lib_dir=root,
         header=header,
         allow_body_sampling=recorded_build is None,
+        allow_online_only=allow_online_only,
     )
     build = detection.build or recorded_build
     if not build:
-        return None
+        if not allow_online_only:
+            for fasta in candidates:
+                if not fasta or not any(
+                    Path(fasta).resolve().is_relative_to(directory.resolve())
+                    for directory in directories
+                ):
+                    continue
+                offline = _online_only_fasta_dependency(fasta)
+                if offline is not None:
+                    return None, offline
+        return None, None
 
     present_contigs: list[str] = []
     tabix = get_tool_path("tabix")
@@ -71,13 +104,19 @@ def _vcf_fallback_fasta(
             else "Num"
         )
 
+    online_only_dep: str | None = None
     for fasta in candidates:
         if not fasta or not any(
             Path(fasta).resolve().is_relative_to(directory.resolve())
             for directory in directories
         ):
             continue
-        installed = read_fai_lengths(fasta)
+        if not allow_online_only:
+            fai_offline = _online_only_fasta_dependency(fasta, include_fasta=False)
+            if fai_offline is not None:
+                online_only_dep = online_only_dep or fai_offline
+                continue
+        installed = read_fai_lengths(fasta, allow_online_only=allow_online_only)
         if not installed:
             continue
         chr1 = next(
@@ -101,16 +140,27 @@ def _vcf_fallback_fasta(
             continue
         elif naming == "Num" and "1" not in installed:
             continue
-        return fasta, installed
-    return None
+        if not allow_online_only:
+            fasta_offline = _online_only_fasta_dependency(fasta, include_fai=False)
+            if fasta_offline is not None:
+                online_only_dep = online_only_dep or fasta_offline
+                continue
+        return (fasta, installed), None
+    return None, online_only_dep
 
 
 def resolve_reference(
-    input_path: str, config_path: str, mito: bool = False
+    input_path: str,
+    config_path: str,
+    mito: bool = False,
+    *,
+    allow_online_only: bool = False,
 ) -> dict[str, Any]:
     from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.artifact_facts import index_paths
     from wgsextract_cli.core.config import reload_settings, set_config_path
     from wgsextract_cli.core.dependencies import get_tool_path
+    from wgsextract_cli.core.paths import is_cloud_offline_path
     from wgsextract_cli.core.ref_library.assets import (
         header_sequences,
         read_fai_lengths,
@@ -119,6 +169,7 @@ def resolve_reference(
         reference_genomes_dir,
         sequence_signature,
     )
+    from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
     from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary, library_roots
     from wgsextract_cli.core.utils import run_command
@@ -127,6 +178,11 @@ def resolve_reference(
     reload_settings()
     is_cram = input_path.lower().endswith(".cram")
     is_alignment = is_cram or input_path.lower().endswith(".bam")
+    kind = "cram" if is_cram else "bam" if is_alignment else "vcf"
+    if not allow_online_only:
+        for required in (input_path, *index_paths(input_path, kind)):
+            if is_cloud_offline_path(required):
+                return {"problem": "trackOnlineOnly", "fileName": Path(required).name}
     tool = get_tool_path("samtools" if is_alignment else "bcftools")
     if not tool:
         return {"problem": "headerToolMissing"}
@@ -143,6 +199,7 @@ def resolve_reference(
         md5_sig=sequence_signature(lengths) if lengths else None,
         input_path=input_path,
         skip_full_search=True,
+        verify_download=False,
     )
     root = library_roots(None).root
     if not root:
@@ -161,6 +218,7 @@ def resolve_reference(
         )
     )
     unverified = False
+    online_only_dep: str | None = None
     sequences = header_sequences(header)
     if is_cram and any(not row.get("M5") for row in sequences):
         return {"problem": "referenceUnverified"}
@@ -171,7 +229,12 @@ def resolve_reference(
                 for directory in directories
             ):
                 continue
-            installed = read_fai_lengths(fasta)
+            if not allow_online_only:
+                fai_offline = _online_only_fasta_dependency(fasta, include_fasta=False)
+                if fai_offline is not None:
+                    online_only_dep = online_only_dep or fai_offline
+                    continue
+            installed = read_fai_lengths(fasta, allow_online_only=allow_online_only)
             if not all(
                 installed.get(name) == length for name, length in lengths.items()
             ):
@@ -182,6 +245,9 @@ def resolve_reference(
                 if not dictionary.is_file():
                     unverified = True
                     continue
+                if not allow_online_only and is_cloud_offline_path(dictionary):
+                    online_only_dep = online_only_dep or dictionary.name
+                    continue
                 checksums = {
                     row.get("SN"): row.get("M5", "").lower()
                     for row in header_sequences(dictionary.read_text(encoding="utf-8"))
@@ -191,6 +257,12 @@ def resolve_reference(
                     for row in sequences
                 ):
                     continue
+            if not allow_online_only:
+                fasta_offline = _online_only_fasta_dependency(fasta, include_fai=False)
+                if fasta_offline is not None:
+                    online_only_dep = online_only_dep or fasta_offline
+                    continue
+            verify_if_recorded(Path(fasta))
             from viewer_region import choose_initial_locus
 
             return {
@@ -202,6 +274,8 @@ def resolve_reference(
                     tool,
                     is_alignment,
                     reflib_root=root,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 # Only asked for rCRS-numbered positions, such as haplogroup variants.
                 **(
@@ -209,11 +283,19 @@ def resolve_reference(
                 ),
             }
     if not is_alignment:
-        matched = _vcf_fallback_fasta(
-            input_path, header, lengths, candidates, directories, root
+        matched, fallback_offline = _vcf_fallback_fasta(
+            input_path,
+            header,
+            lengths,
+            candidates,
+            directories,
+            root,
+            allow_online_only=allow_online_only,
         )
+        online_only_dep = online_only_dep or fallback_offline
         if matched is not None:
             fasta, installed = matched
+            verify_if_recorded(Path(fasta))
             effective_lengths = lengths or installed
             from viewer_region import choose_initial_locus
 
@@ -226,6 +308,8 @@ def resolve_reference(
                     tool,
                     False,
                     reflib_root=root,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 **(
                     {"mitoOrigin": mitochondrial_origin(fasta, effective_lengths)}
@@ -233,14 +317,20 @@ def resolve_reference(
                     else {}
                 ),
             }
+    if online_only_dep is not None:
+        return {"problem": "trackOnlineOnly", "fileName": online_only_dep}
     return {"problem": "referenceUnverified" if unverified else "referenceMissing"}
 
 
 if __name__ == "__main__":
+    flags = sys.argv[3:]
     print(
         json.dumps(
             resolve_reference(
-                sys.argv[1], sys.argv[2], mito="--mito-origin" in sys.argv[3:]
+                sys.argv[1],
+                sys.argv[2],
+                mito="--mito-origin" in flags,
+                allow_online_only="--allow-online-only" in flags,
             )
         )
     )

@@ -157,11 +157,26 @@ def _reference_call(
     return result
 
 
-def _usable(call: vc.CallConfidence) -> bool:
+def _usable(call: vc.CallConfidence, *, require_depth_gq: bool = True) -> bool:
+    if require_depth_gq:
+        return (
+            call.label != vc.LOW
+            and call.depth is not None
+            and call.genotype_quality is not None
+        )
     return (
-        call.label != vc.LOW
-        and call.depth is not None
-        and call.genotype_quality is not None
+        "no_call" not in call.reasons
+        and "filtered" not in call.reasons
+        and (
+            call.label != vc.LOW
+            or set(call.reasons)
+            <= {
+                "no_call_metrics",
+                "reference_metrics_unknown",
+                "depth_unknown",
+                "gq_unknown",
+            }
+        )
     )
 
 
@@ -314,7 +329,10 @@ def _external_reference_evidence(
 
 
 def _project_reference_records(
-    indexed: _IndexedRecords, sequence: Mapping[Locus, str]
+    indexed: _IndexedRecords,
+    sequence: Mapping[Locus, str],
+    *,
+    require_depth_gq: bool = True,
 ) -> Iterator[list[str]]:
     records, calls = indexed.records, indexed.calls
     reference_records, observations = indexed.reference_records, indexed.observations
@@ -327,7 +345,11 @@ def _project_reference_records(
         info = _info(fields[7])
         info.pop("END", None)
         call = calls[refs[0]]
-        state = "reference" if _usable(call) else "low_quality_reference"
+        state = (
+            "reference"
+            if _usable(call, require_depth_gq=require_depth_gq)
+            else "low_quality_reference"
+        )
         if "no_call" in call.reasons:
             state = "explicit_no_call"
         if len(indices) != 1:
@@ -359,6 +381,8 @@ def _fill_definition_records(
     sequence: Mapping[Locus, str],
     reference_evidence: ReferenceObservations | None,
     report: EvidenceReport | None,
+    *,
+    require_depth_gq: bool = True,
 ) -> None:
     records, calls = indexed.records, indexed.calls
     reference_records, observations = indexed.reference_records, indexed.observations
@@ -395,7 +419,9 @@ def _fill_definition_records(
             and not conflict
             and matches
             and len(ploidies) == 1
-            and all(_usable(call) for call in supporting)
+            and all(
+                _usable(call, require_depth_gq=require_depth_gq) for call in supporting
+            )
         )
         state = (
             "reference"
@@ -514,6 +540,7 @@ def expand(
     *,
     alignment: AlignmentPileup | None = None,
     report: EvidenceReport | None = None,
+    require_depth_gq: bool = True,
 ) -> str:
     """Keep original support in evidence.vcf; mask unsupported reference in expanded.vcf.
 
@@ -577,8 +604,16 @@ def expand(
         gvcf=gvcf,
         report=report,
     )
-    output.extend(_project_reference_records(indexed, sequence))
+    output.extend(
+        _project_reference_records(indexed, sequence, require_depth_gq=require_depth_gq)
+    )
     _fill_definition_records(
-        output, targets, indexed, sequence, reference_evidence, report
+        output,
+        targets,
+        indexed,
+        sequence,
+        reference_evidence,
+        report,
+        require_depth_gq=require_depth_gq,
     )
     return _write_evidence_vcfs(work, header, output, definition_loci)

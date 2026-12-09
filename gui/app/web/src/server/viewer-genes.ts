@@ -1,6 +1,7 @@
 import { open } from "node:fs/promises";
 import path from "node:path";
 import { isViewerGeneSymbol, type ViewerGene, type ViewerGenes } from "../../../shared/viewer-genes.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { guardedViewerPath, isMissingViewerPath } from "./viewer-files.js";
 import { viewerContigAliases, viewerReferenceMetadata } from "./viewer-reference-metadata.js";
 
@@ -8,7 +9,11 @@ const maxTableBytes = 8 * 1024 * 1024;
 const maxGenes = 100_000;
 
 /** Installed gene-map tables are read once, bounded, never downloaded or searched on each keystroke. */
-export async function installedViewerGenes(fasta: string, referenceRoot: string): Promise<ViewerGenes> {
+export async function installedViewerGenes(
+    fasta: string,
+    referenceRoot: string,
+    options?: ViewerOnlineOnlyOptions,
+): Promise<ViewerGenes> {
     let fileName = "gene-map";
     const notice = (code: string): ViewerGenes => ({ features: [], notices: [{ code, fileName }] });
     const metadata = await viewerReferenceMetadata(fasta);
@@ -20,8 +25,14 @@ export async function installedViewerGenes(fasta: string, referenceRoot: string)
     for (const directory of ["downloads", "ref", "microarray"]) {
         const file = path.join(referenceRoot, directory, fileName);
         try {
-            await guardedViewerPath(file, [referenceRoot]);
-            const handle = await open(file, "r");
+            const canonical = await guardedViewerPath(file, [referenceRoot]);
+            if (
+                !options?.allowOnlineOnly &&
+                await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly })
+            ) {
+                continue;
+            }
+            const handle = await open(canonical, "r");
             try {
                 if ((await handle.stat()).size > maxTableBytes) return notice("geneMapInvalid");
                 const buffer = Buffer.alloc(maxTableBytes + 1);

@@ -48,6 +48,10 @@ def report_vcf_sample(path: Path | None, requested: str | None) -> str | None:
     """Resolve the report subject from its own callset, when readable."""
     if path is not None and is_dfasta_path(path):
         names = dfasta_names(path)
+        if requested is not None and names and requested not in names:
+            raise UsageError(
+                f"Sample {requested!r} is not in {path.name} (found {names[0]!r})."
+            )
         return names[0] if names else requested
     names = vcf_names(path) if path is not None else []
     return names[vcf_sample_index(names, requested, path=path)] if names else requested
@@ -213,7 +217,7 @@ def source_vcf_matches(
     """Only attach findings from the report's selected person."""
     verified = False
     for path in source.sample_files():
-        names = vcf_names(path)
+        names = dfasta_names(path) if is_dfasta_path(path) else vcf_names(path)
         if (
             names
             and sample is not None

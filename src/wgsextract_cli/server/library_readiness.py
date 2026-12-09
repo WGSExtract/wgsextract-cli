@@ -17,6 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -254,6 +255,8 @@ def add_readiness(
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
 ) -> VariantHeader | None:
+    if file.get("status") == "online_only":
+        return None
     kind = file["kind"].lower()
     if kind == "gvcf":
         kind = "vcf"
@@ -263,6 +266,9 @@ def add_readiness(
     allowed = [scope for scope in scopes if scope.allows(path)]
     try:
         info = path.lstat()
+        if is_cloud_offline(info):
+            file["status"] = "online_only"
+            return None
         if not allowed or file_stamp(info) != stamp:
             return None
         # Explicit origin ("generated" vs "lab") governs validation; fall back to

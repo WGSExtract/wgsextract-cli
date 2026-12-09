@@ -10,13 +10,14 @@ verification.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
-from dataclasses import dataclass
+import zlib
 from pathlib import Path
-from typing import Any
 
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -26,6 +27,7 @@ from ._io import (
     parse_region_spec,
     resolve_ref_for_dfna,
 )
+from .dfasta_info_render import ContigStats, DfastaInfoSummary
 from .diploid_codes import (
     FastaHeader,
     parse_fasta_header,
@@ -40,8 +42,8 @@ _HET_SNV_LOWER = ("r", "y", "s", "w", "k", "m")
 _HET_DEL_UPPER = ("B", "D", "H", "V")
 _HET_DEL_LOWER = ("b", "d", "h", "v")
 _HOM_DEL = ("-",)
-_UNREAD = ("N", "n")
-_ALL_KNOWN_CHARS: tuple[str, ...] = (
+_UNREAD = ("N",)
+_CALLED_CHARS: tuple[str, ...] = (
     *_HOM_UPPER,
     *_HOM_LOWER,
     *_HET_SNV_UPPER,
@@ -49,8 +51,9 @@ _ALL_KNOWN_CHARS: tuple[str, ...] = (
     *_HET_DEL_UPPER,
     *_HET_DEL_LOWER,
     *_HOM_DEL,
-    *_UNREAD,
 )
+_ALL_KNOWN_CHARS: tuple[str, ...] = (*_CALLED_CHARS, *_UNREAD)
+_CHUNK_BUFFER_BYTES = 1 << 20
 _DISPLAY_CODE_ORDER: tuple[str, ...] = (
     "A",
     "C",
@@ -78,140 +81,13 @@ _X_PAR_INTERVALS: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
 _AUTOSOMES = frozenset(str(i) for i in range(1, 23))
 
 
-@dataclass(frozen=True)
-class ContigStats:
-    """Per-contig (or genome-wide total) base and integrity statistics."""
-
-    name: str
-    length: int
-    called: int
-    unread: int
-    hom_base: int
-    het_snv: int
-    het_del: int
-    hom_del: int
-    insertions: int
-    insertion_contigs: int
-    invalid_chars: int
-    ln_declared: int | None
-    ln_ok: bool | None
-    md5_declared: str | None
-    md5_ok: bool | None
-    ploidy: float | None
-
-    @property
-    def called_pct(self) -> float | None:
-        return (100.0 * self.called / self.length) if self.length > 0 else None
-
-    @property
-    def unread_pct(self) -> float | None:
-        return (100.0 * self.unread / self.length) if self.length > 0 else None
-
-    @property
-    def het_pct(self) -> float | None:
-        return (100.0 * self.het_snv / self.called) if self.called > 0 else None
-
-    @property
-    def hom_pct(self) -> float | None:
-        return (100.0 * self.hom_base / self.called) if self.called > 0 else None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "length": self.length,
-            "called": self.called,
-            "called_pct": round(self.called_pct, 4)
-            if self.called_pct is not None
-            else None,
-            "unread": self.unread,
-            "unread_pct": round(self.unread_pct, 4)
-            if self.unread_pct is not None
-            else None,
-            "hom_base": self.hom_base,
-            "het_snv": self.het_snv,
-            "het_pct": round(self.het_pct, 4) if self.het_pct is not None else None,
-            "het_del": self.het_del,
-            "hom_del": self.hom_del,
-            "insertions": self.insertions,
-            "insertion_contigs": self.insertion_contigs,
-            "invalid_chars": self.invalid_chars,
-            "ln_declared": self.ln_declared,
-            "ln_ok": self.ln_ok,
-            "md5_declared": self.md5_declared,
-            "md5_ok": self.md5_ok,
-            "ploidy": self.ploidy,
-        }
-
-
-@dataclass(frozen=True)
-class DfastaInfoSummary:
-    """Summary returned by :func:`analyze_dfasta_file` (fast or detailed)."""
-
-    filename: str
-    path: str
-    size_bytes: int
-    compressed: bool
-    is_bgzf_file: bool
-    index_state: str
-    sample: str
-    format_version: str | None
-    assembly_type: str | None
-    assembly_date: str | None
-    reference_code: str | None
-    build: str | None
-    caller: str | None
-    uncalled: str | None
-    min_dp: int | None
-    min_gq: int | None
-    include_filtered: bool | None
-    region: str | None
-    detailed: bool
-    contig_count: int
-    total_bases: int
-    insertion_contig_count: int
-    inferred_sex: str | None
-    md5_verified: bool
-    integrity_issues: tuple[str, ...]
-    totals: ContigStats | None
-    contigs: tuple[ContigStats, ...]
-    code_counts: dict[str, int]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "file": self.filename,
-            "size_bytes": self.size_bytes,
-            "compressed": self.compressed,
-            "bgzf": self.is_bgzf_file,
-            "index_state": self.index_state,
-            "sample": self.sample,
-            "format": self.format_version,
-            "assembly_type": self.assembly_type,
-            "assembly_date": self.assembly_date,
-            "reference_code": self.reference_code,
-            "build": self.build,
-            "caller": self.caller,
-            "uncalled": self.uncalled,
-            "min_dp": self.min_dp,
-            "min_gq": self.min_gq,
-            "include_filtered": self.include_filtered,
-            "region": self.region,
-            "detailed": self.detailed,
-            "contig_count": self.contig_count,
-            "total_bases": self.total_bases,
-            "insertion_contig_count": self.insertion_contig_count,
-            "inferred_sex": self.inferred_sex,
-            "md5_verified": self.md5_verified,
-            "integrity_issues": list(self.integrity_issues),
-            "totals": self.totals.to_dict() if self.totals is not None else None,
-            "contigs": [contig.to_dict() for contig in self.contigs],
-            "code_counts": dict(self.code_counts),
-        }
-
-
 class _ContigAccum:
     __slots__ = (
         "header",
         "base_chrom",
+        "start1",
+        "end1",
+        "offset0",
         "length",
         "hom_base",
         "het_snv",
@@ -224,9 +100,18 @@ class _ContigAccum:
         "non_par_het",
     )
 
-    def __init__(self, header: FastaHeader, base_chrom: str) -> None:
+    def __init__(
+        self,
+        header: FastaHeader,
+        base_chrom: str,
+        start1: int | None = None,
+        end1: int | None = None,
+    ) -> None:
         self.header = header
         self.base_chrom = base_chrom
+        self.start1 = start1 if start1 is not None else 1
+        self.end1 = end1
+        self.offset0 = self.start1 - 1
         self.length = 0
         self.hom_base = 0
         self.het_snv = 0
@@ -237,6 +122,10 @@ class _ContigAccum:
         self.invalid_chars = 0
         self.non_par_called = 0
         self.non_par_het = 0
+
+    @property
+    def called(self) -> int:
+        return self.hom_base + self.het_snv + self.het_del + self.hom_del
 
 
 def _index_state(path: Path, compressed: bool) -> str:
@@ -291,22 +180,22 @@ def _outside_par(
     return [(lo - start1, hi - start1 + 1) for lo, hi in spans if lo <= hi]
 
 
-def _accumulate_line(
+def _accumulate_chunk(
     acc: _ContigAccum,
-    line: str,
+    chunk: str,
     code_counts: dict[str, int],
     *,
     is_x: bool,
     par: tuple[tuple[int, int], tuple[int, int]] | None,
 ) -> None:
-    line_len = len(line)
-    if line_len == 0:
+    chunk_len = len(chunk)
+    if chunk_len == 0:
         return
-    start1 = acc.length + 1
-    end1 = acc.length + line_len
-    acc.length = end1
+    start1 = acc.offset0 + acc.length + 1
+    end1 = acc.offset0 + acc.length + chunk_len
+    acc.length += chunk_len
 
-    counts = {ch: line.count(ch) for ch in _ALL_KNOWN_CHARS}
+    counts = {ch: chunk.count(ch) for ch in _ALL_KNOWN_CHARS}
     hom_u = sum(counts[c] for c in _HOM_UPPER)
     hom_l = sum(counts[c] for c in _HOM_LOWER)
     het_s_u = sum(counts[c] for c in _HET_SNV_UPPER)
@@ -314,7 +203,7 @@ def _accumulate_line(
     het_d_u = sum(counts[c] for c in _HET_DEL_UPPER)
     het_d_l = sum(counts[c] for c in _HET_DEL_LOWER)
     hom_d = counts["-"]
-    unread = counts["N"] + counts["n"]
+    unread = counts["N"]
     known_total = hom_u + hom_l + het_s_u + het_s_l + het_d_u + het_d_l + hom_d + unread
 
     acc.hom_base += hom_u + hom_l
@@ -323,7 +212,7 @@ def _accumulate_line(
     acc.hom_del += hom_d
     acc.unread += unread
     acc.insertions += hom_l + het_s_l + het_d_l
-    acc.invalid_chars += line_len - known_total
+    acc.invalid_chars += chunk_len - known_total
 
     for ch in _HOM_UPPER:
         code_counts[ch] += counts[ch] + counts[ch.lower()]
@@ -336,9 +225,8 @@ def _accumulate_line(
 
     if is_x:
         for lo, hi in _outside_par(start1, end1, par):
-            sub = line[lo:hi]
-            sub_unread = sub.count("N") + sub.count("n")
-            sub_called = len(sub) - sub_unread
+            sub = chunk[lo:hi]
+            sub_called = sum(sub.count(c) for c in _CALLED_CHARS)
             if sub_called > 0:
                 acc.non_par_called += sub_called
                 acc.non_par_het += sum(
@@ -352,7 +240,7 @@ def _infer_sex(accums: list[_ContigAccum]) -> str | None:
 
     x_called = x_acc.non_par_called if x_acc is not None else 0
     x_het_rate = (x_acc.non_par_het / x_called) if x_acc and x_called > 0 else None
-    y_called = (y_acc.length - y_acc.unread) if y_acc is not None else 0
+    y_called = y_acc.called if y_acc is not None else 0
     y_call_frac = (y_called / y_acc.length) if y_acc and y_acc.length > 0 else 0.0
 
     if x_called >= 50 and x_het_rate is not None:
@@ -369,9 +257,9 @@ def _infer_sex(accums: list[_ContigAccum]) -> str | None:
 def _contig_ploidy(
     base_chrom: str, called: int, inferred_sex: str | None
 ) -> float | None:
-    if called == 0:
-        return 0.0 if _norm_chrom_key(base_chrom) == "Y" else None
     key = _norm_chrom_key(base_chrom)
+    if called == 0:
+        return 0.0 if (key == "Y" and inferred_sex == "Female (XX)") else None
     if key in _AUTOSOMES:
         return 2.0
     if key == "MT":
@@ -391,11 +279,32 @@ def _contig_ploidy(
     return None
 
 
-def _reference_md5s(ref_path: str) -> dict[str, str]:
-    return {
-        name: hashlib.md5(seq_bytes).hexdigest()
-        for name, seq_bytes in iter_reference_fasta(ref_path)
-    }
+def _compute_reference_md5s(
+    ref_path: str, accums: list[_ContigAccum]
+) -> dict[tuple[str, int, int | None], str]:
+    """Compute reference MD5s for full contigs or exact ``(start1, end1)`` slices."""
+    needed_by_acc: list[tuple[str, int, int | None]] = [
+        (acc.base_chrom, acc.start1, acc.end1)
+        for acc in accums
+        if acc.header.modifiers.get("M5")
+    ]
+    if not needed_by_acc:
+        return {}
+    results: dict[tuple[str, int, int | None], str] = {}
+    for ref_name, seq_bytes in iter_reference_fasta(ref_path):
+        checkpoint()
+        ref_names = [ref_name]
+        for base_chrom, start1, end1 in needed_by_acc:
+            key = (base_chrom, start1, end1)
+            if key in results:
+                continue
+            if match_chromosome_name(base_chrom, ref_names) is not None:
+                if start1 == 1 and end1 is None:
+                    slice_bytes = seq_bytes
+                else:
+                    slice_bytes = seq_bytes[start1 - 1 : end1]
+                results[key] = hashlib.md5(slice_bytes).hexdigest()
+    return results
 
 
 def analyze_dfasta_file(
@@ -440,33 +349,51 @@ def analyze_dfasta_file(
 
     run_detailed = detailed or verify_md5
     if not run_detailed:
-        if fai_main:
+        if fai_main and idx_state == "present":
             contig_lengths = {n: e.length for n, e in fai_main.items()}
             contig_count = len(fai_main)
             total_bases = sum(contig_lengths.values())
             ins_count = len(fai_insertions)
             build = infer_dfasta_build(meta, contig_lengths)
         else:
-            # Unindexed fast path: scan headers only to report contig count and LN totals.
+            # Unindexed (or stale-index) fast path: stream headers and fallback lengths.
             known: set[str] = set()
             contig_lengths = {}
+            actual_fast_lengths: dict[str, int] = {}
             ins_count = 0
-            with open_text_maybe_gz(target) as handle:
-                for line in handle:
-                    if not line.startswith(">"):
-                        continue
-                    hdr = parse_fasta_header(line)
-                    if parse_insertion_anchor(hdr, known) is not None:
-                        ins_count += 1
-                    else:
-                        base_chrom, _, _ = parse_region_spec(
-                            hdr.name, known_contigs=known, strict=False
-                        )
-                        known.add(base_chrom)
-                        known.add(hdr.name)
-                        ln_val = _parse_optional_int(hdr.modifiers.get("LN"))
-                        contig_lengths[hdr.name] = ln_val or 0
+            cur_main: str | None = None
+            try:
+                with open_text_maybe_gz(target) as handle:
+                    for lineno, line in enumerate(handle, start=1):
+                        if lineno & 0xFFFF == 0:
+                            checkpoint()
+                        if line.startswith(">"):
+                            cur_main = None
+                            hdr = parse_fasta_header(line)
+                            if parse_insertion_anchor(hdr, known) is not None:
+                                ins_count += 1
+                            else:
+                                base_chrom, _, _ = parse_region_spec(
+                                    hdr.name, known_contigs=known, strict=False
+                                )
+                                known.add(base_chrom)
+                                known.add(hdr.name)
+                                ln_val = _parse_optional_int(hdr.modifiers.get("LN"))
+                                contig_lengths[hdr.name] = ln_val or 0
+                                actual_fast_lengths[hdr.name] = 0
+                                cur_main = hdr.name
+                        elif cur_main is not None:
+                            actual_fast_lengths[cur_main] += len(line.strip())
+            except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+                raise WGSExtractError(
+                    f"Could not read diploid consensus FASTA {target.name}: {exc}"
+                ) from exc
+            for name, declared_len in list(contig_lengths.items()):
+                if declared_len == 0 and actual_fast_lengths.get(name, 0) > 0:
+                    contig_lengths[name] = actual_fast_lengths[name]
             contig_count = len(contig_lengths)
+            if contig_count == 0:
+                raise WGSExtractError(f"No reference sequences found in {target.name}.")
             total_bases = sum(contig_lengths.values())
             build = infer_dfasta_build(meta, contig_lengths or None)
 
@@ -502,94 +429,178 @@ def analyze_dfasta_file(
         )
 
     # Detailed single-pass scan.
-    initial_lengths = {n: e.length for n, e in fai_main.items()}
+    initial_lengths = (
+        {n: e.length for n, e in fai_main.items()} if idx_state == "present" else {}
+    )
     provisional_build = infer_dfasta_build(meta, initial_lengths or None)
     par_intervals = _X_PAR_INTERVALS.get(provisional_build or "")
 
     code_counts: dict[str, int] = dict.fromkeys(_DISPLAY_CODE_ORDER, 0)
     accums: list[_ContigAccum] = []
-    ins_per_chrom: dict[str, int] = {}
+    ins_anchors: list[tuple[str, int, str]] = []
     issues: list[str] = []
     known_names: set[str] = set()
     active_main: _ContigAccum | None = None
     active_main_is_x = False
     active_ins: tuple[FastaHeader, str, int] | None = None  # (header, chrom, len)
     ins_total = 0
+    ins_ln_failed = False
+    any_ln_checked = False
+    seen_any_header = False
+    leading_text_warned = False
+    buf: list[str] = []
+    buf_bytes = 0
+
+    def _flush_buf() -> None:
+        nonlocal buf_bytes
+        if not buf or active_main is None:
+            return
+        chunk = "".join(buf)
+        buf.clear()
+        buf_bytes = 0
+        _accumulate_chunk(
+            active_main,
+            chunk,
+            code_counts,
+            is_x=active_main_is_x,
+            par=par_intervals,
+        )
 
     def _finish_ins() -> None:
-        nonlocal active_ins
+        nonlocal active_ins, ins_ln_failed, any_ln_checked
         if active_ins is None:
             return
         hdr, _chrom, actual = active_ins
         declared = _parse_optional_int(hdr.modifiers.get("LN"))
-        if declared is not None and declared != actual:
-            issues.append(
-                f"Insertion contig '{hdr.name}' length mismatch: LN={declared}, actual={actual}."
-            )
+        if declared is not None:
+            any_ln_checked = True
+            if declared != actual:
+                ins_ln_failed = True
+                issues.append(
+                    f"Insertion contig '{hdr.name}' length mismatch: LN={declared}, actual={actual}."
+                )
         active_ins = None
 
-    with open_text_maybe_gz(target) as handle:
-        for raw_line in handle:
-            if raw_line.startswith(">"):
-                _finish_ins()
-                active_main = None
-                hdr = parse_fasta_header(raw_line)
-                anchor = parse_insertion_anchor(hdr, known_names)
-                if anchor is not None:
-                    ins_chrom = anchor[0]
-                    ins_total += 1
-                    ins_per_chrom[ins_chrom] = ins_per_chrom.get(ins_chrom, 0) + 1
-                    active_ins = (hdr, ins_chrom, 0)
+    try:
+        with open_text_maybe_gz(target) as handle:
+            for lineno, raw_line in enumerate(handle, start=1):
+                if lineno & 0xFFFF == 0:
+                    checkpoint()
+                if raw_line.startswith(">"):
+                    _flush_buf()
+                    _finish_ins()
+                    active_main = None
+                    seen_any_header = True
+                    hdr = parse_fasta_header(raw_line)
+                    anchor = parse_insertion_anchor(hdr, known_names)
+                    if anchor is not None:
+                        ins_chrom, ins_pos = anchor
+                        ins_total += 1
+                        ins_anchors.append((ins_chrom, ins_pos, hdr.name))
+                        active_ins = (hdr, ins_chrom, 0)
+                    else:
+                        base_chrom, reg_start1, reg_end1 = parse_region_spec(
+                            hdr.name, known_contigs=known_names, strict=False
+                        )
+                        known_names.add(base_chrom)
+                        known_names.add(hdr.name)
+                        acc = _ContigAccum(hdr, base_chrom, reg_start1, reg_end1)
+                        accums.append(acc)
+                        active_main = acc
+                        active_main_is_x = _norm_chrom_key(base_chrom) == "X"
+                        if active_main_is_x and par_intervals is None:
+                            so_far = {a.header.name: a.length for a in accums[:-1]}
+                            if (
+                                x_ln := _parse_optional_int(hdr.modifiers.get("LN"))
+                            ) is not None:
+                                so_far[hdr.name] = x_ln
+                            inferred_now = infer_dfasta_build(meta, so_far or None)
+                            par_intervals = _X_PAR_INTERVALS.get(inferred_now or "")
                 else:
-                    base_chrom, _, _ = parse_region_spec(
-                        hdr.name, known_contigs=known_names, strict=False
-                    )
-                    known_names.add(base_chrom)
-                    known_names.add(hdr.name)
-                    acc = _ContigAccum(hdr, base_chrom)
-                    accums.append(acc)
-                    active_main = acc
-                    active_main_is_x = _norm_chrom_key(base_chrom) == "X"
-            else:
-                stripped = raw_line.strip()
-                if not stripped:
-                    continue
-                if active_main is not None:
-                    _accumulate_line(
-                        active_main,
-                        stripped,
-                        code_counts,
-                        is_x=active_main_is_x,
-                        par=par_intervals,
-                    )
-                elif active_ins is not None:
-                    hdr, ins_chrom, cur_len = active_ins
-                    active_ins = (hdr, ins_chrom, cur_len + len(stripped))
-        _finish_ins()
+                    stripped = raw_line.strip()
+                    if not stripped:
+                        continue
+                    if not seen_any_header:
+                        if not leading_text_warned:
+                            leading_text_warned = True
+                            issues.append(
+                                "Unexpected sequence text before the first FASTA header."
+                            )
+                        continue
+                    if active_main is not None:
+                        buf.append(stripped)
+                        buf_bytes += len(stripped)
+                        if buf_bytes >= _CHUNK_BUFFER_BYTES:
+                            _flush_buf()
+                    elif active_ins is not None:
+                        hdr, ins_chrom, cur_len = active_ins
+                        active_ins = (hdr, ins_chrom, cur_len + len(stripped))
+            _flush_buf()
+            _finish_ins()
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as exc:
+        raise WGSExtractError(
+            f"Could not read diploid consensus FASTA {target.name}: {exc}"
+        ) from exc
+
+    if not accums:
+        raise WGSExtractError(f"No reference sequences found in {target.name}.")
 
     actual_lengths = {acc.header.name: acc.length for acc in accums}
     build = infer_dfasta_build(meta, actual_lengths or None)
     inferred_sex = _infer_sex(accums)
 
-    ref_md5s: dict[str, str] | None = None
+    # Match each insertion contig to its owning main contig accumulator by chrom + coordinate.
+    ins_per_acc: dict[int, int] = {}
+    acc_by_base: dict[str, list[int]] = {}
+    for idx_a, acc in enumerate(accums):
+        acc_by_base.setdefault(acc.base_chrom, []).append(idx_a)
+    base_chrom_list = list(acc_by_base)
+    for ins_chrom, ins_pos, ins_name in ins_anchors:
+        matched_base = (
+            ins_chrom
+            if ins_chrom in acc_by_base
+            else match_chromosome_name(ins_chrom, base_chrom_list)
+        )
+        owner_idx: int | None = None
+        if matched_base is not None:
+            for idx_a in acc_by_base[matched_base]:
+                cand = accums[idx_a]
+                if cand.start1 <= ins_pos <= cand.start1 + cand.length - 1:
+                    owner_idx = idx_a
+                    break
+        if owner_idx is None:
+            issues.append(
+                f"Orphan or out-of-range insertion contig '{ins_name}' "
+                f"(anchor {ins_chrom}:{ins_pos})."
+            )
+        else:
+            ins_per_acc[owner_idx] = ins_per_acc.get(owner_idx, 0) + 1
+
+    ref_md5s: dict[tuple[str, int, int | None], str] | None = None
     if verify_md5:
-        ref_path = resolve_ref_for_dfna(Path(ref) if ref else None, str(target))
+        explicit_ref = Path(ref).expanduser() if ref else None
+        if explicit_ref is not None and not explicit_ref.exists():
+            raise WGSExtractError(f"Reference FASTA not found: {explicit_ref}")
+        ref_path = resolve_ref_for_dfna(explicit_ref, str(target))
         if not ref_path or not Path(ref_path).is_file():
             raise WGSExtractError(
                 "Reference FASTA required for --verify-md5; pass --ref or install "
                 "the reference named in [reference=...]."
             )
-        ref_md5s = _reference_md5s(ref_path)
+        ref_md5s = _compute_reference_md5s(ref_path, accums)
 
     contig_stats: list[ContigStats] = []
-    for acc in accums:
+    any_md5_declared = False
+    for idx_a, acc in enumerate(accums):
         declared_ln = _parse_optional_int(acc.header.modifiers.get("LN"))
         ln_ok = (declared_ln == acc.length) if declared_ln is not None else None
+        if declared_ln is not None:
+            any_ln_checked = True
         if ln_ok is False:
             issues.append(
                 f"Contig '{acc.header.name}' length mismatch: LN={declared_ln}, actual={acc.length}."
             )
-        ins_here = ins_per_chrom.get(acc.base_chrom, 0)
+        ins_here = ins_per_acc.get(idx_a, 0)
         if acc.insertions != ins_here:
             issues.append(
                 f"Contig '{acc.header.name}' insertion mismatch: "
@@ -603,16 +614,22 @@ def analyze_dfasta_file(
         md5_decl = acc.header.modifiers.get("M5")
         md5_ok: bool | None = None
         if ref_md5s is not None and md5_decl:
-            matched_ref = match_chromosome_name(acc.base_chrom, list(ref_md5s))
-            if matched_ref is not None:
-                md5_ok = ref_md5s[matched_ref].lower() == md5_decl.lower()
+            any_md5_declared = True
+            expected_md5 = ref_md5s.get((acc.base_chrom, acc.start1, acc.end1))
+            if expected_md5 is None:
+                md5_ok = False
+                issues.append(
+                    f"Contig '{acc.header.name}' not found in reference for M5 verification."
+                )
+            else:
+                md5_ok = expected_md5.lower() == md5_decl.lower()
                 if not md5_ok:
                     issues.append(
                         f"Contig '{acc.header.name}' M5 mismatch: header {md5_decl}, "
-                        f"reference {ref_md5s[matched_ref]}."
+                        f"reference {expected_md5}."
                     )
 
-        called = acc.length - acc.unread
+        called = acc.called
         contig_stats.append(
             ContigStats(
                 name=acc.header.name,
@@ -634,6 +651,25 @@ def analyze_dfasta_file(
             )
         )
 
+    if ref_md5s is not None and not any_md5_declared:
+        issues.append("No contigs declared [M5=...] tags for MD5 verification.")
+
+    if ins_ln_failed or any(c.ln_ok is False for c in contig_stats):
+        totals_ln_ok: bool | None = False
+    elif any_ln_checked:
+        totals_ln_ok = True
+    else:
+        totals_ln_ok = None
+
+    if ref_md5s is None:
+        totals_md5_ok: bool | None = None
+    elif any(c.md5_ok is False for c in contig_stats):
+        totals_md5_ok = False
+    elif any(c.md5_ok is True for c in contig_stats):
+        totals_md5_ok = True
+    else:
+        totals_md5_ok = None
+
     totals = ContigStats(
         name="all",
         length=sum(c.length for c in contig_stats),
@@ -647,13 +683,9 @@ def analyze_dfasta_file(
         insertion_contigs=ins_total,
         invalid_chars=sum(c.invalid_chars for c in contig_stats),
         ln_declared=None,
-        ln_ok=all(c.ln_ok is not False for c in contig_stats),
+        ln_ok=totals_ln_ok,
         md5_declared=None,
-        md5_ok=(
-            all(c.md5_ok is not False for c in contig_stats)
-            if ref_md5s is not None
-            else None
-        ),
+        md5_ok=totals_md5_ok,
         ploidy=None,
     )
 
@@ -681,7 +713,7 @@ def analyze_dfasta_file(
         total_bases=totals.length,
         insertion_contig_count=ins_total,
         inferred_sex=inferred_sex,
-        md5_verified=ref_md5s is not None,
+        md5_verified=totals_md5_ok is True,
         integrity_issues=tuple(issues),
         totals=totals,
         contigs=tuple(contig_stats),

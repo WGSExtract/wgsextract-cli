@@ -28,7 +28,12 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     if not os.access(path.parent, os.W_OK):
         return "The file's folder isn't writable. Use a copy in a writable folder to make an index."
     for suffix in suffixes[kind]:
-        for sidecar in (Path(f"{path}{suffix}"), path.with_suffix(suffix)):
+        sidecars = (
+            (Path(f"{path}{suffix}"),)
+            if kind == "dfasta"
+            else (Path(f"{path}{suffix}"), path.with_suffix(suffix))
+        )
+        for sidecar in sidecars:
             try:
                 info = sidecar.lstat()
             except FileNotFoundError:

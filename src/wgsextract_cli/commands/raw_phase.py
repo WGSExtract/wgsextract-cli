@@ -40,11 +40,7 @@ def run_raw_phase(params: RawPhaseParams) -> None:
     verify_dependencies(tools)
     log_dependency_info(tools)
 
-    folder = (
-        params.outdir.expanduser().absolute()
-        if params.outdir is not None
-        else proband_path.parent
-    )
+    folder = params.output_folder().expanduser().absolute()
     folder.mkdir(parents=True, exist_ok=True)
 
     stem = input_stem(proband_path)
@@ -77,6 +73,7 @@ def run_raw_phase(params: RawPhaseParams) -> None:
         fh.write(render_phase_tsv(phase_res))
 
     result = current_result()
+    result.set_manifest_stem(folder / f"{stem}_phase")
     result.add_input(proband_path, "proband")
     if mother_path is not None:
         result.add_input(mother_path, "mother")

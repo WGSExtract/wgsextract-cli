@@ -88,6 +88,7 @@ const REPORT = /\.(txt|csv|tsv|jpe?g|png|gif|svg|html?|pdf|zip)$/;
  */
 function fileKind(file) {
     if (file.role === "other") {
+        if (file.online_only) return "";
         return REPORT.test(fileName(file.path).toLowerCase()) ? "Report" : "";
     }
     if (file.role !== "alignment") {
@@ -162,6 +163,7 @@ export function files(document) {
         const tags = [
             file.origin === "lab" ? tag("lab", "Lab original", "success") : tag("generated", "Generated"),
             ...(primary.has(file.path) ? [tag("default", "Default", "primary")] : []),
+            ...(file.online_only ? [tag("online_only", "Online only", "warning")] : []),
             ...(file.exists === false ? [tag("missing", "Missing", "warning")] : []),
             ...(file.archive ? [tag("zipped", "Zipped")] : []),
         ];

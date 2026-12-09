@@ -114,6 +114,110 @@ test("#1992: saving a Classic preference does not erase Next's completed setup",
   assert.equal(persisted.setupRun?.status, "ok");
 });
 
+test("persistBundleState omits controls with persist: false while keeping their in-memory values", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  state.manifest = {
+    id: "test",
+    name: "Test",
+    pages: [{
+      id: "datasets",
+      title: "My Genomes",
+      sections: [{
+        id: "add",
+        controls: [
+          { id: "kept_field", kind: "text", label: "Kept" },
+          { id: "mygenomes_scan_path", kind: "path", label: "Results Folder", persist: false },
+          { id: "mygenomes_proposals_removed", kind: "hidden", label: "Removed", persist: false },
+          { id: "transient_checks", kind: "checkboxGroup", label: "Checks", persist: false, options: [{ id: "a", title: "A" }] },
+        ],
+      }],
+    }],
+  };
+  state.fieldValues = {
+    kept_field: "keep-me",
+    mygenomes_scan_path: "/lab/results/batch",
+    mygenomes_proposals_removed: "22731",
+  };
+  state.autoFilledFieldIDs = new Set(["kept_field", "mygenomes_scan_path"]);
+  state.checkedOptions = {
+    kept_checks: new Set(["x"]),
+    transient_checks: new Set(["a"]),
+  };
+  let savedPatch;
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    savedPatch = JSON.parse(body).state;
+    return Response.json(savedPatch);
+  });
+  await persistBundleState();
+  assert.deepEqual(savedPatch.fieldValues, { kept_field: "keep-me" });
+  assert.deepEqual(savedPatch.autoFilledFieldIDs, ["kept_field"]);
+  assert.deepEqual(savedPatch.checkedOptions, { kept_checks: ["x"] });
+  assert.equal(state.fieldValues.mygenomes_scan_path, "/lab/results/batch");
+  assert.equal(state.fieldValues.mygenomes_proposals_removed, "22731");
+});
+
+test("mygenomes-close-proposals clears scan state, invalidates proposal errors, and omits transient fields from saves", async (t) => {
+  resetState();
+  const { runSetFieldsAction } = await import("../dist/web/src/client/field-selection.js");
+  state.manifest = {
+    id: "wgs-extract",
+    name: "WGS Extract",
+    pages: [{
+      id: "datasets",
+      title: "My Genomes",
+      sections: [
+        {
+          id: "mygenomes-add",
+          controls: [{ id: "mygenomes_scan_path", kind: "path", label: "Results Folder", persist: false }],
+        },
+        {
+          id: "mygenomes-proposals",
+          controls: [
+            { id: "mygenomes_proposals_selected", kind: "hidden", label: "Checked", persist: false },
+            { id: "mygenomes_proposals_removed", kind: "hidden", label: "Removed", persist: false },
+            {
+              id: "mygenomes_proposals",
+              kind: "libraryList",
+              label: "Proposed",
+              dataSource: { path: "scripts/run-wgsextract.sh", arguments: ["--json", "mygenomes", "scan", "{{mygenomes_scan_path}}"] },
+            },
+          ],
+        },
+      ],
+    }],
+  };
+  state.fieldValues = {
+    kept_field: "keep-me",
+    mygenomes_scan_path: "/lab/results/missing-folder/",
+    mygenomes_proposals_selected: "sample-a",
+    mygenomes_proposals_removed: "22731",
+  };
+  state.dataSourceErrors.set("control:mygenomes_proposals", { code: "load-failed", details: "Not found: /lab/results/missing-folder" });
+  const savedPatches = [];
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const patch = JSON.parse(body).state;
+    savedPatches.push(patch);
+    return Response.json(patch);
+  });
+  await runSetFieldsAction({
+    id: "mygenomes-close-proposals",
+    setFields: {
+      mygenomes_scan_path: "",
+      mygenomes_proposals_selected: "",
+      mygenomes_proposals_removed: "",
+    },
+  }, { fieldValues: state.fieldValues, checkedOptions: {}, configValues: {}, rowValues: {} });
+  assert.equal(state.fieldValues.mygenomes_scan_path, "");
+  assert.equal(state.fieldValues.mygenomes_proposals_selected, "");
+  assert.equal(state.fieldValues.mygenomes_proposals_removed, "");
+  assert.equal(state.dataSourceErrors.has("control:mygenomes_proposals"), false);
+  assert.ok(savedPatches.length > 0);
+  for (const patch of savedPatches) {
+    assert.deepEqual(patch.fieldValues, { kept_field: "keep-me" });
+  }
+});
+
 test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
   resetState();
   const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");

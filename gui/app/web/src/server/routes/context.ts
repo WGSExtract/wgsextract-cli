@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BundleManifest, Labels, LooseRecord, RunProcess } from "../../../../shared/types.js";
+import type { CloudOfflineChecker } from "../cloud-offline.js";
 import type { JobServer } from "../job-server.js";
 import type { DynamicActions } from "../manifest-lookup.js";
 import type { EmitEvent } from "../ndjson.js";
@@ -33,6 +34,8 @@ export interface RequestHandlerContext {
     enableDevReload: boolean;
     devReloadId?: string;
     hostnames?: string[];
+    /** Optional test/platform override for Windows cloud-offline attribute checks. */
+    isOnlineOnlyPath?: CloudOfflineChecker;
     /** The bundle's job server, when its manifest declares one. */
     jobServer: JobServer | undefined;
     localizedBundleLoader: {

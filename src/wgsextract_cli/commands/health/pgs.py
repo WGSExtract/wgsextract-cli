@@ -359,9 +359,13 @@ class _Projection:
         self.done = True
         report("pgs", "Projecting the sample onto the ancestry PCA")
         from wgsextract_cli.commands.ancestry.admixture import (
-            dfasta_genotypes,
+            Genotypes,
             pca_projection,
             vcf_genotypes,
+        )
+        from wgsextract_cli.core import ancestry as core_ancestry
+        from wgsextract_cli.core.raw.dfasta_ancestry import (
+            extract_dfasta_admixture_dosages,
         )
 
         try:
@@ -374,8 +378,25 @@ class _Projection:
                     "the ancestry reference isn't the one the PGS reference was built on"
                 )
             if is_dfasta_path(params.input):
-                genotypes = dfasta_genotypes(
-                    str(params.input), ancestry, build="hg38", confident=confident
+                import numpy as np
+
+                order, dosages, rb, available = extract_dfasta_admixture_dosages(
+                    str(params.input),
+                    ancestry,
+                    build_override="hg38",
+                    confident=confident,
+                )
+                genotypes = Genotypes(
+                    rows=ancestry.sites(rb).index[order],
+                    likelihoods=core_ancestry.hard_call_likelihoods(
+                        np.array(dosages, dtype=np.int64)
+                    ),
+                    build=rb,
+                    method=(
+                        "diploid consensus FASTA calls "
+                        f"(positions on {ancestry_reference.BUILDS[rb]})"
+                    ),
+                    sites_available=available,
                 )
             else:
                 genotypes = vcf_genotypes(
