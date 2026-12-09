@@ -110,7 +110,7 @@ def _expire_captures(capture, blocked, *timeouts):
     attempts = []
 
     def run(command, *, timeout, **kwargs):
-        attempts.append((command, timeout))
+        attempts.append((list(command), timeout))
         if timeout in timeouts:
             # Keep real polling and cleanup without waiting out the full budget.
             return capture([str(blocked), *command[1:]], timeout=0.25, **kwargs)
@@ -277,7 +277,9 @@ def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 60)
 
     assert get_tool_version("samtools") == "samtools 1.21"
-    expected = [([samtools, "--version"], limit) for limit in (2, 60)]
+    resolved = get_tool_path("samtools")
+    assert resolved is not None and _same_path(resolved, samtools)
+    expected = [([resolved, "--version"], limit) for limit in (2, 60)]
     assert attempts == expected
     # Cached: a second probe in the same process runs nothing.
     assert get_tool_version("samtools") == "samtools 1.21"

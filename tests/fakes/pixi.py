@@ -1,6 +1,7 @@
 """Test stand-ins for pixi."""
 
 import json
+import os
 import subprocess
 import threading
 from collections.abc import Sequence
@@ -172,10 +173,16 @@ def fast_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
     read_sizes = pixi_lock.read_locked_environment_sizes
     checkout = source_checkout_root()
 
+    pixi_exe = os.path.normcase(os.path.abspath(pixi.exe))
+
     def query(
         command: Sequence[str], **kwargs: Any
     ) -> subprocess.CompletedProcess[str]:
-        if command[0] == str(pixi.exe) and command[1] in {"info", "list"}:
+        if (
+            len(command) >= 2
+            and os.path.normcase(os.path.abspath(command[0])) == pixi_exe
+            and command[1] in {"info", "list"}
+        ):
             cwd = kwargs.get("cwd")
             kwargs["checkpoint"]()
             result = run_pixi(
