@@ -4,7 +4,7 @@ import type { Job, JobsApi } from "../jobs/api.ts";
 import type { GenomeFile, Library } from "../library.ts";
 import type { OpenViewer } from "../routes/access/viewer.ts";
 import { catalog } from "../tools/catalog.ts";
-import { opForFile } from "../tools/context.ts";
+import { opForFiles } from "../tools/context.ts";
 import { taskGroupName, taskOnlyTools, type TaskDefinition, type TaskPart } from "./registry.ts";
 
 /** A tool form a task page can show: a catalog tool or a task-only tool. */
@@ -28,10 +28,14 @@ export const taskParts = (task: TaskDefinition) =>
   });
 
 /** Use declared main inputs: field names like vcf_input alone do not identify an operation's source. */
-export async function partForFile(parts: ReturnType<typeof taskParts>, file: GenomeFile, signal: AbortSignal) {
+export async function partForFiles(
+  parts: ReturnType<typeof taskParts>,
+  files: readonly GenomeFile[],
+  signal: AbortSignal
+) {
   for (const part of parts) {
     if (signal.aborted) return;
-    if (await opForFile(part.ops, file, signal)) return part;
+    if (await opForFiles(part.ops, files, signal)) return part;
   }
 }
 

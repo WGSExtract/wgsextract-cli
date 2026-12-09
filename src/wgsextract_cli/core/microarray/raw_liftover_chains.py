@@ -22,6 +22,7 @@ from wgsextract_cli.core.microarray.targets import (
     ChainSource,
     installed_chain_copy,
 )
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.utils import UsageError
 
 # Builds in the order they are offered, by build_key().
@@ -203,6 +204,7 @@ def target_status(
     return first or TargetStatus(target, "unavailable")
 
 
+@local_reads_only()
 def all_target_statuses(
     source: str | None, directories: Sequence[str]
 ) -> list[TargetStatus]:

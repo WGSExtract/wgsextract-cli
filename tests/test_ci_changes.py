@@ -355,7 +355,6 @@ def test_757_every_test_referenced_input_selects_pytest() -> None:
             "tests/test_github_actions_policy.py",
             "tests/test_workflow_readiness.py",
             "tests/test_workflow_paths.py",
-            "tests/test_python_size.py",
         }
         readers = frozenset(
             reader for reader in readers if Path(reader).name.startswith("test_")

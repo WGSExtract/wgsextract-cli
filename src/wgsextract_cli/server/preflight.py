@@ -17,6 +17,7 @@ from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.paths import (
     absolute_path,
@@ -135,6 +136,7 @@ def _gpu() -> str | None:
     return None
 
 
+@local_reads_only()
 def inspect_submission(
     name: str,
     submission: Submission,
@@ -320,6 +322,7 @@ def inspect_submission(
     return diagnostics, checked, prerequisites
 
 
+@local_reads_only()
 def estimate(
     payload: object,
     guard: PathGuard,

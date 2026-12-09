@@ -483,7 +483,6 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
     commands = [
         [*pixi, "ruff", "check", "."],
         [*pixi, "typecheck"],
-        [*pixi, "python", "scripts/check_python_size.py"],
         [*pixi, "actionlint"],
         [*pixi, "python", "scripts/validate_github_actions.py"],
         [*pixi, "python", "scripts/validate_site_sources.py"],

@@ -96,8 +96,6 @@ def ci_path(
         or path
         in {
             "scripts/check_remote_resources.py",
-            "scripts/check_python_size.py",
-            "scripts/python_size_baseline.json",
             "scripts/test_smells.py",
             "scripts/ci_test_budget_baseline.json",
         }

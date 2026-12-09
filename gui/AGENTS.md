@@ -54,4 +54,4 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - Redact keys, tokens, and secrets in displayed configuration.
 - Behavior must work the same on Windows, macOS, and Linux; platform-specific script folders in bundles are the extension point.
 
-Split growing files by responsibility.
+Split modules by responsibility, not by line count.
