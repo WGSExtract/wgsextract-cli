@@ -12,6 +12,7 @@
     field,
     op,
     value,
+    sourceBuild,
     error,
     disabled,
     update,
@@ -19,6 +20,7 @@
     field: PresentedField;
     op: string;
     value?: Draft;
+    sourceBuild?: string | null;
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
@@ -82,6 +84,7 @@
         presentation={custom}
         {id}
         {value}
+        {sourceBuild}
         {disabled}
         {update}
         description={describedBy}

@@ -47,6 +47,7 @@ test(
       path,
       name: "second-source.vcf.bgz",
       tag: "VCF",
+      build: "T2T CHM13",
       status: "ready",
       size_gb: 1,
     });
@@ -58,7 +59,17 @@ test(
     const source = page.getByRole("region", { name: "Source file" });
     await source.getByText("Change source", { exact: true }).click();
     await source.getByRole("radio", { name: /second-source/ }).check();
+    await page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    const omittedNote = page.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
+      exact: true,
+    });
+    assert.equal(await omittedNote.count(), 0);
     await more.click();
+    // An explicit FASTA leaves the resolved build unknown to the UI.
+    await reference.fill("/data/custom.fa");
+    await omittedNote.waitFor();
+    await reference.clear();
+    await omittedNote.waitFor({ state: "hidden" });
     const depth = page.getByLabel("Minimum depth");
     await depth.fill("10");
     await depth.clear();
@@ -170,7 +181,9 @@ test(
       }
     }
 
-    const omittedNote = wgse.getByText("CombinedKit v5 is not saved when you select an AADR panel.", { exact: true });
+    const omittedNote = wgse.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
+      exact: true,
+    });
     assert.equal(await omittedNote.count(), 0);
 
     // Select all checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.

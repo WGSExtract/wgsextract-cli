@@ -5114,7 +5114,7 @@
 "next.ui.guided.dnaTest.check-the-source-and-settings-before" = "Check the source and settings before starting."
 "next.ui.guided.dnaTest.checking-export-availability" = "Checking export availability…"
 "next.ui.guided.dnaTest.choose-at-least-one-format" = "Choose at least one format"
-"next.ui.guided.dnaTest.combined-kit-omitted" = "CombinedKit v5 is not saved when you select an AADR panel."
+"next.ui.guided.dnaTest.combined-kit-omitted" = "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs."
 "next.ui.guided.dnaTest.couldn-t-check-whether-dna-test" = "Couldn’t check whether microarray export is available."
 "next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check" = "Couldn’t confirm the submission. Check for this run before starting another."
 "next.ui.guided.dnaTest.default" = "Default"

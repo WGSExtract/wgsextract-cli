@@ -6,12 +6,12 @@
   import {
     canonicalizeFormats,
     filterEnabledFormats,
-    hasAadrFormat,
     microarrayFormatSpecs,
     microarrayMatrixSections,
     normalizeFormatKey,
     presetSelection,
     recommendedMicroarraySummary,
+    showCombinedKitOmission,
     type FormatPreset,
   } from "./microarray-formats.ts";
   import {
@@ -22,6 +22,7 @@
 
   let {
     selected,
+    sourceBuild,
     onchange,
     disabled = false,
     id = "microarray-formats",
@@ -35,6 +36,7 @@
     resources,
   }: {
     selected: readonly string[];
+    sourceBuild?: string | null;
     onchange: (next: string[]) => void;
     disabled?: boolean;
     id?: string;
@@ -54,7 +56,7 @@
   const sections = $derived(microarrayMatrixSections());
   const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
   const combinedKitOmitted = $derived(
-    selectedSet.has("all") && hasAadrFormat(filterEnabledFormats(selected, { aadr2mInstalled }))
+    showCombinedKitOmission(filterEnabledFormats(selected, { aadr2mInstalled }), sourceBuild)
   );
   const firstFormatId = microarrayFormatSpecs[0].id;
 

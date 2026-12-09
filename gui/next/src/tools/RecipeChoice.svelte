@@ -13,6 +13,7 @@
     field,
     presentation,
     value,
+    sourceBuild,
     disabled,
     update,
     description,
@@ -22,6 +23,7 @@
     field: Field;
     presentation: RecipeField;
     value?: Draft;
+    sourceBuild?: string | null;
     disabled: boolean;
     update: (value: Draft) => void;
     description?: string;
@@ -117,6 +119,7 @@
     labelledBy={`${id}-label`}
     describedBy={description}
     selected={list.values}
+    {sourceBuild}
     {disabled}
     {invalid}
     editList={presentation.editList}
