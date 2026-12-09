@@ -14,7 +14,12 @@ ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
   missing site is hom-ref only where the gVCF calls it callable reference;
 - microarray raw data (23andMe, AncestryDNA, FTDNA, MyHeritage...): the
   genotypes at the chip's markers that are reference sites, with known
-  reverse-strand calls corrected and strand-ambiguous dosages omitted.
+  reverse-strand calls corrected and strand-ambiguous dosages omitted;
+- a diploid FASTA (.dfna.gz, `raw to-fasta`): its calls at the sites.
+
+``--paint`` also paints each chromosome with local ancestry (_painting.py).
+It reads a BAM/CRAM or gVCF through the sample's diploid FASTA, made first
+when missing (_dfasta.py).
 
 See docs/ancestry.md.
 """
@@ -91,6 +96,7 @@ from wgsextract_cli.core.vcf_samples import (
 
 from ..health.common import open_alignment
 from ..microarray_compare import _template_roots
+from . import _dfasta, _painting
 from ._ancestry_raw_build import select_raw_build
 from ._relate_vcf import (
     VARIANTS_ONLY_MAX_REF_RECORDS,
@@ -137,6 +143,8 @@ def _input_kind(path: str) -> str:
     lower = path.lower()
     if lower.endswith((".bam", ".cram")):
         return "alignment"
+    if _dfasta.is_dfasta(path):
+        return "dfasta"
     if is_vcf_path(path):
         return "vcf"
     return "microarray"
@@ -214,7 +222,7 @@ def _pileup(
 
 def _alignment_genotypes(
     params: AncestryAdmixtureParams,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     work: Path,
 ) -> tuple[Genotypes, str, str | None]:
     aln = open_alignment(params, purpose="ancestry admixture", any_build=True)
@@ -295,7 +303,7 @@ def _dosage(gt: str, k: int | None) -> int | None:
 
 def _vcf_genotypes(
     params: AncestryAdmixtureParams,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     work: Path,
 ) -> tuple[Genotypes, str, str | None]:
     vcf = expand_path(params.input)
@@ -332,7 +340,7 @@ def _vcf_genotypes(
 
 def vcf_genotypes(
     vcf: str,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     work: Path,
     *,
     sample: str | None = None,
@@ -478,7 +486,7 @@ def vcf_genotypes(
                 called[i] = 0
                 filled += 1
     elif variants_only:
-        freq = reference.pca()["frequency"][sites.index].astype(np.float64)
+        freq = reference.allele_frequency()[sites.index].astype(np.float64)
         expected = float((1 - (1 - freq) ** 2).sum())
         nonref = [i for i, d in called.items() if d]
         ratio = len(nonref) / expected if expected else 0.0
@@ -533,7 +541,7 @@ def vcf_genotypes(
 
 def _microarray_genotypes(
     params: AncestryAdmixtureParams,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
 ) -> tuple[Genotypes, str, str | None]:
     path = expand_path(params.input)
     raw = parse_raw_file(
@@ -634,19 +642,47 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
+    if params.paint and regions is None:
+        raise WGSExtractError(
+            "--paint needs the regional view, whose supervised groups it paints "
+            "with; run 'wgsextract ref ancestry --install' (or add --download) "
+            "to add it."
+        )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
+    dfasta = path
+    if params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
+        # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA.
+        dfasta = _dfasta.routed_dfasta(params, path, outdir)
+        kind = "dfasta"
+    chip = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ancestry_"
     ) as tmp:
         work = Path(tmp)
-        if kind == "alignment":
-            genotypes, source, fasta = _alignment_genotypes(params, reference, work)
-        elif kind == "vcf":
-            genotypes, source, fasta = _vcf_genotypes(params, reference, work)
-        else:
-            genotypes, source, fasta = _microarray_genotypes(params, reference)
+
+        def read(
+            sites: ancestry_reference.SiteReference,
+        ) -> tuple[Genotypes, str, str | None]:
+            if kind == "alignment":
+                return _alignment_genotypes(params, sites, work)
+            if kind == "vcf":
+                return _vcf_genotypes(params, sites, work)
+            if kind == "dfasta":
+                found = _dfasta.dfasta_genotypes(
+                    dfasta, sites, work, build=_given_build(params)
+                )
+                return found, path, None
+            return _microarray_genotypes(params, sites)
+
+        genotypes, source, fasta = read(reference)
+        if params.paint and _painting.chip_density(genotypes):
+            dense = ancestry_reference.load_painting(reflib, cancel=cancel_event())
+            if dense is not None:
+                logging.info("Reading the chip painting reference's sites...")
+                chip = (dense, read(dense)[0])
+                result.add_input(dense.path, "ancestry_painting_reference")
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:
@@ -742,6 +778,17 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.add_metrics(**metrics)
     result.set_details({"reference_populations": populations})
     _report(views, genotypes, n)
+    painted = ""
+    if params.paint and regions is not None:
+        painted = _painting.run(
+            params.paint,
+            genotypes,
+            reference,
+            regions,
+            views[-1][1],  # the regional view, the last one
+            outdir / f"{stem}.painting.tsv",
+            chip,
+        )
     set_card_title(result, "Ancestral Roots")
     set_card_html(
         result,
@@ -752,7 +799,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             build=genotypes.build,
             depth=genotypes.depth,
             bootstrap=bool(params.bootstrap),
-        ),
+        )
+        + painted,
     )
     value = {
         c.name: round(float(q), 3)
