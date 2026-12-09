@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import gzip
 import random
+import struct
 from pathlib import Path
 
 import pytest
@@ -101,6 +102,44 @@ def test_vcf_exports_all_41_on_each_assembly(tmp_path, build):
         else plain
     )
     assert _rows(_run(source, tmp_path, sample="personal-name")) == DOSAGES
+
+
+def _remove_tabix_record_counts(index: Path) -> None:
+    """Emulate an older TBI that has chunks but no per-contig statistics."""
+    data = gzip.decompress(index.read_bytes())
+    n_ref = struct.unpack_from("<I", data, 4)[0]
+    offset = 36 + struct.unpack_from("<I", data, 32)[0]
+    legacy = bytearray(data[:offset])
+    for _ in range(n_ref):
+        n_bin = struct.unpack_from("<I", data, offset)[0]
+        offset += 4
+        bins = []
+        for _ in range(n_bin):
+            bin_number, n_chunks = struct.unpack_from("<II", data, offset)
+            end = offset + 8 + 16 * n_chunks
+            if bin_number != 37450:  # TBI statistics pseudo-bin
+                bins.append(data[offset:end])
+            offset = end
+        legacy.extend(struct.pack("<I", len(bins)) + b"".join(bins))
+        end = offset + 4 + 8 * struct.unpack_from("<I", data, offset)[0]
+        legacy.extend(data[offset:end])
+        offset = end
+    index.write_bytes(gzip.compress(legacy + data[offset:]))
+
+
+@needs_htslib
+def test_vcf_accepts_legacy_tabix_index_without_record_counts(tmp_path):
+    plain = _vcf(tmp_path / "source.vcf", "hg19")
+    vcf = Path(bgzip_index(plain))
+    index = tmp_path / "source.vcf.gz.tbi"
+    _remove_tabix_record_counts(index)
+    recorded = index.read_bytes()
+    stats = run_command(
+        ["bcftools", "index", "-s", vcf], capture_output=True, check=False
+    )
+    assert stats.returncode != 0
+    assert _rows(_run(vcf, tmp_path, sample="personal-name")) == DOSAGES
+    assert index.read_bytes() == recorded
 
 
 @needs_htslib
