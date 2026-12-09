@@ -649,6 +649,67 @@ test("#2187: delayed config edit and load must not write old fields into a repla
   });
 });
 
+test("#2187: checkedOptionsChanged in a replacement bundle does not wait for the old bundle's checkbox save", async (t) => {
+  const { checkedOptionsChanged } = await import("../dist/web/src/client/operations-config.js");
+  const { beginBundleSwitch, completeBundleInstall } = await import("../dist/web/src/client/operations-state.js");
+  let fetch;
+  t.mock.method(globalThis, "fetch", (...args) => fetch(...args));
+
+  await exploreSchedules(async ({ hold }) => {
+    const flags = { id: "flags", kind: "checkboxGroup", options: [{ id: "fast" }, { id: "strict" }] };
+    const { settingsControl } = setupBundleAConfigSaveState("/a/ref", [flags]);
+    settingsControl.settings.push({ id: "flags", key: "flags", kind: "text", field: flags.id, value: "" });
+    completeBundleInstall();
+    const oldSaveStarted = Promise.withResolvers();
+    const configSaves = [];
+    const stateSaves = [];
+    let replacementEditCompleted = false;
+    let completedBeforeOldReply;
+    fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url === "/api/config/save") {
+        configSaves.push([body.path, body.values.flags]);
+        if (body.path === "/bundle-a/config.toml") {
+          oldSaveStarted.resolve();
+          await hold("oldCheckboxSave:reply");
+          completedBeforeOldReply = replacementEditCompleted;
+        }
+        return Response.json({ path: body.path, keyCount: 1 });
+      }
+      assert.equal(url, "/api/state/save");
+      stateSaves.push(body.bundleGeneration);
+      return Response.json({});
+    };
+    const oldEdit = checkedOptionsChanged(new Set(["fast"]), flags);
+    await oldSaveStarted.promise;
+    return {
+      operations: {
+        oldEdit: () => oldEdit,
+        async replaceAndEdit() {
+          const guard = beginBundleSwitch();
+          guard.commit();
+          state.bundleRootPath = "/bundle-b";
+          state.bundleGeneration = 1;
+          state.configFilePaths = { settings: "/bundle-b/config.toml" };
+          state.configValues = { "settings.flags": "" };
+          state.checkedOptions = {};
+          guard.finish();
+          await checkedOptionsChanged(new Set(["strict"]), flags);
+          replacementEditCompleted = true;
+        },
+      },
+      check(outcomes, trace) {
+        for (const { status, reason } of Object.values(outcomes)) assert.equal(status, "fulfilled", reason?.stack);
+        assert.deepEqual(configSaves, [["/bundle-a/config.toml", "fast"], ["/bundle-b/config.toml", "strict"]]);
+        if (trace.indexOf("replaceAndEdit:start") < trace.indexOf("oldCheckboxSave:reply")) {
+          assert.equal(completedBeforeOldReply, true, "bundle B's checkbox edit must complete before bundle A's held save is released");
+          assert.deepEqual(stateSaves, [1]);
+        }
+      },
+    };
+  });
+});
+
 test("#2187: stale path picker, multi-field selection, setup, section expansion, and job deletion continuations are discarded after bundle switch", async (t) => {
   resetState();
   const makeManifest = () => ({

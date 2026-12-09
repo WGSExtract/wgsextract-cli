@@ -137,7 +137,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
-  return { baseURL: `http://127.0.0.1:${port}`, port, calls, context, tempRoot };
+  return { baseURL: `http://127.0.0.1:${port}`, server, port, calls, context, tempRoot };
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
@@ -3928,7 +3928,7 @@ test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale 
 });
 
 test("#2187: bundle replacement drains admitted state-file writes without waiting for unfinished HTTP bodies", async (t) => {
-  const { baseURL, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const { baseURL, server, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
   const bundleA = path.join(tempRoot, "bundle-a");
   await mkdir(bundleA, { recursive: true });
   context.bundleRoot = bundleA;
@@ -3961,6 +3961,7 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     bundleGeneration: 0,
     state: { fieldValues: { sample: "unfinished-body" } },
   });
+  const unfinishedRequestStarted = once(server, "request");
   let finishUnfinishedBody;
   const unfinishedResponse = new Promise((resolve, reject) => {
     const req = httpRequest({
@@ -3984,6 +3985,10 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     t.after(() => req.destroy());
     finishUnfinishedBody = () => req.end(unfinishedPayload.slice(12));
   });
+  const [unfinishedRequest] = await unfinishedRequestStarted;
+  assert.equal(unfinishedRequest.url, "/api/state/save");
+  assert.equal(unfinishedRequest.complete, false);
+
   // Reload the same bundle via replaceBundleContext(): it must wait for the admitted write, not the unfinished HTTP body.
   let switchSettled = false;
   const switching = replaceBundleContext(
@@ -3994,30 +3999,33 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     switchSettled = true;
   });
 
-  await new Promise(setImmediate);
-  assert.equal(context.setupContextChanging, true);
-  assert.equal(switchSettled, false, "bundle replacement waits for an already-admitted writeFileAtomically() to land");
+  let staleUnfinished;
+  try {
+    // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
+    const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
+      body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
+    });
+    assert.equal(rejectedDuringSwitch.status, 412);
+    assert.equal((await rejectedDuringSwitch.json()).code, "stale_bundle_generation");
+    assert.equal(context.setupContextChanging, true);
+    assert.equal(switchSettled, false, "bundle replacement waits for an already-admitted writeFileAtomically() to land");
 
-  // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
-  const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
-  });
-  assert.equal(rejectedDuringSwitch.status, 412);
-  assert.equal((await rejectedDuringSwitch.json()).code, "stale_bundle_generation");
+    releaseWrite.resolve();
+    assert.equal((await admittedSave).status, 200);
+    // The server releases the admitted-write drain before sending the save response.
+    assert.equal(switchSettled, true, "bundle replacement must finish while the already-active HTTP body is still open");
+    assert.equal(context.setupContextChanging, false);
+    assert.equal(context.bundleGeneration, 1);
 
-  // Releasing the admitted write allows replacement to finish immediately even while the unfinished HTTP body is still open.
-  releaseWrite.resolve();
-  assert.equal((await admittedSave).status, 200);
-  await switching;
-  assert.equal(context.setupContextChanging, false);
-  assert.equal(context.bundleGeneration, 1);
-
-  // Immediately reloading bundle A sees the committed write rather than pre-write state.
-  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+    // Immediately reloading bundle A sees the committed write rather than pre-write state.
+    assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+  } finally {
+    releaseWrite.resolve();
+    finishUnfinishedBody();
+    [staleUnfinished] = await Promise.all([unfinishedResponse, admittedSave, switching]);
+  }
 
   // Finishing the stale unfinished HTTP body afterwards rejects with 412 and leaves state.json untouched.
-  finishUnfinishedBody();
-  const staleUnfinished = await unfinishedResponse;
   assert.equal(staleUnfinished.status, 412);
   assert.equal(staleUnfinished.body.code, "stale_bundle_generation");
   assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
