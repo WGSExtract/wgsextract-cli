@@ -7,10 +7,13 @@ import { learnHref, learnLocation } from "./routes/learn/routes.ts";
 import { assignmentFiles, personHref } from "./routes/library/model.ts";
 import { canonicalizeRoute, routeHref, useNamesInLinks, type ParsedRoute } from "./router.ts";
 import { saveDesktopState, type Theme } from "./settings/api.ts";
-import { isShortJobSlug, resolveBySlug, resolveJob } from "./slugs.ts";
+import { resolveBySlug, resolveJobRoute } from "./slugs.ts";
 import { text } from "./strings.ts";
 
+export type ActiveAppScreen = "overlay" | "jobs" | "library" | "person" | "other";
+
 export interface ResolvedAppRoute {
+  activeScreen: ActiveAppScreen;
   selection?: Person;
   guidedPerson?: Person;
   dnaFormKey: string;
@@ -113,20 +116,34 @@ export function resolveAppRoute(input: {
   const addAmbiguous = addPersonLookup.status === "ambiguous" || assignFileLookup.status === "ambiguous";
 
   const jobSlug = parsed.jobSlug;
-  const jobLookup = jobSlug ? resolveJob(jobSlug, jobs) : undefined;
-  const jobAmbiguous = jobLookup?.status === "ambiguous";
-  const jobId =
-    jobSlug && !jobAmbiguous
-      ? jobLookup?.status === "matched"
-        ? jobLookup.id
-        : jobsUpdated !== undefined || !isShortJobSlug(jobSlug)
-          ? jobSlug
-          : undefined
-      : undefined;
-  const jobResolving = Boolean(jobSlug) && !jobAmbiguous && jobId === undefined;
+  const jobLookup = resolveJobRoute(jobSlug, jobs, jobsUpdated !== undefined);
+  const jobAmbiguous = jobLookup.status === "ambiguous";
+  const jobId = jobLookup.status === "matched" ? jobLookup.id : undefined;
+  const jobResolving = jobLookup.status === "resolving";
 
   const learn = learnLocation(route);
   const refSection = referenceSection(route);
+  const activeScreen: ActiveAppScreen =
+    viewerEntry || dependencyFrom
+      ? "overlay"
+      : refSection || toolSettings || jobAmbiguous || jobResolving || jobId || parsed.statesRoute
+        ? "other"
+        : parsed.jobsRoute
+          ? "jobs"
+          : parsed.tools ||
+              parsed.dnaTest ||
+              parsed.convert ||
+              parsed.access ||
+              learn ||
+              parsed.ancestry ||
+              parsed.settings ||
+              adding
+            ? "other"
+            : selection
+              ? "person"
+              : !parsed.personSlug
+                ? "library"
+                : "other";
   const pageWidth =
     viewerEntry || parsed.access === "viewer"
       ? "wide"
@@ -181,6 +198,7 @@ export function resolveAppRoute(input: {
   });
 
   return {
+    activeScreen,
     selection,
     guidedPerson,
     dnaFormKey,

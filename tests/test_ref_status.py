@@ -736,3 +736,31 @@ def test_2194_verify_gnomad_selects_requested_release(tmp_path: Path) -> None:
             resource_build="hg19",
             resource_release="4.1",
         )
+
+
+def test_2247_inventory_reports_gnomad_state_per_release(tmp_path: Path) -> None:
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    vcf = downloads / "gnomad_hg38.vcf.bgz"
+    vcf.write_bytes(b"v2.1.1")
+    Path(f"{vcf}.tbi").write_bytes(b"index")
+    datasets = tmp_path / "datasets"
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"] == {
+        "2.1.1": {
+            "hg19": {"file": "", "installed": False},
+            "hg38": {"file": str(vcf), "installed": True},
+        },
+        "4.1": {"hg38": {"file": "", "installed": False}},
+    }
+
+    table = downloads / "gnomad_hg38.tsv.gz"
+    table.write_bytes(b"v4.1")
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"]["2.1.1"]["hg38"]["installed"] is True
+    assert status["gnomadReleases"]["4.1"]["hg38"] == {
+        "file": str(table),
+        "installed": False,
+    }

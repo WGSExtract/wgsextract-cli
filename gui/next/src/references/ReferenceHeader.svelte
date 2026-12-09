@@ -50,11 +50,10 @@
 <div class="heading">
   <div>
     <h1 class:heading-title={section === "genomes" || section === "data"}>
-      {#if section === "genomes"}<WgseIcon name="reference-genome" size={20} aria-hidden="true" />
-      {:else if section === "data"}<Database size={20} aria-hidden="true" />{/if}{title}
+      {#if section === "genomes"}<WgseIcon name="reference-genome" size={18} aria-hidden="true" />
+      {:else if section === "data"}<Database size={18} aria-hidden="true" />{/if}{title}
     </h1>
     <p>{intro}</p>
-    {#if !demo}<p class="utility-caption">{t.offline}</p>{/if}
   </div>
   {#if actions && !demo}
     <div class="ref-actions">{@render actions()}</div>
@@ -64,7 +63,7 @@
 {#if !demo && section !== "examples" && inventory}
   {#if folderPath}
     <div class="folder-strip" aria-label={t.locations}>
-      <Folder size={15} aria-hidden="true" />
+      <Folder size={16} aria-hidden="true" />
       <div class="folder-paths">
         <span class="folder-label">{folderLabel}:</span>
         <code>{folderPath}</code>

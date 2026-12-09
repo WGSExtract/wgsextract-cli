@@ -54,6 +54,7 @@ from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .managed_resources import (
+    GNOMAD_RELEASE_EXTENSIONS,
     managed_inventory,
     resource_disk_sizes,
     test_genome_inventory,
@@ -139,6 +140,7 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 "available": genomes_available,
             },
             "annotations": _annotation_status(reflib) if available else {},
+            "gnomadReleases": _gnomad_release_status(reflib) if available else {},
             "managedResources": managed_inventory(reflib) if available else {},
             "resourceSizes": resource_disk_sizes(reflib) if available else {},
             "bootstrap": _bootstrap_status(reflib) if available else {},
@@ -439,32 +441,48 @@ def _annotation_label(entry: dict[str, Any]) -> str:
 
 
 def _annotation_status(reflib: str) -> dict[str, dict[str, dict[str, Any]]]:
-    status: dict[str, dict[str, dict[str, Any]]] = {}
-    for key, _label, extensions, builds in ANNOTATION_DATA:
-        status[key] = {}
-        for build in builds:
-            # downloads/ and ref/ as one place, ranked by extension, then the root.
-            candidates = [
-                *(
-                    str(Path(directory, f"{key}_{build}{extension}"))
-                    for extension in extensions
-                    for directory in download_dirs(reflib)
-                ),
-                *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
-            ]
-            path = first_existing_file(
-                p for p in candidates if read_scope.may_follow(p)
-            )
-            # bigWig files carry their own index; the rest need a tabix sidecar.
-            indexed = bool(path) and (
-                path.endswith(".bw")
-                or any(
-                    read_scope.may_follow(path + index) and Path(path + index).is_file()
-                    for index in (".tbi", ".csi")
-                )
-            )
-            status[key][build] = {"file": path, "installed": indexed}
-    return status
+    return {
+        key: {
+            build: _annotation_build_status(reflib, key, build, extensions)
+            for build in builds
+        }
+        for key, _label, extensions, builds in ANNOTATION_DATA
+    }
+
+
+def _gnomad_release_status(reflib: str) -> dict[str, dict[str, dict[str, Any]]]:
+    """gnomAD state per release: 2.1.1 VCFs, or the v4.1 table (hg38 only)."""
+    return {
+        release: {
+            build: _annotation_build_status(reflib, "gnomad", build, extensions)
+            for build in (("hg38",) if release == "4.1" else ("hg19", "hg38"))
+        }
+        for release, extensions in GNOMAD_RELEASE_EXTENSIONS.items()
+    }
+
+
+def _annotation_build_status(
+    reflib: str, key: str, build: str, extensions: tuple[str, ...]
+) -> dict[str, Any]:
+    # downloads/ and ref/ as one place, ranked by extension, then the root.
+    candidates = [
+        *(
+            str(Path(directory, f"{key}_{build}{extension}"))
+            for extension in extensions
+            for directory in download_dirs(reflib)
+        ),
+        *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
+    ]
+    path = first_existing_file(p for p in candidates if read_scope.may_follow(p))
+    # bigWig files carry their own index; the rest need a tabix sidecar.
+    indexed = bool(path) and (
+        path.endswith(".bw")
+        or any(
+            read_scope.may_follow(path + index) and Path(path + index).is_file()
+            for index in (".tbi", ".csi")
+        )
+    )
+    return {"file": path, "installed": indexed}
 
 
 def _acmg_status(reflib: str) -> dict[str, Any]:

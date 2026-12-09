@@ -23,6 +23,7 @@
   import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
+  import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
@@ -31,7 +32,7 @@
   import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
-  import { activeWork } from "./jobs/rail.ts";
+  import { activeWork, sidebarLiveWork } from "./jobs/rail.ts";
   import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
   import {
     currentPath,
@@ -160,6 +161,7 @@
     if (remoteSession) remoteSignOut?.signOut(true);
   });
   const jobs = provideJobsStore(createJobsStore(jobsApi));
+  const progressClaims = provideProgressClaims();
   const refreshJobs = () => void jobs.refresh();
   const resolved = $derived(
     resolveAppRoute({
@@ -176,8 +178,8 @@
       dependencyFrom: dependency?.from,
     })
   );
-  const learning = $derived(resolved.learn !== null);
-  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
+  // Props from the route alone, so library and job refreshes don't rerun the lesson's focus restoration (#2381).
+  const learnRoute = $derived(learnLocation(route));
   const conversions = new SvelteMap<string, ConvertSubmission>();
   const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
@@ -268,6 +270,9 @@
 
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files, jobs.dismissed));
+  const sidebarWork = $derived(
+    sidebarLiveWork(rail, jobs, resolved, loadState, people, unassigned, batch.progress, progressClaims.ids)
+  );
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const activeRealigns = $derived(
@@ -629,7 +634,8 @@
   {unassigned}
   canAdd={canEdit}
   ready={loadState === "ready" && !jobs.disconnected}
-  computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+  disconnected={loadState === "error" || loadState === "unavailable" || jobs.disconnected}
+  {remote}
   onClose={viewerEntry ? returnFromViewer : undefined}
   bind:closeButton={viewerBack}
   bind:parentLink
@@ -646,15 +652,12 @@
       jobsRoute={!viewerEntry && parsed.jobsRoute}
       activeJobs={rail.count}
       attentionJobs={rail.attention}
-      running={rail.running && {
-        ...rail.running,
-        job: { ...rail.running.job, progress: jobs.progress(rail.running.job) },
-      }}
+      running={sidebarWork.running}
       personWork={rail.byPerson}
       canAdd={canEdit}
       learn={!!resolved.learn}
       access={viewerEntry ? "viewer" : parsed.access}
-      batchProgress={batch.progress}
+      batchProgress={sidebarWork.batchProgress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
       {compact}
       updateVersion={updates.visible?.availableVersion ?? undefined}
@@ -773,16 +776,12 @@
           {unassigned}
           open={installed && !remote ? openViewer : undefined}
         />
-      {:else if resolved.learn && learnModule}
-        {#await learnModule}
+      {:else if learnRoute}
+        <!-- An import with no reactive input: an {#await} that reruns remounts the lesson and moves focus (#2381). -->
+        {#await import("./routes/learn/LearnPage.svelte")}
           <p role="status">{learnText.loading}</p>
         {:then { default: LearnPage }}
-          <LearnPage
-            {...resolved.learn}
-            restoreScroll={learnTraversal}
-            scroller={() => main}
-            backLink={() => parentLink}
-          />
+          <LearnPage {...learnRoute} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
         {:catch}
           <p role="alert">{learnText.loadFailed}</p>
         {/await}

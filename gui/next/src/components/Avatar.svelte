@@ -2,20 +2,29 @@
   import { untrack } from "svelte";
   import { desktopLocation } from "../desktop-location.ts";
   import { initials, type Person } from "../library.ts";
-  import { acquirePersonPhoto, photoCacheKey, retainPersonPhoto, type PhotoLease } from "../person-photo.ts";
+  import {
+    acquirePersonPhoto,
+    DEFAULT_PHOTO_THUMB_SIZE,
+    photoCacheKey,
+    retainPersonPhoto,
+    type PhotoLease,
+    type PhotoThumbSize,
+  } from "../person-photo.ts";
 
   let {
     person,
+    size = DEFAULT_PHOTO_THUMB_SIZE,
     class: className = "",
     onDecodeError,
   }: {
     person: Pick<Person, "id" | "name" | "avatar">;
+    size?: PhotoThumbSize;
     class?: string;
     onDecodeError?: (failed: boolean) => void;
   } = $props();
 
   const location = desktopLocation();
-  const avatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar) : "");
+  const avatarKey = $derived(person.avatar ? photoCacheKey(person.id, person.avatar, size) : "");
   let photoUrl = $state<string | null>(null);
   let decodedKey = $state("");
   let failedKey = $state("");
@@ -23,6 +32,7 @@
   $effect(() => {
     const avatar = person.avatar;
     const personId = person.id;
+    const thumbSize = size;
     const key = avatarKey;
     const remote = location.remote();
 
@@ -32,7 +42,7 @@
       return;
     }
 
-    const cached = retainPersonPhoto(personId, avatar);
+    const cached = retainPersonPhoto(personId, avatar, thumbSize);
     if (cached) {
       photoUrl = cached.url;
       untrack(() => onDecodeError?.(failedKey === key));
@@ -43,7 +53,7 @@
     const controller = new AbortController();
     photoUrl = null;
     untrack(() => onDecodeError?.(false));
-    void acquirePersonPhoto(personId, avatar, remote, controller.signal)
+    void acquirePersonPhoto(personId, avatar, remote, controller.signal, thumbSize)
       .then((next) => {
         if (controller.signal.aborted) {
           next?.release();

@@ -6,7 +6,6 @@
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
   import Segmented from "../components/Segmented.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
   import Preflight from "./Preflight.svelte";
   import MicroarrayFormatMatrix from "./MicroarrayFormatMatrix.svelte";
   import { useMicroarrayResources } from "./microarray-resources.svelte.ts";
@@ -23,7 +22,7 @@
     hasAadrFormat,
     isVcf,
     microarrayOutputPreview,
-    unavailableFormats,
+    microarrayResourceError,
     type DnaAttempt,
     type DnaExportOptions,
     type DnaSubmission,
@@ -53,6 +52,7 @@
   );
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
+  let resending = $state(false);
   const resources = useMicroarrayResources({ onResourceUpdate: () => preflight.recheck() });
   const title = $derived(person ? message("next.guided.dna.personTitle", { person: person.name }) : text.dnaTest);
   const selectableFiles = $derived(
@@ -70,18 +70,35 @@
   const submission = $derived(submissions.get(input.trim()));
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
   const formatsError = $derived(
-    !locked && unavailableFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled }).length
-      ? message("next.data.dna-test.aadr-2m-needs-panel")
-      : undefined
+    submission?.state === "resend"
+      ? microarrayResourceError(submission.params.formats, {
+          aadr2mInstalled: resources.aadr2mInstalled,
+          checkFailed: resources.refreshFailed,
+        })
+      : !locked
+        ? microarrayResourceError(options.selected, {
+            aadr2mInstalled: resources.aadr2mInstalled,
+            checkFailed: resources.refreshFailed,
+          })
+        : undefined
   );
   const params = $derived(
     formatsError || (person && !selectableFiles.some((file) => file.path === input))
       ? undefined
       : dnaRequest({ input, ...options, aadr2mInstalled: resources.aadr2mInstalled })
   );
+  const preflightParams = $derived(
+    available !== "ready"
+      ? undefined
+      : !locked
+        ? params
+        : submission?.state === "resend" && !formatsError
+          ? submission.params
+          : undefined
+  );
   const preflight = usePreflight(
     () => "microarray",
-    () => (available === "ready" && !locked ? params : undefined)
+    () => preflightParams
   );
   const outputPreview = $derived(microarrayOutputPreview(activeSelected));
   const previewText = $derived(
@@ -194,7 +211,7 @@
 
   async function findSubmission() {
     const attempt = submission;
-    if (attempt?.state !== "uncertain") return;
+    if (resending || (attempt?.state !== "uncertain" && attempt?.state !== "resend")) return;
     const source = input.trim();
     submissions.set(source, { ...attempt, state: "checking" });
     try {
@@ -209,8 +226,36 @@
       });
     } catch (failure) {
       const missing = failure instanceof JobRequestError && failure.code === "unknown_job";
-      submissions.set(source, { ...attempt, state: missing ? "resend" : "uncertain" });
+      if (missing) await resources.refresh();
+      const current = submissions.get(source);
+      if (current?.state === "checking" && current.id === attempt.id) {
+        submissions.set(source, { ...attempt, state: missing ? "resend" : "uncertain" });
+      }
     }
+  }
+
+  async function resend() {
+    const source = input.trim();
+    const attempt = submission;
+    if (resending || attempt?.state !== "resend" || available !== "ready" || formatsError || !preflight.ready) return;
+    resending = true;
+    try {
+      const refreshed = await resources.refresh();
+      if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
+      if (
+        microarrayResourceError(attempt.params.formats, {
+          aadr2mInstalled: resources.aadr2mInstalled,
+          checkFailed: resources.refreshFailed || !refreshed,
+        })
+      ) {
+        return;
+      }
+      if (!(await preflight.verify())) return;
+      if (input.trim() !== source || submissions.get(source) !== attempt || available !== "ready") return;
+    } finally {
+      resending = false;
+    }
+    await submit(source, attempt, true);
   }
 </script>
 
@@ -250,7 +295,7 @@
   </details>
 
   <form onsubmit={run}>
-    <fieldset disabled={locked}>
+    <fieldset>
       <legend id="dna-test-formats-legend">{message("next.ui.guided.dnaTest.which-formats-do-you-need")}</legend>
       <MicroarrayFormatMatrix
         id="dna-test-formats"
@@ -283,7 +328,7 @@
             label={message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}
             value={options.strand}
             options={[
-              { value: "", label: "Server default" },
+              { value: "", label: message("next.ui.guided.dnaTest.default") },
               { value: "keep", label: "Keep" },
               { value: "no-call", label: "Leave blank" },
             ] as const}
@@ -377,11 +422,13 @@
       <p role="status">{message("next.ui.guided.dnaTest.looking-for-the-submitted-job")}</p>
     {:else if submission?.state === "resend"}
       <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
+      {#if !demo}<button type="button" disabled={resending} onclick={findSubmission}>
+          {message("next.ui.guided.dnaTest.find-submitted-job")}
+        </button>{/if}
       <button
         type="button"
-        onclick={() => {
-          if (submission?.state === "resend") void submit(input.trim(), submission, true);
-        }}
+        disabled={resending || available !== "ready" || Boolean(formatsError) || !preflight.ready}
+        onclick={() => void resend()}
       >
         {message("next.ui.guided.dnaTest.resend-export")}
       </button>
@@ -401,7 +448,6 @@
             {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
           </small>
           <small class="guided-destination">{message("next.context.exportDestination")}</small>
-          {#if !locked}<EstimateSummary check={preflight} />{/if}
         {/if}
         {#if available === "checking"}<small role="status">
             {message("next.ui.guided.dnaTest.checking-export-availability")}
@@ -421,8 +467,13 @@
           >
             {message("next.ui.guided.dnaTest.try-again")}
           </button>
-        {:else if !locked && hasOutputs}
-          {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
+        {:else if (!locked || submission?.state === "resend") && hasOutputs}
+          {#if !formatsError && (submission?.state === "resend" || params)}<Preflight
+              check={preflight}
+              op="microarray"
+              compact
+              part="summary"
+            />
           {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
         {/if}
       </section>

@@ -23,7 +23,6 @@ from wgsextract_cli.core.optional_tools import (
     install_environment,
 )
 from wgsextract_cli.core.readiness.model import MISSING, UNSUPPORTED, Item
-from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.tool_catalog import platform_unavailable_tools
 from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 
@@ -155,15 +154,14 @@ def caller_diagnostics(
                 deepvariant_items,
             )
 
-            header = _alignment_header(reads)
-            rows = header_sequences(header)
-            lengths = {
-                row["SN"]: int(row["LN"])
-                for row in rows
-                if "SN" in row and row.get("LN", "").isdigit()
-            }
             ref = (
-                local_reference(params.ref, reads, lengths, rows, guard)[0]
+                local_reference(
+                    params.ref,
+                    reads,
+                    _alignment_header(reads),
+                    guard,
+                    operation="vcf/deepvariant",
+                ).fasta
                 if reads
                 else None
             )

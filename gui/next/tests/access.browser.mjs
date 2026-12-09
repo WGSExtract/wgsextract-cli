@@ -8,7 +8,7 @@ import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
 
 test(
-  "Phone access shows no pairing controls and the demo viewer does not pretend to have local tracks",
+  "Phone access points to Remote access in Settings with no pairing spec card and the demo viewer does not pretend to have local tracks",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -22,8 +22,10 @@ test(
     const phone = page.getByRole("link", { name: "Phone access" });
     await page.getByRole("heading", { name: "Phone access" }).waitFor();
     assert.equal(await phone.getAttribute("aria-current"), "page");
-    await page.getByText("Not available yet").waitFor();
-    await page.getByText(/no public port forwarding or cloud relay/).waitFor();
+    await page.getByText("Sign in from other devices").waitFor();
+    assert.equal(await page.getByText(/What phone pairing would require/).count(), 0);
+    const settingsLink = page.locator("main").getByRole("link", { name: "Open Remote access in Settings" });
+    assert.equal(await settingsLink.getAttribute("href"), "/next/settings");
     assert.equal(await page.locator("main").getByRole("button").count(), 0);
     assert.equal(await page.getByRole("switch").count(), 0);
 
@@ -123,6 +125,55 @@ test(
     const dialog = page.getByRole("dialog", { name: "Review fix" });
     await dialog.getByRole("button", { name: /Review missing index/ }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/next/viewer");
+  }
+);
+
+test(
+  "#2368: the viewer asks for each online-only file it names and approves only those paths",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    const file = {
+      id: "c".repeat(64),
+      name: "cloud.bam",
+      kind: "BAM",
+      location: "/allowed/cloud.bam",
+      size_bytes: 200,
+      status: "online_only",
+    };
+    const index = "/refs/hg38.fa.fai";
+    await page.route(/\/v1\/library\?/, (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [file] } })
+    );
+    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+    const approvals = [];
+    await page.route("**/api/viewer/open-context", (route) => {
+      const approved = route.request().postDataJSON().approvedOnlineOnly;
+      approvals.push(approved);
+      return route.fulfill({
+        json: approved.includes(index)
+          ? { problem: "trackMissing" }
+          : { problem: "trackOnlineOnly", fileName: "hg38.fa.fai", onlineOnlyPaths: [index] },
+      });
+    });
+    await page.goto(`${url}/next/viewer`);
+    await page.getByRole("button", { name: "Open cloud.bam in genome viewer" }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.locator("main").getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/hg38\.fa\.fai/).waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page
+      .getByRole("alert")
+      .getByText(/was moved/)
+      .waitFor();
+    assert.deepEqual(approvals, [[file.location], [file.location, index]]);
   }
 );
 

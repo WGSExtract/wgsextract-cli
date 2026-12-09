@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import math
 import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from threading import BoundedSemaphore, Lock, Timer
 from typing import Any
 
 WRITE_TIMEOUT_SECONDS = 10.0
+_DRAIN_CHUNK_BYTES = 8192
 
 
 class LimitedHTTPServer(ThreadingHTTPServer):
@@ -62,6 +64,7 @@ class LimitedHTTPServer(ThreadingHTTPServer):
 class LimitedHandler(BaseHTTPRequestHandler):
     server: LimitedHTTPServer
     response_started = False
+    body_read = False
 
     def setup(self) -> None:
         super().setup()
@@ -73,6 +76,7 @@ class LimitedHandler(BaseHTTPRequestHandler):
 
     def handle_one_request(self) -> None:
         self.response_started = False
+        self.body_read = False
         self.connection.settimeout(None)
         self._start_input(self.server.header_timeout_seconds)
         try:
@@ -81,6 +85,7 @@ class LimitedHandler(BaseHTTPRequestHandler):
             self._finish_input()
 
     def read_body(self, length: int, *, timeout: float) -> bytes:
+        self.body_read = True
         self.connection.settimeout(None)
         self._start_input(timeout)
         try:
@@ -90,6 +95,39 @@ class LimitedHandler(BaseHTTPRequestHandler):
         if expired:
             raise ConnectionAbortedError("Request body deadline expired.")
         return raw
+
+    def drain_body(self, length: int, *, timeout: float) -> None:
+        if self.body_read or length <= 0:
+            return
+        self.body_read = True
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        try:
+            previous_timeout = self.connection.gettimeout()
+        except OSError:
+            return
+        remaining = length
+        deadline = time.monotonic() + timeout
+        try:
+            while remaining > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(min(remaining, _DRAIN_CHUNK_BYTES))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                self.connection.settimeout(previous_timeout)
+            except OSError:
+                pass
 
     def end_headers(self) -> None:
         self.connection.settimeout(WRITE_TIMEOUT_SECONDS)

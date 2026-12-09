@@ -13,6 +13,8 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+ROOT = Path(__file__).resolve().parents[1]
+
 # Keep the synthetic fixtures; these suites require no downloaded sample data.
 SUITES = {
     "tests/test_contamination.py": ("verifybamid2", ""),
@@ -44,7 +46,9 @@ def selected_suites(selection: str) -> list[str]:
     return [test for test in SUITES if test in targets]
 
 
-def routed_suites(paths: list[str], selection: list[str] | str) -> list[str]:
+def routed_suites(
+    paths: list[str], selection: list[str] | str, *, repository: Path = ROOT
+) -> list[str]:
     """Workflow/runner edits exercise their own fixtures, not the OS matrix."""
     if any(
         path
@@ -58,10 +62,12 @@ def routed_suites(paths: list[str], selection: list[str] | str) -> list[str]:
         }
         for path in paths
     ):
-        return list(SUITES)
-    return selected_suites(
-        selection if isinstance(selection, str) else json.dumps(selection)
-    )
+        candidates = list(SUITES)
+    else:
+        candidates = selected_suites(
+            selection if isinstance(selection, str) else json.dumps(selection)
+        )
+    return [test for test in candidates if (repository / test).is_file()]
 
 
 def require_executed(report: Path) -> None:

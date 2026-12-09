@@ -1,15 +1,19 @@
 <script lang="ts">
   import { Download, ListTodo } from "@lucide/svelte";
+  import WgseIcon from "../icons/WgseIcon.svelte";
   import { initials } from "../library.ts";
+  import { jobIcon } from "./details.ts";
 
-  let { people, download }: { people: { id: string; name: string }[]; download: boolean } = $props();
+  let { people, download, op }: { people: { id: string; name: string }[]; download: boolean; op?: string } = $props();
+  const icon = $derived(jobIcon(op));
 </script>
 
 <span class="job-identity" aria-hidden="true">
-  {#if download}<Download size={17} />
+  {#if download}<Download size={16} />
   {:else if people.length}
     {#each people.slice(0, 2) as person (person.id)}<span class="job-avatar">{initials(person.name)}</span>{/each}
-  {:else}<ListTodo size={17} />{/if}
+  {:else if icon}<WgseIcon name={icon} size={16} />
+  {:else}<ListTodo size={16} />{/if}
 </span>
 
 <style>

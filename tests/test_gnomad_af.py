@@ -1,6 +1,7 @@
 """Exercise gnomAD v4.1 setup and annotation against local VCFs (#1419)."""
 
 import gzip
+import os
 import subprocess
 from pathlib import Path
 
@@ -380,3 +381,22 @@ def test_2194_gnomad_v4_refuses_symlinked_contig_part_and_partial(
             gnomad_af.build_gnomad_af(str(library), download=True)
         with pytest.raises(WGSExtractError, match="symbolic link"):
             gnomad_af._open_part_nofollow(completed, write=False)
+
+
+def test_2364_gnomad_partial_with_another_hard_link_is_not_truncated(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    outside = tmp_path_factory.mktemp("outside") / "secret.txt"
+    outside.write_bytes(b"do-not-touch")
+    partial = tmp_path / "chr1.tsv.gz.partial"
+    try:
+        os.link(outside, partial)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(WGSExtractError, match="hard link"):
+        gnomad_af._open_part_nofollow(partial, write=True)
+
+    assert outside.read_bytes() == b"do-not-touch"

@@ -118,9 +118,13 @@ def apply_origin_batch(
             prepared, affected_folders = prepare_origin_updates(
                 group_fids, origin, scanned, guard
             )
-            saved, save_error = _save_origin_catalogs(prepared, group_fids, scanned)
-            if save_error is not None and not saved:
+            saved, touched, save_error = _save_origin_catalogs(
+                prepared, group_fids, scanned
+            )
+            if save_error is not None and not saved and not touched:
                 raise save_error
+            # Re-read every catalog this edit touched, the saved ones too
+            # when a later save failed.
             refresh_mygenomes_overlays(
                 scanned,
                 [pid] if pid is not None else (),
@@ -128,26 +132,30 @@ def apply_origin_batch(
                 folders=affected_folders,
             )
             all_overlays = scanned.all_overlays()
-            # A file its catalogs now record with this origin has changed; any
-            # other needs library.json, so counts only once that is written.
+            # A file its catalogs now record with this origin has changed, even
+            # when one of its catalogs failed to save (another catalog's record
+            # decides it); any other needs library.json, so counts only once
+            # that is written.
             done = [
                 fid
-                for fid in saved
-                if explicit_catalog_origin(scanned.locations[fid], all_overlays)
+                for fid in group_fids
+                if (fid in saved or fid in touched)
+                and explicit_catalog_origin(scanned.locations[fid], all_overlays)
                 == origin
             ]
-            before = {fid: registry.origins.get(fid) for fid in saved}
-            for fid in saved:
-                if fid in done:
-                    registry.origins.pop(fid, None)
-                else:
-                    registry.origins[fid] = origin
-            try:
-                write_registry()
-            except BaseException:
-                _restore_origin_marks(registry, before)
-                raise
-            done = saved
+            if saved:
+                before = {fid: registry.origins.get(fid) for fid in saved}
+                for fid in saved:
+                    if fid in done:
+                        registry.origins.pop(fid, None)
+                    else:
+                        registry.origins[fid] = origin
+                try:
+                    write_registry()
+                except BaseException:
+                    _restore_origin_marks(registry, before)
+                    raise
+                done = [fid for fid in group_fids if fid in saved or fid in done]
             if save_error is not None:
                 raise save_error
         except (OSError, RequestError) as error:
@@ -188,12 +196,13 @@ def _save_origin_catalogs(
     prepared: list[PreparedCatalogSave],
     file_ids: list[str],
     scanned: ResolvedScan,
-) -> tuple[list[str], OSError | RequestError | None]:
+) -> tuple[list[str], list[str], OSError | RequestError | None]:
     """Save one person's origin changes, catalog by catalog.
 
-    Returns the files whose every catalog now holds the change, and the error
-    that stopped the saves: a file whose records span several catalogs is
-    applied only once all of them are saved.
+    Returns the files whose every catalog now holds the change, the files
+    only some of whose catalogs do, and the error that stopped the saves: a
+    file whose records span several catalogs is saved only once all of them
+    are, but a saved one may already decide its origin.
     """
     folders_by_fid = {
         fid: {
@@ -207,11 +216,18 @@ def _save_origin_catalogs(
         for fid in file_ids
     }
     pending = {path_key(item.mg_entry.folder) for item in prepared}
+    committed: set[str] = set()
     for item in prepared:
         try:
             save_catalog(item)
         except (OSError, RequestError) as error:
             done = [fid for fid in file_ids if not folders_by_fid[fid] & pending]
-            return done, error
+            touched = [
+                fid
+                for fid in file_ids
+                if fid not in done and folders_by_fid[fid] & committed
+            ]
+            return done, touched, error
         pending.discard(path_key(item.mg_entry.folder))
-    return list(file_ids), None
+        committed.add(path_key(item.mg_entry.folder))
+    return list(file_ids), [], None

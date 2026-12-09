@@ -20,7 +20,9 @@ from scripts.ci_test_dependencies import (
     docs_test_targets,
     gui_python_readers,
     is_test_filename,
+    repository_guard_targets,
     schema_path,
+    target_exists,
     test_inputs,
 )
 
@@ -28,12 +30,16 @@ SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
 NATIVE_UPSTREAM_TEST = "tests/test_ci_native_upstream.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
+    "tests/test_ci_bugfix_policy.py",
+    "tests/test_ci_bugfix_red_green.py",
+    "tests/test_ci_bugfix_verdict.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
     "tests/test_ci_selection.py",
     "tests/test_ci_repository_paths.py",
     "tests/test_ci_pr_metadata.py",
     "tests/test_github_actions_policy.py",
+    "tests/test_macos_runner_policy.py",
     "tests/test_ci_installlab_apt.py",
     "tests/test_ci_codeql_scope_policy.py",
     "tests/test_ci_main_dedupe_policy.py",
@@ -41,6 +47,7 @@ CI_TESTS = (
     "tests/test_workflow_paths.py",
     SITE_SOURCE_TEST,
     "tests/test_python_size.py",
+    "tests/test_ci_tighten_size_ceilings.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
     "tests/test_ci_certify.py",
@@ -57,6 +64,7 @@ CI_TESTS = (
     "tests/test_ci_auto_merge_watch.py",
     "tests/test_ci_release_latest.py",
     "tests/test_ci_release_gate.py",
+    "tests/test_ci_release_gate_reuse.py",
     "tests/test_ci_capacity.py",
     "tests/test_ci_cache_prune.py",
     "tests/test_ci_efficiency_report.py",
@@ -93,6 +101,22 @@ CLI_PARSER = APP_PREFIX + "cli.parser"
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
+HELP_INDEX = APP_PREFIX + "cli.help_index"
+PACKAGE_SMOKE_FILES = frozenset(
+    {
+        "pyproject.toml",
+        "scripts/build_package_artifacts.py",
+        "scripts/gen_server_openapi.py",
+        "scripts/package_smoke.py",
+    }
+)
+PACKAGE_SMOKE_ROOT_MODULES = (
+    "scripts.build_package_artifacts",
+    "scripts.gen_server_openapi",
+    HELP_INDEX,
+    CLI_MAIN,
+)
+PACKAGE_SMOKE_PREFIXES = ("src/wgsextract_cli/", "scripts/")
 
 
 def ci_path(path: str) -> bool:
@@ -454,6 +478,11 @@ def select_tests(
         for target in docs_test_targets(paths, repository=root)
         if target.split("::")[0] in tests
     }
+    selected.update(
+        test
+        for test in repository_guard_targets(paths, repository=root)
+        if test in tests
+    )
     changed_modules: set[str] = set()
     ci_modules: set[str] = set()
     inputs = test_inputs(root)
@@ -493,6 +522,7 @@ def select_tests(
             if ci_path(path)
             or test not in CI_TESTS
             or test in EXPLICIT_TEST_INPUTS.get(path, ())
+            or test in TOOL_CONFIG_READERS.get(path, ())
         }
         if path.startswith("gui/") and path.endswith(".py"):
             readers.update(
@@ -546,16 +576,20 @@ def ready_test_selection(
         return selection
     from scripts.ci_test_tiers import fast_test
 
-    known = select_tests(paths, repository=repository, known_only=True)
+    root = repository.resolve()
+    known = select_tests(paths, repository=root, known_only=True)
     assert isinstance(known, list)
     return sorted(
-        set(known)
-        | {test for test in selection_context(repository).tests if fast_test(test)}
+        set(known) | {test for test in selection_context(root).tests if fast_test(test)}
     )
 
 
 def os_selection(
-    paths: list[str], selection: list[str] | str, *, cli: bool
+    paths: list[str],
+    selection: list[str] | str,
+    *,
+    cli: bool,
+    repository: Path = ROOT,
 ) -> dict[str, list[str] | str]:
     if cli:
         return dict.fromkeys(OS_WORKFLOWS, selection)
@@ -564,11 +598,41 @@ def os_selection(
     for os, workflow in OS_WORKFLOWS.items():
         smoke = workflow in paths or ".github/workflows/os_tests.yml" in paths
         # The supervisor exercises native Windows jobs and POSIX process groups.
-        result[os] = [
+        candidates = [
             *(SMOKE_TESTS if smoke else ()),
             *([REMOTE_CERTIFICATION_TEST] if remote else []),
         ]
+        result[os] = [test for test in candidates if target_exists(test, repository)]
     return result
+
+
+def package_smoke_required(paths: list[str], *, repository: Path = ROOT) -> bool:
+    """True when build config, build hooks, CLI entry point, or reached modules changed."""
+    if any(path in PACKAGE_SMOKE_FILES for path in paths):
+        return True
+    python_paths = [path for path in paths if path.endswith(".py")]
+    if not python_paths:
+        return False
+    root = repository.resolve()
+    graph = import_graph(root)
+    by_path = selection_context(root).by_path
+    reached: set[str] = set()
+    for root_module in PACKAGE_SMOKE_ROOT_MODULES:
+        if root_module in graph.files:
+            reached.update(graph.reaches(root_module, imports_only=True))
+    unsafe_hook = bool(reached & graph.unsafe)
+    for path in python_paths:
+        module = by_path.get(path)
+        if module is not None:
+            if module in reached:
+                return True
+            if unsafe_hook and path.startswith(PACKAGE_SMOKE_PREFIXES):
+                return True
+        elif path.startswith(PACKAGE_SMOKE_PREFIXES):
+            # Deleted or moved package/script modules fail open so broken
+            # hook or entry-point imports are caught before release.
+            return True
+    return False
 
 
 def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
@@ -577,18 +641,14 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
         [path for path in paths if ci_path(path)], repository=repository
     )
     if isinstance(selected, str):
-        return list(CI_TESTS)
-    if (
-        any(
-            path.startswith(("native/", "packaging/")) and not path.endswith(".md")
-            for path in paths
-        )
-        and (repository / NATIVE_UPSTREAM_TEST).is_file()
-    ):
+        return [test for test in CI_TESTS if target_exists(test, repository)]
+    if any(
+        path.startswith(("native/", "packaging/")) and not path.endswith(".md")
+        for path in paths
+    ) and target_exists(NATIVE_UPSTREAM_TEST, repository):
         selected = sorted({*selected, NATIVE_UPSTREAM_TEST})
-    if (
-        SITE_SOURCE_VALIDATORS.intersection(paths)
-        and (repository / SITE_SOURCE_TEST).is_file()
+    if SITE_SOURCE_VALIDATORS.intersection(paths) and target_exists(
+        SITE_SOURCE_TEST, repository
     ):
         return sorted({*selected, SITE_SOURCE_TEST})
     return selected

@@ -303,6 +303,56 @@ and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
 
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed. For a VCF whose header names no build, preflight
+checks the FASTA the job would guess and warns (`reference_unconfirmed`),
+since the job reads the VCF's records for its build and may use another.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA, it names
+the online-only files of every FASTA the job may use. Only if it can't list a
+folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
+file, does it refuse the job (409 `reference_unconfirmed`) until the
+unconfirmed reference is approved as described below.
+
+A job that would read online-only files is refused with 409
+`file_online_only`. Its body adds `online_only`, with the file names in
+`files` and a `digest` of the list; `POST /v1/estimate` returns the same
+digest as `online_only_digest`. To approve, send `allow_online_only=1` with
+`online_only_digest` set to that digest. Admission lists the files again for
+the approving request and refuses it with the new list and digest unless the
+list is unchanged, so a file that went online-only in between, a different
+FASTA or a moved file is never approved without being shown
+([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375)). Reruns,
+alternate output folders and analysis batches take the same parameters; a
+batch's digest covers the online-only files of all its jobs.
+
+The digest also covers every folder or manifest that left one of a job's
+FASTAs unconfirmed. `online_only` names them in `references`, and the
+estimate returns the same names as `online_only_references`. A job with only
+that issue is refused with 409 `reference_unconfirmed`, whose `online_only`
+has no `files`. A job with both is refused with one `file_online_only` that
+names its files and references under one digest, and its message also
+explains the unconfirmed FASTA. So `allow_online_only=1` without the digest
+approves nothing, and a reference that became unconfirmed after the person
+approved the list is shown again before the job runs
+([#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
+
+The approval covers only the files admission named. Reference discovery during the job skips other online-only
+FASTAs and indexes and doesn't check their download checksums. When admission
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user approved
+it anyway, a tool may still read the FASTA the job selects
+([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
+admission doesn't read, admission names every online-only FASTA the job may
+use. `reads align` and `reads realign` stop with an error rather than align to
+an online-only FASTA from a library folder, which admission can't name; choose
+that FASTA as `ref` instead.
+
+The approval doesn't yet cover other files a job reads from the reference
+library, such as annotation files or a VEP cache: an online-only one is
+downloaded when the job reads it.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
@@ -685,6 +735,10 @@ beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
 
+On Windows and macOS, library scans don't open files marked online-only by
+the filesystem. Library imports refuse a selected online-only file; make it
+available on this device before adding it.
+
 The local view includes a `selection` on a listed file if it can be
 registered through an explicit browse root. It has the same root ID,
 root-relative path and file version as a browse result; pass them with the
@@ -744,6 +798,28 @@ without making another edit.
 - To remove a person, send `{version, confirmed: true}` to their removal
   route. Their files become unassigned, and the same folder group doesn't
   recreate the person automatically. No genome files or results are deleted.
+- To also delete a person's generated outputs, the server must allow
+  destructive requests. Preview them with `removable-outputs`, then send
+  `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
+  removal route. Lab files are never deleted. Each output is first moved
+  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
+  the file you reviewed is deleted; a file swapped in meanwhile is put back
+  under its name (409 `library_changed`). If that name has been taken again,
+  the file stays in the quarantine folder and the error
+  (500 `delete_restore_failed`) says where it is. If the server stops
+  mid-deletion, the next deletion in that folder puts leftovers back, or
+  logs a warning naming any it can't. A deletion still running in another
+  server process holds a lock on its slot (`<id>.lock` beside it), and its
+  file is never put back. You can also move them back yourself
+  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
+  only to the user running the server (mode 0700, or on Windows an
+  owner-only access list that inherits nothing from the output folder).
+  Nothing is put back from a quarantine folder that another user owns or
+  can change, and deletions in that folder fail (500 `delete_failed`,
+  naming it) until you check and remove it. On a drive that can't restrict
+  folder access, such as a FAT or exFAT drive on Windows, each output is
+  checked once more and deleted by name instead, with a warning in the
+  server log; there, a file swapped in at that moment can still be deleted.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on

@@ -210,6 +210,23 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   **Hide generated files** toggle, and per-file menu actions to toggle origin
   or move a file to another person
   ([#2307](https://github.com/WGSExtract/wgsextract-cli/pull/2307)).
+- Display detected person photos in the New UI sidebar and person page header with initials fallback, HEIC browser-decode fallback note, and **Choose photo…** / **Remove photo** controls on the person page ([#2191](https://github.com/WGSExtract/wgsextract-cli/issues/2191)).
+- New UI Library now supports recursively scanning an allowed folder into
+  reviewable person and file proposals with **Find genome files in a folder**
+  in `#add` (with Add selected, Add all,
+  Dismiss, and a clear limit notice when more files exist), reusing the
+  existing `mygenomes scan` grouping without a 20-file import ceiling
+  ([#2198](https://github.com/WGSExtract/wgsextract-cli/issues/2198)).
+- New UI Library and `#add` now let you create a named empty person (with
+  optional relationship and note) before genome files exist
+  ([#2198](https://github.com/WGSExtract/wgsextract-cli/issues/2198)).
+- Added person and file metadata management in the New UI Library matching
+  Classic's My Genomes entry editor: edit `First tested` on a person, set a
+  person's default alignment/VCF/FASTQ file, toggle files between Lab and
+  Generated roles, select multiple files on a person page for batch origin
+  updates or batch unlisting, and optionally delete verified generated outputs
+  with an explicit off-by-default confirmation showing exact file paths when
+  removing a person ([#2199](https://github.com/WGSExtract/wgsextract-cli/issues/2199)).
 
 ### Changed
 - Bump the bundled WGSExtract CLI installer target to `v0.15.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.15.0)).
@@ -372,6 +389,57 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   `microarray` / `genotyping result` and from `Proportions` / `Estimate
   proportions` to `Ancestral Roots (an Admixture calculator)` / `Estimate
   Mixture` ([#2307](https://github.com/WGSExtract/wgsextract-cli/pull/2307)).
+- Online-only Windows cloud files (OneDrive Files On-Demand placeholders) are
+  now shown with an **Online only** state in the Library, file picker, and
+  Classic My Genomes table without triggering downloads. Actions that need
+  contents prompt to make the file available on the device first, and opening
+  an online-only file in the viewer or running a tool requires explicit
+  confirmation before downloading
+  ([#2223](https://github.com/WGSExtract/wgsextract-cli/issues/2223)).
+- Sidebar, library table, and person header avatars now request size-bounded
+  thumbnails (`64` px and `256` px). When the server can't make thumbnails, the
+  app downloads the original photo once and shrinks it in the browser for both
+  sizes. A large photo the browser can't shrink, such as HEIC outside Safari, is
+  kept in memory only while it's on screen and is revalidated from the browser
+  cache when shown again ([#2218, person photo thumbnails](https://github.com/WGSExtract/wgsextract-cli/issues/2218)).
+- Rewrote New UI messages, errors and labels to describe the person’s task and
+  the fix instead of internal architecture details such as the job server, CLI,
+  runtime, bundle, recipe or preview (#2281).
+- Show the New UI top-bar connection status only for exceptional states
+  (disconnected or remote sessions) while keeping status announcements
+  accessible for assistive technology (#2284).
+- Replaced the duplicate unlabelled Jobs count pill in the New UI sidebar with
+  a single active-job count alongside a warning indicator for jobs needing
+  attention (#2284).
+- Removed the permanent `Mandatory` tags from rows in Settings → Tools;
+  required-tool health remains summarized above the table (#2284).
+- Mapped every operation, schema field and enum value in the New UI through the
+  localized string catalog (including established sequencing platform and build
+  names) and failed closed to generic labels instead of showing raw identifiers
+  or CLI help text (#2282).
+- Labelled fields that several tools share by what they do in each tool, for
+  example the Y-DNA option that bypasses the female-sample safeguard, and kept
+  the safety warnings, such as the haplogroup bias of assuming reference bases,
+  in localized help (#2282).
+- Kept the restrictions and caveats from each tool's command-line help in the
+  New UI field help, for example that treating missing pharmacogene positions as
+  reference is only for whole-genome variant files and can't be combined with a
+  matching alignment (#2282).
+- Removed “offline” from New UI action labels (*Run again*, *Resume*,
+  *Start in this folder*, *Verified*, and *Automatic*), moving the local-only
+  distinction into help text where relevant while leaving network consent
+  prompts unchanged (#2283).
+- De-duplicated repeated privacy and no-download reassurances across New UI
+  screens so the reassurance appears once on Library and in Learn › Privacy
+  (#2283).
+- Replaced the New UI cyan-to-magenta progress bar gradient with a solid primary
+  fill, switched dark-mode primary buttons from bright cyan to a high-contrast
+  light neutral, and consolidated theme tokens into `v2-tokens.css` with unused
+  tokens removed (#2289).
+- Standardised New UI icons to 16 px (inline) and 18 px (navigation, headings
+  and notices), replaced the Terminal icon on Jobs with a task-list icon,
+  reserved the Wrench icon for file-fix actions instead of Tools, and used the
+  WGS Extract genomics icons in Common tasks and Jobs cards (#2289).
 
 ### Fixed
 - Switching between alternative inputs in All tools clears incompatible fields and names what changed. Imputation no longer keeps a manually entered BAM when you select a Library VCF.
@@ -444,9 +512,139 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   lost, truncated, or fails to parse instead of leaving it active until backend
   expiry.
 - Classic UI config saves now replay automatically if a bundle replacement fails after rejecting them with HTTP 412, and unexpected stale-generation 412 errors on prechecks, config loads, action requests, and streams now display the reload banner.
+- The New UI Library now still lists everyone when one person's
+  `genome-config.toml` in the shared My Genomes library can't be read: that
+  person's files are listed from their folder with a warning, and deleting
+  generated outputs stays blocked until the catalog is fixed
+  ([#2264](https://github.com/WGSExtract/wgsextract-cli/issues/2264)).
+- The remote sign-in page now uses the browser's language
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- **Settings → Remote access** refreshes the signed-in device list every 10
+  seconds, so a device that signs in while Settings is open can be signed out
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- When a device sign-out can't be saved, **Settings → Remote access** keeps
+  showing it with **Sign out all devices** to try again, even when no device
+  is signed in any more
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The remote access password fields accept at most 256 characters, and a
+  password the app refuses shows the length limit instead of a generic error
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The privacy guide explains why the desktop address must never sit behind a
+  reverse proxy, and how to put HTTPS in front of the remote listener
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- Deleting generated outputs in the Library stays blocked while the My
+  Genomes folder can't be opened, and a lab mark in a catalog deep inside an
+  older genome folder now protects its file. A folder scan keeps the lab
+  marks you set in the Library. Unlisting a file that another person's
+  catalog calls generated keeps it protected and restorable if saving the
+  Library fails partway, and a lab/generated change across several catalogs
+  now names the files it did and didn't change when one save fails
+  ([#2275](https://github.com/WGSExtract/wgsextract-cli/issues/2275)).
+- Classic view no longer persists the My Genomes **Results Folder** scan path
+  or its transient proposal selection/removal lists in `state.json`, preventing
+  stale `Not found` errors after a previously scanned folder is renamed, moved
+  or disconnected. Added a **Close** button to **Proposed Entries** to clear
+  the scan folder and dismiss the proposals pane.
+- When turning on remote access or changing its password fails and the
+  previous settings can't be restored, **Settings → Remote access** now says
+  the settings file changed only when it did, including when that happens
+  just as remote access is being turned off, and otherwise says that
+  config.toml still has remote access on
+  ([#2334](https://github.com/WGSExtract/wgsextract-cli/issues/2334)).
+- Reference data now offers Verify, Remove and Update for gnomAD only when
+  the selected release is installed; with only v2.1.1 installed, choosing
+  v4.1 offers Install
+  ([#2247, gnomAD state per release](https://github.com/WGSExtract/wgsextract-cli/issues/2247)).
+- Readable job and tool receipt links now resolve short job IDs against the
+  union of listed and cached jobs so an 8-character prefix collision fails as
+  ambiguous instead of opening a different job
+  ([#2279](https://github.com/WGSExtract/wgsextract-cli/issues/2279)).
+- Learn in the New UI no longer reloads the lesson or moves keyboard focus back
+  to its heading when the library or job list refreshes, so a focused term
+  keeps its definition open while jobs run
+  ([#2381](https://github.com/WGSExtract/wgsextract-cli/issues/2381)).
+- Re-check resource readiness before resending an uncertain job submission in
+  Tools, DNA-test export, guided Convert, and alternate-output recovery,
+  blocking replay with the normal readiness message and install/repair action
+  while keeping the original job ID, settings, and job lookup available
+  ([#2238](https://github.com/WGSExtract/wgsextract-cli/issues/2238)).
+- The genome viewer now reads only the online-only files it named and you
+  approved. Approving one file no longer lets reference discovery read, and on
+  Windows download, other references' online-only files. When the viewer needs
+  another online-only file, such as the chosen reference or its index, it asks
+  for that file by name, and continues once you approve it
+  ([#2368](https://github.com/WGSExtract/wgsextract-cli/issues/2368)).
+- Confirming a job's online-only files now covers only the files the dialog
+  listed. If the job's online-only files change before it starts, for example
+  because another file became online-only, the app shows the dialog again
+  with the new list and says what changed, instead of starting the job. The
+  dialog also names the reference FASTA the job couldn't confirm, which
+  continuing approves too
+  ([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375),
+  [#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
+- In Tools, starting a job after recovering an uncertain dry run now runs a
+  fresh readiness check and submits the real operation with your settings
+  instead of repeating another dry run
+  ([#2376](https://github.com/WGSExtract/wgsextract-cli/issues/2376)).
+- Signing out one remote device after the remote sessions file failed to load
+  no longer signs out every other device. A sessions file that can't be read or
+  is damaged is no longer treated as empty: signing out one device and remote
+  sign-in now fail with an error and leave the file unchanged, and the next
+  request reads it again. Settings says when the file can't be read, and Sign
+  out all devices, turning remote access on or off, and changing its password
+  replace the file with an empty list, which signs out every device in it
+  ([#2377](https://github.com/WGSExtract/wgsextract-cli/issues/2377)).
+- When Sign out all devices can neither read the remote sessions file nor
+  replace it, the devices in that file stay signed out once it can be read
+  again. The app keeps the sign-out until the file is replaced, and, when it
+  can write a small marker file beside the sessions file, keeps it across a
+  restart too. Settings shows the sign-out as waiting to be saved, and
+  selecting Sign out all devices again retries it
+  ([#2398](https://github.com/WGSExtract/wgsextract-cli/issues/2398)).
+- Genome viewer online-only approval retries now pass approved paths through a
+  private temporary file (`--approved-online-only-file`) instead of inline
+  command-line arguments, preventing retries with many long paths from hitting
+  the Windows 32,767-character command-line limit
+  ([#2404](https://github.com/WGSExtract/wgsextract-cli/issues/2404)).
 
 ### Security
 - Restricted pages and endpoints that embed or serve the desktop API token to trusted local desktop requests, and limited signed-in remote sessions to browsing the Library and viewing or downloading results within allowed folders while refusing job submission, settings changes, and removals.
+- Signing a device out, **Sign out all devices**, and signing out on the
+  device itself now report success only once the sign-out is saved, so
+  restarting the app can't sign that device back in after a failed save
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- If turning on remote access or changing its password fails and the previous
+  settings can't be restored, remote access is turned off instead of staying
+  on with the remote listener stopped. If even that can't be saved, or the
+  settings file changed in the meantime, the remote listener stays stopped
+  and remote devices can't sign in or use a session on any address the app
+  listens on, including the main address of a `--host 0.0.0.0` launch,
+  until you change remote access in Settings. Settings says that
+  config.toml may still have remote access on with the password you just
+  entered
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- The remote listener now updates at launch, after loading a bundle, and after
+  moving the workspace in turn with **Settings → Remote access** changes, so
+  it can't reopen just after you turn remote access off
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- Signed-in remote devices can no longer pass extra query parameters through
+  the person photo route
+  ([#2273](https://github.com/WGSExtract/wgsextract-cli/issues/2273)).
+- A device you signed out can no longer sign back in when the app switches
+  workspace or bundle away and back while it retries saving that sign-out
+  ([#2334](https://github.com/WGSExtract/wgsextract-cli/issues/2334)).
+- Expiring remote sessions are now written back only to the store file they
+  were loaded from, so an expiry sweep or response check after switching
+  workspace or bundle can no longer copy one workspace's remote sessions into
+  another's store file
+  ([#2342](https://github.com/WGSExtract/wgsextract-cli/issues/2342)).
+- Signing out a remote device after switching workspace or bundle now revokes
+  its session in the store file it signed in against, so switching back no
+  longer makes the signed-out session work again. A sign-out whose write fails
+  stays pending for that file until a retry saves it, and Sign out all,
+  changing the password or turning remote access off now also revoke sessions
+  in other store files this app session has opened
+  ([#2358](https://github.com/WGSExtract/wgsextract-cli/issues/2358)).
 
 ## [0.14.0] - 2026-12-05
 

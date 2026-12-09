@@ -341,7 +341,7 @@
     ondragleave={drag}
     ondrop={drag}
   >
-    <Upload size={20} aria-hidden="true" />
+    <Upload size={18} aria-hidden="true" />
     <div>
       <strong>{text.dropFiles}</strong>
       <p>{text.dropHelp}</p>

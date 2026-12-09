@@ -37,7 +37,7 @@
       },
       (missing) => {
         error = missing
-          ? "This job isn’t available in this preview or on this server."
+          ? message("next.ui.guided.convertJob.this-job-isn-t-available-here")
           : "Couldn’t read this job’s status.";
       }
     );
