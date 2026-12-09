@@ -18,24 +18,20 @@ MacFolderAcl = Literal["private", "shared", "unrestricted"]
 
 # <sys/acl.h>
 _ACL_EXTENDED_ALLOW = 1
-_ACL_ADD_FILE = 1 << 2
-_ACL_DELETE = 1 << 4
-_ACL_ADD_SUBDIRECTORY = 1 << 5
-_ACL_DELETE_CHILD = 1 << 6
-_ACL_WRITE_ATTRIBUTES = 1 << 8
-_ACL_WRITE_EXTATTRIBUTES = 1 << 10
-_ACL_WRITE_SECURITY = 1 << 12
-_ACL_CHANGE_OWNER = 1 << 13
-# Permissions that let a principal change a folder, what it holds, or its ACL.
-_ACL_CHANGE_PERMISSIONS = (
-    _ACL_ADD_FILE
-    | _ACL_DELETE
-    | _ACL_ADD_SUBDIRECTORY
-    | _ACL_DELETE_CHILD
-    | _ACL_WRITE_ATTRIBUTES
-    | _ACL_WRITE_EXTATTRIBUTES
-    | _ACL_WRITE_SECURITY
-    | _ACL_CHANGE_OWNER
+_ACL_LIST_DIRECTORY = 1 << 1
+_ACL_SEARCH = 1 << 3
+_ACL_READ_ATTRIBUTES = 1 << 7
+_ACL_READ_EXTATTRIBUTES = 1 << 9
+_ACL_READ_SECURITY = 1 << 11
+_ACL_SYNCHRONIZE = 1 << 20
+# Generic or unknown rights must not be assumed safe.
+_ACL_READ_ONLY_PERMISSIONS = (
+    _ACL_LIST_DIRECTORY
+    | _ACL_SEARCH
+    | _ACL_READ_ATTRIBUTES
+    | _ACL_READ_EXTATTRIBUTES
+    | _ACL_READ_SECURITY
+    | _ACL_SYNCHRONIZE
 )
 
 
@@ -57,7 +53,7 @@ def others_can_change(entries: Iterable[AclEntry], user: bytes) -> bool:
     return any(
         entry.tag == _ACL_EXTENDED_ALLOW
         and entry.principal != user
-        and entry.permissions & _ACL_CHANGE_PERMISSIONS
+        and entry.permissions & ~_ACL_READ_ONLY_PERMISSIONS
         for entry in entries
     )
 
@@ -73,12 +69,10 @@ if sys.platform == "darwin":
 
     _system = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
 
-    _acl_get_fd_np = _system.acl_get_fd_np
-    _acl_get_fd_np.argtypes = (ctypes.c_int, ctypes.c_int)
-    _acl_get_fd_np.restype = ctypes.c_void_p
-    _acl_set_fd_np = _system.acl_set_fd_np
-    _acl_set_fd_np.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_int)
-    _acl_set_fd_np.restype = ctypes.c_int
+    _system.acl_get_fd_np.argtypes = (ctypes.c_int, ctypes.c_int)
+    _system.acl_get_fd_np.restype = ctypes.c_void_p
+    _system.acl_set_fd_np.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_int)
+    _system.acl_set_fd_np.restype = ctypes.c_int
     _acl_init = _system.acl_init
     _acl_init.argtypes = (ctypes.c_int,)
     _acl_init.restype = ctypes.c_void_p
@@ -135,7 +129,7 @@ if sys.platform == "darwin":
 
         A folder without an ACL, or on a filesystem without ACLs, has none.
         """
-        acl = _acl_get_fd_np(descriptor, _ACL_TYPE_EXTENDED)
+        acl = _system.acl_get_fd_np(descriptor, _ACL_TYPE_EXTENDED)
         if not acl:
             code = ctypes.get_errno()
             if code in (errno.ENOENT, errno.ENOTSUP, errno.EOPNOTSUPP):
@@ -157,7 +151,7 @@ if sys.platform == "darwin":
         if not empty:
             _raise_errno()
         try:
-            _check(_acl_set_fd_np(descriptor, empty, _ACL_TYPE_EXTENDED))
+            _check(_system.acl_set_fd_np(descriptor, empty, _ACL_TYPE_EXTENDED))
         finally:
             _acl_free(empty)
 

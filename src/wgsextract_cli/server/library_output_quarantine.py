@@ -192,12 +192,14 @@ def _open_child_directory(parent: int, name: str) -> int:
     return os.open(name, flags, dir_fd=parent)
 
 
-def _refused(path: Path, reason: str) -> RequestError:
+def _refused(
+    path: Path,
+    reason: str,
+    *,
+    advice: str = "Check what's in it, then move or delete it yourself.",
+) -> RequestError:
     return RequestError(
-        500,
-        "delete_failed",
-        f"Refusing to use {path}: {reason}. Check what's in it, then move or "
-        "delete it yourself.",
+        500, "delete_failed", f"Refusing to use {path}: {reason}. {advice}"
     )
 
 
@@ -248,7 +250,14 @@ def _require_private(folder: int | Path, path: Path, *, created: bool) -> None:
     if not created and access == "foreign":
         raise _refused(path, "another user owns it")
     if not created and access == "shared":
-        raise _refused(path, "other users can change it")
+        # On macOS a concurrent deletion may not have cleared inherited ACLs yet.
+        raise _refused(
+            path,
+            "other users can change it",
+            advice="Wait for any other deletions in this folder to finish, then retry. "
+            "If it still fails, check what's in the quarantine before moving it "
+            "somewhere safe.",
+        )
     raise _QuarantineUnavailable(f"{path} can't be made private")
 
 
