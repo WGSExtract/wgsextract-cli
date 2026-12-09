@@ -52,7 +52,11 @@ SLOT = st.integers(0, 2)
 FOLDER = st.integers(0, 1)
 PROFILES = {
     "ci": settings(
-        max_examples=8, stateful_step_count=9, deadline=None, derandomize=True
+        max_examples=8,
+        stateful_step_count=9,
+        deadline=None,
+        derandomize=True,
+        database=None,
     ),
     "long": settings(
         max_examples=160, stateful_step_count=12, deadline=None, database=None
