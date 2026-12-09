@@ -40,7 +40,7 @@
     selection,
     settings,
     referenceSection,
-    tools,
+    tasks,
     programTools,
     jobsRoute,
     activeJobs,
@@ -63,7 +63,7 @@
     selection: string | null;
     settings: boolean;
     referenceSection: ReferenceSection | null;
-    tools: boolean;
+    tasks: boolean;
     programTools: boolean;
     jobsRoute: boolean;
     activeJobs: number;
@@ -198,7 +198,7 @@
   </a>
   {#if compact}{@render liveWork()}{/if}
   {#if !remote}
-    <a class="nav" href="/next/tools" aria-current={tools ? "page" : undefined}>
+    <a class="nav" href="/next/tasks" aria-current={tasks ? "page" : undefined}>
       <SlidersHorizontal size={18} aria-hidden="true" />{text.allTools}
     </a>
     <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
@@ -214,7 +214,7 @@
     >
       <Database size={18} aria-hidden="true" />{text.references}
     </a>
-    <a class="nav" href="/next/tools/programs" aria-current={programTools ? "page" : undefined}>
+    <a class="nav" href="/next/programs" aria-current={programTools ? "page" : undefined}>
       <Package size={18} aria-hidden="true" />{text.programTools}
     </a>
   {/if}

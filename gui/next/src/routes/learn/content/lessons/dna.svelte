@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import SectionHeading from "../../SectionHeading.svelte";
 </script>
@@ -176,7 +177,7 @@
   <p>
     <strong>{message("next.ui.routes.dna.try-it")}</strong>
     {message("next.ui.routes.dna.open")}
-    <a class="v2-link" href="/next/tools/coverage">{message("next.ui.routes.dna.detailed-coverage")}</a>
+    <a class="v2-link" href={toolTaskHref("coverage")}>{message("next.ui.routes.dna.detailed-coverage")}</a>
     {message("next.ui.routes.dna.and-choose-an-aligned-file-to")}
   </p>
 </section>
@@ -214,7 +215,7 @@
   <p>
     <a class="v2-link" href="/next/add">{message("next.ui.routes.dna.add-files")}</a>
     {message("next.ui.routes.dna.to-your-library-then-open")}
-    <a class="v2-link" href="/next/tools/file-info">{message("next.ui.routes.dna.file-info-reference")}</a>
+    <a class="v2-link" href={toolTaskHref("file-info")}>{message("next.ui.routes.dna.file-info-reference")}</a>
     {message("next.ui.routes.dna.to-check-an-aligned-file-s")}
   </p>
   <h2>{message("next.ui.routes.dna.key-terms")}</h2>

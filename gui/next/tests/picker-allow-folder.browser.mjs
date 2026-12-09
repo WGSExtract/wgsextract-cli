@@ -251,7 +251,7 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     });
   });
 
-  await page.goto(`${url}/next/tools/batch-file`);
+  await page.goto(`${url}/next/task/several-people?tool=batch-file`);
   await page.getByRole("button", { name: "Browse for Sample folder", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "existing", exact: true }).waitFor();

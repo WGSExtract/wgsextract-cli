@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -382,7 +383,7 @@
   <p>
     <strong>{message("next.ui.routes.sequencing.try-it")}</strong>
     {message("next.ui.routes.sequencing.open")}
-    <a class="v2-link" href="/next/tools/coverage">{message("next.ui.routes.sequencing.detailed-coverage")}</a>
+    <a class="v2-link" href={toolTaskHref("coverage")}>{message("next.ui.routes.sequencing.detailed-coverage")}</a>
     {message("next.ui.routes.sequencing.and-choose-an-aligned-file-to")}
   </p>
 </section>
@@ -416,9 +417,9 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.sequencing.try-it-2")} />
   <p>
     {message("next.ui.routes.sequencing.open")}
-    <a class="v2-link" href="/next/tools/read-quality">{message("next.ui.routes.sequencing.read-quality")}</a>
+    <a class="v2-link" href={toolTaskHref("read-quality")}>{message("next.ui.routes.sequencing.read-quality")}</a>
     {message("next.ui.routes.sequencing.for-fastq-inputs-or")}
-    <a class="v2-link" href="/next/tools/coverage">{message("next.ui.routes.sequencing.detailed-coverage")}</a>
+    <a class="v2-link" href={toolTaskHref("coverage")}>{message("next.ui.routes.sequencing.detailed-coverage")}</a>
     {message("next.ui.routes.sequencing.for-aligned-files")}
   </p>
   <h2>{message("next.ui.routes.sequencing.key-terms")}</h2>

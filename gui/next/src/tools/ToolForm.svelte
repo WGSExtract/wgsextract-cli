@@ -68,6 +68,7 @@
     file,
     linkedFiles,
     repair,
+    moreLabel,
     onSubmitted,
   }: {
     op: string;
@@ -78,6 +79,7 @@
     repair: string | null;
     jobsApi: JobsApi;
     linkedFiles?: string[];
+    moreLabel?: string;
     onSubmitted?: (id: string) => void;
   } = $props();
   let operation = $state<Description>();
@@ -122,6 +124,7 @@
     onResourceUpdate: handleResourceUpdate,
   });
   const recipe = $derived(recipeFor(op, slug));
+  const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
@@ -823,7 +826,7 @@
         class="tool-disclosure"
         open={Boolean(sharedTrio) || advanced.some((field) => errors[field.name]) || undefined}
       >
-        <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? formText.moreOptions}</summary>
+        <summary><ChevronRight size={16} aria-hidden="true" /> {moreOptions}</summary>
         <div class="sheet sheet-pad sheet-rows settings">
           {#each advanced as field (field.name)}{@render control(field)}{/each}
         </div>

@@ -59,7 +59,7 @@
       </div>
     </section>
   {/if}
-  <a class="ui-button" href="/next/tools/programs">{t.reviewTools}</a>
+  <a class="ui-button" href="/next/programs">{t.reviewTools}</a>
 {:else if state?.remoteSession}
   <div class="utility-page">
     <div class="heading">

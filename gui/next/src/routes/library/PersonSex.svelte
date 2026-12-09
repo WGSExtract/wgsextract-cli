@@ -2,7 +2,7 @@
   import { message } from "../../locale.ts";
   import type { Person } from "../../library.ts";
   import { sampleSex, sexSource } from "../../sample-sex.ts";
-  import { toolHrefFor } from "./model.ts";
+  import { toolTaskHref } from "../../tasks/routes.ts";
 
   let { person, editable }: { person: Person; editable: boolean } = $props();
   const fact = $derived(sampleSex(person));
@@ -13,7 +13,7 @@
     )
   );
   const correctionHref = $derived(
-    toolHrefFor("sample-facts", {
+    toolTaskHref("sample-facts", {
       person,
       file: choices.length === 1 ? choices[0] : undefined,
       op: "sample/set",

@@ -116,7 +116,7 @@ export function explainFailure(advice?: FailureAdvice) {
           ? message("next.jobs.failure.toolsNamed", { tools: formatList(advice.tools) })
           : message("next.jobs.failure.tools"),
         help: message("next.jobs.failure.toolsHelp"),
-        href: "/next/tools/programs",
+        href: "/next/programs",
         label: message("next.jobs.failure.analysisTools"),
       };
     case "reference_missing":
