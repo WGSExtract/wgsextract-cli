@@ -421,8 +421,11 @@ def analysis_licences(params: Params) -> list[str]:
     if isinstance(params, MicroarrayLiftoverParams):
         _, chains = _liftover_chains(params)
         chain_terms: list[str] = []
-        hosts = {urlsplit(url).hostname or "" for chain in chains for url in chain.urls}
-        if "hgdownload.soe.ucsc.edu" in hosts:
+        if any(
+            urlsplit(url).hostname == "hgdownload.soe.ucsc.edu"
+            for chain in chains
+            for url in chain.urls
+        ):
             chain_terms.append(_UCSC_CHAIN_LICENCE)
         if any(
             urlsplit(url).path.startswith("/human-pangenomics/")
