@@ -760,7 +760,7 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
     await nav.getByRole("link", { name: "Reference genomes", exact: true }).waitFor();
     await nav.getByRole("link", { name: "Reference data", exact: true }).waitFor();
-    await nav.getByRole("link", { name: "Tools", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Installed programs", exact: true }).waitFor();
     assert.equal(
       await nav.getByRole("link", { name: "Reference genomes", exact: true }).getAttribute("aria-current"),
       "page"
@@ -791,6 +791,8 @@ test(
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     const t2tRow = genomesTable.getByRole("row", { name: /T2T-CHM13 v2\.0/ });
     await t2tRow.getByRole("progressbar").waitFor();
+    await t2tRow.getByText("400 MB of 1 GB transferred · About 30 sec left in this step").waitFor();
+    assert.equal(await page.getByRole("progressbar").count(), 1);
     await t2tRow.getByRole("button", { name: "Stop job…" }).click();
     await page.getByRole("dialog", { name: "Stop this download?" }).getByRole("button", { name: "Stop job" }).click();
     await t2tRow.getByRole("button", { name: /Download 1 GB for T2T-CHM13/ }).waitFor();
@@ -831,10 +833,13 @@ test(
     await dataTable.getByRole("row", { name: /ClinVar/ }).waitFor();
     assert.equal(await dataTable.getByRole("row", { name: /Gene maps/ }).count(), 0);
 
-    await nav.getByRole("link", { name: "Tools", exact: true }).click();
-    await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Installed programs", exact: true }).click();
+    await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
-    assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
+    assert.equal(
+      await nav.getByRole("link", { name: "Installed programs", exact: true }).getAttribute("aria-current"),
+      "page"
+    );
     await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
     await assertMainFits(page);
 
@@ -842,7 +847,7 @@ test(
     for (const [hash, title] of [
       ["references/genomes", "Reference genomes"],
       ["references/data", "Reference data"],
-      ["tools/programs", "Tools"],
+      ["tools/programs", "Installed programs"],
     ]) {
       await page.goto(`${url}/next/${hash}`);
       await page.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -971,10 +976,10 @@ test(
     await clinvarRow.locator("summary", { hasText: /^Details$/ }).click();
     assert.match(await clinvarRow.innerText(), /NCBI ClinVar|Public domain/);
 
-    // Bootstrap direct update goes through consent disclosure before starting.
-    const bootstrapRow = table.getByRole("row", { name: /Bootstrap support files/ });
-    await bootstrapRow.getByRole("button", { name: "Update Bootstrap support files…" }).click();
-    const bootstrapDialog = page.getByRole("dialog", { name: "Download Bootstrap support files?" });
+    // Starter reference files direct update goes through consent disclosure before starting.
+    const bootstrapRow = table.getByRole("row", { name: /Starter reference files/ });
+    await bootstrapRow.getByRole("button", { name: "Update Starter reference files…" }).click();
+    const bootstrapDialog = page.getByRole("dialog", { name: "Download Starter reference files?" });
     await bootstrapDialog.getByText("https://fixtures.invalid", { exact: true }).waitFor();
     assert.equal(downloadCalls.length, 1);
     assert.equal(downloadCalls[0].id, "bootstrap");

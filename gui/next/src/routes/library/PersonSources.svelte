@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { SvelteSet } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Info } from "@lucide/svelte";
-  import { fraction, type Job } from "../../jobs/api.ts";
+  import { active, fraction, type Job } from "../../jobs/api.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { message } from "../../locale.ts";
   import { text } from "../../strings.ts";
@@ -23,6 +23,7 @@
     preferred,
     jobs,
     work,
+    suppressProgressJobId,
     showCoverage,
     manage,
   }: {
@@ -36,12 +37,25 @@
     preferred?: GenomeFile;
     jobs: ReadonlyMap<string, Job>;
     work?: Job;
+    suppressProgressJobId?: string;
     showCoverage: (id: string) => void;
     manage?: LibraryManage;
   } = $props();
   const selectedIds = new SvelteSet<string>();
   let actionError = $state("");
   const groups = $derived(listedFileGroups(files));
+  const progressOwnerByJob = $derived.by(() => {
+    const owners = new SvelteMap<string, string>();
+    for (const { group, copy } of groups) {
+      const file = group.files[0];
+      const pending = copy?.status === "being_made" ? copy : file;
+      const job = pending.job ? jobs.get(pending.job) : undefined;
+      if (job && active(job) && job.id !== suppressProgressJobId && !owners.has(job.id)) {
+        owners.set(job.id, file.id);
+      }
+    }
+    return owners;
+  });
   const selectableFiles = $derived(files.filter((file) => file.status !== "being_made"));
   $effect(() => {
     const valid = new Set(selectableFiles.map((file) => file.id));
@@ -110,6 +124,7 @@
           helper={file.tag === "FASTQ" ? readsNote : undefined}
           {job}
           fraction={fraction(work?.id === job?.id ? work?.progress : job?.progress)}
+          showProgress={!job || progressOwnerByJob.get(job.id) === file.id}
           {showCoverage}
           {openViewer}
           {review}

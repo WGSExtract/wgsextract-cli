@@ -730,7 +730,7 @@ test(
     await timeline.getByText("Extract reads").waitFor();
     await timeline.getByText("Align reads").waitFor();
     assert.equal(await timeline.getByRole("listitem").count(), 2);
-    assert.equal(await page.getByRole("article", { name: /List analysis tools|deps\/list/ }).count(), 0);
+    assert.equal(await page.getByRole("article", { name: /List installed programs|deps\/list/ }).count(), 0);
     const attention = page.getByRole("region", { name: "Needs you" });
     await attention.getByText("Output disk is full.").waitFor();
     await attention.getByText("Index couldn’t be written.").waitFor();
@@ -825,7 +825,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   assert.equal(await running.getByText("ada.cram", { exact: true }).getAttribute("title"), first);
 
   const rail = page.getByRole("navigation").getByRole("link", { name: /Quick coverage estimate for Ada Lovelace/i });
-  await rail.getByText("ada.cram", { exact: true }).waitFor();
+  assert.equal(await rail.count(), 0);
   const queued = page.getByRole("region", { name: "Queued", exact: true });
   const grace = queued.getByRole("article", { name: /Grace Hopper · genomes\/grace\.cram/ });
   await grace
@@ -838,9 +838,12 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   const failure = page
     .getByRole("region", { name: "Needs you" })
     .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
-  await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
+  await failure.getByText("Missing programs: samtools", { exact: true }).waitFor();
+  await failure
+    .getByText("Install the missing programs in Installed programs, then run again.", { exact: true })
+    .waitFor();
   assert.equal(
-    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
+    await failure.getByRole("link", { name: "Open Installed programs" }).getAttribute("href"),
     "/next/tools/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
@@ -856,6 +859,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await assertMainFits(page);
   await previous.getByRole("link", { name: "View result" }).click();
   await page.getByRole("heading", { name: /Quick coverage estimate for Grace Hopper/i }).waitFor();
+  await rail.getByText("ada.cram", { exact: true }).waitFor();
   await page.getByText("Input paths", { exact: true }).click();
   await page.getByText(second, { exact: true }).waitFor();
 });

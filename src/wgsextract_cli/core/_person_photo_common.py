@@ -135,7 +135,7 @@ def should_unlink_upload(info: os.stat_result, target_stat: os.stat_result) -> b
 
 
 def is_openable_photo_stat(info: os.stat_result) -> bool:
-    # Skip Windows online-only cloud placeholders for person photos so detection
+    # Skip online-only cloud placeholders for person photos so detection
     # and opens stay offline; library-wide online-only file handling is tracked
     # separately in #2223.
     return (

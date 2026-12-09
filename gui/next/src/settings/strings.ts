@@ -204,12 +204,12 @@ export const settingsText = {
     return message("next.settings.readToolLicense");
   },
   get coreRuntime() {
-    return label("coreRuntime", "Core WGS Extract tools");
+    return label("coreRuntime", "Bundled programs");
   },
   get setupDownload() {
     return label(
       "setupDownload",
-      "Setup may download Pixi, WGS Extract’s core tools and starter reference data from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
+      "Setup may download Pixi, WGS Extract’s bundled programs and starter reference files from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
     );
   },
   get setupAppleDownload() {
@@ -221,6 +221,9 @@ export const settingsText = {
   get setupSteps() {
     return label("setupSteps", "Installation steps");
   },
+  get setupStepFallback() {
+    return label("setupStepFallback", "Setup step");
+  },
   setupStepStatus: (status: string) =>
     status === "ok"
       ? label("stepOk", "Complete")
@@ -228,7 +231,7 @@ export const settingsText = {
         ? label("stepWarning", "Warning")
         : label("stepFailed", "Failed"),
   get setupPlanError() {
-    return label("setupPlanError", "Couldn’t read the desktop setup steps.");
+    return label("setupPlanError", "Couldn’t read the setup steps.");
   },
   get runSetup() {
     return label("runSetup", "Run Setup");
@@ -240,7 +243,7 @@ export const settingsText = {
     return label("cancelSetup", "Cancel Setup");
   },
   get setupCancelled() {
-    return label("setupCancelled", "Setup cancelled. Check installed tools before continuing.");
+    return label("setupCancelled", "Setup cancelled. Check installed programs before continuing.");
   },
   get setupDone() {
     return label("setupDone", "Setup complete.");
@@ -273,13 +276,13 @@ export const settingsText = {
   toolDownload: (target: string, source: string) =>
     label("toolDownload", "Downloads %{target} from %{source}. No genome files are sent.", { target, source }),
   get toolFinished() {
-    return label("toolFinished", "Tool changes complete. Check the inventory below.");
+    return label("toolFinished", "Program changes complete. Check the list below.");
   },
   get toolFailed() {
-    return label("toolFailed", "The tool change did not finish. Review the progress log.");
+    return label("toolFailed", "The program change did not finish. Review the installation log.");
   },
   get toolCancelled() {
-    return label("toolCancelled", "Tool change cancelled. Check the inventory before trying again.");
+    return label("toolCancelled", "Program change cancelled. Check the list before trying again.");
   },
   get progressLog() {
     return label("progressLog", "Installation log");
@@ -317,7 +320,7 @@ export const settingsText = {
   },
   get serverEvents(): Record<string, string> {
     return {
-      starting: label("starting", "Starting local analysis tools."),
+      starting: label("starting", "Starting bundled programs."),
       ready: label("ready", "WGS Extract is ready."),
       timed_out: label("timedOut", "WGS Extract took too long to start. Try again, or check Setup."),
       exited: label(
@@ -325,8 +328,8 @@ export const settingsText = {
         "WGS Extract stopped unexpectedly. Open Setup to check the installation, then try again."
       ),
       refused: label("refused", "WGS Extract couldn’t start. Check your installation and folders in Setup."),
-      incompatible: label("incompatible", "The installed WGS Extract tools are out of date. Run Setup to update them."),
-      failed: label("failed", "WGS Extract couldn’t start its analysis tools. Open Setup to check the installation."),
+      incompatible: label("incompatible", "The bundled programs are out of date. Run Setup to update them."),
+      failed: label("failed", "WGS Extract couldn’t start its bundled programs. Open Setup to check the installation."),
     };
   },
   updateAvailable: (version: string) => label("updateAvailable", "Update available: %{version}", { version }),

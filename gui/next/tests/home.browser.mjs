@@ -62,8 +62,8 @@ test(
       ["add", "Add files"],
       ["jobs", "Jobs"],
       [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-      ["tools", "All tools"],
-      [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "All tools"],
+      ["tools", "Tasks"],
+      [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "Tasks"],
       [`ancestry/${slugFor(personId)}`, /^Ancestry and lineage/],
       [`dna-test/${slugFor(personId)}`, /^Microarray files/],
       [`convert/${slugFor(personId)}`, /^Convert/],
@@ -71,7 +71,7 @@ test(
       ["references/data", "Reference data"],
       ["references/examples", /datasets/i],
       ["settings", "Settings"],
-      ["tools/programs", "Tools"],
+      ["tools/programs", "Installed programs"],
       ["setup", "Welcome to WGS Extract"],
       ["learn", "Understand your genome"],
       ["learn/glossary", "Glossary", 2],
@@ -313,11 +313,15 @@ test(
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor();
     await confirm.getByText("30 bytes").waitFor();
-    await confirm.getByText("3 unknown").first().waitFor();
+    await confirm.getByText("Up to 3 hr").waitFor();
+    assert.equal(await confirm.getByText(/unknown/i).count(), 0);
     assert.equal(jobs.length, 0);
     await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
     await confirm.waitFor({ state: "hidden" });
-    await page.getByRole("link", { name: /Quick coverage estimate 1 of 3/ }).waitFor();
+    const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
+    await batchBar.waitFor();
+    assert.equal(await batchBar.count(), 1);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
     await page.getByText("Batch results · 0 of 3 finished").click();
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -782,8 +786,10 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await startBatch.focus();
   await page.keyboard.press("Enter");
   await confirm.waitFor({ state: "hidden" });
-  await page.getByRole("link", { name: "Indexing 1 of 2" }).waitFor();
-  await page.getByRole("progressbar", { name: "Indexing 1 of 2" }).last().waitFor();
+  const batchBar = page.getByRole("progressbar", { name: "Indexing 1 of 2" });
+  await batchBar.waitFor();
+  assert.equal(await batchBar.count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
   await page.getByText("Batch results · 0 of 2 finished").waitFor();
   await page.getByText("Batch results · 0 of 2 finished").click();
   await page.getByRole("link", { name: "View job" }).nth(1).waitFor();
@@ -1251,7 +1257,7 @@ test(
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
     const main = page.getByRole("main");
-    await page.getByRole("link", { name: "All tools", exact: true }).click();
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
@@ -1357,11 +1363,11 @@ test(
       { times: 1 }
     );
     await page.goto(`${url}/next/tools`);
-    const catalog = page.getByRole("navigation", { name: "Tool catalog" });
+    const catalog = page.getByRole("navigation", { name: "Task catalog" });
     await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
-    await page.getByLabel("Find a tool").fill("bwa");
+    await page.getByLabel("Find a task").fill("bwa");
     assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
-    await page.getByLabel("Find a tool").clear();
+    await page.getByLabel("Find a task").clear();
     const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
     await mkdir(toolOutput, { recursive: true });
     const input = page.getByRole("textbox", { name: /^Input(?: file)?$/i });
@@ -3608,16 +3614,23 @@ test(
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
     replay = true;
     await page.reload({ waitUntil: "domcontentloaded" });
-    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
-    await work.waitFor();
-    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
-    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     await page.getByText("A new alignment is being made").waitFor();
     await page.getByText(/original\.bam remains in the Library/).waitFor();
+    const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
+    await bannerLink.waitFor();
+    assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
+    await nav.getByRole("link", { name: /Align reads/ }).waitFor();
+    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
     await unrelated.getByText("existing.cram", { exact: true }).waitFor();
     assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
+    // Off the person page, the sidebar rail prioritizes the person's active_job over unrelated work.
+    await nav.getByRole("link", { name: "Settings", exact: true }).click();
+    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
+    await work.waitFor();
+    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
   }
 );
 
@@ -4239,7 +4252,7 @@ test(
     );
     assert.equal(
       await nav
-        .getByRole("link", { name: "Tools", exact: true })
+        .getByRole("link", { name: "Installed programs", exact: true })
         .locator('svg.lucide-package[aria-hidden="true"]')
         .count(),
       1
