@@ -261,6 +261,9 @@ export const jobsText = {
   get downloadFolders() {
     return message("next.jobs.downloadFolders");
   },
+  get downloadLicence() {
+    return message("next.jobs.downloadLicence");
+  },
   downloadFiles: (count: number) => message("next.jobs.downloadFiles", { count }),
   get downloadBlocked() {
     return message("next.jobs.downloadBlocked");

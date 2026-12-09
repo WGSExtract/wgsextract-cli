@@ -155,6 +155,14 @@ def test_online_only_pgs_scoring_file_warns_in_estimate_and_review_overdiscloses
             and row["severity"] == "warning"
             for row in result["diagnostics"]
         )
+        calibration = next(
+            row
+            for row in result["diagnostics"]
+            if row["code"] == "analysis_data_missing"
+        )
+        assert calibration["severity"] == "warning"
+        assert "PGS calibration reference" in calibration["message"]
+        assert "HGDP+1KG ancestry reference" in calibration["message"]
         status, review = client.request("GET", f"/jobs/{job.id}/rerun?download=1")
         assert status == 200 and review["kind"] == "public-download"
         assert set(review["files"]) == {

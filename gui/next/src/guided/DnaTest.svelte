@@ -462,7 +462,18 @@
           : message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
       </p>
     {/if}
-    <Preflight check={preflight} op="microarray" part="notices" />
+    <Preflight
+      check={preflight}
+      op="microarray"
+      part="notices"
+      {params}
+      origin={{ surface: "guided", people: person ? [person.name] : undefined }}
+      {api}
+      disabled={locked || available !== "ready"}
+      onStarted={(id: string) => {
+        submissions.set(input.trim(), { state: "submitted", id, options: $state.snapshot(options) });
+      }}
+    />
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
         <strong>{previewHeadline}</strong>

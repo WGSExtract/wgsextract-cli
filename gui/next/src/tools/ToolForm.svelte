@@ -5,6 +5,7 @@
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
+  import UnassignedReadsNotice from "./UnassignedReadsNotice.svelte";
   import FieldControl from "./FieldControl.svelte";
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -14,6 +15,7 @@
     estimate,
     lookupJob,
     newJobId,
+    toolOrigin,
     toolStarter,
     system,
     type Capabilities,
@@ -100,6 +102,7 @@
   let checkRequest: AbortController | undefined;
   let lastChecked: ToolValidation | undefined;
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
+  let pendingDownloads = $state(0);
   let selectedRegion = $state<RegionMode>();
   let chromosomeDraft = $state("");
   let sourceEditing = $state<boolean>();
@@ -155,7 +158,7 @@
       : []
   );
   const { pending, pendingParams, canReplay, checked, job, dryRunJob } = $derived(submission);
-  const busy = $derived(phase !== "idle" || Boolean(pending));
+  const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
     operation
@@ -236,6 +239,15 @@
   const incomplete = $derived(Object.values(pending ? pendingProblems : (validation?.problems ?? {}))[0]);
   const replayBlocked = $derived(toolSubmission.isReplayBlocked(submission, { blocked, incomplete, preflightError }));
   const estimates = $derived(plan && estimateSummary(plan));
+  const downloadProps = $derived({
+    params: validation?.params,
+    origin: validation && toolOrigin(person, file, library?.people, multiSelected, validation.params),
+    api: jobsApi,
+    disabled: phase !== "idle" || Boolean(pending) || checking || !!blocked,
+    onStarted: (id: string) => submitted(id, false),
+    onDownloaded: () => void (validation && !job && phase === "idle" && !pending && checkInputs(validation, false)),
+    onPendingChange: (active: boolean) => void (pendingDownloads = Math.max(0, pendingDownloads + (active ? 1 : -1))),
+  });
   async function load() {
     loadError = "";
     try {
@@ -764,16 +776,7 @@
       <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={inputsLocked} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
-    {#if op === "reads/align" && source && !source.person}
-      <div class="notice tool-caveat unassigned">
-        <div>
-          <strong>{formText.theseReadsAreUnassigned}</strong><span>
-            {formText.youCanAssignThemToA}
-          </span>
-        </div>
-        <a class="ui-button" data-size="small" href="/next/">{formText.openLibrary}</a>
-      </div>
-    {/if}
+    {#if op === "reads/align" && source && !source.person}<UnassignedReadsNotice />{/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
@@ -844,7 +847,7 @@
         onlineFiles={onlineOnlyFiles}
         bind:confirmed={confirmedOnline}
       />
-      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
+      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} {...downloadProps} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
       {#if job}
@@ -876,6 +879,7 @@
           error={message}
           diagnostic={blockingDiagnostic ?? preflightError}
           {op}
+          {...downloadProps}
         />
         <div class="actions">
           {#if pending}
@@ -987,15 +991,6 @@
   }
   .tool-caveat {
     max-width: none;
-  }
-  .unassigned {
-    justify-content: space-between;
-    color: var(--c-info);
-    background: var(--c-info-soft);
-    border-color: var(--c-border-strong);
-  }
-  .unassigned a {
-    text-decoration: none;
   }
   .actionbar {
     justify-content: space-between;

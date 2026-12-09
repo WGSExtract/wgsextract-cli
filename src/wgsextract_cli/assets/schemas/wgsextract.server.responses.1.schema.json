@@ -2,6 +2,121 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:wgsextract:server:responses:1",
   "$defs": {
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "download_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "licences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders",
+        "download_bytes"
+      ]
+    },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "PublicDownloadTarget": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "analysis",
+            "resource",
+            "reference"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "label"
+      ]
+    },
+    "ReferenceDownload": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "library": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "library"
+      ]
+    },
     "ErrorDetail": {
       "type": "object",
       "properties": {
@@ -55,64 +170,6 @@
       },
       "required": [
         "error"
-      ]
-    },
-    "OfflineRerun": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "offline"
-        }
-      },
-      "required": [
-        "kind"
-      ]
-    },
-    "DownloadRerun": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "const": "public-download"
-        },
-        "plan": {
-          "type": "string"
-        },
-        "origins": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "folders": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "download_bytes": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "kind",
-        "plan",
-        "origins",
-        "files",
-        "folders",
-        "download_bytes"
       ]
     },
     "Capabilities": {
@@ -277,6 +334,9 @@
         },
         "repair": {
           "$ref": "#/$defs/RepairHint"
+        },
+        "download": {
+          "$ref": "#/$defs/PublicDownloadTarget"
         },
         "path": {
           "type": "string"
@@ -2084,21 +2144,6 @@
           "$ref": "#/$defs/RepairHint"
         }
       }
-    },
-    "ReferenceDownload": {
-      "type": "object",
-      "properties": {
-        "code": {
-          "type": "string"
-        },
-        "library": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "code",
-        "library"
-      ]
     },
     "JobInputs": {
       "type": "object",

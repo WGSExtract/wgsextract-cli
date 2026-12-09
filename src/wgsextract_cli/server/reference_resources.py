@@ -12,6 +12,7 @@ from wgsextract_cli.api._ref_resources import (
     RefDbsnpParams,
     RefGerpParams,
     RefGnomadParams,
+    RefGtexParams,
     RefPharmgkbParams,
     RefPhylopParams,
     RefRevelParams,
@@ -27,31 +28,35 @@ from wgsextract_cli.api._specs.ref import (
     RefCytobandsParams,
     RefGeneMapParams,
     RefMicroarrayTargetsParams,
+    RefRegulatoryParams,
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams
 from wgsextract_cli.core.ref_library.layout import download_path, downloads_dir
+from wgsextract_cli.core.resource_mirrors import resources
 
 from .catalog_sizes import transfer_bytes
 
 RESOURCE_INSTALLS = {
     "bootstrap": ("ref/bootstrap", {}, set()),
-    "gene-map": ("ref/gene-map", {}, set()),
-    "dbsnp": ("ref/dbsnp", {}, {"build"}),
-    "cytobands": ("ref/cytobands", {"download": True}, {"build"}),
-    "microarray-targets": ("ref/microarray-targets", {"download": True}, set()),
-    "aadr": ("ref/aadr", {}, set()),
+    "gene-map": ("ref/gene-map", {}, {"ref"}),
+    "dbsnp": ("ref/dbsnp", {}, {"build", "ref"}),
+    "cytobands": ("ref/cytobands", {"download": True}, {"build", "ref"}),
+    "microarray-targets": ("ref/microarray-targets", {"download": True}, {"ref"}),
+    "aadr": ("ref/aadr", {}, {"ref"}),
     "ancestry": ("ref/ancestry", {}, set()),
-    "ybrowse": ("ref/ybrowse", {}, set()),
+    "ybrowse": ("ref/ybrowse", {}, {"ref"}),
     "test-genome": ("ref/test-genome", {"install": True}, set()),
-    "clinvar": ("ref/clinvar", {}, set()),
-    "revel": ("ref/revel", {}, set()),
-    "gnomad": ("ref/gnomad", {"download": True}, {"release"}),
-    "cadd": ("ref/cadd", {}, {"build"}),
-    "gerp": ("ref/gerp", {}, {"build"}),
-    "phylop": ("ref/phylop", {}, {"build"}),
-    "spliceai": ("ref/spliceai", {}, set()),
-    "alphamissense": ("ref/alphamissense", {}, set()),
-    "pharmgkb": ("ref/pharmgkb", {}, set()),
+    "clinvar": ("ref/clinvar", {}, {"ref"}),
+    "revel": ("ref/revel", {}, {"ref"}),
+    "gnomad": ("ref/gnomad", {"download": True}, {"release", "ref"}),
+    "cadd": ("ref/cadd", {}, {"build", "ref"}),
+    "gerp": ("ref/gerp", {}, {"build", "ref"}),
+    "phylop": ("ref/phylop", {}, {"build", "ref"}),
+    "spliceai": ("ref/spliceai", {}, {"ref"}),
+    "alphamissense": ("ref/alphamissense", {}, {"ref"}),
+    "pharmgkb": ("ref/pharmgkb", {}, {"ref"}),
+    "gtex": ("ref/gtex", {"download": True}, {"pairs", "ref"}),
+    "regulatory": ("ref/regulatory", {"download": True}, {"ref"}),
     "vep": (
         "vep/download",
         {},
@@ -244,7 +249,52 @@ def _annotation_download_files(params: Params) -> list[tuple[str, Path]]:
 
         keys = source_manifest_keys(downloads_dir(params.library()))
         return [(CLINICAL_URL, keys["clinical"]), (VARIANTS_URL, keys["variants"])]
+    if isinstance(params, RefGtexParams) and params.download:
+        from wgsextract_cli.core import gtex_data
+        from wgsextract_cli.core.resource_releases import pinned_resource
+
+        release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
+        return [
+            (
+                release["upstream_url"],
+                gtex_data.path(str(params.library()), params.pairs),
+            )
+        ]
+    if isinstance(params, RefRegulatoryParams) and params.download and not params.bed:
+        from wgsextract_cli.core import regulatory_data
+
+        return [(regulatory_data.URL, regulatory_data.path(str(params.library())))]
     return []
+
+
+def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str]:
+    """Offline licence/terms notices for a public resource transfer."""
+    found: list[str] = []
+    catalog = resources()
+    for source, _ in files:
+        entry = catalog.get(source)
+        if entry and isinstance(licence := entry.get("licence"), str) and licence:
+            found.append(licence)
+    if isinstance(params, RefSpliceaiParams):
+        from wgsextract_cli.core.annotation_resources import SPLICEAI_TERMS
+
+        found.append(SPLICEAI_TERMS)
+    elif isinstance(params, RefPharmgkbParams):
+        from wgsextract_cli.core.pharmgkb import LICENSE
+
+        found.append(LICENSE)
+    elif isinstance(params, RefRegulatoryParams):
+        from wgsextract_cli.core.regulatory_data import TERMS
+
+        found.append(f"ENCODE data use policy ({TERMS})")
+    elif isinstance(
+        params, (RefAadrParams, RefBootstrapParams, RefMicroarrayTargetsParams)
+    ):
+        found.append(
+            "UCSC Chain Files: free for non-commercial use by independent researchers "
+            "and nonprofit organizations; any other use needs a commercial licence from UCSC"
+        )
+    return list(dict.fromkeys(found))
 
 
 def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
@@ -293,11 +343,18 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
     if isinstance(params, RefAncestryParams):
         from wgsextract_cli.core import ancestry_reference
 
-        # Rounded release-asset sizes advertised by docs/reference-data.md
-        # (~16 MB, and ~10 MB for the regional view).
-        return (transfer_bytes({ancestry_reference.URL}, {}) or 16_000_000) + (
-            transfer_bytes({ancestry_reference.REGIONS_URL}, {}) or 10_000_000
+        return (
+            sum(
+                transfer_bytes({source}, {})
+                or ancestry_reference.APPROX_DOWNLOAD_SIZES[source]
+                for source, _ in files
+            )
+            or None
         )
+    if isinstance(params, RefRegulatoryParams):
+        from wgsextract_cli.core import regulatory_data
+
+        return regulatory_data.SIZE
     if isinstance(params, ExampleGenomeDownloadParams):
         sizes = []
         for example in _select_examples(params.example_ids, params.all, params.tag):

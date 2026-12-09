@@ -1,16 +1,38 @@
 <script lang="ts">
   import { estimateParts } from "./estimate-format.ts";
   import type { Preflight } from "./preflight.svelte.ts";
+  import type { JobsApi } from "../jobs/api.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
+  import type { SubmissionOrigin } from "../jobs/origin.ts";
   import { message } from "../locale.ts";
+  import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
+  import { downloadTarget } from "../tools/public-data.ts";
+  import type { Params } from "../tools/schema.ts";
+  import EstimateSummary from "./EstimateSummary.svelte";
 
   let {
     check,
     op,
     compact = false,
     part = "all",
-  }: { check: Preflight; op?: string; compact?: boolean; part?: "all" | "summary" | "notices" } = $props();
+    params,
+    origin,
+    api,
+    disabled = false,
+    onStarted,
+    onDownloaded,
+  }: {
+    check: Preflight;
+    op?: string;
+    compact?: boolean;
+    part?: "all" | "summary" | "notices";
+    params?: Params;
+    origin?: SubmissionOrigin;
+    api?: JobsApi;
+    disabled?: boolean;
+    onStarted?: (id: string) => void;
+    onDownloaded?: () => void;
+  } = $props();
   const outcome = $derived(check.current);
   const checked = $derived(outcome?.state === "checked" ? outcome.estimate : undefined);
   const hasSummary = $derived(
@@ -47,8 +69,33 @@
     {#if checked.diagnostics.length}
       <ul aria-label={message("next.context.checkResults")}>
         {#each checked.diagnostics as item (item)}
+          {@const target = downloadTarget(item)}
           <li>
-            <FailureNotice diagnostic={item} {op} inline kind={item.severity === "warning" ? "info" : "failed"} />
+            <FailureNotice
+              diagnostic={item}
+              {op}
+              inline
+              kind={item.severity === "warning" ? "info" : "failed"}
+              actions={target ? downloadAction : undefined}
+            />
+            {#snippet downloadAction()}
+              {#if target}
+                <PublicDataPrompt
+                  {target}
+                  {params}
+                  {origin}
+                  {api}
+                  {disabled}
+                  primary={item.severity !== "warning"}
+                  {onStarted}
+                  onInteractionChange={check.downloadInteractionChanged}
+                  onDownloaded={() => {
+                    check.recheck();
+                    onDownloaded?.();
+                  }}
+                />
+              {/if}
+            {/snippet}
           </li>
         {/each}
       </ul>
