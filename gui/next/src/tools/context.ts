@@ -106,6 +106,8 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
+  if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
+    return [...variants, ...dfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
