@@ -205,7 +205,7 @@ def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
         )
     )
     assert res.metrics["het_phased"] == 2
-    assert res.metrics["het_unphased"] == 1
+    assert res.metrics["het_unphased"] == 2
     assert res.metrics["mendelian_violations"] == 1
     assert not (tmp_path / "duo_out/kid_phase.html").exists()
 
@@ -222,3 +222,135 @@ def test_raw_phase_requires_at_least_one_parent(tmp_path: Path):
     )
     with pytest.raises(Exception, match="at least one parent"):
         api.RawPhaseParams(input=kid)
+
+
+def test_raw_phase_review_regressions(tmp_path: Path):
+    """Regressions for anchor_alleles composite phasing, missing parent ins, uniparental het, build/length validation."""
+    from wgsextract_cli.api._runtime import CommandFailed
+    from wgsextract_cli.core.raw.diploid_codes import parse_fasta_header
+
+    # 1. [anchor_alleles=AG,C] phased cleanly by composite alleles (even on M=AG/C vs F=C).
+    # Also test parent lowercase with missing insertion contig stays unknown (not phased!),
+    # impossible hom insertion triggers Mendelian violation, and compound-het unphased preserves [alleles=...].
+    mom_raw = tmp_path / "mom_reg.dfna"
+    dad_raw = tmp_path / "dad_reg.dfna"
+    kid_raw = tmp_path / "kid_reg.dfna"
+
+    # pos 1: kid has 'm' with [anchor_alleles=AG,C]; mom has 'm' with [anchor_alleles=AG,C]; dad has 'M' (no ins) -> mat='a'+G, pat='C'!
+    # pos 2: kid has 'a' het 'TT' ('VV'); mom has lowercase 'a' WITHOUT insertion contig (unknown); dad has 'VV' (TT/None) -> stays unphased (ins_unphased += 1)!
+    # pos 3: kid has 'a' hom insertion 'GG'; mom has 'A' (no ins); dad has 'A' -> impossible hom ins -> mendelian_violations += 1!
+    # pos 4: kid has 'a' compound het insertion [alleles=AT,GC]; both parents ambiguous 'a' with [alleles=AT,GC] -> unphased, preserves [alleles=AT,GC]!
+    mom_raw.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=MOM[bad]] [reference=GRCh38] [LN=10]\n"
+        "maAaAAAAAA\n"
+        ">chrM [LN=6]\nAAAAAA\n"
+        ">chr1_1 [anchor=chr1:1] [anchor_alleles=AG,C] [LN=1]\nH\n"
+        ">chr1_4 [anchor=chr1:4] [alleles=AT,GC] [LN=2]\nRY\n",
+        encoding="utf-8",
+    )
+    dad_raw.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=DAD] [reference=hg38] [LN=10]\n"
+        "MaAaAAAAAA\n"
+        ">chrM [LN=6]\nCCCCCC\n"
+        ">chr1_2 [anchor=chr1:2] [LN=2]\nVV\n"
+        ">chr1_4 [anchor=chr1:4] [alleles=AT,GC] [LN=2]\nRY\n",
+        encoding="utf-8",
+    )
+    kid_raw.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=KID[x]] [reference=GRCh38] [LN=10]\n"
+        "maaaAAAAAA\n"
+        ">chrM [LN=6]\nARAAAT\n"
+        ">chr1_1 [anchor=chr1:1] [anchor_alleles=AG,C] [LN=1]\nH\n"
+        ">chr1_2 [anchor=chr1:2] [LN=2]\nVV\n"
+        ">chr1_3 [anchor=chr1:3] [LN=2]\nGG\n"
+        ">chr1_4 [anchor=chr1:4] [alleles=AT,GC] [LN=2]\nRY\n",
+        encoding="utf-8",
+    )
+
+    res = api.raw.phase(
+        api.RawPhaseParams(
+            input=kid_raw,
+            mother=mom_raw,
+            father=dad_raw,
+            compress=False,
+            outdir=tmp_path / "reg_out",
+        )
+    )
+    mat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_maternal.hfna")
+    pat_seqs = _read_hfna(tmp_path / "reg_out/kid_reg_paternal.hfna")
+    # pos 1 composite phased: mat='a' + chr1_1='G', pat='C' (no chr1_1)
+    assert mat_seqs["chr1"][0] == "a" and pat_seqs["chr1"][0] == "C"
+    assert mat_seqs["chr1_1"] == "G" and "chr1_1" not in pat_seqs
+    # pos 2 parent missing ins contig -> unphased (both keep VV insertion)
+    assert res.metrics["ins_unphased"] >= 2
+    assert res.metrics["mendelian_violations"] >= 1
+    # pos 4 preserves [alleles=AT,GC] in header
+    hdr_lines = [
+        ln
+        for ln in (tmp_path / "reg_out/kid_reg_maternal.hfna")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if ln.startswith(">chr1_4")
+    ]
+    assert (
+        hdr_lines and parse_fasta_header(hdr_lines[0]).modifiers["alleles"] == "AT,GC"
+    )
+    # chrM pos 2 het 'R' was NOT counted as homozygous, stayed unphased IUPAC 'R'
+    assert mat_seqs["chrM"] == "ARAAAT" and pat_seqs["chrM"] == "NNNNNN"
+    chrm_row = next(c for c in res.details["contigs"] if c["contig"] == "chrM")
+    assert chrm_row["het_total"] == 1 and chrm_row["homozygous"] == 5
+
+    # Header modifiers sanitized (no nested [brackets] breaking parser)
+    first_hdr = (
+        (tmp_path / "reg_out/kid_reg_maternal.hfna")
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+    )
+    parsed_hdr = parse_fasta_header(first_hdr)
+    assert "[" not in parsed_hdr.modifiers["proband"]
+
+    # 2. Mother vs father build mismatch caught even when proband build is unknown; length mismatch caught upfront.
+    no_build_kid = _write_dfna(
+        tmp_path / "nb_kid.dfna",
+        {"chr1": "AAAA"},
+        sample="NB",
+        reference="",
+        compress=False,
+    )
+    m37 = _write_dfna(
+        tmp_path / "m37.dfna",
+        {"chr1": "AAAA"},
+        sample="M",
+        reference="GRCh37",
+        compress=False,
+    )
+    f38 = _write_dfna(
+        tmp_path / "f38.dfna",
+        {"chr1": "AAAA"},
+        sample="F",
+        reference="GRCh38",
+        compress=False,
+    )
+    with pytest.raises(CommandFailed, match="Build mismatch"):
+        api.raw.phase(
+            api.RawPhaseParams(
+                input=no_build_kid,
+                mother=m37,
+                father=f38,
+                compress=False,
+                outdir=tmp_path / "err1",
+            )
+        )
+    short_m = _write_dfna(
+        tmp_path / "short_m.dfna",
+        {"chr1": "AAA"},
+        sample="SM",
+        reference="GRCh38",
+        compress=False,
+    )
+    with pytest.raises(CommandFailed, match="length mismatch"):
+        api.raw.phase(
+            api.RawPhaseParams(
+                input=kid_raw, mother=short_m, compress=False, outdir=tmp_path / "err2"
+            )
+        )

@@ -77,6 +77,7 @@ def run_raw_phase(params: RawPhaseParams) -> None:
         fh.write(render_phase_tsv(phase_res))
 
     result = current_result()
+    result.set_manifest_stem(folder / f"{stem}_phase")
     result.add_input(proband_path, "proband")
     if mother_path is not None:
         result.add_input(mother_path, "mother")

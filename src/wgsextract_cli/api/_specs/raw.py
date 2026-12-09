@@ -349,7 +349,7 @@ class RawPhaseParams(Params):
         action="boolean_optional",
     )
     threads: int | None = threads_param()
-    outdir: Path | None = outdir_param("beside --input")
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
 
     def __post_init__(self) -> None:
         super().__post_init__()
