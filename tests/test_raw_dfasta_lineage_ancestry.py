@@ -315,7 +315,12 @@ def test_lineage_y_private_dfasta_finds_novel_snvs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """lineage y-private scans Poz intervals on .dfna.gz and filters known markers."""
+    import copy
+    import hashlib
+
     from wgsextract_cli.commands._lineage import yprivate
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.ydna.yleaf_native import trees
 
     ref_seq = "ACGT" * 500  # 2,000 bp synthetic chrY
     ref_fa = tmp_path / "y_ref.fa"
@@ -333,19 +338,25 @@ def test_lineage_y_private_dfasta_finds_novel_snvs(
         sample="PRIV1",
     )
 
-    yfull_table = tmp_path / "yfull.tsv"
-    yfull_table.write_text("chrY\tKNOWN1\tR1b\t100\tT->C\tT\tC\n", encoding="utf-8")
+    library = tmp_path / "library"
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    yfull_rows = b"chrY\tKNOWN1\tR1b\t100\tT->C\tT\tC\n"
+    meta = copy.deepcopy(trees.MANIFEST["trees"]["yfull"])
+    meta["modules"]["positions"]["files"] = {
+        "t2t/new_positions.txt": {
+            "size": len(yfull_rows),
+            "sha256": hashlib.sha256(yfull_rows).hexdigest(),
+        }
+    }
+    monkeypatch.setitem(trees.MANIFEST["trees"], "yfull", meta)
+    pos_file = (
+        trees.module_root("yfull", "positions", library) / "t2t/new_positions.txt"
+    )
+    pos_file.parent.mkdir(parents=True, exist_ok=True)
+    pos_file.write_bytes(yfull_rows)
 
     monkeypatch.setattr(yprivate, "y_build", lambda contigs, chr_y: "t2t")
     monkeypatch.setattr(yprivate, "poz_intervals", lambda build: [(50, 500)])
-    monkeypatch.setattr(
-        yprivate,
-        "_yfull_set",
-        lambda build, library: (
-            yfull_table,
-            {"name": "YFull test", "version": "test", "assembly": "T2T-CHM13v2.0"},
-        ),
-    )
 
     res = api.lineage.y_private(
         api.YPrivateParams(
