@@ -3602,6 +3602,7 @@
 "next.library.scan.allDismissed" = "Toutes les propositions de ce dossier ont été ignorées."  # i18n-source-hash:dc6db0f8
 "next.library.scan.allInLibrary" = "Tous les fichiers sont déjà dans la bibliothèque"  # i18n-source-hash:b39b2cf1
 "next.library.scan.alreadyInLibrary" = "Déjà dans la bibliothèque"  # i18n-source-hash:b320cf21
+"next.library.scan.changedWhileScanning" = "La bibliothèque a changé pendant l’analyse. Rafraîchissez la bibliothèque pour mettre à jour ces propositions avant d’ajouter des fichiers."  # i18n-source-hash:5f23a985
 "next.library.scan.chooseHeading" = "Choisir un dossier autorisé à analyser"  # i18n-source-hash:9fb1b33e
 "next.library.scan.chooseHelp" = "Analyse les sous-dossiers hors ligne en lisant uniquement les noms et en-têtes de fichiers, puis propose les personnes à ajouter."  # i18n-source-hash:3b77c365
 "next.library.scan.dismiss" = "Ignorer"  # i18n-source-hash:70afe9ef

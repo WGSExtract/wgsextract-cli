@@ -25,7 +25,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import dev_download_cache, gnomad_af, resource_mirrors
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.network_policy import NetworkRestricted, network_options
-from wgsextract_cli.core.ref_library import segmented
+from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 from wgsextract_cli.core.utils import run_command
@@ -180,6 +180,38 @@ def test_1901_catalogued_mutable_source_requires_explicit_refresh(
     assert target.read_bytes() == b"next upstream release"
     assert "trust-on-first-use" in caplog.text
     assert download_file(url, str(target), use_cache=False)
+
+
+def test_2424_a_refresh_refusing_a_swapped_partial_keeps_the_previous_download(
+    source, mirror_catalog, tmp_path, monkeypatch
+):
+    entry = mirror_catalog(source, b"mirror snapshot", mutable=True)
+    source.statuses["mirror-0"] = 404
+    source.files["upstream"] = b"first upstream release"
+    url = entry["upstream_url"]
+    target = tmp_path / "download"
+    assert download_file(url, str(target), use_cache=False)
+    manifest = target.with_name("download.download.json")
+    recorded = manifest.read_bytes()
+    source.files["upstream"] = b"next upstream release"
+    partial = Path(f"{target}.partial")
+    require_held = downloads.require_held
+
+    def swap_after_check(staged, path, dest, **kwargs):
+        # Another file takes the partial's name between the check and the rename.
+        require_published = require_held(staged, path, dest, **kwargs)
+        other = tmp_path / "other"
+        other.write_bytes(b"another file")
+        other.replace(partial)
+        return require_published
+
+    monkeypatch.setattr(downloads, "require_held", swap_after_check)
+
+    assert not download_file(url, str(target), use_cache=False, refresh_mutable=True)
+
+    assert target.read_bytes() == b"first upstream release"
+    assert manifest.read_bytes() == recorded
+    assert partial.read_bytes() == b"another file"
 
 
 @pytest.mark.parametrize(

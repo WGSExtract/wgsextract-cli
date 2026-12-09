@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { message } from "../../locale.ts";
   import { fraction, type Job } from "../../jobs/api.ts";
+  import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { jobTitle, numberReported } from "../../jobs/details.ts";
   import { duration, elapsed, jobHref, percent } from "../../jobs/format.ts";
   import JobIdentity from "../../jobs/JobIdentity.svelte";
@@ -13,7 +14,11 @@
     person,
     subject,
     side = false,
-  }: { job: Job; person?: string; subject?: JobSubject; side?: boolean } = $props();
+    showProgress = true,
+  }: { job: Job; person?: string; subject?: JobSubject; side?: boolean; showProgress?: boolean } = $props();
+  const progressClaims = getProgressClaims();
+  const claimedId = $derived(!side && showProgress && job.status === "running" ? job.id : undefined);
+  $effect(() => (claimedId ? progressClaims.claim(claimedId) : undefined));
   const paths = $derived(subject?.paths ?? job.inputs?.paths ?? []);
   const inputs = $derived(inputLabel(paths, job.batch_member));
   const progress = $derived(job.progress);
@@ -51,7 +56,7 @@
     <strong>{subject ? subjectTitle(job, subject) : jobTitle(job, person)}</strong>
   </span>
   {#if inputs}<small class="mini-inputs" title={paths.join("\n") || undefined}>{inputs}</small>{/if}
-  {#if job.status === "running" && !job.cancel_requested}
+  {#if job.status === "running" && !job.cancel_requested && showProgress}
     <progress aria-label={text.jobProgress} max="1" {value}></progress>
     <small>{summary}</small>
   {:else}

@@ -677,3 +677,122 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     rc, _, stderr = _merge(ftdna38_path, a1, "--outdir", tmp_path / "out_mixed")
     assert rc == 1
     assert "different reference genome builds" in stderr
+
+
+def test_microarray_merge_and_compare_byte_identical_cached_vs_streaming(
+    tmp_path, monkeypatch, ram
+):
+    from wgsextract_cli.core import config
+    from wgsextract_cli.core.microarray import revisions
+    from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
+    from wgsextract_cli.core.microarray.raw_compare_render import (
+        render_raw_compare_html,
+        render_raw_compare_text,
+        write_mismatches_tsv,
+    )
+    from wgsextract_cli.core.microarray.raw_merge import merge_raw_files
+    from wgsextract_cli.core.microarray.raw_merge_render import (
+        render_raw_merge_html,
+        render_raw_merge_text,
+        write_conflicts_tsv,
+        write_merged_superkit,
+    )
+
+    body_dir = tmp_path / "raw_file_templates" / "body"
+    body_dir.mkdir(parents=True)
+    for name, offset in (("LDNA_V1", 0), ("Nucleus_V1", 10)):
+        (body_dir / f"{name}.txt").write_text(
+            "".join(f"rs{i + offset}\t1\t{1000 + i}\n" for i in range(50)),
+            encoding="utf-8",
+        )
+    roots = [str(body_dir.parent)]
+
+    f1 = tmp_path / "kit1.txt"
+    f2 = tmp_path / "kit2.txt"
+    f1.write_text(
+        "# build 37\n"
+        "rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAG\n"
+        "rs2\t1\t2000\tAA\n"
+        "rs3\t1\t3000\t--\n"
+        "rs_par\t25\t150000\tCT\n"
+        "rs_y\t24\t7985781\tG\n",
+        encoding="utf-8",
+    )
+    f2.write_text(
+        "# build 37\n"
+        "rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tGA\n"
+        "rs2\t1\t2000\tGG\n"
+        "rs3\t1\t3000\tCC\n"
+        "rs_par\tX\t150000\tCT\n"
+        "rs_y\tY\t7985781\tG\n",
+        encoding="utf-8",
+    )
+
+    revisions.load_catalogue.cache_clear()
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
+    required = revisions.template_cache_required_bytes(
+        revisions.selected_template_rows(roots)
+    )
+    parsed: list[str] = []
+    real_rows = revisions.template_rows
+    monkeypatch.setattr(
+        revisions,
+        "template_rows",
+        lambda name, path: parsed.append(path) or real_rows(name, path),
+    )
+
+    def run_pair(available_bytes: int, label: str) -> dict[str, bytes | dict]:
+        ram(available_bytes)
+        out = tmp_path / label
+        out.mkdir()
+        parsed.clear()
+        m_summary, m_rows = merge_raw_files(
+            [f1, f2], template_roots=roots, merged_on="2026-12-08"
+        )
+        merge_parses = len(parsed)
+        parsed.clear()
+        c_summary = compare_raw_files(
+            f1, f2, template_roots=roots, compared_on="2026-12-08"
+        )
+        compare_parses = len(parsed)
+
+        superkit = out / "merged.txt"
+        conflicts = out / "conflicts.tsv"
+        mismatches = out / "mismatches.tsv"
+        write_merged_superkit(superkit, m_summary, m_rows, version="test")
+        write_conflicts_tsv(conflicts, m_summary)
+        write_mismatches_tsv(mismatches, c_summary)
+        return {
+            "merge_parses": {"count": merge_parses},
+            "compare_parses": {"count": compare_parses},
+            "superkit": superkit.read_bytes(),
+            "conflicts": conflicts.read_bytes(),
+            "merge_html": render_raw_merge_html(m_summary, version="test").encode(),
+            "merge_text": render_raw_merge_text(m_summary).encode(),
+            "merge_dict": m_summary.to_dict(),
+            "mismatches": mismatches.read_bytes(),
+            "compare_html": render_raw_compare_html(c_summary, version="test").encode(),
+            "compare_text": render_raw_compare_text(c_summary).encode(),
+            "compare_dict": c_summary.to_dict(),
+        }
+
+    cached = run_pair(required, "cached")
+    streamed = run_pair(required - 1, "streamed")
+    assert cached["merge_parses"] == {"count": 2}
+    assert streamed["merge_parses"] == {"count": 4}
+    assert cached["compare_parses"] == {"count": 2}
+    assert streamed["compare_parses"] == {"count": 4}
+    for key in (
+        "superkit",
+        "conflicts",
+        "merge_html",
+        "merge_text",
+        "merge_dict",
+        "mismatches",
+        "compare_html",
+        "compare_text",
+        "compare_dict",
+    ):
+        assert cached[key] == streamed[key], key

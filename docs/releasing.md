@@ -111,14 +111,46 @@ publishes only after preflight passes.
    starts with CLI smoke
    and dispatches the other macOS-using workflows one at a time as each
    succeeds. Workflows without macOS jobs run in parallel. On retry it
-   waits for any still-running macOS gates on that tag. It can reuse a
-   successful CLI smoke dispatch on the exact tag and commit if it covers
-   the required platforms. Before publishing, Release verifies that the
-   smoke attempt has not changed and rechecks the local status if it was used.
-   The other workflows run fresh. If GitHub confirms that the only unsuccessful
+   waits for any still-running macOS gates on that tag. Before publishing,
+   Release verifies that the smoke attempt has not changed and rechecks the
+   local status if it was used. If GitHub confirms that the only unsuccessful
    job in a macOS gate was cancelled before a hosted runner was assigned, Release
    retries that job once in the same run. The preflight controller has a
-   six-hour limit:
+   six-hour limit.
+
+   A preflight reuses any gate that already passed as a dispatch of the exact
+   tag and commit, so a retry dispatches only the failed or missing gates.
+   GitHub's API doesn't show dispatch inputs, so the gates whose inputs change
+   what a run proves put them in the run name, and only a run with the name
+   Release's own dispatch gets counts: the full CLI smoke (or the Linux and
+   Windows smoke with local certification), `GUI distribution: vX.Y.Z
+   (candidate)`, `Install Lab: app run RUN (candidate)` naming the reused GUI
+   run and created after it finished, and `CI Ubuntu: full suite` and
+   `CI Windows: full suite`. Tags from before these run names give every
+   dispatch of those workflows its default name, so their runs aren't reused.
+   A reused run must still be on the attempt that was selected. A reused GUI
+   run's release artifact must still be unique and unexpired; publishing
+   uploads that run's artifact. A new GUI run always gets a new Install Lab run.
+
+   The macOS build gates (`macos_aligners.yml`, `macos_deepvariant.yml`,
+   `macos_clair3.yml`) build and test only; the release ships none of their
+   output. One that hasn't passed on the tag still needs no dispatch when a
+   successful first-party run of it, on any commit, had the same build inputs
+   as the tag: the sources and
+   recipes it builds (`native/` apart from `native/deepvariant/` and
+   `native/clair3/` for the aligners, `native/deepvariant/` and
+   `native/tests/` for DeepVariant, `packaging/wgse-clair3/` and `native/clair3/`
+   for Clair3), `LICENSE`, the workflow file and the local actions it uses.
+   Markdown files aren't build inputs. The runner image, Homebrew packages and
+   the Clair3 channel solve aren't part of the match, and a matching run can be
+   of any age, so a match shows the inputs built then, not that they build
+   today. The log names the run that satisfied each gate. So with local
+   certification (`just certify --release-tag`),
+   the only hosted macOS jobs left are GUI distribution's macOS build (the
+   signed app) and Install Lab's macOS jobs, plus the build gates when their
+   inputs changed.
+
+   The gates:
 
    - `ubuntu_ci.yml`, `windows_ci.yml`, `macos_ci.yml`, and `linux_arm64.yml`
      (full test suites; these workflows also run nightly on `main`).
@@ -152,10 +184,12 @@ publishes only after preflight passes.
 
    Check the *Release* run on the merge commit and its linked preflight runs.
    If a check fails or times out, the candidate stays unpublished. For a transient
-   failure, rerun the failed jobs on **Release** to start a new preflight, or
-   dispatch `release.yml` from `main` to retry the current version's existing
-   tag. A fresh dispatch uses the release controller from `main` but
-   still requires every gate to pass on the unchanged tag. If the tagged
+   failure, rerun the failed jobs on **Release**
+   (`gh run rerun RUN --failed`) to start a new preflight, which redoes only the
+   gates that haven't passed, or dispatch `release.yml` from `main` to retry
+   the current version's existing tag. A rerun uses the release controller
+   from the commit the run was dispatched from; a fresh dispatch uses the one
+   on `main`. Either way every gate must pass on the unchanged tag. If the tagged
    code is wrong, leave that tag unpublished; fix the code and cut a fresh
    version. Do not move a release tag. A release only
    becomes latest if no newer version is already published; if GitHub can't
