@@ -1,4 +1,5 @@
 import logging
+import signal
 import subprocess
 import tempfile
 from os import fspath
@@ -21,6 +22,7 @@ from wgsextract_cli.api._specs.reads import (
 )
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
+from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.publication import (
     alignment_format,
@@ -37,11 +39,11 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     sort_memory,
 )
 from wgsextract_cli.core.dependency_checks import (
-    crash_description,
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.mimalloc import samtools_cram_executable
+from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.pipeline_status import PipelineError
@@ -222,6 +224,16 @@ def _print_header(input_path: str) -> None:
     human_output(header.rstrip("\n"))
 
 
+_SORT_CRASH_SIGNALS = (
+    signal.SIGSEGV,
+    getattr(signal, "SIGBUS", None),
+    signal.SIGABRT,
+    signal.SIGILL,
+    signal.SIGFPE,
+    getattr(signal, "SIGKILL", None),
+)
+
+
 def run_sort(params: ReadsSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
@@ -257,7 +269,7 @@ def run_sort(params: ReadsSortParams) -> None:
     view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, *region_options,
                 "--", input_path, *regions]  # fmt: skip
 
-    def sort_and_index(*, write_index: bool = False) -> None:
+    def sort_and_index(*, fallback: bool = False) -> None:
         with (
             staged_alignment_output(out_file) as staged,
             tempfile.TemporaryDirectory(
@@ -273,7 +285,8 @@ def run_sort(params: ReadsSortParams) -> None:
                     fmt=fmt,
                     reference=resolved_ref,
                     temp_dir=tempdir,
-                    write_index=write_index,
+                    write_index=fallback,
+                    prefer_sambamba=not fallback,
                     input_bytes=input_bytes,
                     decoded_bytes=decoded_bytes,
                 )
@@ -307,19 +320,22 @@ def run_sort(params: ReadsSortParams) -> None:
     try:
         sort_and_index()
     except PipelineError as error:
-        crash = next(
-            (
-                crash_description(code)
-                for name, code in error.failed_stages
-                if name == "sambamba sort" and code < 0
-            ),
-            None,
-        )
-        if crash is None:
+        checkpoint()
+        if stop.requested() or len(error.failed_stages) != 1:
             raise
-        logging.warning("sambamba sort %s; retrying once with samtools sort.", crash)
+        ((name, code),) = error.failed_stages
+        if name != "sambamba sort" or -code not in _SORT_CRASH_SIGNALS:
+            raise
+        crash_signal = signal.Signals(-code).name
+        warn(
+            "sort_fallback",
+            f"sambamba sort crashed ({crash_signal}); retrying once with samtools sort.",
+            sorter="samtools",
+            failed_tool="sambamba",
+            signal=crash_signal,
+        )
         # Replay the view in a fresh staging directory, including a new index.
-        sort_and_index(write_index=True)
+        sort_and_index(fallback=True)
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")
