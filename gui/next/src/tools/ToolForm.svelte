@@ -650,6 +650,7 @@
     {field}
     {op}
     value={drafts[field.name]}
+    sourceBuild={drafts.ref ? undefined : source?.file.build}
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}

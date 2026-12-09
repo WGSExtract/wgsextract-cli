@@ -324,6 +324,7 @@
         describedBy={formatsError ? "dna-test-formats-error" : undefined}
         invalid={Boolean(formatsError)}
         selected={options.selected}
+        sourceBuild={options.reference?.trim() ? undefined : selectableFiles.find((file) => file.path === input)?.build}
         disabled={locked}
         {resources}
         showOfflineLink
