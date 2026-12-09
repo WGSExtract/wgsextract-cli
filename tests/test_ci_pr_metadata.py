@@ -13,6 +13,8 @@ import pytest
 
 from scripts.ci_pr_metadata import main
 
+CI_POLICY = True
+
 HEAD = "b" * 40
 PR_EVENT = {"pull_request": {"number": 27, "head": {"sha": HEAD}}}
 QUEUE_EVENT = {

@@ -10,6 +10,8 @@ from scripts.ci_impact_results import file_results
 from scripts.ci_shard_receipt import combine
 from scripts.ci_test_shards import Shard, artifact_durations, plan, suite_files
 
+CI_POLICY = True
+
 pytest_plugins = ["pytester"]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

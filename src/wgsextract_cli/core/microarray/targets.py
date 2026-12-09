@@ -27,7 +27,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
@@ -173,14 +173,20 @@ def is_genome_wide_target(path: str, reflib_dir: str, build: str) -> bool:
 
 
 def _is_current(target: str, inputs: dict[str, object]) -> bool:
-    if not (Path(target).is_file() and Path(target + ".tbi").is_file()):
+    index = Path(target + ".tbi")
+    sidecar = Path(target + ".inputs.json")
+    if not (
+        Path(target).is_file()
+        and index.is_file()
+        and all(online_only.may_read(path) for path in (Path(target), index, sidecar))
+    ):
         return False
     try:
         with gzip.open(target, "rt", encoding="utf-8") as f:
             if f.readline() != _VERSION_LINE:
                 return False
         try:
-            recorded = Path(target + ".inputs.json").read_text(encoding="utf-8")
+            recorded = sidecar.read_text(encoding="utf-8")
         except FileNotFoundError:
             # Current-version targets predate resource sidecars.
             return True
@@ -335,12 +341,14 @@ def build_genome_wide_target(
         else None
     )
     recorded_inputs: dict[str, object] = {}
-    try:
-        recorded = json.loads(Path(out + ".inputs.json").read_text(encoding="utf-8"))
-        if isinstance(recorded, dict):
-            recorded_inputs = recorded
-    except (OSError, ValueError):
-        pass
+    sidecar = Path(out + ".inputs.json")
+    if online_only.may_read(sidecar):
+        try:
+            recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+            if isinstance(recorded, dict):
+                recorded_inputs = recorded
+        except (OSError, ValueError):
+            pass
     inputs: dict[str, object] = {
         "version": TARGET_VERSION,
         "templates": templates,
@@ -534,6 +542,7 @@ def installed_chain_copy(
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
         if read_scope.may_follow(path := Path(directory, sub, source.name))
         and path.is_file()
+        and online_only.may_read(path)
     ]
     for path in copies:
         stat = path.stat()

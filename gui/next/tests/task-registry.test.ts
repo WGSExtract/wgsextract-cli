@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import type { GenomeFile, Person } from "../src/library.ts";
+import { activeLocale, setLocale, type Locale } from "../src/locale.ts";
+import { setUseNamesInLinks, syncRouteEntities } from "../src/router.ts";
+import { maternalTool } from "../src/sample-sex.ts";
+import { personTaskHref, topTasks } from "../src/tasks/person.ts";
+import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
+import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
+import { partOps, taskSearchText, toolForOp, wrappedTool } from "../src/tasks/task-tools.ts";
+import { entrySlugs } from "../src/caller-batch/matrix.ts";
+import { catalog } from "../src/tools/catalog.ts";
+import { scoresOp } from "../src/tools/recipes.ts";
+
+const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
+
+function apiOps(): string[] {
+  const context: { WGSMSchema?: { ops: Record<string, unknown> } } = {};
+  vm.runInNewContext(readFileSync(new URL("../dev-mock/shared/data/api-schema.js", import.meta.url), "utf8"), context);
+  assert.ok(context.WGSMSchema?.ops, "api-schema.js must define WGSMSchema.ops");
+  return Object.keys(context.WGSMSchema.ops);
+}
+
+function file(overrides: Partial<GenomeFile> & Pick<GenomeFile, "id" | "tag">): GenomeFile {
+  const name = `${overrides.id}.${overrides.tag.toLowerCase()}`;
+  return { name, path: `/fixture/${name}`, size_gb: 1, status: "ready", ...overrides };
+}
+
+test("#2301: every operation reachable from the old tool catalog maps to a task", () => {
+  for (const tool of catalog) {
+    const ops = tool.slug === "scores" ? [scoresOp, ...tool.ops] : tool.ops;
+    for (const op of ops) {
+      const match = taskForTool(tool.slug, op === scoresOp ? undefined : op);
+      assert.ok(match, `${tool.slug} ${op} has no task`);
+      assert.ok(partOps(match.part).includes(op) || op === scoresOp, `${match.task.id} doesn't offer ${op}`);
+    }
+  }
+});
+
+test("#2301: nothing is command-line only; every API operation has a task or its own page", () => {
+  // Reference, program and example data stay on their own pages; the caller matrix runs the bcftools callers.
+  const ownPage = /^(?:ref|deps|example-genome)\/|^vep\/(?:download|delete|verify)$/;
+  const callerMatrix = new Set(["vcf/snp", "vcf/indel"]);
+  // A generator of small fake genomes for tests, not a person's task.
+  const developerOnly = new Set(["qc/fake-data"]);
+  const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
+  const missing = apiOps().filter(
+    (op) => !reachable.has(op) && !ownPage.test(op) && !callerMatrix.has(op) && !developerOnly.has(op)
+  );
+  assert.deepEqual(missing, []);
+  assert.ok(entrySlugs.has("call-variants"), "the bcftools callers run from Find variants");
+});
+
+test("#2301: expert actions and capabilities that were CLI-only have tasks", () => {
+  const advanced = new Map([
+    ["reads/unsort", "indexes"],
+    ["reads/unindex", "indexes"],
+    ["vcf/bgzf", "indexes"],
+    ["vcf/annotate", "copy-annotations"],
+    ["vcf/chain-annotate", "annotation-chain"],
+    ["health/panel/audit", "panel-audit"],
+    ["qc/multiqc-metrics", "multiqc-metrics"],
+  ]);
+  for (const [op, id] of advanced) {
+    const tool = toolForOp(op);
+    assert.ok(tool, op);
+    const match = taskForTool(tool.slug, op);
+    assert.equal(match?.task.id, id, op);
+    assert.equal(match?.task.group, "advanced", op);
+  }
+  const formerlyCliOnly = new Map([
+    ["lookup", "gene"],
+    ["reads/archive", "save-space"],
+    ["lineage/y-private", "private-y"],
+    ["ancestry/roh", "roh"],
+    ["report-delta", "report-changes"],
+  ]);
+  for (const [op, id] of formerlyCliOnly) {
+    const tool = toolForOp(op);
+    assert.ok(tool, op);
+    assert.equal(taskForTool(tool.slug, op)?.task.id, id, op);
+  }
+  assert.equal(taskById("yfull")?.parts[0].tool, "yfull");
+  assert.equal(taskById("dfasta")?.parts[0].tool, "diploid-consensus");
+});
+
+test("#2301: the registry is consistent: unique ids, known groups, known tools and op subsets", () => {
+  assert.equal(new Set(tasks.map(({ id }) => id)).size, tasks.length);
+  assert.equal(new Set(taskOnlyTools.map(({ slug }) => slug)).size, taskOnlyTools.length);
+  for (const { slug } of taskOnlyTools)
+    assert.equal(
+      catalog.find((tool) => tool.slug === slug),
+      undefined,
+      slug
+    );
+  for (const task of tasks) {
+    assert.ok(taskGroups.includes(task.group), task.id);
+    assert.equal(Boolean(task.health), task.group === "health", `${task.id}: health tasks are the health group`);
+    assert.ok(task.parts.length, task.id);
+    for (const part of task.parts) {
+      const tool = wrappedTool(part.tool);
+      assert.ok(tool, `${task.id}: unknown tool ${part.tool}`);
+      for (const op of part.ops ?? []) assert.ok(tool.ops.includes(op), `${task.id}: ${part.tool} has no ${op}`);
+    }
+  }
+  const guided = new Map(tasks.filter(({ page }) => page !== "tools").map(({ id, page }) => [page, id]));
+  assert.deepEqual(Object.fromEntries(guided), {
+    "dna-test": "microarray",
+    ancestry: "haplogroups",
+    convert: "convert",
+  });
+  assert.deepEqual(
+    tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
+    ["relatives", "trio", "several-people"]
+  );
+});
+
+test("#2301: task names, descriptions and groups resolve in every locale, with Classic names in search", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    for (const task of tasks) {
+      for (const value of [task.name, task.about])
+        assert.ok(value && !value.startsWith("next."), `${task.id} ${locale}`);
+    }
+  }
+  setLocale("en");
+  const find = (term: string) => tasks.filter((task) => taskSearchText(task).includes(term.toLowerCase()));
+  for (const [term, id] of [
+    ["Generate dFASTA", "dfasta"],
+    ["yFull", "yfull"],
+    ["Generate Microarray files", "microarray"],
+    ["Ancestral Roots", "haplogroups"],
+    ["Pet FastQ", "pet"],
+    ["Workflows", "several-people"],
+    ["Analyze & Report", "check"],
+    ["Extract & Transform", "extract"],
+  ] as const) {
+    assert.ok(
+      find(term).some((task) => task.id === id),
+      `${term} should find ${id}`
+    );
+  }
+});
+
+test("#2301: task routes carry the person, file and wrapped tool", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  const person = { id: "gordon", name: "Gordon McDonald", files: [{ id: "bam1", name: "gordon.bam" }] };
+  syncRouteEntities([person], []);
+  setUseNamesInLinks(false);
+  const p = "3zhcj5";
+  assert.equal(tasksHref(), "/next/tasks");
+  assert.equal(tasksHref(person), `/next/tasks/${p}`);
+  assert.equal(taskHref("microarray", { person }), `/next/task/microarray/${p}`);
+  assert.match(
+    taskHref("convert", { person, file: person.files[0] }),
+    new RegExp(`^/next/task/convert/${p}/[0-9a-z]{6}$`)
+  );
+  assert.equal(toolTaskHref("yfull"), "/next/task/yfull");
+  assert.equal(toolTaskHref("y-haplogroup"), "/next/task/haplogroups?tool=y-haplogroup");
+  assert.equal(toolTaskHref("mt-haplogroup"), "/next/task/haplogroups?tool=mt-haplogroup");
+  assert.match(
+    maternalTool(person, person.files[0]),
+    new RegExp(`^/next/task/haplogroups/${p}/[0-9a-z]{6}\\?tool=mt-haplogroup$`)
+  );
+  assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
+  assert.equal(toolTaskHref("sort-index", { op: "vcf/bgzf" }), "/next/task/indexes?op=vcf%2Fbgzf");
+  assert.equal(
+    toolTaskHref("convert-format", { op: "bam/to-cram" }),
+    "/next/task/convert?tool=convert-format&op=bam%2Fto-cram"
+  );
+  assert.equal(toolTaskHref("gene", { person }), `/next/gene/${p}`);
+  assert.equal(
+    toolTaskHref("gene", { op: "info/gene", receipt: "job-1" }),
+    "/next/task/gene?op=info%2Fgene&receipt=job-1"
+  );
+  assert.equal(geneHref(), "/next/gene");
+  assert.equal(taskHref("check", { fileSegment: "reads-def456" }), "/next/task/check/unassigned/reads-def456");
+});
+
+test("#2301: the person page's short list is the top tasks that fit, with health tasks after acknowledgement", () => {
+  const bam = file({ id: "bam", tag: "BAM" });
+  const vcf = file({ id: "vcf", tag: "VCF" });
+  const fastq = file({ id: "reads", tag: "FASTQ" });
+  assert.deepEqual(
+    topTasks([bam], { health: false }).map(({ id }) => id),
+    ["microarray", "haplogroups", "yfull", "convert", "variants", "check"]
+  );
+  assert.deepEqual(
+    topTasks([vcf], { health: false }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "dfasta", "relatives"]
+  );
+  assert.deepEqual(
+    topTasks([vcf], { health: true }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "dfasta", "annotate", "medicines"]
+  );
+  assert.deepEqual(
+    topTasks([fastq], { health: true }).map(({ id }) => id),
+    ["check", "align"]
+  );
+  const cram = file({ id: "cram", tag: "CRAM" });
+  const person = { id: "p", name: "Pat", files: [bam, cram, vcf, fastq] } as Person;
+  const [microarray, align, annotate] = ["microarray", "align", "annotate"].map(taskById);
+  assert.ok(microarray && align && annotate);
+  const fileOf = (href: string) => href.split("/")[5];
+  // Guided pages prefer alignments; the other tasks need a single fitting file.
+  assert.equal(fileOf(personTaskHref(microarray, person, [bam, vcf])), fileOf(personTaskHref(align, person, [bam])));
+  assert.equal(fileOf(personTaskHref(microarray, person, [bam, cram, vcf])), undefined);
+  assert.equal(
+    fileOf(personTaskHref(microarray, person, [bam, cram, vcf], { ...cram })),
+    fileOf(personTaskHref(align, person, [cram]))
+  );
+  assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), undefined);
+  assert.equal(fileOf(personTaskHref(annotate, person, [bam, vcf])), fileOf(personTaskHref(annotate, person, [vcf])));
+  assert.ok(fileOf(personTaskHref(annotate, person, [bam, vcf])));
+});
+
+test("#2301: dFASTA preselects the only usable file and leaves two usable choices open", () => {
+  const dfasta = taskById("dfasta");
+  assert.ok(dfasta);
+  const bam = file({ id: "bam", tag: "BAM" });
+  const missingReference = { ...bam, readiness: { catalog_reference: "missing" as const } };
+  const gvcf = file({ id: "calls", tag: "gVCF", name: "calls.g.vcf.gz", path: "/fixture/calls.g.vcf.gz" });
+  const person = { id: "p", name: "Pat", files: [missingReference, gvcf] } as Person;
+  assert.equal(
+    personTaskHref(dfasta, person, person.files, missingReference),
+    taskHref(dfasta.id, { person, file: gvcf })
+  );
+  assert.equal(personTaskHref(dfasta, person, [bam, gvcf], bam), taskHref(dfasta.id, { person }));
+});

@@ -240,21 +240,17 @@ repository root before committing. This also formats the Learn lesson templates.
 | Type-aware ESLint for Svelte and TypeScript | `npm --prefix next run lint` |
 | Svelte and TypeScript test types | `npm --prefix next run typecheck` |
 | Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
-| Next `.svelte` and `.ts` file sizes | `python tools/check_next_size.py` |
 
-The size check warns above 600 physical lines and fails above 800. Existing
-larger files have a ceiling in `tools/next_size_baseline.json`. Exceeding a
-ceiling (`next_size_exceeded`) fails; stale ceilings (`next_size_stale_baseline`)
-warn instead of failing so parallel PRs do not conflict on the baseline file.
-Tighten stale ceilings periodically with
-`python3 gui/tools/check_next_size.py --tighten` (which lowers ceilings to
-current line counts and removes entries at or below 800 lines). Do not add
-exemptions for new files or raise existing ceilings.
 The duplication check looks for matching blocks of at least 25 lines and
 70 tokens, with a 0.5% GUI-wide duplication budget.
 
 To omit the one-time formatting commit from blame locally, run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` from the repository root.
+
+For adjacent additions to `resources/BuiltinStrings`, use the optional local
+[key-aware locale merge driver](../../docs/developer_setup.md#merging-builtinstrings-locale-tables-locally)
+registered by the root `just setup`. This does not change how the app loads
+translations or how CI validates them.
 
 ### Next UI browser tests
 

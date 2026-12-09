@@ -4379,9 +4379,9 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
     "/next",
     "/next/",
     "/next/people/minoo-bassari-8dsaf2",
-    "/next/ancestry/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
+    "/next/task/haplogroups/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
     "/next/jobs/550e8400",
-    "/next/tools/diploid-consensus?op=vcf%2Fcall",
+    "/next/task/dfasta?tool=diploid-consensus&op=raw%2Fto-fasta",
     "/next/references/genomes",
     "/next/settings/network",
   ]) {
@@ -4432,8 +4432,9 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
   assert.match(await traversalAsset.text(), /next-app/);
 });
 
-test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and appears in /api/next/settings", async (t) => {
-  const manifest = {
+/** A bundle with one settings page, enough for /api/next/settings to answer. */
+function keepAwakeSettingsManifest() {
+  return {
     ...testManifest(),
     id: "wgs-extract",
     pages: [
@@ -4457,7 +4458,10 @@ test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and
       },
     ],
   };
-  const { baseURL, tempRoot } = await withTestServer(t, { manifest });
+}
+
+test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and appears in /api/next/settings", async (t) => {
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest: keepAwakeSettingsManifest() });
   await writeFile(path.join(tempRoot, "config.toml"), "keep_awake = false\n");
 
   const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
@@ -4476,4 +4480,28 @@ test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and
 
   const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   assert.equal(after.useNamesInLinks, false);
+});
+
+test("#2301: the health task acknowledgement defaults to false, persists once via /api/state/save, and appears in /api/next/settings", async (t) => {
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest: keepAwakeSettingsManifest() });
+  await writeFile(path.join(tempRoot, "config.toml"), "keep_awake = false\n");
+
+  const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(initial.healthTasksAcknowledged, false);
+
+  const badSave = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: "yes" } },
+  });
+  assert.equal(badSave.status, 400);
+
+  const saved = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: true } },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).healthTasksAcknowledged, true);
+
+  // A later save can't withdraw the one-time acknowledgement.
+  await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { healthTasksAcknowledged: false } } });
+  const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(after.healthTasksAcknowledged, true);
 });

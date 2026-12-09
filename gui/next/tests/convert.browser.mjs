@@ -55,7 +55,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
@@ -82,19 +82,19 @@ test(
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
     await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();
-    assert.equal(await action.getByText("No usable index.").count(), 0);
+    assert.equal(await action.getByText("No usable index.").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     await action.getByText("New folder under /blocked.").waitFor();
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/elsewhere");
     assert.equal(await convert.isDisabled(), true);
-    await page.getByText("Output is outside allowed folders").waitFor();
+    await page.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/invalid");
-    await page.getByText("The selected settings are invalid").waitFor();
+    await page.getByText("The selected settings are invalid").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
     await page.getByText("Offline estimate unavailable.").waitFor();
-    assert.equal(await page.getByText("Internal service detail").count(), 0);
+    assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
       checks.find((body) => body.op === "reads/subset" && body.params.outdir.startsWith("/unavailable/"))?.params
         .network,
@@ -296,7 +296,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     })
   );
 
-  await page.goto(`${url}/next/convert/${slugFor("alice")}/${slugFor("reads")}`);
+  await page.goto(`${url}/next/task/convert/${slugFor("alice")}/${slugFor("reads")}`);
   await page.reload();
   await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
@@ -323,7 +323,7 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await openPage(t);
-    await page.goto(`${url}/next/convert/not-in-library`);
+    await page.goto(`${url}/next/task/convert/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await page.getByLabel("From").count(), 0);
     await page.getByRole("link", { name: "Use a different file" }).click();
@@ -375,14 +375,14 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.goto(`${url}/next/convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("link", { name: "Library", exact: true }).click();
-  assert.equal(await page.getByText("new-output.bam").count(), 0);
+  assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await page.getByText("new-output.bam").waitFor();
+  await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
@@ -554,7 +554,7 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
     route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` })
   );
-  await page.goto(`${url}/next/convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByText(/^Running · /).waitFor();
@@ -602,8 +602,8 @@ test(
       await page.getByText(label, { exact: true }).waitFor();
     }
     await moveButton.click();
-    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor();
-    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor();
+    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
+    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await dialog.getByText(/Don’t overwrite an existing file/).waitFor();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
@@ -707,7 +707,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });
@@ -725,7 +725,7 @@ test(
 
     // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
     await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();
-    await action.getByText("Output is outside allowed folders").waitFor();
+    await action.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked API error
     await checkAgain.waitFor();
     assert.equal(await convert.isDisabled(), true);
     rejectBam = false;
@@ -767,7 +767,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });

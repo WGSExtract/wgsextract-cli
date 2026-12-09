@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+from contextvars import Context
 from pathlib import Path
 
 import pytest
@@ -70,8 +71,14 @@ def _markers(path: Path) -> list[list[str]]:
     ]
 
 
-def _lift(**kwargs: object):
-    return microarray.liftover(MicroarrayLiftoverParams(**kwargs), check=False)
+@pytest.fixture
+def lift(packaged_templates: Context):
+    def run(**kwargs: object):
+        return packaged_templates.copy().run(
+            microarray.liftover, MicroarrayLiftoverParams(**kwargs), check=False
+        )
+
+    return run
 
 
 _23ANDME = (
@@ -92,13 +99,13 @@ _23ANDME = (
 )
 
 
-def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path):
+def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path, lift):
     lib = tmp_path / "lib"
     _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
-    result = _lift(input=raw, target="38", ref=lib)
+    result = lift(input=raw, target="38", ref=lib)
 
     assert result.status == "ok", result.error
     out = tmp_path / "WGSEv6" / "genome_GRCh38.txt"
@@ -131,12 +138,12 @@ def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path):
     assert raw.read_bytes() == _23ANDME.encode()  # the input is never touched
 
     # The output reads back as GRCh38 from its header.
-    listed = _lift(input=out, targets=True, ref=lib)
+    listed = lift(input=out, targets=True, ref=lib)
     assert listed.details["source_build"] == "GRCh38"
     assert listed.details["source_build_from"] == "file header"
 
 
-def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path):
+def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path, lift):
     lib = tmp_path / "lib"
     _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "kit.csv"
@@ -145,7 +152,7 @@ def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path):
         b'"rs2","1","3501","AT"\r\n"rs8","1","500001","CT"\r\n'
     )
 
-    result = _lift(input=raw, target="GRCh38", ref=lib)
+    result = lift(input=raw, target="GRCh38", ref=lib)
 
     assert result.status == "ok", result.error
     assert result.details["source_build_from"].startswith("assumed default")
@@ -156,7 +163,7 @@ def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path):
     )
 
 
-def test_liftover_two_chain_route_and_source_override(tmp_path):
+def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
     lib = tmp_path / "lib"
     # NCBI36 -> GRCh37 inverts the region; GRCh37 -> GRCh38 inverts it back.
     # A marker the first chain moves to chr2 is dropped even though the second
@@ -182,7 +189,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path):
     # (the file is NCBI36, as --source-build says) must not survive (review of #1866).
     raw.write_text("# build 37\nrs1\t1\t501\tAG\nrs2\t1\t2051\tCC\n", encoding="utf-8")
 
-    result = _lift(input=raw, target="38", source_build="36", ref=lib)
+    result = lift(input=raw, target="38", source_build="36", ref=lib)
 
     assert result.status == "ok", result.error
     assert result.details["chains"] == [
@@ -194,7 +201,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path):
     assert _markers(out) == [["rs1", "1", "899501", "AG"]]
     assert result.details["dropped_by_reason"]["other_contig"] == 1
     assert out.read_text(encoding="utf-8").startswith("# build 38\n")
-    listed = _lift(input=out, targets=True, ref=lib)
+    listed = lift(input=out, targets=True, ref=lib)
     assert listed.details["source_build"] == "GRCh38"
 
 
@@ -250,11 +257,11 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
         ("38", "hg002", "not a supported build"),
     ],
 )
-def test_liftover_refusals(tmp_path, target, source_build, message):
+def test_liftover_refusals(tmp_path, target, source_build, message, lift):
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
-    result = _lift(
+    result = lift(
         input=raw, target=target, source_build=source_build, ref=tmp_path / "lib"
     )
 
@@ -263,7 +270,9 @@ def test_liftover_refusals(tmp_path, target, source_build, message):
     assert not (tmp_path / "WGSEv6").exists()
 
 
-def test_liftover_downloads_missing_chain_only_with_download(tmp_path, monkeypatch):
+def test_liftover_downloads_missing_chain_only_with_download(
+    tmp_path, monkeypatch, lift
+):
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
     lib = tmp_path / "lib"
@@ -278,25 +287,25 @@ def test_liftover_downloads_missing_chain_only_with_download(tmp_path, monkeypat
     # contract: the network is the boundary; the fixture chain stands in for UCSC's.
     monkeypatch.setattr(targets, "download_file", fake_download)
 
-    refused = _lift(input=raw, target="38", ref=lib, download=False)
+    refused = lift(input=raw, target="38", ref=lib, download=False)
     assert refused.status == "failed"
     assert "hg19ToHg38.over.chain.gz" in refused.error.message
     assert "--download" in refused.error.message
     assert fetched == []
 
-    result = _lift(input=raw, target="38", ref=lib, download=True)
+    result = lift(input=raw, target="38", ref=lib, download=True)
     assert result.status == "ok", result.error
     assert fetched == [targets.HG19_TO_HG38_CHAIN.urls[0]]
     assert result.metrics["lifted_markers"] == 5
 
 
-def test_liftover_targets_values_for_the_gui(tmp_path):
+def test_liftover_targets_values_for_the_gui(tmp_path, lift):
     lib = tmp_path / "lib"
     _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
-    result = _lift(input=raw, targets=True, values=True, ref=lib)
+    result = lift(input=raw, targets=True, values=True, ref=lib)
 
     assert result.status == "ok", result.error
     values = result.details["values"]

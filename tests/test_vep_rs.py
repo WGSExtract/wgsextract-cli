@@ -18,6 +18,7 @@ from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.api import VepRunParams
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
+from wgsextract_cli.commands import _vep_rs_cache
 from wgsextract_cli.commands._vep_rs_cache import (
     _CORE_TABLES,
     _VARIATION_TABLES,
@@ -498,6 +499,12 @@ def test_download_fails_when_ensembl_checksums_are_unreadable(tmp_path, monkeypa
     assert not (tmp_path / "c" / "vep-rs" / "homo_sapiens").exists()
 
 
+@pytest.fixture
+def instant_checksum_retries(monkeypatch):
+    monkeypatch.setattr(_vep_rs_cache, "CHECKSUM_RETRY_DELAY_SECONDS", 0.0)
+
+
+@pytest.mark.usefixtures("instant_checksum_retries")
 def test_1210_checksum_listing_retries_transient_server_error():
     with serving(None, {"CHECKSUMS": b"42 1 file.gz\n"}) as srv:
         srv.get_errors["CHECKSUMS"] = [503]
@@ -505,6 +512,7 @@ def test_1210_checksum_listing_retries_transient_server_error():
         assert _expected_sums(srv.url_for("CHECKSUMS"), {}) == {"file.gz": (42, 1)}
 
 
+@pytest.mark.usefixtures("instant_checksum_retries")
 @pytest.mark.parametrize(("status", "requests"), [(404, 1), (429, 3)])
 def test_1210_checksum_listing_does_not_retry_indefinitely(status, requests):
     with serving() as srv:

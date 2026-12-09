@@ -27,6 +27,8 @@ from tests.test_ci_release_gate import (
 )
 from tests.test_github_actions_policy import WORKFLOWS
 
+CI_POLICY = True
+
 GUI_PRIOR = 1001
 
 

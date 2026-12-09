@@ -117,7 +117,11 @@ def is_reparse_link(info: os.stat_result) -> bool:
         return True
     if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         return False
-    tag = getattr(info, "st_reparse_tag", 0)
+    return is_reparse_link_tag(getattr(info, "st_reparse_tag", 0))
+
+
+def is_reparse_link_tag(tag: int) -> bool:
+    """Whether a reparse point's tag is unknown or identifies a name surrogate."""
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
 
 

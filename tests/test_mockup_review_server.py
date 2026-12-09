@@ -356,11 +356,13 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
                     "note": {"id": "ncollision", "author": "Randy", "text": idea},
                 },
             )
-        time.sleep(1.05)
         git(source, "checkout", "mockups/foo_")
         (source / "gui/mockups/index.html").write_text("Updated Foo", encoding="utf-8")
         git(source, "add", ".")
-        git(source, "commit", "-m", "ordinary push reorders colliding previews")
+        with pytest.MonkeyPatch.context() as later:
+            # Newer than every branch tip, without waiting out git's 1 s clock.
+            later.setenv("GIT_COMMITTER_DATE", f"@{int(time.time()) + 60} +0000")
+            git(source, "commit", "-m", "ordinary push reorders colliding previews")
         for _ in range(100):
             if "Updated Foo" in read(base, "/preview/foo/"):
                 break

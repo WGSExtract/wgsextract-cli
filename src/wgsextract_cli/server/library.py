@@ -38,7 +38,7 @@ from .library_people import (
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
-FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "unknown"]
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
 MAX_DEPTH = 8
 MAX_ENTRIES = 20_000
 MAX_FILES = 2_000
@@ -50,6 +50,7 @@ _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
     ("VCF", (".vcf", ".vcf.gz", ".vcf.bgz")),
     ("FASTQ", (".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz")),
     ("RAW", (".raw", ".raw.gz")),
+    ("dFASTA", (".dfna", ".dfna.gz", ".dfna.bgz")),
 )
 
 
@@ -240,6 +241,7 @@ _KIND_ORDER: dict[str, int] = {
     "FASTQ": 1,
     "gVCF": 2,
     "VCF": 2,
+    "dFASTA": 3,
     "RAW": 3,
 }
 
