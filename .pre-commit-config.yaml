@@ -1,4 +1,4 @@
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit, commit-msg, post-checkout]
 default_stages: [pre-commit]
 
 repos:
@@ -47,6 +47,25 @@ repos:
         name: repository artifact and CI test paths
         entry: python -m scripts.ci_repository_paths
         language: python
+      - id: env-settings
+        name: ratchet CLI environment settings
+        entry: python scripts/check_env_settings.py
+        language: python
+        pass_filenames: false
+        files: ^(src/.*\.py|scripts/check_env_settings(?:_allowlist\.json|\.py))$
+      - id: machine-paths
+        name: reject machine-specific paths and hostnames
+        entry: python scripts/check_machine_paths.py
+        language: python
+        pass_filenames: false
+        always_run: true
+      - id: main-checkout
+        name: keep the main checkout on main
+        entry: python scripts/check_main_checkout.py
+        language: python
+        stages: [post-checkout]
+        pass_filenames: false
+        always_run: true
       # ruff and mypy run from the Pixi dev environment so hooks, CI, and
       # `pixi run lint` all use the same tool versions.
       - id: ruff

@@ -95,6 +95,11 @@ def ci_path(
         or path in CI_TEST_HELPERS
         or path
         in {
+            "scripts/check_env_settings.py",
+            "scripts/check_env_settings_allowlist.json",
+            "scripts/check_machine_paths.py",
+            "scripts/check_machine_paths_allowlist.json",
+            "scripts/check_main_checkout.py",
             "scripts/check_remote_resources.py",
             "scripts/check_test_locators.py",
             "scripts/test_smells.py",
