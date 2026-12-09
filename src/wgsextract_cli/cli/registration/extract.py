@@ -6,6 +6,7 @@ from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.extract import (
     CustomParams,
     ExtractRegionParams,
+    HirisPlexParams,
     MitoFastaParams,
     MitoVcfParams,
     MtBamParams,
@@ -21,12 +22,18 @@ from wgsextract_cli.commands._command_needs import (
     _SAM,
     HOURS,
     MINUTES,
+    SECONDS,
     _n,
 )
 from wgsextract_cli.core.command_messages.extract import CLI_HELP
 
 _REVIEWED = "2026-11-25"
 CERTIFICATION = {
+    "extract hirisplex-s": tested(
+        "2026-12-09",
+        "test_extract_hirisplex.py",
+        "HIrisPlex-S allele counts and no-calls checked on synthetic inputs.",
+    ),
     "extract mito-fasta": tested(
         _REVIEWED,
         "test_extract_commands.py",
@@ -75,6 +82,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
+    "extract hirisplex-s": _n(SECONDS, optional="bcftools samtools"),
     "extract mito-fasta": _n(MINUTES, *_CALL, optional="sambamba"),
     "extract mito-vcf": _n(MINUTES, *_CALL, optional="sambamba"),
     "extract mt-bam": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
@@ -89,6 +97,7 @@ NEEDS = {
 }
 
 
+cmd_hirisplex = command_handler("wgsextract_cli.commands._extract_hirisplex", "run")
 cmd_custom = command_handler("wgsextract_cli.commands.extract", "cmd_custom")
 cmd_mito_fasta = command_handler("wgsextract_cli.commands.extract", "cmd_mito_fasta")
 cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
@@ -120,6 +129,7 @@ def register(
         ("unmapped", UnmappedParams, cmd_unmapped),
         ("custom", CustomParams, cmd_custom),
         ("region", ExtractRegionParams, cmd_region),
+        ("hirisplex-s", HirisPlexParams, cmd_hirisplex),
     ):
         sub = ext_subs.add_parser(
             name, parents=[base_parser], help=CLI_HELP[f"cmd_{name}"]

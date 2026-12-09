@@ -8,6 +8,9 @@ from ..extract import (
     ExtractRegionParams as ExtractRegionParams,
 )
 from ..extract import (
+    HirisPlexParams as HirisPlexParams,
+)
+from ..extract import (
     MitoFastaParams as MitoFastaParams,
 )
 from ..extract import (
