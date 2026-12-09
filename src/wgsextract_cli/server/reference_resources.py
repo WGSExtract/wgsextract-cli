@@ -127,6 +127,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
         return [
             (ancestry_reference.URL, ancestry_reference.path(library)),
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
+            (
+                ancestry_reference.PAINTING_REGIONS_URL,
+                ancestry_reference.painting_regions_path(library),
+            ),
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
         ]
     if isinstance(params, RefYbrowseParams) and not (
         params.delete or params.snapshot or params.grch37

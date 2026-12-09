@@ -1,7 +1,10 @@
 import { desktop, type DesktopSettings } from "./api.ts";
 import { settingsText as t } from "./strings.ts";
 
-export type AllowedRootsPatch = Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired"> & {
+export type AllowedRootsPatch = Pick<
+  DesktopSettings,
+  "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired" | "removalsRestartRequired"
+> & {
   rootsRestartFailed?: boolean;
 };
 

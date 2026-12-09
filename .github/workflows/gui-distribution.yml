@@ -8,6 +8,11 @@ name: GUI distribution
 # - Dispatched by Release: build signed installers and the feed as artifacts.
 #   Only Release can upload the preflight assets to its draft.
 # - Run by hand with a tag: rebuild assets for an already public release.
+# A tagged run's name shows its tag and candidate mode, so a Release rerun can
+# reuse a passed candidate build (scripts/ci_release_gate.py). The candidate
+# marker starts with a space, so a tag with a space can't spell it and gets
+# the default name.
+run-name: "${{ inputs.tag && !contains(inputs.tag, ' ') && format('GUI distribution: {0}{1}', inputs.tag, inputs.candidate && ' (candidate)' || '') || '' }}"
 on:
   workflow_dispatch:
     inputs:

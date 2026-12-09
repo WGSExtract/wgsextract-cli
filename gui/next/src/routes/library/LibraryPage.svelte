@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, Terminal, UserPlus, Wrench } from "@lucide/svelte";
+  import { ListChecks, ListTodo, UserPlus, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
@@ -117,7 +117,7 @@
 
 {#if rail.attention}
   <aside class="notice library-notice">
-    <Terminal size={19} aria-hidden="true" />
+    <ListTodo size={18} aria-hidden="true" />
     <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
     <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
   </aside>
@@ -127,8 +127,8 @@
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
-      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={19} aria-hidden="true" />
-      {:else}<Wrench size={19} aria-hidden="true" />{/if}
+      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={18} aria-hidden="true" />
+      {:else}<Wrench size={18} aria-hidden="true" />{/if}
       <div>
         {#if batch.progress}
           <strong role="status">{batch.progress.label}</strong>
@@ -212,7 +212,7 @@
   {#if createPerson}
     <div class="library-actions">
       <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
-        <UserPlus size={15} aria-hidden="true" />{message("next.library.personCreate.action")}
+        <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
       </button>
     </div>
   {/if}

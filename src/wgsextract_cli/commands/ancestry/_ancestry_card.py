@@ -26,8 +26,9 @@ _TITLES = {
 _NOTES = {
     "regions": "Each region is a named group of reference populations, listed "
     "under its name with their sample counts. Neighbouring regions share most "
-    "of their ancestry, so a share often spreads over them: read the intervals "
-    "and the regions' totals, not only the largest one.",
+    "of their ancestry, so a share often spreads over them: read the regions' "
+    "totals, not only the largest one. The intervals leave out the small size "
+    "of the reference groups, so the true uncertainty is larger.",
 }
 
 

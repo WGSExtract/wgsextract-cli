@@ -482,7 +482,7 @@ test("filterLibraryFileGroups keeps attention and running job groups eligible in
     ["alex"]
   );
   assert.deepEqual(
-    filterLibraryFileGroups(summaries, "attention", "vcf/snp", jobs, rail.activePaths).map(
+    filterLibraryFileGroups(summaries, "attention", "call snps", jobs, rail.activePaths).map(
       ({ summary }) => summary.person.id
     ),
     ["alex"]

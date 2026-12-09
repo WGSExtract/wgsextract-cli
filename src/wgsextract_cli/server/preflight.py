@@ -31,6 +31,7 @@ from .download_jobs import is_download
 from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
+from .online_only_approval import reference_names, reference_unconfirmed_message
 from .operations import PathGuard, RequestError, find
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
@@ -262,6 +263,17 @@ def inspect_submission(
                 path=path,
             )
         )
+    for unlisted in submission.unconfirmed_references:
+        # Admission refuses this job until it is approved with the digest.
+        diagnostics.append(
+            diagnostic(
+                "reference_unconfirmed",
+                "input_ref" if name == "reads/realign" else "ref",
+                reference_unconfirmed_message(unlisted),
+                severity="warning",
+                path=unlisted,
+            )
+        )
     has_online_only_inputs = any(
         item["code"] == "input_online_only" and item["field"] == "inputs"
         for item in diagnostics
@@ -356,6 +368,11 @@ def estimate(
             "Unreported values are unknown. This check does not run the operation."
         ],
     }
+    if digest := submission.online_only_digest:
+        result["online_only_digest"] = digest
+        result["online_only_references"] = reference_names(
+            submission.unconfirmed_references
+        )
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets

@@ -37,6 +37,8 @@ export interface CreateRemoteListenerOptions {
     discoverAddresses?: (extraAllowedHosts?: string[]) => Promise<DiscoveredRemoteAddresses>;
     /** Override bind hosts for tests; defaults to dual-stack "::" with fallback to "0.0.0.0". */
     bindHosts?: string[];
+    /** Override HTTP server factory for tests; defaults to node:http createServer. */
+    createHttpServer?: (requestListener: (request: IncomingMessage, response: ServerResponse) => void) => Server;
     now?: () => number;
 }
 
@@ -72,11 +74,12 @@ async function bindRemoteServer(
     handleRequest: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>,
     port: number,
     bindHosts: readonly string[],
+    createHttpServer: (requestListener: (request: IncomingMessage, response: ServerResponse) => void) => Server,
 ): Promise<{ server: Server; port: number }> {
     let lastError: unknown;
     for (let index = 0; index < bindHosts.length; index += 1) {
         const host = bindHosts[index]!;
-        const server = createServer((request, response) => {
+        const server = createHttpServer((request, response) => {
             markRemoteListenerRequest(request);
             void handleRequest(request, response);
         });
@@ -98,6 +101,7 @@ async function bindFirstAvailablePort(
     handleRequest: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>,
     desktopPort: number,
     bindHosts: readonly string[],
+    createHttpServer: (requestListener: (request: IncomingMessage, response: ServerResponse) => void) => Server,
 ): Promise<{ server: Server; port: number }> {
     const candidates: number[] = [];
     if (desktopPort > 0) {
@@ -110,7 +114,7 @@ async function bindFirstAvailablePort(
     let lastError: unknown;
     for (const candidate of candidates) {
         try {
-            return await bindRemoteServer(handleRequest, candidate, bindHosts);
+            return await bindRemoteServer(handleRequest, candidate, bindHosts, createHttpServer);
         } catch (error) {
             lastError = error;
             const code = errnoCode(error);
@@ -126,6 +130,7 @@ async function bindFirstAvailablePort(
 export function createRemoteListener(options: CreateRemoteListenerOptions): RemoteListener {
     const discover = options.discoverAddresses ?? discoverMachineRemoteAddresses;
     const bindHosts = options.bindHosts ?? ["::", "0.0.0.0"];
+    const createHttpServer = options.createHttpServer ?? createServer;
     const now = options.now ?? (() => Date.now());
 
     let activeServer: Server | undefined;
@@ -205,8 +210,8 @@ export function createRemoteListener(options: CreateRemoteListenerOptions): Remo
                     if (previous) await closeServer(previous);
                     try {
                         const bound = configuredPort !== undefined
-                            ? await bindRemoteServer(options.handleRequest, configuredPort, bindHosts)
-                            : await bindFirstAvailablePort(options.handleRequest, desktopPort, bindHosts);
+                            ? await bindRemoteServer(options.handleRequest, configuredPort, bindHosts, createHttpServer)
+                            : await bindFirstAvailablePort(options.handleRequest, desktopPort, bindHosts, createHttpServer);
                         activeServer = bound.server;
                         boundPort = bound.port;
                         lastError = undefined;

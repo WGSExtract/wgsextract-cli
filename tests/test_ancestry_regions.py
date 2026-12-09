@@ -7,13 +7,20 @@ import csv
 import json
 from pathlib import Path
 
+import jsonschema
 import numpy as np
 import pytest
 
-from tests.ancestry_helpers import build, raw_23andme, regions_file
+from tests.ancestry_helpers import (
+    build,
+    painting_file,
+    raw_23andme,
+    reads_bam,
+    regions_file,
+)
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.core import ancestry_reference
+from wgsextract_cli.core import ancestry_reference, personal_report
 from wgsextract_cli.core.result_card import render_card
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
@@ -130,8 +137,8 @@ def test_regional_file_not_matching_its_pin_is_refused(
 
 
 @needs_htslib
-def test_regional_file_built_for_another_base_is_refused(
-    tmp_path, sample, regions, monkeypatch
+def test_regional_file_built_for_another_base_is_skipped(
+    tmp_path, sample, regions, monkeypatch, caplog
 ):
     other = dict(sample, sha256="f" * 64)
     monkeypatch.setattr(
@@ -139,8 +146,9 @@ def test_regional_file_built_for_another_base_is_refused(
     )
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     result = _run(sample, raw, outdir=tmp_path / "out")
-    assert result.exit_code != 0
-    assert result.error and "another version" in result.error.message
+    assert result.exit_code == 0, result.error
+    assert not _rows(tmp_path / "out" / "kit.ancestry.tsv", "regions")
+    assert "built for another version" in caplog.text
 
 
 @needs_htslib
@@ -152,9 +160,21 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     monkeypatch.setattr(
         ancestry_reference, "REGIONS_SHA256", regions_file(sample, staged)
     )
+    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    # Painting's own v1 regions file, and its chip reference pinned to it.
+    v1 = tmp_path / "staged" / ancestry_reference.PAINTING_REGIONS_NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_REGIONS_SHA256", regions_file(sample, v1)
+    )
+    painting = tmp_path / "staged" / ancestry_reference.PAINTING_NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_SHA256", painting_file(v1, painting, base)
+    )
     published = {
-        ancestry_reference.URL: sample["reflib"] / "ancestry" / ancestry_reference.NAME,
+        ancestry_reference.URL: base,
         ancestry_reference.REGIONS_URL: staged,
+        ancestry_reference.PAINTING_REGIONS_URL: v1,
+        ancestry_reference.PAINTING_URL: painting,
     }
     fetched: list[str] = []
     serve_regions = True
@@ -185,14 +205,21 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
 
-    # ref ancestry --install installs both.
+    # ref ancestry --install installs all four: painting keeps v1's regions.
     fetched.clear()
     serve_regions = True
     library = tmp_path / "library3"
     installed = api.ref.ancestry(api.RefAncestryParams(ref=library))
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
-    assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
+    assert (library / "ancestry" / ancestry_reference.PAINTING_REGIONS_NAME).is_file()
+    assert (library / "ancestry" / ancestry_reference.PAINTING_NAME).is_file()
+    assert fetched == [
+        ancestry_reference.URL,
+        ancestry_reference.REGIONS_URL,
+        ancestry_reference.PAINTING_REGIONS_URL,
+        ancestry_reference.PAINTING_URL,
+    ]
 
 
 @needs_htslib
@@ -262,3 +289,68 @@ def test_too_few_shared_sites_drops_the_regional_view_but_keeps_the_others(
         )
     finally:
         dest.unlink(missing_ok=True)
+
+
+@needs_htslib
+def test_ref_status_lists_and_verifies_the_regional_file(sample, regions):
+    reflib = sample["reflib"]
+
+    def status(**fields):
+        return api.ref.status(api.RefStatusParams(ref=reflib, **fields))
+
+    listed = status(inventory_only=True).details["ancestry"]["regions"]
+    assert listed == {"installed": True, "file": str(regions)}
+    verified = status(verify_resource="ancestry", resource_build="hg38")
+    assert verified.details["status"] == "verified"
+
+    regions.write_bytes(regions.read_bytes() + b"tampered")
+    with pytest.raises(api.CommandFailed, match="pinned SHA-256"):
+        status(verify_resource="ancestry", resource_build="hg38")
+
+
+@needs_htslib
+def test_personal_report_shows_the_regions_largest_first(tmp_path, sample, regions):
+    folder = tmp_path / "genome"
+    folder.mkdir()
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    bam = reads_bam(sample, folder / "s.bam", depth=10)
+    result = _run(sample, bam, outdir=None)
+    assert result.exit_code == 0, result.error
+
+    report = api.report.build(api.ReportParams(workspace=folder))
+    jsonschema.validate(report.details, personal_report.load_schema())
+    section = report.details["sections"]["ancestry"]
+    assert {c["k"] for c in section["components"]} == {7, 12}
+    shares = [r["proportion"] for r in section["regions"]]
+    assert len(shares) == 10 and shares == sorted(shares, reverse=True)
+    assert section["regions"][0]["name"] == "Region 1"
+    html = next(folder.glob("*_personal_report.html")).read_text(encoding="utf-8")
+    assert "<h3>Regions</h3>" in html
+    markdown = next(folder.glob("*_personal_report.md")).read_text(encoding="utf-8")
+    assert "Regions:" in markdown
+
+
+@needs_htslib
+def test_cancelling_the_regional_download_cancels_the_run(
+    tmp_path, sample, monkeypatch
+):
+    monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+    token = api.CancelToken()
+    published = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+
+    def download(url, dest, *_args, **_kwargs):
+        if url == ancestry_reference.REGIONS_URL:
+            token.cancel()
+            return False
+        Path(dest).write_bytes(published.read_bytes())
+        return True
+
+    monkeypatch.setattr(ancestry_reference, "download_file", download)
+    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    params = api.AncestryAdmixtureParams(
+        input=raw, ref=tmp_path / "library", bootstrap=0, threads=2,
+        outdir=tmp_path / "out", download=True,
+    )  # fmt: skip
+    result = api.ancestry.admixture(params, cancel=token, check=False)
+    assert (result.status, result.exit_code) == ("cancelled", 130)
+    assert not (tmp_path / "out" / "kit.ancestry.tsv").exists()

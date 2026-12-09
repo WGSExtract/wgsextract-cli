@@ -21,8 +21,23 @@ class ErrorDetail(TypedDict):
     message: str
 
 
-class Error(TypedDict):
+class ErrorRequired(TypedDict):
     error: ErrorDetail
+
+
+class OnlineOnlyDisclosure(TypedDict):
+    """The online-only files a 409 ``file_online_only`` or
+    ``reference_unconfirmed`` names, the folders or manifests that left a
+    reference FASTA unconfirmed, and the digest to send back as
+    ``online_only_digest`` to approve exactly them."""
+
+    files: list[str]
+    references: list[str]
+    digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+
+
+class Error(ErrorRequired, total=False):
+    online_only: OnlineOnlyDisclosure
 
 
 class OfflineRerun(TypedDict):
@@ -120,6 +135,10 @@ class EstimateRequired(TypedDict):
 
 class Estimate(EstimateRequired, total=False):
     removal_targets: list[str]
+    # Approves exactly the online-only files this check named (#2375) and
+    # the unconfirmed references in online_only_references (#2411).
+    online_only_digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+    online_only_references: list[str]
 
 
 class Health(TypedDict):

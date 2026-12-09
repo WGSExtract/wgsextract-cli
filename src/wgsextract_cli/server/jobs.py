@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
@@ -323,6 +324,7 @@ class JobManager:
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
+        online_only_digest: str | None = None,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -340,7 +342,10 @@ class JobManager:
             approved_download_plan=approved_download_plan,
             batch=batch,
             origin=origin,
-            allow_online_only=allow_online_only,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=allow_online_only,
+                online_only_digest=online_only_digest,
+            ),
         )
 
     def submit_prepared(
@@ -354,9 +359,11 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
-        allow_online_only: bool = False,
+        approved_online_only: frozenset[str] = frozenset(),
     ) -> JobSnapshot:
-        submission.require_admissible(allow_online_only=allow_online_only)
+        """Queue ``submission`` if ``approved_online_only``, the keys
+        ``require_online_only_approval`` returned for this request, covers it."""
+        submission.require_approved(approved_online_only)
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -372,7 +379,7 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
-                allow_online_only=allow_online_only,
+                approved_online_only=submission.online_only,
             )
 
     def _effective_allowed(self) -> list[str] | None:
@@ -416,7 +423,7 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
-        allow_online_only: bool = False,
+        approved_online_only: tuple[Path, ...] = (),
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -430,7 +437,9 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
-            allow_online_only=allow_online_only,
+            approved_online_only=tuple(
+                execution_context.online_only_key(path) for path in approved_online_only
+            ),
             batch=batch,
             batch_member=batch is not None,
             origin=origin,

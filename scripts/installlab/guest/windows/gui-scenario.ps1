@@ -251,7 +251,7 @@ PsStep "install_app" {
     if ($left.Count -gt 0) { throw "still running after the window closed: $($left.Path -join ', ')" }
 }
 $app = Get-ItemProperty -LiteralPath $UninstallKey -ErrorAction SilentlyContinue
-$InstallDir = if ($app) { $app.InstallLocation.Trim('"') } else { Join-Path $env:LOCALAPPDATA "WGSExtract" }
+$InstallDir = if ($app) { $app.InstallLocation.Trim('"') } else { Join-Path $env:LOCALAPPDATA "Programs\WGSExtract" }
 
 PsStep "setup" {
     $events = Join-Path $R "setup-events.ndjson"

@@ -19,8 +19,9 @@ def parse_arguments(parser: argparse.ArgumentParser) -> argparse.Namespace:
     parser.add_argument(
         "--app-contract",
         type=Path,
-        help="Trusted release source checkout supplying app plan/step expectations; "
-        "scientific and state checks remain those of this tree. Never use guest evidence.",
+        help="Trusted release source checkout supplying app plan/step expectations "
+        "and where the app installs; scientific and other state checks remain those "
+        "of this tree. Never use guest evidence.",
     )
     args = parser.parse_args()
     global plan_path, oracle_type
@@ -74,6 +75,12 @@ def load_contract(source: Path) -> tuple[Path, type[GuiOracle]]:
     def check_app_reports(self: GuiOracle) -> None:
         release_check(self, module.GuiOracle.check_app_reports)
 
+    # The files that show the app installed are the release's: v0.14 installed
+    # for the current user in AppData/Local/WGSExtract, later releases in
+    # AppData/Local/Programs/WGSExtract. The check itself stays this tree's.
+    def check_app_installed(self: GuiOracle) -> None:
+        release_check(self, GuiOracle.check_app_installed)
+
     # Only lifecycle/plan expectations follow the tag. In particular, never
     # replace check_outputs or the inherited biological accuracy checks.
     contract_oracle = type(
@@ -82,6 +89,7 @@ def load_contract(source: Path) -> tuple[Path, type[GuiOracle]]:
         {
             "check_steps": check_steps,
             "check_app_reports": check_app_reports,
+            "check_app_installed": check_app_installed,
         },
     )
     return plan, contract_oracle

@@ -28,6 +28,7 @@ from .http_request import (
     body_length,
     check_request,
     decode_body,
+    drain_unread_body,
     read_json_body,
     read_request_body,
     require_empty_body,
@@ -237,7 +238,7 @@ class Handler(LimitedHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def _send_error(self, error: RequestError) -> None:
+    def _send_error(self, error: RequestError, *, drain: bool = True) -> None:
         if self.response_started:
             self.abort_response()
             return
@@ -259,6 +260,8 @@ class Handler(LimitedHandler):
         if error.status == 401:
             headers["WWW_Authenticate"] = "Bearer"
         self._send_json(error.status, error.to_dict(), **headers)
+        if drain:
+            drain_unread_body(self)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
         check_request(self, path, preflight=preflight)
@@ -284,7 +287,7 @@ class Handler(LimitedHandler):
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
-            self._send_error(error)
+            self._send_error(error, drain=False)
         return False
 
     def _dispatch(self, method: str) -> None:
@@ -458,6 +461,7 @@ class Handler(LimitedHandler):
                 job_id=job_id,
                 origin=origin,
                 allow_online_only=_flag(query, "allow_online_only"),
+                online_only_digest=job_api.online_only_digest(query),
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -578,6 +582,7 @@ class Handler(LimitedHandler):
             check=_flag(query, "check"),
             job_id=self.headers.get("X-WGSE-Job-ID"),
             allow_online_only=_flag(query, "allow_online_only"),
+            online_only_digest=job_api.online_only_digest(query),
         )
         self._send_json(status, response)
 
@@ -761,6 +766,7 @@ def openapi_document(
                     ORIGIN_HEADER,
                     job_api.CARD,
                     job_api.ALLOW_ONLINE_ONLY,
+                    job_api.ONLINE_ONLY_DIGEST,
                     {
                         "name": "X-WGSE-Job-ID",
                         "in": "header",
@@ -914,6 +920,7 @@ def openapi_document(
                         job_api.DOWNLOAD_PLAN,
                         job_api.NETWORK,
                         job_api.ALLOW_ONLINE_ONLY,
+                        job_api.ONLINE_ONLY_DIGEST,
                     ],
                     "responses": {
                         "202": _response("The new job", "Job"),

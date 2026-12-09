@@ -131,12 +131,12 @@
         : message("next.files.namedAction", { action: label(action), name })}
       onclick={(event) => void act(action, event.currentTarget)}
     >
-      <Icon size={15} aria-hidden="true" />{label(action)}
+      <Icon size={16} aria-hidden="true" />{label(action)}
     </button>
   {/if}
   {#if actions.length > 1 || extra.length}
     <details class="file-overflow" bind:this={details}>
-      <summary aria-label={text.fileActions(name)}><Ellipsis size={15} aria-hidden="true" /></summary>
+      <summary aria-label={text.fileActions(name)}><Ellipsis size={16} aria-hidden="true" /></summary>
       <div class="file-overflow-menu">
         {#each actions.slice(1) as action (action)}
           <button

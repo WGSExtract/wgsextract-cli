@@ -202,10 +202,12 @@ def regions_file(
     extra: int = 3,
     seed: int = 5,
     rows: Sequence[int] | None = None,
+    codes: Sequence[str] | None = None,
 ) -> str:
     """A regional view for ``fixture``'s reference at ``dest``: its first seven
     regions are the K=7 components (so the person's regional shares are the
-    K=7 truth), then ``extra`` random ones. Returns its SHA-256.
+    K=7 truth), then ``extra`` random ones, each in genetic region
+    ``codes[j]`` (default AFR). Returns its SHA-256.
 
     With ``rows`` the file holds only those rows of the base reference and names
     them itself, as the v2 view does; without it the file matches the base row
@@ -220,7 +222,11 @@ def regions_file(
         "version": 1 if rows is None else 2,
         "base_sha256": fixture["sha256"],
         "regions": [
-            {"name": name, "region": "AFR", "populations": {f"Pop{j}": 10}}
+            {
+                "name": name,
+                "region": codes[j] if codes else "AFR",
+                "populations": {f"Pop{j}": 10},
+            }
             for j, name in enumerate(names)
         ],
     }
@@ -234,4 +240,28 @@ def regions_file(
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as f:
         np.savez_compressed(f, **arrays)
+    return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
+def painting_file(regions: Path, dest: Path, base: Path, temper: float = 0.25) -> str:
+    """A chip painting reference at ``dest``: the base reference's sites with
+    the regional view ``regions``' frequencies, pinned to it. Returns its
+    SHA-256."""
+    with np.load(base) as data:
+        sites = {
+            k: data[k]
+            for k in data.files
+            if k.startswith(("chrom_", "pos_", "ref", "alt"))
+        }
+    with np.load(regions) as data:
+        p = data["P"]
+        regions_info = json.loads(str(data["info"]))
+    info = {
+        "version": 1,
+        "regions_sha256": hashlib.sha256(regions.read_bytes()).hexdigest(),
+        "region_samples": {r["name"]: 10 for r in regions_info["regions"]},
+        "temper": temper,
+    }
+    with dest.open("wb") as f:
+        np.savez_compressed(f, P=p, info=np.array(json.dumps(info)), **sites)
     return hashlib.sha256(dest.read_bytes()).hexdigest()

@@ -1,31 +1,32 @@
 """Bounded local FASTA metadata for preflight; never follow header URIs."""
 
-from itertools import islice
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.ref_library.assets import (
-    is_fasta_path,
-    resolve_reference_library,
-)
+from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.bounded import (
-    MAX_INDEX_BYTES,
-    BoundedCramReference,
     IndexStatus,
+    ProbedReference,
+    local_metadata,
     read_bounded_fai,
-    read_bounded_metadata,
     resolve_bounded_cram_source,
+    resolve_bounded_realign_source,
 )
-from wgsextract_cli.core.ref_library.resolver import reference_search_dirs
-from wgsextract_cli.core.variant_files import match_chromosome_name
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
+from wgsextract_cli.core.variant_files import (
+    calculate_bam_md5,
+    is_vcf_path,
+    match_chromosome_name,
+)
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset
 from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
 from .transport import Diagnostic
-
-_MAX_REFERENCE_METADATA = MAX_INDEX_BYTES
 
 
 def reference_incompatible(
@@ -60,98 +61,132 @@ def reference_incompatible(
     )
 
 
-def _allows(guard: PathGuard | None, path: Path) -> bool:
-    return guard is None or guard.allows(path)
+def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
+    return nullcontext() if guard is None else read_scope.limited_to(guard.allows)
+
+
+# Operations whose worker passes a VCF input's signature to ReferenceLibrary
+# (commands/microarray.py); every worker passes a BAM or CRAM's.
+_VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
+# Operations whose worker selects its FASTA with base_args(), whose
+# resolve_reference() passes no input path: nothing beside the input, no build
+# from its header or name. (cram_source_reference confirms y-mt-extract's CRAM.)
+_BASE_ARGS_OPERATIONS = frozenset(
+    {
+        "bam/to-bam",
+        "bam/to-cram",
+        "bam/unalign",
+        "reads/sort",
+        "reads/subset",
+        "reads/unsort",
+        *(
+            f"extract/{name}"
+            for name in (
+                "custom",
+                "mito-fasta",
+                "mito-vcf",
+                "mt-bam",
+                "region",
+                "unmapped",
+                "y-mt-extract",
+                "ydna-bam",
+                "ydna-vcf",
+            )
+        ),
+    }
+)
 
 
 def local_reference(
     specified: Path | None,
     input_path: Path,
-    lengths: dict[str, int],
-    sequences: list[dict[str, str]],
+    header: str,
     guard: PathGuard | None,
     *,
-    allow_subset: bool = False,
-) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
-    if specified is not None:
-        if not _allows(guard, specified):
-            return None, {}, []
-        if specified.is_file():
-            return specified, *_reference_metadata(specified, guard)
-    if not lengths:
-        return None, {}, []
-    library = specified or Path(resolve_reference_library())
-    parents = tuple(
-        Path(folder) for folder in reference_search_dirs(library, input_path)
-    )
-    for folder in parents:
-        if not _allows(guard, folder) or not folder.is_dir():
-            continue
-        try:
-            for candidate in islice(sorted(folder.iterdir()), 256):
-                if (
-                    not is_fasta_path(candidate)
-                    or not _allows(guard, candidate)
-                    or not candidate.is_file()
-                ):
-                    continue
-                known, dictionary = _reference_metadata(candidate, guard)
-                if (
-                    (known == lengths or allow_subset)
-                    and known
-                    and not reference_incompatible(
-                        sequences, lengths, known, dictionary, allow_subset=allow_subset
-                    )
-                ):
-                    return candidate, known, dictionary
-        except OSError:
-            continue
-    return None, {}, []
+    operation: str,
+    alignment: bool = True,
+) -> ProbedReference:
+    """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
+    ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
+    back to), with its bounded local ``.fai`` lengths and ``.dict`` rows,
+    whether or not they match the input. Unconfirmed when selecting it or
+    reading those indexes reaches a probe bound; ``needs_records`` when it is
+    a guess that a buildless VCF's records may swap."""
+    signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
+    md5_sig = calculate_bam_md5("", header=header) if signature else None
+    with _guarded(guard):
+        fasta, unconfirmed, needs_records = resolve_metadata_reference(
+            specified,
+            md5_sig=md5_sig,
+            header=header,
+            input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
+        )
+        if unconfirmed is not None:
+            return ProbedReference(None, {}, [], unconfirmed)
+        if fasta is None and needs_records is not None:
+            # The records may name a build whose FASTA the library has.
+            return ProbedReference(None, {}, [], needs_records)
+        if (
+            fasta is None
+            and specified is not None
+            and read_scope.may_follow(specified)
+            and specified.is_file()
+        ):
+            fasta = specified
+        if fasta is None:
+            return ProbedReference(None, {}, [])
+        lengths, dictionary, beyond = local_metadata(fasta)
+    if beyond is not None:
+        return ProbedReference(None, {}, [], beyond)
+    return ProbedReference(fasta, lengths, dictionary, needs_records=needs_records)
 
 
 def read_bounded_fai_lengths(
     reference: Path, guard: PathGuard
 ) -> tuple[IndexStatus, dict[str, int]]:
-    """Read a FASTA's .fai contig lengths only when allowed and within 8 MiB."""
+    """Read a FASTA's .fai contig lengths only when allowed, local (an
+    online-only one would download) and within 8 MiB."""
     return read_bounded_fai(
-        reference, allowed=guard.allows, max_bytes=_MAX_REFERENCE_METADATA
+        reference,
+        allowed=lambda path: guard.allows(path) and not is_cloud_offline_path(path),
     )
+
+
+def unconfirmed_message(path: Path) -> str:
+    """Why preflight could not confirm the worker's FASTA: ``path`` is beyond
+    the probe's bounds, or is an input VCF whose build only its records tell."""
+    if path.is_dir():
+        return f"Reference folder {path.name} has too many files or can't be listed"
+    if is_vcf_path(path):
+        return (
+            f"The header of {path.name} names no build, and finding it needs "
+            "the VCF's records"
+        )
+    if path.name == WORKSPACE_FILE:
+        return (
+            f"Sample facts file {path.name} is linked, too large or outside the "
+            "allowed folders, so the input's build can't be inspected"
+        )
+    return f"Reference index {path.name} is too large or unreadable to inspect"
 
 
 def cram_source_reference(
-    specified: Path | None,
-    lengths: dict[str, int],
-    sequences: list[dict[str, str]],
-    guard: PathGuard,
-) -> BoundedCramReference:
-    """Bounded, execution-equivalent CRAM source FASTA lookup for ``base_args()``.
-
-    Accepts a library FASTA whose contig dictionary is a superset of the CRAM's
-    ``@SQ`` dictionary (e.g. a Y/MT-only CRAM decoded by a full GRCh38 FASTA)
-    when ``base_args()`` -> ``ReferenceLibrary`` selects that FASTA and every
-    input contig matches in length and M5. Stops with ``uninspectable_index``
-    if an earlier candidate index exceeds the 8 MiB inspection bound or cannot
-    be read.
-    """
-    return resolve_bounded_cram_source(
-        specified,
-        lengths,
-        sequences,
-        allowed=guard.allows,
-        max_bytes=_MAX_REFERENCE_METADATA,
-    )
+    specified: Path | None, header: str, guard: PathGuard
+) -> ProbedReference:
+    """``base_args()``'s CRAM source FASTA within ``guard``, confirmed when it
+    matches every input contig in length and M5 (a Y/MT-only CRAM may use a
+    full GRCh38 FASTA); see ``resolve_bounded_cram_source``."""
+    with _guarded(guard):
+        return resolve_bounded_cram_source(specified, header)
 
 
-def _reference_metadata(
-    reference: Path, guard: PathGuard | None
-) -> tuple[dict[str, int], list[dict[str, str]]]:
-    lengths, sequences, _ = read_bounded_metadata(
-        reference,
-        # An online-only index reads as absent rather than downloading it.
-        allowed=lambda path: _allows(guard, path) and not is_cloud_offline_path(path),
-        max_bytes=_MAX_REFERENCE_METADATA,
-    )
-    return lengths, sequences
+def realign_source_reference(
+    input_ref: Path | None, target: Path | None, header: str, guard: PathGuard
+) -> ProbedReference:
+    """``reads realign``'s FASTA for decoding a CRAM input within ``guard``;
+    see ``resolve_bounded_realign_source``."""
+    with _guarded(guard):
+        return resolve_bounded_realign_source(input_ref, target, header)
 
 
 def t2t_diagnostics(
@@ -191,7 +226,16 @@ def t2t_diagnostics(
                 "repair": repair,
             }
         ]
-    sidecars = fasta_sidecars(fasta)
+    # An online-only FASTA isn't sniffed for BGZF; admission names it.
+    sidecars = (
+        (
+            Path(f"{fasta}.fai"),
+            Path(reference_dict_path(fasta)),
+            Path(f"{fasta}.gzi"),
+        )
+        if is_cloud_offline_path(fasta)
+        else fasta_sidecars(fasta)
+    )
     if not sidecars:
         return [
             {

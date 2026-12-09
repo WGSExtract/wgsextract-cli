@@ -52,7 +52,7 @@
       disabled={busy}
       onclick={dismiss}
     >
-      <X size={14} aria-hidden="true" />{message("next.library.scan.dismiss")}
+      <X size={16} aria-hidden="true" />{message("next.library.scan.dismiss")}
     </button>
   </div>
 

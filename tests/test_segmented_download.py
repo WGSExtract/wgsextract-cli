@@ -326,3 +326,57 @@ def test_1210_failed_segment_checkpoint_cannot_resume_sparse_file_as_single(
             srv.url, str(dest), progress_callback=lambda *_: None, use_cache=False
         )
     assert dest.read_bytes() == DATA
+
+
+def _link_partial(partial, outside, kind):
+    try:
+        if kind == "symlink":
+            partial.symlink_to(outside)
+        else:
+            os.link(outside, partial)
+    except OSError:
+        pytest.skip(f"{kind}s are unavailable")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_2364_single_stream_never_writes_through_a_linked_partial(
+    server, tmp_path, tmp_path_factory, kind
+):
+    dest = tmp_path / "big.bin"
+    outside = tmp_path_factory.mktemp("outside") / "external.bin"
+    outside.write_bytes(DATA[:100])
+    partial = tmp_path / "big.bin.partial"
+    _link_partial(partial, outside, kind)
+    # A source record for this URL makes the next run resume the partial.
+    (tmp_path / "big.bin.partial.source").write_text(
+        json.dumps(
+            {
+                "url_sha256": hashlib.sha256(server.url.encode()).hexdigest(),
+                **REVISION.to_json(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    downloaded = downloads.download_file(server.url, str(dest))
+
+    assert outside.read_bytes() == DATA[:100]
+    assert not downloaded and not dest.exists()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_2364_segmented_download_never_writes_through_a_linked_partial(
+    server, tmp_path, tmp_path_factory, kind
+):
+    dest = tmp_path / "big.bin"
+    outside = tmp_path_factory.mktemp("outside") / "external.bin"
+    outside.write_bytes(b"external data")
+    partial = tmp_path / "big.bin.partial"
+    _link_partial(partial, outside, kind)
+    # Unusable segment state: the segmented download starts the partial over.
+    (tmp_path / "big.bin.partial.segments").write_text("{}", encoding="utf-8")
+
+    downloaded = downloads.download_file(server.url, str(dest))
+
+    assert outside.read_bytes() == b"external data"
+    assert not downloaded and not dest.exists()

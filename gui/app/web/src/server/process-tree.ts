@@ -51,6 +51,19 @@ function signalGroup(pid: number, signal: NodeJS.Signals) {
     }
 }
 
+/**
+ * Returns true when a POSIX process group headed by `pid` still has at least one
+ * live member. On POSIX, spawned children are process-group leaders (`detached: true`),
+ * so the kernel keeps PGID `pid` allocated (preventing PID reuse) until every process
+ * in the group has exited. On Windows there are no POSIX process groups, so returns false.
+ */
+export function isProcessGroupAlive(pid: number): boolean {
+    if (platform() === "win32") {
+        return false;
+    }
+    return groupAlive(pid);
+}
+
 function groupAlive(pid: number): boolean {
     try {
         process.kill(-pid, 0);

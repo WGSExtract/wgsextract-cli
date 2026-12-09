@@ -41,6 +41,9 @@ Steps:
 - ``validate-regions-v2 --regions-v2 FILE ...``: leave-one-out fits for the
   new regions, written to ``regions-v2-validation.json``. Add ``--bootstrap``
   for interval widths.
+- ``dense --phased DIR --sites FILE --regions-file FILE --config FILE``:
+  chromosome painting's chip reference (dense.py): each region's frequencies at
+  the chip templates' sites, from gnomAD's phased HGDP+1KG genotypes.
 
 The base data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
 released by gnomAD without access restrictions under CC0 1.0. The v2 view also
@@ -175,22 +178,22 @@ def read_metadata(work: Path) -> dict[str, dict[str, str]]:
         return {row["s"]: row for row in csv.DictReader(f, delimiter="\t")}
 
 
-def prepare(work: Path) -> None:
-    plink = work / "plink"
-    meta = read_metadata(work)
+def split_samples(
+    work: Path, samples: list[str], meta: dict[str, dict[str, str]]
+) -> tuple[list[str], list[str], list[str]]:
+    """(kept, train, holdout) of ``samples``, as Koenig et al.'s PCA: no gnomAD
+    hard filter, unrelated, not a PCA outlier, with a genetic region; a seeded
+    tenth of each 1000 Genomes population held out for validation. The dense
+    step reuses it, so its frequencies come from the same training samples."""
     outliers = set(
         (work / "data" / "pca_outliers.txt").read_text(encoding="utf-8").split()
     )
     related = set(
         (work / "data" / "related_sample_ids.txt").read_text(encoding="utf-8").split()
     )
-    fam = [
-        line.split()[1]
-        for line in (plink / "hgdp1kg.fam").read_text(encoding="utf-8").splitlines()
-    ]
     kept = [
         s
-        for s in fam
+        for s in samples
         if s in meta
         and meta[s]["sample_filters.hard_filtered"] == "false"
         and s not in related
@@ -204,15 +207,26 @@ def prepare(work: Path) -> None:
     rng = random.Random(SEED)
     holdout: set[str] = set()
     for population in sorted(by_population):
-        samples = sorted(by_population[population])
-        holdout.update(rng.sample(samples, round(len(samples) * HOLDOUT_FRACTION)))
+        members = sorted(by_population[population])
+        holdout.update(rng.sample(members, round(len(members) * HOLDOUT_FRACTION)))
     holdout |= {s for s in FORCED_HOLDOUT if s in kept}
     train = [s for s in kept if s not in holdout]
+    return kept, train, sorted(holdout)
+
+
+def prepare(work: Path) -> None:
+    plink = work / "plink"
+    meta = read_metadata(work)
+    fam = [
+        line.split()[1]
+        for line in (plink / "hgdp1kg.fam").read_text(encoding="utf-8").splitlines()
+    ]
+    kept, train, holdout = split_samples(work, fam, meta)
     sets = work / "sets"
     sets.mkdir(exist_ok=True)
     for name, samples in (
         ("train", train),
-        ("holdout", sorted(holdout)),
+        ("holdout", holdout),
         ("all", kept),
     ):
         (sets / f"{name}.txt").write_text(
@@ -304,7 +318,7 @@ def main() -> None:
         "step",
         choices=(
             "fetch", "export", "prepare", "train", "package", "regions",
-            "validate-regions", "regions-v2", "validate-regions-v2",
+            "validate-regions", "regions-v2", "validate-regions-v2", "dense",
         ),
     )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
@@ -329,6 +343,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--bootstrap", type=int, default=0, help="Bootstrap replicates for intervals"
+    )
+    parser.add_argument("--phased", type=Path, help="Phased BCFs, for the dense step")
+    parser.add_argument(
+        "--sites", type=Path, help="All_SNPs_GRCh38_ref.tab.gz, for the dense step"
+    )
+    parser.add_argument(
+        "--regions-file", type=Path, help="The regions step's .npz, for the dense step"
     )
     args = parser.parse_args()
     if args.step == "fetch":
@@ -390,6 +411,21 @@ def main() -> None:
         from scripts.ancestry_reference.regions import validate_regions
 
         validate_regions(args.work, args.threads)
+    elif args.step == "dense":
+        if None in (args.phased, args.sites, args.regions_file, args.config):
+            parser.error(
+                "dense requires --phased, --sites, --regions-file and --config"
+            )
+        from scripts.ancestry_reference.dense import build_dense
+
+        build_dense(
+            args.work,
+            args.phased,
+            args.sites,
+            args.regions_file,
+            reference_fastas(args.config),
+            args.threads,
+        )
     else:
         if args.config is None:
             parser.error(

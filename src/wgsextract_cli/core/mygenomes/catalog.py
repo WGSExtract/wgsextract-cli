@@ -194,14 +194,16 @@ class Entry:
             )
         document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
-        write_genome_config(
+        # The stamp of this save, not of whatever is on disk by now: another
+        # program may save in between, and this entry's next save must refuse
+        # to overwrite that.
+        self.config_stamp = write_genome_config(
             self.config_path,
             document,
             expected_stamp=self.config_stamp,
             check_stamp=True,
         )
         self.raw = document
-        self.config_stamp = genome_config_stamp(self.config_path)
 
     def require_readable_catalog(self, action: str) -> None:
         """Fail closed before destructive or output-eligibility checks when

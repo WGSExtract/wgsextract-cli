@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
 
-from wgsextract_cli.core.paths import is_cloud_offline, stat_identity_time_ns
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_reparse_link,
+    stat_identity_time_ns,
+)
 
 AvatarMediaType = Literal[
     "image/jpeg",
@@ -101,20 +105,9 @@ class DetectedPhoto:
         }
 
 
-_REPARSE_TAG_NAME_SURROGATE_BIT = 0x20000000
-
-
 def is_linked(info: os.stat_result) -> bool:
-    if stat.S_ISLNK(info.st_mode):
-        return True
-    if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-        return False
-    tag = getattr(info, "st_reparse_tag", 0)
-    # Fail closed on tag 0 or any name-surrogate (link) tag; allow non-surrogate
-    # cloud reparse tags on directories and already-hydrated files. Online-only
-    # cloud photos are skipped before open/sniff via is_cloud_offline (library-wide
-    # online-only genome-file handling is tracked in #2223).
-    return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
+    """Return True for symlinks and link or unknown Windows reparse points."""
+    return is_reparse_link(info)
 
 
 def has_reparse_ancestor(path: Path) -> bool:
@@ -142,7 +135,7 @@ def should_unlink_upload(info: os.stat_result, target_stat: os.stat_result) -> b
 
 
 def is_openable_photo_stat(info: os.stat_result) -> bool:
-    # Skip Windows online-only cloud placeholders for person photos so detection
+    # Skip online-only cloud placeholders for person photos so detection
     # and opens stay offline; library-wide online-only file handling is tracked
     # separately in #2223.
     return (

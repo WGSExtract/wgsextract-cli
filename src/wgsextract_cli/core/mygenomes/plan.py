@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
+    GenomeConfigChanged,
     fastq_mate,
     fastq_pairs,
 )
@@ -155,6 +156,12 @@ def choose_primary(target: Entry) -> None:
         target.set_primary("fastq_r2", r2)
 
 
+def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str, Any]]]:
+    for listed in item.get("files", []):
+        if isinstance(listed, dict) and listed.get("include") is not False:
+            yield Path(str(listed.get("path", ""))).expanduser(), listed
+
+
 def _plan_files(
     item: dict[str, Any], library: Path, origins: LibraryOrigins
 ) -> list[CatalogFile]:
@@ -162,10 +169,7 @@ def _plan_files(
     one the library gives it today, else its own path decides; being in the
     library alone never makes it generated."""
     files = []
-    for listed in item.get("files", []):
-        if not isinstance(listed, dict) or listed.get("include") is False:
-            continue
-        path = Path(str(listed.get("path", ""))).expanduser()
+    for path, listed in _included_plan_files(item):
         if path.is_file():
             origin = str(listed.get("origin", ""))
             if origin not in ("lab", "generated"):
@@ -192,40 +196,78 @@ def apply_plan(
     ``LibraryOrigins``: a file the plan gives no origin keeps such a mark."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
+    items = [
+        (item, kind)
+        for section, kind in (("entries", "genome"), ("singlets", "microarray"))
+        for item in plan.get(section, [])
+        if isinstance(item, dict) and item.get("include") is not False
+    ]
+    online_only = sorted(
+        {
+            str(path)
+            for item, _ in items
+            for path, _ in _included_plan_files(item)
+            if is_cloud_offline_path(path)
+        }
+    )
+    if online_only:
+        listed = "\n  ".join(online_only)
+        raise UsageError(
+            "Nothing imported. Make these online-only files available on this device "
+            f"first, or unselect them in the plan:\n  {listed}"
+        )
     origins = LibraryOrigins.of(
         library_entries(library, include_removed=True), marked=marked
     )
-    done = []
-    for section, kind in (("entries", "genome"), ("singlets", "microarray")):
-        for item in plan.get(section, []):
-            if not isinstance(item, dict) or item.get("include") is False:
-                continue
-            files = _plan_files(item, library, origins)
-            if not files:
-                continue
-            into = str(item.get("merge_into") or item.get("existing") or "")
+    done: list[dict[str, Any]] = []
+    for item, kind in items:
+        files = _plan_files(item, library, origins)
+        if not files:
+            continue
+        into = str(item.get("merge_into") or item.get("existing") or "")
+        made: Entry | None = None
+        try:
             if into:
                 target = entry(into, library)
-                created = False
             else:
-                target = create_entry(
+                target = made = create_entry(
                     str(item.get("name") or item.get("sample_id") or "Genome"),
                     kind,  # type: ignore[arg-type]
                     library,
                     sample_id=str(item.get("sample_id") or ""),
                 )
-                created = True
             added = add_files(target, files)
             target.save()
-            done.append(
-                {
-                    "id": target.id,
-                    "name": target.name,
-                    "created": created,
-                    "added": [str(f.path) for f in added],
-                }
-            )
+        except GenomeConfigChanged as error:
+            saved = _saved_changes(done, made)
+            if not saved:
+                raise
+            raise GenomeConfigChanged(f"{error} Already saved: {saved}.") from error
+        created = made is not None
+        done.append(
+            {
+                "id": target.id,
+                "name": target.name,
+                "created": created,
+                "added": [str(f.path) for f in added],
+            }
+        )
     return done
+
+
+def _saved_changes(done: list[dict[str, Any]], made: Entry | None) -> str:
+    """What ``apply_plan`` saved before a save was refused: the items in
+    ``done`` that changed, and ``made``, an entry it made but couldn't add
+    files to."""
+    saved = [
+        f"{'made' if item['created'] else 'updated'} {item['id']} "
+        f"({len(item['added'])} file{'' if len(item['added']) == 1 else 's'} added)"
+        for item in done
+        if item["created"] or item["added"]
+    ]
+    if made is not None:
+        saved.append(f"made {made.id}, with no files yet")
+    return "; ".join(saved)
 
 
 def primary_slot(role: str, path: Path) -> str | None:

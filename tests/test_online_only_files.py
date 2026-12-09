@@ -1177,6 +1177,7 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     assert module.resolve_reference(str(bam), str(config)) == {
         "problem": "trackOnlineOnly",
         "fileName": "track.bam",
+        "onlineOnlyPaths": [str(bam)],
     }
     assert attempts == []
 
@@ -1189,5 +1190,6 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     assert module.resolve_reference(str(bam), str(config)) == {
         "problem": "trackOnlineOnly",
         "fileName": "track.bam.bai",
+        "onlineOnlyPaths": [str(bai)],
     }
     assert attempts == []

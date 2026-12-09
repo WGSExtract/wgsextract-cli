@@ -229,7 +229,11 @@ def test_2253_vcf_reference_skips_online_only_fasta_and_retains_local_fallback(
     monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_viewer_run)
 
     result = module.resolve_reference(str(vcf), str(config))
-    assert result == {"problem": "trackOnlineOnly", "fileName": online_fa.name}
+    assert result == {
+        "problem": "trackOnlineOnly",
+        "fileName": online_fa.name,
+        "onlineOnlyPaths": [str(online_fa)],
+    }
     assert faidx_targets == []
     assert attempts == []
 
@@ -252,10 +256,16 @@ def test_2253_vcf_reference_skips_online_only_dbsnp_sqlite(
     )
     attempts = _forbid_reads(monkeypatch, {db_path})
 
-    def fail_connect(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError(
-            f"sqlite3.connect must not open online-only db: {args} {kwargs}"
-        )
+    real_connect = sqlite3.connect
+
+    def fail_connect(database: Any, *args: Any, **kwargs: Any) -> Any:
+        # sqlite3 is shared process-wide (coverage.py writes its data file
+        # through it too), so refuse only the online-only database.
+        if Path(str(database).removeprefix("file:").split("?")[0]) == db_path:
+            raise AssertionError(
+                f"sqlite3.connect must not open online-only db: {database}"
+            )
+        return real_connect(database, *args, **kwargs)
 
     monkeypatch.setattr(vcf_reference.sqlite3, "connect", fail_connect)
 
@@ -320,6 +330,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": fasta.name,
+            "onlineOnlyPaths": [str(fasta)],
         }
         assert attempts == []
 
@@ -332,6 +343,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": manifest.name,
+            "onlineOnlyPaths": [str(manifest)],
         }
         assert attempts == []
 
@@ -345,7 +357,9 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
             mp, {fasta.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
         )
         with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
-            module.resolve_reference(str(bam), str(config), allow_online_only=True)
+            module.resolve_reference(
+                str(bam), str(config), approved_online_only=[str(fasta)]
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +426,10 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
 
         submission = manager.prepare_submission(op, params, guard)
         assert fasta in submission.online_only
-        submission.require_admissible(allow_online_only=True)
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
     finally:
         manager.shutdown()
 
@@ -578,7 +595,7 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#2253: local uncompressed FASTA + online-only .fai is blocked by default,
-    and succeeds when execution_context / worker propagates allow_online_only=True."""
+    and succeeds when execution_context / worker propagates the approved .fai."""
     fasta = tmp_path / "local.fa"
     fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
     fai = tmp_path / "local.fa.fai"
@@ -598,20 +615,21 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         assert read_fai_lengths(fasta) == {}
         assert attempts == []
 
-    # 2. With allow_online_only bound in ExecutionContext, read_fai_lengths and
+    # 2. With the .fai approved in ExecutionContext, read_fai_lengths and
     # validate_calling_reference succeed on the local FASTA + online-only .fai.
     monkeypatch.setattr(
         calling_reference,
         "get_bam_header",
         lambda _p: "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n",
     )
-    with execution_context.bound(allow_online_only=True):
+    approved = frozenset({execution_context.online_only_key(fai)})
+    with execution_context.bound(approved_online_only=approved):
         assert read_fai_lengths(fasta) == {"chr1": 248956422}
         build = calling_reference.validate_calling_reference(str(bam), str(fasta))
         assert build == "hg38"
 
-    # 3. Job worker_request propagates allow_online_only transiently (never persisted
-    # in job.record()), and worker._run binds it into execution_context.
+    # 3. Job worker_request propagates the approved paths transiently (never
+    # persisted in job.record()), and worker._run binds them into execution_context.
     guard = PathGuard([tmp_path])
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
@@ -629,7 +647,14 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
 
         # Prevent spawning a real subprocess so we can inspect the queued Job record.
         monkeypatch.setattr(manager, "_pump", lambda: None)
-        snap = manager.submit_prepared(op, submission, allow_online_only=True)
+        snap = manager.submit_prepared(
+            op,
+            submission,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=True,
+                online_only_digest=submission.online_only_digest,
+            ),
+        )
         job = manager._jobs[snap.id]
         worker_req = job.worker_request(
             "lease",
@@ -639,12 +664,12 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             None,
             working_copy_overrides={},
         )
-        assert worker_req["allow_online_only"] is True
-        assert "allow_online_only" not in job.record()
+        assert worker_req["approved_online_only"] == sorted(approved)
+        assert "approved_online_only" not in job.record()
     finally:
         manager.shutdown()
 
-    # Verify worker._run binds allow_online_only into execution_context for op.run().
+    # Verify worker._run binds the approved paths into execution_context for op.run().
     observed: dict[str, Any] = {}
 
     class _FakeOutcome:
@@ -659,8 +684,8 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         command = "bam to-cram"
 
         def run(self, *_args: Any, **_kwargs: Any) -> _FakeOutcome:
-            observed["allow_online_only"] = (
-                execution_context.current().allow_online_only
+            observed["approved_online_only"] = (
+                execution_context.current().approved_online_only
             )
             observed["lengths"] = read_fai_lengths(fasta)
             return _FakeOutcome()
@@ -683,14 +708,14 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             "params": {},
             "config": str(tmp_path / "config.toml"),
             "allowed": [str(tmp_path)],
-            "allow_online_only": True,
+            "approved_online_only": sorted(approved),
         },
         io.StringIO(""),
         out_buf,
     )
     assert exit_code == 0
     assert observed == {
-        "allow_online_only": True,
+        "approved_online_only": approved,
         "lengths": {"chr1": 248956422},
     }
 
@@ -764,7 +789,10 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
         assert af_file.name in str(exc_info.value)
 
         submission = manager.prepare_submission(op, params, guard)
-        submission.require_admissible(allow_online_only=True)
+        submission.require_admissible(
+            allow_online_only=True,
+            online_only_digest=submission.online_only_digest,
+        )
     finally:
         manager.shutdown()
 
@@ -779,7 +807,7 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
 def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#2253: confirming the primary file (allow_online_only=True) in viewer_reference
+    """#2253: approving the primary file in viewer_reference
     must not implicitly approve reads of optional online-only cytoband/gene tables
     during initial locus selection (both alignment and VCF fallback paths)."""
     module = _load_viewer_reference_module("viewer_reference_2253_optional_tables")
@@ -850,7 +878,9 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
     monkeypatch.setattr(viewer_region, "_first_mapped_position", lambda *_a: 1000)
 
     # Path 1 (viewer_reference.py:277): alignment primary confirmation.
-    bam_result = module.resolve_reference(str(bam), str(config), allow_online_only=True)
+    bam_result = module.resolve_reference(
+        str(bam), str(config), approved_online_only=[str(bam)]
+    )
     assert bam_result["fasta"] == str(fasta)
     assert bam_result["locus"].startswith("chr1:")
 
@@ -882,7 +912,9 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
         viewer_region, "_first_variant_record", lambda *_a: ("chr1", 50_000_000)
     )
 
-    vcf_result = module.resolve_reference(str(vcf), str(config), allow_online_only=True)
+    vcf_result = module.resolve_reference(
+        str(vcf), str(config), approved_online_only=[str(vcf)]
+    )
     assert vcf_result["fasta"] == str(fasta)
     assert vcf_result["locus"].startswith("chr1:")
     assert attempts == []
