@@ -3602,6 +3602,7 @@
 "next.library.scan.allDismissed" = "Todas as propostas desta pasta foram dispensadas."  # i18n-source-hash:dc6db0f8
 "next.library.scan.allInLibrary" = "Todos os arquivos já estão na biblioteca"  # i18n-source-hash:b39b2cf1
 "next.library.scan.alreadyInLibrary" = "Já está na biblioteca"  # i18n-source-hash:b320cf21
+"next.library.scan.changedWhileScanning" = "A biblioteca mudou durante a verificação. Atualize a biblioteca para revisar estas propostas antes de adicionar arquivos."  # i18n-source-hash:5f23a985
 "next.library.scan.chooseHeading" = "Escolha uma pasta permitida para verificar"  # i18n-source-hash:9fb1b33e
 "next.library.scan.chooseHelp" = "Verifica subpastas offline usando apenas nomes e cabeçalhos de arquivos e propõe pessoas para adicionar."  # i18n-source-hash:3b77c365
 "next.library.scan.dismiss" = "Dispensar"  # i18n-source-hash:70afe9ef

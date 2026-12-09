@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from wgsextract_cli.core import pinned_folder, read_scope, windows_no_reparse
+from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 
 WRITE = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
@@ -404,3 +405,80 @@ def test_2416_held_folders_cannot_be_renamed_while_pinned(tmp_path):
         folder.unlink("renamed")
 
     cache.rename(tmp_path / "moved")
+
+
+def _swap_in(partial: Path, data: bytes) -> None:
+    other = partial.with_name("other")
+    other.write_bytes(data)
+    other.replace(partial)
+
+
+def test_2424_require_held_has_the_rollback_move_back_a_file_its_rename_moved(
+    tmp_path,
+):
+    partial = tmp_path / "big.bin.partial"
+    dest = tmp_path / "big.bin"
+    partial.write_bytes(b"hashed bytes")
+    dest.write_bytes(b"previous")
+
+    with open_staged(partial, os.O_RDONLY, "rb", label="partial") as staged:
+        require_published = pinned_folder.require_held(
+            staged, partial, dest, label="partial"
+        )
+        # Another file takes the name between the check and the rename.
+        _swap_in(partial, b"other bytes!")
+        with pytest.raises(StagedPathError, match="changed while it was published$"):
+            publish_output_set(
+                {partial: dest},
+                finalize=require_published,
+                retain_staged_on_error=True,
+            )
+
+    assert dest.read_bytes() == b"previous"
+    assert partial.read_bytes() == b"other bytes!"
+
+
+def _moved_while_the_name_is_taken_again(partial: Path, dest: Path):
+    """The check after a rename that moved another file to ``dest``, with a
+    third file at ``partial`` since."""
+    partial.write_bytes(b"hashed bytes")
+    with open_staged(partial, os.O_RDONLY, "rb", label="partial") as staged:
+        require_published = pinned_folder.require_held(
+            staged, partial, dest, label="partial"
+        )
+        _swap_in(partial, b"other bytes!")
+        partial.replace(dest)
+        _swap_in(partial, b"third file")
+        return require_published
+
+
+def test_2424_require_held_removes_the_moved_file_if_the_name_is_taken_again(
+    tmp_path,
+):
+    partial = tmp_path / "big.bin.partial"
+    dest = tmp_path / "big.bin"
+    require_published = _moved_while_the_name_is_taken_again(partial, dest)
+
+    with pytest.raises(StagedPathError, match="it was removed from"):
+        require_published()
+
+    assert not dest.exists()
+    assert partial.read_bytes() == b"third file"
+
+
+def test_2424_require_held_says_when_the_moved_file_stays_at_dest(
+    tmp_path, monkeypatch
+):
+    partial = tmp_path / "big.bin.partial"
+    dest = tmp_path / "big.bin"
+    require_published = _moved_while_the_name_is_taken_again(partial, dest)
+
+    def sharing_violation(path, *args, **kwargs):
+        raise PermissionError(13, "in use", str(path))
+
+    monkeypatch.setattr(os, "unlink", sharing_violation)
+    with pytest.raises(StagedPathError, match="it was left at") as refused:
+        require_published()
+
+    assert isinstance(refused.value.__cause__, PermissionError)
+    assert dest.read_bytes() == b"other bytes!"

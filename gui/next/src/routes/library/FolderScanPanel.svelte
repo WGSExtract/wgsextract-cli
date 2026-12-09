@@ -146,12 +146,16 @@
     refreshFailed = false;
     importedCount = 0;
     importedPeople = [];
+    // The scan's ownership metadata only matches the library version from
+    // before the request; a refresh that lands meanwhile must not vouch for it.
+    const scanVersion = version;
     try {
       const result = await scanFolderTree({ root: target.root, path: target.path }, requestSignal);
       if (requestSignal.aborted) return;
-      selectionVersion = version;
+      selectionVersion = scanVersion;
       scanResult = result;
       drafts = buildProposalDrafts(result, people);
+      if (version !== scanVersion) requiresReview = message("next.library.scan.changedWhileScanning");
       await tick();
       if (!requestSignal.aborted) proposalsHeading?.focus();
     } catch (reason) {
