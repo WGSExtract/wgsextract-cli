@@ -70,12 +70,16 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
     return "".join(line.strip() for line in proc.stdout.splitlines()[1:])
 
 
+# gzip stamps the current time into its header, and those bytes land in the
+# test ids below. Without a fixed mtime, two xdist workers that import this
+# module in different seconds collect differently named tests and the whole
+# run dies with "Different tests were collected between gw2 and gw1".
 @pytest.mark.parametrize(
     ("name", "content", "expected"),
     [
         ("sample.dfna", b">chr1\nACGT\n", "dfasta"),
-        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
-        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
+        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
+        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
         (
             "consensus.txt",
             b">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n",
@@ -83,7 +87,7 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
         ),
         (
             "consensus.gz",
-            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n"),
+            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n", mtime=0),
             "dfasta",
         ),
         ("ref.fa", b">chr1\nACGT\n", "fasta"),
