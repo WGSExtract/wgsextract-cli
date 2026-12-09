@@ -93,7 +93,7 @@
       {
         "id": "bootstrap-reference-library",
         "kind": "setupScript",
-        "label": "Download bootstrap reference library",
+        "label": "setup.bootstrap-reference-library.label",
         "value": "scripts/bootstrap-reference-library.sh",
         "arguments": []
       }
