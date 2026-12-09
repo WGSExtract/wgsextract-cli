@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
 from wgsextract_cli.core.online_only import local_reads_only
@@ -25,7 +25,9 @@ from .analysis_downloads import (
     can_review,
 )
 from .catalog_sizes import catalog_sizes, transfer_bytes
+from .job_paths import online_only_input_entries
 from .job_record import JobSnapshot
+from .online_only_approval import require_online_only_approval
 from .operations import (
     PathGuard,
     RequestError,
@@ -54,6 +56,18 @@ def describe_rerun(
             ):
                 raise _original_tool()
             return public_download_plan(params_from_json(find(job.op), values), guard)
+        if job.op in {"ancestry/admixture", "health/pgs"}:
+            offline_values = {**values, "network": "off", "download": False}
+            params = with_config_defaults(
+                params_from_json(find(job.op), offline_values)
+            )
+            inputs = online_only_input_entries(job.op, params, values, guard)
+            require_online_only_approval(
+                tuple(path for _, path in inputs.entries),
+                inputs.unconfirmed_references,
+                allow_online_only=False,
+                digest=None,
+            )
         return OfflineRerun(kind="offline")
     if (
         job.status not in {"cancelled", "interrupted", "failed"}

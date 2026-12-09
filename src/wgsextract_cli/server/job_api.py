@@ -140,7 +140,7 @@ def rerun(
             with local_reads_only():
                 manager.prepare_submission(
                     op,
-                    values,
+                    {**values, "network": mode, "download": True},
                     guard,
                     rerun=True,
                     allow_online_only=flag(query, "allow_online_only"),

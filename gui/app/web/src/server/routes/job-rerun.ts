@@ -36,7 +36,10 @@ export async function guardedRerun(
     const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${onlineOnly}`;
     if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
     const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
-    if (plan.kind === "offline" && approval === undefined && !review) return dispatch(offline);
+    if ((plan.kind === "offline" || plan.kind === "online-only") && approval === undefined && !review) {
+        // POST rechecks the current list, returning its disclosure or accepting the digest.
+        return dispatch(offline);
+    }
     if (plan.kind !== "public-download" || (!resume && !review)) {
         throw new HttpError(409, "Open the original tool to review this job.", "job_rerun_original_tool");
     }
@@ -63,7 +66,7 @@ export async function guardedRerun(
     });
 }
 
-type Plan = { kind: "offline" } | {
+type Plan = { kind: "offline" | "online-only" } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
     downloadBytes: number | null; licences?: string[];
 };
@@ -98,6 +101,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
         const plan: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (upstream.statusCode !== 200) {
             if (upstream.statusCode === 404) throw new HttpError(404, "Job not found.", "unknown_job");
+            if (upstream.statusCode === 409 && plan && typeof plan === "object" && "error" in plan &&
+                plan.error && typeof plan.error === "object" && "code" in plan.error &&
+                (plan.error.code === "file_online_only" || plan.error.code === "reference_unconfirmed")) {
+                return { kind: "online-only" };
+            }
             if (upstream.statusCode === 403 || upstream.statusCode === 409) {
                 throw new HttpError(upstream.statusCode, "Open the original tool to review this job.", "job_rerun_original_tool");
             }

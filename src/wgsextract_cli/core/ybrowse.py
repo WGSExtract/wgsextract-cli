@@ -2,7 +2,6 @@
 
 import contextlib
 import gzip
-import hashlib
 import json
 import logging
 import re
@@ -17,6 +16,7 @@ from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 SOURCE_URL = "https://ybrowse.org/gbrowse2/gff/snps_hg38.vcf.gz"
@@ -52,11 +52,7 @@ def guarded_snapshot_paths(root: Path) -> Iterator[Path]:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return reference_sha256(path)
 
 
 @contextlib.contextmanager
