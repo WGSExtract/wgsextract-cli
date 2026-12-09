@@ -204,6 +204,25 @@ page.getByText("unexplained"); // locator-guard: dynamic
     ]
 
 
+def test_literal_locators_skips_comments_before_option_values() -> None:
+    source = """\
+page.getByRole("button", { name: /* reason */ "Run again offline" });
+page.getByRole("button", { name: "Run again", exact: /* reason */ true });
+page.getByRole("button", { name: // reason
+  "Run again" });
+"""
+    assert list(literal_locators(source)) == [
+        (1, "getByRole", "Run again offline", False),
+        (2, "getByRole", "Run again", True),
+        (4, "getByRole", "Run again", False),
+    ]
+
+
+def test_literal_locators_ignores_locator_text_inside_regex() -> None:
+    source = 'page.getByRole("button", { name: /.getByText("ignored regex")/i });'
+    assert not list(literal_locators(source))
+
+
 @pytest.mark.parametrize(
     "path",
     ["gui/next/tests/jobs.browser.mjs", "gui/resources/BuiltinStrings/strings.en.toml"],

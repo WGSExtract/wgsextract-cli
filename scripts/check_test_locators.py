@@ -33,11 +33,12 @@ RENDER_ENTRYPOINTS = (
 METHODS = {"getByRole", "getByText", "getByLabel", "getByPlaceholder"}
 
 # Tokenize just enough to keep comments, quotes and regex punctuation out of
-# locator arguments. Regex literals are recognized in expression-start positions.
+# locator arguments. Regex literals are recognized in expression-start positions
+# but must not consume a comment opener after leading whitespace.
 _LITERALS_AND_COMMENTS = (
     r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
     r"|\"(?:\\[\s\S]|[^\"\\\n])*\"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`"
-    r"|(?<=[(:,=\[!&|?;{])\s*/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
+    r"|(?<=[(:,=\[!&|?;{])\s*/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
 )
 _TOKENS = re.compile(_LITERALS_AND_COMMENTS + r"|[\w$]+|\S")
 _RENDER_LITERALS = re.compile(_LITERALS_AND_COMMENTS)
