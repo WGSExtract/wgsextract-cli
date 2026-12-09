@@ -119,10 +119,8 @@
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
         <p>{copy ? message("next.library.repair.copyResult", { result: repair.creates }) : text.indexHelp}</p>
-        {#if copy && report?.output_bytes != null}
+        {#if copy && typeof report?.output_bytes === "number" && report.output_bytes > 0}
           <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
-        {:else if copy && report?.ready}
-          <p>{message("next.library.repair.copySpaceUnknown")}</p>
         {/if}
         {#if problem}<FailureNotice diagnostic={problem} inline announce="alert" />{/if}
         {#each report?.diagnostics ?? [] as diagnostic (diagnostic)}

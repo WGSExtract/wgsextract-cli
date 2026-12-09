@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from scripts.check_test_locators import (
     ROOT,
     TEST_DIRS,
     find_stale_locators,
     literal_locators,
 )
+from scripts.ci_changes import routes
+from scripts.ci_select_tests import ci_test_targets, select_tests
+from scripts.ci_test_dependencies import docs_test_targets
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -197,6 +202,24 @@ page.getByText("unexplained"); // locator-guard: dynamic
         (21, "getByRole", "History", False),
         (22, "getByText", "unexplained", False),
     ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["gui/next/tests/jobs.browser.mjs", "gui/resources/BuiltinStrings/strings.en.toml"],
+)
+def test_2452_gui_locator_guard_runs_in_required_docs_lane(path: str) -> None:
+    guard = "tests/test_check_test_locators.py"
+    assert guard in select_tests([path])
+    assert guard in docs_test_targets([path])
+    assert {area for area, enabled in routes([path]).items() if enabled} == {"docs"}
+
+
+def test_2452_locator_guard_script_change_runs_in_ci_policy() -> None:
+    paths = ["scripts/check_test_locators.py"]
+    guard = "tests/test_check_test_locators.py"
+    assert guard in ci_test_targets(paths)
+    assert not routes(paths)["cli"]
 
 
 def test_repository_gui_locators_match_current_english() -> None:

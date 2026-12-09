@@ -62,8 +62,8 @@ test(
       ["add", "Add files"],
       ["jobs", "Jobs"],
       [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-      ["tools", "All tools"],
-      [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "All tools"],
+      ["tools", "Tasks"],
+      [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "Tasks"],
       [`ancestry/${slugFor(personId)}`, /^Ancestry and lineage/],
       [`dna-test/${slugFor(personId)}`, /^Microarray files/],
       [`convert/${slugFor(personId)}`, /^Convert/],
@@ -71,7 +71,7 @@ test(
       ["references/data", "Reference data"],
       ["references/examples", /datasets/i],
       ["settings", "Settings"],
-      ["tools/programs", "Tools"],
+      ["tools/programs", "Installed programs"],
       ["setup", "Welcome to WGS Extract"],
       ["learn", "Understand your genome"],
       ["learn/glossary", "Glossary", 2],
@@ -313,7 +313,8 @@ test(
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor(); // locator-guard: dynamic — fixture filename
     await confirm.getByText("30 bytes").waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    await confirm.getByText("3 unknown").first().waitFor();
+    await confirm.getByText("Up to 3 hr").waitFor();
+    assert.equal(await confirm.getByText(/unknown/i).count(), 0);
     assert.equal(jobs.length, 0);
     await confirm.getByRole("button", { name: "Start 3 jobs" }).click(); // locator-guard: dynamic — fixture batch count
     await confirm.waitFor({ state: "hidden" });
@@ -1256,7 +1257,7 @@ test(
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
     const main = page.getByRole("main");
-    await page.getByRole("link", { name: "All tools", exact: true }).click();
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
@@ -1362,11 +1363,11 @@ test(
       { times: 1 }
     );
     await page.goto(`${url}/next/tools`);
-    const catalog = page.getByRole("navigation", { name: "Tool catalog" });
+    const catalog = page.getByRole("navigation", { name: "Task catalog" });
     await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
-    await page.getByLabel("Find a tool").fill("bwa");
+    await page.getByLabel("Find a task").fill("bwa");
     assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
-    await page.getByLabel("Find a tool").clear();
+    await page.getByLabel("Find a task").clear();
     const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
     await mkdir(toolOutput, { recursive: true });
     const input = page.getByRole("textbox", { name: /^Input(?: file)?$/i });
@@ -4251,7 +4252,7 @@ test(
     );
     assert.equal(
       await nav
-        .getByRole("link", { name: "Tools", exact: true })
+        .getByRole("link", { name: "Installed programs", exact: true })
         .locator('svg.lucide-package[aria-hidden="true"]')
         .count(),
       1

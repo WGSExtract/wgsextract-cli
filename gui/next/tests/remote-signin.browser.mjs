@@ -204,7 +204,7 @@ test(
     await page.getByRole("button", { name: "Menu" }).click();
     const drawer = page.getByRole("dialog");
     await drawer.getByRole("button", { name: "Sign out", exact: true }).waitFor();
-    assert.equal(await drawer.getByRole("link", { name: "All tools" }).count(), 0);
+    assert.equal(await drawer.getByRole("link", { name: "Tasks" }).count(), 0);
     assert.equal(await drawer.getByRole("link", { name: "Genome viewer" }).count(), 0);
     assert.equal(await drawer.getByRole("button", { name: "Switch to classic" }).count(), 0);
     await drawer.getByRole("button", { name: "Close" }).click();

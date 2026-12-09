@@ -178,8 +178,8 @@ def test_2433_run_tighteners_updates_both_baselines_and_writes_markdown(
 ) -> None:
     py_json, next_json = _write_repo(
         tmp_path,
-        py_files={"src/large.py": 1040, "tests/shrunk.py": 1180},
-        py_baseline={"src/large.py": 1080, "tests/shrunk.py": 1250},
+        py_files={"src/large.py": 840, "tests/shrunk.py": 800},
+        py_baseline={"src/large.py": 880, "tests/shrunk.py": 850},
         next_files={"src/App.svelte": 830, "src/Small.ts": 790},
         next_baseline={"src/App.svelte": 860, "src/Small.ts": 820},
     )
@@ -190,12 +190,12 @@ def test_2433_run_tighteners_updates_both_baselines_and_writes_markdown(
     assert code == 0
     assert json.loads(py_json.read_text(encoding="utf-8")) == {
         "version": 1,
-        "files": {"src/large.py": 1040},
+        "files": {"src/large.py": 840},
     }
     assert json.loads(next_json.read_text(encoding="utf-8")) == {"src/App.svelte": 830}
     summary = out_md.read_text(encoding="utf-8")
-    assert "| `src/large.py` | 1080 | 1040 |" in summary
-    assert "| `tests/shrunk.py` | 1250 | removed (default) |" in summary
+    assert "| `src/large.py` | 880 | 840 |" in summary
+    assert "| `tests/shrunk.py` | 850 | removed (default) |" in summary
     assert "| `src/App.svelte` | 860 | 830 |" in summary
     assert "| `src/Small.ts` | 820 | removed (default) |" in summary
 

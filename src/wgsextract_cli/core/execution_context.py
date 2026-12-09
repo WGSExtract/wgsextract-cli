@@ -84,7 +84,7 @@ def online_only_key(path: PathInput) -> str:
 
 
 def is_unapproved_online_only(path: PathInput) -> bool:
-    """True when ``path`` is a Windows online-only file that this operation's
+    """True when ``path`` is an online-only file that this operation's
     admission did not disclose and the user did not approve: reading it would
     download it. Reference discovery must skip such files."""
     return is_cloud_offline_path(path) and (

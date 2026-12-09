@@ -85,18 +85,19 @@
             <a href={jobHref(job.id)}><strong>{name}</strong></a>
             <small>{job.cancel_requested ? j.stopping : statusLabel[job.status]}</small>
             {#if job.status === "running"}
-              <progress aria-label={j.progressFor(name)} max="1" value={fraction(progress)}></progress>
-              <small>
-                {#if numberReported(progress?.bytes_done)}
-                  {j.transferred(
-                    bytes(progress.bytes_done),
-                    numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
-                  )} ·
-                {/if}
-                {numberReported(progress?.eta_s) && !store.disconnected
+              {@const transferFacts = [
+                numberReported(progress?.bytes_done)
+                  ? j.transferred(
+                      bytes(progress.bytes_done),
+                      numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
+                    )
+                  : "",
+                numberReported(progress?.eta_s) && !store.disconnected
                   ? j.estimate(duration(progress.eta_s), progress.fraction_scope === "job")
-                  : j.etaUnknown}
-              </small>
+                  : "",
+              ].filter(Boolean)}
+              <progress aria-label={j.progressFor(name)} max="1" value={fraction(progress)}></progress>
+              {#if transferFacts.length}<small>{transferFacts.join(" · ")}</small>{/if}
             {/if}
           </div>
           <button
