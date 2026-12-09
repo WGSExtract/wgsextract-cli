@@ -16,7 +16,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
   await page.goto(`${url}/next/tools/merge-fastq`);
-  await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
+  await page.getByRole("navigation", { name: "Aufgabenkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
   assert.equal(await page.getByText("Join sequencing lanes", { exact: true }).count(), 0);
@@ -235,7 +235,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     })
   );
   await page.goto(`${url}/next/tools`);
-  const nav = page.getByRole("navigation", { name: "Tool catalog" });
+  const nav = page.getByRole("navigation", { name: "Task catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
@@ -734,7 +734,7 @@ test(
       await page.setViewportSize({ width, height: 900 });
       const [article, catalog, bar] = await settledBoundingBoxes(page, [
         page.locator("main article").first(),
-        page.getByRole("navigation", { name: "Tool catalog" }),
+        page.getByRole("navigation", { name: "Task catalog" }),
         strip,
       ]);
       assert.ok(
@@ -985,7 +985,7 @@ test(
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
     await page.goto(`${url}/next/tools/diploid-consensus`);
 
-    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    const catalogNav = page.getByRole("navigation", { name: "Task catalog", exact: true });
     await catalogNav.waitFor();
 
     const expectedGroups = [
