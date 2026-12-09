@@ -1,7 +1,10 @@
 import type { GenomeFile, Person } from "./library.ts";
 import { accessText } from "./routes/access/text.ts";
-import { personHref, toolHrefFor } from "./routes/library/model.ts";
+import { personHref } from "./routes/library/model.ts";
 import { text } from "./strings.ts";
+import { taskGroupName, tasks } from "./tasks/registry.ts";
+import { taskHref, toolTaskHref } from "./tasks/routes.ts";
+import { taskSearchText } from "./tasks/task-tools.ts";
 import { catalog, toolGroup } from "./tools/catalog.ts";
 import { compatibleFile } from "./tools/context.ts";
 
@@ -17,11 +20,11 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
   const staticPages: ReadonlyArray<readonly [name: string, href: string, keywords?: string]> = [
     [text.library, "/next/", "my genomes"],
     [text.jobs, "/next/jobs"],
-    [text.allTools, "/next/tools", "tools tasks"],
+    [text.allTools, "/next/tasks", "tools tasks"],
     [accessText.viewer.title, "/next/viewer"],
     [text.referenceGenomes, "/next/references/genomes", "reference genomes"],
     [text.references, "/next/references/data", "reference data"],
-    [text.programTools, "/next/tools/programs", "tools programs optional dependencies install"],
+    [text.programTools, "/next/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
     [accessText.phone.title, "/next/phone"],
     [text.settings, "/next/settings"],
@@ -44,7 +47,7 @@ function fileEntry(file: GenomeFile, person?: Person): SearchEntry {
     key: `file:${file.id}`,
     name: file.name,
     detail: person?.name ?? text.unassigned,
-    href: inspect ? toolHrefFor("file-info", { person, file }) : person ? personHref(person) : "/next/",
+    href: inspect ? toolTaskHref("file-info", { person, file }) : person ? personHref(person) : "/next/",
   };
 }
 
@@ -61,14 +64,26 @@ export function searchEntries(
     ...people.flatMap((person) => person.files.map((file) => fileEntry(file, person))),
     ...unassigned.map((file) => fileEntry(file)),
   ];
-  const tools: SearchEntry[] = catalog.map(({ slug, label, group, keywords, ops }) => ({
-    key: `tool:${slug}`,
-    name: label,
-    detail: toolGroup(group),
-    keywords: [group, keywords ?? "", ...ops].join(" "),
-    href: toolHrefFor(slug),
+  const taskEntries: SearchEntry[] = tasks.map((task) => ({
+    key: `task:${task.id}`,
+    name: task.name,
+    detail: taskGroupName(task.group),
+    keywords: taskSearchText(task),
+    href: taskHref(task.id),
   }));
-  return [...destinations, ...files, ...tools]
+  // A tool that leads its task page, or shares its name, is already found through the task.
+  const taskHrefs = new Set(taskEntries.map(({ href }) => href));
+  const taskNames = new Set(taskEntries.map(({ name }) => name));
+  const tools: SearchEntry[] = catalog
+    .map(({ slug, label, group, keywords, ops }) => ({
+      key: `tool:${slug}`,
+      name: label,
+      detail: toolGroup(group),
+      keywords: [group, keywords ?? "", ...ops].join(" "),
+      href: toolTaskHref(slug),
+    }))
+    .filter(({ href, name }) => !taskHrefs.has(href) && !taskNames.has(name));
+  return [...destinations, ...files, ...taskEntries, ...tools]
     .filter(
       (entry) =>
         entry.href && `${entry.name} ${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase().includes(term)

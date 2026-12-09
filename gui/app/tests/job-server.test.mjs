@@ -1381,3 +1381,126 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
   assert.notEqual(replacement.token, first.token);
   await server.stop(replacement);
 });
+
+test(
+  "#2254: createJobServer keeps restart barrier after failed stop when wrapper exits while descendant stays alive, then recovers",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const bundleRoot = await mkdtemp(
+      path.join(tmpdir(), "wgsextract-gui-wrapper-descendant-"),
+    );
+    const { terminateProcessTree } = await import("../dist/web/src/server/process-tree.js");
+    let failKill = true;
+    const manager = createProcessManager({
+      maxOutputBytes: 65_536,
+      maxErrorBytes: 65_536,
+      treeExitPollMs: 25,
+      terminateTree: async (pid, graceMs, signal) => {
+        if (failKill) throw new Error("simulated wrapper tree kill failure");
+        await terminateProcessTree(pid, graceMs, signal);
+      },
+    });
+    let wrapperPid;
+    let descendantPid;
+    t.after(async () => {
+      failKill = false;
+      for (const pid of [descendantPid, wrapperPid]) {
+        if (pid != null && isAlive(pid)) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already exited.
+          }
+        }
+      }
+      await manager.terminateAllProcesses().catch(() => undefined);
+      await rm(bundleRoot, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 200,
+      });
+    });
+
+    // Wrapper launches a descendant HTTP server with stdio closed, prints the ready line,
+    // and stays alive until killed so we can simulate the wrapper dying while the descendant survives.
+    await writeFile(
+      path.join(bundleRoot, "descendant-server.mjs"),
+      String.raw`
+      import { randomUUID } from "node:crypto";
+      import { writeFileSync } from "node:fs";
+      import { createServer } from "node:http";
+      const readyFile = process.argv[2];
+      const server = createServer((_req, res) => res.writeHead(200).end("{}"));
+      server.listen(0, "127.0.0.1", () => {
+        writeFileSync("descendant.pid", String(process.pid));
+        writeFileSync(readyFile, JSON.stringify({
+          url: "http://127.0.0.1:" + server.address().port + "/v1",
+          token: randomUUID(),
+        }));
+      });
+    `,
+    );
+    await writeFile(
+      path.join(bundleRoot, "wrapper.sh"),
+      [
+        "#!/bin/sh",
+        "rm -f ready.json",
+        "echo $$ > wrapper.pid",
+        `"${process.execPath}" descendant-server.mjs ready.json </dev/null >/dev/null 2>&1 &`,
+        "while [ ! -s ready.json ]; do sleep 0.02; done",
+        "cat ready.json",
+        "echo",
+        "while :; do sleep 1; done",
+        "",
+      ].join("\n"),
+    );
+
+    const server = createJobServer(
+      {
+        command: {
+          executable: "/bin/sh",
+          arguments: ["{{bundleRoot}}/wrapper.sh"],
+        },
+        startupTimeoutSeconds: 10,
+      },
+      bundleRoot,
+      manager.runProcess,
+      undefined,
+      { stopTimeoutMs: 140 },
+    );
+    const first = await server.address();
+    assert.ok(first);
+    wrapperPid = Number(await readFile(path.join(bundleRoot, "wrapper.pid"), "utf8"));
+    descendantPid = Number(await readFile(path.join(bundleRoot, "descendant.pid"), "utf8"));
+    assert.equal(isAlive(wrapperPid), true);
+    assert.equal(isAlive(descendantPid), true);
+
+    // Stop fails while tree termination throws, and the wrapper dies and closes stdio while descendant survives.
+    const firstStop = server.stop(first);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    process.kill(wrapperPid, "SIGKILL");
+    await assert.rejects(firstStop, /Timed out waiting for job server to stop/);
+    assert.equal(isAlive(wrapperPid), false, "wrapper exited and closed stdio");
+    assert.equal(isAlive(descendantPid), true, "descendant job server is still alive");
+
+    // Restart barrier must remain active even though the wrapper exited and closed stdio.
+    await assert.rejects(server.address(), /Job server is still stopping/);
+    assert.equal(
+      Number(await readFile(path.join(bundleRoot, "descendant.pid"), "utf8")),
+      descendantPid,
+      "no second server spawned while descendant stays alive",
+    );
+
+    // Recovery: retrying stop once tree termination succeeds kills the descendant and clears the barrier.
+    failKill = false;
+    await server.stop();
+    assert.equal(isAlive(descendantPid), false, "retried stop killed lingering descendant");
+    const replacement = await server.address();
+    assert.ok(replacement);
+    assert.notEqual(replacement.token, first.token);
+    descendantPid = Number(await readFile(path.join(bundleRoot, "descendant.pid"), "utf8"));
+    wrapperPid = Number(await readFile(path.join(bundleRoot, "wrapper.pid"), "utf8"));
+    await server.stop(replacement);
+  },
+);

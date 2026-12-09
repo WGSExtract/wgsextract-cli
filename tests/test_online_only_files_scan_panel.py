@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -20,6 +21,7 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from wgsextract_cli.core import windows_no_reparse
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
@@ -244,7 +246,18 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
         },
     )
     attempts = _forbid_reads(monkeypatch, online_files)
-    if path_based:
+    if sys.platform == "win32":
+        if path_based:
+            monkeypatch.setattr(windows_no_reparse, "on_local_drive", lambda _: False)
+        real_open_file = windows_no_reparse.open_file
+
+        def guard_open_file(folder: int, name: str, flags: int, mode: int) -> int:
+            assert name not in online_names, f"Opened an online-only file: {name}"
+            return real_open_file(folder, name, flags, mode)
+
+        online_names = {path.name for path in online_files}
+        monkeypatch.setattr(windows_no_reparse, "open_file", guard_open_file)
+    elif path_based:
         monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd - {os.open})
 
     with _serve(

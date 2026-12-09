@@ -1,4 +1,6 @@
 import type { GenomeFile, Person } from "./library.ts";
+import { activeLocale, message } from "./locale.ts";
+import { toolTaskHref } from "./tasks/routes.ts";
 
 export interface SexEvidence {
   value: string;
@@ -94,14 +96,5 @@ export function maternalTool(
   person?: Pick<Person, "id" | "name"> | string | null,
   file?: Pick<GenomeFile, "id" | "name"> | string | null
 ) {
-  const segments = ["tools", "mt-haplogroup"];
-  if (person) {
-    segments.push(encodeURIComponent(personLinkSlug(person)));
-    if (file) segments.push(encodeURIComponent(fileLinkSlug(file)));
-  } else if (file) {
-    segments.push("unassigned", encodeURIComponent(fileLinkSlug(file)));
-  }
-  return routeHref(segments.join("/"));
+  return toolTaskHref("mt-haplogroup", { person, file });
 }
-import { activeLocale, message } from "./locale.ts";
-import { fileLinkSlug, personLinkSlug, routeHref } from "./router.ts";

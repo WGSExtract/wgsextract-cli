@@ -9,7 +9,7 @@ const parityOutput = fileURLToPath(new URL("../../../out/1993-setup/browser/", i
 
 async function setupBrowser(t, network, options = {}) {
   const url = await startPreview(t);
-  const browser = await launchBrowser(t);
+  const browser = await launchBrowser(t, { acknowledgeHealthTasks: false });
   const page = await browser.newPage({ viewport: { width: 900, height: 800 }, ...options });
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -124,6 +124,8 @@ test("the German interface language applies live at 1024px and shares Classic's 
   await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor();
   assert.equal(await page.getByText("Closing a log doesn’t stop its job.").count(), 0);
   await assertMainFits(page);
+  await page.getByRole("link", { name: "Aufgaben", exact: true }).click();
+  await page.getByRole("heading", { name: "Aufgaben", exact: true, level: 1 }).waitFor();
   await page.getByRole("link", { name: "Referenzdaten", exact: true }).click();
   await page.getByRole("heading", { name: "Referenzdaten", exact: true }).waitFor();
   assert.equal(await page.getByRole("heading", { name: "Reference data", exact: true }).count(), 0);
@@ -294,13 +296,13 @@ test(
         { type: "complete", result: { exitCode: 0 } }
       );
     });
-    await page.goto(`${url}/next/tools/basecall`);
+    await page.goto(`${url}/next/task/long-reads`);
     const input = page.locator("#tool-field-input");
     await input.fill("/fixture/sample.pod5");
     await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
     await page.getByRole("link", { name: "Set up dorado" }).click();
     const current = new URL(page.url());
-    assert.match(`${current.pathname}${current.search}`, /^\/next\/tools\/programs\?tool=dorado&from=tools%2Fbasecall/);
+    assert.match(`${current.pathname}${current.search}`, /^\/next\/programs\?tool=dorado&from=task%2Flong-reads/);
     await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
     const dorado = page.getByRole("row", { name: /^dorado/ });
     assert.equal(await input.isVisible(), false);
@@ -314,7 +316,7 @@ test(
     await page.getByRole("link", { name: "Back to your task" }).click();
     await page.getByText("Input checks passed.").waitFor();
     assert.equal(await input.inputValue(), "/fixture/sample.pod5");
-    await page.goto(`${url}/next/tools/programs`);
+    await page.goto(`${url}/next/programs`);
     await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
     await dorado.getByRole("button", { name: "Remove dorado" }).click();
     await page.getByText("Review license for dorado").waitFor();
@@ -419,7 +421,7 @@ test("#2009: Settings shows tool health without waiting for the offline check", 
   await tools.getByText("0 of 1 optional programs found.").waitFor();
   await tools.getByRole("button", { name: "Check again" }).waitFor();
   await tools.getByRole("link", { name: "Manage installed programs" }).click();
-  assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
+  assert.equal(new URL(page.url()).pathname, "/next/programs");
   await page.getByRole("table", { name: "Required and optional programs" }).waitFor();
   const sidebar = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(
@@ -447,7 +449,7 @@ test("#2009 review: Switch to classic waits while a tool install streams", { tim
     await held;
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
+  await page.goto(`${url}/next/programs?tool=sniffles`);
   const switchButton = page.getByRole("button", { name: "Switch to classic", exact: true });
   assert.equal(await switchButton.isEnabled(), true);
   await page
@@ -462,57 +464,61 @@ test("#2009 review: Switch to classic waits while a tool install streams", { tim
   assert.equal(await switchButton.isEnabled(), true);
 });
 
-test("#2009: Analysis tools focuses the requested row in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
-  const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
-  let installed = false;
-  await page.route("**/api/next/tools", (route) =>
-    route.fulfill({
-      json: {
-        status: "ok",
-        tools: ["pbsv", "sniffles"].map((name) => ({
-          name,
-          group: "optional",
-          status: installed ? "installed" : "missing",
-          environment: "pacbio",
-          canInstall: !installed,
-          canUninstall: installed,
-        })),
-      },
-    })
-  );
-  const received = [];
-  await page.route("**/api/next/setup/tool/stream", (route) => {
-    const { tool, action } = route.request().postDataJSON();
-    received.push({ tool, action });
-    installed = action === "install";
-    return setupStream(route, { type: "complete", result: { exitCode: 0 } });
-  });
-  await page.goto(`${url}/next/tools/programs?tool=sniffles`);
-  const inventory = page.getByRole("table", { name: "Required and optional programs" });
-  const target = inventory.getByRole("row", { name: /^sniffles/ });
-  await target.getByText("Set up sniffles", { exact: true }).waitFor();
-  await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
-  assert.equal(await target.evaluate((row) => row === document.activeElement), true);
-  assert.deepEqual(received, []);
-  await target.getByRole("button", { name: "Download and install" }).click();
-  await target.getByRole("cell", { name: "Installed", exact: true }).waitFor();
-  assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
-  const environment = inventory.getByRole("row", { name: /pacbio environment/ });
-  await environment.getByText("Remove environment", { exact: true }).filter({ visible: true }).click();
-  await environment.getByText(/removes every program it provides: pbsv, sniffles/).waitFor();
-  await environment.getByRole("button", { name: "Remove environment" }).click();
-  await target.getByRole("cell", { name: "Missing", exact: true }).waitFor();
-  await page.getByRole("combobox", { name: "Show programs" }).selectOption({ label: "Installed" });
-  await page.getByText("No programs match this filter.").waitFor();
-  await page.getByRole("combobox", { name: "Show programs" }).selectOption({ label: "All" });
-  await page.getByRole("searchbox", { name: "Filter programs" }).fill("pbsv");
-  assert.equal(await inventory.getByRole("row", { name: /^sniffles/ }).count(), 0);
-  await inventory.getByRole("row", { name: /^pbsv/ }).waitFor();
-  assert.deepEqual(
-    received.map(({ action }) => action),
-    ["install", "remove"]
-  );
-});
+test(
+  "#2009: Installed programs focuses the requested row in a shared Pixi environment",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+    let installed = false;
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: ["pbsv", "sniffles"].map((name) => ({
+            name,
+            group: "optional",
+            status: installed ? "installed" : "missing",
+            environment: "pacbio",
+            canInstall: !installed,
+            canUninstall: installed,
+          })),
+        },
+      })
+    );
+    const received = [];
+    await page.route("**/api/next/setup/tool/stream", (route) => {
+      const { tool, action } = route.request().postDataJSON();
+      received.push({ tool, action });
+      installed = action === "install";
+      return setupStream(route, { type: "complete", result: { exitCode: 0 } });
+    });
+    await page.goto(`${url}/next/programs?tool=sniffles`);
+    const inventory = page.getByRole("table", { name: "Required and optional programs" });
+    const target = inventory.getByRole("row", { name: /^sniffles/ });
+    await target.getByText("Set up sniffles", { exact: true }).waitFor();
+    await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
+    assert.equal(await target.evaluate((row) => row === document.activeElement), true);
+    assert.deepEqual(received, []);
+    await target.getByRole("button", { name: "Download and install" }).click();
+    await target.getByRole("cell", { name: "Installed", exact: true }).waitFor();
+    assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
+    const environment = inventory.getByRole("row", { name: /pacbio environment/ });
+    await environment.getByText("Remove environment", { exact: true }).filter({ visible: true }).click();
+    await environment.getByText(/removes every program it provides: pbsv, sniffles/).waitFor();
+    await environment.getByRole("button", { name: "Remove environment" }).click();
+    await target.getByRole("cell", { name: "Missing", exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Show programs" }).selectOption({ label: "Installed" });
+    await page.getByText("No programs match this filter.").waitFor();
+    await page.getByRole("combobox", { name: "Show programs" }).selectOption({ label: "All" });
+    await page.getByRole("searchbox", { name: "Filter programs" }).fill("pbsv");
+    assert.equal(await inventory.getByRole("row", { name: /^sniffles/ }).count(), 0);
+    await inventory.getByRole("row", { name: /^pbsv/ }).waitFor();
+    assert.deepEqual(
+      received.map(({ action }) => action),
+      ["install", "remove"]
+    );
+  }
+);
 
 test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
@@ -860,7 +866,7 @@ test("installation help asks the desktop again before opening a public URL", { t
     });
     return route.fulfill({ status: 403 });
   });
-  await page.goto(`${url}/next/tools/programs`);
+  await page.goto(`${url}/next/programs`);
   await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
   await page.getByRole("button", { name: "Program installation instructions" }).click();
   await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
@@ -868,7 +874,7 @@ test("installation help asks the desktop again before opening a public URL", { t
 
 test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const browser = await launchBrowser(t);
+  const browser = await launchBrowser(t, { acknowledgeHealthTasks: false });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";

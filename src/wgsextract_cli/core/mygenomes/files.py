@@ -19,6 +19,7 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
+from wgsextract_cli.core.online_only import local_reads_only, may_read
 from wgsextract_cli.core.paths import is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
@@ -105,13 +106,14 @@ def suffix_role(name: str) -> Role | None:
     return None
 
 
+@local_reads_only()
 def classify(path: Path) -> tuple[Role, bool]:
     """The file's role and whether it is an archive (a lab's zipped BAM or VCF
     download, which tools cannot read until it is unpacked)."""
     role = suffix_role(path.name)
     if role is not None:
         return role, False
-    if not needs_contents(path.name) or is_cloud_offline_path(path):
+    if not needs_contents(path.name) or not may_read(path):
         return "other", False
     try:
         with path.open("rb") as stream:

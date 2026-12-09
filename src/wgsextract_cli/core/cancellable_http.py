@@ -185,6 +185,10 @@ def _origin(url: str) -> tuple[str, str, int]:
     raise URLError("Expected a valid HTTP or HTTPS URL.")
 
 
+class RedirectRefused(URLError):
+    """The redirect policy refused a target; retrying the request cannot succeed."""
+
+
 class _RedirectPolicy(HTTPRedirectHandler):
     def __init__(self, *, allow_cross_origin: bool) -> None:
         self.allow_cross_origin = allow_cross_origin
@@ -204,9 +208,9 @@ class _RedirectPolicy(HTTPRedirectHandler):
                 raise URLError("Refusing an HTTPS redirect to unencrypted HTTP.")
             if source != target and not self.allow_cross_origin:
                 raise URLError("Refusing a cross-origin redirect for this request.")
-        except URLError:
+        except URLError as refused:
             fp.close()
-            raise
+            raise RedirectRefused(refused.reason) from None
 
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is not None:

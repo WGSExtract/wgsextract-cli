@@ -6,6 +6,7 @@
   import { followUpError, verificationText as copy } from "./verification-copy.ts";
   import RecoveryReceipt from "./RecoveryReceipt.svelte";
   import { text } from "../strings.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
   let { id, onSuccess }: { id: string; onSuccess: (id: string) => void } = $props();
@@ -98,7 +99,7 @@
 {:else}
   <p>{message("next.ui.guided.convertJob.full-job-details-aren-t-available")}</p>
 {/if}
-<a class="back" href="/next/convert">{text.convert}</a>
+<a class="back" href={taskHref("convert")}>{text.convert}</a>
 
 <style>
   pre {

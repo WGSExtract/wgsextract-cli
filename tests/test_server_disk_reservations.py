@@ -35,15 +35,23 @@ def test_1997_disks_reports_allowed_filesystem_capacity(
 _DISK_JOB = """
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
 request = json.loads(sys.stdin.readline())
 print(json.dumps({"event": "progress", "stage": "waiting"}), flush=True)
 if request["op"] == "reads/sort":
+    # Like the real worker, stop when the server closes stdin to cancel.
+    cancelled = threading.Event()
+    threading.Thread(
+        target=lambda: (sys.stdin.read(), cancelled.set()), daemon=True
+    ).start()
     outdir = Path(request["params"]["outdir"])
     name = Path(request["params"]["input"]).name
     while not (outdir / f"finish-{name}").exists():
+        if cancelled.is_set():
+            sys.exit(130)
         time.sleep(0.01)
     print(json.dumps({"event": "result", "result": {"status": "ok"}}), flush=True)
 else:

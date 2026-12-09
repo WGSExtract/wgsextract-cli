@@ -57,10 +57,11 @@ function isAllowed(method: string, pathname: string) {
     );
 }
 
-function isJobSubmission(method: string, pathname: string) {
+function usesJobAdmissionGate(method: string, pathname: string) {
     return method === "POST" && (
         operation.test(pathname) ||
         pathname === "/v1/jobs/analysis-batch" ||
+        pathname === librarySuggest ||
         jobRerunRoute.test(pathname) ||
         alternateOutput.test(pathname)
     );
@@ -122,6 +123,7 @@ export async function serveJobServerBridge(
         }
         if (controller.signal.aborted) return;
         await withCurrentWorkspace(context, () => {
+            const gated = usesJobAdmissionGate(method, url.pathname);
             const run = async () => {
                 if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
                 const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
@@ -136,23 +138,31 @@ export async function serveJobServerBridge(
                     await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
                         if (signal.aborted) return;
                         if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
-                        await forward(request, response, method, url, target, address, undefined, signal);
+                        await forward(request, response, method, url, target, address, undefined, signal, {
+                            clientSignal: controller.signal, upstreamSignal: AbortSignal.timeout(15_000),
+                        });
                     });
                 } else if (picker) {
                     return json(response, await browsePicker(address, url.searchParams, signal));
                 } else if (artifact) {
                     const target = await savedArtifact(address, url, signal);
-                    await forward(request, response, method, url, target, address, undefined, signal);
+                    await forward(request, response, method, url, target, address, undefined, signal, {
+                        clientSignal: controller.signal, upstreamSignal: signal,
+                    });
                 } else if (photoRead) {
                     await forwardPersonPhoto(request, response, method, `${url.pathname}${url.search}`, address, signal);
                 } else {
                     const search = url.pathname === "/v1/estimate"
                         ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
                         : url.search;
-                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal, photoUpload);
+                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal, {
+                        clientSignal: controller.signal,
+                        upstreamSignal: gated ? undefined : signal,
+                        binaryUpload: photoUpload,
+                    });
                 }
             };
-            return isJobSubmission(method, url.pathname)
+            return gated
                 ? withJobSubmission(jobServer, run, { signal: controller.signal })
                 : run();
         }, request);
@@ -273,9 +283,10 @@ export async function forwardPersonPhoto(
 async function forward(
     request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
     address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
-    binaryUpload = false,
+    delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
 ) {
     const headers: Record<string, string> = {};
+    const { clientSignal, upstreamSignal, binaryUpload = false } = delivery;
     if (binaryUpload) {
         const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
         headers["content-type"] = contentType && (contentType === "application/octet-stream" || allowedPhotoMediaTypes.has(contentType))
@@ -291,8 +302,23 @@ async function forward(
     }
     const lastEventID = request.headers["last-event-id"];
     if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
-    const upstream = await openJobServerResponse(address, method, target, headers, body, signal)
-        .catch(() => { throw unavailable(502); });
+    // A gated request without an upstream signal stays open until the CLI answers, even after the
+    // renderer disconnects, so an allowed-folder restart cannot stop the CLI before it records the
+    // job or finishes the library comparison.
+    const upstream = await openJobServerResponse(address, method, target, headers, body, upstreamSignal)
+        .catch(() => {
+            if (clientSignal.aborted) return undefined;
+            throw unavailable(502);
+        });
+    if (!upstream) return;
+    if (clientSignal.aborted) {
+        upstream.destroy();
+        return;
+    }
+    if (signal.aborted) {
+        upstream.destroy();
+        throw unavailable(502);
+    }
     const status = upstream.statusCode ?? 502;
     const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
     if ((status >= 300 && status < 400) || !contentType || !responseTypes.has(contentType)) {

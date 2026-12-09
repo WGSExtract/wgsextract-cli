@@ -13,23 +13,21 @@ O_NOFOLLOW. Python has no binding for Linux ``openat2``, so Linux uses the same
 walk rather than RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS.
 
 On a local Windows drive, :mod:`windows_no_reparse` walks the folder from the
-volume, each component opened relative to the one above it without following
-a reparse point, and opens files relative to the last folder the same way. A
-folder swapped for a junction or symbolic link after the scope check fails the
-walk. The walked folders are held without delete sharing, so while a
-:class:`PinnedFolder` is open its folders can't be renamed or replaced. Known
-residual risk: a local writer can turn the last held folder into a junction in
-place while it is empty (see :mod:`windows_no_reparse`), and its by-path
-listing, ``lstat``, unlinks and renames would then pass through it.
+volume and opens files relative to the last folder. Junctions and symbolic
+links are refused, not followed. The walked folders are held without delete
+sharing to prevent renames and deletion. Known residual risk: a local writer
+can turn the last held folder into a junction in place while it is empty
+(see :mod:`windows_no_reparse`). By-path listing, ``lstat``, unlinks and
+renames can then pass through it even while the folder is held.
 
-Elsewhere on Windows (network drives), files are opened by path. A file that
-is a link or reparse point is refused before the open. After it, the opened
-file must still be the one at its path, compared by file ID, and the handle's
-final path must be the expected path, which refuses a folder swapped for a
-link that the client follows. That is checked before any truncation or
-write. Known residual risk there: an ancestor folder swapped for a junction
-after the scope check is followed by the open, and O_CREAT may create an
-empty file outside the allowed folders before the final-path check refuses it.
+Elsewhere on Windows (network drives or versions before Windows 10 1709),
+files are opened by path. A link at the file name is refused before the open.
+After it, the opened file must still be the one at its path, compared by file
+ID, and the handle's final path must be the expected path. This can catch a
+folder swapped for a link that the client follows, but not if a server follows
+the link and reports the expected path. For staged files, this check happens
+before truncation or write. Known residual risk: O_CREAT may create an empty
+file outside the allowed folders before the final-path check refuses it.
 
 On every platform a staged file opened for writing must have no other hard
 link. Staged files are opened non-blocking, so a FIFO at a staged name is
@@ -49,6 +47,7 @@ import ntpath
 import os
 import stat
 import sys
+import warnings
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import BinaryIO, cast
@@ -75,16 +74,20 @@ _LINKED = (errno.ELOOP, errno.EMLINK, errno.ENOTDIR)
 
 
 class StagedPathError(OSError):
-    """A staged file or one of its folders is a link, hard link or out of scope."""
+    """A staged path is unsafe or could not be verified."""
+
+
+class _StagedLinkError(StagedPathError):
+    """A staged path is or may pass through a link."""
 
 
 class PinnedFolder:
-    """A folder held open against link swaps.
+    """A folder opened for staged I/O, held by handle when supported.
 
-    POSIX holds a descriptor for it (``fd``). A local Windows drive holds
-    handles for it and every folder above it (``handles``, innermost last).
-    Otherwise it is named by path. Names given to its methods are single path
-    components inside it.
+    POSIX holds a descriptor for it (``fd``). The Windows walk holds handles
+    for it and every folder above it (``handles``, innermost last). Otherwise
+    it is named by path. Names given to its methods are single components
+    inside it.
     """
 
     def __init__(
@@ -112,19 +115,13 @@ class PinnedFolder:
         path = self.path / name
         if sys.platform == "win32" and self.handles:
             return _walk_windows(path, create=create)
+        if self.fd is None:
+            return _by_path_folder(path, create=create)
         if create:
             try:
-                if self.fd is None:
-                    os.mkdir(path)
-                else:
-                    os.mkdir(name, dir_fd=self.fd)
+                os.mkdir(name, dir_fd=self.fd)
             except FileExistsError:
                 pass
-        if self.fd is None:
-            info = os.lstat(path)
-            if is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
-                raise StagedPathError(f"{path} is not a folder or is a link")
-            return PinnedFolder(path, None)
         try:
             return PinnedFolder(path, os.open(name, _FOLDER, dir_fd=self.fd))
         except OSError as exc:
@@ -149,7 +146,7 @@ class PinnedFolder:
             fd = os.open(path, flags, mode)
         except OSError as exc:
             if exc.errno in (errno.ELOOP, errno.EMLINK):
-                raise StagedPathError(f"{path} must not be a symbolic link") from exc
+                raise _StagedLinkError(f"{path} must not be a symbolic link") from exc
             raise
         try:
             named = os.lstat(path)
@@ -216,13 +213,25 @@ class PinnedFolder:
             os.replace(source, target, src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
 
+def _by_path_folder(path: Path, *, create: bool) -> PinnedFolder:
+    if create:
+        try:
+            os.mkdir(path)
+        except FileExistsError:
+            pass
+    info = os.lstat(path)
+    if is_reparse_link(info) or not stat.S_ISDIR(info.st_mode):
+        raise _StagedLinkError(f"{path} is not a folder or is a link")
+    return PinnedFolder(path, None)
+
+
 def _refuse_link(path: Path) -> None:
     try:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return
     if is_reparse_link(info):
-        raise StagedPathError(f"{path} must not be a symbolic link")
+        raise _StagedLinkError(f"{path} must not be a symbolic link")
 
 
 def _dos_path(path: str) -> str:
@@ -265,17 +274,32 @@ if sys.platform == "win32":
             size = length
 
     def _require_final_path(fd: int, path: Path) -> None:
-        """Refuse a file opened through a folder swapped after the scope check."""
-        if not _same_windows_path(_final_path(fd), str(path)):
+        """Refuse a final path we cannot verify or that the client redirected."""
+        try:
+            final = _final_path(fd)
+        except OSError as exc:
+            raise StagedPathError(
+                f"Cannot verify the drive for {path}: Windows could not read the "
+                "opened file's final path. Use a different drive."
+            ) from exc
+        if not _same_windows_path(final, str(path)):
             raise StagedPathError(f"{path} changed when opened")
 
     def _walk_windows(path: Path, *, create: bool = False) -> PinnedFolder:
-        """Hold ``path`` and its folders, opened without following reparse points."""
+        """Hold ``path`` and its folders, opened without following links."""
         try:
             handles = windows_no_reparse.open_folders(path, create_last=create)
         except OSError as exc:
             if exc.errno in _LINKED:
-                raise StagedPathError(f"{path} is not a folder or is a link") from exc
+                raise _StagedLinkError(f"{path} is not a folder or is a link") from exc
+            if exc.errno == errno.EINVAL and sys.getwindowsversion().build < 16299:
+                warnings.warn(
+                    "The staging folder walk requires Windows 10 version 1709 "
+                    "or later; checking staged paths by name instead.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return _by_path_folder(path, create=create)
             raise
         return PinnedFolder(path, None, handles)
 
@@ -311,7 +335,7 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
             except OSError as exc:
                 if exc.errno in _LINKED:
                     walked = Path(anchor, *parts[: index + 1])
-                    raise StagedPathError(
+                    raise _StagedLinkError(
                         f"{walked} is not a folder or is a link"
                     ) from exc
                 raise
@@ -324,7 +348,7 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
 
 
 def pin_folder(folder: str | os.PathLike[str]) -> PinnedFolder:
-    """Hold ``folder``, as it resolves now, open against later link swaps."""
+    """Open ``folder`` as resolved now, using a handle walk when supported."""
     return _walk(os.path.realpath(folder), readable=True)
 
 
@@ -351,7 +375,7 @@ def open_staged(
     try:
         with _walk(real, readable=False) as folder:
             fd = folder.open(path.name, flags & ~os.O_TRUNC | _NONBLOCK)
-    except StagedPathError as exc:
+    except _StagedLinkError as exc:
         raise StagedPathError(linked) from exc
     except OSError as exc:
         # A FIFO opened for writing with no reader.

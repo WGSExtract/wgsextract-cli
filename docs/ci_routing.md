@@ -1244,6 +1244,13 @@ inputs. Locking and a completion marker prevent partially built cache hits.
 Complete entries need no lock; Pixi launch-command wrappers bypass caching and
 still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
+The CI-policy tests' repository scans (the selector's import graph and the
+test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
+one entry per Python file, keyed by its name and bytes, the scanner's source
+and the Python version, and a test-input map keyed by every test file and
+checked against the filesystem answers it was built from. Whole-folder
+`pytest -n` runs scan the checkout once in the background while the workers
+collect. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
 plain `truncate()` otherwise allocated up to 64 GiB on NTFS. Their logical sizes
 and memory-estimator assertions are unchanged.
@@ -1388,6 +1395,10 @@ its previous admission is visible before checking the next one. Concurrent
 supervisors can overshoot `--max-ready` by at most one run each.
 
 #### macOS runner budget
+
+ARM64 macOS CI jobs use a single pinned image (`macos-26`) so there is one
+runner pool and one image to maintain; pinned deployment targets keep
+older-macOS support.
 
 With `--pr N`, the check estimates the PR's macOS fan-out from its exact
 base/head diff: a regular CLI lane can use two slots, a CLI smoke lane one,

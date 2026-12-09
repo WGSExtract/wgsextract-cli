@@ -10,13 +10,11 @@ POSIX: folders are held open by descriptor (``PinnedFolder``) and every child
 is opened beneath its parent with O_NOFOLLOW, so a link swapped in mid-scan
 fails the open instead of leading outside the tree.
 
-Windows names folders by path. A child that is a link or junction is skipped
-when listed, and a file opened through one swapped in after that must have a
-final path the read scope allows. Known residual risk, as in
-``pinned_folder``: a folder swapped for a junction after its check is
-listed, so names and sizes from outside the read scope can reach the plan,
-though files there are not opened. It needs a concurrent local writer in the
-scanned folder.
+On local Windows drives, ``PinnedFolder`` holds folders with the native
+reparse-safe walk and opens files relative to the held folder. Where Windows
+falls back to opening by path, a file's final path must match the expected
+path. As in ``pinned_folder``, a concurrent writer can still redirect a
+by-path listing or metadata check through a junction after the folder check.
 
 Windows offline and macOS dataless files are detected from metadata
 (``is_cloud_offline``) and never opened.

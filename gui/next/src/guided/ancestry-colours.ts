@@ -32,7 +32,68 @@ const regions = new Map<string, [region: keyof typeof series, basePercent?: 75 |
   ["ancestry_k12_oceanian", ["OCE"]],
 ]);
 
+// The regional view (ancestry-regions-1): one hue family per gnomAD region,
+// each region a distinct shade of it.
+const regionalFamilies: Record<keyof typeof series, string[]> = {
+  AFR: [
+    "nigerian",
+    "senegambian",
+    "sierra_leonean",
+    "east_and_southern_african_bantu_speaking",
+    "central_african_rainforest_forager",
+    "southern_african_khoe_san",
+  ],
+  MID: ["levantine", "north_african", "arabian_bedouin"],
+  EUR: [
+    "western_european",
+    "british_and_irish",
+    "finnish",
+    "eastern_european",
+    "iberian",
+    "basque",
+    "italian",
+    "sardinian",
+    "north_caucasian",
+  ],
+  CSA: [
+    "punjabi_and_sindhi",
+    "gujarati",
+    "south_indian",
+    "bengali",
+    "pashtun_and_burusho",
+    "kalash",
+    "baloch_and_brahui",
+  ],
+  EAS: [
+    "northern_han_chinese",
+    "japanese",
+    "southern_han_chinese",
+    "vietnamese_and_cambodian",
+    "dai",
+    "southwest_chinese_highland",
+    "mongolic_and_tungusic",
+    "siberian_yakut",
+  ],
+  AMR: ["indigenous_north_and_central_american", "indigenous_amazonian"],
+  OCE: ["papuan", "melanesian_bougainville"],
+};
+const regional = new Map<string, readonly [keyof typeof series, number]>(
+  Object.entries(regionalFamilies).flatMap(([region, names]) =>
+    names.map((name, i) => {
+      // 100%, 84%, 68%, ... of the family hue mixed into the shade ink.
+      const basePercent = 100 - Math.round((i * 64) / Math.max(names.length - 1, 1));
+      return [`ancestry_regions_${name}`, [region as keyof typeof series, basePercent]] as const;
+    })
+  )
+);
+
 export function ancestryColour(key: string): string {
+  const shade = regional.get(key);
+  if (shade) {
+    const [region, basePercent] = shade;
+    const base = series[region];
+    return basePercent === 100 ? base : `color-mix(in oklab, ${base} ${basePercent}%, var(--v2-ancestry-shade-ink))`;
+  }
   const component = regions.get(key);
   if (!component) return "var(--v2-ancestry-unknown)";
   const [region, basePercent] = component;

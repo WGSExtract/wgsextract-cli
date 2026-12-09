@@ -20,6 +20,7 @@ async function openSettings(t, options = {}) {
   );
   let allowRemovals = initialAllowRemovals;
   let restartRequired = initialRestartRequired;
+  let allowedRoots = [];
   const saves = [];
   await page.route("**/api/next/settings/storage", (route) => route.fulfill({ json: { placement: {} } }));
   await page.route("**/api/next/settings", (route) =>
@@ -31,8 +32,8 @@ async function openSettings(t, options = {}) {
         target: config,
         workspaceRevision: "rev-2195",
         displayPath: "{{usersWorkspace}}/config.toml",
-        allowedRoots: [],
-        allowedRootLabels: [],
+        allowedRoots,
+        allowedRootLabels: allowedRoots,
         removalsRestartRequired: restartRequired,
         remote,
         values: {
@@ -69,7 +70,17 @@ async function openSettings(t, options = {}) {
     });
   });
   await page.goto(`${url}/next/settings`);
-  return { page, saves };
+  return {
+    page,
+    saves,
+    getAllowedRoots: () => allowedRoots,
+    setAllowedRoots: (next) => {
+      allowedRoots = next;
+    },
+    setRestartRequired: (next) => {
+      restartRequired = next;
+    },
+  };
 }
 
 test("#2195: Allow confirmed removals defaults off, explains scope, saves locally, and shows restart notice", async (t) => {
@@ -151,4 +162,85 @@ test("#2195: Allow confirmed removals is localized in all four locales without o
       await assertMainFits(page);
     });
   }
+});
+
+test("#2263: allowed-folders restart clears removals restart warning on success and keeps it on failure", async (t) => {
+  const { page, getAllowedRoots, setAllowedRoots, setRestartRequired } = await openSettings(t);
+  let failRestart = true;
+  let activeAllowRemovals = false;
+  let savedAllowRemovals = false;
+  const folder = "/fixture/lab";
+
+  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: folder } }));
+  await page.route("**/api/next/settings/save", (route) => {
+    const body = route.request().postDataJSON();
+    if (Object.hasOwn(body.values, "allow_removals")) {
+      savedAllowRemovals = body.values.allow_removals;
+      setRestartRequired(savedAllowRemovals !== activeAllowRemovals);
+    }
+    return route.fulfill({
+      json: {
+        values: {
+          keep_awake: false,
+          atomic_outputs: false,
+          allow_removals: savedAllowRemovals,
+          server_max_jobs: 1,
+        },
+        removalsRestartRequired: savedAllowRemovals !== activeAllowRemovals,
+      },
+    });
+  });
+  await page.route("**/api/next/settings/allowed-roots", (route) => {
+    const body = route.request().postDataJSON();
+    let roots = getAllowedRoots();
+    if (body.action === "add") roots = [...roots, body.folder];
+    else if (body.action === "remove") roots = roots.filter((entry) => entry !== body.folder);
+    setAllowedRoots(roots);
+    if (!failRestart) activeAllowRemovals = savedAllowRemovals;
+    const removalsRestartRequired = savedAllowRemovals !== activeAllowRemovals;
+    setRestartRequired(removalsRestartRequired);
+    return route.fulfill({
+      json: {
+        allowedRoots: roots,
+        allowedRootLabels: roots,
+        rootsRestartRequired: failRestart,
+        removalsRestartRequired,
+        ...(failRestart ? { rootsRestartFailed: true } : {}),
+      },
+    });
+  });
+
+  const field = page.locator(".allow-removals-setting");
+  const removalsNotice = field
+    .getByRole("status")
+    .filter({ hasText: /Restart WGS Extract to apply the removal setting/ });
+  const toggle = page.getByRole("checkbox", { name: /Allow confirmed removals/ });
+  const saveButton = page.getByRole("button", { name: "Save settings", exact: true });
+
+  // Enable removals and save -> warning appears.
+  await toggle.check();
+  await saveButton.click();
+  await removalsNotice.waitFor();
+
+  // Adding an allowed folder whose restart fails keeps the removals restart warning visible.
+  await page.getByRole("button", { name: "Add a folder…" }).click();
+  await page.getByRole("button", { name: "Allow folder", exact: true }).click();
+  await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
+  assert.equal(await removalsNotice.count(), 1);
+
+  // Applying the restart once it succeeds clears the removals restart warning immediately.
+  failRestart = false;
+  await page.getByRole("button", { name: "Apply now", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
+  assert.equal(await removalsNotice.count(), 0);
+
+  // Saving allow_removals off shows the warning again; removing an allowed folder on an idle server clears it live.
+  await toggle.uncheck();
+  await saveButton.click();
+  await removalsNotice.waitFor();
+
+  await page.getByRole("button", { name: `Remove access to ${folder}` }).click();
+  await page.locator(".workspace-confirm").getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).waitFor();
+  assert.equal(await removalsNotice.count(), 0);
 });
