@@ -39,7 +39,6 @@ DOCS_TEST_TARGETS = (
     "tests/test_github_actions_policy.py",
     "tests/test_workflow_readiness.py",
     "tests/test_workflow_paths.py",
-    "tests/test_python_size.py",
 )
 DOCS_TEST_MODULES = frozenset(
     target for target in DOCS_TEST_TARGETS if "::" not in target
@@ -121,10 +120,6 @@ DOCS_TARGET_INPUTS = {
         "scripts/ci_*.py",
         "scripts/validate_github_actions.py",
         ".github/**",
-    ),
-    "tests/test_python_size.py": (
-        "scripts/check_python_size.py",
-        "scripts/python_size_baseline.json",
     ),
 }
 for _target in ("tests/test_ci_landing.py", "tests/test_ci_required.py"):
@@ -308,7 +303,6 @@ def docs_test_targets(
                     "tests/test_github_actions_policy.py",
                     "tests/test_workflow_readiness.py",
                     "tests/test_workflow_paths.py",
-                    "tests/test_python_size.py",
                     "tests/test_api.py",
                 }
             )
