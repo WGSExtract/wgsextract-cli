@@ -9,6 +9,7 @@ import pytest
 from scripts.check_test_locators import (
     ROOT,
     TEST_DIRS,
+    _token_matches,
     find_stale_locators,
     literal_locators,
 )
@@ -140,6 +141,25 @@ def test_find_stale_locators_matches_substrings_of_rendered_templates(
     ]
 
 
+def test_find_stale_locators_matches_dotted_classic_placeholder(tmp_path: Path) -> None:
+    _write(tmp_path, "gui/resources/BuiltinStrings/strings.en.toml", "")
+    _write(
+        tmp_path,
+        "gui/examples/WGSExtract/strings/strings.en.toml",
+        'remove = "Remove {{row.title}} and delete its outputs?"\n',
+    )
+    test_path = "gui/app/tests/classic.test.ts"
+    _write(
+        tmp_path,
+        test_path,
+        'page.getByText("Remove Example and delete its outputs?", { exact: true });\n'
+        'page.getByText("row.title");\n',
+    )
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:2: getByText('row.title'): no English substring match",
+    ]
+
+
 def test_find_stale_locators_does_not_infer_prose_or_composed_labels(
     tmp_path: Path,
 ) -> None:
@@ -221,9 +241,162 @@ page.getByRole("button", { name: // reason
     ]
 
 
-def test_literal_locators_ignores_locator_text_inside_regex() -> None:
-    source = 'page.getByRole("button", { name: /.getByText("ignored regex")/i });'
+@pytest.mark.parametrize(
+    "source",
+    [
+        'page.getByRole("button", { name: /.getByText("ignored regex")/i });',
+        'const pattern = () => /.getByText("ignored regex")/i;',
+    ],
+)
+def test_literal_locators_ignores_locator_text_inside_regex(source: str) -> None:
     assert not list(literal_locators(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'const action = () => /"/.test(value) && page.getByText("Run again offline");',
+        'function action() { return /* reason */ /"/.test(value) && page.getByText("Run again offline"); }',
+        'const action = value / /"/.test(other) && page.getByText("Run again offline");',
+    ],
+)
+def test_literal_locators_finds_locator_after_regex_with_quote(source: str) -> None:
+    assert list(literal_locators(source)) == [
+        (1, "getByText", "Run again offline", False),
+    ]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "if (ready)",
+        "if (check(ready))",
+        "while (ready)",
+        "for (; ready;)",
+        "for await (const value of values)",
+        "with (scope)",
+    ],
+)
+def test_literal_locators_finds_locator_after_unary_not_at_statement_head(
+    head: str,
+) -> None:
+    source = f'{head} !/"/.test(s) && page.getByText("Old label");'
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize("trivia", ["\n", "\r\n", "/*\n comment */", "// comment\n"])
+def test_literal_locators_finds_locator_after_unary_not_on_next_line(
+    trivia: str,
+) -> None:
+    source = (
+        f'const ready = check(){trivia}!/"/.test(s) && page.getByText("Old label");'
+    )
+    assert list(literal_locators(source, typescript=True)) == [
+        (2, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize("operand", ["value", "obj.if(ready)", "(value)"])
+def test_literal_locators_preserves_division_after_non_null_assertion(
+    operand: str,
+) -> None:
+    source = (
+        f'const ratio = {operand} /* comment */ ! / page.getByText("Old label") / 2;'
+    )
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize("numerator", ["value", "value++", "obj.return"])
+def test_literal_locators_does_not_swallow_division_operands(numerator: str) -> None:
+    source = f'const ratio = {numerator} / page.getByText("Run again offline") / 2;'
+    assert list(literal_locators(source)) == [
+        (1, "getByText", "Run again offline", False),
+    ]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        'width as Pixels<"screen"> / (await page.getByText("Old label").count()) / 2',
+        'width satisfies Outer<Inner<number>> /* divisor */ / page.getByText("Old label").count() / 2',
+        'a > /"/.test(s) && width as Pixels<"screen"> / page.getByText("Old label").count() / 2',
+        'width as Pixels<"screen"> / /"/.test(s) && page.getByText("Old label")',
+        'width! as schema.Pixels<{ unit: Unit<"screen"> }> / page.getByText("Old label").count() / 2',
+    ],
+)
+def test_find_stale_locators_after_typescript_generic_closer(
+    tmp_path: Path, expression: str
+) -> None:
+    _write(tmp_path, "gui/resources/BuiltinStrings/strings.en.toml", "")
+    _write(tmp_path, "gui/examples/WGSExtract/strings/strings.en.toml", "")
+    test_path = "gui/next/tests/width.test.ts"
+    _write(tmp_path, test_path, f"const result = {expression};\n")
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:1: getByText('Old label'): no English substring match",
+    ]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'count > /.getByText("ignored regex")/i.test(s);',
+        'const result: Flag<T> = low < count > /.getByText("ignored regex")/i.test(s);',
+        'const f = (a: Flag<T> = low < count > /.getByText("ignored regex")/i.test(s)) => a;',
+        'const result = { ok: low < count > /.getByText("ignored regex")/i.test(s) };',
+        'const result = a as Flag<T> && low < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = yes ? a as Flag<T> : low < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = a as Flag<T> ? low < count > /.getByText("ignored regex")/i.test(s) : no;',
+        'const a = value as Flag<T>\nlow < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = satisfies < count > /.getByText("ignored regex")/i.test(s);',
+    ],
+)
+def test_literal_locators_ignores_regex_after_greater_than_comparison(
+    source: str,
+) -> None:
+    assert not list(literal_locators(source, typescript=True))
+
+
+def test_literal_locators_finds_locator_after_greater_than_comparison() -> None:
+    source = 'const result = a > /x/.test(s) && page.getByText("Old label");'
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize(
+    "type_prefix",
+    [
+        "const value:",
+        "const fn = (value?:",
+        "function fn(value:",
+        "class Child extends",
+        "class Child implements",
+        "class Child implements Other,",
+        "type Alias =",
+    ],
+)
+def test_token_matches_treats_type_argument_closer_as_operand(type_prefix: str) -> None:
+    # The slash pair distinguishes division tokens from a regex without
+    # needing a syntactically complete declaration in each context.
+    source = f"{type_prefix} Outer<Inner<T>> / divisor / 2"
+    assert [match[0] for match in _token_matches(source, typescript=True)][-5:] == [
+        ">",
+        "/",
+        "divisor",
+        "/",
+        "2",
+    ]
+
+
+def test_token_matches_scans_repeated_comparisons_once() -> None:
+    source = "a > /x/.test(s);\n" * 1_000
+    matches = list(_token_matches(source, typescript=True))
+    assert len(matches) == 9_000
+    assert sum(match.lastgroup == "regex" for match in matches) == 1_000
 
 
 @pytest.mark.parametrize(
