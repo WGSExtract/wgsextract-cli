@@ -13,11 +13,14 @@ from scripts.check_test_locators import (
     literal_locators,
 )
 from scripts.ci_changes import routes
-from scripts.ci_select_tests import ci_test_targets, select_tests
+from scripts.ci_select_tests import ci_policy_tests, ci_test_targets, select_tests
 from scripts.ci_test_dependencies import docs_test_targets
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+CI_POLICY = True
+REPOSITORY_GUARD = True
 
 
 def _write(root: Path, relative: str, contents: str) -> None:
@@ -237,6 +240,7 @@ def test_2452_gui_locator_guard_runs_in_required_docs_lane(path: str) -> None:
 def test_2452_locator_guard_script_change_runs_in_ci_policy() -> None:
     paths = ["scripts/check_test_locators.py"]
     guard = "tests/test_check_test_locators.py"
+    assert guard in ci_policy_tests()
     assert guard in ci_test_targets(paths)
     assert not routes(paths)["cli"]
 

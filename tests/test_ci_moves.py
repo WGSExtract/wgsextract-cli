@@ -17,6 +17,8 @@ from scripts.ci_test_dependencies import ROOT
 from tests.ci_routing_helpers import run_router
 from tests.test_ci_selection import repository
 
+CI_POLICY = True
+
 
 def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
     tmp_path: Path,
@@ -344,7 +346,7 @@ def test_2425_ready_move_selection_keeps_repository_guards(tmp_path: Path) -> No
     guard = "tests/test_command_renames.py"
     root, base = moved_repository(
         tmp_path,
-        extra={guard: "def test_guard():\n    pass\n"},
+        extra={guard: "REPOSITORY_GUARD = True\ndef test_guard():\n    pass\n"},
     )
     # A comment containing a retired-command reference passes pure-move AST
     # equivalence, while cli=true suppresses docs_tests (#2425).

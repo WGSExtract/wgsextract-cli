@@ -11,6 +11,8 @@ import pytest
 
 from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_condition
 
+CI_POLICY = True
+
 
 def suite_step(name: str) -> str:
     suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")

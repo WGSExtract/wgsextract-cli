@@ -8,6 +8,8 @@ import pytest
 
 from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, product_paths
 
+CI_POLICY = True
+
 PARENT_SHA = "a" * 40
 
 

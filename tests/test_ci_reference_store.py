@@ -22,6 +22,8 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.ref_library import catalog
 
+CI_POLICY = True
+
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Unix certification library aliases"
 )

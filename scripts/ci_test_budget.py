@@ -48,11 +48,11 @@ class Baseline:
 
 def area(path: str) -> str:
     from scripts.ci_optional_tools import SUITES
-    from scripts.ci_select_tests import CI_TESTS
+    from scripts.ci_select_tests import ci_policy_tests
     from scripts.ci_test_dependencies import DOCS_TEST_MODULES
     from scripts.ci_test_tiers import INTEGRATION_MODULES, fast_test
 
-    if path in CI_TESTS:
+    if path in ci_policy_tests():
         return "CI policy"
     if path in DOCS_TEST_MODULES:
         return "Docs & CLI reference"

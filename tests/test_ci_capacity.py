@@ -14,6 +14,8 @@ import yaml
 
 from scripts import ci_capacity, ci_capacity_macos
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 PR_HEAD = "a" * 40
 PR_BASE = "b" * 40

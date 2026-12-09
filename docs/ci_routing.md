@@ -529,9 +529,14 @@ Use the existing ready router, not a separate path allowlist:
 | GUI/native-only without CLI inputs, or pure moves | Preserve the separate GUI/native gates and hosted move guards. |
 
 Mixed diffs take the union; a policy or site edit cannot mask a CLI input.
-The ready router checks new `tests/test_ci_*.py` modules against the head's
-`CI_TESTS` registry, read as a literal from `git show` without running PR code.
-If that registry isn't a literal, routing keeps main's and fails closed.
+Add `CI_POLICY = True` at module level to a test in the CI-policy lane. The
+selector discovers those modules under `tests/`, without importing them. New
+`tests/test_ci_*.py` modules must declare the marker; a small legacy exception
+set in `scripts/ci_repository_paths.py` preserves other lanes. The ready router
+checks the declaration in the changed test's PR head Git blob, not by importing
+PR code or trusting its working-tree copy. A missing, computed, rebound, or
+unreadable declaration does not register a test. Deletions keep their previous
+classification using the merge-base blob.
 Choose an immediately available slot of the exact native platform with prepared
 inputs. Otherwise record hosted fallback, without provisioning or retrying on
 that head. A local test failure is actionable, not a host-unavailability
@@ -915,15 +920,16 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 
 #### Repository guards
 
-`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists checks of
-repository contents. The retired-command scan in `tests/test_command_renames.py`
-walks the whole repository, Markdown included. No import or path literal linked
-it to #2386 (a `gui/next/tests/*.ts`-only change listing retired op names), so that
-change skipped the scan and merged red main (#2425). Every non-empty diff now
-selects these guards. They add no CLI lane, and a path read only by a guard
-doesn't start one. Alone they run in the documentation job (and in generic
-certification). A diff that touches CI paths runs them in the `ci-policy` job
-instead, because
+Declare `REPOSITORY_GUARD = True` at module level in a test that checks
+repository contents across diffs. The retired-command scan in
+`tests/test_command_renames.py` walks the whole repository, Markdown included.
+No import or path literal linked it to #2386 (a `gui/next/tests/*.ts`-only change
+listing retired op names), so that change skipped the scan and merged red main
+(#2425). The GUI locator guard below checks test locators against English UI
+text. Every non-empty diff selects these guards. They add no CLI lane, and a
+path read only by a guard doesn't start one. Alone they run in the documentation
+job (and in generic certification). A diff that touches CI paths runs them in
+the `ci-policy` job instead, because
 `ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
 With product changes the CLI lanes collect them, including pure-move PRs
 (`scripts/ci_moves.py` / `scripts/ci_changes.py`) and the Ubuntu symbol-mode

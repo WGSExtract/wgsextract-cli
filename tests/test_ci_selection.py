@@ -9,12 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts import ci_select_tests
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
-    CI_TESTS,
+    ci_policy_tests,
     ci_test_targets,
     import_graph,
     os_selection,
@@ -23,12 +22,14 @@ from scripts.ci_select_tests import (
     select_tests,
 )
 from scripts.ci_test_dependencies import (
-    REPOSITORY_GUARD_TESTS,
     ROOT,
     docs_test_targets,
+    repository_guard_targets,
 )
 from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import run_router
+
+CI_POLICY = True
 
 
 @pytest.mark.parametrize(
@@ -282,7 +283,7 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
     paths = [".github/workflows/macos_ci.yml"]
     selection = select_tests(paths)
     # The retired-command scan reads workflow files, so workflow edits run it too.
-    assert selection == sorted({*CI_TESTS, "tests/test_command_renames.py"})
+    assert selection == sorted({*ci_policy_tests(), "tests/test_command_renames.py"})
     matrix = os_selection(paths, selection, cli=False)
     assert matrix["macos"]
     assert not any(matrix[os] for os in ("ubuntu", "windows", "arm64"))
@@ -291,7 +292,7 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
 def test_914_selector_regressions_do_not_start_the_cli_matrix() -> None:
     paths = ["scripts/ci_select_tests.py", "tests/test_ci_selection.py"]
     assert not routes(paths)["cli"]
-    assert set(CI_TESTS) <= set(select_tests(paths))
+    assert ci_policy_tests() <= set(select_tests(paths))
     assert "tests/test_table_writer.py" not in select_tests(paths)
 
 
@@ -572,10 +573,11 @@ def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
 
 
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
-    selected = select_tests(["src/wgsextract_cli/commands/benchmark/chip.py"])
+    paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
+    selected = select_tests(paths)
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
-    assert len(set(selected) - set(REPOSITORY_GUARD_TESTS)) < 19
+    assert len(set(selected).difference(repository_guard_targets(paths))) < 19
 
 
 def test_914_empty_selection_skips_without_starting_pixi() -> None:
@@ -618,7 +620,7 @@ def test_1132_config_guide_changes_run_generated_reference_freshness() -> None:
     paths = ["docs/data/configuration-guide.md"]
     assert routes(paths)["docs"]
     assert not routes(paths)["cli"]
-    expected = ["tests/test_site_references.py", *REPOSITORY_GUARD_TESTS]
+    expected = ["tests/test_site_references.py", *repository_guard_targets(paths)]
     assert docs_test_targets(paths) == expected
     assert select_tests(paths) == sorted(expected)
 
@@ -634,8 +636,7 @@ def test_914_ci_observer_change_keeps_its_actual_readers() -> None:
 
 def test_914_prose_policy_files_do_not_start_ci_tests() -> None:
     paths = [".github/copilot-instructions.md", ".github/README.md"]
-    # Only the repository-wide scans (#2425), in the documentation lane.
-    assert select_tests(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert select_tests(paths) == repository_guard_targets(paths)
     assert ci_test_targets(paths) == []
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
@@ -828,7 +829,8 @@ def test_2292_gui_python_selects_root_readers_of_its_area(
     selected = select_tests([path])
     assert selected != "all"
     assert readers <= set(selected)
-    assert routes([path])["cli"] == bool(set(selected) - set(REPOSITORY_GUARD_TESTS))
+    product = set(selected).difference(repository_guard_targets([path]))
+    assert routes([path])["cli"] == bool(product)
 
 
 def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
@@ -875,13 +877,14 @@ def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
 def test_2292_root_tool_config_selects_only_its_readers(
     path: str, readers: list[str]
 ) -> None:
-    # Repository-wide scans (#2425) run in the documentation lane on their own.
-    assert select_tests([path]) == sorted({*readers, *REPOSITORY_GUARD_TESTS})
+    expected = sorted(set(readers).union(repository_guard_targets([path])))
+    assert select_tests([path]) == expected
     assert routes([path])["cli"] == bool(readers)
 
 
+@pytest.mark.parametrize("declaration", ["", "CI_POLICY = True\n"])
 def test_2393_pre_commit_config_selects_agent_text_test(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, declaration: str
 ) -> None:
     present = repository(
         tmp_path / "with-test",
@@ -892,20 +895,10 @@ def test_2393_pre_commit_config_selects_agent_text_test(
             ),
             "tests/test_check_agent_text.py": (
                 "from scripts.agent_root import ROOT\n"
-                'CONFIG = ROOT / ".pre-commit-config.yaml"\n'
+                'CONFIG = ROOT / ".pre-commit-config.yaml"\n' + declaration
             ),
             "tests/test_unrelated.py": "import json\n",
         },
-    )
-    assert select_tests([".pre-commit-config.yaml"], repository=present) == [
-        "tests/test_check_agent_text.py"
-    ]
-    assert routes([".pre-commit-config.yaml"], repository=present)["cli"] is True
-
-    monkeypatch.setattr(
-        ci_select_tests,
-        "CI_TESTS",
-        (*CI_TESTS, "tests/test_check_agent_text.py"),
     )
     assert select_tests([".pre-commit-config.yaml"], repository=present) == [
         "tests/test_check_agent_text.py"
@@ -1149,8 +1142,7 @@ def test_2397_pr_ci_wires_package_smoke_into_ready_gate_and_required() -> None:
 
 
 def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None:
-    # Build docs-only paths dynamically so test_inputs() does not record this
-    # synthetic fixture as a real repository reader of those files.
+    # Build synthetic paths dynamically so the input scanner ignores them.
     regen_script = "/".join(("scripts", "regen.py"))
     regen_test = "/".join(("tests", "test_regen.py"))
     newlines_test = "/".join(("tests", "test_text_newlines.py"))
@@ -1160,7 +1152,7 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
             regen_script: "X = 1\n",
             "scripts/maintainer_files.py": "X = 1\n",
             regen_test: "",
-            "tests/test_ci_changes.py": "",
+            "tests/test_ci_changes.py": "CI_POLICY = True\n",
             "tests/test_table_writer.py": "",
             "tests/test_contamination.py": "",
             "tests/test_ystr.py": "",
@@ -1173,10 +1165,11 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
         [regen_test, newlines_test],
         repository=root,
     ) == [regen_test]
-    # Deleting a CI_TESTS module triggers the "all" fallback in ci_test_targets.
-    assert ci_test_targets(["tests/test_ci_capacity.py"], repository=root) == [
-        "tests/test_ci_changes.py"
-    ]
+    removed_policy = "tests/test_ci_capacity.py"
+    assert ci_test_targets([removed_policy], repository=root) == []
+    assert ci_test_targets(
+        [removed_policy], repository=root, removed_ci_tests=frozenset({removed_policy})
+    ) == ["tests/test_ci_changes.py"]
     assert os_selection(
         [".github/workflows/ubuntu_ci.yml", "scripts/ci_certify.py"],
         [],

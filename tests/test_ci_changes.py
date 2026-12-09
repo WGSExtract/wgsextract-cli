@@ -28,13 +28,20 @@ from scripts.ci_select_tests import os_selection
 from scripts.ci_select_tests import select_tests as select_tests
 from scripts.ci_test_dependencies import DOCS_ONLY_SCRIPTS as DOCS_ONLY_SCRIPTS
 from scripts.ci_test_dependencies import DOCS_TEST_TARGETS as DOCS_TEST_TARGETS
-from scripts.ci_test_dependencies import GENERATED_DOCS, REPOSITORY_GUARD_TESTS, ROOT
+from scripts.ci_test_dependencies import (
+    GENERATED_DOCS,
+    ROOT,
+    marked_test_modules,
+    repository_guard_targets,
+)
 from scripts.ci_test_dependencies import docs_test_targets as docs_test_targets
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
 from scripts.ci_test_dependencies import test_module_paths as repository_test_modules
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
 from tests.ci_routing_helpers import run_router, scans_repository, stage_router
+
+CI_POLICY = True
 
 
 @pytest.fixture
@@ -215,8 +222,10 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     consumer.write_text(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
-    for test_path in ("tests/test_server_paths.py", *REPOSITORY_GUARD_TESTS):
-        (tmp_path / test_path).write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
+    guards = ("tests/test_check_test_locators.py", "tests/test_command_renames.py")
+    for guard in guards:
+        (tmp_path / guard).write_text("REPOSITORY_GUARD = True\n", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -238,7 +247,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     assert ("tests/test_server_paths.py" in json.loads(lanes["queue_tests"])) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
-    assert set(REPOSITORY_GUARD_TESTS) <= set(json.loads(lanes[guard_suite]))
+    assert set(guards) <= set(json.loads(lanes[guard_suite]))
 
 
 @pytest.mark.skipif(
@@ -364,7 +373,10 @@ def test_757_every_test_referenced_input_selects_pytest() -> None:
         assert selected["cli"] or selected["docs"], path
         if not selected["cli"]:
             docs_lane = {target.split("::")[0] for target in DOCS_TEST_TARGETS}
-            assert readers <= docs_lane | set(REPOSITORY_GUARD_TESTS), (path, readers)
+            assert readers <= docs_lane | set(repository_guard_targets([path])), (
+                path,
+                readers,
+            )
 
 
 def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
@@ -499,7 +511,7 @@ def test_913_prose_runs_only_repository_guards_and_validates_site_sources(
         # Prose can reintroduce retired command names (#2425).
         assert selected["docs"]
         assert site_validation(paths) == validate
-        assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
+        assert docs_test_targets(paths) == repository_guard_targets(paths)
 
 
 # Generators that write references also run the regen and LF line-ending checks.
@@ -553,7 +565,10 @@ def test_913_light_checks_run_only_for_their_own_inputs(
     else:
         assert not selected["cli"]
         assert selected["docs"]
-    assert docs_test_targets([path]) == [*targets, *REPOSITORY_GUARD_TESTS]
+    assert docs_test_targets([path]) == [
+        *targets,
+        *repository_guard_targets([path]),
+    ]
 
 
 def test_1531_help_cache_source_runs_product_tests() -> None:
@@ -840,13 +855,13 @@ def test_2425_merge_queue_suite_runs_repository_guards(changed: str, cli: bool) 
     paths = [changed]
     assert routes(paths)["cli"] is cli
     assert queue_windows_required(paths)
-    assert set(REPOSITORY_GUARD_TESTS) <= set(queue_test_targets(paths))
+    assert set(repository_guard_targets(paths)) <= set(queue_test_targets(paths))
 
 
 def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> None:
     paths = ["docs/developer_setup.md"]
-    assert select_tests(paths) == list(REPOSITORY_GUARD_TESTS)
-    assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert select_tests(paths) == repository_guard_targets(paths)
+    assert docs_test_targets(paths) == repository_guard_targets(paths)
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
 
@@ -880,7 +895,6 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
         if scans_repository(test, test.read_text(encoding="utf-8"))
     }
     assert "tests/test_command_renames.py" in scans
-    assert scans <= set(REPOSITORY_GUARD_TESTS), (
-        "Add repository-wide scans to REPOSITORY_GUARD_TESTS "
-        "(scripts/ci_test_dependencies.py)"
+    assert scans <= marked_test_modules(ROOT, "REPOSITORY_GUARD"), (
+        "Mark repository-wide scans with REPOSITORY_GUARD = True"
     )
