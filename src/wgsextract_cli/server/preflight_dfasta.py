@@ -71,7 +71,7 @@ def check_dfasta(
     found_indexes = index_paths(path, "dfasta") if indexable else ()
     if indexable:
         try:
-            src_mtime = path.lstat().st_mtime_ns
+            src_mtime = path.stat().st_mtime_ns
         except OSError:
             src_mtime = 0
         fai_path = Path(found_indexes[0]) if found_indexes else None
@@ -92,9 +92,9 @@ def check_dfasta(
             )
         else:
             try:
-                mtimes = [fai_path.lstat().st_mtime_ns]
+                mtimes = [fai_path.stat().st_mtime_ns]
                 if gzi_path is not None:
-                    mtimes.append(gzi_path.lstat().st_mtime_ns)
+                    mtimes.append(gzi_path.stat().st_mtime_ns)
                 if min(mtimes) < src_mtime:
                     rows.append(
                         make_diagnostic(
@@ -113,7 +113,9 @@ def check_dfasta(
         except ValueError:
             lengths = {}
     build = infer_dfasta_build(meta, lengths or None)
-    if name in _DFASTA_REFERENCE:
+    if name in _DFASTA_REFERENCE or (
+        name == "raw/info" and bool(values.get("verify_md5"))
+    ):
         reference_rows = reference_check(
             name,
             field,

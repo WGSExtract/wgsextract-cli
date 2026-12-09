@@ -230,3 +230,20 @@ def test_dfasta_preflight_bgzf_indexed_ready(tmp_path: Path) -> None:
         )
         assert status == 200 and report["ready"], report
         assert report["diagnostics"] == []
+
+
+def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -> None:
+    corrupt = tmp_path / "corrupt.dfna.gz"
+    # Valid gzip magic header followed by corrupt DEFLATE stream bytes -> zlib.error.
+    corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xff\xff\x00\x00")
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {"op": "raw/info", "params": {"input": str(corrupt)}},
+        )
+        assert status == 200 and not report["ready"], report
+        assert any(
+            item["code"] == "dfasta_header_unreadable" and item["severity"] == "error"
+            for item in report["diagnostics"]
+        ), report

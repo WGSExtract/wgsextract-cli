@@ -6,6 +6,7 @@ import datetime
 import gzip
 import subprocess
 import tempfile
+import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -296,7 +297,7 @@ def peek_dfna_header(
     try:
         with open_text_maybe_gz(fasta_path) as handle:
             chunk = handle.read(max_bytes)
-    except (OSError, EOFError, gzip.BadGzipFile):
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
         return None
     for line in chunk.splitlines():
         if line.startswith(">"):
