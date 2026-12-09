@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, NamedTuple
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._windows_job import process_exit_time
@@ -28,6 +28,21 @@ def _stderr_tail(stream: IO[bytes]) -> str:
     stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
     lines = stream.read().decode(errors="replace").strip().splitlines()
     return "\n".join(lines[-20:])
+
+
+class _StageFailure(NamedTuple):
+    secondary: bool
+    name: str
+    returncode: int
+    detail: str
+
+
+class PipelineError(WGSExtractError):
+    def __init__(
+        self, message: str, failed_stages: tuple[tuple[str, int], ...]
+    ) -> None:
+        super().__init__(message)
+        self.failed_stages = failed_stages
 
 
 @dataclass(frozen=True)
@@ -152,7 +167,7 @@ def check_pipeline(
         is_bcf and tail == _UNKNOWN_STDIN
         for is_bcf, tail in zip(bcftools, tails, strict=True)
     ]
-    failures: list[tuple[bool, str]] = []
+    failures: list[_StageFailure] = []
     for index, (args, code, tail) in enumerate(
         zip(commands, codes, tails, strict=True)
     ):
@@ -173,7 +188,10 @@ def check_pipeline(
                     )
                 )
             )
-            or (stdin_errors[index] and any(not secondary for secondary, _ in failures))
+            or (
+                stdin_errors[index]
+                and any(not failure.secondary for failure in failures)
+            )
         ):
             if tail:
                 logging.debug("%s stderr:\n%s", name, tail)
@@ -202,7 +220,11 @@ def check_pipeline(
                 )
             )
         )
-        failures.append((secondary, detail))
+        failures.append(_StageFailure(secondary, name, code, detail))
     if failures:
-        details = (detail for _, detail in sorted(failures, key=lambda x: x[0]))
-        raise WGSExtractError(f"{description} failed in " + "\n".join(details))
+        failures.sort(key=lambda failure: failure.secondary)
+        details = "\n".join(failure.detail for failure in failures)
+        raise PipelineError(
+            f"{description} failed in {details}",
+            tuple((failure.name, failure.returncode) for failure in failures),
+        )

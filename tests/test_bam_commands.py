@@ -297,6 +297,46 @@ def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sam
     assert list(out_dir.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+@pytest.mark.parametrize("crash", [True, False], ids=["sigsegv", "nonzero-exit"])
+def test_sort_retries_sambamba_signal_death_only(
+    genome, tmp_path, monkeypatch, caplog, crash
+):
+    fake = tmp_path / "sambamba"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, resource, signal, sys\n"
+        "from pathlib import Path\n"
+        "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+        "assert sys.argv[1] == 'sort'\n"
+        "output = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        "output.write_bytes(b'partial BAM')\n"
+        "Path(str(output) + '.bai').write_bytes(b'partial index')\n"
+        + ("os.kill(os.getpid(), signal.SIGSEGV)\n" if crash else "sys.exit(17)\n"),
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    out_dir = tmp_path / "out"
+    args = ("sort", "--input", genome["bam"], "--outdir", str(out_dir), "-r", "chr2")
+    if not crash:
+        with pytest.raises(WGSExtractError, match=r"sambamba sort \(exit 17\)"):
+            _bam(*args)
+        assert "retrying" not in caplog.text
+        assert list(out_dir.iterdir()) == []
+        return
+
+    _bam(*args)
+    assert caplog.text.count("crashed (SIGSEGV); retrying once with samtools sort") == 1
+    out = out_dir / "s_sorted.bam"
+    expected = _samtools("view", genome["bam"], "chr2")
+    assert _samtools("view", str(out)) == expected
+    assert _samtools("view", str(out), "chr2") == expected
+    assert "SO:coordinate" in _samtools("view", "-H", str(out))
+    assert not list(out_dir.glob(".sort_*"))
+    assert not list(out_dir.glob(".wgse_alignment_*"))
+
+
 def test_sort_refuses_when_outdir_lacks_space(genome, tmp_path, monkeypatch):
     monkeypatch.setattr(bam_module, "check_free_space", lambda _dir, _gb: False)
     with pytest.raises(WGSExtractError, match="Insufficient free disk space"):

@@ -37,12 +37,14 @@ from wgsextract_cli.core.alignment.samtools_commands import (
     sort_memory,
 )
 from wgsextract_cli.core.dependency_checks import (
+    crash_description,
     log_dependency_info,
     verify_dependencies,
 )
 from wgsextract_cli.core.mimalloc import samtools_cram_executable
 from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.pipeline_status import PipelineError
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import is_region_file, normalized_regions
@@ -255,50 +257,69 @@ def run_sort(params: ReadsSortParams) -> None:
     view_cmd = ["samtools", "view", "-uh", "--no-PG", *cram_opt, *region_options,
                 "--", input_path, *regions]  # fmt: skip
 
+    def sort_and_index(*, write_index: bool = False) -> None:
+        with (
+            staged_alignment_output(out_file) as staged,
+            tempfile.TemporaryDirectory(
+                dir=configured_temp_directory() or outdir, prefix=".sort_"
+            ) as tempdir,
+        ):
+
+            def sort_command(decoded_bytes: int | None = None) -> list[str]:
+                return get_sam_sort_cmd(
+                    staged,
+                    threads,
+                    memory,
+                    fmt=fmt,
+                    reference=resolved_ref,
+                    temp_dir=tempdir,
+                    write_index=write_index,
+                    input_bytes=input_bytes,
+                    decoded_bytes=decoded_bytes,
+                )
+
+            try:
+                sort_cmd = sort_command()
+            except SamtoolsSortLimitError:
+                # Compressed bytes do not bound highly compressible BAM/CRAM.
+                # A BAM record is at least 36 bytes on disk; 4× covers the in-memory
+                # bam1_t, its alignment padding, and the unchanged payload.
+                decoded_bytes = 0
+                with popen(view_cmd, stdout=subprocess.PIPE) as reader:
+                    assert reader.stdout is not None
+                    try:
+                        while block := reader.stdout.read(4 * 1024**2):
+                            decoded_bytes += 4 * len(block)
+                            sort_command(decoded_bytes)
+                        if reader.wait():
+                            raise WGSExtractError(
+                                "samtools view failed while sizing sort input."
+                            )
+                    finally:
+                        if reader.poll() is None:
+                            reader.kill()
+                sort_cmd = sort_command(decoded_bytes)
+            run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
+            if not alignment_index(staged):
+                run_command(get_sam_index_cmd(staged))
+
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
-    with (
-        staged_alignment_output(out_file) as staged,
-        tempfile.TemporaryDirectory(
-            dir=configured_temp_directory() or outdir, prefix=".sort_"
-        ) as tempdir,
-    ):
-
-        def sort_command(decoded_bytes: int | None = None) -> list[str]:
-            return get_sam_sort_cmd(
-                staged,
-                threads,
-                memory,
-                fmt=fmt,
-                reference=resolved_ref,
-                temp_dir=tempdir,
-                input_bytes=input_bytes,
-                decoded_bytes=decoded_bytes,
-            )
-
-        try:
-            stages = [view_cmd, sort_command()]
-        except SamtoolsSortLimitError:
-            # Compressed bytes do not bound highly compressible BAM/CRAM.
-            # A BAM record is at least 36 bytes on disk; 4× covers the in-memory
-            # bam1_t, its alignment padding, and the unchanged payload.
-            decoded_bytes = 0
-            with popen(view_cmd, stdout=subprocess.PIPE) as reader:
-                assert reader.stdout is not None
-                try:
-                    while block := reader.stdout.read(4 * 1024**2):
-                        decoded_bytes += 4 * len(block)
-                        sort_command(decoded_bytes)
-                    if reader.wait():
-                        raise WGSExtractError(
-                            "samtools view failed while sizing sort input."
-                        )
-                finally:
-                    if reader.poll() is None:
-                        reader.kill()
-            stages = [view_cmd, sort_command(decoded_bytes)]
-        run_pipeline(stages, description="Coordinate sort")
-        if not alignment_index(staged):  # samtools sort, unlike sambamba
-            run_command(get_sam_index_cmd(staged))
+    try:
+        sort_and_index()
+    except PipelineError as error:
+        crash = next(
+            (
+                crash_description(code)
+                for name, code in error.failed_stages
+                if name == "sambamba sort" and code < 0
+            ),
+            None,
+        )
+        if crash is None:
+            raise
+        logging.warning("sambamba sort %s; retrying once with samtools sort.", crash)
+        # Replay the view in a fresh staging directory, including a new index.
+        sort_and_index(write_index=True)
     current_result().set_reference(resolved_ref)
     current_result().add_metrics(
         **record_alignment_output(out_file, "sorted_alignment")
