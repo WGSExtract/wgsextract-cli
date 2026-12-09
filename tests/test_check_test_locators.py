@@ -9,6 +9,7 @@ import pytest
 from scripts.check_test_locators import (
     ROOT,
     TEST_DIRS,
+    _token_matches,
     find_stale_locators,
     literal_locators,
 )
@@ -277,6 +278,7 @@ def test_literal_locators_does_not_swallow_division_operands(numerator: str) -> 
         'width satisfies Outer<Inner<number>> /* divisor */ / page.getByText("Old label").count() / 2',
         'a > /"/.test(s) && width as Pixels<"screen"> / page.getByText("Old label").count() / 2',
         'width as Pixels<"screen"> / /"/.test(s) && page.getByText("Old label")',
+        'width! as schema.Pixels<{ unit: Unit<"screen"> }> / page.getByText("Old label").count() / 2',
     ],
 )
 def test_find_stale_locators_after_typescript_generic_closer(
@@ -291,11 +293,63 @@ def test_find_stale_locators_after_typescript_generic_closer(
     ]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        'count > /.getByText("ignored regex")/i.test(s);',
+        'const result: Flag<T> = low < count > /.getByText("ignored regex")/i.test(s);',
+        'const f = (a: Flag<T> = low < count > /.getByText("ignored regex")/i.test(s)) => a;',
+        'const result = { ok: low < count > /.getByText("ignored regex")/i.test(s) };',
+        'const result = a as Flag<T> && low < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = yes ? a as Flag<T> : low < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = a as Flag<T> ? low < count > /.getByText("ignored regex")/i.test(s) : no;',
+        'const a = value as Flag<T>\nlow < count > /.getByText("ignored regex")/i.test(s);',
+        'const result = satisfies < count > /.getByText("ignored regex")/i.test(s);',
+    ],
+)
+def test_literal_locators_ignores_regex_after_greater_than_comparison(
+    source: str,
+) -> None:
+    assert not list(literal_locators(source, typescript=True))
+
+
 def test_literal_locators_finds_locator_after_greater_than_comparison() -> None:
     source = 'const result = a > /x/.test(s) && page.getByText("Old label");'
     assert list(literal_locators(source, typescript=True)) == [
         (1, "getByText", "Old label", False),
     ]
+
+
+@pytest.mark.parametrize(
+    "type_prefix",
+    [
+        "const value:",
+        "const fn = (value?:",
+        "function fn(value:",
+        "class Child extends",
+        "class Child implements",
+        "class Child implements Other,",
+        "type Alias =",
+    ],
+)
+def test_token_matches_treats_type_argument_closer_as_operand(type_prefix: str) -> None:
+    # The slash pair distinguishes division tokens from a regex without
+    # needing a syntactically complete declaration in each context.
+    source = f"{type_prefix} Outer<Inner<T>> / divisor / 2"
+    assert [match[0] for match in _token_matches(source, typescript=True)][-5:] == [
+        ">",
+        "/",
+        "divisor",
+        "/",
+        "2",
+    ]
+
+
+def test_token_matches_scans_repeated_comparisons_once() -> None:
+    source = "a > /x/.test(s);\n" * 1_000
+    matches = list(_token_matches(source, typescript=True))
+    assert len(matches) == 9_000
+    assert sum(match.lastgroup == "regex" for match in matches) == 1_000
 
 
 @pytest.mark.parametrize(
