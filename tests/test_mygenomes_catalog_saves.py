@@ -562,16 +562,16 @@ def test_a_file_replaced_after_the_plan_was_read_is_not_saved(
             {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
         ],
     }
-    real_plan_files = plan_module._plan_files
+    real_catalog_file = plan_module.catalog_file
 
-    def replace_ann_while_bob_is_read(item: dict[str, Any], *args: Any) -> Any:
-        files = real_plan_files(item, *args)
-        if item["name"] == "Bob":
+    def replace_ann_while_bob_is_read(path: Path, *args: Any, **options: Any) -> Any:
+        found = real_catalog_file(path, *args, **options)
+        if path.name == "bob.bam":
             ann_bam.unlink()
             _data(ann_bam, 200)
-        return files
+        return found
 
-    monkeypatch.setattr(plan_module, "_plan_files", replace_ann_while_bob_is_read)
+    monkeypatch.setattr(plan_module, "catalog_file", replace_ann_while_bob_is_read)
 
     with pytest.raises(plan_module.PlanFileChanged):
         apply_plan(plan, library)
@@ -597,14 +597,22 @@ def test_an_online_only_file_found_at_save_reports_what_was_already_saved(
             {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
         ],
     }
-    real_recheck = plan_module._recheck
+    real_add_files = plan_module.add_files
+    real_is_cloud_offline = plan_module.is_cloud_offline
+    ann_saved: list[bool] = []
 
-    def bob_goes_online_only(files: Any) -> Any:
-        if any(checked.path.name == "bob.bam" for checked, _ in files):
-            raise OnlineOnlyError(bob_bam)
-        return real_recheck(files)
+    def note_ann_saved(target: Any, files: Any) -> Any:
+        added = real_add_files(target, files)
+        ann_saved.append(True)
+        return added
 
-    monkeypatch.setattr(plan_module, "_recheck", bob_goes_online_only)
+    def bob_evicted_once_ann_is_saved(info: Any, *args: Any, **options: Any) -> bool:
+        if ann_saved and info.st_ino == bob_bam.stat().st_ino:
+            return True
+        return real_is_cloud_offline(info, *args, **options)
+
+    monkeypatch.setattr(plan_module, "add_files", note_ann_saved)
+    monkeypatch.setattr(plan_module, "is_cloud_offline", bob_evicted_once_ann_is_saved)
 
     with pytest.raises(OnlineOnlyError) as refused:
         apply_plan(plan, library)
