@@ -52,7 +52,7 @@
   {#if route === "settings"}
     <section class="utility-section">
       <h2>{t.display}</h2>
-      <div class="sheet utility-pad">
+      <div class="settings-rows">
         <ThemeControl {theme} change={saveTheme} />
         <LanguageControl />
         <LinkNamesControl enabled={linkNames} change={saveLinkNames} />
@@ -70,7 +70,7 @@
     </div>
     <section class="utility-section">
       <h2>{t.display}</h2>
-      <div class="utility-sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
+      <div class="settings-rows"><ThemeControl {theme} change={saveTheme} /></div>
     </section>
     {#if remoteSignOut}
       <div class="utility-actions">

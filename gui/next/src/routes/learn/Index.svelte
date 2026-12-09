@@ -30,7 +30,7 @@
     {/each}
   </nav>
 </section>
-<aside class="v2-sheet v2-sheet__pad learn-index-note">
+<aside class="learn-index-note">
   <p><strong>{message("next.ui.routes.index.if-you-aren-t-sure-what")}</strong></p>
   <p>
     {message("next.ui.routes.index.start-with")}

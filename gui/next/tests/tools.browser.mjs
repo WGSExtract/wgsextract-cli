@@ -4,6 +4,24 @@ import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./
 import { startPreview } from "./preview.mjs";
 import { toolTaskHref } from "../src/tasks/routes.ts";
 
+test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${url}${toolTaskHref("coverage")}`);
+  const actions = page.getByRole("region", { name: "Tool actions" });
+  const status = actions.getByRole("status");
+  const check = actions.getByRole("button", { name: "Check inputs" });
+  const run = actions.getByRole("button", { name: "Calculate coverage" });
+  await page.getByText("Coverage table", { exact: true }).waitFor();
+  assert.equal(await actions.getByText("Coverage table", { exact: true }).count(), 0);
+
+  const [stripBox, statusBox, checkBox, runBox] = await settledBoundingBoxes(page, [actions, status, check, run]);
+  assert.ok(statusBox.y + statusBox.height <= checkBox.y, "Status sits above the buttons");
+  assert.equal(checkBox.y, runBox.y, "Both buttons fit on one row");
+  assert.ok(stripBox.height < 100, `The action strip should be compact, not ${stripBox.height}px tall`);
+  await assertMainFits(page);
+});
+
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
