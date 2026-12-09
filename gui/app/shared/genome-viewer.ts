@@ -1,7 +1,7 @@
 import type { ViewerGenes } from "./viewer-genes.js";
 import type { ViewerCytobands } from "./viewer-cytobands.js";
 
-export type ViewerProblem = "referenceMissing" | "referenceIndexMissing" | "referenceCompressedIndexMissing" | "tracksMissing" | "indexMissing" | "unsupportedFile" | "ambiguousFile" | "invalidLocus" | "locusNotFound" | "trackCompression" | "trackContigs" | "trackInvalid" | "trackTooLarge" | "trackLimit" | "trackMissing" | "trackUnsupported" | "trackIndexMissing" | "geneNotFound" | "geneSearchUnavailable" | "rsidNotFound" | "rsidSearchUnavailable" | "rsidIndexInvalid";
+export type ViewerProblem = "referenceMissing" | "referenceIndexMissing" | "referenceCompressedIndexMissing" | "tracksMissing" | "indexMissing" | "unsupportedFile" | "ambiguousFile" | "invalidLocus" | "locusNotFound" | "trackCompression" | "trackContigs" | "trackInvalid" | "trackTooLarge" | "trackLimit" | "trackMissing" | "trackOnlineOnly" | "trackUnsupported" | "trackIndexMissing" | "geneNotFound" | "geneSearchUnavailable" | "rsidNotFound" | "rsidSearchUnavailable" | "rsidIndexInvalid";
 
 export interface ViewerRsidNotice {
     code: string;

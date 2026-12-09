@@ -274,14 +274,13 @@ def run_to_fasta(params: RawToFastaParams) -> None:
             )
             ref_code = _infer_reference_code(ref, params.reference_code)
 
-            vcf_header = run_command(
-                ["bcftools", "view", "-h", prepared_vcf], capture_output=True
-            ).stdout
-            detected_caller = (
-                "bcftools"
-                if called_from_alignment
-                else detect_caller(vcf_header.splitlines())
-            )
+            if called_from_alignment:
+                detected_caller = "bcftools"
+            else:
+                vcf_header = run_command(
+                    ["bcftools", "view", "-h", prepared_vcf], capture_output=True
+                ).stdout
+                detected_caller = detect_caller(vcf_header.splitlines())
             provenance_meta: dict[str, str] = {"uncalled": uncalled}
             if detected_caller and detected_caller != "unknown":
                 provenance_meta["caller"] = detected_caller

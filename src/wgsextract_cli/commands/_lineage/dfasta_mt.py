@@ -8,6 +8,12 @@ from pathlib import Path
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.command_messages.lineage import SYSTEM_MESSAGES
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
+from wgsextract_cli.core.raw.diploid_codes import (
+    DIPLOID_FASTA_FORMAT_VERSION,
+    format_insertion_header,
+    format_ref_header,
+)
 from wgsextract_cli.core.raw.fasta_to_gvcf import diploid_fasta_to_gvcf
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.ref_library.mitochondrial import (
@@ -31,20 +37,28 @@ def dfasta_mt_vcf(
     chr_m: str | None = None
     mt_seq = ""
     mt_md5: str | None = None
+    mt_ins: dict[int, InsertionContig] = {}
+    sample_name = ""
     with DiploidFastaReader(dfna_path) as reader:
+        sample_name = reader.sample
         if reader.indexed:
             chr_m = reader.resolve_contig("MT")
             if chr_m is not None:
                 entry = reader.main_contigs[chr_m]
                 mt_header = reader.fetch_header_for_entry(entry)
                 mt_md5 = (mt_header.modifiers.get("M5") or "").lower() or None
-                mt_seq = reader.fetch_raw_slice(entry, 0, entry.length)
+                mt_region = reader.fetch_region(
+                    chr_m, 1, entry.length, include_insertions=True
+                )
+                mt_seq = mt_region.sequence
+                mt_ins = mt_region.insertions
         else:
-            for header, seq, _ins in reader.iter_contigs():
+            for header, seq, ins in reader.iter_contigs():
                 if match_chromosome_name("MT", [header.name]):
                     chr_m = header.name
                     mt_md5 = (header.modifiers.get("M5") or "").lower() or None
                     mt_seq = seq
+                    mt_ins = ins
                     break
     if chr_m is None:
         raise WGSExtractError(f"{dfna_path} has no mitochondrial contig (chrM/MT).")
@@ -109,10 +123,40 @@ def dfasta_mt_vcf(
     mt_ref_fa.write_text(f">{chr_m}\n{mt_ref_seq}\n", encoding="utf-8", newline="\n")
     build_fasta_indexes(mt_ref_fa)
 
+    # Materialize only chrM (+ its anchored insertions) so diploid_fasta_to_gvcf
+    # never rescans the nuclear chromosomes or emits contigs_skipped warnings.
+    mt_only_dfna = tmp / "mt_only.dfna"
+    with mt_only_dfna.open("w", encoding="utf-8", newline="\n") as mt_fh:
+        mt_fh.write(
+            format_ref_header(
+                chr_m,
+                len(mt_seq),
+                mt_md5 or "",
+                metadata={
+                    "format": DIPLOID_FASTA_FORMAT_VERSION,
+                    "name": sample_name,
+                },
+            )
+            + "\n"
+        )
+        write_wrapped_sequence(mt_fh, mt_seq)
+        for pos1, ic in sorted(mt_ins.items()):
+            mt_fh.write(
+                format_insertion_header(
+                    chr_m,
+                    pos1,
+                    len(ic.seq),
+                    alleles=ic.alleles,
+                    anchor_alleles=ic.anchor_alleles,
+                )
+                + "\n"
+            )
+            write_wrapped_sequence(mt_fh, ic.seq)
+
     raw_gvcf = tmp / "mtdna_raw.g.vcf"
     with raw_gvcf.open("w", encoding="utf-8", newline="\n") as out_stream:
         diploid_fasta_to_gvcf(
-            dfna_path,
+            str(mt_only_dfna),
             str(mt_ref_fa),
             out_stream,
             region=chr_m,

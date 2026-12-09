@@ -61,6 +61,7 @@ from .job_record import (
 )
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
+from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
@@ -116,6 +117,8 @@ class JobManager:
     _pump = pump
     publish_batch = publish_batch
     remove_history = remove_job_history
+    wait = wait_for_job
+    events = job_events
 
     def __init__(
         self,
@@ -290,35 +293,6 @@ class JobManager:
         saved = history(status) if status is None or status in FINISHED else []
         return merge_listings(jobs, saved, status)
 
-    def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
-        """The job once finished, or as it is after ``timeout`` seconds."""
-        deadline = time.monotonic() + timeout
-        job = self._get(job_id)
-        with self._lock:
-            while job is not None and (not job.done or job.id in self._finishing):
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self._lock.wait(remaining)
-            return self._snapshot(job) if job is not None else None
-
-    def events(
-        self, job_id: str, after: int, timeout: float
-    ) -> tuple[list[JobEvent], bool]:
-        """Events with ``seq`` above ``after``, waiting up to ``timeout`` for
-        one; and whether the job has finished."""
-        deadline = time.monotonic() + timeout
-        job = self._get(job_id)
-        with self._lock:
-            if job is None:
-                return [], True
-            while True:
-                new = job.events_after(after)
-                remaining = deadline - time.monotonic()
-                if new or job.done or remaining <= 0:
-                    return new, job.done
-                self._lock.wait(remaining)
-
     # Changes ---------------------------------------------------------------
 
     def check_job_id(self, job_id: str) -> None:
@@ -348,9 +322,14 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
+        allow_online_only: bool = False,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
-            op, params, guard, rerun=rerun_of is not None
+            op,
+            params,
+            guard,
+            rerun=rerun_of is not None,
+            allow_online_only=allow_online_only,
         )
         return self.submit_prepared(
             op,
@@ -361,6 +340,7 @@ class JobManager:
             approved_download_plan=approved_download_plan,
             batch=batch,
             origin=origin,
+            allow_online_only=allow_online_only,
         )
 
     def submit_prepared(
@@ -374,8 +354,9 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
+        allow_online_only: bool = False,
     ) -> JobSnapshot:
-        submission.require_admissible()
+        submission.require_admissible(allow_online_only=allow_online_only)
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -391,6 +372,7 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
+                allow_online_only=allow_online_only,
             )
 
     def _effective_allowed(self) -> list[str] | None:
@@ -408,6 +390,7 @@ class JobManager:
         guard: PathGuard | None,
         *,
         rerun: bool = False,
+        allow_online_only: bool = False,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -418,6 +401,7 @@ class JobManager:
             allow_large_download=self.allow_large_download,
             rerun=rerun,
             default_outdir=self.default_outdir,
+            allow_online_only=allow_online_only,
         )
 
     def _submit(
@@ -432,6 +416,7 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
+        allow_online_only: bool = False,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -445,6 +430,7 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
+            allow_online_only=allow_online_only,
             batch=batch,
             batch_member=batch is not None,
             origin=origin,

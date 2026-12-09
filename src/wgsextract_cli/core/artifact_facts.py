@@ -13,9 +13,10 @@ import re
 import struct
 import zlib
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, BinaryIO, Literal
 
 from wgsextract_cli.core.output_schema import Constraints
 
@@ -42,7 +43,7 @@ class _Budget(io.RawIOBase):
     """Reads at most ``remaining`` raw bytes, so a damaged gzip member header
     (an unterminated name or comment) can't make a header read scan a genome."""
 
-    def __init__(self, raw: io.BufferedReader, remaining: int) -> None:
+    def __init__(self, raw: BinaryIO, remaining: int) -> None:
         self._raw = raw
         self._remaining = remaining
 
@@ -62,20 +63,26 @@ def _raw_budget(limit: int) -> int:
     return limit + limit // 8 + (1 << 20)
 
 
-def _gzip_reader(file: io.BufferedReader, limit: int) -> gzip.GzipFile:
+def _gzip_reader(file: BinaryIO, limit: int) -> gzip.GzipFile:
     return gzip.GzipFile(
         fileobj=io.BufferedReader(_Budget(file, _raw_budget(limit))), mode="rb"
     )
 
 
-def _packed_record(
-    path: Path, magic: bytes, *, limit: int, allow_raw: bool = False
+def _packed_record_stream(
+    file: BinaryIO, magic: bytes, *, limit: int, allow_raw: bool = False
 ) -> str | None:
+    if file.seekable():
+        file.seek(0)
     raw = False
     if allow_raw:
-        with path.open("rb") as probe:
-            raw = probe.read(len(magic)) == magic
-    with path.open("rb") as file, file if raw else _gzip_reader(file, limit) as stream:
+        raw = file.read(len(magic)) == magic
+        if file.seekable():
+            file.seek(0)
+    cm: AbstractContextManager[Any] = (
+        nullcontext(file) if raw else _gzip_reader(file, limit)
+    )
+    with cm as stream:
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
@@ -89,13 +96,36 @@ def _packed_record(
         )
 
 
+def _packed_record(
+    path: Path, magic: bytes, *, limit: int, allow_raw: bool = False
+) -> str | None:
+    with path.open("rb") as file:
+        return _packed_record_stream(file, magic, limit=limit, allow_raw=allow_raw)
+
+
+def _read_text_lines(binary: BinaryIO | gzip.GzipFile, limit: int) -> str | None:
+    wrapper = io.TextIOWrapper(binary, encoding="utf-8", errors="replace")
+    try:
+        return _header_lines(wrapper, limit)
+    finally:
+        wrapper.detach()
+
+
+def _text_header_stream(file: BinaryIO, limit: int) -> str | None:
+    if file.seekable():
+        file.seek(0)
+    gzipped = file.read(2) == b"\x1f\x8b"
+    if file.seekable():
+        file.seek(0)
+    if gzipped:
+        with _gzip_reader(file, limit) as unzipped:
+            return _read_text_lines(unzipped, limit)
+    return _read_text_lines(file, limit)
+
+
 def _text_header(path: Path, limit: int) -> str | None:
     with path.open("rb") as file:
-        gzipped = file.read(2) == b"\x1f\x8b"
-        file.seek(0)
-        binary = _gzip_reader(file, limit) if gzipped else file
-        with io.TextIOWrapper(binary, encoding="utf-8", errors="replace") as stream:
-            return _header_lines(stream, limit)
+        return _text_header_stream(file, limit)
 
 
 class HeaderLimit(ValueError):
@@ -115,6 +145,25 @@ def _header_lines(stream: io.TextIOWrapper, limit: int) -> str | None:
         if line.startswith("#CHROM"):
             break
     return "".join(lines) or None
+
+
+def read_header_stream(
+    stream: BinaryIO, kind: str, *, limit: int = _HEADER_LIMIT
+) -> str | None:
+    """The header of a BAM, BCF, VCF or plain/gzipped raw kit read from an
+    already-open stream without reopening its path."""
+    try:
+        if kind == "bam":
+            return _packed_record_stream(stream, b"BAM\x01", limit=limit)
+        if kind == "bcf":
+            return _packed_record_stream(
+                stream, b"BCF\x02\x02", limit=limit, allow_raw=True
+            )
+        if kind in {"vcf", "raw"}:
+            return _text_header_stream(stream, limit)
+    except (OSError, EOFError, ValueError, struct.error, zlib.error):
+        logging.debug("Unreadable header in stream", exc_info=True)
+    return None
 
 
 def read_header(

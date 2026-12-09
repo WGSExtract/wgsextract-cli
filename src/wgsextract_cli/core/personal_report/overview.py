@@ -174,7 +174,12 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
     y = ctx.latest_vcf(_command("lineage y"))
     mt = ctx.latest_vcf(_command("lineage mt"))
     section = _section("lineage", [y, mt], ctx)
-    from wgsextract_cli.core.lineage_links import link_target, tree_links
+    from wgsextract_cli.core.lineage_links import (
+        link_target,
+        normalize_haplogroup,
+        sanitize_haplogroup_text,
+        tree_links,
+    )
 
     sex = ctx.fact("sex")
     female = bool(sex and str(sex.get("value")) == "Female")
@@ -188,13 +193,13 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                 continue
             _missing(section, what, ctx.command_for(command, ctx.alignment, "cram"))
             continue
-        haplogroup = str(source.metrics.get("haplogroup") or "")
+        haplogroup = sanitize_haplogroup_text(source.metrics.get("haplogroup"))
         if not haplogroup:
             continue
         quality_key = "haplogroup_quality" if mitochondrial else "qc_score"
         quality = source.metrics.get(quality_key)
         label, reasons = _quality_label(quality, source.warnings())
-        marker = source.metrics.get("haplogroup_marker")
+        marker = normalize_haplogroup(source.metrics.get("haplogroup_marker"))
         detail = ", ".join(
             x
             for x in (

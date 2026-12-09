@@ -93,11 +93,14 @@
             <button
               type="button"
               aria-pressed={checked}
+              title={entry.online_only ? text.makeAvailableFirst(entry.name) : undefined}
               disabled={pending || locked || !entry.file_version || (!checked && selected.length >= limit)}
               onclick={() => choose(entry)}
             >
               {#if checked}<Check size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
-              <span>{entry.name}</span><small>{entry.kind}</small>
+              <span>{entry.name}</span><small>
+                {entry.kind === "unknown" ? text.unknown : entry.kind}{entry.online_only ? ` · ${text.onlineOnly}` : ""}
+              </small>
             </button>
           {/if}
         </li>

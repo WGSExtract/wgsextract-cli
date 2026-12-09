@@ -403,3 +403,179 @@ def test_personal_report_discovers_dfasta_sample_and_runs(tmp_path: Path):
     assert rep.details["sections"]["lineage"]["status"] == "ok"
     html_outputs = [Path(o.path) for o in rep.outputs if o.role == "report_html"]
     assert html_outputs and html_outputs[0].is_file()
+
+
+def test_stage6_review_regressions(tmp_path: Path) -> None:
+    """Regressions for PGx reference expansion, multi-base lookup, overlapping exons, PGS N+BED, and report subject."""
+    from wgsextract_cli.commands.health.pharmcat import prepare_input
+    from wgsextract_cli.core.personal_report.context import collect_sources
+    from wgsextract_cli.core.personal_report.subject import (
+        report_vcf_sample,
+        source_vcf_matches,
+    )
+    from wgsextract_cli.core.raw.dfasta_evidence import DfastaReferenceEvidence
+    from wgsextract_cli.core.utils import UsageError
+    from wgsextract_cli.core.variant_confidence import Thresholds
+
+    # 1. PGx: prepare_input(..., require_depth_gq=False) keeps dFASTA 0/0 reference sites in expanded.vcf.
+    ref_pgx = write_fasta(tmp_path / "pgx_ref.fa", {"chr10": "ACGT" * 25})
+    seq_pgx = list("ACGT" * 25)
+    seq_pgx[19] = "N"  # explicit unread N at chr10:20
+    dfna_pgx = _write_indexed_dfna(
+        tmp_path / "pgx_ev.dfna.gz", {"chr10": "".join(seq_pgx)}, sample="PGXEV"
+    )
+    pgx_dir = tmp_path / "pgx_dir"
+    pgx_dir.mkdir()
+    (pgx_dir / "pharmcat_regions.bed").write_text(
+        "chr10\t0\t50\tCYP2C19\n", encoding="utf-8"
+    )
+    def_vcf = tmp_path / "pharmcat_positions.vcf"
+    def_vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr10,length=100>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr10\t10\t.\tC\tT\t.\t.\t.\n"
+        "chr10\t20\t.\tT\tA\t.\t.\t.\n",
+        encoding="utf-8",
+    )
+    run_command(
+        ["bgzip", "-c", str(def_vcf)],
+        stdout=(pgx_dir / "pharmcat_positions.vcf.bgz").open("wb"),
+    )
+    run_command(
+        ["tabix", "-f", "-p", "vcf", str(pgx_dir / "pharmcat_positions.vcf.bgz")]
+    )
+
+    pgx_gvcf, _ = extract_dfasta_pgx_gvcf(
+        dfna_pgx,
+        ref_pgx,
+        pgx_dir / "pharmcat_regions.bed",
+        tmp_path / "pgx_in.g.vcf.gz",
+    )
+    work_pgx = tmp_path / "pgx_work"
+    work_pgx.mkdir()
+    prepared_vcf = prepare_input(
+        str(pgx_gvcf),
+        str(pgx_dir),
+        str(ref_pgx),
+        str(work_pgx),
+        require_depth_gq=False,
+    )
+    expanded_rows = [
+        cols
+        for ln in (work_pgx / "expanded.vcf").read_text(encoding="utf-8").splitlines()
+        if not ln.startswith("#")
+        for cols in [ln.split("\t")]
+    ]
+    by_pos = {int(c[1]): (c[4], c[9].split(":")[0], c[7]) for c in expanded_rows}
+    assert by_pos[10][1] == "0/0" and "PGX_STATE=reference" in by_pos[10][2]
+    assert 20 not in by_pos  # absent N is omitted from expanded.vcf
+    evidence_rows = {
+        int(c[1]): c[7]
+        for ln in (work_pgx / "evidence.vcf").read_text(encoding="utf-8").splitlines()
+        if not ln.startswith("#")
+        for c in [ln.split("\t")]
+    }
+    assert "PGX_STATE=absent" in evidence_rows[20]
+    assert Path(prepared_vcf).is_file()
+
+    # 2. lookup: multi-base ATG>A hom-ref vs het-del vs hom-del vs partial-N & spanning deletion schema.
+    seq_lu = list("A" * 100)
+    seq_lu[9:12] = list("ATG")  # pos 10-12 hom-ref ATG
+    seq_lu[19:22] = list("AVH")  # pos 20-22 het-del ATG -> A
+    seq_lu[29:32] = list("A--")  # pos 30-32 hom-del A--
+    seq_lu[39:42] = list("ATN")  # pos 40-42 partial N
+    seq_lu[49] = "-"  # pos 50 single-base spanning deletion
+    dfna_lu = _write_indexed_dfna(
+        tmp_path / "lu.dfna.gz",
+        {"chr1": "".join(seq_lu)},
+        sample="LU",
+        reference="GRCh38",
+    )
+    lu_homref = api.lookup.lookup(
+        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:10:ATG>A", build="GRCh38")
+    )
+    assert lu_homref.details["site"]["status"] == "confident_reference"
+    assert lu_homref.details["site"]["genotype"] == "0/0"
+    assert lu_homref.details["site"]["query_allele_copies"] == 0
+    doc0 = lu_homref.details["site"]["calls"][0]
+    assert "zygosity" in doc0 and "variants" in doc0 and "types" not in doc0
+
+    lu_hetdel = api.lookup.lookup(
+        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:20:ATG>A", build="GRCh38")
+    )
+    assert lu_hetdel.details["site"]["genotype"] == "0/1"
+    assert lu_hetdel.details["site"]["query_allele_copies"] == 1
+
+    lu_homdel = api.lookup.lookup(
+        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:30:ATG>A", build="GRCh38")
+    )
+    assert lu_homdel.details["site"]["genotype"] == "1/1"
+    assert lu_homdel.details["site"]["query_allele_copies"] == 2
+
+    lu_n = api.lookup.lookup(
+        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:40:ATG>A", build="GRCh38")
+    )
+    assert lu_n.details["site"]["status"] == "no_call"
+    assert lu_n.details["site"]["query_allele_copies"] is None
+
+    lu_span = api.lookup.lookup(
+        api.LookupParams(input=dfna_lu, locus="GRCh38:chr1:50", build="GRCh38")
+    )
+    span_doc = lu_span.details["site"]["calls"][0]
+    assert span_doc["alts"] == ["*"]
+    assert span_doc["variants"][0]["type"] == "spanning_deletion"
+    assert span_doc["genotype"] != "0/0"
+
+    # 3. DfastaReferenceEvidence.spans merges overlapping intervals.
+    ev = DfastaReferenceEvidence(dfna_lu)
+    spans = list(
+        ev.spans(
+            Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30),
+            [("chr1", 1, 20), ("chr1", 15, 35)],
+        )
+    )
+    total_bp = sum(s.end - s.start + 1 for s in spans)
+    assert total_bp == 35  # never double-counts overlap 15..20
+
+    # 4. health pgs: N inside --confident-bed + --ref stays missing, never fabricated hom-ref.
+    scoring = tmp_path / "pgs_n.txt"
+    scoring.write_text(
+        "#pgs_id=PGS000001\n#genome_build=GRCh38\n"
+        "rsID\tchr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
+        "rsC\t1\t10\tG\tA\t1.0\n"
+        "rsN\t1\t20\tG\tA\t0.5\n",
+        encoding="utf-8",
+    )
+    bed_conf = tmp_path / "conf.bed"
+    bed_conf.write_text("chr1\t0\t50\n", encoding="utf-8")
+    ref_pgs = write_fasta(tmp_path / "pgs_ref.fa", {"chr1": "A" * 50})
+    seq_pgs = list("A" * 50)
+    seq_pgs[9] = "G"
+    seq_pgs[19] = "N"
+    dfna_pgs = _write_indexed_dfna(
+        tmp_path / "pgs_n.dfna.gz",
+        {"chr1": "".join(seq_pgs)},
+        sample="PGSLU",
+        reference="GRCh38",
+    )
+    res_pgs_n = api.health.pgs(
+        api.HealthPgsParams(
+            input=dfna_pgs,
+            scoring_file=scoring,
+            build="GRCh38",
+            ref=ref_pgs,
+            confident_bed=bed_conf,
+            min_match=0.1,
+            outdir=tmp_path / "pgs_n_out",
+        )
+    )
+    assert res_pgs_n.details["match_counts"].get("missing") == 1
+    assert res_pgs_n.details["match_counts"].get("called") == 1
+
+    # 5. personal_report: report_vcf_sample rejects wrong --sample; source_vcf_matches handles dFASTA.
+    with pytest.raises(UsageError):
+        report_vcf_sample(dfna_lu, "WRONG_SAMPLE")
+    srcs = collect_sources(tmp_path / "pgs_n_out")
+    assert srcs and source_vcf_matches(srcs[0], "PGSLU", "PGSLU", shared=True) is True
+    assert source_vcf_matches(srcs[0], "OTHER", "PGSLU", shared=True) is False

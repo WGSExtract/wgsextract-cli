@@ -40,11 +40,7 @@ def run_raw_phase(params: RawPhaseParams) -> None:
     verify_dependencies(tools)
     log_dependency_info(tools)
 
-    folder = (
-        params.outdir.expanduser().absolute()
-        if params.outdir is not None
-        else proband_path.parent
-    )
+    folder = params.output_folder().expanduser().absolute()
     folder.mkdir(parents=True, exist_ok=True)
 
     stem = input_stem(proband_path)

@@ -22,6 +22,7 @@ from .genotypes import (
     CONFIDENT_REFERENCE,
     NO_CALL,
     NOT_ASSESSED,
+    _allele_key,
     variant_type,
 )
 from .identifiers import Locus, build_name, local_contig
@@ -63,9 +64,12 @@ def open_dfasta_metadata(
     return resolved_sample, lengths, build
 
 
-def _decode_alleles(site: SiteCall) -> tuple[str, str]:
+def _decode_alleles(site: SiteCall, *, star_for_del: bool = True) -> tuple[str, str]:
     """Return concrete diploid allele strings, expanding anchored insertions."""
     a1, a2 = site.alleles
+    if star_for_del:
+        a1 = "*" if a1 == "-" else a1
+        a2 = "*" if a2 == "-" else a2
     if site.has_insertion and site.insertion is not None:
         ins = site.insertion
         if ins.anchor_alleles is not None:
@@ -74,8 +78,39 @@ def _decode_alleles(site: SiteCall) -> tuple[str, str]:
             s1, s2 = ins.alleles
         else:
             s1, s2 = decode_insertion_seq(ins.seq)
-        return (a1 + s1 if a1 != "-" else s1), (a2 + s2 if a2 != "-" else s2)
+        p1 = s1 if a1 in ("-", "*") else a1 + s1
+        p2 = s2 if a2 in ("-", "*") else a2 + s2
+        return p1, p2
     return a1, a2
+
+
+def _decode_span_alleles(
+    chrom: str, start: int, seq: str, insertions: dict[int, InsertionContig]
+) -> tuple[str, str]:
+    """Reconstruct diploid alleles across a multi-base span ``[start, start+len(seq)-1]``."""
+    h1: list[str] = []
+    h2: list[str] = []
+    for offset, ch in enumerate(seq):
+        pos1 = start + offset
+        site_call = SiteCall(
+            chrom=chrom,
+            pos=pos1,
+            code=ch,
+            alleles=decode_diploid_base(ch),
+            has_insertion=ch in INSERTION_FLAG_LOWER,
+            insertion=insertions.get(pos1),
+        )
+        b1, b2 = _decode_alleles(site_call, star_for_del=False)
+        if b1 != b2 and "-" in (b1, b2):
+            base = b2 if b1 == "-" else b1
+            b1, b2 = base, ""
+        elif b1 == "-":
+            b1 = ""
+        if b2 == "-":
+            b2 = ""
+        h1.append(b1)
+        h2.append(b2)
+    return "".join(h1) or "*", "".join(h2) or "*"
 
 
 def _call_doc(
@@ -86,8 +121,8 @@ def _call_doc(
     ref: str | None,
 ) -> dict[str, object]:
     """Build a lookup call record compatible with ``wgsextract.lookup/1``."""
-    ref_u = ref.upper() if ref else a1
-    if a1 == ref_u and a2 == ref_u:
+    ref_u = ref.upper() if ref else ("N" if (a1 == "*" or a2 == "*") else a1)
+    if a1 == ref_u and a2 == ref_u and "*" not in (a1, a2):
         alts: list[str] = []
         gt = "0/0"
         state = "reference_call"
@@ -108,29 +143,40 @@ def _call_doc(
         alts = ordered
         gt = "1/2"
         state = "variant"
+    variants = [
+        {
+            "allele": alt,
+            "pos": v_pos,
+            "ref": v_ref,
+            "alt": v_alt,
+            "type": variant_type(v_ref, v_alt),
+            "copies": [a1, a2].count(alt),
+        }
+        for alt in dict.fromkeys(alts)
+        for v_pos, v_ref, v_alt in [_allele_key(pos, ref_u, alt)]
+    ]
     return {
-        "source": "input",
         "chrom": chrom,
         "pos": pos,
         "end": pos + max(len(ref_u) - 1, 0),
         "ids": [],
         "ref": ref_u,
         "alts": alts,
-        "types": [variant_type(ref_u, alt) for alt in alts],
+        "filter": "PASS",
+        "state": state,
         "genotype": gt,
         "alleles": [a1, a2],
+        "zygosity": "hom" if a1 == a2 else "het",
         "phased": False,
-        "filter": "PASS",
-        "sample_filter": None,
-        "depth": None,
-        "allele_depths": None,
-        "genotype_quality": None,
-        "quality": None,
-        "mapping_quality": None,
         "phase_set": None,
-        "state": state,
+        "depth": None,
+        "genotype_quality": None,
+        "allele_depths": None,
+        "alt_fraction": None,
         "confidence": _DFASTA_CONFIDENCE,
         "confidence_reasons": ["dfasta_pre_filtered"],
+        "variants": variants,
+        "source": "input",
     }
 
 
@@ -165,10 +211,11 @@ def dfasta_site_result(
     path: Path, locus: Locus, ref_fasta: Path | None = None
 ) -> dict[str, object]:
     """Lookup one site directly from a ``.dfna`` / ``.dfna.gz`` file."""
+    expected_len = locus.end - locus.start + 1
     local, seq, insertions = _fetch_site_and_slice(
         path, locus.chrom, locus.start, locus.end
     )
-    if local is None or not seq:
+    if local is None or len(seq) < expected_len:
         return {
             "locus": locus.document(),
             "calls": [],
@@ -181,8 +228,7 @@ def dfasta_site_result(
             "reference_evidence_state": State.NOT_ASSESSED.value,
         }
 
-    ch = seq[0]
-    if ch in ("N", "n"):
+    if any(c in ("N", "n") for c in seq):
         result: dict[str, object] = {
             "locus": locus.document(),
             "calls": [],
@@ -198,17 +244,21 @@ def dfasta_site_result(
             result["query_allele_copies"] = None
         return result
 
-    site_call = SiteCall(
-        chrom=local,
-        pos=locus.start,
-        code=ch,
-        alleles=decode_diploid_base(ch),
-        has_insertion=ch in INSERTION_FLAG_LOWER,
-        insertion=insertions.get(locus.start),
-    )
-    a1, a2 = _decode_alleles(site_call)
+    if expected_len == 1:
+        ch = seq[0]
+        site_call = SiteCall(
+            chrom=local,
+            pos=locus.start,
+            code=ch,
+            alleles=decode_diploid_base(ch),
+            has_insertion=ch in INSERTION_FLAG_LOWER,
+            insertion=insertions.get(locus.start),
+        )
+        a1, a2 = _decode_alleles(site_call)
+    else:
+        a1, a2 = _decode_span_alleles(local, locus.start, seq, insertions)
 
-    # Determine reference base from allele-qualified locus or optional --ref FASTA.
+    # Determine reference base(s) from allele-qualified locus or optional --ref FASTA.
     ref_base = locus.ref.upper() if locus.ref else None
     if ref_base is None and ref_fasta is not None and ref_fasta.is_file():
         with DiploidFastaReader(ref_fasta) as ref_reader:
@@ -216,9 +266,9 @@ def dfasta_site_result(
                 r_contig = ref_reader.resolve_contig(local)
                 if r_contig is not None:
                     r_entry = ref_reader.main_contigs[r_contig]
-                    if locus.start <= r_entry.length:
+                    if locus.end <= r_entry.length:
                         ref_base = ref_reader.fetch_raw_slice(
-                            r_entry, locus.start - 1, locus.start
+                            r_entry, locus.start - 1, locus.end
                         ).upper()
 
     doc = _call_doc(local, locus.start, a1, a2, ref_base)
@@ -247,8 +297,13 @@ def dfasta_site_result(
         "reference_evidence_state": State.CALLABLE_REFERENCE.value,
     }
     if locus.ref and locus.alt:
-        alt_u = locus.alt.upper()
-        result["query_allele_copies"] = sum(1 for a in (a1, a2) if a == alt_u)
+        wanted = _allele_key(locus.start, locus.ref, locus.alt)
+        ref_k = ref_base or locus.ref.upper()
+        result["query_allele_copies"] = sum(
+            1
+            for a in (a1, a2)
+            if a != ref_k and _allele_key(locus.start, ref_k, a) == wanted
+        )
     return result
 
 

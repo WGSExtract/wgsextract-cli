@@ -93,6 +93,9 @@ export function validateControl(control: ControlSpec, sectionPath: string): void
     validateConditions(control.visibleWhen, `${basePath}.visibleWhen`);
     requireNonEmpty(control.id, `${basePath}.id`);
     requireNonEmpty(control.label, `${basePath}.label`);
+    if (control.persist != null && typeof control.persist !== "boolean") {
+        throw new BundleValidationError(`Invalid ${basePath}.persist: expected true or false.`);
+    }
     validateUniqueIDs(control.options, `${basePath}.options`);
     for (const option of control.options ?? []) {
         validateConditions(option.disabledWhen, `${basePath}.options.${option.id}.disabledWhen`);

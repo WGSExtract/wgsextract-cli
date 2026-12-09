@@ -701,14 +701,27 @@ separately in lint: it reports review warnings and fails on hard-ceiling
 violations on the checked-out tree. Its pytest module tests the checker on
 fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
 
-Changes to conftest, helpers, shared fixtures, the dependency manifests/lockfile,
-deleted modules and unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,
-`tests/server_data.py` and `tests/server_path_cases.py` are an exception: their
-callers and fixture users import them explicitly, so a change selects their
-transitive importers and any literal readers. HTTP limits and job-log tests
-live in `tests/test_server_http_limits.py`; reference-library and dependency
-queries live in `tests/test_server_queries.py`. Both are routed by those
-imports in the same way as other server test modules.
+Changes to conftest, shared fixture data (`tests/fixtures/`, `tests/data/`),
+the dependency manifests/lockfile, deleted modules and unknown paths trigger
+broad fallback. Shared test modules such as `tests/server_helpers.py` or
+`tests/disk_volumes.py` select their transitive importers and any literal
+readers, including tests that import them by bare name through pytest's
+`tests/` path. HTTP limits and job-log tests live in
+`tests/test_server_http_limits.py`; reference-library and dependency queries
+live in `tests/test_server_queries.py`. Other paths with declared readers
+(#2292) select only those readers:
+
+- **Packaged JSON Schemas** (`src/wgsextract_cli/assets/schemas/*.json`): the
+  schema generator and output-contract scripts, tests that call a
+  `load_schema()` helper (only tests call it), and tests that name a schema
+  file.
+- **Python under `gui/`**: root tests that read any Python file or wildcard
+  path in the same top-level `gui/` directory, because those scripts import
+  their neighbours. GUI CI runs the app's own Python tests.
+- **Root tool configuration** (`.pre-commit-config.yaml`,
+  `.git-blame-ignore-revs`, `justfile`): the tests that read them. The
+  developer setup workflow (`dev_setup.yml`) covers `justfile` and pre-commit.
+
 On ready PRs a broad fallback means the fast tier
 plus known affected tests; diagnostic and local certification selection can
 still request the full suite. Eager package
@@ -718,7 +731,7 @@ The current shared fixture helper imports the typed API, whose eager package
 initializer connects almost all application modules. Those changes can
 select the whole suite even without the explicit `all` fallback. Narrowing
 that shared dependency requires a separate fixture/API refactor, not dropping
-edges from this safety graph. Non-Python application resources currently fail open
+edges from this safety graph. Other non-Python application resources fail open
 because the test-input scanner does not inspect runtime resource consumers.
 Explicitly declared generated documentation inputs retain their freshness lane.
 
@@ -813,8 +826,8 @@ passed. A test file's hash covers:
   import closure, conftest dependencies and declared file inputs, evaluated
   one file at a time with the selector itself);
 - every file whose change makes the selector fall back to `all` (`pixi.lock`,
-  `pixi.toml`, `pyproject.toml`, runtime resources, shared fixtures and
-  helpers, unknown paths);
+  `pixi.toml`, `pyproject.toml`, runtime resources, shared fixture data,
+  unknown paths);
 - how tests run: `os_tests.yml`, the four OS callers, `setup-pixi`, the
   runner, tier and cache scripts;
 - the test file's identity, the job (OS, tier, shard), Python version, platform

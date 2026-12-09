@@ -71,15 +71,25 @@ class DfastaReferenceEvidence:
                 grouped.setdefault(contig, []).append((start, end))
         if not grouped:
             return
+        merged_by_contig: dict[str, list[tuple[int, int]]] = {}
+        for contig, raw_ranges in grouped.items():
+            merged: list[tuple[int, int]] = []
+            for start, end in sorted(raw_ranges):
+                if merged and start <= merged[-1][1] + 1:
+                    prev_s, prev_e = merged[-1]
+                    merged[-1] = (prev_s, max(prev_e, end))
+                else:
+                    merged.append((start, end))
+            merged_by_contig[contig] = merged
 
         with DiploidFastaReader(self.path) as reader:
             if reader.indexed:
-                for contig, ranges in grouped.items():
+                for contig, ranges in merged_by_contig.items():
                     resolved = reader.resolve_contig(contig)
                     if resolved is None:
                         continue
                     entry = reader.main_contigs[resolved]
-                    for start, end in sorted(ranges):
+                    for start, end in ranges:
                         lo = max(1, start)
                         hi = min(entry.length, end)
                         if lo > hi:
@@ -88,16 +98,16 @@ class DfastaReferenceEvidence:
                         yield from _rle_spans(contig, lo, seq)
             else:
                 seq_map: dict[str, str] = {}
-                wanted = set(grouped)
+                wanted = set(merged_by_contig)
                 for header, seq, _ins in reader.iter_contigs():
                     matched = match_chromosome_name(header.name, list(wanted))
                     if matched is not None:
                         seq_map[matched] = seq
-                for contig, ranges in grouped.items():
+                for contig, ranges in merged_by_contig.items():
                     seq_full = seq_map.get(contig)
                     if seq_full is None:
                         continue
-                    for start, end in sorted(ranges):
+                    for start, end in ranges:
                         lo = max(1, start)
                         hi = min(len(seq_full), end)
                         if lo > hi:
