@@ -388,12 +388,13 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
     seq1 = "ACgTACGTAA\n"
     header2 = f">chr1_3 [LN=5000] [anchor=chr1:3] [alleles={long_ins_a},{long_ins_b}]\n"
     seq2 = ("M" * 5000) + "\n"
-    dfna.write_text(header1 + seq1 + header2 + seq2, encoding="utf-8")
+    dfna.write_text(header1 + seq1 + header2 + seq2, encoding="utf-8", newline="\n")
     off1 = len(header1.encode("utf-8"))
     off2 = off1 + len(seq1.encode("utf-8")) + len(header2.encode("utf-8"))
     Path(f"{dfna}.fai").write_text(
         f"chr1\t10\t{off1}\t10\t11\nchr1_3\t5000\t{off2}\t5000\t5001\n",
         encoding="utf-8",
+        newline="\n",
     )
     with DiploidFastaReader(dfna) as reader:
         ins = reader.fetch_insertion("chr1", 3)
@@ -404,7 +405,9 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
     raw_block = gzip.compress(b">chr1\n" + b"ACGT" * 2000)
     truncated = tmp_path / "trunc.dfna.gz"
     truncated.write_bytes(raw_block[:-10])
-    Path(f"{truncated}.fai").write_text("chr1\t8000\t6\t8000\t8000\n", encoding="utf-8")
+    Path(f"{truncated}.fai").write_text(
+        "chr1\t8000\t6\t8000\t8000\n", encoding="utf-8", newline="\n"
+    )
     Path(f"{truncated}.gzi").write_bytes(b"\x00" * 8)
     with DiploidFastaReader(truncated) as reader:
         with pytest.raises(WGSExtractError, match="Truncated BGZF"):
