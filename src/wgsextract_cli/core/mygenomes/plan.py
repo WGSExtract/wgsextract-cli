@@ -10,6 +10,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     GenomeConfigChanged,
@@ -37,7 +41,7 @@ from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.library import entries as library_entries
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline_path
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -45,6 +49,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 _PARTIAL_VCF = ("cnv", "sv", "indel", "chry", "chrm", "mtdna", "_y.", "_x.", "str")
 
 
+@without_dataless_materialization()
 def catalog_file(
     path: Path,
     library: Path,
@@ -57,11 +62,17 @@ def catalog_file(
     if not path.is_file():
         raise WGSExtractError(f"Not a file: {path}")
     if is_cloud_offline_path(path):
-        raise UsageError(online_only_message(path))
+        raise OnlineOnlyError(path)
     if is_index(path):
         raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
-    found, archive = classify(path)
-    chosen: Role = next((r for r in ROLES if r == role), found)
+    try:
+        found, archive = classify(path)
+        chosen: Role = next((r for r in ROLES if r == role), found)
+        facts = file_facts(path, chosen, archive)
+    except OSError as error:
+        if dataless_open_refused(error):
+            raise OnlineOnlyError(path) from error
+        raise
     resolved_origin = (
         origin
         if origin in ("lab", "generated")
@@ -77,7 +88,7 @@ def catalog_file(
         added=now(),
         user=user,
         archive=archive,
-        stats=file_facts(path, chosen, archive),
+        stats=facts,
     )
 
 
@@ -184,6 +195,7 @@ def _plan_files(
     return files
 
 
+@without_dataless_materialization()
 def apply_plan(
     plan: dict[str, Any],
     library: Path,

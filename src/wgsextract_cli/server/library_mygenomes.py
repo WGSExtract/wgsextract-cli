@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -25,7 +26,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
 )
 from wgsextract_cli.core.mygenomes.files import microarray_vendor
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
@@ -68,7 +69,9 @@ def _dataless_basename(parent: Path, name: str, info: os.stat_result) -> str | N
     return matching_name
 
 
-def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
+def canonical_file(
+    path: Path, *, refuse_dataless: bool = False
+) -> tuple[Path, os.stat_result] | None:
     """Canonical non-symlink local regular file path and stat, or None."""
     raw = os.fspath(path)
     if "\0" in raw or is_network_path(raw) or not path.is_absolute():
@@ -92,8 +95,12 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
                 return actual, finfo
             finally:
                 os.close(fd)
-        except OSError:
-            return None
+        except OSError as error:
+            if not dataless_open_refused(error):
+                return None
+            if refuse_dataless:
+                raise OnlineOnlyError(path) from error
+            # Eviction raced the lstat; fall back to directory metadata.
     parent = canonical_dir(path.parent)
     try:
         name = (

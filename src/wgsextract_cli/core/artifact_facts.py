@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Literal
 
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.paths import dataless_open_refused
 
 GENOMIC_KINDS = frozenset({"bam", "cram", "vcf", "bcf"})
 IndexState = Literal["ready", "missing", "stale", "mismatched"]
@@ -179,7 +180,9 @@ def read_header(
             return _packed_record(file, b"BCF\x02\x02", limit=limit, allow_raw=True)
         if kind in {"vcf", "raw"}:
             return _text_header(file, limit)
-    except (OSError, EOFError, ValueError, struct.error, zlib.error):
+    except (OSError, EOFError, ValueError, struct.error, zlib.error) as error:
+        if dataless_open_refused(error):
+            raise
         logging.debug(f"Unreadable header in {file}", exc_info=True)
     return None
 

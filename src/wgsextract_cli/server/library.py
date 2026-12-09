@@ -14,7 +14,9 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import (
+    dataless_open_refused,
     is_cloud_offline,
     is_reparse_link,
     stat_identity_time_ns,
@@ -273,6 +275,7 @@ def _reference_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+@without_dataless_materialization()
 def scan_library(
     guard: PathGuard,
     *,
@@ -364,12 +367,20 @@ def scan_library(
                         online_only = is_cloud_offline(entry_info) or is_cloud_offline(
                             info
                         )
-                        kind = _kind(path, allow_read=not online_only)
-                        if kind is None or (
-                            not online_only
-                            and kind == "RAW"
-                            and _header_only(path, info.st_size)
-                        ):
+                        try:
+                            kind = _kind(path, allow_read=not online_only)
+                            if (
+                                not online_only
+                                and kind == "RAW"
+                                and _header_only(path, info.st_size)
+                            ):
+                                continue
+                        except OSError as error:
+                            if not dataless_open_refused(error):
+                                raise
+                            online_only = True
+                            kind = _kind(path, allow_read=False)
+                        if kind is None:
                             continue
                         if preview and (kind != "VCF" or online_only):
                             continue

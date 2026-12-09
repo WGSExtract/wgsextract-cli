@@ -1,5 +1,6 @@
 """Filesystem paths shared by the CLI and its string-based tool boundaries."""
 
+import errno
 import ntpath
 import os
 import stat
@@ -118,6 +119,14 @@ def is_reparse_link(info: os.stat_result) -> bool:
         return False
     tag = getattr(info, "st_reparse_tag", 0)
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
+
+
+def dataless_open_refused(error: BaseException) -> bool:
+    return (
+        sys.platform == "darwin"
+        and isinstance(error, OSError)
+        and error.errno == errno.EDEADLK
+    )
 
 
 def online_only_message(path: PathInput) -> str:

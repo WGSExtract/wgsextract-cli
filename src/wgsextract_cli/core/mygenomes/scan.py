@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.mygenomes.catalog import Entry, library_root, path_key
 from wgsextract_cli.core.mygenomes.facts import file_facts
 from wgsextract_cli.core.mygenomes.files import (
@@ -37,10 +38,11 @@ from wgsextract_cli.core.mygenomes.files import (
     generated_origin,
     is_hidden,
     is_index,
+    suffix_role,
 )
 from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
 
@@ -181,7 +183,14 @@ def _found(
     except OSError:
         return None
     online_only = is_cloud_offline(info)
-    role, archive = classify(path)
+    try:
+        role, archive = classify(path)
+        facts = {} if online_only else file_facts(path, role, archive)
+    except OSError as error:
+        if not dataless_open_refused(error):
+            raise
+        online_only = True
+        role, archive, facts = suffix_role(path.name) or "other", False, {}
     recorded = origins.origin(path)
     return Found(
         path,
@@ -189,7 +198,7 @@ def _found(
         _proposed_origin(path, recorded, origin_mode, tester_root),
         archive,
         id_tokens(path.name),
-        {} if online_only else file_facts(path, role, archive),
+        facts,
         info.st_size,
         catalogued.get(path_key(path), ""),
         online_only=online_only,
@@ -456,6 +465,7 @@ def group_found(
     return _finish_proposals(proposals, focus or set())
 
 
+@without_dataless_materialization()
 def scan(
     paths: list[Path],
     known: list[Entry],

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import BinaryIO, Literal
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
@@ -22,7 +23,7 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.naming import id_tokens
 from wgsextract_cli.core.mygenomes.scan import Found, Proposal, group_found
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline
 
 from .library import _id, _kind, _linked, _reference_roots
 from .library_browse import (
@@ -36,6 +37,7 @@ from .library_browse import (
     _file_version,
     _fingerprint,
     _is_cloud_reparse,
+    _online_only,
     _open_file,
     _same_file,
     _selection,
@@ -196,6 +198,7 @@ def _proposal_to_wire(
     return wire
 
 
+@without_dataless_materialization()
 def scan_folder(
     guard: PathGuard,
     browse_guard: PathGuard,
@@ -389,13 +392,15 @@ def scan_folder(
                                 file_id=_id(actual_path),
                                 online_only=online_only,
                             )
-                        except (OSError, ValueError, RequestError):
+                        except (OSError, ValueError, RequestError) as error:
+                            if dataless_open_refused(error):
+                                raise _online_only(item.name) from error
                             continue
                     subdirs.sort(key=lambda pair: pair[0])
                     for _, child_parts in subdirs:
                         queue.append((child_parts, depth + 1))
-        except RequestError:
-            if dir_parts == start_parts:
+        except RequestError as error:
+            if dir_parts == start_parts or error.code == "file_online_only":
                 raise
             continue
         except OSError:

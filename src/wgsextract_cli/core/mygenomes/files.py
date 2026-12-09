@@ -19,7 +19,7 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
-from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.paths import dataless_open_refused, is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
@@ -148,7 +148,9 @@ def _zip_member(path: Path) -> str | None:
     try:
         with path.open("rb") as stream:
             return _zip_member_stream(stream, path.name)
-    except OSError:
+    except OSError as error:
+        if dataless_open_refused(error):
+            raise
         return None
 
 
@@ -183,7 +185,9 @@ def _prefix(path: Path) -> str:
     try:
         with path.open("rb") as stream:
             return _prefix_from_stream(stream, path.name)
-    except OSError:
+    except OSError as error:
+        if dataless_open_refused(error):
+            raise
         return ""
 
 
