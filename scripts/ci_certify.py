@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -653,48 +653,104 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
         raise ValueError(f"Checkout must match the pushed release tag {tag}")
 
 
-def certify_release_tag(tag: str, workers: int) -> None:
+def run_release_suite(
+    sha: str, workers: int, *, stream_output: bool = False
+) -> tuple[str, str]:
+    validate_environments(
+        required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
+    )
+    pixi = ["pixi", "run", "--no-install"]
+    commands = [
+        *platform_commands(RELEASE_MACOS, "all", False),
+        [*pixi, "package-smoke"],
+        [
+            *pixi,
+            "wgsextract",
+            "benchmark",
+            "--dataset",
+            "real",
+            "--profile",
+            "smoke",
+        ],
+        [
+            *pixi,
+            "pytest",
+            "tests/test_smoke_real_full.py",
+            "--ci-require-real-data",
+        ],
+    ]
+    return run_layer(
+        RELEASE_MACOS,
+        commands,
+        sha,
+        workers,
+        clean_pytest_env=True,
+        stream_output=stream_output,
+    )
+
+
+def certify_release_tag(
+    tag: str,
+    workers: int,
+    *,
+    remote: str | None = None,
+    remote_config: Path = Path("config.toml"),
+) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+    from scripts.ci_certify_macos import certify_macos_build_gates
+    from scripts.ci_certify_remote import (
+        REPOSITORY,
+        remote_certification_host,
+        remote_release_layer,
+    )
+
     if not re.fullmatch(RELEASE_TAG_PATTERN, tag):
         raise ValueError("Expected a release tag vX.Y.Z")
-    if host_platform() != RELEASE_MACOS:
+    if not remote and host_platform() != RELEASE_MACOS:
         raise ValueError("Release tag certification requires native macOS ARM64")
     repository = certification_repository()
     sha = git("rev-parse", "HEAD")
     validate_release_tag(repository, tag, sha)
     require_writer(repository)
 
-    def operation() -> tuple[str, str]:
-        validate_environments(
-            required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
-        )
-        pixi = ["pixi", "run", "--no-install"]
-        commands = [
-            *platform_commands(RELEASE_MACOS, "all", False),
-            [*pixi, "package-smoke"],
-            [
-                *pixi,
-                "wgsextract",
-                "benchmark",
-                "--dataset",
-                "real",
-                "--profile",
-                "smoke",
-            ],
-            [
-                *pixi,
-                "pytest",
-                "tests/test_smoke_real_full.py",
-                "--ci-require-real-data",
-            ],
-        ]
-        summary, log = run_layer(
-            RELEASE_MACOS, commands, sha, workers, clean_pytest_env=True
-        )
+    def verify_tag() -> None:
         validate_release_tag(repository, tag, sha)
-        return macos_release_description(tag, summary), log
 
-    summary, log = publish_certification(repository, sha, RELEASE_MACOS, operation)
-    print(f"{RELEASE_MACOS}: {summary} (log {log})")
+    def certify_suite(operation: Callable[[], tuple[str, str]]) -> None:
+        def attestation() -> tuple[str, str]:
+            summary, log = operation()
+            verify_tag()
+            return macos_release_description(tag, summary), log
+
+        summary, log = publish_certification(
+            repository, sha, RELEASE_MACOS, attestation
+        )
+        print(f"{RELEASE_MACOS}: {summary} (log {log})")
+
+    if remote:
+        if repository != REPOSITORY:
+            raise ValueError("Unsupported remote certification repository")
+        hosts = [
+            host
+            for host in hosts_for(remote, remote_config)
+            if host.platform == RELEASE_MACOS
+        ]
+        if not hosts:
+            raise ValueError("Release tag certification requires native macOS ARM64")
+        with remote_certification_host(hosts) as host:
+            builds_ok = certify_macos_build_gates(
+                repository, sha, workers, verify_tag, host=host
+            )
+            certify_suite(
+                lambda: remote_release_layer(sha, RELEASE_MACOS, workers, host)
+            )
+    else:
+        builds_ok = certify_macos_build_gates(repository, sha, workers, verify_tag)
+        certify_suite(lambda: run_release_suite(sha, workers))
+    if not builds_ok:
+        raise ValueError(
+            "One or more macOS build gates were not certified; hosted CI covers them"
+        )
 
 
 def main() -> None:
@@ -717,9 +773,14 @@ def main() -> None:
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     if args.release_tag:
-        if args.remote or args.prepared_only:
-            parser.error("--release-tag runs on the local macOS certification host")
-        certify_release_tag(args.release_tag, args.workers)
+        if args.prepared_only:
+            parser.error("--release-tag always requires prepared CLI environments")
+        certify_release_tag(
+            args.release_tag,
+            args.workers,
+            remote=args.remote,
+            remote_config=args.remote_config,
+        )
         return
     repository, pr, sha = pr_head()
     if args.remote:

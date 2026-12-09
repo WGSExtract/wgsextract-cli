@@ -76,44 +76,69 @@ publishes only after preflight passes.
    to pin the exact candidate while main keeps moving.
 
    To use the MacBook certification host for a manual Release dispatch, certify
-   the existing tag before dispatching `release.yml` from `main`. In a clean,
-   prepared checkout on the native macOS ARM64 host:
+   the existing tag before dispatching `release.yml` from `main`. In a clean
+   controller checkout, register the Apple Silicon host as described in
+   [Remote certification on owned hosts](ci_routing.md#remote-certification-on-owned-hosts),
+   then run:
 
    ```sh
    git fetch origin tag vX.Y.Z
    git switch --detach vX.Y.Z
-   just certify --release-tag vX.Y.Z
+   just certify --release-tag vX.Y.Z --remote macos-arm64
    ```
+
+   The controller needs GitHub write permission; the Mac needs no GitHub
+   credentials. The remote build and test commands run under `agent-coord`.
+   If running directly on a prepared Mac with GitHub access, omit `--remote`
+   and reserve the build resources yourself: allow three cores in addition to
+   `--workers` for HTSlib's nested build (seven cores with the default four workers).
+
+   Prepare full Xcode, CMake, `samtools`, Pixi and Python 3.11 or newer
+   (`python3`) on the Mac's SSH PATH. Check `xcode-select --print-path`;
+   select full Xcode with `xcode-select`
+   or set `DEVELOPER_DIR` for the worker if it points at Command Line Tools.
+   The build scripts set `SDKROOT` to the selected Xcode's macOS SDK. The
+   aligners and DeepVariant keep the hosted deployment targets (macOS 13 and
+   14 respectively), including when using a newer SDK. DeepVariant downloads
+   the WGS weights from the last published macOS DeepVariant release and
+   checks `native/deepvariant/weights-sha256.txt` before building. It never
+   reconverts weights. The certifier checks that `convert_weights.py` and the
+   pinned `DEEPVARIANT_IMAGE` match the successful hosted run named in the
+   weights release notes. Missing provenance or inputs, conversion input
+   changes, or a missing or mismatched asset leave the gate to hosted CI.
+
+   Prepare the locked environments and reference inputs as in
+   [Certifying a PR](ci_routing.md#certifying-a-pr) in the tag's worker checkout
+   (`~/src/wgsextract-cli/scratch/certify-<sha>` for SSH). The tag command
+   runs the full macOS CLI suite, package smoke, and real-data benchmark and
+   tests. The benchmark may download the public release-backed dataset.
+   The full suite also needs the prepared `imputation` environment.
+   Wait for `local-ci/macos-arm64` to succeed to avoid running the hosted CLI
+   gates. A PR certification does not count. The native build certifications
+   are independent: a missing CLI environment does not invalidate a passed
+   build gate. The automatic Release run after merge doesn't wait for
+   certification. Leave that run alone; if a retry is needed, certify the
+   tag before dispatching the retry. Tags predating release certification
+   use hosted macOS.
 
    Before a manual Release dispatch or preflight rerun, use the
    [macOS dispatch precheck](ci_routing.md#macos-runner-budget) to avoid
    competing with already-routed hosted jobs.
 
-   Prepare the locked environments and reference inputs as in
-   [Certifying a PR](ci_routing.md#certifying-a-pr). The tag command runs the
-   full macOS suite, package smoke, and real-data benchmark and tests. The
-   benchmark uses the public release-backed dataset and may download it.
-   The full suite also needs the prepared `imputation` environment.
-   Wait for `local-ci/macos-arm64` to succeed on the tagged commit before
-   dispatching. A PR certification does not count: it may have run only selected
-   tests. The automatic Release run after merge does not wait for certification:
-   if it finds no valid status when preflight selects gates, it uses hosted
-   macOS. Leave that run alone; if a retry is needed, certify the tag before
-   dispatching the retry. Tags predating `--release-tag` use hosted macOS.
-
    Release dispatches the following workflows against that tag and checks
    the returned run IDs and commit SHA. All dispatched gates must finish
    successfully. A current, successful certification from an authorized
-   repository writer covers `macos_ci.yml` and the macOS leg of `cli_smoke.yml`
-   only. Linux and Windows smoke and all artifact builds and Install Lab
-   remain hosted. Missing, invalid or unsuccessful certification uses the
-   full hosted gates. To avoid competing for hosted macOS runners, Release
+   repository writer for the full macOS CLI suite covers `macos_ci.yml` and
+   the macOS leg of `cli_smoke.yml`. Linux and Windows smoke, the builds that
+   produce the published release artifacts, and Install Lab remain hosted.
+   Missing, invalid or unsuccessful certification leaves the corresponding
+   gates hosted. To avoid competing for hosted macOS runners, Release
    starts with CLI smoke
    and dispatches the other macOS-using workflows one at a time as each
    succeeds. Workflows without macOS jobs run in parallel. On retry it
    waits for any still-running macOS gates on that tag. Before publishing,
    Release verifies that the smoke attempt has not changed and rechecks the
-   local status if it was used. If GitHub confirms that the only unsuccessful
+   local statuses it relied on. If GitHub confirms that the only unsuccessful
    job in a macOS gate was cancelled before a hosted runner was assigned, Release
    retries that job once in the same run. The preflight controller has a
    six-hour limit.
@@ -134,21 +159,27 @@ publishes only after preflight passes.
 
    The macOS build gates (`macos_aligners.yml`, `macos_deepvariant.yml`,
    `macos_clair3.yml`) build and test only; the release ships none of their
-   output. One that hasn't passed on the tag still needs no dispatch when a
-   successful first-party run of it, on any commit, had the same build inputs
-   as the tag: the sources and
-   recipes it builds (`native/` apart from `native/deepvariant/` and
+   output. `just certify --release-tag` skips a gate if it has a valid local
+   status on the tagged commit or a successful first-party run with the same
+   build inputs, and prints which evidence it reused. Otherwise the Mac runs
+   the hosted build and test commands and reports `local-ci/macos_aligners`,
+   `local-ci/macos_deepvariant` or `local-ci/macos_clair3` on the exact commit.
+   Each status records the input hash and the Mach-O minimum OS (`minos`). The
+   aligner values are in BWA, BWA-MEM2, bwa-mem3 and minimap2 order. Clair3
+   reports `n/a` only after unpacking the built Conda package and checking
+   that it ships no Mach-O files.
+
+   Release preflight accepts either a valid matching local status or a
+   successful first-party run with the same build inputs on any commit. It
+   dispatches the hosted gate if neither is available. The hash covers the
+   sources and recipes (`native/` apart from `native/deepvariant/` and
    `native/clair3/` for the aligners, `native/deepvariant/` and
    `native/tests/` for DeepVariant, `packaging/wgse-clair3/` and `native/clair3/`
-   for Clair3), `LICENSE`, the workflow file and the local actions it uses.
-   Markdown files aren't build inputs. The runner image, Homebrew packages and
-   the Clair3 channel solve aren't part of the match, and a matching run can be
-   of any age, so a match shows the inputs built then, not that they build
-   today. The log names the run that satisfied each gate. So with local
-   certification (`just certify --release-tag`),
-   the only hosted macOS jobs left are GUI distribution's macOS build (the
-   signed app) and Install Lab's macOS jobs, plus the build gates when their
-   inputs changed.
+   for Clair3), `LICENSE`, the workflow, shared build scripts and local actions.
+   Markdown, the runner image, Homebrew packages and the Clair3 channel solve
+   aren't part of the match. A successful run can be of any age: a match
+   shows that the inputs built then, not that they build today. The preflight
+   log names the evidence that satisfied each build gate.
 
    The gates:
 

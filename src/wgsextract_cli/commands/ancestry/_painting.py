@@ -242,23 +242,22 @@ def run(
     genotypes: Genotypes,
     reference: ancestry_reference.AncestryReference,
     regions: ancestry_reference.RegionalReference,
-    regional: ancestry.Projection,
     path: Path,
     chip: tuple[ancestry_reference.PaintingReference, Genotypes] | None = None,
 ) -> str:
-    """Paint with the supervised groups of the regional view (``regional``
-    is the sample's fit to its regions), write the segment table at
-    ``path``, record its metrics and return the card section. ``chip`` is
-    the chip reference and the sample's genotypes at its sites: painting
-    uses them, and the global shares still come from the base sites."""
+    """Paint with the supervised groups of ``regions``, the v1 regional view
+    (which matches the base reference row for row; the report's v2 view has
+    no chip reference), write the segment table at ``path``, record its
+    metrics and return the card section. ``chip`` is the chip reference and
+    the sample's genotypes at its sites: painting uses them, and the global
+    shares that are its prior still come from the base sites."""
     if view == REGIONS:
         frequencies, components = regions.frequencies(), regions.components()
-        proportions = regional.proportions
     else:
         frequencies, components = continental_groups(regions)
-        proportions = ancestry.project(
-            frequencies[genotypes.rows], genotypes.likelihoods, bootstrap=0
-        ).proportions
+    proportions = ancestry.project(
+        frequencies[genotypes.rows], genotypes.likelihoods, bootstrap=0
+    ).proportions
     if chip is None:
         result = paint_sample(view, genotypes, reference, frequencies, proportions)
         sites = "base"

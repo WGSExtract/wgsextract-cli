@@ -252,6 +252,7 @@ def _ancestry_status(reflib: str) -> dict[str, Any]:
     path = ancestry_reference.path(reflib)
     regions = ancestry_reference.regions_path(reflib)
     painting = ancestry_reference.painting_path(reflib)
+    painting_regions = ancestry_reference.painting_regions_path(reflib)
     return {
         "installed": read_scope.may_follow(path)
         and ancestry_reference.installed(reflib),
@@ -267,6 +268,12 @@ def _ancestry_status(reflib: str) -> dict[str, Any]:
             "installed": read_scope.may_follow(painting)
             and ancestry_reference.painting_installed(reflib),
             "file": str(painting),
+        },
+        # The v1 regional view painting paints with (#2488).
+        "paintingRegions": {
+            "installed": read_scope.may_follow(painting_regions)
+            and ancestry_reference.painting_regions_installed(reflib),
+            "file": str(painting_regions),
         },
     }
 

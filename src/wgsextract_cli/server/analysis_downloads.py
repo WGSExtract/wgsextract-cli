@@ -278,12 +278,16 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
         ]
         if params.paint:
-            files.append(
+            files += [
+                (
+                    ancestry_reference.PAINTING_REGIONS_URL,
+                    ancestry_reference.painting_regions_path(library),
+                ),
                 (
                     ancestry_reference.PAINTING_URL,
                     ancestry_reference.painting_path(library),
-                )
-            )
+                ),
+            ]
         return files
     if isinstance(params, LineageMtParams):
         return _mt_files(params)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
 
 def flag(query: dict[str, list[str]], name: str) -> bool:
     return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
+
+
+def wait_seconds(query: dict[str, list[str]]) -> float:
+    try:
+        seconds = float(query.get("wait", ["0"])[-1])
+        if not math.isfinite(seconds):
+            raise ValueError
+    except ValueError:
+        raise RequestError(400, "usage", "wait must be a number of seconds.") from None
+    return min(max(seconds, 0.0), MAX_WAIT_SECONDS)
 
 
 def list_jobs(

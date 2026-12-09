@@ -11,7 +11,6 @@
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
-  import FolderScanPanel from "./routes/library/FolderScanPanel.svelte";
   import {
     buildReference,
     fileDepth,
@@ -63,9 +62,6 @@
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
   let picking = $state(false);
-  let scanning = $state(false);
-  let scanBusy = $state(false);
-  let scanHeading = $state<HTMLElement>();
   let scanningFolder = $state(false);
   let creatingPerson = $state(false);
   let createdPerson = $state<{ id: string; name: string }>();
@@ -84,7 +80,7 @@
   const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
-  const intakeBusy = $derived(saving || refreshing || (scanning && scanBusy));
+  const intakeBusy = $derived(saving || refreshing);
   const canSave = $derived(
     !intakeBusy &&
       !requiresReview &&
@@ -151,7 +147,6 @@
 
   async function pick(mode: "files" | "folder") {
     if (intakeBusy) return;
-    scanning = false;
     scanningFolder = false;
     pickerMode = mode;
     picking = true;
@@ -162,17 +157,7 @@
   function openFolderScan() {
     if (intakeBusy) return;
     picking = false;
-    scanning = false;
     scanningFolder = true;
-  }
-
-  async function openScan() {
-    if (intakeBusy) return;
-    picking = false;
-    scanningFolder = false;
-    scanning = true;
-    await tick();
-    scanHeading?.focus();
   }
 
   function drag(event: DragEvent) {
@@ -365,16 +350,6 @@
       </button>
       <button
         class="ui-button"
-        data-kind="quiet"
-        data-size="small"
-        type="button"
-        disabled={intakeBusy}
-        onclick={openScan}
-      >
-        {message("next.library.scan.action")}
-      </button>
-      <button
-        class="ui-button"
         data-size="small"
         type="button"
         disabled={intakeBusy}
@@ -405,23 +380,6 @@
         {text.openNamedPerson(createdPerson.name)}
       </a>
     </p>
-  {/if}
-  {#if scanning}
-    <FolderScanPanel
-      signal={scope.signal}
-      {people}
-      {version}
-      locked={saving || refreshing}
-      bind:heading={scanHeading}
-      {refresh}
-      onBusyChange={(next: boolean) => {
-        scanBusy = next;
-      }}
-      close={() => {
-        scanning = false;
-        scanBusy = false;
-      }}
-    />
   {/if}
   {#if creatingPerson}
     <LibraryDialog

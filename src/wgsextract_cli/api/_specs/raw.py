@@ -211,3 +211,58 @@ class RawFromFastaParams(Params):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
         yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RawInfoParams(Params):
+    """Inspect a diploid consensus FASTA (``.dfna`` / ``.dfna.gz``): header
+    provenance, build, index readiness, and (with ``--detailed``) per-contig
+    callability, heterozygosity, indels, sex inference, integrity checks, and
+    an HTML summary.
+    """
+
+    COMMAND = "raw info"
+
+    input: Path = input_param(
+        "Input diploid consensus FASTA file (.dfna, .dfna.gz, or .dfna.bgz)."
+    )
+    detailed: bool = param(
+        False,
+        help="Scan all contigs for base composition, heterozygosity, indels, "
+        "sex inference, integrity checks, and HTML report.",
+        action="store_true",
+    )
+    ref: Path | None = ref_param()
+    verify_md5: bool = param(
+        False,
+        help="Verify each contig's [M5=...] header tag against --ref (implies --detailed).",
+        action="store_true",
+    )
+    html: bool = param(
+        True,
+        help="Write a standalone HTML report in --detailed mode (default: on).",
+        action="boolean_optional",
+    )
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def detailed_html_folder(self) -> Path:
+        """Default destination for detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
+        if self.outdir is not None:
+            return absolute_path(self.outdir)
+        parent = absolute_path(self.input).parent
+        if parent.name.lower() in {"wgsev6", "wgse"}:
+            return parent
+        return parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        if (self.detailed or self.verify_md5) and self.html and self.outdir is None:
+            yield "outdir", self.detailed_html_folder()
+        if self.verify_md5:
+            yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)

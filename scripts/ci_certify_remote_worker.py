@@ -10,7 +10,7 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.ci_certifications import CertificationTestFailure  # noqa: E402
+from scripts.ci_certifications import RELEASE_MACOS, CertificationTestFailure  # noqa: E402
 from scripts.ci_certify import (  # noqa: E402
     generic_commands,
     git,
@@ -19,6 +19,7 @@ from scripts.ci_certify import (  # noqa: E402
     platform_commands,
     required_environments,
     run_layer,
+    run_release_suite,
 )
 from scripts.ci_certify_inputs import validate_environments, validate_reference  # noqa: E402
 from scripts.ci_certify_ssh import RESULT  # noqa: E402
@@ -105,9 +106,11 @@ def main() -> int:
         parser.add_argument(argument)
     parser.add_argument("workers", type=int)
     parser.add_argument("--prepared-only", action="store_true")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--weights-url", default="")
     args = parser.parse_args()
     sha, base, name, platform = args.sha, args.base, args.layer, args.platform
-    result = {
+    result: dict[str, str | bool] = {
         "sha_before": "",
         "sha_after": "",
         "base": base,
@@ -117,12 +120,37 @@ def main() -> int:
     }
     code = 2
     try:
-        if name not in {platform, "generic"}:
-            raise ValueError(f"Unsupported remote layer {name}")
         result["sha_before"] = verify_checkout(sha, platform)
-        execute(
-            sha, base, name, platform, args.workers, prepared_only=args.prepared_only
-        )
+        if args.release:
+            from scripts.ci_certify_macos import run_macos_build_gate
+
+            if platform != RELEASE_MACOS or base != sha:
+                raise ValueError(
+                    "Remote release certification requires native macOS ARM64"
+                )
+            result["release"] = True
+            if name == RELEASE_MACOS:
+                summary, _ = run_release_suite(sha, args.workers, stream_output=True)
+            else:
+                summary, _ = run_macos_build_gate(
+                    sha,
+                    name,
+                    args.workers,
+                    weights_url=args.weights_url,
+                    stream_output=True,
+                )
+            result["summary"] = summary
+        else:
+            if name not in {platform, "generic"}:
+                raise ValueError(f"Unsupported remote layer {name}")
+            execute(
+                sha,
+                base,
+                name,
+                platform,
+                args.workers,
+                prepared_only=args.prepared_only,
+            )
         result["state"], code = "success", 0
     except CertificationTestFailure as error:
         print(error, flush=True)

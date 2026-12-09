@@ -22,11 +22,17 @@ from .library_photo import (
 )
 from .library_scan_http import (
     IMPORT_PATH,
-    SCAN_PATH,
     import_folder_route,
     move_file_person_route,
     scan_folder_route,
     set_file_origin_route,
+)
+from .library_scan_jobs import (
+    SCAN_PATH,
+    SCAN_STATUS_PATH,
+    cancel_deep_scan,
+    deep_scan_status,
+    library_scan_openapi,
 )
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
 from .operations import RequestError
@@ -40,7 +46,6 @@ BROWSE_PATH = "/v1/browse"
 LIBRARY_PATH = "/v1/library"
 MUTATION_PREFIX = f"{LIBRARY_PATH}/"
 REGISTER_PATH = f"{MUTATION_PREFIX}register"
-FOLDER_SCAN_PATH = f"{MUTATION_PREFIX}folder-scan"
 _PERSON = f"{MUTATION_PREFIX}people"
 _FILE = f"{MUTATION_PREFIX}files"
 _PERSON_ID = "[a-f0-9]{32}(?:[a-f0-9]{32})?"
@@ -118,42 +123,6 @@ def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) 
     server = http.server
     http._send_json(
         200, server.library_registry.register(data, server.guard, server.browse_guard)
-    )
-
-
-def _folder_scan(
-    http: Handler, match: re.Match[str], query: dict[str, list[str]]
-) -> None:
-    from .library_scan import scan_folder
-
-    server = http.server
-    if not server.loopback:
-        raise RequestError(
-            403, "library_read_only", "Scanning folders requires a local server."
-        )
-    if not server.token:
-        raise RequestError(
-            401, "unauthorized", "Scanning folders requires a server token."
-        )
-    if query:
-        raise RequestError(
-            400, "usage", "Scanning folders accepts a JSON body, not a query."
-        )
-    data = read_json_body(http)
-    if (
-        not isinstance(data, dict)
-        or set(data) != {"root", "path"}
-        or not isinstance(root := data["root"], str)
-        or not 1 <= len(root) <= 4096
-        or not isinstance(path := data["path"], str)
-        or len(path) > 4096
-    ):
-        raise RequestError(400, "usage", "Choose an allowed folder to scan.")
-    http._send_json(
-        200,
-        scan_folder(
-            server.guard, server.browse_guard, server.library_registry, root, path
-        ),
     )
 
 
@@ -408,7 +377,7 @@ def _set_file_origin(
 
 def _scan(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
     data = _read_mutation(http, query)
-    http._send_json(200, scan_folder_route(http, data))
+    http._send_json(*scan_folder_route(http, data))
 
 
 def _import(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -436,8 +405,9 @@ LIBRARY_ROUTES = (
     ("GET", BROWSE_PATH, _browse),
     ("POST", REGISTER_PATH, _register),
     ("POST", SCAN_PATH, _scan),
+    ("GET", SCAN_STATUS_PATH, deep_scan_status),
+    ("DELETE", SCAN_STATUS_PATH, cancel_deep_scan),
     ("POST", IMPORT_PATH, _import),
-    ("POST", FOLDER_SCAN_PATH, _folder_scan),
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
     ("POST", _PERSON, _create_person),
@@ -617,28 +587,6 @@ def library_paths(
                 },
             },
         },
-        FOLDER_SCAN_PATH: {
-            "post": {
-                "operationId": "scan_library_folder_tree",
-                "summary": "Recursively scan an allowed folder into grouped person and file proposals",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/LibraryFolderScanRequest"
-                            }
-                        }
-                    },
-                },
-                "responses": {
-                    "200": response(
-                        "Proposed people and genome files", "LibraryFolderScanResult"
-                    ),
-                    **errors(400, 401, 403, 404, 411, 413, 415, 503),
-                },
-            },
-        },
         _PERSON: {
             "post": {
                 "operationId": "create_library_person",
@@ -750,28 +698,7 @@ def library_paths(
                 },
             }
         },
-        SCAN_PATH: {
-            "post": {
-                "operationId": "scan_library_folder",
-                "summary": "Scan a local folder into proposed people and file origins",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/LibraryScanRequest"
-                            }
-                        }
-                    },
-                },
-                "responses": {
-                    "200": response(
-                        "Proposed entries and file origins", "LibraryScanResult"
-                    ),
-                    **json_errors,
-                },
-            }
-        },
+        **library_scan_openapi(response, errors),
         IMPORT_PATH: {
             "post": {
                 "operationId": "import_library_plan",

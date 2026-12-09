@@ -28,12 +28,9 @@ jobs:
         uses: ./.github/actions/setup-pixi
         with:
           install: "false"
-      - name: Build and test the code-only package
-        run: |
-          pixi exec --spec rattler-build==0.77.0 -- rattler-build build \
-            --no-build-id -c conda-forge -c bioconda \
-            --recipe-dir packaging/wgse-clair3 --target-platform osx-arm64 \
-            --output-dir out/conda
+      - name: Build and test
+        run: bash scripts/macos-build/clair3.sh "$PWD/out" "$(sysctl -n hw.ncpu)"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-clair3

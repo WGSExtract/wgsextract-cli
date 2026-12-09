@@ -116,6 +116,10 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--emit-nocall-blocks",
         "--no-verify-md5",
     ),
+    "raw info": (
+        "--verify-md5",
+        "--no-html",
+    ),
     **{
         f"mygenomes {name}": ("--mygenomes-library",)
         for name in ("list", "show", "scan", "import", "remove", "set")

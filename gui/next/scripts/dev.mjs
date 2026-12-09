@@ -197,20 +197,24 @@ try {
                   request.headers.origin === `http://127.0.0.1:${activePort}` &&
                   request.headers["content-type"] === "application/json"));
             const mutation =
-              /^\/v1\/library\/(?:register|scan|import|folder-scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
+              /^\/v1\/library\/(?:register|scan|import|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
                 request.url
               );
             const removableOutputs = /^\/v1\/library\/people\/[a-f0-9]{32}(?:[a-f0-9]{32})?\/removable-outputs$/.test(
               request.url
             );
+            const deepScan = /^\/v1\/library\/scan\/[a-f0-9]{32}$/.test(request.url);
             const libraryWrite =
               ((request.method === "POST" && mutation && request.headers["content-type"] === "application/json") ||
-                (request.method === "DELETE" && route === "/v1/library/suggest")) &&
+                (request.method === "DELETE" && (route === "/v1/library/suggest" || deepScan))) &&
               request.headers.origin === `http://${request.headers.host}`;
             const editing =
               values["library-edits"] &&
               ((request.method === "GET" &&
-                (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1" || removableOutputs)) ||
+                (route === "/v1/browse" ||
+                  request.url === "/v1/library?include_unlisted=1" ||
+                  removableOutputs ||
+                  deepScan)) ||
                 libraryWrite);
             if (
               (knownRead || editing || guided || mockEstimate || testJob) &&

@@ -32,12 +32,23 @@ Steps:
   Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
 - ``validate-regions``: leave-one-out and held-out fits against the regions,
   written to ``regions-validation.json``.
+- ``regions-v2 --base FILE --regions-v1 FILE --aadr DIR --sgdp-metadata FILE``:
+  the wider regional view (regions.py). Keeps v1's regions with their
+  published frequencies and adds the ones the AADR Human Origins present-day
+  samples support, at the sites the two panels share, so the file names its
+  own rows into the base reference. ``--sgdp-metadata`` is needed for that
+  release's per-individual access gate.
+- ``validate-regions-v2 --regions-v2 FILE ...``: leave-one-out fits for the
+  new regions, written to ``regions-v2-validation.json``. Add ``--bootstrap``
+  for interval widths.
 - ``dense --phased DIR --sites FILE --regions-file FILE --config FILE``:
   chromosome painting's chip reference (dense.py): each region's frequencies at
   the chip templates' sites, from gnomAD's phased HGDP+1KG genotypes.
 
-The data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
-released by gnomAD without access restrictions under CC0 1.0.
+The base data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
+released by gnomAD without access restrictions under CC0 1.0. The v2 view also
+uses the AADR Human Origins release; which of its contributing studies the
+panel may use, and why, is recorded in ``docs/ancestry-regions-sources.md``.
 """
 
 from __future__ import annotations
@@ -307,7 +318,7 @@ def main() -> None:
         "step",
         choices=(
             "fetch", "export", "prepare", "train", "package", "regions",
-            "validate-regions", "dense",
+            "validate-regions", "regions-v2", "validate-regions-v2", "dense",
         ),
     )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
@@ -317,6 +328,21 @@ def main() -> None:
     parser.add_argument("--config", type=Path, help="Local FASTA config for package")
     parser.add_argument(
         "--base", type=Path, help="The package step's .npz, for the regions step"
+    )
+    parser.add_argument(
+        "--regions-v1", type=Path, help="The published v1 regions .npz, for regions-v2"
+    )
+    parser.add_argument(
+        "--aadr", type=Path, help="Directory holding the AADR Human Origins release"
+    )
+    parser.add_argument(
+        "--sgdp-metadata", type=Path, help="SGDP_metadata.txt, for its access gate"
+    )
+    parser.add_argument(
+        "--regions-v2", type=Path, help="The regions-v2 step's .npz, to validate"
+    )
+    parser.add_argument(
+        "--bootstrap", type=int, default=0, help="Bootstrap replicates for intervals"
     )
     parser.add_argument("--phased", type=Path, help="Phased BCFs, for the dense step")
     parser.add_argument(
@@ -340,6 +366,47 @@ def main() -> None:
         from scripts.ancestry_reference.regions import build_regions
 
         build_regions(args.work, args.base)
+    elif args.step == "regions-v2":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--regions-v1", args.regions_v1),
+                ("--aadr", args.aadr),
+                ("--sgdp-metadata", args.sgdp_metadata),
+            )
+            if value is None or not value.exists()
+        ]
+        if missing:
+            parser.error(f"regions-v2 requires {', '.join(missing)}")
+        from scripts.ancestry_reference.regions import build_regions_v2
+
+        build_regions_v2(
+            args.base, args.regions_v1, args.aadr, args.sgdp_metadata, args.work
+        )
+    elif args.step == "validate-regions-v2":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--regions-v2", args.regions_v2),
+                ("--aadr", args.aadr),
+                ("--sgdp-metadata", args.sgdp_metadata),
+            )
+            if value is None or not value.exists()
+        ]
+        if missing:
+            parser.error(f"validate-regions-v2 requires {', '.join(missing)}")
+        from scripts.ancestry_reference.regions import validate_regions_v2
+
+        validate_regions_v2(
+            args.regions_v2,
+            args.base,
+            args.aadr,
+            args.sgdp_metadata,
+            args.threads,
+            args.bootstrap,
+        )
     elif args.step == "validate-regions":
         from scripts.ancestry_reference.regions import validate_regions
 

@@ -563,11 +563,16 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
-    if params.paint and regions is None:
+    # Painting keeps v1's 37 regions; see ancestry_reference's docstring.
+    paint_regions = (
+        ancestry_reference.load_painting_regions(reflib, cancel=cancel_event())
+        if params.paint
+        else None
+    )
+    if params.paint and paint_regions is None:
         raise WGSExtractError(
-            "--paint needs the regional view, whose supervised groups it paints "
-            "with; run 'wgsextract ref ancestry --install' (or add --download) "
-            "to add it."
+            "--paint needs the regions it paints with; run 'wgsextract ref "
+            "ancestry --install' (or add --download) to add them."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -608,6 +613,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:
         result.add_input(regions.path, "ancestry_regions_reference")
+    if paint_regions is not None:
+        result.add_input(paint_regions.path, "ancestry_painting_regions_reference")
     if fasta:
         result.set_reference(fasta)
     n = len(genotypes.rows)
@@ -632,18 +639,36 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         for k, projection in projections.items()
     ]
     if regions is not None:
-        logging.info(f"Estimating regional proportions from {n:,} sites...")
-        views.append((
-            REGIONS_VIEW,
-            ancestry.project(
-                regions.frequencies()[genotypes.rows],
-                genotypes.likelihoods,
-                bootstrap=params.bootstrap,
-            ),
-            regions.components(),
-        ))  # fmt: skip
-    else:
-        logging.info("No regional view; 'wgsextract ref ancestry --install' adds it.")
+        p_regions, used = regions.select(genotypes.rows)
+        regional = int(used.sum())
+        if regional < MIN_SITES:
+            logging.warning(
+                f"Skipping the regional view: it shares only {regional:,} sites "
+                f"with this file ({MIN_SITES:,} are needed). The K=7 and K=12 "
+                "views are unaffected."
+            )
+        else:
+            if regional < WARN_SITES:
+                logging.warning(
+                    f"The regional view has {regional:,} sites here (under "
+                    f"{WARN_SITES:,}), so its intervals are wide; read a group of "
+                    "neighbouring regions together."
+                )
+            logging.info(f"Estimating regional proportions from {regional:,} sites...")
+            views.append((
+                REGIONS_VIEW,
+                ancestry.project(
+                    p_regions,
+                    genotypes.likelihoods[used],
+                    bootstrap=params.bootstrap,
+                ),
+                regions.components(),
+            ))  # fmt: skip
+    if regions is None:
+        logging.info(
+            "The regional view isn't installed; run 'wgsextract ref ancestry "
+            "--install' (or add --download) to add it."
+        )
     with (
         atomic_output(table) as staged,
         open(staged, "w", encoding="utf-8", newline="\n") as f,
@@ -700,13 +725,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.set_details({"reference_populations": populations})
     _report(views, genotypes, n)
     painted = ""
-    if params.paint and regions is not None:
+    if params.paint and paint_regions is not None:
         painted = _painting.run(
             params.paint,
             genotypes,
             reference,
-            regions,
-            views[-1][1],  # the regional view, the last one
+            paint_regions,
             outdir / f"{stem}.painting.tsv",
             chip,
         )

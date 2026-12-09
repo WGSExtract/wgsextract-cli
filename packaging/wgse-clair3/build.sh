@@ -18,3 +18,11 @@ rm "$PREFIX/bin/wgse-clair3.bak"
 ln -s ../../bin/libclair3.so "$destination/libclair3.so"
 ln -s ../../bin/libclair3.cpython-311-darwin.so "$destination/libclair3.cpython-311-darwin.so"
 ln -s ../../bin/longphase "$destination/longphase"
+
+# This package is code-only. Do not follow symlinks to binaries owned by
+# dependencies; those are not built or attested by this recipe.
+file_types=$(find "$PREFIX" -type f -exec file -b {} +)
+if grep 'Mach-O' <<< "$file_types"; then
+    echo 'wgse-clair3 must not ship Mach-O files' >&2
+    exit 1
+fi

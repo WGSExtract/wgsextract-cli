@@ -471,7 +471,10 @@ def test_776_offline_start_keeps_notes_available_and_retries(
         remote_url,
     )
     with running(tmp_path, *args, wait_for_pages=False) as base:
-        assert failed.wait(timeout=10), "server never attempted the offline fetch"
+        # Only that the attempt happens at all, never how fast. A fresh server
+        # subprocess plus its first git fetch has overrun ten seconds on a loaded
+        # four-worker Windows shard; the server itself allows a git child 120s.
+        assert failed.wait(timeout=90), "server never attempted the offline fetch"
         assert request(base, "/api/notes")["notes"][0]["text"] == "Available offline"
         assert "All notes" in read(base, "/notes.html")
         if cache != "empty":

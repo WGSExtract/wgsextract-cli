@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   ancestryRows,
   ancestrySource,
@@ -131,62 +133,69 @@ test("#2349: the regional view lists named regions, not the reference file's ver
   assert.deepEqual(ancestryRows({ ancestry_regions_version: 1 }, "regions"), []);
 });
 
-test("#2349: each of the 37 regions has its own shade in its continent's hue family", () => {
-  const families = {
-    sub_saharan_african: [
-      "senegambian",
-      "sierra_leonean",
-      "nigerian",
-      "east_and_southern_african_bantu_speaking",
-      "central_african_rainforest_forager",
-      "southern_african_khoe_san",
-    ],
-    middle_eastern: ["north_african", "levantine", "arabian_bedouin"],
-    european: [
-      "british_and_irish",
-      "western_european",
-      "finnish",
-      "eastern_european",
-      "iberian",
-      "basque",
-      "italian",
-      "sardinian",
-      "north_caucasian",
-    ],
-    central_and_south_asian: [
-      "gujarati",
-      "south_indian",
-      "bengali",
-      "punjabi_and_sindhi",
-      "pashtun_and_burusho",
-      "kalash",
-      "baloch_and_brahui",
-    ],
-    east_asian: [
-      "japanese",
-      "northern_han_chinese",
-      "southern_han_chinese",
-      "vietnamese_and_cambodian",
-      "dai",
-      "southwest_chinese_highland",
-      "mongolic_and_tungusic",
-      "siberian_yakut",
-    ],
-    indigenous_american: ["indigenous_north_and_central_american", "indigenous_amazonian"],
-    oceanian: ["papuan", "melanesian_bougainville"],
-  };
-  const unknown = ancestryColour("ancestry_regions_future_region");
-  const seen = new Set([unknown]);
-  for (const [parent, regions] of Object.entries(families)) {
-    const parentColour = ancestryColour(`ancestry_k7_${parent}`);
-    for (const region of regions) {
-      const colour = ancestryColour(`ancestry_regions_${region}`);
-      assert.ok(colour.includes(parentColour), region);
-      assert.ok(!seen.has(colour), region);
-      seen.add(colour);
+test("#2355: every region of the reference panel has its own colour in both themes", () => {
+  const tokens = readFileSync(fileURLToPath(new URL("../src/styles/v2-tokens.css", import.meta.url)), "utf8");
+  const colours = readFileSync(fileURLToPath(new URL("../src/guided/ancestry-colours.ts", import.meta.url)), "utf8");
+  const keys = [...colours.matchAll(/"(ancestry_regions_[a-z0-9_]+)"/g)].map((m) => m[1]);
+  assert.ok(keys.length >= 58, `expected the whole regions panel, got ${keys.length} regions`);
+  assert.equal(new Set(keys).size, keys.length, "a region is listed twice");
+
+  // Each region resolves to its own token, and every token is defined once per
+  // theme: a region keeps one colour across people and results, and the two
+  // themes never disagree about which regions exist.
+  const swatches = keys.map((key) => ancestryColour(key));
+  assert.equal(new Set(swatches).size, keys.length, "two regions share a colour");
+  for (const theme of ["light", "dark"]) {
+    const block = tokens.match(new RegExp(`\\[data-theme="${theme}"\\]\\s*\\{([\\s\\S]*?)\\n\\}`))?.[1];
+    assert.ok(block, `no ${theme} theme block in v2-tokens.css`);
+    const hexes = new Map<string, string>();
+    for (const swatch of swatches) {
+      const name: string = swatch.slice("var(".length, -1);
+      const found: RegExpMatchArray | null = String(block).match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})\\s*;`));
+      const hex: string = found?.[1] ?? "";
+      assert.ok(hex, `${name} is not defined in the ${theme} theme`);
+      assert.equal(hexes.has(hex), false, `${name} repeats ${hex} in the ${theme} theme`);
+      hexes.set(hex, name);
     }
   }
-  assert.equal(seen.size, 38);
+
+  // An unknown region, from a panel newer than this build, still renders.
+  assert.equal(ancestryColour("ancestry_regions_future_region"), "var(--v2-ancestry-unknown)");
+  // The K=7 and K=12 views keep the colours they had.
+  assert.equal(ancestryColour("ancestry_k7_european"), "var(--v2-s1)");
+  assert.equal(
+    ancestryColour("ancestry_k12_west_african_senegambia"),
+    "color-mix(in oklab, var(--v2-s5) 75%, var(--v2-ancestry-shade-ink))"
+  );
+});
+
+test("#2355: the regional palette covers the reference panel's own table of regions", () => {
+  // The panel builder's table is the source of truth for the names; the GUI
+  // palette is generated from it by scripts/ancestry-region-colours.mjs, so
+  // every region the builder knows must have a colour here.
+  const panel = readFileSync(
+    fileURLToPath(new URL("../../../scripts/ancestry_reference/regions.py", import.meta.url)),
+    "utf8"
+  );
+  const names: string[] = [];
+  for (const table of ["REGIONS", "NEW_REGIONS"]) {
+    const head = `${table}: tuple[tuple[str, str, tuple[str, ...]], ...] = (`;
+    const start = panel.indexOf(head);
+    if (start < 0) continue;
+    const body = panel.slice(start + head.length, panel.indexOf("\n)  # fmt: skip", start));
+    for (const row of body.matchAll(/\(\s*"([^"]+)",\s*"([A-Z]{3})",/g)) names.push(row[1]);
+  }
+  assert.ok(names.length >= 37, `expected the panel table, got ${names.length} regions`);
+  const missing = names.filter(
+    (name) =>
+      ancestryColour(
+        `ancestry_regions_${name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "")}`
+      ) === "var(--v2-ancestry-unknown)"
+  );
+  assert.deepEqual(missing, [], `regions with no colour: ${missing.join(", ")}`);
 });
 
 test("guided results use distinct output directories even beside the same source", () => {

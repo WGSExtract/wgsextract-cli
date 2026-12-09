@@ -88,6 +88,7 @@ def test_existing_tag_can_publish_only_after_green_preflight(
     before_publication = publish.split("gh release edit", 1)[0]
     before_notes_handoff = before_publication.split("::notice::Preflight passed.", 1)[0]
     assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_notes_handoff
+    assert '--local-macos-builds "$LOCAL_MACOS_BUILDS"' in before_notes_handoff
     assert event_path_filters(WORKFLOWS / "release.yml", "push") == {
         "branches": ["main"],
         "paths": ["pyproject.toml"],
@@ -114,6 +115,11 @@ BUILD_TREE = dict.fromkeys(
         f"{CLAIR3[0]}recipe.yaml",
         ".github/actions/compiler-cache/action.yml",
         ".github/actions/setup-pixi/action.yml",
+        "scripts/macos-build/common.sh",
+        *(
+            f"scripts/macos-build/{gate}.sh"
+            for gate in ("aligners", "deepvariant", "clair3")
+        ),
         *(f".github/workflows/{name}" for name in gate.MACOS_BUILD_GATES),
     ),
     "1" * 40,

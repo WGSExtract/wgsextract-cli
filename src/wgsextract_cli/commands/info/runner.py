@@ -403,7 +403,7 @@ _KIND_COMMANDS = {
     "vcf": "vcf info",
     "microarray": "info chip",
     "fasta": "ref verify",
-    "dfasta": "raw from-fasta",
+    "dfasta": "raw info",
 }
 
 

@@ -13,9 +13,6 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract
 from tests.tool_version_cache import (
-    _module_tool_versions as _module_tool_versions,
-)
-from tests.tool_version_cache import (
     reuse_tool_versions as reuse_tool_versions,
 )
 from wgsextract_cli.core import dependency_checks
