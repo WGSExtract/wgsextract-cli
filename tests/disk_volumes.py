@@ -32,6 +32,9 @@ class Volumes:
 
         def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
             result = real_stat(path, follow_symlinks=follow_symlinks)
+            # Keep lstat consistent with descriptor metadata for identity checks.
+            if not follow_symlinks:
+                return result
             volume, size = self._volume(path), self.sizes.get(Path(path).absolute())
             if volume is None and size is None:
                 return result

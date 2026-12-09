@@ -13,7 +13,6 @@ import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO, cast
-from unittest.mock import patch
 
 import pytest
 
@@ -28,9 +27,10 @@ from tests.library_scan_helpers import (
     _write_vcf,
 )
 from tests.server_helpers import TOKEN, Client
-from wgsextract_cli.core import paths, windows_no_reparse
+from wgsextract_cli.core import paths, pinned_folder, windows_no_reparse
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.mygenomes import scan as scan_module
+from wgsextract_cli.core.mygenomes import walk as walk_module
 from wgsextract_cli.core.mygenomes.files import Role
 from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanCancelled, ScanLimits
 from wgsextract_cli.server import library_scan_http
@@ -526,14 +526,15 @@ def test_windows_stat_and_fstat_metadata_differences_do_not_block_scan_or_import
         simulated.st_birthtime_ns = getattr(named, "st_birthtime_ns", named.st_ctime_ns)
         return cast(os.stat_result, simulated)
 
+    # Simulate Windows only at the scan's stat checks. The library inventory
+    # still needs real descriptor metadata for the host's canonical file lookup.
+    scan_os = SimpleNamespace(**(vars(os) | {"fstat": descriptor_stat}))
+    monkeypatch.setattr(walk_module, "os", scan_os)
+    monkeypatch.setattr(paths, "os", SimpleNamespace(**(vars(os) | {"name": "nt"})))
     if by_path:
         monkeypatch.setattr(windows_no_reparse, "on_local_drive", lambda path: False)
-    monkeypatch.setattr(os, "fstat", descriptor_stat)
-    with (
-        patch.object(paths, "os", wraps=os) as path_os,
-        _scan_server(tmp_path, intake) as client,
-    ):
-        path_os.name = "nt"
+        monkeypatch.setattr(pinned_folder, "os", scan_os)
+    with _scan_server(tmp_path, intake) as client:
         scan_id, plan = _deep_plan(client, intake)
         assert set(_files(plan)) == {sample.name}
         status, imported = _import_by_id(client, scan_id, _decisions(plan))
