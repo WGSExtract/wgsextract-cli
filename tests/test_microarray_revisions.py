@@ -9,7 +9,6 @@ import psutil
 import pytest
 
 from tests.microarray_cli_helpers import cached_cli as cached_cli
-from tests.microarray_cli_helpers import packaged_templates as packaged_templates
 from tests.smoke_utils import run_cli
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions

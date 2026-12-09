@@ -1,24 +1,12 @@
-"""Reuse packaged template IDs within a pytest worker."""
+"""CLI fixtures for tests using the shared packaged-template cache."""
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextvars import Context
 
 import pytest
 
-from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.main import main
-
-
-@pytest.fixture(scope="session")
-def packaged_templates() -> Iterator[Context]:
-    context = Context()
-    with_cache = template_id_cache()
-    context.run(with_cache.__enter__)
-    try:
-        yield context
-    finally:
-        context.run(with_cache.__exit__, None, None, None)
 
 
 @pytest.fixture
