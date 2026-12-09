@@ -6,7 +6,6 @@
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
   import Segmented from "../components/Segmented.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
   import Preflight from "./Preflight.svelte";
   import MicroarrayFormatMatrix from "./MicroarrayFormatMatrix.svelte";
   import { useMicroarrayResources } from "./microarray-resources.svelte.ts";
@@ -458,7 +457,6 @@
             {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
           </small>
           <small class="guided-destination">{message("next.context.exportDestination")}</small>
-          {#if !locked}<EstimateSummary check={preflight} />{/if}
         {/if}
         {#if available === "checking"}<small role="status">
             {message("next.ui.guided.dnaTest.checking-export-availability")}

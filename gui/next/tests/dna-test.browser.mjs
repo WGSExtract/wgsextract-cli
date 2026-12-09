@@ -71,7 +71,8 @@ test(
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 microarray files", { exact: true }).waitFor();
     await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
-    await preview.getByText(/Time: Unknown/).waitFor();
+    await run.and(page.locator(":enabled")).waitFor();
+    assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     await mkdir(output, { recursive: true });
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });

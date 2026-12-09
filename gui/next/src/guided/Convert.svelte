@@ -201,8 +201,9 @@
   {#snippet formatRow(item: (typeof choices)[number], group: "main" | "advanced")}
     {@const check = checks.get(item.op)?.current}
     {@const estimate = check?.state === "checked" ? check.estimate : undefined}
-    {@const output = estimatedBytes(estimate?.output_bytes)}
-    {@const time = estimatedTime(estimate?.wall_time_class)}
+    {@const parts = [estimatedBytes(estimate?.output_bytes), estimatedTime(estimate?.wall_time_class)].filter(
+      (value): value is string => Boolean(value)
+    )}
     <label class="guided-choice">
       <input
         type="radio"
@@ -218,14 +219,10 @@
           {item.detail}
         </small>
       </span>
-      {#if group === "main" || item.op === choice?.op}
+      {#if (group === "main" || item.op === choice?.op) && parts.length}
         <small class="choice-meta">
-          {output === "Unknown" ? message("next.ui.guided.convert.unknown-size") : output}<br />{time === "Unknown"
-            ? message("next.ui.guided.convert.unknown-time")
-            : time}
+          {#each parts as part, index (part)}{#if index > 0}<br />{/if}{part}{/each}
         </small>
-      {:else}
-        <small class="choice-meta">{message("next.ui.guided.convert.select-to-estimate")}</small>
       {/if}
     </label>
   {/snippet}

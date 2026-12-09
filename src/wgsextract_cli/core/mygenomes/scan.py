@@ -92,6 +92,7 @@ class Found:
             shown["archive"] = True
         if self.online_only:
             shown["online_only"] = True
+            shown["include"] = False
         if self.facts:
             shown["stats"] = self.facts
         if self.catalogued_in:

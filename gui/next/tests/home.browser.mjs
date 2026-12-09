@@ -312,7 +312,8 @@ test(
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor();
     await confirm.getByText("30 bytes").waitFor();
-    await confirm.getByText("3 unknown").first().waitFor();
+    await confirm.getByText("Up to 3 hr").waitFor();
+    assert.equal(await confirm.getByText(/unknown/i).count(), 0);
     assert.equal(jobs.length, 0);
     await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
     await confirm.waitFor({ state: "hidden" });

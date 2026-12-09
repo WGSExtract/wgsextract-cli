@@ -106,7 +106,8 @@ def _enrich_proposal(
                 "origin": origin,
                 "size": int(f.get("size", 0) or 0),
                 "folder": _relative_folder(str(f.get("path", "")), base),
-                "include": f.get("include", True) is not False,
+                "include": f.get("include", True) is not False
+                and f.get("online_only") is not True,
             }
         )
     existing = str(item.get("existing") or "")

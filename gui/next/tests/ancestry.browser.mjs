@@ -766,3 +766,106 @@ test(
     assert.deepEqual(unexpectedExternal, []);
   }
 );
+
+test(
+  "#2285: unknown or zero run estimates render nothing, and known estimates render once per action without Recheck buttons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+
+    let mode = "unknown";
+    await page.route("**/v1/estimate", (route) => {
+      if (mode === "unknown") {
+        return route.fulfill({
+          json: {
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            output_bytes: 0,
+            temp_bytes: 0,
+            memory_bytes: 0,
+            download_bytes: null,
+            wall_time_class: null,
+            disk: [],
+            uncertainty: [],
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: 24_000_000,
+          temp_bytes: 0,
+          memory_bytes: null,
+          download_bytes: null,
+          wall_time_class: "under_hour",
+          disk: [{ paths: ["/data"], estimated_bytes: 24_000_000, available_bytes: 50_000_000_000 }],
+          uncertainty: [],
+        },
+      });
+    });
+
+    // Unknown / zero estimates on Ancestry render nothing and offer no Recheck estimate buttons.
+    await page.goto(`${url}/next/ancestry`);
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam");
+    await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
+    await page.getByRole("button", { name: "Find mtDNA haplogroup" }).and(page.locator(":enabled")).waitFor();
+    await page.getByRole("button", { name: "Estimate Mixture" }).and(page.locator(":enabled")).waitFor();
+    assert.equal(await page.locator(".estimate-summary").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    assert.equal(await page.getByText(/0 bytes|Time: Unknown|Output: Unknown|Temporary space:/i).count(), 0);
+
+    // Known estimates render once per action strip, omitting zero temporary space.
+    mode = "known";
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam");
+    await page.locator(".estimate-summary").nth(2).waitFor();
+    assert.equal(await page.locator(".estimate-summary").count(), 3);
+    assert.equal(await page.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    for (let i = 0; i < 3; i++) {
+      const text = (await page.locator(".estimate-summary").nth(i).innerText()).replace(/\s+/g, " ").trim();
+      assert.match(text, /^Output: 24 MB · Time: Under an hour · Disk 50 GB available · 24 MB needed$/);
+      assert.doesNotMatch(text, /Unknown|0 bytes|Temporary space/i);
+    }
+
+    // DNA-test action strip also renders nothing before a source is chosen, and exactly one estimate when known.
+    await page.goto(`${url}/next/dna-test`);
+    const preview = page.getByRole("region", { name: "Output preview" });
+    await preview.getByText("Check the source and settings before starting.").waitFor();
+    assert.equal(await preview.locator(".estimate-summary").count(), 0);
+    assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
+
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam");
+    await preview.locator(".estimate-summary").waitFor();
+    assert.equal(await preview.locator(".estimate-summary").count(), 1);
+    assert.equal(await preview.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    assert.match(
+      (await preview.locator(".estimate-summary").innerText()).replace(/\s+/g, " ").trim(),
+      /^Output: 24 MB · Time: Under an hour · Disk 50 GB available · 24 MB needed$/
+    );
+
+    // Running jobs without ETA render no "Time remaining unknown" placeholder.
+    await page.route("**/v1/jobs?detail=1", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-no-eta",
+              op: "info/coverage-sample",
+              status: "running",
+              created: "2026-01-01T10:00:00Z",
+              started: "2026-01-01T10:00:02Z",
+              progress: { stage: "sampling", message: "Sampling reads" },
+            },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/jobs`);
+    await page.getByText("Sampling reads", { exact: true }).waitFor();
+    assert.equal(await page.getByText(/Time remaining unknown/i).count(), 0);
+  }
+);

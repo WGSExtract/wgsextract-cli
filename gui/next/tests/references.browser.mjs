@@ -791,6 +791,8 @@ test(
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     const t2tRow = genomesTable.getByRole("row", { name: /T2T-CHM13 v2\.0/ });
     await t2tRow.getByRole("progressbar").waitFor();
+    await t2tRow.getByText("400 MB of 1 GB transferred · About 30 sec left in this step").waitFor();
+    assert.equal(await page.getByRole("progressbar").count(), 1);
     await t2tRow.getByRole("button", { name: "Stop job…" }).click();
     await page.getByRole("dialog", { name: "Stop this download?" }).getByRole("button", { name: "Stop job" }).click();
     await t2tRow.getByRole("button", { name: /Download 1 GB for T2T-CHM13/ }).waitFor();

@@ -2377,7 +2377,6 @@
 "next.jobs.emptyHelp" = "Les emplois apparaissent ici quand une opération commence sur cet ordinateur."  # i18n-source-hash:d97053fa
 "next.jobs.estimate.with" = "À propos de %{time} gauche"  # i18n-source-hash:71013c30
 "next.jobs.estimate.without" = "A propos de %{time} gauche dans cette étape"  # i18n-source-hash:96be3992
-"next.jobs.etaUnknown" = "Temps restant inconnu"  # i18n-source-hash:3c25cc4f
 "next.jobs.failure.allowedFolders" = "Vérifier les dossiers autorisés"  # i18n-source-hash:172ab990
 "next.jobs.failure.analysisTools" = "Ouvrir les programmes installés"  # i18n-source-hash:c3d96a26
 "next.jobs.failure.assemblyMismatch" = "Les entrées sélectionnées utilisent des assemblages différents"  # i18n-source-hash:b6d8f496
@@ -3575,7 +3574,6 @@
 "next.library.repair.copyQueued" = "Copie et index ajoutés à la file d’attente."  # i18n-source-hash:1b74a5ee
 "next.library.repair.copyResult" = "Cette opération crée %{result}. L’original n’est pas modifié."  # i18n-source-hash:afeda7e6
 "next.library.repair.copySpace" = "Espace disque estimé pour la copie et l’index : %{size}"  # i18n-source-hash:d25d7577
-"next.library.repair.copySpaceUnknown" = "L’espace disque nécessaire ne sera connu qu’après la décompression du fichier gzip."  # i18n-source-hash:7a6bebe7
 "next.library.repair.copyUncertain" = "La demande de copie n’a pas été confirmée."  # i18n-source-hash:cd2d79e5
 "next.library.repair.cram" = "Indice CRAM (.crai)"  # i18n-source-hash:546168dd
 "next.library.repair.endCheckIncomplete" = "La vérification détaillée n’a pas abouti. L’absence du marqueur de fin empêche toujours l’indexation."  # i18n-source-hash:836f920b
@@ -4888,7 +4886,6 @@
 "next.tools.estimate.output" = "%{size} en sortie"  # i18n-source-hash:abd1af4b
 "next.tools.estimate.overFourHours" = "Plus de quatre heures"  # i18n-source-hash:51a9e3a7
 "next.tools.estimate.underHour" = "Moins d’une heure"  # i18n-source-hash:a1520094
-"next.tools.estimate.unknown" = "Inconnu"  # i18n-source-hash:bc7819b3
 "next.tools.form.check-the-highlighted-fields-before-continuing" = "Vérifiez les champs en surbrillance avant de continuer."  # i18n-source-hash:b306c180
 "next.tools.form.choose-a-new-output-file-for" = "Choisissez un nouveau fichier de sortie pour la copie compressée."  # i18n-source-hash:cf385877
 "next.tools.form.choose-variant-calls-from-the-same" = "Choisissez les appels de variante de la même personne que l'alignement."  # i18n-source-hash:875f9dda
@@ -5061,7 +5058,6 @@
 "next.ui.guided.convert.saved-conversion" = "Conversion sauvegardée ·"  # i18n-source-hash:cb81e8dc
 "next.ui.guided.convert.saved-conversions" = "Conversions enregistrées"  # i18n-source-hash:3e440d4e
 "next.ui.guided.convert.saved-conversions-couldn-t-be-checked" = "Les conversions sauvegardées ne pouvaient pas être vérifiées."  # i18n-source-hash:6e9c8c7e
-"next.ui.guided.convert.select-to-estimate" = "Sélectionner pour estimer"  # i18n-source-hash:2f1fcc9c
 "next.ui.guided.convert.server-default" = "Par défaut"  # i18n-source-hash:808d7dca
 "next.ui.guided.convert.sort-or-index-without-converting" = "Tri ou index sans conversion"  # i18n-source-hash:7039246e
 "next.ui.guided.convert.source-file" = "Fichier source"  # i18n-source-hash:f0504d68
@@ -5069,8 +5065,6 @@
 "next.ui.guided.convert.there-s-no-ready-bam-or" = "Il n'y a pas de BAM prêt ou CRAM assigné à cette personne."  # i18n-source-hash:02ddc2c6
 "next.ui.guided.convert.threads" = "Fils"  # i18n-source-hash:bb12e8aa
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "Un BAM non aligné conserve les groupes de lectures mais supprime les alignements. La conversion ne change pas la version du génome de référence. Pour changer de version, réalignez les lectures."  # i18n-source-hash:ced9e5d5
-"next.ui.guided.convert.unknown-size" = "Taille inconnue"  # i18n-source-hash:1b7baec1
-"next.ui.guided.convert.unknown-time" = "Heure inconnue"  # i18n-source-hash:a5cbe209
 "next.ui.guided.convert.use-the-server-s-reference" = "Utiliser la référence par défaut"  # i18n-source-hash:d49a1e72
 "next.ui.guided.convert.value1-selected" = " · %{value1} sélectionné"  # i18n-source-hash:bf9744d6
 "next.ui.guided.convert.view-saved-result" = "Affichage du résultat enregistré"  # i18n-source-hash:e3ccace6
@@ -5170,8 +5164,8 @@
 "next.ui.guided.dnaTest.what-are-dna-test-files-for" = "À quoi servent les fichiers microarray ?"  # i18n-source-hash:f5a2904a
 "next.ui.guided.dnaTest.which-formats-do-you-need" = "Quels formats avez-vous besoin?"  # i18n-source-hash:8a9126f5
 "next.ui.guided.estimateSummary.output" = "Produit :"  # i18n-source-hash:f3c8c95c
-"next.ui.guided.estimateSummary.temporary-space" = "· Espace temporaire:"  # i18n-source-hash:a9d2103b
-"next.ui.guided.estimateSummary.time" = "· Heure:"  # i18n-source-hash:ec8f9067
+"next.ui.guided.estimateSummary.temporary-space" = "Espace temporaire :"  # i18n-source-hash:c3e9a5b6
+"next.ui.guided.estimateSummary.time" = "Durée :"  # i18n-source-hash:179578fe
 "next.ui.guided.guidedRun.checking-availability" = "Vérifier la disponibilité..."  # i18n-source-hash:24f241f8
 "next.ui.guided.guidedRun.couldn-t-check-whether-this-operation" = "Impossible de vérifier si cette opération est disponible."  # i18n-source-hash:d605c8eb
 "next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check" = "Vérifie les emplois avant de commencer une autre course."  # i18n-source-hash:d19df576
@@ -5186,10 +5180,11 @@
 "next.ui.guided.guidedRun.try-again" = "Réessayer"  # i18n-source-hash:042c862e
 "next.ui.guided.guidedRun.view-job" = "Afficher le travail"  # i18n-source-hash:1c1b839b
 "next.ui.guided.preflight.capacity" = "Disque : %{available} disponibles · %{needed} nécessaires"  # i18n-source-hash:a0aa6041
+"next.ui.guided.preflight.capacity-available" = "Disque : %{available} disponibles"  # i18n-source-hash:8083949b
+"next.ui.guided.preflight.capacity-needed" = "Disque : %{needed} nécessaires"  # i18n-source-hash:d255310e
+"next.ui.guided.preflight.check-again" = "Vérifiez encore"  # i18n-source-hash:e185048c
 "next.ui.guided.preflight.checking-local-inputs-and-disk-space" = "Vérification des entrées locales et de l'espace disque..."  # i18n-source-hash:57444d45
-"next.ui.guided.preflight.disk-space-available-unknown" = "Espace disque disponible : Inconnu"  # i18n-source-hash:d476a20d
 "next.ui.guided.preflight.offline-estimate-unavailable" = "Estimation hors ligne non disponible."  # i18n-source-hash:ba60d4ca
-"next.ui.guided.preflight.recheck-estimate" = "Revérifier l ' estimation"  # i18n-source-hash:68d8a980
 "next.ui.guided.recoveryReceipt.original-path" = "Voie originale"  # i18n-source-hash:188fcf92
 "next.ui.guided.recoveryReceipt.recovery-path" = "Voie de récupération"  # i18n-source-hash:cced0cdb
 "next.ui.guided.sourceField.assigned-files" = "Fichiers attribués"  # i18n-source-hash:746b9b9d
