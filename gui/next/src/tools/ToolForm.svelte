@@ -71,6 +71,7 @@
     linkedFiles,
     repair,
     moreLabel,
+    onEdited,
     onSubmitted,
   }: {
     op: string;
@@ -82,6 +83,7 @@
     jobsApi: JobsApi;
     linkedFiles?: string[];
     moreLabel?: string;
+    onEdited?: () => void;
     onSubmitted?: (id: string) => void;
   } = $props();
   let operation = $state<Description>();
@@ -281,9 +283,12 @@
   $effect(() => {
     if (initialized || !library || !operation || !primary.length) return;
     initialized = true;
-    const onlyChoice = person && choices.length === 1 ? choices[0] : undefined;
-    const entry = file ? choices.find(({ file: candidate }) => candidate.id === file) : onlyChoice;
-    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) update(entry.field, entry.path);
+    const entry = file
+      ? choices.find(({ file: candidate }) => candidate.id === file)
+      : person && choices.length === 1
+        ? choices[0]
+        : undefined;
+    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) update(entry.field, entry.path, false);
   });
 
   $effect(() => {
@@ -304,13 +309,13 @@
     linkedMissing = false;
     syncSourcesUrl(next);
     if (multi) delete errors[multi.field];
-    invalidateCheck();
+    invalidateCheck(true);
   }
 
   function choosePedigree(useLibrary: boolean) {
     useLibraryPed = useLibrary;
     delete errors.ped;
-    invalidateCheck();
+    invalidateCheck(true);
   }
 
   function chooseLibrary(id: string) {
@@ -320,15 +325,13 @@
       const current = drafts[picked.field];
       const paths = typeof current === "string" ? current.split(/\r?\n/).filter((line) => line.trim()) : [];
       if (!paths.includes(picked.path)) update(picked.field, [...paths, picked.path].join("\n"));
-    } else if (picked) {
-      update(picked.field, picked.path);
-    }
+    } else if (picked) update(picked.field, picked.path);
     if (previous && !previous.array && previous.field !== picked?.field && drafts[previous.field] === previous.path)
       update(previous.field, "");
     if (picked && sourceEditing === undefined) void tick().then(() => sourceToggle?.focus());
   }
 
-  function update(name: string, value: Draft) {
+  function update(name: string, value: Draft, edited = true) {
     const notice = applyToolDraftUpdate({
       op,
       name,
@@ -341,10 +344,11 @@
       rows,
     });
     if (notice !== undefined) inputNotice = notice;
-    invalidateCheck();
+    invalidateCheck(edited);
   }
 
-  function invalidateCheck() {
+  function invalidateCheck(edited = false) {
+    if (edited) onEdited?.();
     cancelCheck();
     lastChecked = undefined;
     submission = toolSubmission.invalidateToolCheck(submission);
@@ -387,19 +391,19 @@
     delete errors.region;
     if (regionGene) delete errors.gene;
     if (panelScope) delete errors.bed;
-    invalidateCheck();
+    invalidateCheck(true);
   }
 
   function chooseMode(value: string) {
     selectedMode = value;
-    invalidateCheck();
+    invalidateCheck(true);
   }
 
   function editRegion(value: string) {
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
       delete errors.region;
-      invalidateCheck();
+      invalidateCheck(true);
     } else if (regionMode === "coordinates" || regionMode === "gene") {
       update(regionMode === "gene" ? "gene" : "region", value);
     }
@@ -741,7 +745,7 @@
             change={(value: boolean) => {
               paired = value;
               delete errors.r2;
-              invalidateCheck();
+              invalidateCheck(true);
             }}
           />
         {/if}

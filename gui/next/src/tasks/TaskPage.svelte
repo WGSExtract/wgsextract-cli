@@ -12,7 +12,7 @@
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
   import { defaultTool, geneHref, taskHref, tasksHref } from "./routes.ts";
-  import { partForFile, taskParts, type ToolContext } from "./task-tools.ts";
+  import { partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
   let {
@@ -68,22 +68,27 @@
       parts.length > 1 &&
       (!guidedKind || optionsOpen) &&
       (!task?.health || healthTasks.acknowledged)
-      ? preselected
+      ? fileSlug
+        ? preselected && [preselected]
+        : person?.files
       : undefined
   );
-  const inferKey = $derived(infer && fileInferenceKey(infer));
-  let inferred = $state.raw<{ key: string; parts: typeof parts; part?: (typeof parts)[number] }>();
-  const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.parts !== parts));
-  const active = $derived(explicit ?? (requested ? undefined : (inferKey && inferred?.part) || parts[0]));
+  const inferKey = $derived(infer?.length ? JSON.stringify(infer.map(fileInferenceKey)) : undefined);
+  const inferenceContext = $derived({ route, parts });
+  let inferred = $state.raw<{ context: typeof inferenceContext; part?: (typeof parts)[number] }>();
+  let edited = $state.raw<typeof inferenceContext>();
+  const inferredHere = $derived(inferred?.context === inferenceContext ? inferred : undefined);
+  const waitingForPart = $derived(inferKey !== undefined && !inferredHere && edited !== inferenceContext);
+  const active = $derived(explicit ?? (requested ? undefined : (inferredHere?.part ?? parts[0])));
 
   $effect(() => {
     const key = inferKey;
-    const file = untrack(() => infer);
-    if (key === undefined || !file) return;
-    const candidates = parts;
+    const files = untrack(() => infer);
+    if (key === undefined || !files) return;
+    const context = inferenceContext;
     const scope = new AbortController();
-    void partForFile(candidates, file, scope.signal).then((part) => {
-      if (!scope.signal.aborted) inferred = { key, parts: candidates, part };
+    void partForFiles(context.parts, files, scope.signal).then((part) => {
+      if (!scope.signal.aborted && edited !== context) inferred = { context, part };
     });
     return () => scope.abort();
   });
@@ -97,7 +102,7 @@
     if (!task) return tasksHref();
     return taskHref(task.id, {
       ...segments,
-      tool: !fileSlug && slug === defaultTool(task) ? undefined : slug,
+      tool: slug === defaultTool(task, segments) ? undefined : slug,
       op,
       callers: matrix ? "several" : undefined,
     });
@@ -126,7 +131,7 @@
           <li>
             <a
               href={partHref(tool.slug)}
-              aria-current={!inferring && active?.tool.slug === tool.slug ? "page" : undefined}
+              aria-current={!waitingForPart && active?.tool.slug === tool.slug ? "page" : undefined}
             >
               {#if icon}<WgseIcon name={icon} size={16} aria-hidden="true" />{/if}{tool.label}
             </a>
@@ -135,7 +140,7 @@
       </ul>
     </nav>
   {/if}
-  {#if inferring}
+  {#if waitingForPart}
     <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
   {:else if active}
     <article class="task-tool">
@@ -149,6 +154,7 @@
           {query}
           href={(op?: string, matrix?: boolean) => partHref(active.tool.slug, op, matrix)}
           moreLabel={guidedKind ? undefined : t.allOptions}
+          onEdited={() => (edited = inferenceContext)}
           {...tools}
         />
       {/key}

@@ -57,6 +57,9 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
     case "RAW":
     case "KIT":
       return "microarray";
+    case "DFASTA":
+    case "DFNA":
+      return "dfasta";
     default:
       return undefined;
   }

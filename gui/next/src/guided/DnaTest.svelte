@@ -28,6 +28,7 @@
     type DnaSubmission,
   } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { navigate } from "../router.ts";
   import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
@@ -62,9 +63,8 @@
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
   );
   const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
-  const initialInput = untrack(() =>
-    fileId ? (usableFiles.find((file) => file.id === fileId)?.path ?? "") : (sources.get(formKey) ?? "")
-  );
+  const linkedInput = $derived(fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined);
+  const initialInput = untrack(() => linkedInput ?? sources.get(formKey) ?? "");
   let input = $state(initialInput);
   let options = $state<DnaExportOptions>(
     untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
@@ -148,12 +148,23 @@
     return saved && { ...saved, selected: [...saved.selected] };
   }
 
-  function setInput(path: string) {
+  function setInput(path: string, remember = true) {
     if (path === input) return;
     input = path;
-    sources.set(formKey, path);
+    if (remember) sources.set(formKey, path);
     options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
   }
+
+  function chooseInput(path: string) {
+    setInput(path);
+    const file = fileId && selectableFiles.find((item) => item.path === path);
+    if (person && file && file.id !== fileId) navigate(taskHref("microarray", { person, file }));
+  }
+
+  $effect(() => {
+    const path = linkedInput;
+    untrack(() => setInput(path ?? sources.get(formKey) ?? "", false));
+  });
 
   $effect(() => {
     const files = selectableFiles;
@@ -284,7 +295,7 @@
       </p>{/if}
     <SourceField
       person={sourcePerson}
-      bind:input={() => input, setInput}
+      bind:input={() => input, chooseInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
       manualHref={taskHref("microarray")}
