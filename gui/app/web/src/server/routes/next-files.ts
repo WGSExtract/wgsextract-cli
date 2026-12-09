@@ -227,9 +227,14 @@ export async function serveNextFiles(
                 return;
             }
             if (photoPersonId) {
-                // Forward only the cache-busting version, never other query parameters the CLI may accept later.
+                // Forward only the cache-busting version and allowlisted thumbnail size,
+                // never other query parameters the CLI may accept later.
+                const parts: string[] = [];
                 const version = url.searchParams.get("v");
-                const query = version === null ? "" : `?v=${encodeURIComponent(version)}`;
+                if (version !== null) parts.push(`v=${encodeURIComponent(version)}`);
+                const size = url.searchParams.get("size");
+                if (size === "64" || size === "256") parts.push(`size=${size}`);
+                const query = parts.length > 0 ? `?${parts.join("&")}` : "";
                 const photo = await openPersonPhoto(
                     request, request.method ?? "GET",
                     `/v1/library/people/${photoPersonId}/photo${query}`,
@@ -277,6 +282,7 @@ export async function serveNextFiles(
                 ensureCurrentJobServer();
                 const rechecked = await checkFile(file, roots);
                 if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
+                // The native picker may have been open long enough for another eviction.
                 const recheckSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 if (await isOnlineOnlyArtifact(rechecked.resolved, address, recheckSignal, context, true)) {
                     throw new HttpError(409, `Make ${path.basename(rechecked.resolved)} available on this device first.`);

@@ -215,6 +215,9 @@ export const accessText = {
       get libraryUnavailable() {
         return message("next.access.viewer.problems.libraryUnavailable");
       },
+      get onlineOnlyTooMany() {
+        return message("next.access.viewer.problems.onlineOnlyTooMany");
+      },
     },
   },
   phone: {
@@ -224,26 +227,14 @@ export const accessText = {
     get intro() {
       return message("next.access.phone.intro");
     },
-    get unavailable() {
-      return message("next.access.phone.unavailable");
+    get signInTitle() {
+      return message("next.access.phone.signInTitle");
     },
-    get explanation() {
-      return message("next.access.phone.explanation");
+    get signInBody() {
+      return message("next.access.phone.signInBody");
     },
-    get safeguards() {
-      return message("next.access.phone.safeguards");
-    },
-    get connection() {
-      return message("next.access.phone.connection");
-    },
-    get approval() {
-      return message("next.access.phone.approval");
-    },
-    get permissions() {
-      return message("next.access.phone.permissions");
-    },
-    get log() {
-      return message("next.access.phone.log");
+    get openSettings() {
+      return message("next.access.phone.openSettings");
     },
   },
 };

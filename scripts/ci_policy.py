@@ -39,9 +39,28 @@ class Failure:
     executions: int = 1
     source_attempt: int = 1
     started: bool = True
+    # Cancelled before GitHub assigned any runner, e.g. a hosted queue wait
+    # that outlasted the job timeout (#2371). A promoted consumer inherits it
+    # from the lost producers it depends on.
+    runner_unavailable: bool = False
     missing_artifacts: list[str] = field(default_factory=list)
     upstream_job_ids: list[int] = field(default_factory=list)
     root_executions: int | None = None
+
+
+def runner_unavailable(job: dict[str, Any]) -> bool:
+    """A cancelled, zero-step job whose API record names no runner.
+
+    Trimmed records without runner identity keep the smaller lost-runner budget.
+    """
+    if "runner_name" not in job and "runner_id" not in job:
+        return False
+    return (
+        job.get("conclusion") == "cancelled"
+        and not job.get("steps")
+        and not job.get("runner_name")
+        and not job.get("runner_id")
+    )
 
 
 def classify(job: dict[str, Any], evidence: Evidence) -> Failure:
@@ -104,6 +123,7 @@ def classify(job: dict[str, Any], evidence: Evidence) -> Failure:
         [line[:300] for line in lines[:5]],
         str(job["conclusion"]),
         started=bool(steps),
+        runner_unavailable=runner_unavailable(job),
         missing_artifacts=missing_artifacts,
     )
 
@@ -140,6 +160,12 @@ def classify_lost_dependencies(failures: list[Failure]) -> None:
         failure.classification = "lost runner"
         failure.upstream_job_ids = sorted(upstream)
         failure.root_executions = max(root.executions for root in upstream.values())
+        # Use any() so a consumer depending on both a never-assigned producer
+        # (budget 2) and an assigned-runner producer (budget 1) keeps the higher
+        # ceiling; Observer.process() checks every producer's own budget too.
+        failure.runner_unavailable = any(
+            root.runner_unavailable for root in upstream.values()
+        )
 
 
 def signature(failure: Failure) -> tuple[str, str, str]:
@@ -180,6 +206,8 @@ def retryable(failure: Failure, *, rerun_tests: bool) -> bool:
     limit = {"lost runner": 1, "mirror/network": 2, "test failure": 2}.get(
         failure.classification, 0
     )
+    if failure.classification == "lost runner" and failure.runner_unavailable:
+        limit = 2
     return (
         (
             failure.root_executions

@@ -22,6 +22,9 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli.api import CommandFailed
 from wgsextract_cli.commands._lineage.ydna import _yleaf_build
@@ -36,7 +39,7 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.ydna.yleaf_native.trees import MANIFEST
 
 # Haplogrep's trees are downloaded; serve a tiny one instead.
-pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree")]
+pytestmark = [needs_htslib, pytest.mark.usefixtures("mini_tree", "reuse_tool_versions")]
 
 _HAPLOGREP = '"SampleID"\t"Range"\t"Haplogroup"\t"Rank"\t"Quality"\n'
 

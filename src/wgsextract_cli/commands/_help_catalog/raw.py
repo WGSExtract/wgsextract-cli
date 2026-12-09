@@ -11,12 +11,15 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>.g.vcf.gz (+ .tbi) reconstructed from a .dfna file.",
         "wgsextract raw from-fasta --input sample.dfna.gz --ref hs38.fa.gz",
     ),
-    "raw info": _h(
-        "Header/index summary (fast); with --detailed, per-contig stats, sex, and HTML.",
-        "wgsextract raw info --input sample.dfna.gz --detailed",
-    ),
     "raw compare": _h(
         "Concordance report (.tsv + .html) for two .dfna files or .dfna vs microarray RAW.",
         "wgsextract raw compare --input a.dfna.gz --input2 b.dfna.gz",
+    ),
+    "raw info": _h(
+        "Header provenance, build, and index summary (fast); with --detailed, "
+        "per-contig callability, heterozygosity, indels, sex inference, integrity "
+        "checks, and <stem>_dfasta_info.html.",
+        "wgsextract raw info --input sample.dfna.gz",
+        "wgsextract raw info --input sample.dfna.gz --detailed",
     ),
 }

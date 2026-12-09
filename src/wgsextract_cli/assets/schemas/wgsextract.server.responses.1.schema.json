@@ -17,11 +17,40 @@
         "message"
       ]
     },
+    "OnlineOnlyDisclosure": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "files",
+        "references",
+        "digest"
+      ]
+    },
     "Error": {
       "type": "object",
       "properties": {
         "error": {
           "$ref": "#/$defs/ErrorDetail"
+        },
+        "online_only": {
+          "$ref": "#/$defs/OnlineOnlyDisclosure"
         }
       },
       "required": [
@@ -432,6 +461,16 @@
           }
         },
         "removal_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "online_only_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "online_only_references": {
           "type": "array",
           "items": {
             "type": "string"
@@ -1526,88 +1565,6 @@
       ],
       "additionalProperties": false
     },
-    "LibraryFolderScanRequest": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string",
-          "minLength": 1
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "root",
-        "path"
-      ],
-      "additionalProperties": false
-    },
-    "LibraryFolderScanFile": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "BAM",
-            "CRAM",
-            "VCF",
-            "gVCF",
-            "FASTQ",
-            "RAW",
-            "dFASTA",
-            "unknown"
-          ]
-        },
-        "size_bytes": {
-          "type": "integer"
-        },
-        "in_library": {
-          "type": "boolean"
-        },
-        "file_version": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "online_only": {
-          "type": "boolean"
-        },
-        "build": {
-          "type": "string"
-        },
-        "vendor": {
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "lab",
-            "generated"
-          ]
-        },
-        "unlisted": {
-          "type": "boolean"
-        },
-        "existing_person_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "root",
-        "path",
-        "name",
-        "kind",
-        "size_bytes",
-        "in_library"
-      ]
-    },
     "LibraryOriginUpdate": {
       "type": "object",
       "properties": {
@@ -1662,317 +1619,6 @@
       "required": [
         "version",
         "person_id"
-      ]
-    },
-    "LibraryScanRequest": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "layout": {
-          "enum": [
-            "auto",
-            "single-tester",
-            "multi-tester",
-            "subfolders-per-tester"
-          ]
-        },
-        "origin_mode": {
-          "enum": [
-            "auto",
-            "top-lab-subfolders-generated",
-            "mixed"
-          ]
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    },
-    "LibraryScanFile": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "role": {
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "lab",
-            "generated"
-          ]
-        },
-        "size": {
-          "type": "integer"
-        },
-        "folder": {
-          "type": "string"
-        },
-        "include": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "path",
-        "name",
-        "role",
-        "origin",
-        "size",
-        "folder",
-        "include"
-      ]
-    },
-    "LibraryScanProposal": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "genome",
-            "microarray"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "sample_id": {
-          "type": "string"
-        },
-        "folder": {
-          "type": "string"
-        },
-        "include": {
-          "type": "boolean"
-        },
-        "lab_count": {
-          "type": "integer"
-        },
-        "generated_count": {
-          "type": "integer"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryScanFile"
-          }
-        },
-        "existing": {
-          "type": "string"
-        },
-        "existing_person_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "key",
-        "kind",
-        "name",
-        "sample_id",
-        "folder",
-        "include",
-        "lab_count",
-        "generated_count",
-        "files"
-      ]
-    },
-    "LibraryScanResult": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string"
-        },
-        "scanned": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "layout": {
-          "enum": [
-            "auto",
-            "single-tester",
-            "multi-tester",
-            "subfolders-per-tester"
-          ]
-        },
-        "origin_mode": {
-          "enum": [
-            "auto",
-            "top-lab-subfolders-generated",
-            "mixed"
-          ]
-        },
-        "entries": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryScanProposal"
-          }
-        },
-        "singlets": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryScanProposal"
-          }
-        }
-      },
-      "required": [
-        "schema",
-        "scanned",
-        "layout",
-        "origin_mode",
-        "entries",
-        "singlets"
-      ]
-    },
-    "LibraryImportItem": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "created": {
-          "type": "boolean"
-        },
-        "added": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "created",
-        "added"
-      ]
-    },
-    "LibraryImportRequest": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "plan": {
-          "type": "object",
-          "additionalProperties": {}
-        }
-      },
-      "required": [
-        "version",
-        "plan"
-      ],
-      "additionalProperties": false
-    },
-    "LibraryImportResult": {
-      "type": "object",
-      "properties": {
-        "version": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "imported": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryImportItem"
-          }
-        }
-      },
-      "required": [
-        "version",
-        "imported"
-      ]
-    },
-    "LibraryFolderScanProposal": {
-      "type": "object",
-      "properties": {
-        "key": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "genome",
-            "microarray"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "folder": {
-          "type": "string"
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryFolderScanFile"
-          }
-        },
-        "sample_id": {
-          "type": "string"
-        },
-        "existing_person_id": {
-          "type": "string"
-        },
-        "other_names": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "key",
-        "kind",
-        "name",
-        "folder",
-        "files"
-      ]
-    },
-    "LibraryFolderScanResult": {
-      "type": "object",
-      "properties": {
-        "root": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "folder_name": {
-          "type": "string"
-        },
-        "proposals": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LibraryFolderScanProposal"
-          }
-        },
-        "file_count": {
-          "type": "integer"
-        },
-        "truncated": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "root",
-        "path",
-        "folder_name",
-        "proposals",
-        "file_count",
-        "truncated"
       ]
     },
     "Index": {
@@ -2831,6 +2477,444 @@
         "path",
         "rows",
         "next_cursor"
+      ]
+    },
+    "LibraryScanRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "layout": {
+          "enum": [
+            "auto",
+            "single-tester",
+            "multi-tester",
+            "subfolders-per-tester"
+          ]
+        },
+        "origin_mode": {
+          "enum": [
+            "auto",
+            "top-lab-subfolders-generated",
+            "mixed"
+          ]
+        },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryScanFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        },
+        "size": {
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "include": {
+          "type": "boolean"
+        },
+        "online_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "name",
+        "role",
+        "origin",
+        "size",
+        "folder",
+        "include"
+      ]
+    },
+    "LibraryScanProposal": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "genome",
+            "microarray"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "sample_id": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "include": {
+          "type": "boolean"
+        },
+        "lab_count": {
+          "type": "integer"
+        },
+        "generated_count": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanFile"
+          }
+        },
+        "existing": {
+          "type": "string"
+        },
+        "existing_person_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "name",
+        "sample_id",
+        "folder",
+        "include",
+        "lab_count",
+        "generated_count",
+        "files"
+      ]
+    },
+    "LibraryScanLimited": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "depth",
+            "entries",
+            "files"
+          ]
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "limit"
+      ]
+    },
+    "LibraryScanResult": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layout": {
+          "enum": [
+            "auto",
+            "single-tester",
+            "multi-tester",
+            "subfolders-per-tester"
+          ]
+        },
+        "origin_mode": {
+          "enum": [
+            "auto",
+            "top-lab-subfolders-generated",
+            "mixed"
+          ]
+        },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "singlets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "limited": {
+          "$ref": "#/$defs/LibraryScanLimited"
+        },
+        "skipped_links": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "schema",
+        "scanned",
+        "layout",
+        "origin_mode",
+        "depth",
+        "entries",
+        "singlets"
+      ]
+    },
+    "LibraryQuickScan": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layout": {
+          "enum": [
+            "auto",
+            "single-tester",
+            "multi-tester",
+            "subfolders-per-tester"
+          ]
+        },
+        "origin_mode": {
+          "enum": [
+            "auto",
+            "top-lab-subfolders-generated",
+            "mixed"
+          ]
+        },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "singlets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "limited": {
+          "$ref": "#/$defs/LibraryScanLimited"
+        },
+        "skipped_links": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        }
+      },
+      "required": [
+        "schema",
+        "scanned",
+        "layout",
+        "origin_mode",
+        "depth",
+        "entries",
+        "singlets",
+        "scan_id"
+      ]
+    },
+    "LibraryScanProgress": {
+      "type": "object",
+      "properties": {
+        "folders": {
+          "type": "integer"
+        },
+        "entries": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "folders",
+        "entries",
+        "files"
+      ]
+    },
+    "LibraryDeepScan": {
+      "type": "object",
+      "properties": {
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "progress": {
+          "$ref": "#/$defs/LibraryScanProgress"
+        },
+        "plan": {
+          "$ref": "#/$defs/LibraryScanResult"
+        },
+        "error": {
+          "$ref": "#/$defs/ErrorDetail"
+        }
+      },
+      "required": [
+        "scan_id",
+        "state",
+        "progress"
+      ]
+    },
+    "LibraryImportItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "created",
+        "added"
+      ]
+    },
+    "LibraryImportDecision": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "lab": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "generated": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryImportRequest": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "plan": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryImportDecision"
+          }
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryImportResult": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "imported": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryImportItem"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "imported"
       ]
     }
   }

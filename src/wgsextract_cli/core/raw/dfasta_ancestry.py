@@ -54,7 +54,7 @@ def _decode_biallelic_dosage(ch: str, ref: str, alt: str) -> int | None:
 
 def extract_dfasta_admixture_dosages(
     path: str | Path,
-    reference: ancestry_reference.AncestryReference,
+    reference: ancestry_reference.SiteReference,
     *,
     build_override: str | None = None,
 ) -> tuple[list[int], list[int], str, int]:

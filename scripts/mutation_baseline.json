@@ -1,0 +1,495 @@
+{
+  "seed": 2297,
+  "modules": {
+    "src/wgsextract_cli/core/cancellable_http.py": {
+      "module": "src/wgsextract_cli/core/cancellable_http.py",
+      "sha256": "170bdb6dc2538a5ac7fc2f70bd25dd7160ebd1eba0f8168beec1e88fac81ea2a",
+      "tests": [
+        "tests/test_cancellable_http.py"
+      ],
+      "sites": 136,
+      "mutants": [
+        {
+          "site": "88: Is -> IsNot",
+          "killed": true,
+          "seconds": 13.6
+        },
+        {
+          "site": "126: return None",
+          "killed": false,
+          "seconds": 4.8
+        },
+        {
+          "site": "156: In -> NotIn",
+          "killed": true,
+          "seconds": 2.8
+        },
+        {
+          "site": "157: True -> False",
+          "killed": false,
+          "seconds": 4.3
+        },
+        {
+          "site": "181: 443 -> 444",
+          "killed": false,
+          "seconds": 4.5
+        },
+        {
+          "site": "373: IsNot -> Is",
+          "killed": true,
+          "seconds": 3.0
+        },
+        {
+          "site": "411: False -> True",
+          "killed": false,
+          "seconds": 4.5
+        },
+        {
+          "site": "458: False -> True",
+          "killed": true,
+          "seconds": 5.6
+        },
+        {
+          "site": "462: True -> False",
+          "killed": true,
+          "seconds": 5.9
+        },
+        {
+          "site": "496: drop not",
+          "killed": true,
+          "seconds": 4.4
+        }
+      ],
+      "killed": 6
+    },
+    "src/wgsextract_cli/core/ref_library/downloads.py": {
+      "module": "src/wgsextract_cli/core/ref_library/downloads.py",
+      "sha256": "e1bb941e2b002422751a8d5ef0fdb45f141f4cebb328d1940b1a43ffea7c56e0",
+      "tests": [
+        "tests/test_cancellable_http.py",
+        "tests/test_download_file_http.py"
+      ],
+      "sites": 279,
+      "mutants": [
+        {
+          "site": "325: NotEq -> Eq",
+          "killed": false,
+          "seconds": 11.2
+        },
+        {
+          "site": "356: True -> False",
+          "killed": false,
+          "seconds": 8.7
+        },
+        {
+          "site": "357: return None",
+          "killed": false,
+          "seconds": 10.6
+        },
+        {
+          "site": "415: True -> False",
+          "killed": false,
+          "seconds": 9.9
+        },
+        {
+          "site": "477: True -> False",
+          "killed": false,
+          "seconds": 9.7
+        },
+        {
+          "site": "507: False -> True",
+          "killed": false,
+          "seconds": 10.6
+        },
+        {
+          "site": "558: 30 -> 31",
+          "killed": false,
+          "seconds": 10.2
+        },
+        {
+          "site": "565: 0 -> 1",
+          "killed": false,
+          "seconds": 10.3
+        },
+        {
+          "site": "588: 1 -> 2",
+          "killed": true,
+          "seconds": 3.9
+        },
+        {
+          "site": "763: return None",
+          "killed": true,
+          "seconds": 8.7
+        }
+      ],
+      "killed": 2
+    },
+    "src/wgsextract_cli/core/download_progress.py": {
+      "module": "src/wgsextract_cli/core/download_progress.py",
+      "sha256": "eee66fb04e103acc927d599b57fa15afd7c401743c8e682c33ed71c6bf14aa87",
+      "tests": [
+        "tests/test_download_progress.py"
+      ],
+      "sites": 88,
+      "mutants": [
+        {
+          "site": "52: 1 -> 2",
+          "killed": false,
+          "seconds": 2.2
+        },
+        {
+          "site": "79: Lt -> GtE",
+          "killed": true,
+          "seconds": 2.2
+        },
+        {
+          "site": "79: Or -> And",
+          "killed": true,
+          "seconds": 2.1
+        },
+        {
+          "site": "84: return None",
+          "killed": false,
+          "seconds": 2.3
+        },
+        {
+          "site": "107: 0 -> 1",
+          "killed": false,
+          "seconds": 2.1
+        },
+        {
+          "site": "119: Lt -> GtE",
+          "killed": true,
+          "seconds": 2.0
+        },
+        {
+          "site": "140: And -> Or",
+          "killed": false,
+          "seconds": 2.0
+        },
+        {
+          "site": "186: 256 -> 257",
+          "killed": false,
+          "seconds": 2.0
+        },
+        {
+          "site": "202: Gt -> LtE",
+          "killed": true,
+          "seconds": 2.0
+        },
+        {
+          "site": "244: 0 -> 1",
+          "killed": false,
+          "seconds": 2.1
+        }
+      ],
+      "killed": 4
+    },
+    "src/wgsextract_cli/core/file_lock.py": {
+      "module": "src/wgsextract_cli/core/file_lock.py",
+      "sha256": "7398f0fb78223438f91d4934a9b0afec544b9a11b42d5a033c706f5d190abdf6",
+      "tests": [
+        "tests/test_file_lock_shared.py",
+        "tests/test_managed_binaries.py"
+      ],
+      "sites": 168,
+      "mutants": [
+        {
+          "site": "63: True -> False",
+          "killed": false,
+          "seconds": 13.9
+        },
+        {
+          "site": "181: Is -> IsNot",
+          "killed": true,
+          "seconds": 8.7
+        },
+        {
+          "site": "184: NotEq -> Eq",
+          "killed": true,
+          "seconds": 2.4
+        },
+        {
+          "site": "186: Eq -> NotEq",
+          "killed": true,
+          "seconds": 1.9
+        },
+        {
+          "site": "189: False -> True",
+          "killed": true,
+          "seconds": 2.8
+        },
+        {
+          "site": "191: And -> Or",
+          "killed": true,
+          "seconds": 2.7
+        },
+        {
+          "site": "210: return None",
+          "killed": true,
+          "seconds": 3.9
+        },
+        {
+          "site": "382: drop not",
+          "killed": true,
+          "seconds": 2.6
+        },
+        {
+          "site": "402: return None",
+          "killed": true,
+          "seconds": 2.4
+        },
+        {
+          "site": "411: False -> True",
+          "killed": false,
+          "seconds": 14.5
+        }
+      ],
+      "killed": 8
+    },
+    "src/wgsextract_cli/commands/_vep_rs_cache.py": {
+      "module": "src/wgsextract_cli/commands/_vep_rs_cache.py",
+      "sha256": "9126e62c3e071ea3c4ec1050c419e85c93650a6d42423b99856920bbaf185c19",
+      "tests": [
+        "tests/test_vep_rs.py"
+      ],
+      "sites": 132,
+      "mutants": [
+        {
+          "site": "50: 23 -> 24",
+          "killed": false,
+          "seconds": 3.5
+        },
+        {
+          "site": "147: True -> False",
+          "killed": false,
+          "seconds": 3.5
+        },
+        {
+          "site": "169: NotEq -> Eq",
+          "killed": false,
+          "seconds": 3.7
+        },
+        {
+          "site": "247: And -> Or",
+          "killed": false,
+          "seconds": 3.8
+        },
+        {
+          "site": "269: drop not",
+          "killed": false,
+          "seconds": 3.3
+        },
+        {
+          "site": "303: Or -> And",
+          "killed": false,
+          "seconds": 3.1
+        },
+        {
+          "site": "424: 0 -> 1",
+          "killed": false,
+          "seconds": 3.0
+        },
+        {
+          "site": "508: NotEq -> Eq",
+          "killed": false,
+          "seconds": 3.3
+        },
+        {
+          "site": "532: 0 -> 1",
+          "killed": false,
+          "seconds": 3.3
+        },
+        {
+          "site": "558: drop not",
+          "killed": false,
+          "seconds": 3.3
+        }
+      ],
+      "killed": 0
+    },
+    "scripts/ci_select_tests.py": {
+      "module": "scripts/ci_select_tests.py",
+      "sha256": "612bf586aa985d6599afe832bf208617666cbcb661f8faebc082eb5725aad2d2",
+      "tests": [
+        "tests/test_ci_selection.py"
+      ],
+      "sites": 240,
+      "mutants": [
+        {
+          "site": "123: In -> NotIn",
+          "killed": true,
+          "seconds": 16.5
+        },
+        {
+          "site": "282: Eq -> NotEq",
+          "killed": true,
+          "seconds": 22.0
+        },
+        {
+          "site": "335: return None",
+          "killed": true,
+          "seconds": 23.1
+        },
+        {
+          "site": "568: Or -> And",
+          "killed": true,
+          "seconds": 23.1
+        },
+        {
+          "site": "573: drop not",
+          "killed": true,
+          "seconds": 20.4
+        },
+        {
+          "site": "574: Or -> And",
+          "killed": true,
+          "seconds": 19.3
+        },
+        {
+          "site": "573: And -> Or",
+          "killed": true,
+          "seconds": 22.7
+        },
+        {
+          "site": "601: NotIn -> In",
+          "killed": true,
+          "seconds": 21.8
+        },
+        {
+          "site": "705: In -> NotIn",
+          "killed": true,
+          "seconds": 19.3
+        },
+        {
+          "site": "728: And -> Or",
+          "killed": true,
+          "seconds": 16.3
+        }
+      ],
+      "killed": 10
+    },
+    "scripts/ci_test_dependencies.py": {
+      "module": "scripts/ci_test_dependencies.py",
+      "sha256": "be9abca4578ca57e99070cf54af0c2fbccb79113a67db428d3cbb8b17051d530",
+      "tests": [
+        "tests/test_ci_changes.py"
+      ],
+      "sites": 135,
+      "mutants": [
+        {
+          "site": "241: 1 -> 2",
+          "killed": false,
+          "seconds": 15.2
+        },
+        {
+          "site": "303: NotIn -> In",
+          "killed": true,
+          "seconds": 9.2
+        },
+        {
+          "site": "301: And -> Or",
+          "killed": true,
+          "seconds": 8.3
+        },
+        {
+          "site": "357: And -> Or",
+          "killed": true,
+          "seconds": 1.5
+        },
+        {
+          "site": "381: Eq -> NotEq",
+          "killed": false,
+          "seconds": 18.7
+        },
+        {
+          "site": "381: And -> Or",
+          "killed": true,
+          "seconds": 1.7
+        },
+        {
+          "site": "484: return None",
+          "killed": true,
+          "seconds": 20.6
+        },
+        {
+          "site": "546: And -> Or",
+          "killed": true,
+          "seconds": 13.4
+        },
+        {
+          "site": "549: And -> Or",
+          "killed": false,
+          "seconds": 26.4
+        },
+        {
+          "site": "594: Eq -> NotEq",
+          "killed": false,
+          "seconds": 20.2
+        }
+      ],
+      "killed": 6
+    },
+    "scripts/ci_moves.py": {
+      "module": "scripts/ci_moves.py",
+      "sha256": "da65038867a88d0128462c29c73653cdf277f56aaa2da36e7bba9839f788fa49",
+      "tests": [
+        "tests/test_ci_moves.py"
+      ],
+      "sites": 55,
+      "mutants": [
+        {
+          "site": "35: False -> True",
+          "killed": false,
+          "seconds": 6.3
+        },
+        {
+          "site": "38: True -> False",
+          "killed": false,
+          "seconds": 6.7
+        },
+        {
+          "site": "48: 1 -> 2",
+          "killed": false,
+          "seconds": 4.7
+        },
+        {
+          "site": "51: return None",
+          "killed": true,
+          "seconds": 5.7
+        },
+        {
+          "site": "65: In -> NotIn",
+          "killed": true,
+          "seconds": 3.9
+        },
+        {
+          "site": "67: LtE -> Gt",
+          "killed": true,
+          "seconds": 3.8
+        },
+        {
+          "site": "129: NotEq -> Eq",
+          "killed": true,
+          "seconds": 4.4
+        },
+        {
+          "site": "135: Eq -> NotEq",
+          "killed": true,
+          "seconds": 2.9
+        },
+        {
+          "site": "144: drop not",
+          "killed": true,
+          "seconds": 3.0
+        },
+        {
+          "site": "161: In -> NotIn",
+          "killed": true,
+          "seconds": 3.8
+        }
+      ],
+      "killed": 7
+    }
+  }
+}

@@ -10,21 +10,20 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.ci_certifications import CertificationTestFailure  # noqa: E402
+from scripts.ci_certifications import RELEASE_MACOS, CertificationTestFailure  # noqa: E402
 from scripts.ci_certify import (  # noqa: E402
-    changed_paths,
     generic_commands,
     git,
+    head_selection,
     host_platform,
     platform_commands,
     required_environments,
     run_layer,
-    selection,
+    run_release_suite,
 )
 from scripts.ci_certify_inputs import validate_environments, validate_reference  # noqa: E402
 from scripts.ci_certify_ssh import RESULT  # noqa: E402
-from scripts.ci_changes import ready_optional_tests, setup_checks  # noqa: E402
-from scripts.ci_select_tests import select_tests  # noqa: E402
+from scripts.ci_changes import setup_checks  # noqa: E402
 
 
 def verify_checkout(sha: str, expected_platform: str) -> str:
@@ -48,12 +47,10 @@ def execute(
     prepared_only: bool = False,
 ) -> None:
     verify_checkout(sha, platform)
-    paths = changed_paths(base, sha)
-    affected = select_tests(paths)
-    optional_tests = tuple(ready_optional_tests(paths, affected))
-    cli, targets = selection(paths, platform)
+    head = head_selection(base, sha, platform)
+    cli, targets = head.cli, head.platform_targets
     environments = required_environments(
-        name, platform, cli, targets, optional_tests=optional_tests
+        name, platform, cli, targets, optional_tests=head.optional_tests
     )
     setup = ["pixi", "run", "--no-install", "python", "scripts/ci_certify_setup.py"]
     for environment in environments:
@@ -86,14 +83,14 @@ def execute(
             )
     verify_checkout(sha, platform)
     commands = (
-        generic_commands(paths, affected)
+        generic_commands(head)
         if name == "generic"
         else platform_commands(
             platform,
             targets,
             not cli,
-            optional_tests=optional_tests,
-            setup_selected=setup_checks(paths),
+            optional_tests=head.optional_tests,
+            setup_selected=setup_checks(head.paths),
         )
     )
     run_layer(name, commands, sha, workers, stream_output=True)
@@ -109,9 +106,11 @@ def main() -> int:
         parser.add_argument(argument)
     parser.add_argument("workers", type=int)
     parser.add_argument("--prepared-only", action="store_true")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--weights-url", default="")
     args = parser.parse_args()
     sha, base, name, platform = args.sha, args.base, args.layer, args.platform
-    result = {
+    result: dict[str, str | bool] = {
         "sha_before": "",
         "sha_after": "",
         "base": base,
@@ -121,12 +120,37 @@ def main() -> int:
     }
     code = 2
     try:
-        if name not in {platform, "generic"}:
-            raise ValueError(f"Unsupported remote layer {name}")
         result["sha_before"] = verify_checkout(sha, platform)
-        execute(
-            sha, base, name, platform, args.workers, prepared_only=args.prepared_only
-        )
+        if args.release:
+            from scripts.ci_certify_macos import run_macos_build_gate
+
+            if platform != RELEASE_MACOS or base != sha:
+                raise ValueError(
+                    "Remote release certification requires native macOS ARM64"
+                )
+            result["release"] = True
+            if name == RELEASE_MACOS:
+                summary, _ = run_release_suite(sha, args.workers, stream_output=True)
+            else:
+                summary, _ = run_macos_build_gate(
+                    sha,
+                    name,
+                    args.workers,
+                    weights_url=args.weights_url,
+                    stream_output=True,
+                )
+            result["summary"] = summary
+        else:
+            if name not in {platform, "generic"}:
+                raise ValueError(f"Unsupported remote layer {name}")
+            execute(
+                sha,
+                base,
+                name,
+                platform,
+                args.workers,
+                prepared_only=args.prepared_only,
+            )
         result["state"], code = "success", 0
     except CertificationTestFailure as error:
         print(error, flush=True)

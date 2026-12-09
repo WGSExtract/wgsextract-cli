@@ -25,7 +25,7 @@ test(
     assert.equal(await main.getByRole("button", { name: "Allow once" }).isDisabled(), true);
     assert.equal(await main.getByRole("alert").count(), 0);
     await assertMainFits(page);
-    await main.getByText("No result manifest was recorded for this job.").waitFor();
+    await main.getByText("No result details were recorded for this job.").waitFor();
     await main.getByRole("link", { name: "Review reference data" }).press("Enter");
     await page.waitForURL(/\/next\/references\/genomes$/);
     await page.goBack();

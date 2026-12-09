@@ -49,3 +49,160 @@ test("#2009 review: the Y haplogroup recipe's action and output follow the selec
     ["Trouver l’haplogroupe Y", "Éléments sur l’haplogroupe paternel"]
   );
 });
+
+test("#2281 review: alternate-output, convert-job and disconnected messages follow the selected language", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const keysToCheck = [
+    "next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked",
+    "next.ui.jobs.alternateOutput.found-a-different-job-instead",
+    "next.ui.jobs.alternateOutput.this-job-wasn-t-recorded",
+    "next.ui.guided.convertJob.this-job-isn-t-available-here",
+    "next.jobs.disconnected",
+    "next.shell.disconnected",
+  ];
+  setLocale("en");
+  const english = keysToCheck.map((key) => message(key));
+  for (const [index, key] of keysToCheck.entries()) assert.notEqual(english[index], key);
+  for (const locale of ["de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    for (const [index, key] of keysToCheck.entries()) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.notEqual(value, english[index]);
+    }
+  }
+});
+
+test("#2287: navigation, workspace, setup and starter-reference names are user-facing in all locales", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+
+  setLocale("en");
+  assert.equal(message("next.shell.allTools"), "Tasks");
+  assert.equal(message("next.shell.programTools"), "Installed programs");
+  assert.equal(message("next.settings.toolsHelp"), "Check required and optional programs already on this computer.");
+  assert.equal(message("next.settings.workspace"), "Your files folder");
+  assert.equal(message("next.settings.bundle"), "App data folder");
+  assert.equal(message("next.settings.next"), "New interface");
+  assert.equal(message("next.references.bootstrap"), "Starter reference files");
+  assert.equal(message("app.nextSetup.coreRuntime"), "Bundled programs");
+  assert.equal(message("next.access.phone.signInTitle"), "Sign in from other devices");
+
+  const sidebarKeys = [
+    "next.shell.library",
+    "next.shell.add",
+    "next.shell.jobs",
+    "next.shell.allTools",
+    "next.access.viewer.title",
+    "next.shell.referenceGenomes",
+    "next.shell.references",
+    "next.shell.programTools",
+    "next.shell.learn",
+    "next.access.phone.title",
+    "next.shell.settings",
+    "next.shell.switchClassic",
+  ];
+  const noSlugs = [
+    "next.settings.outputHelp",
+    "next.settings.setupStorageHelp",
+    "next.context.conversionDefault",
+    "next.ui.guided.ancestry.each-job-saves-to-a-new",
+    "next.ui.guided.convert.each-run-gets-its-own-folder",
+  ];
+  const localizedKeys = [
+    "next.shell.allTools",
+    "next.shell.programTools",
+    "next.settings.workspace",
+    "next.settings.next",
+    "next.references.bootstrap",
+    "app.nextSetup.coreRuntime",
+    "next.access.phone.signInTitle",
+    "next.access.phone.signInBody",
+    "next.access.phone.openSettings",
+  ];
+  const noStaleAnalysisTools = [
+    "next.jobs.failure.analysisTools",
+    "next.jobs.failure.tools",
+    "next.jobs.failure.toolsHelp",
+    "next.jobs.failure.toolsNamed",
+    "next.jobs.task.depsCheck",
+    "next.jobs.task.depsList",
+    "next.access.viewer.problems.headerToolMissing",
+  ];
+  for (const [locale, tasks, jobs] of [
+    ["en", "Tasks", "Jobs"],
+    ["de", "Aufgaben", "Aufträge"],
+    ["fr", "Tâches", "Travaux"],
+    ["pt-BR", "Tarefas", "Trabalhos"],
+  ] as const) {
+    setLocale(locale);
+    assert.equal(message("next.shell.allTools"), tasks);
+    assert.equal(message("next.shell.jobs"), jobs);
+    assert.equal(message("next.jobs.jobs"), jobs);
+    const seenSidebar = new Map<string, string>();
+    for (const key of sidebarKeys) {
+      const label = message(key).trim().toLocaleLowerCase(locale);
+      const duplicate = seenSidebar.get(label);
+      assert.equal(
+        duplicate,
+        undefined,
+        `${locale}: sidebar entries ${duplicate} and ${key} share label "${message(key)}"`
+      );
+      seenSidebar.set(label, key);
+    }
+    for (const key of noSlugs) {
+      const value = message(key);
+      assert.doesNotMatch(value, /\bwgse\/|\bWGSEv6\b/i, `${locale}:${key} leaks a folder slug: ${value}`);
+    }
+    for (const key of localizedKeys) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.doesNotMatch(value, /Users workspace|Bundle workspace|Bootstrap support|Desktop runtime/i);
+    }
+    for (const key of noStaleAnalysisTools) {
+      const value = message(key);
+      assert.doesNotMatch(
+        value,
+        /analysis tools?|Analysewerkzeug|outils?\s+d[’']analyse|ferramentas?\s+de\s+análise|→/i,
+        `${locale}:${key} leaks stale analysis-tools copy: ${value}`
+      );
+    }
+  }
+  setLocale("fr");
+  assert.equal(message("next.jobs.failure.analysisTools"), "Ouvrir les programmes installés");
+  assert.equal(message("next.access.phone.openSettings"), "Ouvrir l’accès à distance dans les paramètres");
+  assert.equal(message("next.references.jobs"), "Ouvrir les travaux");
+});
+
+test("#2283: action labels omit offline across locales while Library privacy and network consent remain", async (t) => {
+  const { activeLocale, message, setLocale } = await import("../src/locale.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const actionKeys = [
+    "next.jobs.startOver",
+    "next.jobs.resume",
+    "next.jobs.retryAfterDownload",
+    "next.ui.jobs.alternateOutput.start-offline-in-this-folder",
+    "next.references.verified",
+    "next.data.recipe.automatic-offline",
+  ];
+  const offlineTerm = /\b(offline|hors ligne|hors connexion|desligado)\b/i;
+  for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
+    setLocale(locale);
+    for (const key of actionKeys) {
+      const value = message(key);
+      assert.notEqual(value, key);
+      assert.doesNotMatch(value, offlineTerm, `${locale} ${key} should not mention offline: ${value}`);
+    }
+  }
+  setLocale("en");
+  assert.equal(message("next.jobs.startOver"), "Run again");
+  assert.equal(message("next.jobs.resume"), "Resume");
+  assert.equal(message("next.references.verified"), "Verified");
+  assert.equal(message("next.settings.stayOffline"), "Stay offline");
+  assert.match(message("next.shell.libraryHelp"), /nothing is copied or uploaded/i);
+  assert.match(message("next.data.recipe.per-run-lookups-are-unavailable-in"), /without network access/i);
+});

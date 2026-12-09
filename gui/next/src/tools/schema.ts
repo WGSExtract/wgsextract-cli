@@ -1,3 +1,5 @@
+import { fieldHelp, fieldLabel } from "./recipe-copy.ts";
+
 export type Scalar = string | number | boolean;
 export type Draft = string | boolean;
 export type Params = Record<string, Scalar | Scalar[]>;
@@ -34,6 +36,7 @@ export interface InputSchema {
 export interface Field {
   name: string;
   label: string;
+  help?: string;
   required: boolean;
   advanced: boolean;
   schema: FieldSchema;
@@ -64,7 +67,7 @@ export function pathPicker(op: string, field: Field) {
   return { mode, reference: !folder && ["ref", "input_ref"].includes(field.name) } as const;
 }
 
-export function groupedFields(schema: InputSchema) {
+export function groupedFields(schema: InputSchema, op?: string) {
   const declared = schema["x-ui-groups"] ?? [];
   const groups = declared.some(({ id }) => id === "essentials")
     ? declared
@@ -79,7 +82,8 @@ export function groupedFields(schema: InputSchema) {
       required,
       schema: property,
       advanced: !required && property["x-ui-advanced"] === true,
-      label: property["x-ui-label"] ?? name.replace(/^./, (c) => c.toUpperCase()).replaceAll("_", " "),
+      label: fieldLabel(name, op),
+      help: fieldHelp(name, op),
     });
   }
   for (const { fields } of sections.values()) {
@@ -116,10 +120,10 @@ function scalar(schema: FieldSchema, value: Draft): Scalar | undefined {
   return undefined;
 }
 
-export function collectParams(schema: InputSchema, drafts: Record<string, Draft>) {
+export function collectParams(schema: InputSchema, drafts: Record<string, Draft>, op?: string) {
   const params: Params = Object.create(null) as Params;
   const errors: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const { fields } of groupedFields(schema))
+  for (const { fields } of groupedFields(schema, op))
     for (const field of fields) {
       const { name, label, required, schema: property } = field;
       const value = Object.hasOwn(drafts, name) ? drafts[name] : undefined;

@@ -581,3 +581,26 @@ def test_path_guard_checks_where_hla_typing_would_build_its_index(
     with pytest.raises(RequestError) as refused:
         PathGuard([library]).check(params_from_json(find("health/hla"), request))
     assert refused.value.code == "path_not_allowed"
+
+
+@pytest.mark.parametrize("target", ["outside", "inside"])
+def test_2247_download_review_refuses_a_linked_mirror_staging_file(tmp_path, target):
+    # #2247: a mirror resumes by truncating <dest>.mirror/assembled, so a link
+    # there must be refused before the reviewed plan can be approved.
+    from wgsextract_cli.core.ref_library.layout import downloads_dir
+    from wgsextract_cli.server.job_rerun_plan import public_download_plan
+
+    library = tmp_path / "library"
+    staging = downloads_dir(library) / "alphamissense_hg38.tsv.gz.mirror"
+    staging.mkdir(parents=True)
+    external = (tmp_path if target == "outside" else library) / "external.tsv"
+    external.write_bytes(b"external data")
+    try:
+        (staging / "assembled").symlink_to(external)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    params = params_from_json(find("ref/alphamissense"), {"ref": str(library)})
+    with pytest.raises(RequestError) as error:
+        public_download_plan(params, PathGuard([library]))
+    assert error.value.code == "path_not_allowed"
+    assert external.read_bytes() == b"external data"

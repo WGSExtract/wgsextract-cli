@@ -39,7 +39,17 @@ name, in lower case), and `--only` takes several keys and may be repeated.
 `mygenomes add --name NAME` makes an empty entry.
 
 A scan reads only file names and headers, so even a large tree takes
-seconds. It groups files like this:
+seconds. It never follows a symbolic link inside the folders it scans: the
+plan's `skipped_links` and the line "Skipped N symbolic links" count them,
+so scan the folders they point to separately. A file or folder you name
+through a link is still scanned. A scan skips reference libraries and DNA-test
+header templates, and stops 64 folders deep or after 2,000,000 entries; a
+plan from a scan that stopped early has `limited`, naming the limit it hit.
+
+On Windows and macOS, scans don't open files marked online-only by the
+filesystem and leave them unselected in the plan. If any selected file is
+online-only when you import, nothing is added. Make those files available on
+this device or unselect them before retrying. A scan groups files like this:
 
 - **Lab sample IDs.** Labs name every file of a test after the ID they
   assigned, e.g. `70123456789012.bam` and

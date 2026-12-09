@@ -712,7 +712,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         issue = next(
             row
             for row in local["diagnostics"]
-            if row["code"] == "reference_unconfirmed"
+            if row["code"] == "reference_metadata_unavailable"
         )
         assert issue["repair"] == {
             "op": "ref/index",
@@ -730,7 +730,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         issue = next(
             row
             for row in rejected["diagnostics"]
-            if row["code"] == "reference_unconfirmed"
+            if row["code"] == "reference_mismatch"
         )
         assert issue["repair"]["op"] == "ref/library-list"
 

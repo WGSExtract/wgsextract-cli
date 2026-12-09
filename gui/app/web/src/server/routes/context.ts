@@ -34,7 +34,7 @@ export interface RequestHandlerContext {
     enableDevReload: boolean;
     devReloadId?: string;
     hostnames?: string[];
-    /** Optional test/platform override for Windows cloud-offline attribute checks. */
+    /** Optional override for the cloud-offline metadata probe. */
     isOnlineOnlyPath?: CloudOfflineChecker;
     /** The bundle's job server, when its manifest declares one. */
     jobServer: JobServer | undefined;

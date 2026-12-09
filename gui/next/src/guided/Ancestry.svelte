@@ -5,14 +5,8 @@
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
-  import {
-    fileIssue,
-    guidedFileHref,
-    personHref,
-    referenceHref,
-    referenceIssue,
-    toolHrefFor,
-  } from "../routes/library/model.ts";
+  import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
+  import { taskHref, toolTaskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import { ancestrySource, isVcf, lineageOptions } from "./ancestry.ts";
   import { runResult, runKey, type AncestryRun } from "./ancestry-jobs.ts";
@@ -94,7 +88,7 @@
             ? "reads/index"
             : "vcf/index"
           : undefined;
-    if (op) return toolHrefFor("sort-index", { op, person, file: genome });
+    if (op) return toolTaskHref("sort-index", { op, person, file: genome });
     if (genome.ref && referenceIssue(genome)) return referenceHref(genome.ref);
     return personHref(person);
   });
@@ -109,7 +103,7 @@
   function chooseInput(path: string) {
     setInput(path);
     const file = selectableFiles.find((item) => item.path === path);
-    if (person && file) navigate(guidedFileHref("ancestry", person, file));
+    if (person && file) navigate(taskHref("haplogroups", { person, file }));
   }
 
   $effect(() => {
@@ -122,8 +116,7 @@
   });
 
   function toolLink(slug: string) {
-    if (!person || !assignment) return `/next/tools/${slug}`;
-    return toolHrefFor(slug, { person, file: assignment });
+    return toolTaskHref(slug, person && assignment ? { person, file: assignment } : undefined);
   }
 </script>
 
@@ -152,7 +145,7 @@
       bind:input={() => input, chooseInput}
       {accepts}
       hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
-      manualHref="/next/ancestry"
+      manualHref={taskHref("haplogroups")}
     />
     {#if bcf || isVcf(input)}<p class="guided-note">
         {message("next.ui.guided.ancestry.use-a-single-sample-variant-file")}
@@ -160,7 +153,7 @@
   </section>
   {#if source === "kit"}
     <aside class="notice ancestry-kit">
-      <ScanLine size={17} aria-hidden="true" />
+      <ScanLine size={18} aria-hidden="true" />
       <div>
         <strong>{message("next.ui.guided.ancestry.from-a-kit-so-less-exact")}</strong>
         <span>

@@ -28,13 +28,35 @@ def _verify(manifest: Path, **options: object) -> api.Result:
     return api.sign.verify(api.SignVerifyParams(manifest=manifest, **options))
 
 
-def _key(path: Path) -> Path:
+@pytest.fixture(scope="session")
+def ssh_key_pair(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    key = tmp_path_factory.mktemp("sign-key") / "id"
     subprocess.run(
-        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)],
         check=True,
-        timeout=10,
+        timeout=120,
     )
-    return path
+    return key
+
+
+@pytest.fixture
+def ssh_key(tmp_path: Path, ssh_key_pair: Path) -> Path:
+    key = tmp_path / ssh_key_pair.name
+    shutil.copy(ssh_key_pair, key)  # Preserve the private key's restrictive mode.
+    shutil.copy(ssh_key_pair.with_suffix(".pub"), key.with_suffix(".pub"))
+    return key
+
+
+@pytest.fixture
+def unrelated_public_key(tmp_path: Path) -> Path:
+    # RFC 8032 section 7.1 (TEST 1), encoded in OpenSSH public-key format.
+    key = tmp_path / "other.pub"
+    key.write_text(
+        "ssh-ed25519 "
+        "AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea\n",
+        encoding="ascii",
+    )
+    return key
 
 
 @pytest.fixture
@@ -46,9 +68,8 @@ def outputs(tmp_path: Path) -> Path:
     return data
 
 
-def test_signed_manifest_verifies_and_detects_tampering(tmp_path, outputs):
-    key = _key(tmp_path / "id")
-    created = _create(outputs, key=key)
+def test_signed_manifest_verifies_and_detects_tampering(outputs, ssh_key):
+    created = _create(outputs, key=ssh_key)
     manifest = outputs / "SHA256SUMS"
     assert manifest.with_suffix(".sig").exists()
     assert created.metrics == {"files": 2, "signed": True}
@@ -58,7 +79,7 @@ def test_signed_manifest_verifies_and_detects_tampering(tmp_path, outputs):
             ["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=outputs, check=True
         )
 
-    public_key = Path(f"{key}.pub")
+    public_key = ssh_key.with_suffix(".pub")
     # SSH comments need not have the same encoding as the key fields.
     key_fields = public_key.read_bytes().split()[:2]
     public_key.write_bytes(b" ".join(key_fields) + b" Pr\xe9nom\n")
@@ -70,14 +91,14 @@ def test_signed_manifest_verifies_and_detects_tampering(tmp_path, outputs):
     assert failed.value.result.metrics["changed_files"] == 1
 
 
-def test_verify_rejects_other_key_and_edited_manifest(tmp_path, outputs):
-    key = _key(tmp_path / "id")
-    other = _key(tmp_path / "other")
-    _create(outputs, key=key)
+def test_verify_rejects_other_key_and_edited_manifest(
+    outputs, ssh_key, unrelated_public_key
+):
+    _create(outputs, key=ssh_key)
     manifest = outputs / "SHA256SUMS"
 
     with pytest.raises(api.CommandFailed, match="Signature verification FAILED"):
-        _verify(manifest, public_key=Path(f"{other}.pub"))
+        _verify(manifest, public_key=unrelated_public_key)
 
     # Any edit to the signed manifest invalidates the signature.
     manifest.write_text(
@@ -85,15 +106,14 @@ def test_verify_rejects_other_key_and_edited_manifest(tmp_path, outputs):
         encoding="utf-8",
     )
     with pytest.raises(api.CommandFailed, match="Signature verification FAILED"):
-        _verify(manifest, public_key=Path(f"{key}.pub"))
+        _verify(manifest, public_key=ssh_key.with_suffix(".pub"))
 
 
 @pytest.mark.parametrize("contents", ["", "ssh-ed25519\n"])
 def test_1247_verify_reports_truncated_public_key_as_usage_error(
-    tmp_path, outputs, contents
+    tmp_path, outputs, ssh_key, contents
 ):
-    key = _key(tmp_path / "id")
-    _create(outputs, key=key)
+    _create(outputs, key=ssh_key)
     public_key = tmp_path / "truncated.pub"
     public_key.write_text(contents, encoding="utf-8")
 
@@ -105,10 +125,9 @@ def test_1247_verify_reports_truncated_public_key_as_usage_error(
     assert "--public-key" in stderr and "key data" in stderr
 
 
-def test_1711_verify_rejects_oversized_ssh_public_key(tmp_path, outputs):
-    key = _key(tmp_path / "id")
-    _create(outputs, key=key)
-    public_key = Path(f"{key}.pub")
+def test_1711_verify_rejects_oversized_ssh_public_key(outputs, ssh_key):
+    _create(outputs, key=ssh_key)
+    public_key = ssh_key.with_suffix(".pub")
     with public_key.open("ab") as stream:
         stream.write(b" " * (64 * 1024))
     rc, _, stderr = run_cli(
@@ -118,9 +137,10 @@ def test_1711_verify_rejects_oversized_ssh_public_key(tmp_path, outputs):
     assert "--public-key" in stderr and "64 KiB" in stderr
 
 
-def test_verify_fails_when_ssh_keygen_never_exits(tmp_path, outputs, monkeypatch):
-    key = _key(tmp_path / "id")
-    _create(outputs, key=key)
+def test_verify_fails_when_ssh_keygen_never_exits(
+    tmp_path, outputs, ssh_key, monkeypatch
+):
+    _create(outputs, key=ssh_key)
     manifest = outputs / "SHA256SUMS"
     from wgsextract_cli.commands import sign
 
@@ -138,7 +158,7 @@ def test_verify_fails_when_ssh_keygen_never_exits(tmp_path, outputs, monkeypatch
         expose_tool_fakes(monkeypatch, tools, "ssh-keygen")
     monkeypatch.setattr(sign, "VERIFY_TIMEOUT_SECONDS", 2)
     with pytest.raises(api.CommandFailed, match="incorrect signature") as failed:
-        _verify(manifest, public_key=Path(f"{key}.pub"))
+        _verify(manifest, public_key=ssh_key.with_suffix(".pub"))
     assert "ssh-keygen" in str(failed.value) and "did not finish" in str(failed.value)
 
 
@@ -154,7 +174,7 @@ def _git_ssh_folder() -> Path:
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows verifier discovery")
 @pytest.mark.parametrize("fallback", [True, False])
 def test_1358_verify_skips_openssh_that_hangs_above_8kib(
-    tmp_path, outputs, monkeypatch, fallback
+    tmp_path, outputs, monkeypatch, request, fallback
 ):
     for index in range(120):
         (outputs / f"part-{index:03d}-chunk.txt").write_text(
@@ -165,12 +185,7 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
     working = _git_ssh_folder() if fallback else None
     if working:
         signer = working / "ssh-keygen.exe"
-        key = tmp_path / "id"
-        subprocess.run(
-            [signer, "-q", "-t", "ed25519", "-N", "", "-f", key],
-            check=True,
-            timeout=10,
-        )
+        key: Path = request.getfixturevalue("ssh_key")
         subprocess.run(
             [signer, "-Y", "sign", "-n", "wgsextract", "-f", key, manifest],
             check=True,
@@ -236,9 +251,8 @@ def test_1358_verify_skips_openssh_that_hangs_above_8kib(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows signing timeout")
 def test_1358_sign_create_timeout_discards_incomplete_signature(
-    tmp_path, outputs, monkeypatch
+    tmp_path, outputs, ssh_key, monkeypatch
 ):
-    key = _key(tmp_path / "id")
     manifest = outputs / "SHA256SUMS"
     signature = manifest.with_suffix(".sig")
     from wgsextract_cli.commands import sign
@@ -254,7 +268,7 @@ def test_1358_sign_create_timeout_discards_incomplete_signature(
     expose_tool_fakes(monkeypatch, tools, "ssh-keygen")
     monkeypatch.setattr(sign, "SIGN_TIMEOUT_SECONDS", 2)
     with pytest.raises(api.CommandFailed, match="did not finish") as failed:
-        _create(outputs, key=key)
+        _create(outputs, key=ssh_key)
     assert "Git for Windows" in str(failed.value)
     assert failed.value.result.metrics["signed"] is False
     assert manifest.is_file()
@@ -263,12 +277,10 @@ def test_1358_sign_create_timeout_discards_incomplete_signature(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows verifier discovery")
 def test_1358_trusted_windows_verifier_takes_precedence_over_path(
-    tmp_path, outputs, monkeypatch
+    tmp_path, outputs, ssh_key, unrelated_public_key, monkeypatch
 ):
     _git_ssh_folder()
-    key = _key(tmp_path / "id")
-    other = _key(tmp_path / "other")
-    _create(outputs, key=key)
+    _create(outputs, key=ssh_key)
     manifest = outputs / "SHA256SUMS"
     path_keygen = tmp_path / "ssh-keygen.exe"
     path_keygen.touch()
@@ -281,9 +293,9 @@ def test_1358_trusted_windows_verifier_takes_precedence_over_path(
 
     monkeypatch.setenv("PATH", str(tmp_path) + ";" + os.environ["PATH"])
     monkeypatch.setattr(subprocess, "run", run)
-    _verify(manifest, public_key=Path(f"{key}.pub"))
+    _verify(manifest, public_key=ssh_key.with_suffix(".pub"))
     with pytest.raises(api.CommandFailed, match="Signature verification FAILED"):
-        _verify(manifest, public_key=Path(f"{other}.pub"))
+        _verify(manifest, public_key=unrelated_public_key)
 
 
 def test_manifest_reader_keeps_names_and_accepts_binary_mode(tmp_path):
@@ -343,16 +355,16 @@ def test_1232_checksum_does_not_need_sort_buffers(outputs, ram):
     assert _verify(outputs / "SHA256SUMS", threads=128).metrics["files"] == 2
 
 
-def test_unvalidated_signature_is_a_result_warning(tmp_path, outputs):
+def test_unvalidated_signature_is_a_result_warning(outputs, ssh_key):
     # PR #495 review: API clients couldn't tell an intact signature from one
     # checked against a trusted key.
-    _create(outputs, key=_key(tmp_path / "id"))
+    _create(outputs, key=ssh_key)
     verified = _verify(outputs / "SHA256SUMS")
     assert verified.metrics["signed"] is True
     assert [w.code for w in verified.warnings] == ["signature_not_trusted"]
 
 
-def test_verify_reads_nothing_outside_the_read_scope(tmp_path, outputs):
+def test_verify_reads_nothing_outside_the_read_scope(tmp_path, outputs, ssh_key):
     # PR #495 review: a manifest in an allowed folder could list
     # ../private/file, and <manifest>.sig could link outside, so a server
     # hashed or read files outside its allowed folders.
@@ -370,7 +382,7 @@ def test_verify_reads_nothing_outside_the_read_scope(tmp_path, outputs):
     with inside(), pytest.raises(api.CommandFailed, match="Outside the folders"):
         _verify(manifest)
 
-    _create(outputs / "a.txt", outdir=outputs, key=_key(tmp_path / "id"))
+    _create(outputs / "a.txt", outdir=outputs, key=ssh_key)
     signature = outputs / "SHA256SUMS.sig"
     signature.replace(private / "SHA256SUMS.sig")
     try:

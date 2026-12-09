@@ -88,16 +88,16 @@ try {
 
   await coverageJob("coverage-sample", { region: "chr1:101-200", table_format: "tsv" });
   const result = page.getByRole("region", { name: "Coverage result" });
-  await result.getByText("Region: chr1:101-200 · Sampled").waitFor();
-  await result.getByRole("cell", { name: "≈ 100%" }).waitFor();
+  await result.getByText("Region: chr1:101-200 · Sampled").waitFor(); // locator-guard: dynamic — composed fixture region and coverage status
+  await result.getByRole("cell", { name: "≈ 100%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
   await shot("sampled-job-result");
 
   await coverageJob("calculate-coverage", { with_bins: true, table_format: "tsv" });
-  await result.getByText("Whole file · Measured").waitFor();
+  await result.getByText("Whole file · Measured").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
   await result.getByText("Reference N gaps not excluded", { exact: true }).first().waitFor();
-  await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor();
-  await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor();
+  await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+  await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("exact-job-result");
 
   await go(`people/${slugFor(person.id)}`);
@@ -111,11 +111,11 @@ try {
   await coverage.locator("summary").filter({ hasText: "Chromosome coverage" }).click();
   const table = coverage.getByRole("table", { name: "Chromosome coverage" });
   await table.getByRole("rowheader", { name: "chr1", exact: true }).waitFor();
-  assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0);
+  assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
   await shot("person-table");
 
   await go("");
-  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor();
+  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("library-measured");
 
   await go(`dna-test/${slugFor(person.id)}`);

@@ -204,7 +204,7 @@
         disabled={opening}
         onclick={openFolder}
       >
-        <FolderOpen size={15} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
+        <FolderOpen size={16} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
       </button>
     {/if}
   </div>
@@ -221,7 +221,7 @@
             <small>{text.derivedFrom(sources.join(", "))}</small>
           </div>
           <a href={jobHref(job.id)}>
-            {text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+            {text.viewResult}<ChevronRight size={16} aria-hidden="true" />
           </a>
         </li>
       {/each}
@@ -261,7 +261,7 @@
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
                   {#if row.id}<a href={jobHref(row.id)}>
-                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={16} aria-hidden="true" />
                     </a>{/if}
                   {#if openViewer && row.id && !row.historic}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}

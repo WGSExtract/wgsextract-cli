@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/macos-build/common.sh
+source "$(dirname "$0")/common.sh"
+out=$1
+jobs=$2
+export MACOSX_DEPLOYMENT_TARGET=13.0
+prepare_macos_sdk
+
+cmake_args=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" -DFETCHCONTENT_BASE_DIR="$out/deps")
+cmake -S native -B "$out/build-test" "${cmake_args[@]}"
+cmake --build "$out/build-test" -j "$jobs"
+ctest --test-dir "$out/build-test" --output-on-failure
+
+cmake -S native -B "$out/build" "${cmake_args[@]}" -DBUILD_TESTING=OFF
+cmake --build "$out/build" -j "$jobs"
+cmake --install "$out/build" --prefix "$out/prefix"
+mkdir -p "$out/packages"
+: > "$out/minos.txt"
+for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
+  binary="$out/prefix/bin/$tool"
+  version=$("$binary" --version | sed -n 's/^[^ ]* \([^;]*\);.*/\1/p')
+  test -n "$version"
+  check_macos_binary "$binary" "$out/minos.txt"
+  case "$tool" in
+    wgse-minimap2) native/minimap2/tests/smoke.sh "$binary" "$out/smoke-$tool" ;;
+    *) native/tests/smoke.sh "$binary" "$out/smoke-$tool" metal ;;
+  esac
+  package="$tool-$version-macos-arm64"
+  stage="$out/stage/$package"
+  mkdir -p "$stage/bin" "$stage/share/licenses"
+  cp "$binary" "$stage/bin/"
+  cp -R "$out/prefix/share/licenses/$tool" "$stage/share/licenses/"
+  tar -C "$out/stage" -czf "$out/packages/$package.tar.gz" "$package"
+done

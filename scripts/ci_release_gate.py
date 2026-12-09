@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator, Mapping
+from datetime import datetime
+from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -17,6 +20,7 @@ if __package__ in {None, ""}:
 
 from scripts.ci_certifications import (  # noqa: E402
     RELEASE_TAG_PATTERN,
+    commit_certifications,
     gh_api,
     macos_release_certified,
 )
@@ -45,6 +49,70 @@ BUILD_GATES = (
 GUI = "gui-distribution.yml"
 LAB = "install_lab.yml"
 MACOS_WORKFLOWS = (CLI_SMOKE, GUI, LAB, MACOS_OS_GATE, *MACOS_BUILD_GATES)
+# The REST API hides dispatch inputs, so gates whose inputs change what a run
+# proves expose them in run-name. A rerun reuses a passed gate only if its
+# title is the one the preflight's own dispatch gets. Full-suite dispatches
+# have their own title because older tags name narrowed dispatches by default.
+FULL_SUITE_TITLES = {
+    "ubuntu_ci.yml": "CI Ubuntu: full suite",
+    "windows_ci.yml": "CI Windows: full suite",
+}
+# Successful runs on at most this many commits are compared per build gate.
+BUILD_COMMITS_COMPARED = 10
+
+
+class BuildInputs(NamedTuple):
+    paths: tuple[str, ...]  # Files, or folders ending in "/".
+    excluded: tuple[str, ...] = ()
+
+    def cover(self, path: str) -> bool:
+        return (
+            not path.endswith(".md")
+            and any(
+                path == p or (p.endswith("/") and path.startswith(p))
+                for p in self.paths
+            )
+            and not any(path.startswith(p) for p in self.excluded)
+        )
+
+
+# These gates only build and test; the release ships none of their output. A
+# successful run on any commit with the same build inputs proves the tag
+# builds. Documentation (*.md) is not a build input.
+MACOS_BUILD_INPUTS = {
+    "macos_aligners.yml": BuildInputs(
+        (
+            "native/",
+            "LICENSE",
+            ".github/workflows/macos_aligners.yml",
+            "scripts/macos-build/aligners.sh",
+            "scripts/macos-build/common.sh",
+            ".github/actions/compiler-cache/",
+        ),
+        ("native/deepvariant/", "native/clair3/"),
+    ),
+    "macos_deepvariant.yml": BuildInputs(
+        (
+            "native/deepvariant/",
+            "native/tests/",  # Its smoke test sources native/tests/seeded_random.sh.
+            "LICENSE",
+            ".github/workflows/macos_deepvariant.yml",
+            "scripts/macos-build/deepvariant.sh",
+            "scripts/macos-build/common.sh",
+            ".github/actions/compiler-cache/",
+        )
+    ),
+    "macos_clair3.yml": BuildInputs(
+        (
+            "packaging/wgse-clair3/",
+            "native/clair3/",
+            "LICENSE",
+            ".github/workflows/macos_clair3.yml",
+            "scripts/macos-build/clair3.sh",
+            ".github/actions/setup-pixi/",
+        )
+    ),
+}
 
 
 class PreflightResult(NamedTuple):
@@ -53,6 +121,7 @@ class PreflightResult(NamedTuple):
     smoke_run: int
     smoke_attempt: int
     local_macos: bool
+    local_macos_builds: str
 
 
 def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
@@ -180,20 +249,38 @@ def release_artifact(repository: str, gui_id: int) -> int:
     return artifact_id
 
 
+def required_gates(local_macos: bool) -> tuple[str, ...]:
+    gates = (*FULL_OS_GATES, *BUILD_GATES, GUI, LAB)
+    return tuple(gate for gate in gates if not (local_macos and gate == MACOS_OS_GATE))
+
+
 def macos_dispatches(
-    repository: str, tag: str, *, reuse_smoke: bool, local_macos: bool
+    repository: str,
+    tag: str,
+    satisfied: dict[str, int],
+    *,
+    local_macos: bool,
+    certified_builds: Collection[str] = (),
 ) -> Iterator[tuple[str, int]]:
     # Advance only after the previous run succeeds, so it has released its runners.
-    if not reuse_smoke:
+    if CLI_SMOKE not in satisfied:
         inputs = {"skip-macos": True} if local_macos else {}
         yield CLI_SMOKE, dispatch(repository, tag, CLI_SMOKE, **inputs)
-    gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
-    yield GUI, gui_id
-    yield LAB, dispatch(repository, tag, LAB, app_run=str(gui_id), candidate=True)
-    if not local_macos:
-        yield MACOS_OS_GATE, dispatch(repository, tag, MACOS_OS_GATE)
-    for workflow in MACOS_BUILD_GATES:
-        yield workflow, dispatch(repository, tag, workflow)
+    gui_id = satisfied.get(GUI)
+    if gui_id is None:
+        gui_id = dispatch(repository, tag, GUI, tag=tag, candidate=True)
+        yield GUI, gui_id
+    if LAB not in satisfied:
+        yield LAB, dispatch(repository, tag, LAB, app_run=str(gui_id), candidate=True)
+    for workflow in MACOS_WORKFLOWS:
+        if workflow in required_gates(local_macos) and workflow not in (
+            CLI_SMOKE,
+            GUI,
+            LAB,
+            *satisfied,
+            *certified_builds,
+        ):
+            yield workflow, dispatch(repository, tag, workflow)
 
 
 def tagged_dispatches(repository: str, tag: str, sha: str) -> Iterator[dict[str, Any]]:
@@ -222,35 +309,246 @@ def smoke_covers_macos_requirement(run: dict[str, Any], local_macos: bool) -> bo
     return title == FULL_SMOKE_TITLE or (local_macos and title == NON_MACOS_SMOKE_TITLE)
 
 
-def prior_smoke(
+def gui_title(tag: str) -> str:
+    return f"GUI distribution: {tag} (candidate)"
+
+
+def lab_title(gui_run: int) -> str:
+    return f"Install Lab: app run {gui_run} (candidate)"
+
+
+def run_time(value: object) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def stable_success(
+    repository: str, tag: str, sha: str, workflow: str, listed: dict[str, Any]
+) -> tuple[int, int]:
+    run_id = listed["id"]
+    if type(run_id) is not int or run_id < 1:
+        raise ValueError(f"{workflow} did not return a run ID")
+    current = validated_run(repository, tag, sha, workflow, run_id)
+    attempt = completed_attempt(current, workflow, run_id)
+    if (
+        attempt is None
+        or attempt != listed["run_attempt"]
+        or current.get("display_title") != listed["display_title"]
+    ):
+        raise ValueError(f"{workflow} run {run_id} changed during selection")
+    print(
+        f"Using successful {workflow} attempt {attempt}: "
+        f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}",
+        flush=True,
+    )
+    return run_id, attempt
+
+
+def prior_gates(
     repository: str, tag: str, sha: str, *, local_macos: bool
-) -> tuple[int, int] | None:
-    # CLI smoke has no dispatch inputs and produces no artifact used for publishing.
+) -> dict[str, tuple[int, int]]:
+    """Select the run and attempt of each reusable passed dispatch of this tag."""
+    passed: dict[str, list[dict[str, Any]]] = {}
     for run in tagged_dispatches(repository, tag, sha):
-        if (
-            run["path"] == f".github/workflows/{CLI_SMOKE}"
-            and run["status"] == "completed"
-            and run.get("conclusion") == "success"
-            and smoke_covers_macos_requirement(run, local_macos)
-        ):
-            run_id = run["id"]
-            if type(run_id) is not int or run_id < 1:
-                raise ValueError(f"{CLI_SMOKE} did not return a run ID")
-            current = validated_run(repository, tag, sha, CLI_SMOKE, run_id)
-            attempt = completed_attempt(current, CLI_SMOKE, run_id)
-            if (
-                attempt is None
-                or attempt != run["run_attempt"]
-                or current.get("display_title") != run["display_title"]
-            ):
-                raise ValueError(f"{CLI_SMOKE} run {run_id} changed during selection")
+        if run["status"] == "completed" and run.get("conclusion") == "success":
+            passed.setdefault(run["path"], []).append(run)
+
+    def newest(workflow: str, title: str | None = None) -> dict[str, Any] | None:
+        return next(
+            (
+                run
+                for run in passed.get(f".github/workflows/{workflow}", [])
+                if title is None or run.get("display_title") == title
+            ),
+            None,
+        )
+
+    chosen: dict[str, dict[str, Any]] = {}
+    smoke = next(
+        (
+            run
+            for run in passed.get(f".github/workflows/{CLI_SMOKE}", [])
+            if smoke_covers_macos_requirement(run, local_macos)
+        ),
+        None,
+    )
+    if smoke is not None:
+        chosen[CLI_SMOKE] = smoke
+    for workflow in required_gates(local_macos):
+        if workflow not in (CLI_SMOKE, GUI, LAB):
+            listed = newest(workflow, FULL_SUITE_TITLES.get(workflow))
+            if listed is not None:
+                chosen[workflow] = listed
+    # Prefer a GUI run whose Install Lab also passed; the publish step needs
+    # the GUI run's unique, unexpired release artifact either way.
+    for gui in passed.get(f".github/workflows/{GUI}", []):
+        if gui.get("display_title") != gui_title(tag):
+            continue
+        try:
+            release_artifact(repository, gui["id"])
+        except ValueError as error:
+            print(f"Not reusing {GUI} run {gui['id']}: {error}", flush=True)
+            continue
+        # Install Lab checks the GUI run when it starts, so it must have been
+        # created after the GUI run's current attempt finished. A rerun resets
+        # run_started_at but keeps jobs that passed in earlier attempts.
+        lab = next(
+            (
+                run
+                for run in passed.get(f".github/workflows/{LAB}", [])
+                if run.get("display_title") == lab_title(gui["id"])
+                and run_time(run["created_at"]) > run_time(gui["updated_at"])
+            ),
+            None,
+        )
+        if GUI not in chosen or lab is not None:
+            chosen[GUI] = gui
+            chosen.pop(LAB, None)
+            if lab is not None:
+                chosen[LAB] = lab
+                break
+    return {
+        workflow: stable_success(repository, tag, sha, workflow, run)
+        for workflow, run in chosen.items()
+    }
+
+
+def build_run_is_first_party_success(
+    repository: str, workflow: str, run: dict[str, Any]
+) -> bool:
+    return (
+        type(run.get("id")) is int
+        and run["id"] > 0
+        and (run.get("head_repository") or {}).get("full_name") == repository
+        and run.get("path") == f".github/workflows/{workflow}"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and type(run.get("run_attempt")) is int
+        and run["run_attempt"] > 0
+        and re.fullmatch("[0-9a-f]{40}", str(run.get("head_sha"))) is not None
+    )
+
+
+def build_tree(repository: str, commit: str) -> list[dict[str, Any]]:
+    tree = api(f"repos/{repository}/git/trees/{commit}?recursive=1")
+    return tree["tree"] if tree["truncated"] is False else []
+
+
+def build_input_hash(entries: list[dict[str, Any]], inputs: BuildInputs) -> str | None:
+    files = sorted(
+        f"{entry['path']}\0{entry['mode']}\0{entry['sha']}"
+        for entry in entries
+        if entry["type"] != "tree" and inputs.cover(entry["path"])
+    )
+    return hashlib.sha256("\n".join(files).encode()).hexdigest() if files else None
+
+
+def build_input_hashes(repository: str, sha: str) -> dict[str, str]:
+    entries = build_tree(repository, sha)
+    return {
+        workflow: digest
+        for workflow, inputs in MACOS_BUILD_INPUTS.items()
+        if (digest := build_input_hash(entries, inputs)) is not None
+    }
+
+
+def macos_build_description(workflow: str, digest: str, minos: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Expected a macOS build input SHA-256")
+    if workflow == "macos_clair3.yml":
+        valid = minos == "n/a"
+    elif workflow in ("macos_aligners.yml", "macos_deepvariant.yml"):
+        count, target = (4, 13) if workflow == "macos_aligners.yml" else (1, 14)
+        versions = minos.split(",")
+        valid = len(versions) == count and all(
+            re.fullmatch(r"[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?", version)
+            and tuple(map(int, version.split("."))) <= (target, 0, 0)
+            for version in versions
+        )
+    else:
+        raise ValueError(f"Unknown macOS build gate: {workflow}")
+    if not valid:
+        raise ValueError(f"Invalid Mach-O minimum OS evidence for {workflow}: {minos}")
+    return f"sha256:{digest} minos:{minos}"
+
+
+def certified_build_gates(
+    repository: str, sha: str, hashes: Mapping[str, str]
+) -> set[str]:
+    if not hashes:
+        return set()
+    names = {workflow.removesuffix(".yml"): workflow for workflow in hashes}
+    statuses = commit_certifications(
+        repository, sha, gh_api, contexts={f"local-ci/{name}" for name in names}
+    )
+    certified = set()
+    for name, status in statuses.items():
+        workflow = names[name]
+        description = status.get("description")
+        if not isinstance(description, str):
+            continue
+        minos = description.partition(" minos:")[2]
+        try:
+            expected = macos_build_description(workflow, hashes[workflow], minos)
+        except ValueError:
+            continue
+        if description == expected:
+            certified.add(workflow)
+    return certified
+
+
+def verify_local_build_gates(
+    repository: str, sha: str, workflows: Collection[str]
+) -> None:
+    if not workflows:
+        return
+    hashes = build_input_hashes(repository, sha)
+    verified = certified_build_gates(
+        repository, sha, {name: hashes[name] for name in workflows if name in hashes}
+    )
+    if missing := set(workflows) - verified:
+        raise ValueError(
+            f"Local macOS build certification no longer valid: {sorted(missing)}"
+        )
+
+
+def satisfied_build_gates(repository: str, hashes: Mapping[str, str]) -> dict[str, int]:
+    """Find passed first-party runs with the requested macOS build input hashes."""
+    tree = cache(build_tree)
+    satisfied: dict[str, int] = {}
+    for workflow, wanted in hashes.items():
+        inputs = MACOS_BUILD_INPUTS[workflow]
+        runs = api(
+            f"repos/{repository}/actions/workflows/{workflow}/runs"
+            "?status=success&per_page=100"
+        )["workflow_runs"]
+        compared: set[str] = set()
+        for run in runs:
+            if not build_run_is_first_party_success(repository, workflow, run):
+                continue
+            commit = run["head_sha"]
+            if commit not in compared and len(compared) == BUILD_COMMITS_COMPARED:
+                break
+            compared.add(commit)
+            if build_input_hash(tree(repository, commit), inputs) != wanted:
+                continue
+            current = api(f"repos/{repository}/actions/runs/{run['id']}")
+            if not build_run_is_first_party_success(repository, workflow, current) or (
+                current["head_sha"],
+                current["run_attempt"],
+            ) != (commit, run["run_attempt"]):
+                continue
             print(
-                f"Using successful {CLI_SMOKE} attempt {attempt}: "
-                f"https://github.com/{repository}/actions/runs/{run_id}/attempts/{attempt}",
+                f"{workflow} is satisfied by successful run {run['id']} attempt "
+                f"{run['run_attempt']} on {commit}, which has the same build "
+                f"inputs: https://github.com/{repository}/actions/runs/{run['id']}"
+                f"/attempts/{run['run_attempt']}",
                 flush=True,
             )
-            return run_id, attempt
-    return None
+            satisfied[workflow] = run["id"]
+            break
+        if workflow not in satisfied:
+            print(f"{workflow}: no passed run has the same build inputs", flush=True)
+    return satisfied
 
 
 def verify_smoke(
@@ -283,17 +581,44 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     local_macos = macos_release_certified(repository, tag, sha, gh_api)
     if local_macos:
         print(f"Using local macOS ARM64 certification for {tag} ({sha})", flush=True)
-    smoke = prior_smoke(repository, tag, sha, local_macos=local_macos)
-    macos = macos_dispatches(
-        repository, tag, reuse_smoke=smoke is not None, local_macos=local_macos
+    # Reused runs of this tag are checked again below like new dispatches, and
+    # must still be on the attempt that was selected.
+    reused = prior_gates(repository, tag, sha, local_macos=local_macos)
+    pending = {workflow: run_id for workflow, (run_id, _) in reused.items()}
+    hashes = {}
+    if set(MACOS_BUILD_GATES) - reused.keys():
+        hashes = {
+            workflow: digest
+            for workflow, digest in build_input_hashes(repository, sha).items()
+            if workflow not in reused
+        }
+    certified = certified_build_gates(repository, sha, hashes)
+    for workflow in sorted(certified):
+        print(
+            f"Using local {workflow} certification (sha256:{hashes[workflow]})",
+            flush=True,
+        )
+    built = satisfied_build_gates(
+        repository,
+        {name: digest for name, digest in hashes.items() if name not in certified},
     )
-    macos_workflow, macos_id = next(macos)
-    pending = {macos_workflow: macos_id}
+    macos = macos_dispatches(
+        repository,
+        tag,
+        {**pending, **built},
+        local_macos=local_macos,
+        certified_builds=certified,
+    )
+    macos_workflow: str | None = None
+    if (first_gate := next(macos, None)) is not None:
+        macos_workflow, first_id = first_gate
+        pending[macos_workflow] = first_id
     pending.update(
         (workflow, dispatch(repository, tag, workflow))
-        for workflow in (*FULL_OS_GATES, *BUILD_GATES)
-        if workflow not in MACOS_WORKFLOWS
+        for workflow in required_gates(local_macos)
+        if workflow not in MACOS_WORKFLOWS and workflow not in pending
     )
+    smoke: tuple[int, int] | None = None
     gui_id: int | None = None
     gui_attempt: int | None = None
     artifact: int | None = None
@@ -334,6 +659,8 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                 continue
             attempt = completed_attempt(run, workflow, run_id)
             if attempt is not None:
+                if reused.get(workflow, (run_id, attempt)) != (run_id, attempt):
+                    raise ValueError(f"{workflow} run {run_id} changed after selection")
                 del pending[workflow]
                 if workflow == GUI:
                     gui_id = run_id
@@ -358,7 +685,10 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     if smoke is None:
         raise ValueError("CLI smoke did not complete during preflight")
     verify_smoke(repository, tag, sha, *smoke, local_macos=local_macos)
-    return PreflightResult(gui_id, artifact, *smoke, local_macos)
+    verify_local_build_gates(repository, sha, certified)
+    return PreflightResult(
+        gui_id, artifact, *smoke, local_macos, ",".join(sorted(certified))
+    )
 
 
 def main() -> None:
@@ -376,9 +706,14 @@ def main() -> None:
         action="store_true",
         help="Recheck the local macOS release certification.",
     )
+    parser.add_argument(
+        "--local-macos-builds",
+        default="",
+        help="Recheck these local macOS build certifications.",
+    )
     args = parser.parse_args()
-    if args.local_macos and args.verify_smoke is None:
-        parser.error("--local-macos requires --verify-smoke")
+    if (args.local_macos or args.local_macos_builds) and args.verify_smoke is None:
+        parser.error("--local-macos and --local-macos-builds require --verify-smoke")
     try:
         if args.verify_smoke is not None:
             verify_smoke(
@@ -388,6 +723,10 @@ def main() -> None:
                 *args.verify_smoke,
                 local_macos=args.local_macos,
             )
+            if args.local_macos_builds:
+                verify_local_build_gates(
+                    args.repo, args.sha, args.local_macos_builds.split(",")
+                )
         else:
             result = preflight(args.repo, args.tag, args.sha)
             with args.output.open("a", encoding="utf-8") as output:

@@ -2,7 +2,7 @@ import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
-import type { Progress } from "../jobs/api.ts";
+import type { OnlineOnlyApproval, Progress } from "../jobs/api.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import type { RepairHint } from "../repair.ts";
 
@@ -49,6 +49,10 @@ export interface Estimate {
   }> | null;
   uncertainty: string[];
   removal_targets?: string[];
+  /** Approves exactly the online-only files this check named (#2375) and its `online_only_references`. */
+  online_only_digest?: string;
+  /** The folders or manifests that left the job's reference FASTA unconfirmed (#2411); absent from older CLIs. */
+  online_only_references?: string[];
 }
 
 export interface Capabilities {
@@ -106,9 +110,15 @@ export const start = (
   id: string,
   signal?: AbortSignal,
   origin: SubmissionOrigin = { surface: "tools" },
-  allowOnlineOnly = false
-) =>
-  request<{ id: string }>(`${opPath(op)}${allowOnlineOnly ? "?allow_online_only=1" : ""}`, signal, params, id, origin);
+  onlineOnly?: OnlineOnlyApproval
+) => request<{ id: string }>(`${opPath(op)}${onlineOnlyQuery(onlineOnly)}`, signal, params, id, origin);
+
+function onlineOnlyQuery(onlineOnly: OnlineOnlyApproval | undefined) {
+  if (!onlineOnly) return "";
+  const query = new URLSearchParams({ allow_online_only: "1" });
+  if (onlineOnly.digest) query.set("online_only_digest", onlineOnly.digest);
+  return `?${query}`;
+}
 
 export function toolStarter(
   op: string,
@@ -119,7 +129,7 @@ export function toolStarter(
 ) {
   const selectedName = library?.find(({ id }) => id === person)?.name;
   const surface = person ? "person" : file ? "library" : "tools";
-  return (params: Params, id: string, allowOnlineOnly = false) => {
+  return (params: Params, id: string, onlineOnly?: OnlineOnlyApproval) => {
     const fields = [
       "input",
       "inputs",
@@ -141,7 +151,7 @@ export function toolStarter(
       ...matches.map(({ name }) => name),
       ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
     ];
-    return start(op, params, id, undefined, { surface, people }, allowOnlineOnly);
+    return start(op, params, id, undefined, { surface, people }, onlineOnly);
   };
 }
 type BatchMemberRequest = { id: string; params: Params };

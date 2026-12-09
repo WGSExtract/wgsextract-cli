@@ -28,9 +28,8 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   (or `just gui-lint` and `just gui-test` from the root). For UI changes,
   restart and verify with `make run BUNDLE=<path>` or `make tauri`.
 - For Next UI changes, run `npm --prefix gui/next run format` from the root
-  before committing. `just gui-lint` checks formatting, type-aware ESLint,
-  Svelte and TypeScript types, duplication (including Svelte), and file size.
-  See [Next UI quality checks](devdocs/developer_setup.md#next-ui-quality-checks).
+  before committing; `just gui-lint` runs the
+  [Next UI quality checks](devdocs/developer_setup.md#next-ui-quality-checks).
 - After changing the Tauri shell or packaging, run `just gui-ci` from the
   root and `make build-tauri` from `gui/` to verify the desktop build.
   For packaging changes, also run `make package` from `gui/` to verify
@@ -39,10 +38,10 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 
 ## TypeScript Standards
 
-- Prefer explicit error handling over non-null assertions and unchecked casts.
-- Every user-visible string goes through the localization tables in `resources/BuiltinStrings`.
-- After changing an English string, update its translations and run
-  `python tools/localization/lint_locales.py --update-source-hashes` from `gui/`.
+- Prefer explicit error handling over unchecked casts and, outside the Next UI
+  (whose lint rejects them), non-null assertions.
+- Every user-visible string goes through the localization tables in
+  `resources/BuiltinStrings`; update the translations when the English changes.
 
 ## App Behavior
 
@@ -55,6 +54,4 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - Redact keys, tokens, and secrets in displayed configuration.
 - Behavior must work the same on Windows, macOS, and Linux; platform-specific script folders in bundles are the extension point.
 
-Record user-facing app changes in `docs/changelog/unreleased/` fragments, not
-in `docs/CHANGELOG.md`. Split growing files by responsibility; keep duplication
-within the lint budget.
+Split modules by responsibility, not by line count.

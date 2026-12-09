@@ -1,5 +1,6 @@
 """Filesystem paths shared by the CLI and its string-based tool boundaries."""
 
+import errno
 import ntpath
 import os
 import stat
@@ -65,6 +66,26 @@ def stat_identity_time_ns(info: os.stat_result) -> int:
     return info.st_ctime_ns
 
 
+def stat_file_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """Identity within a checked folder, for pathname and descriptor stat."""
+    # Windows pathname and handle queries can encode the volume ID differently.
+    device = 0 if os.name == "nt" else info.st_dev
+    return (
+        device,
+        info.st_ino,
+        stat_identity_time_ns(info),
+        info.st_mtime_ns,
+        info.st_size,
+    )
+
+
+def same_stat_file(first: os.stat_result, second: os.stat_result) -> bool:
+    """Compare file generations without treating an absent file index as one."""
+    if os.name == "nt" and not first.st_ino:
+        return False
+    return stat_file_identity(first) == stat_file_identity(second)
+
+
 FILE_ATTRIBUTE_OFFLINE: int = 0x1000
 FILE_ATTRIBUTE_RECALL_ON_OPEN: int = 0x40000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: int = 0x400000
@@ -74,27 +95,30 @@ _CLOUD_OFFLINE_ATTRIBUTES: int = (
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 )
 _REPARSE_TAG_NAME_SURROGATE_BIT: int = 0x20000000
+# Darwin's read-only dataless flag; not exported by every Python version.
+_SF_DATALESS: int = 0x40000000
 
 
 def is_cloud_offline(info: os.stat_result) -> bool:
-    """Return True when Windows marks a regular file offline or recall-on-access.
+    """Detect a regular file marked dataless on macOS or offline on Windows.
 
-    Directories are never flagged (partially synced cloud folders carry the
-    attribute). On POSIX ``os.stat_result`` has no ``st_file_attributes`` field,
-    so this always returns False on real POSIX filesystems.
+    Directories are never flagged, even when a provider marks them offline.
     """
     if not stat.S_ISREG(info.st_mode):
         return False
-    return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_OFFLINE_ATTRIBUTES)
+    if sys.platform == "darwin" and (getattr(info, "st_flags", 0) or 0) & _SF_DATALESS:
+        return True
+    attributes = getattr(info, "st_file_attributes", 0) or 0
+    return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
 
 
 def is_cloud_offline_path(path: PathInput, *, follow_symlinks: bool = True) -> bool:
-    """Return True when ``path`` is a Windows online-only cloud placeholder.
+    """Check for a macOS or Windows cloud placeholder without opening it.
 
-    No-op on POSIX. Defaults to ``follow_symlinks=True`` so callers that follow
-    symlinks when opening inspect the target's attributes.
+    Defaults to ``follow_symlinks=True`` so callers that follow symlinks when
+    opening inspect the target's attributes.
     """
-    if sys.platform != "win32":
+    if sys.platform not in ("darwin", "win32"):
         return False
     try:
         info = os.stat(path, follow_symlinks=follow_symlinks)
@@ -114,8 +138,20 @@ def is_reparse_link(info: os.stat_result) -> bool:
         return True
     if not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         return False
-    tag = getattr(info, "st_reparse_tag", 0)
+    return is_reparse_link_tag(getattr(info, "st_reparse_tag", 0))
+
+
+def is_reparse_link_tag(tag: int) -> bool:
+    """Whether a reparse point's tag is unknown or identifies a name surrogate."""
     return tag == 0 or bool(tag & _REPARSE_TAG_NAME_SURROGATE_BIT)
+
+
+def dataless_read_refused(error: BaseException) -> bool:
+    return (
+        sys.platform == "darwin"
+        and isinstance(error, OSError)
+        and error.errno == errno.EDEADLK
+    )
 
 
 def online_only_message(path: PathInput) -> str:

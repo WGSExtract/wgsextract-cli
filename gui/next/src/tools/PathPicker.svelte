@@ -176,7 +176,7 @@
     <div class="location">
       {#if trail.length}
         <button type="button" class="ui-button parent" data-size="small" onclick={() => load(trail.slice(0, -1))}>
-          <ArrowLeft size={15} aria-hidden="true" />
+          <ArrowLeft size={16} aria-hidden="true" />
           {message("next.ui.tools.pathPicker.up")}
         </button>
         <span>{trail.map(({ name }) => name).join(" / ")}</span>

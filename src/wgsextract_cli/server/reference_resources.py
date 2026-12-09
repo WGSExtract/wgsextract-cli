@@ -123,8 +123,18 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefAncestryParams) and not params.delete:
         from wgsextract_cli.core import ancestry_reference
 
+        library = str(params.library())
         return [
-            (ancestry_reference.URL, ancestry_reference.path(str(params.library())))
+            (ancestry_reference.URL, ancestry_reference.path(library)),
+            (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
+            (
+                ancestry_reference.PAINTING_REGIONS_URL,
+                ancestry_reference.painting_regions_path(library),
+            ),
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
         ]
     if isinstance(params, RefYbrowseParams) and not (
         params.delete or params.snapshot or params.grch37
@@ -283,8 +293,11 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
     if isinstance(params, RefAncestryParams):
         from wgsextract_cli.core import ancestry_reference
 
-        # Rounded release-asset size advertised by docs/reference-data.md (~16 MB).
-        return transfer_bytes({ancestry_reference.URL}, {}) or 16_000_000
+        # Rounded release-asset sizes advertised by docs/reference-data.md
+        # (~16 MB, and ~10 MB for the regional view).
+        return (transfer_bytes({ancestry_reference.URL}, {}) or 16_000_000) + (
+            transfer_bytes({ancestry_reference.REGIONS_URL}, {}) or 10_000_000
+        )
     if isinstance(params, ExampleGenomeDownloadParams):
         sizes = []
         for example in _select_examples(params.example_ids, params.all, params.tag):

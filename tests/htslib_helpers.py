@@ -234,8 +234,39 @@ def snp_sample(
     bam = sam_to_bam(lines, work / "s.bam")
     cram = str(work / "s.cram")
     samtools = get_tool_path("samtools")
-    run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
-    run_command([samtools, "index", cram])
+    assert samtools is not None
+    if not cacheable_tool(samtools):
+        run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
+        run_command([samtools, "index", cram])
+    else:
+        fasta_path = fasta.resolve()
+        fasta_digest = hashlib.sha256(fasta.read_bytes()).digest()
+        key = (
+            Path(bam).read_bytes()
+            + b"\0"
+            + str(fasta_path).encode()
+            + b"\0"
+            + fasta_digest
+        )
+
+        def build_cram(root: Path) -> None:
+            run_command(
+                [
+                    samtools,
+                    "view",
+                    "-C",
+                    "-T",
+                    str(fasta),
+                    "-o",
+                    str(root / "s.cram"),
+                    bam,
+                ]
+            )
+            run_command([samtools, "index", str(root / "s.cram")])
+
+        prepared = prepared_files(key, samtools, ("s.cram", "s.cram.crai"), build_cram)
+        copy_prepared(prepared / "s.cram", Path(cram))
+        copy_prepared(prepared / "s.cram.crai", Path(cram + ".crai"))
     return Namespace(ref=str(fasta), bam=bam, cram=cram, calls=calls)
 
 

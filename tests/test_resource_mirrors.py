@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -24,7 +25,7 @@ from wgsextract_cli import api
 from wgsextract_cli.core import dev_download_cache, gnomad_af, resource_mirrors
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.network_policy import NetworkRestricted, network_options
-from wgsextract_cli.core.ref_library import segmented
+from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 from wgsextract_cli.core.utils import run_command
@@ -179,6 +180,38 @@ def test_1901_catalogued_mutable_source_requires_explicit_refresh(
     assert target.read_bytes() == b"next upstream release"
     assert "trust-on-first-use" in caplog.text
     assert download_file(url, str(target), use_cache=False)
+
+
+def test_2424_a_refresh_refusing_a_swapped_partial_keeps_the_previous_download(
+    source, mirror_catalog, tmp_path, monkeypatch
+):
+    entry = mirror_catalog(source, b"mirror snapshot", mutable=True)
+    source.statuses["mirror-0"] = 404
+    source.files["upstream"] = b"first upstream release"
+    url = entry["upstream_url"]
+    target = tmp_path / "download"
+    assert download_file(url, str(target), use_cache=False)
+    manifest = target.with_name("download.download.json")
+    recorded = manifest.read_bytes()
+    source.files["upstream"] = b"next upstream release"
+    partial = Path(f"{target}.partial")
+    require_held = downloads.require_held
+
+    def swap_after_check(staged, path, dest, **kwargs):
+        # Another file takes the partial's name between the check and the rename.
+        require_published = require_held(staged, path, dest, **kwargs)
+        other = tmp_path / "other"
+        other.write_bytes(b"another file")
+        other.replace(partial)
+        return require_published
+
+    monkeypatch.setattr(downloads, "require_held", swap_after_check)
+
+    assert not download_file(url, str(target), use_cache=False, refresh_mutable=True)
+
+    assert target.read_bytes() == b"first upstream release"
+    assert manifest.read_bytes() == recorded
+    assert partial.read_bytes() == b"another file"
 
 
 @pytest.mark.parametrize(
@@ -727,3 +760,132 @@ def test_1046_nightly_detects_replaced_release_assets(source, monkeypatch, chang
             checks.check_url(url, pin)
     finally:
         checks.github_assets.cache_clear()
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_2247_download_refuses_a_linked_assembled_mirror_file(
+    source, mirror_catalog, tmp_path, scoped
+):
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    entry = mirror_catalog(source, b"first part and the rest", split=10)
+    library = tmp_path / "library"
+    target = library / "download"
+    work = Path(f"{target}.mirror")
+    work.mkdir(parents=True)
+    external = tmp_path / "external.tsv"
+    external.write_bytes(b"external data")
+    try:
+        (work / "assembled").symlink_to(external)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    scope = read_scope.limited_to_folders([library]) if scoped else nullcontext()
+    with scope, pytest.raises(WGSExtractError, match="symbolic link"):
+        download_file(entry["upstream_url"], str(target), use_cache=False)
+    assert external.read_bytes() == b"external data"
+    assert not target.exists()
+    assert not source.requests
+
+
+def test_2247_mirror_chunks_never_truncates_through_a_linked_assembled_file(
+    source, mirror_catalog, tmp_path
+):
+    entry = mirror_catalog(source, b"first part and the rest", split=10)
+    work = tmp_path / "download.mirror"
+    work.mkdir()
+    external = tmp_path / "external.tsv"
+    external.write_bytes(b"external data")
+    try:
+        (work / "assembled").symlink_to(external)
+    except OSError:
+        pytest.skip("symlinks are unavailable")
+    with pytest.raises(resource_mirrors.MirrorError, match="symbolic link"):
+        list(resource_mirrors.mirror_chunks(entry, work, assembled=work / "assembled"))
+    assert external.read_bytes() == b"external data"
+    assert not source.requests
+
+
+def _hard_link_or_skip(link: Path, target: Path) -> None:
+    try:
+        os.link(target, link)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+
+def test_2247_mirror_chunks_never_truncates_a_hard_linked_assembled_file(
+    source, mirror_catalog, tmp_path, tmp_path_factory
+):
+    entry = mirror_catalog(source, b"first part and the rest", split=10)
+    work = tmp_path / "download.mirror"
+    work.mkdir()
+    external = tmp_path_factory.mktemp("outside") / "external.tsv"
+    external.write_bytes(b"external data")
+    _hard_link_or_skip(work / "assembled", external)
+    with pytest.raises(resource_mirrors.MirrorError, match="hard link"):
+        list(resource_mirrors.mirror_chunks(entry, work, assembled=work / "assembled"))
+    assert external.read_bytes() == b"external data"
+    assert not source.requests
+
+
+def test_2247_download_never_appends_to_a_hard_linked_assembled_file(
+    source, mirror_catalog, tmp_path, tmp_path_factory
+):
+    payload = b"first part and the rest"
+    entry = mirror_catalog(source, payload, split=10)
+    library = tmp_path / "library"
+    target = library / "download"
+    work = Path(f"{target}.mirror")
+    work.mkdir(parents=True)
+    external = tmp_path_factory.mktemp("outside") / "external.tsv"
+    external.write_bytes(b"external data")
+    _hard_link_or_skip(work / "assembled", external)
+    assert download_file(entry["upstream_url"], str(target), use_cache=False)
+    assert external.read_bytes() == b"external data"
+    assert target.read_bytes() == payload
+
+
+@pytest.mark.skipif(
+    os.open not in os.supports_dir_fd, reason="needs folder-relative opens"
+)
+def test_2364_open_staged_refuses_an_ancestor_swapped_after_the_scope_check(
+    tmp_path,
+):
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.folder_scope import FolderScope
+
+    library = tmp_path / "library"
+    ancestor = library / "references"
+    staged = ancestor / "download.mirror" / "assembled"
+    staged.parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "download.mirror").mkdir(parents=True)
+    moved = tmp_path / "moved"
+    folders = FolderScope([library])
+    checks = 0
+
+    def allows(path):
+        # A local writer swaps an ancestor for a link to another folder right
+        # after the first scope check and puts it back before any later one.
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            ancestor.unlink()
+            moved.rename(ancestor)
+        allowed = folders.allows(path)
+        if checks == 1:
+            ancestor.rename(moved)
+            try:
+                ancestor.symlink_to(outside, target_is_directory=True)
+            except OSError:
+                moved.rename(ancestor)
+                pytest.skip("symlinks are unavailable")
+        return allowed
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    with (
+        read_scope.limited_to(allows),
+        pytest.raises(resource_mirrors.MirrorError, match="symbolic link"),
+    ):
+        resource_mirrors._open_staged(staged, flags, "ab")
+    assert not list((outside / "download.mirror").iterdir())

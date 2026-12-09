@@ -330,9 +330,6 @@ export const referenceText = {
   get removalEnabled() {
     return message("next.references.removalEnabled");
   },
-  get offline() {
-    return message("next.references.offline");
-  },
   get upgrade() {
     return message("next.references.upgrade");
   },

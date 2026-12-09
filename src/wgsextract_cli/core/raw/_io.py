@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, BinaryIO
 
+from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -308,7 +309,9 @@ def peek_dfna_header(
     try:
         with open_text_maybe_gz(fasta_path) as handle:
             chunk = handle.read(max_bytes)
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
         return None
     return _parse_first_header_chunk(chunk)
 
@@ -327,13 +330,22 @@ def peek_dfna_header_stream(
         else:
             raw = stream.read(max_bytes)
         chunk = raw.decode("utf-8", errors="replace")
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error, io.UnsupportedOperation):
+    except (
+        OSError,
+        EOFError,
+        gzip.BadGzipFile,
+        zlib.error,
+        io.UnsupportedOperation,
+    ) as error:
+        if dataless_read_refused(error):
+            raise
         return None
     finally:
         try:
             stream.seek(0)
-        except (OSError, io.UnsupportedOperation):
-            pass
+        except (OSError, io.UnsupportedOperation) as error:
+            if isinstance(error, OSError) and dataless_read_refused(error):
+                raise
     return _parse_first_header_chunk(chunk)
 
 

@@ -23,7 +23,11 @@ from wgsextract_cli.core.mygenomes.files import (
     microarray_vendor,
     microarray_vendor_stream,
 )
-from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    is_cloud_offline_path,
+)
 
 # A Y-only or mtDNA-only file has no chr1 to tell its build by; its one
 # chromosome's length does. chrY differs in each assembly. The mitochondrion
@@ -80,7 +84,9 @@ def mtdna_fasta_build(path: Path) -> str | None:
         if is_cloud_offline(info) or info.st_size > _MT_FASTA_LIMIT:
             return None
         data = path.read_bytes()
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     return _mtdna_fasta_build_bytes(data)
 
@@ -90,7 +96,9 @@ def mtdna_fasta_build_stream(stream: BinaryIO) -> str | None:
     try:
         stream.seek(0)
         data = stream.read(_MT_FASTA_LIMIT + 1)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return None
     if len(data) > _MT_FASTA_LIMIT:
         return None

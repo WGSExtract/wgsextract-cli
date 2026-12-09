@@ -10,6 +10,8 @@ import pytest
 from scripts.ci_auto_merge_watch import LABEL, watch
 from scripts.ci_github import GitHub
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 
 

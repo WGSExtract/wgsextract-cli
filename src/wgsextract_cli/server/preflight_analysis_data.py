@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
-from wgsextract_cli.core import haplogrep_trees, read_scope
+from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.microarray.targets import HG38_TO_HG19_CHAIN
 from wgsextract_cli.core.paths import expand_path
@@ -30,6 +30,7 @@ def _present(path: Path, size: int | None = None) -> bool:
         return (
             read_scope.may_follow(path)
             and path.is_file()
+            and online_only.may_read(path)
             and (
                 size is None or (not path.is_symlink() and path.stat().st_size == size)
             )

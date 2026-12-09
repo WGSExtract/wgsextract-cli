@@ -11,8 +11,9 @@
     people,
     unassigned,
     canAdd,
-    computerLabel,
     ready,
+    disconnected,
+    remote,
     onClose,
     closeButton = $bindable(),
     parentLink = $bindable(),
@@ -23,14 +24,21 @@
     people: Person[];
     unassigned: GenomeFile[];
     canAdd: boolean;
-    computerLabel: string;
     ready: boolean;
+    disconnected: boolean;
+    remote: boolean;
     onClose?: () => void;
     closeButton?: HTMLButtonElement;
     parentLink?: HTMLAnchorElement;
     showMenu?: () => void;
     menuOpen?: boolean;
   } = $props();
+
+  let wasDisconnected = $state(false);
+  $effect(() => {
+    if (disconnected) wasDisconnected = true;
+  });
+  const showStatus = $derived(disconnected || remote);
 </script>
 
 <header class="top">
@@ -47,23 +55,41 @@
         showMenu();
       }}
     >
-      <Menu size={22} aria-hidden="true" />
+      <Menu size={18} aria-hidden="true" />
     </button>
   {/if}
   {#if back}
     {#if onClose}
       <button class="top-back" type="button" bind:this={closeButton} onclick={onClose}>
-        <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
+        <ChevronLeft size={16} aria-hidden="true" /><span>{back.label}</span>
       </button>
     {:else}
       <a class="top-back" href={back.href} bind:this={parentLink}>
-        <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
+        <ChevronLeft size={16} aria-hidden="true" /><span>{back.label}</span>
       </a>
     {/if}
   {/if}
   <div class="top-spacer"></div>
   <Search {people} {unassigned} {canAdd} />
-  <span class="computer-status" title={ready ? text.connected : text.connectionUnavailable}>
-    <Status tone={ready ? "ready" : "neutral"}><span class="computer-label">{computerLabel}</span></Status>
+  <span
+    class="computer-status"
+    class:visually-hidden={!showStatus}
+    data-disconnected={disconnected || undefined}
+    role="status"
+    title={disconnected
+      ? text.connectionUnavailable
+      : remote
+        ? ready
+          ? text.connected
+          : text.connectionUnavailable
+        : undefined}
+  >
+    {#if disconnected}
+      <Status tone="needs_fix"><span class="computer-label">{text.disconnected}</span></Status>
+    {:else if remote}
+      <Status tone={ready ? "ready" : "neutral"}><span class="computer-label">{text.remote}</span></Status>
+    {:else if wasDisconnected && ready}
+      {text.connected}
+    {/if}
   </span>
 </header>

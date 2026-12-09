@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.library_scan_helpers import _files, _scan, _scan_server
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
 from wgsextract_cli.api._specs.raw import RawToFastaParams
@@ -70,12 +71,16 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
     return "".join(line.strip() for line in proc.stdout.splitlines()[1:])
 
 
+# gzip stamps the current time into its header, and those bytes land in the
+# test ids below. Without a fixed mtime, two xdist workers that import this
+# module in different seconds collect differently named tests and the whole
+# run dies with "Different tests were collected between gw2 and gw1".
 @pytest.mark.parametrize(
     ("name", "content", "expected"),
     [
         ("sample.dfna", b">chr1\nACGT\n", "dfasta"),
-        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
-        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
+        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
+        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
         (
             "consensus.txt",
             b">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n",
@@ -83,11 +88,13 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
         ),
         (
             "consensus.gz",
-            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n"),
+            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n", mtime=0),
             "dfasta",
         ),
         ("ref.fa", b">chr1\nACGT\n", "fasta"),
     ],
+    # Name the cases explicitly: xdist workers must collect identical IDs.
+    ids=lambda value: value if isinstance(value, str) else "bytes",
 )
 def test_input_kind_recognizes_dfasta(
     tmp_path: Path, name: str, content: bytes, expected: str
@@ -336,14 +343,9 @@ def test_reader_unindexed_streaming_and_random_access_error(tmp_path: Path) -> N
 def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
     tmp_path: Path,
 ) -> None:
-    from tests.server_helpers import _serve
     from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
-    from wgsextract_cli.core.raw._io import peek_dfna_header
     from wgsextract_cli.server.index_access import index_access_problem
-    from wgsextract_cli.server.operations import PathGuard
 
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
     folder = intake / "Alice"
     folder.mkdir(parents=True)
@@ -365,20 +367,12 @@ def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
     assert facts["samples"] == ["Alice"]
     assert facts["reference"] == "hs38"
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        status, browse = client.request("GET", "/browse")
-        assert status == 200
-        root = next(
-            item["root"] for item in browse["entries"] if item["name"] == "intake"
-        )
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
+    with _scan_server(tmp_path, intake) as client:
+        status, result = _scan(client, intake)
         assert status == 200, result
-        names = {f["name"]: f for p in result["proposals"] for f in p["files"]}
-        assert "alice.dfna.gz" in names
-        assert names["alice.dfna.gz"]["kind"] == "dFASTA"
-        assert names["alice.dfna.gz"].get("build") == "hg38"
+        files = _files(result)
+        assert set(files) == {good.name, corrupt.name}
+        assert all(file["role"] == "fasta" for file in files.values())
 
     # Unrelated sibling alice.dfna.fai (with_suffix) must not block indexing alice.dfna.gz.
     guard = PathGuard([intake])
@@ -395,12 +389,13 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
     seq1 = "ACgTACGTAA\n"
     header2 = f">chr1_3 [LN=5000] [anchor=chr1:3] [alleles={long_ins_a},{long_ins_b}]\n"
     seq2 = ("M" * 5000) + "\n"
-    dfna.write_text(header1 + seq1 + header2 + seq2, encoding="utf-8")
+    dfna.write_text(header1 + seq1 + header2 + seq2, encoding="utf-8", newline="\n")
     off1 = len(header1.encode("utf-8"))
     off2 = off1 + len(seq1.encode("utf-8")) + len(header2.encode("utf-8"))
     Path(f"{dfna}.fai").write_text(
         f"chr1\t10\t{off1}\t10\t11\nchr1_3\t5000\t{off2}\t5000\t5001\n",
         encoding="utf-8",
+        newline="\n",
     )
     with DiploidFastaReader(dfna) as reader:
         ins = reader.fetch_insertion("chr1", 3)
@@ -411,7 +406,9 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
     raw_block = gzip.compress(b">chr1\n" + b"ACGT" * 2000)
     truncated = tmp_path / "trunc.dfna.gz"
     truncated.write_bytes(raw_block[:-10])
-    Path(f"{truncated}.fai").write_text("chr1\t8000\t6\t8000\t8000\n", encoding="utf-8")
+    Path(f"{truncated}.fai").write_text(
+        "chr1\t8000\t6\t8000\t8000\n", encoding="utf-8", newline="\n"
+    )
     Path(f"{truncated}.gzi").write_bytes(b"\x00" * 8)
     with DiploidFastaReader(truncated) as reader:
         with pytest.raises(WGSExtractError, match="Truncated BGZF"):

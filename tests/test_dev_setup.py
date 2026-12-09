@@ -37,6 +37,10 @@ def test_1634_pinned_binary_recovers_from_an_outage_without_trusting_cache(
     class Download(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             nonlocal requests
+            if self.path != "/pixi":
+                # Ignore stray local probes of this port (#2379).
+                self.send_error(404)
+                return
             requests += 1
             if requests == 1:
                 self.send_error(504)
