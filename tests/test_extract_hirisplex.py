@@ -188,6 +188,7 @@ def _small_vcf(path: Path, rows: list[str], *meta: str) -> Path:
         ("gvcf-block", "0"),
         ("short-gvcf-block", "NA"),
         ("low-depth-gvcf-block", "NA"),
+        ("dp-only-gvcf-block", "NA"),
     ],
 )
 def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
@@ -211,6 +212,9 @@ def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
         rows = [
             (pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP:MIN_DP", f"0/0:24:{depth}")
         ]
+        if evidence == "dp-only-gvcf-block":
+            # A full-span block with a high point DP but no block-wide floor.
+            rows = [(pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP", "0/0:24")]
     source = _small_vcf(
         tmp_path / "source.vcf",
         [

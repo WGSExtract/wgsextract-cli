@@ -266,7 +266,12 @@ class Record(NamedTuple):
             return _MISSING
         depth = self.sample.get("DP", ".")
         if self.end > self.pos and set(self.alts) <= _REFERENCE_ALTS:
-            measured = reference_depth(self.info, self.sample, block=False)
+            # An END-tagged reference block needs a block-wide floor; its
+            # point DP doesn't show depth across the whole span.
+            block = "END" in self.info
+            measured = reference_depth(self.info, self.sample, block=block)
+            if block and measured is None and min_dp > 0:
+                return _LOW_COVERAGE
             if measured is not None:
                 depth = str(measured)
         threshold = min_dp if alignment or depth != "." else 0
