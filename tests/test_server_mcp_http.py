@@ -442,7 +442,7 @@ def _non_loopback_ipv4() -> set[str]:
 
 
 def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
-    with _serve("--allow", str(work)) as served:
+    with contextlib.ExitStack() as peers, _serve("--allow", str(work)) as served:
         assert served.url.startswith("http://127.0.0.1:")
         if sys.platform != "win32":
             assert served.discovery.stat().st_mode & 0o777 == 0o600
@@ -453,6 +453,15 @@ def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
         assert _accepts("127.0.0.1", port)
         reachable = [ip for ip in _non_loopback_ipv4() if _accepts(ip, port)]
         assert reachable == [], f"also listening on {reachable}"
+        # Keep an accepted, idle connection open until the server shuts down.
+        peer = peers.enter_context(
+            contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5))
+        )
+        peer.request("GET", urlsplit(served.url).path)
+        with peer.getresponse() as reply:
+            assert reply.status == 401
+            reply.read()
+        assert peer.sock is not None
         if sys.platform != "win32":
             process = psutil.Process(served.proc.pid)
             listening = []
