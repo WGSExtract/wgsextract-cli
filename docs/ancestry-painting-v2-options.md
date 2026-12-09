@@ -4,7 +4,11 @@ Issue #2353 (painting) and #2355 (regions v2). Written against #2488, where the
 table and card show v2's 58 regions and `--paint` keeps v1's 37
 (`PAINTING_REGIONS_*` in `core/ancestry_reference.py`). This page asks how
 painting could use the 58-region view, and whether WGS Extract should ship
-only v2 and drop v1. It is a recommendation, not an implementation.
+only v2 and drop v1.
+
+**Status:** the owner chose option E and removing `--paint regions`. The
+implementation is in the PR stacked on this one; "Decisions for the owner"
+records the answers.
 
 ## Answer in brief
 
@@ -201,30 +205,29 @@ intervals in the table and on the card.
 1. **New painting file, `wgsextract-ancestry-painting-hgdp1kg-v2.npz`, in a
    new release `ancestry-painting-2`.** It holds the seven continental groups'
    frequencies, each the sample-weighted mean of its v1 regions, as
-   `continental_groups` computes today. The rows are the union of the base
-   reference's 187,417 sites and the chip reference's 1.48M sites, flagged so
-   each input paints from the same rows as today: base rows for whole genomes
-   (untempered), chip rows for chip-density inputs (temper 0.25). It pins the
-   base reference's SHA-256, not a regions file. Seven columns instead of 37
-   should bring the file from 83 MB to roughly 20 MB (estimated, not
-   measured), and whole-genome painting no longer needs a separate regions
-   file.
+   `continental_groups` computed them at run time. They are given at two
+   site sets. `P_base` matches the base reference's 187,417 sites row for
+   row, for whole genomes (untempered). `P` is at the chip reference's 1.48M
+   sites, for chip-density inputs (temper 0.25). It pins the base reference's
+   SHA-256, not a regions file. As built, the file is 33,437,913 bytes,
+   against 83 MB for the 37-column chip reference.
    - Source: gnomAD HGDP+1KG phased haplotypes v2 and the v1 training split,
      both already used, so the rights entry is the existing
      `ancestry-painting-1` one, extended. No AADR data enters painting.
-   - Build: `dense.py` gains the base sites in its site list and writes
-     continental columns. Its cached per-region counts
-     (`work/dense-counts.npz`) already cover the chip sites. The base sites
-     need one more `bcftools` pass, which also gives
-     `painting.info["base_sha256"]`.
+   - Build: `build.py painting-continental` (`continental.py`) derives the
+     file from the two published v1 files, `ancestry-regions-1` and
+     `ancestry-painting-1`, with no new extraction. Both group columns match
+     the run-time continental groups to within half a uint16 step (7.6e-6),
+     so painting's results don't change.
 2. **Painting reads only that file.** Remove `PAINTING_REGIONS_*`,
    `install_painting_regions` and `load_painting_regions`, and the
    painting-regions entries in `ref status`, `library_commands`, and the
    `managed_resources` size and verify lists. Then point `_painting.run` at the
    new file for both densities.
 3. **Retire v1's regions file in the CLI.** Leave the release asset in
-   `ancestry-regions-1` published, because older CLI versions download it by
-   URL. `ref ancestry --install` and `--delete` should remove a leftover
+   `ancestry-regions-1` published. No released CLI uses it: v0.15.0 shipped
+   before painting merged, so only development builds have it. `ref ancestry
+   --install` should remove a leftover
    `wgsextract-ancestry-regions-hgdp1kg-v1.npz` and `…painting-hgdp1kg-v1.npz`
    from the library, so `ref status` and the library size stop counting them.
    Keep `ancestry-regions-1` in `rights.json`, since its entry is shared with
@@ -260,24 +263,18 @@ removes them. A run with `--paint` and no painting file asks for
 ## PR staging
 
 1. **This doc** (draft PR, stacked on #2488).
-2. **Build PR:** `dense.py` writes the continental, base ∪ chip file; publish
-   `ancestry-painting-2`; validation numbers like Measurement 1 in the PR,
-   for the new file against today's.
-3. **CLI PR:** painting reads only the new file; remove the painting-regions
-   code paths; cleanup of the old files; docs, rights and tests; release note.
-   It can land any time after #2488 merges and the asset is published.
-4. **Owner's choice on `--paint regions`**, in the CLI PR or a follow-up.
+2. **Implementation PR**, stacked on this one: the build step, the CLI
+   change, `--paint regions` removed, docs, rights, tests and the release
+   note. Its `PAINTING_SHA256` points at the new file, so the
+   `ancestry-painting-2` release must be published before it merges.
 
 ## Decisions for the owner
 
-1. **`--paint regions`:** remove it, or keep it labelled experimental? By
-   these measurements it is never confident at region level, and it would
-   need the 37 columns in the painting file, which keeps it at about 83 MB.
-   Recommendation: remove it, and paint continental only.
+1. **`--paint regions`:** removed. It was never confident at region level,
+   and keeping it would have kept the painting file at 37 columns (about
+   83 MB).
 2. **An intermediate level** (for example north-west/south European,
    west/east African) could paint better than regions. That would need its
-   own measurement with these scripts before it is offered. Recommendation:
-   not now.
-3. **Go-ahead for the rebuild and the new release asset.** It needs the
-   gnomAD phased BCFs already under `D:\DNA\ancestry-build\phased\`, and one
-   `bcftools` pass in WSL.
+   own measurement with these scripts before it is offered. Not now.
+3. **Rebuild:** done; it needed no `bcftools` pass. **Publishing**
+   `ancestry-painting-2` waits for the owner's go-ahead.
