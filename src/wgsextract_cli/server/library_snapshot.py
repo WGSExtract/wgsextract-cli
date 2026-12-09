@@ -225,7 +225,9 @@ def resolve_scan(
             previous = files.get(file_id)
             file = (
                 previous[0]
-                if previous and stamps[file_id] == stamp
+                if previous
+                and stamps[file_id] == stamp
+                and (not chosen.online_only or previous[0]["status"] == "online_only")
                 else selection_file(file_id, chosen)
             )
             person_id = assignment["person"]

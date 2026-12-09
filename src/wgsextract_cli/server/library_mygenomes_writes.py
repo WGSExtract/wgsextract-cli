@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -389,6 +390,7 @@ def sync_catalog_visibility(
     return done
 
 
+@without_dataless_materialization()
 def migrate_registry_to_mygenomes(mygenomes_root: Path, registry: Registry) -> bool:
     """One-time migration of legacy ``library.json`` assignments/edits into ``mygenomes_root``."""
     if not registry.assignments and not registry.people:
