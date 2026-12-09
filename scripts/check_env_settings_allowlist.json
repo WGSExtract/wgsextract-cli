@@ -11,7 +11,7 @@
     "environ.items()": 1
   },
   "src/wgsextract_cli/commands/ancestry/relate.py": {
-    "environ": 2
+    "environ": 1
   },
   "src/wgsextract_cli/commands/benchmark/execution.py": {
     "environ.copy()": 1
@@ -20,9 +20,6 @@
     "environ.get() 'GITHUB_STEP_SUMMARY'": 1
   },
   "src/wgsextract_cli/commands/health/acmg.py": {
-    "environ": 1
-  },
-  "src/wgsextract_cli/commands/qc/commands.py": {
     "environ": 1
   },
   "src/wgsextract_cli/commands/sign.py": {
@@ -62,7 +59,7 @@
     "environ.get() 'TERM'": 1
   },
   "src/wgsextract_cli/core/mimalloc.py": {
-    "environ": 2,
+    "environ": 1,
     "environ.get() 'DYLD_INSERT_LIBRARIES'": 1
   },
   "src/wgsextract_cli/core/optional_tools.py": {

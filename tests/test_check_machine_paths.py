@@ -45,12 +45,39 @@ def test_machine_references_detect_home_paths_and_private_hostnames() -> None:
     ]
 
 
+def test_machine_references_detect_shell_remotes_and_alternate_home_layouts() -> None:
+    source = (
+        "ssh fixture-host.local\n"
+        "rsync out/ fixture-host.local:/data\n"
+        "scp f fixture-host:/tmp\n"
+        "run: ssh fixture-host\n"
+        "$ ssh builder@fixture-host.local\n"
+        "/mnt/c/Users/fixture/Documents\n"
+        "/var/home/fixture/documents\n"
+        "https://u:pw@fixture-host:8000/path"
+    )
+    assert list(machine_references(source)) == [
+        (1, "fixture-host.local"),
+        (2, "fixture-host.local"),
+        (3, "fixture-host"),
+        (4, "fixture-host"),
+        (5, "fixture-host.local"),
+        (6, "/mnt/c/Users/fixture"),
+        (7, "/var/home/fixture"),
+        (8, "fixture-host"),
+    ]
+
+
 def test_machine_references_ignore_relative_paths_and_non_machine_hosts() -> None:
     assert not list(
         machine_references(
             "https://example.org/home/page ./home/fixture ~/home/files "
             "out/home/generated /home/<user> $HOME/refs https://localhost:8000 "
-            "row.local && published/ui.viewer.local my-action@v3"
+            "row.local && published/ui.viewer.local my-action@v3 "
+            "https://u:pw@host.org/path https://test-user:pw@host.org/path "
+            "https://x/path http://host:8000 https://mock/path "
+            "https://example.org/var/home/fixture ./mnt/c/Users/fixture\n"
+            "rsync rsync://example.org/path out/"
         )
     )
 
@@ -78,4 +105,18 @@ def test_machine_path_exceptions_are_file_and_occurrence_specific(
     assert find_machine_references(tmp_path, allowlist) == [
         "example with spaces.md:2: machine-specific path or host: /home/fixture",
         "other.txt:1: machine-specific path or host: /home/fixture",
+    ]
+
+
+def test_stale_machine_path_allowances_must_shrink_or_disappear(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "example.md").write_text("/home/fixture/file\n", encoding="utf-8")
+    subprocess.run(["git", "add", "example.md"], cwd=tmp_path, check=True)
+    allowlist = {
+        "example.md": {"/home/fixture": 2},
+        "deleted.md": {"/Users/fixture": 1},
+    }
+    assert find_machine_references(tmp_path, allowlist) == [
+        "example.md: stale allowance for /home/fixture: 1 sites (allowed 2); lower to 1",
+        "deleted.md: stale allowance for /Users/fixture: 0 sites (allowed 1); remove the entry",
     ]

@@ -23,9 +23,9 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 1. Installs [Pixi](https://pixi.sh) for your user if it's missing. Pixi provides Python and every bioinformatics tool.
 2. Installs the `default` and `dev` Pixi environments exactly as locked in `pixi.lock`. The first run downloads a few GB.
 3. Installs [just](https://just.systems) with `pixi global install just` if it's missing.
-4. Installs the pre-commit checks, the commit-message hook, and the
-   post-checkout hook. In an existing checkout, rerun
-   `pixi run pre-commit install` to install all three stages.
+4. Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and
+   the commit-message hook. In an existing checkout, rerun
+   `pixi run pre-commit install` to install both stages.
 5. Runs `wgsextract --version`, `wgsextract deps check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
 
@@ -36,20 +36,28 @@ manifest; it never updates them automatically. If yours is older, run
 
 `deps check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `deps check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
 
-The post-checkout hook reports a nonzero status if a branch checkout leaves
-the primary checkout off `main` (including detached HEAD). It runs after Git
-switches branches, so return to `main` there and use linked worktrees for
-other branches. Linked worktrees and file-only checkouts are unaffected.
-The checked-out revision must contain the hook config and script.
+On agent hosts only, opt in to the main-checkout reminder from the primary
+checkout:
+
+```sh
+git config --local wgsextract.mainCheckoutGuard true
+pixi run pre-commit install --hook-type post-checkout --allow-missing-config
+```
+
+The hook warns after Git leaves the primary checkout off `main`; it does not
+block the checkout. It skips file-only checkouts, linked worktrees, rebases and
+bisects. The checked-out revision must contain the hook config and script for
+the reminder to run. Ordinary contributor clones can switch branches as usual.
 
 The lint and pre-commit checks also reject new Python process-environment
 accesses under `src/` and hard-coded home paths or private hostnames in
 tracked text. The allowlists in `scripts/check_env_settings_allowlist.json`
-and `scripts/check_machine_paths_allowlist.json` cap occurrences by file
-and access or matched literal; don't regenerate them to admit new settings or
-workstation details. Use `config.toml`, flags and portable path placeholders
-instead. Machine-path exceptions cover synthetic fixtures, docs examples and
-fixed test/container accounts.
+and `scripts/check_machine_paths_allowlist.json` count occurrences by file
+and access or matched literal. Lower or remove stale entries when the code
+changes; don't regenerate them to admit new settings or workstation details.
+Use `config.toml`, flags and portable path placeholders instead. Machine-path
+exceptions cover synthetic fixtures, docs examples and fixed test/container
+accounts.
 
 ### Pixi environments
 

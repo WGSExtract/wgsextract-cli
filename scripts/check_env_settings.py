@@ -1,11 +1,16 @@
-"""Ratchet Python process-environment access sites in the CLI's src/ tree."""
+"""Ratchet Python process-environment access sites in the CLI's src/ tree.
+
+This is a syntactic check. It follows simple name aliases within a file and
+counts bindings that expose an environment API, but doesn't trace values
+through object attributes, calls, or imports from other application modules.
+"""
 
 from __future__ import annotations
 
 import ast
 import json
 import tokenize
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import cast
@@ -16,23 +21,84 @@ _ENV_APIS = {"environ", "environb", "getenv", "getenvb", "putenv", "unsetenv"}
 _KEY_METHODS = {"get", "pop", "setdefault", "__getitem__", "__setitem__", "__delitem__"}
 
 
+def _environment_bindings(nodes: list[ast.AST]) -> dict[str, str]:
+    bindings: dict[str, str] = {}
+    assignments: list[tuple[str, ast.expr]] = []
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                if name.name == "os" or name.name.startswith("os."):
+                    if not name.asname:
+                        bindings["os"] = "os"
+                    elif name.name in {"os", "os.path"}:
+                        bindings[name.asname] = name.name
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            for name in node.names:
+                if node.module == "os":
+                    if name.name == "*":
+                        bindings.update((api, api) for api in _ENV_APIS)
+                        bindings["path"] = "os.path"
+                    elif name.name in _ENV_APIS:
+                        bindings[name.asname or name.name] = name.name
+                    elif name.name == "path":
+                        bindings[name.asname or name.name] = "os.path"
+                elif node.module == "os.path" and name.name in {"expandvars", "*"}:
+                    bindings[name.asname or "expandvars"] = "expandvars"
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            assignments.extend(
+                (target.id, node.value)
+                for target in targets
+                if isinstance(target, ast.Name)
+            )
+    while True:
+        resolved = {
+            name: api
+            for name, value in assignments
+            if name not in bindings and (api := _binding(value, bindings)) is not None
+        }
+        if not resolved:
+            return bindings
+        bindings.update(resolved)
+
+
+def _binding(node: ast.AST, bindings: Mapping[str, str]) -> str | None:
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        return bindings.get(node.id)
+    if isinstance(node, ast.Attribute):
+        owner = _binding(node.value, bindings)
+        if owner == "os" and node.attr in _ENV_APIS:
+            return node.attr
+        if owner == "os" and node.attr == "path":
+            return "os.path"
+        if owner == "os.path" and node.attr == "expandvars":
+            return "expandvars"
+    return None
+
+
+def _is_child_env_expansion(
+    node: ast.AST, parent: ast.AST, parents: Mapping[ast.AST, ast.AST]
+) -> bool:
+    return (
+        isinstance(parent, ast.Dict)
+        and any(
+            k is None and v is node
+            for k, v in zip(parent.keys, parent.values, strict=True)
+        )
+        and isinstance(keyword := parents[parent], ast.keyword)
+        and keyword.arg == "env"
+        and isinstance(parents[keyword], ast.Call)
+    )
+
+
 def environment_sites(tree: ast.Module) -> Iterator[tuple[int, str]]:
     """Yield (line, API/operation/key) independent of formatting and line shifts."""
     nodes = list(ast.walk(tree))
     parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
-    os_names: set[str] = set()
-    aliases: dict[str, str] = {}
+    bindings = _environment_bindings(nodes)
     constants: dict[str, ast.Constant] = {}
     for node in nodes:
-        if isinstance(node, ast.Import):
-            os_names.update(a.asname or a.name for a in node.names if a.name == "os")
-        elif (
-            isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level
-        ):
-            aliases.update(
-                (a.asname or a.name, a.name) for a in node.names if a.name in _ENV_APIS
-            )
-        elif (
+        if (
             isinstance(node, ast.Assign)
             and parents[node] is tree
             and isinstance(node.value, ast.Constant)
@@ -50,22 +116,22 @@ def environment_sites(tree: ast.Module) -> Iterator[tuple[int, str]]:
     for node in nodes:
         if not isinstance(node, (ast.Attribute, ast.Name)):
             continue
-        api = None
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr in _ENV_APIS
-            and isinstance(node.value, ast.Name)
-            and node.value.id in os_names
-        ):
-            api = node.attr
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            api = aliases.get(node.id)
-        if api is None:
+        api = _binding(node, bindings)
+        if api is None or api in {"os", "os.path"}:
             continue
         parent = parents[node]
+        if api in {"environ", "environb"} and _is_child_env_expansion(
+            node, parent, parents
+        ):
+            continue
         signature = api
         target = node
-        if isinstance(parent, ast.Subscript) and parent.value is node:
+        if (
+            isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr))
+            and parent.value is node
+        ):
+            signature += " alias"
+        elif isinstance(parent, ast.Subscript) and parent.value is node:
             signature += f" {type(parent.ctx).__name__}[{key(parent.slice)}]"
         elif isinstance(parent, ast.Compare) and node in parent.comparators:
             index = parent.comparators.index(node)
@@ -106,12 +172,25 @@ def source_sites(root: Path) -> Iterator[tuple[str, int, str]]:
 def find_new_environment_sites(
     root: Path, allowlist: Mapping[str, Mapping[str, int]]
 ) -> list[str]:
-    counts: Counter[tuple[str, str]] = Counter()
-    findings = []
+    locations: dict[tuple[str, str], list[int]] = defaultdict(list)
     for path, line, site in source_sites(root):
-        counts[path, site] += 1
-        if counts[path, site] > allowlist.get(path, {}).get(site, 0):
-            findings.append(f"{path}:{line}: new environment access: {site}")
+        locations[path, site].append(line)
+    findings = []
+    for (path, site), lines in locations.items():
+        allowed = allowlist.get(path, {}).get(site, 0)
+        if len(lines) > allowed:
+            line_list = ", ".join(map(str, lines))
+            findings.append(
+                f"{path}: {len(lines)} sites of {site} (allowed {allowed}) at lines {line_list}"
+            )
+    for path, sites in allowlist.items():
+        for site, allowed in sites.items():
+            observed = len(locations.get((path, site), ()))
+            if observed < allowed:
+                findings.append(
+                    f"{path}: stale allowance for {site}: {observed} sites (allowed {allowed}); "
+                    f"{'lower to ' + str(observed) if observed else 'remove the entry'}"
+                )
     return findings
 
 

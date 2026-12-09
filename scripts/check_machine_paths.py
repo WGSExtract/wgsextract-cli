@@ -16,22 +16,65 @@ ALLOWLIST = Path("scripts/check_machine_paths_allowlist.json")
 # A path must start at a token boundary, not in a relative path or an HTTP URL.
 _HOME = re.compile(
     r"(?:(?<![\w./~%-])|(?<=file://)|(?<=\\[tnr]))"
-    r"(?P<path>(?:/(?:home|Users)/[\w][\w.-]*|"
+    r"(?P<path>(?:(?:/mnt/[a-z](?=/Users/)|/var(?=/home/))?/(?:home|Users)/[\w][\w.-]*|"
     r"[a-z]:[/\\]+users[/\\]+[\w][\w.-]*(?:(?: [\w.-]+)+(?=[/\\\"'`)]|$))?))",
     re.IGNORECASE,
 )
 _HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+_SINGLE_HOST = rf"(?=[a-z0-9-]*[a-z]){_HOST_LABEL}"
+_SHELL_HOST = rf"{_SINGLE_HOST}(?:\.local)?"
+_HOST_FLAGS = re.IGNORECASE | re.ASCII
+_PLACEHOLDER_HOSTS = {
+    "x",
+    "h",
+    "n",
+    "host",
+    "server",
+    "example",
+    "mock",
+    "fake",
+    "user",
+    "localhost",
+}
 _HOST = re.compile(
     # Require context for mDNS names: `.local` is also a source attribute.
     rf"(?:^|[\"'`/@=])(?P<local>{_HOST_LABEL}\.local)\.?(?=[:/\s\"'`,;]|$)"
     rf"|(?<![\w.-])(?P<private>(?:{_HOST_LABEL}\.)+(?:lan|localdomain|internal|home\.arpa|ts\.net))"
     r"\.?(?=[:/\s\"'`,;]|$)"
-    r"|(?:\b(?:https?|ssh|smb)://(?:[^\s/@\"']+@)?|(?:^\s*|`)(?-i:ssh)[ \t]+(?:[\w.-]+@)?)"
-    rf"(?P<single>(?=[a-z0-9-]*[a-z]){_HOST_LABEL})(?=[:/\s\"'`]|$)"
-    rf"|\b[\w.-]+@(?P<scp>{_HOST_LABEL})(?=:[/~])"
-    rf"|(?:^|[\s\"'`])(?P<sep>\\{{1,2}})(?P=sep)(?P<unc>(?=[a-z0-9-]*[a-z]){_HOST_LABEL})(?P=sep)[\w$]",
-    re.IGNORECASE | re.ASCII,
+    r"|\b(?:https?|ssh|smb)://(?:[^\s/@\"'`]+@)?"
+    rf"(?P<single>{_SINGLE_HOST})(?=[:/\s\"'`]|$)(?![^\s/@\"'`]*@)"
+    rf"|\b[\w.-]+@(?P<scp>{_SHELL_HOST})(?=:[/~])"
+    rf"|(?:^|[\s\"'`])(?P<sep>\\{{1,2}})(?P=sep)(?P<unc>{_SINGLE_HOST})(?P=sep)[\w$]",
+    _HOST_FLAGS,
 )
+_REMOTE_COMMAND = re.compile(r"(?:^\s*|[`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ \t]+")
+_SSH_DESTINATION = re.compile(
+    rf"(?:[\w.-]+@)?(?P<host>{_SHELL_HOST})(?=[\s\"'`]|$)", _HOST_FLAGS
+)
+_REMOTE_PATH = re.compile(
+    rf"(?<![\w.@/-])(?P<host>{_SHELL_HOST})(?=:(?:/(?!/)|~))", _HOST_FLAGS
+)
+
+
+def _host_references(line: str) -> Iterator[str]:
+    hosts = {
+        match.span(group): match[group]
+        for match in _HOST.finditer(line)
+        for group in ("local", "private", "single", "scp", "unc")
+        if match[group] is not None
+    }
+    for command in _REMOTE_COMMAND.finditer(line):
+        if command[1] == "ssh":
+            if match := _SSH_DESTINATION.match(line, command.end()):
+                hosts[match.span("host")] = match["host"]
+        else:
+            for match in _REMOTE_PATH.finditer(line, command.end()):
+                hosts[match.span("host")] = match["host"]
+    for _, host in sorted(hosts.items()):
+        if host.lower() not in _PLACEHOLDER_HOSTS:
+            yield host.lower()
+
+
 # Skip binary payloads, but support BOM-marked UTF-16 as well as UTF-8 text.
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
@@ -69,6 +112,10 @@ def machine_references(text: str) -> Iterator[tuple[int, str]]:
         "://",
         "ssh ",
         "ssh\t",
+        "scp ",
+        "scp\t",
+        "rsync ",
+        "rsync\t",
         "@",
         "\\\\",
     )
@@ -85,30 +132,30 @@ def machine_references(text: str) -> Iterator[tuple[int, str]]:
                     path = re.sub(r"[/\\]+", "/", path).lower()
                 yield line, path
         if scan_hosts and any(marker in text_line.lower() for marker in host_markers):
-            for match in _HOST.finditer(text_line):
-                host = (
-                    match["local"]
-                    or match["private"]
-                    or match["single"]
-                    or match["scp"]
-                    or match["unc"]
-                ).lower()
-                if host != "localhost":
-                    yield line, host
+            for host in _host_references(text_line):
+                yield line, host
 
 
 def find_machine_references(
     root: Path, allowlist: Mapping[str, Mapping[str, int]]
 ) -> list[str]:
     findings = []
+    counts: Counter[tuple[str, str]] = Counter()
     for path, text in tracked_text(root):
-        counts: Counter[str] = Counter()
         allowed = allowlist.get(path, {})
         for line, reference in machine_references(text):
-            counts[reference] += 1
-            if counts[reference] > allowed.get(reference, 0):
+            counts[path, reference] += 1
+            if counts[path, reference] > allowed.get(reference, 0):
                 findings.append(
                     f"{path}:{line}: machine-specific path or host: {reference}"
+                )
+    for path, references in allowlist.items():
+        for reference, allowed_count in references.items():
+            observed = counts[path, reference]
+            if observed < allowed_count:
+                findings.append(
+                    f"{path}: stale allowance for {reference}: {observed} sites (allowed {allowed_count}); "
+                    f"{'lower to ' + str(observed) if observed else 'remove the entry'}"
                 )
     return findings
 

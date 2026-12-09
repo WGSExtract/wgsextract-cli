@@ -3,8 +3,7 @@
     "/home/vscode": 1
   },
   "docs/server.md": {
-    "/home/me": 5,
-    "host": 1
+    "/home/me": 5
   },
   "gui/app/tests/appimage-environment.test.mjs": {
     "/home/user": 5
@@ -14,16 +13,13 @@
     "/home/dev": 3,
     "c:/users/dev": 5
   },
-  "gui/app/tests/job-server.test.mjs": {
-    "x": 1
-  },
   "gui/app/tests/operations.test.mjs": {
     "/Users/alex": 5,
     "/home/user": 3,
     "c:/users/alex": 1
   },
   "gui/app/tests/path-picker.test.mjs": {
-    "c:/users/mac": 4
+    "c:/users/fixture": 4
   },
   "gui/app/tests/paths.test.mjs": {
     "c:/users/me": 2
@@ -31,9 +27,6 @@
   "gui/app/tests/remote-access.test.mjs": {
     "studio-mac.local": 5,
     "studio-mac.tail1234.ts.net": 6
-  },
-  "gui/app/tests/remote-viewer.test.mjs": {
-    "host": 1
   },
   "gui/app/tests/rendering-layout.test.mjs": {
     "/home/owner": 1,
@@ -76,20 +69,10 @@
   "gui/mockups/directions/c/states.html": {
     "/Users/alex": 1
   },
-  "gui/next/dev-mock/mock-server/server.mjs": {
-    "host": 1,
-    "mock": 1
-  },
-  "gui/next/dev-mock/shared/shells/v2/api-core.js": {
-    "mock": 1
-  },
   "gui/next/dev-mock/shared/shells/v2/api-edge.js": {
     "/Users/you": 1,
     "/home/you": 1,
     "c:/users/you": 1
-  },
-  "gui/next/dev-mock/shared/shells/v2/api-routes.js": {
-    "mock": 1
   },
   "gui/next/dev-mock/shared/shells/v2/api-seed.js": {
     "c:/users/you": 1
@@ -98,9 +81,6 @@
     "/Users/you": 1,
     "/home/you": 1,
     "c:/users/you": 2
-  },
-  "gui/next/tests/lineage-links.test.ts": {
-    "user": 1
   },
   "gui/next/tests/remote-signin.browser.mjs": {
     "studio-mac.tail1234.ts.net": 2
@@ -132,32 +112,19 @@
   "scripts/installlab/vm/windows/lab-setup.ps1": {
     "c:/users/lab user": 1
   },
-  "src/wgsextract_cli/core/folder_scope.py": {
-    "host": 1
-  },
-  "tests/test_analyze_workflows.py": {
-    "u": 1,
-    "user": 1
-  },
-  "tests/test_benchmark_modules.py": {
-    "h": 1
-  },
   "tests/test_check_machine_paths.py": {
-    "/Users/fixture": 2,
-    "/home/fixture": 7,
+    "/Users/fixture": 4,
+    "/home/fixture": 10,
+    "/mnt/c/Users/fixture": 2,
+    "/var/home/fixture": 2,
     "c:/users/fixture account": 2,
     "d:/users/fixture": 2,
-    "fixture-host.local": 2,
+    "fixture-host": 1,
+    "fixture-host.local": 5,
     "fixture-host.tail1234.ts.net": 2,
     "fixture-nas": 1,
     "row.local": 1,
     "server.lan": 1
-  },
-  "tests/test_chunked_realign.py": {
-    "h": 1
-  },
-  "tests/test_ci_bugfix_policy.py": {
-    "example": 1
   },
   "tests/test_ci_certify.py": {
     "/home/tester": 2
@@ -169,29 +136,10 @@
     "/home/me": 1
   },
   "tests/test_command_migration_safety.py": {
-    "fileserver": 3,
-    "server": 1
-  },
-  "tests/test_core_cli.py": {
-    "private-user": 1
+    "fileserver": 3
   },
   "tests/test_dependency_probes.py": {
     "/home/me": 1
-  },
-  "tests/test_deps_ready.py": {
-    "reader": 1
-  },
-  "tests/test_deps_ready_callers.py": {
-    "reader": 1
-  },
-  "tests/test_download_file_http.py": {
-    "host": 1,
-    "private-user": 1,
-    "secret-user": 1,
-    "user": 1
-  },
-  "tests/test_genome_library_resolution.py": {
-    "server": 1
   },
   "tests/test_info.py": {
     "c:/users/lab user": 1
@@ -208,19 +156,10 @@
     "c:/users/bob": 6,
     "c:/users/lab user": 1
   },
-  "tests/test_logic.py": {
-    "fake": 4
-  },
   "tests/test_optional_deps.py": {
     "c:/users/bob": 1,
     "c:/users/lab user": 1,
     "c:/users/test": 2
-  },
-  "tests/test_output_location.py": {
-    "x": 1
-  },
-  "tests/test_paths.py": {
-    "server": 2
   },
   "tests/test_person_photo.py": {
     "c:/users/alice": 1
@@ -231,31 +170,15 @@
     "c:/users/alice": 6,
     "c:/users/secret-win": 1
   },
-  "tests/test_pharmgkb.py": {
-    "x": 2
-  },
-  "tests/test_pinned_folder.py": {
-    "server": 3
-  },
-  "tests/test_reference_processing.py": {
-    "x": 6
-  },
   "tests/test_report_issue.py": {
     "/home/jdoe42": 3,
     "c:/users/jdoe42": 1,
-    "jdoes-macbook.local": 1,
-    "u": 1
+    "jdoes-macbook.local": 1
   },
   "tests/test_resource_mirrors.py": {
     "mirror": 2,
     "outage": 1,
     "upstream": 4
-  },
-  "tests/test_result_manifest.py": {
-    "user": 1
-  },
-  "tests/test_robustness.py": {
-    "fake": 1
   },
   "tests/test_server_library.py": {
     "other": 1
@@ -263,22 +186,9 @@
   "tests/test_server_paths.py": {
     "attacker": 3
   },
-  "tests/test_server_paths_regions.py": {
-    "host": 1
-  },
-  "tests/test_server_paths_schema.py": {
-    "host": 14
-  },
-  "tests/test_sign.py": {
-    "server": 2
-  },
-  "tests/test_smoke.py": {
-    "fake": 1
-  },
   "tests/test_storage_placement.py": {
     "/Users/alex": 2,
-    "c:/users/alex": 1,
-    "server": 2
+    "c:/users/alex": 1
   },
   "tests/test_tool_resolution.py": {
     "c:/users/test": 1
@@ -286,17 +196,11 @@
   "tests/test_vcf_commands.py": {
     "/Users/sven": 1
   },
-  "tests/test_vep_rs.py": {
-    "n": 1
-  },
   "tests/test_viewer_online_only_approvals.py": {
     "c:/users/me": 3,
     "c:/users/researcher": 1
   },
   "tests/test_windows_uninstall.py": {
     "c:/users/lab user": 1
-  },
-  "tests/test_y_tree_registry.py": {
-    "h": 6
   }
 }
