@@ -86,8 +86,8 @@ def dv(tmp_path, monkeypatch, linux_x86, ram):
         "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
     )
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
-    # A failed container's OOM event comes at once here.
-    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
+    # Ordinary fake failures emit no OOM event; the OOM test enables the grace.
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
     clear_tool_caches()
     return SimpleNamespace(
         sample=snp_sample(tmp_path / "reads"),
