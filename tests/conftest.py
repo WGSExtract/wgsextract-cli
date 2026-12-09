@@ -5,6 +5,7 @@ import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
@@ -231,21 +232,58 @@ def _state_changes(before: _StateSnapshot, after: _StateSnapshot) -> list[str]:
     return children or changed
 
 
+# Repository scans (import graph, test inputs) shared by workers and sessions.
+_REPO_SCANS = repo_root() / "out" / "test-fixtures" / "repo-scan"
+_REPO_SCAN_WARMUP = pytest.StashKey["subprocess.Popen[bytes]"]()
+
+
+def _start_repo_scan_warmup(config: pytest.Config) -> None:
+    """Under xdist, scan the checkout once while the workers collect, so that
+    no worker's first CI-policy test builds it. Only for whole-folder runs:
+    a run of named modules may not scan the repository at all."""
+    if not config.getoption("numprocesses", None) or not any(
+        Path(config.invocation_params.dir, arg.split("::")[0]).is_dir()
+        for arg in config.args
+    ):
+        return
+    config.stash[_REPO_SCAN_WARMUP] = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "scripts.ci_scan_cache",
+            str(_REPO_SCANS),
+            str(repo_root()),
+        ],
+        cwd=repo_root(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Initialize real/session test defaults explicitly, not during config import."""
+    from scripts import ci_scan_cache
+
+    ci_scan_cache.DIRECTORY = _REPO_SCANS
     if not hasattr(session.config, "workerinput"):
         if sys.platform == "darwin":
             sweep_unwritten_openmp_registrations(Path("/private/tmp"))
         session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = _snapshot_state(
             _CHECKOUT_STATE
         )
+        _start_repo_scan_warmup(session.config)
     reload_settings()
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Fail the run if a test recorded a run in the checkout's state/."""
+    warmup = session.config.stash.get(_REPO_SCAN_WARMUP, None)
+    if warmup is not None and warmup.poll() is None:
+        warmup.kill()
+        warmup.wait()
     before = session.config.stash.get(_CHECKOUT_STATE_SNAPSHOT, None)
     if before is None:
         return

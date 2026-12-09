@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -170,7 +171,7 @@
   <p>
     <strong>{message("next.ui.routes.reference.try-it")}</strong>
     {message("next.ui.routes.reference.open")}
-    <a class="v2-link" href="/next/tools/realign">{message("next.ui.routes.reference.realign")}</a>
+    <a class="v2-link" href={toolTaskHref("realign")}>{message("next.ui.routes.reference.realign")}</a>
     {message("next.ui.routes.reference.to-see-which-target-builds-you")}
   </p>
 </section>
@@ -204,7 +205,7 @@
     <code>hs38</code>
     {message("next.ui.routes.reference.and")} <code>hs38d1</code>{message(
       "next.ui.routes.reference.or-see-what-is-needed-to"
-    )} <a class="v2-link" href="/next/tools/align">{message("next.ui.routes.reference.align-fastq-reads")}</a>.
+    )} <a class="v2-link" href={toolTaskHref("align")}>{message("next.ui.routes.reference.align-fastq-reads")}</a>.
   </p>
   <h2>{message("next.ui.routes.reference.key-terms")}</h2>
   <div class="v2-lesson__terms">

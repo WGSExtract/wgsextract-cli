@@ -106,7 +106,7 @@ function mockInventory(t2tState) {
 }
 
 test(
-  "#2188: Person page shows Generate dFASTA and YFull upload for suitable files and deep-links preselected",
+  "#2188: Person page and person Tasks page offer Generate dFASTA and YFull for suitable files, deep-linked with the file",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -188,51 +188,51 @@ test(
     const gvcfFileSlug = `helen-g-vcf-gz-${slugFor("file-gvcf")}`;
     const kitPersonSlug = `pat-kit-${slugFor("person-kit")}`;
 
-    // 1. BAM/CRAM person sees both Generate dFASTA and YFull upload; clicking deep-links with file preselected.
+    // 1. BAM/CRAM person: Upload to YFull is on the person page's short list, and Generate dFASTA is on
+    //    their Tasks page; both deep-link with the file preselected.
     await page.goto(`${url}/next/people/${bamPersonSlug}`);
     const main = page.getByRole("main");
-    const dfastaLink = main.getByRole("link", { name: "Generate dFASTA", exact: true });
-    const yfullLink = main.getByRole("link", { name: "YFull upload", exact: true });
-    await dfastaLink.waitFor();
+    const yfullLink = main.getByRole("link", { name: "Upload to YFull", exact: true });
     await yfullLink.waitFor();
-    assert.equal(
-      await dfastaLink.getAttribute("href"),
-      `/next/tools/diploid-consensus/${bamPersonSlug}/${cramFileSlug}`
-    );
-    assert.equal(await yfullLink.getAttribute("href"), `/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
+    assert.equal(await yfullLink.getAttribute("href"), `/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
     await assertMainFits(page);
 
+    await main.getByRole("link", { name: "More tasks for Gordon McDonald", exact: true }).click();
+    await page.waitForURL(new RegExp(`/next/tasks/${bamPersonSlug}$`));
+    const dfastaLink = main.getByRole("link", { name: /^Generate dFASTA/ });
+    assert.equal(await dfastaLink.getAttribute("href"), `/next/task/dfasta/${bamPersonSlug}/${cramFileSlug}`);
     await dfastaLink.click();
-    await page.waitForURL(new RegExp(`/next/tools/diploid-consensus/${bamPersonSlug}/${cramFileSlug}$`));
+    await page.waitForURL(new RegExp(`/next/task/dfasta/${bamPersonSlug}/${cramFileSlug}$`));
+    await main.getByRole("heading", { level: 1, name: "Generate dFASTA", exact: true }).waitFor();
     await main
-      .getByRole("heading", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
+      .getByRole("navigation", { name: "Choose what to do" })
+      .getByRole("link", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
+      .and(main.locator('[aria-current="page"]'))
       .waitFor();
     await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor();
 
-    // 2. gVCF person sees Generate dFASTA (deep-linked) and NOT YFull upload.
-    await page.goto(`${url}/next/people/${gvcfPersonSlug}`);
-    const gvcfDfasta = main.getByRole("link", { name: "Generate dFASTA", exact: true });
+    // 2. gVCF person's Tasks page offers Generate dFASTA (deep-linked) and NOT Upload to YFull.
+    await page.goto(`${url}/next/tasks/${gvcfPersonSlug}`);
+    const gvcfDfasta = main.getByRole("link", { name: /^Generate dFASTA/ });
     await gvcfDfasta.waitFor();
-    assert.equal(
-      await gvcfDfasta.getAttribute("href"),
-      `/next/tools/diploid-consensus/${gvcfPersonSlug}/${gvcfFileSlug}`
-    );
-    assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
+    assert.equal(await gvcfDfasta.getAttribute("href"), `/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}`);
+    assert.equal(await main.getByRole("link", { name: /^Upload to YFull/ }).count(), 0);
 
     await gvcfDfasta.click();
-    await page.waitForURL(new RegExp(`/next/tools/diploid-consensus/${gvcfPersonSlug}/${gvcfFileSlug}$`));
+    await page.waitForURL(new RegExp(`/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}$`));
     await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor();
 
-    // 3. RAW-kit-only person sees neither Generate dFASTA nor YFull upload.
-    await page.goto(`${url}/next/people/${kitPersonSlug}`);
-    await main.getByRole("heading", { name: "Pat Kit", exact: true }).waitFor();
-    assert.equal(await main.getByRole("link", { name: "Generate dFASTA", exact: true }).count(), 0);
-    assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
+    // 3. A raw-data-only person's Tasks page offers neither, but does offer the raw data task.
+    await page.goto(`${url}/next/tasks/${kitPersonSlug}`);
+    await main.getByRole("heading", { name: "Tasks for Pat Kit", exact: true }).waitFor();
+    await main.getByRole("link", { name: /^Work with raw data files/ }).waitFor();
+    assert.equal(await main.getByRole("link", { name: /^Generate dFASTA/ }).count(), 0);
+    assert.equal(await main.getByRole("link", { name: /^Upload to YFull/ }).count(), 0);
   }
 );
 
 test(
-  "#2188: All tools Common tasks row, Classic search aliases, and YFull T2T preset with readiness and external link",
+  "#2188: the Tasks page and search find Classic tasks, and YFull keeps its T2T preset with readiness and external link",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -346,20 +346,19 @@ test(
     const bamPersonSlug = `gordon-mcdonald-${slugFor("person-bam")}`;
     const cramFileSlug = `gordon-hg38-cram-${slugFor("file-cram")}`;
 
-    // 1. All tools Common tasks row + mobile fit.
-    await page.goto(`${url}/next/tools`);
-    const common = page.getByRole("region", { name: "Common tasks", exact: true });
-    await common.waitFor();
-    for (const label of [
-      "Microarray files",
-      "Generate dFASTA",
-      "YFull upload",
-      "Y haplogroup",
-      "mtDNA haplogroup",
-      "Ancestral Roots (an Admixture calculator)",
-    ]) {
-      await common.getByRole("link", { name: label }).waitFor();
+    // 1. The Tasks page lists the Classic pages' tasks, its search knows Classic names, and it fits a phone.
+    await page.goto(`${url}/next/tasks`);
+    const main = page.getByRole("main");
+    for (const name of ["Microarray files", "Generate dFASTA", "Upload to YFull", "Haplogroups and Ancestral Roots"]) {
+      await main.getByRole("link", { name: new RegExp(`^${name}`) }).waitFor();
     }
+    const taskSearch = main.getByRole("searchbox", { name: "Find a task" });
+    await taskSearch.fill("yFull");
+    await main.getByRole("link", { name: /^Upload to YFull/ }).waitFor();
+    assert.equal(await main.getByRole("link", { name: /^Microarray files/ }).count(), 0);
+    await taskSearch.fill("Generate dFASTA");
+    await main.getByRole("link", { name: /^Generate dFASTA/ }).waitFor();
+    await taskSearch.fill("");
     await assertMainFits(page);
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -381,16 +380,15 @@ test(
     await refGenomesLink.waitFor();
     assert.equal(await refGenomesLink.getAttribute("href"), "/next/references/genomes");
     await searchBox.fill("yFull");
-    await searchDialog.getByRole("link", { name: /YFull upload/ }).click();
-    await page.waitForURL(/\/next\/tools\/yfull$/);
+    await searchDialog.getByRole("link", { name: /Upload to YFull/ }).click();
+    await page.waitForURL(/\/next\/task\/yfull$/);
 
     // 3. YFull preset when T2T is NOT installed:
     //    - t2t toggle is ON, y_scope hidden
     //    - ReferenceReadiness says T2T is not installed and links /next/references/genomes?genome=T2Tv20
     //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
     //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
-    await page.goto(`${url}/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
-    const main = page.getByRole("main");
+    await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
     const t2tSwitch = main.getByRole("checkbox", { name: "Align to T2T CHM13 v2.0 (YFull preset)", exact: true });
     await t2tSwitch.waitFor();
     assert.equal(await t2tSwitch.isChecked(), true);
@@ -435,7 +433,7 @@ test(
     await requestedRow.getByText("T2T-CHM13 v2.0", { exact: true }).waitFor();
     await page.waitForFunction(() => document.activeElement?.matches("tr[data-requested]") ?? false);
 
-    await page.goto(`${url}/next/tools/yfull/${bamPersonSlug}/${cramFileSlug}`);
+    await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
     await t2tSwitch.waitFor();
 
     // Toggling off T2T exposes y_scope and stops sending t2t: true.

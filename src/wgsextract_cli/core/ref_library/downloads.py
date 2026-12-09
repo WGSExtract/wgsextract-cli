@@ -23,7 +23,11 @@ from wgsextract_cli.core.atomic_output import (
     publication_lock,
     publish_output_set,
 )
-from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
+from wgsextract_cli.core.cancellable_http import (
+    RedirectRefused,
+    cancellable_http,
+    http_response,
+)
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
@@ -728,12 +732,7 @@ def _urllib_download(
                 use_cache,
             )
         return _finish_download(
-            url,
-            dest,
-            partial_dest,
-            commit,
-            checksum_hint,
-            use_cache,
+            url, dest, partial_dest, commit, checksum_hint, use_cache
         )
     except DownloadCancelled as e:
         logging.info(redact_urls(str(e), sources=(url,)))
@@ -745,14 +744,13 @@ def _urllib_download(
     except URLError as e:
         if isinstance(e, HTTPError):
             e.close()
-        if not isinstance(e, HTTPError) or retryable_http_status(e.code):
+            permanent = not retryable_http_status(e.code)
+        else:
+            permanent = isinstance(e, RedirectRefused)
+        if not permanent:
             raise ConnectionError(str(e)) from e
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
-    except (
-        OSError,
-        HTTPException,
-        WGSExtractError,
-    ) as e:
+    except (OSError, HTTPException, WGSExtractError) as e:
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
     return False
 

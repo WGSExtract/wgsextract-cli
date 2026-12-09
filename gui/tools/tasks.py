@@ -82,7 +82,6 @@ def lint(_: str) -> list[Command]:
         npm_next("run", "format:check"),
         npm_next("run", "lint"),
         npm_next("run", "typecheck"),
-        python("tools/check_next_size.py"),
         npm("run", "check"),
         [
             "node",

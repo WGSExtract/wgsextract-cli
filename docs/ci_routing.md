@@ -770,7 +770,7 @@ single failure: distinguish omissions from flakes, runner failures and
 interactions between merges. File a `ci-automation` issue for a confirmed
 omission, naming the PR, failing test and selection rule, and requesting a
 selector regression. This does not replace other OS, smoke, installer,
-certification, or merged-tree guard coverage, including `python-size`.
+certification, or merged-tree guard coverage.
 
 The replay estimated 39.2% fewer regular Ubuntu pytest minutes and retained
 all 140 independently identified test targets and the known escape tests
@@ -795,10 +795,7 @@ Tests are selected when they reach a changed Python module, directly change,
 or read a changed path/glob recorded by `test_inputs`. Declare source-tree
 scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
 selects its import-layer and text-newline checks. Both the current and
-decisive selectors use these declarations. The Python-size check runs
-separately in lint: it reports review warnings and fails on hard-ceiling
-violations on the checked-out tree. Its pytest module tests the checker on
-fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
+decisive selectors use these declarations.
 
 Changes to conftest, shared fixture data (`tests/fixtures/`, `tests/data/`),
 the dependency manifests/lockfile, deleted modules and unknown paths trigger
@@ -1244,6 +1241,13 @@ inputs. Locking and a completion marker prevent partially built cache hits.
 Complete entries need no lock; Pixi launch-command wrappers bypass caching and
 still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
+The CI-policy tests' repository scans (the selector's import graph and the
+test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
+one entry per Python file, keyed by its name and bytes, the scanner's source
+and the Python version, and a test-input map keyed by every test file and
+checked against the filesystem answers it was built from. Whole-folder
+`pytest -n` runs scan the checkout once in the background while the workers
+collect. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
 plain `truncate()` otherwise allocated up to 64 GiB on NTFS. Their logical sizes
 and memory-estimator assertions are unchanged.

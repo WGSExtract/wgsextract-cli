@@ -8,7 +8,7 @@ import { referenceText } from "./strings.ts";
 export const referenceGenomesRoute = "references/genomes";
 export const referenceDataRoute = "references/data";
 export const referenceExamplesRoute = "references/examples";
-export const programsRoute = "tools/programs";
+export const programsRoute = "programs";
 
 export type ReferenceSection = "genomes" | "data" | "examples";
 
@@ -43,12 +43,10 @@ export function appDocumentTitle(flags: {
   refSection: ReferenceSection | null;
   statesRoute: boolean;
   jobsRoute: boolean;
-  tools: boolean;
-  guided: boolean;
-  ancestry: boolean;
+  tasks: boolean;
+  taskName?: string;
   learn: boolean;
   access: DesktopAccessPage | null;
-  convert: boolean;
   adding: boolean;
   personName?: string;
 }): string {
@@ -69,20 +67,16 @@ export function appDocumentTitle(flags: {
                   ? statesText.title
                   : flags.jobsRoute
                     ? text.jobs
-                    : flags.tools
+                    : flags.tasks
                       ? text.allTools
-                      : flags.guided
-                        ? text.dnaTest
-                        : flags.ancestry
-                          ? text.ancestry
-                          : flags.learn
-                            ? text.learn
-                            : flags.access
-                              ? accessText[flags.access].title
-                              : flags.convert
-                                ? text.convert
-                                : flags.adding
-                                  ? text.add
-                                  : (flags.personName ?? text.library);
+                      : flags.taskName
+                        ? flags.taskName
+                        : flags.learn
+                          ? text.learn
+                          : flags.access
+                            ? accessText[flags.access].title
+                            : flags.adding
+                              ? text.add
+                              : (flags.personName ?? text.library);
   return `${flags.viewerOpen ? accessText.viewer.title : title} · ${text.title}`;
 }
