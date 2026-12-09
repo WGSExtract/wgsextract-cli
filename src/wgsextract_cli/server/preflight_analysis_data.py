@@ -498,17 +498,26 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         library = ancestry_reference.library_for(
             str(filled.ref) if filled.ref else None
         )
-        if not _present(ancestry_reference.path(library)):
-            return [
-                Asset(
-                    "HGDP+1KG ancestry reference",
-                    (ancestry_reference.URL,),
-                    library,
-                    "analysis",
-                    "ancestry/admixture",
-                    "HGDP+1KG ancestry reference",
+        required = [
+            (
+                "HGDP+1KG ancestry reference",
+                ancestry_reference.URL,
+                ancestry_reference.path(library),
+            ),
+        ]
+        if filled.paint:
+            required.append(
+                (
+                    "HGDP+1KG regional ancestry reference",
+                    ancestry_reference.REGIONS_URL,
+                    ancestry_reference.regions_path(library),
                 )
-            ]
+            )
+        return [
+            Asset(label, (url,), library, "analysis", "ancestry/admixture", label)
+            for label, url, path in required
+            if not _present(path)
+        ]
     elif isinstance(params, HealthPgsParams):
         return _pgs_missing(params)
     elif isinstance(params, MicroarrayLiftoverParams):

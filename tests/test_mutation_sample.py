@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -294,6 +295,53 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                     os.kill(child_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups only")
+def test_2471_normal_pytest_exit_kills_orphan_before_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = tmp_path / "orphan_mod.py"
+    original_source = "SPAWN = False\n"
+    mutated_source = "SPAWN = True\n"
+    module.write_text(original_source, encoding="utf-8")
+    pid_file = tmp_path / "orphan.pid"
+    (tmp_path / "test_orphan_mod.py").write_text(
+        "import subprocess, sys\n"
+        "from pathlib import Path\n"
+        "import orphan_mod\n"
+        "def test_spawn_orphan():\n"
+        "    assert orphan_mod.SPAWN\n"
+        "    child = subprocess.Popen(\n"
+        "        [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "        stdin=subprocess.DEVNULL,\n"
+        "        stdout=subprocess.DEVNULL,\n"
+        "        stderr=subprocess.DEVNULL,\n"
+        "    )\n"
+        f"    Path({str(pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
+        "    assert child.poll() is None\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mutation_sample, "ROOT", tmp_path)
+
+    try:
+        with mutation_sample.replaced(module, mutated_source):
+            passed, _ = mutation_sample.run_tests(
+                ["test_orphan_mod.py"], timeout=30, allow_collection_errors=True
+            )
+
+            assert passed
+            assert module.read_text(encoding="utf-8") == mutated_source
+            child_pid = int(pid_file.read_text(encoding="utf-8"))
+            # A dead orphan may still be waiting to be reaped by its new parent.
+            with suppress(psutil.NoSuchProcess):
+                assert psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+        assert module.read_text(encoding="utf-8") == original_source
+    finally:
+        with suppress(FileNotFoundError, psutil.NoSuchProcess):
+            child = psutil.Process(int(pid_file.read_text(encoding="utf-8")))
+            if child.status() != psutil.STATUS_ZOMBIE:
+                child.kill()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups only")

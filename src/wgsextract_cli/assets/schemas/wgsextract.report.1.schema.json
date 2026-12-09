@@ -1910,6 +1910,12 @@
         "metrics": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reportAncestryRegion"
+          }
         }
       },
       "required": [
@@ -1958,6 +1964,43 @@
       },
       "required": [
         "k",
+        "name",
+        "region",
+        "proportion",
+        "lower",
+        "upper",
+        "reference_populations"
+      ]
+    },
+    "reportAncestryRegion": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "proportion": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "lower": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "upper": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "reference_populations": {
+          "type": "string"
+        }
+      },
+      "required": [
         "name",
         "region",
         "proportion",

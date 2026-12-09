@@ -272,7 +272,18 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         library = ancestry_reference.library_for(
             str(params.ref) if params.ref else None
         )
-        return [(ancestry_reference.URL, ancestry_reference.path(library))]
+        files = [
+            (ancestry_reference.URL, ancestry_reference.path(library)),
+            (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
+        ]
+        if params.paint:
+            files.append(
+                (
+                    ancestry_reference.PAINTING_URL,
+                    ancestry_reference.painting_path(library),
+                )
+            )
+        return files
     if isinstance(params, LineageMtParams):
         return _mt_files(params)
     if isinstance(params, LineageYParams):
@@ -368,7 +379,7 @@ def _pinned_sizes() -> dict[str, int]:
         if chain.size is not None
         for url in chain.urls
     }
-    sizes[ancestry_reference.URL] = ancestry_reference.APPROX_BYTES
+    sizes.update(ancestry_reference.APPROX_DOWNLOAD_SIZES)
     return sizes
 
 

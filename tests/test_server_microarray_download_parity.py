@@ -563,7 +563,11 @@ def test_2202_download_plans_show_pinned_sizes_and_only_missing_chains(
         assert any("CC0-1.0" in term for term in t2t["licences"])
 
         admixture = review("analysis", "ancestry/admixture", {"input": str(calls)})
-        assert admixture["download_bytes"] == ancestry_reference.APPROX_BYTES
+        assert set(admixture["files"]) == {
+            ancestry_reference.NAME,
+            ancestry_reference.REGIONS_NAME,
+        }
+        assert admixture["download_bytes"] == 26_000_000
 
         regulatory = review("resource", "regulatory", {})
         assert regulatory["download_bytes"] == regulatory_data.SIZE

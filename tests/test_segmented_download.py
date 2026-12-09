@@ -179,6 +179,43 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
     assert sorted(asked) == sorted(missing)
 
 
+def test_2471_resumed_segment_does_not_retry_refused_redirect(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
+    monkeypatch.setattr(segmented, "ATTEMPTS", 2)
+    dest = tmp_path / "big.bin"
+    partial = tmp_path / "big.bin.partial"
+    checkpoint = tmp_path / "big.bin.partial.segments"
+    prefix_length = 100
+    partial_data = DATA[:prefix_length].ljust(len(DATA), b"\0")
+    partial.write_bytes(partial_data)
+
+    with serving(DATA) as srv:
+        url = srv.url_for("big.bin")
+        srv.redirects["big.bin"] = url.replace("http://", "ftp://", 1)
+        state = {
+            "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+            **REVISION.to_json(),
+            "received": {"0": prefix_length},
+        }
+        checkpoint.write_text(json.dumps(state), encoding="utf-8")
+
+        with caplog.at_level(logging.DEBUG):
+            downloaded = downloads.download_file(url, str(dest), use_cache=False)
+
+    assert not downloaded
+    # HEAD was refused, but the saved revision allowed one attempt to resume.
+    assert srv.requests == [
+        ("HEAD", None),
+        ("GET", f"bytes={prefix_length}-{len(DATA) - 1}"),
+    ]
+    assert "Retrying" not in caplog.text
+    assert not dest.exists()
+    assert partial.read_bytes() == partial_data
+    assert json.loads(checkpoint.read_text(encoding="utf-8")) == state
+
+
 def test_a_server_that_ignores_ranges_gets_one_connection(server, tmp_path):
     server.ignore_ranges = True
     dest = tmp_path / "big.bin"

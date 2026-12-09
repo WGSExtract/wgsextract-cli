@@ -128,8 +128,14 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefAncestryParams) and not params.delete:
         from wgsextract_cli.core import ancestry_reference
 
+        library = str(params.library())
         return [
-            (ancestry_reference.URL, ancestry_reference.path(str(params.library())))
+            (ancestry_reference.URL, ancestry_reference.path(library)),
+            (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
         ]
     if isinstance(params, RefYbrowseParams) and not (
         params.delete or params.snapshot or params.grch37
@@ -334,8 +340,12 @@ def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int
         from wgsextract_cli.core import ancestry_reference
 
         return (
-            transfer_bytes({ancestry_reference.URL}, {})
-            or ancestry_reference.APPROX_BYTES
+            sum(
+                transfer_bytes({source}, {})
+                or ancestry_reference.APPROX_DOWNLOAD_SIZES[source]
+                for source, _ in files
+            )
+            or None
         )
     if isinstance(params, RefRegulatoryParams):
         from wgsextract_cli.core import regulatory_data

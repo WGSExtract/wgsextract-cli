@@ -169,6 +169,56 @@ def test_2224_yleaf_legacy_trees_check_and_disclose_polarity_module(
             )
 
 
+def test_ancestry_paint_download_review_includes_all_reference_assets(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    base = ancestry_reference.path(str(library))
+    base.parent.mkdir(parents=True)
+    base.touch()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+    options = {"input": str(calls), "paint": "regions"}
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, body = client.request(
+            "POST", "/estimate", {"op": "ancestry/admixture", "params": options}
+        )
+        assert status == 200 and not body["ready"], body
+        missing = next(
+            item
+            for item in body["diagnostics"]
+            if item["code"] == "analysis_data_missing"
+        )
+        assert missing["download"] == {
+            "kind": "analysis",
+            "id": "ancestry/admixture",
+            "label": "HGDP+1KG regional ancestry reference",
+        }
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "ancestry/admixture", "options": options},
+        )
+        assert status == 200, plan
+        assert set(plan["files"]) == {
+            ancestry_reference.NAME,
+            ancestry_reference.REGIONS_NAME,
+            ancestry_reference.PAINTING_NAME,
+        }
+        assert plan["download_bytes"] == 109_000_000
+
+        status, install_plan = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "ancestry"}
+        )
+        assert status == 200, install_plan
+        assert install_plan["files"] == plan["files"]
+        assert install_plan["download_bytes"] == plan["download_bytes"]
+
+
 @needs_htslib
 def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration_for_refresh(
     tmp_path: Path,
