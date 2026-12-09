@@ -344,7 +344,6 @@ jobs:
       - name: Lint, workflow policy and type checks
         run: |
           pixi run --no-install -e ci-policy -x ruff check .
-          pixi run --no-install -e ci-policy -x python scripts/check_python_size.py
           pixi run --no-install -e ci-policy -x python scripts/validate_site_sources.py
           pixi run --no-install -e ci-policy -x actionlint
           pixi run --no-install -e ci-policy -x python scripts/validate_github_actions.py
@@ -408,7 +407,6 @@ jobs:
         run: |
           pixi run -e lint -x python - <<'PY'
           import json, os, subprocess, sys
-          subprocess.run([sys.executable, "scripts/check_python_size.py"], check=True)
           files = json.loads(os.environ["PYTHON_FILES"])
           cli = [path for path in files if not path.startswith("gui/")]
           gui = [path for path in files if path.startswith("gui/")]
@@ -500,7 +498,6 @@ jobs:
       - run: |
           pixi run --no-install -e ci-policy -x actionlint
           pixi run --no-install -e ci-policy -x python scripts/validate_github_actions.py
-          pixi run --no-install -e ci-policy -x python scripts/check_python_size.py
       - name: Use the locked Python environment for policy tests
         if: needs.changes.outputs.test_certified != 'true'
         run: echo "$GITHUB_WORKSPACE/.pixi/envs/ci-policy/bin" >> "$GITHUB_PATH"

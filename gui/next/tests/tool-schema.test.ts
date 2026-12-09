@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
+import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import {
@@ -226,6 +226,31 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/table", "vcf_input"), false);
 });
 
+test("fileInferenceKey ignores display changes and tracks source compatibility", () => {
+  const file: GenomeFile = {
+    id: "sample",
+    name: "sample.bam",
+    path: "/fixture/sample.bam",
+    tag: "BAM",
+    build: "GRCh38",
+    size_gb: 1,
+    status: "ready",
+    readiness: { coordinate_sorted: true, index: "present" },
+  };
+  const key = fileInferenceKey(file);
+  assert.equal(fileInferenceKey({ ...file, name: "Renamed", readiness: { ...file.readiness } }), key);
+  const changes: Partial<GenomeFile>[] = [
+    { id: "other" },
+    { location: "/other/sample.bam" },
+    { tag: "CRAM" },
+    { build: "GRCh37" },
+    { readiness: { coordinate_sorted: false, index: "present" } },
+    { readiness: { coordinate_sorted: true, index: "stale" } },
+    { status: "being_made" },
+  ];
+  for (const change of changes) assert.notEqual(fileInferenceKey({ ...file, ...change }), key, JSON.stringify(change));
+});
+
 test("#2062: prefill distinguishes source alignments, calls and optional FASTQ overrides", () => {
   const path = { type: "string", format: "path" };
   const file = (tag: string): GenomeFile => ({
@@ -261,7 +286,7 @@ test("#1992: an index repair fills the typed field without putting the affected 
   const target = repairTarget({ repair_op: "reads/index", path }, "vcf/call");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
-  assert.match(target.href, /^\/next\/tools\/sort-index\?/);
+  assert.match(target.href, /^\/next\/task\/check\?tool=sort-index&/);
   const query = new URLSearchParams(target.href.split("?")[1]);
   target.remember?.();
   assert.deepEqual(repairDraft("reads/index", query.get("repair"), schema), { input: path });
@@ -477,7 +502,7 @@ test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route pr
     ""
   );
   assert.equal(target?.label, "Review VCF sort");
-  assert.match(target?.href ?? "", /^\/next\/tools\/sort-index\?op=vcf%2Fsort/);
+  assert.match(target?.href ?? "", /^\/next\/task\/check\?tool=sort-index&op=vcf%2Fsort/);
   assert.equal(
     diagnosticAdvice({
       code: "variant_not_indexable",

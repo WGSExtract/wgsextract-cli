@@ -4,6 +4,7 @@ import stat
 from collections.abc import Collection
 from pathlib import Path
 
+from wgsextract_cli.core import online_only
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.resource_mirrors import resources
 
@@ -15,7 +16,11 @@ def catalog_sizes(root: str | Path | None, scope: PathGuard) -> dict[str, int]:
         return {}
     cache = Path(root) / CACHE_FILE
     try:
-        if scope.allows(cache) and stat.S_ISREG(cache.lstat().st_mode):
+        if (
+            scope.allows(cache)
+            and stat.S_ISREG(cache.lstat().st_mode)
+            and online_only.may_read(cache)
+        ):
             return cached_sizes(Path(root), limit=256 << 10)
     except OSError:
         pass

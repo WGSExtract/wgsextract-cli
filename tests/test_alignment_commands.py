@@ -47,10 +47,9 @@ def _align_args(**overrides):
 
 
 def _short_reads(work, pairs=120, duplicates=20, comment=0):
-    """A 20 kb chr1 and 100 bp FR pairs from it, the first ``duplicates``
-    fragments sequenced twice. Each read's FASTQ comment of ``comment`` bytes,
-    which aligners drop, makes the files as large as a genome's whose reads
-    fill bigger sort buffers (#781: a sort gets no more than its reads fill)."""
+    """100 bp FR pairs from a 20 kb chr1, with the first ``duplicates`` repeated.
+    FASTQ comment padding fills larger sort budgets (#781); digits avoid
+    making the platform probe scan the padding as a tag key."""
     rng = random.Random(7)
     genome = "".join(rng.choice("ACGT") for _ in range(20_000))
     (work / "ref").mkdir(parents=True)
@@ -59,9 +58,10 @@ def _short_reads(work, pairs=120, duplicates=20, comment=0):
     r1, r2 = work / "reads_R1.fq", work / "reads_R2.fq"
     write_read_pairs(genome, r1, r2, starts + starts[:duplicates], frag=400)
     if comment:
+        padding = "0" * comment
         for path in (r1, r2):
             lines = path.read_text(encoding="utf-8").splitlines()
-            lines[::4] = [f"{name} {'x' * comment}" for name in lines[::4]]
+            lines[::4] = [f"{name} {padding}" for name in lines[::4]]
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return Namespace(genome=genome, ref=str(ref), r1=str(r1), r2=str(r2))
 

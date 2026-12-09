@@ -1,0 +1,25 @@
+import { SvelteMap } from "svelte/reactivity";
+import type { AncestryRun } from "../guided/ancestry-jobs.ts";
+import type { ConvertSubmission, JobStatus } from "../guided/convert-jobs.ts";
+import type { DnaSubmission } from "../guided/dna-test.ts";
+import type { FollowUp } from "../guided/verification.ts";
+import type { JobsApi } from "../jobs/api.ts";
+
+/** Guided-page work the app keeps across navigation, so a started run stays visible. */
+export function createGuidedState() {
+  return {
+    dnaSubmissions: new SvelteMap<string, DnaSubmission>(),
+    dnaSources: new SvelteMap<string, string>(),
+    conversions: new SvelteMap<string, ConvertSubmission>(),
+    conversionFollowUps: new SvelteMap<string, FollowUp>(),
+    ancestryRuns: new SvelteMap<string, AncestryRun>(),
+  };
+}
+
+export type GuidedState = ReturnType<typeof createGuidedState> & {
+  trackConversion: (key: string, id: string, status?: JobStatus) => void;
+  api: JobsApi;
+  demo: boolean;
+  installed: boolean;
+  historyRevision: string;
+};

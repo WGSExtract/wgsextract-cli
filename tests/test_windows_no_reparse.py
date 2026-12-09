@@ -1,0 +1,258 @@
+"""Run the Windows staging logic against a mocked Win32/NT API on every host."""
+
+from __future__ import annotations
+
+import ctypes
+import errno
+import importlib.util
+import os
+import sys
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from wgsextract_cli.core import pinned_folder, windows_no_reparse
+
+_REPARSE_ENCOUNTERED = 0xC000050B - (1 << 32)  # Signed NTSTATUS.
+_OBJ_DONT_REPARSE = 0x1000
+_FILE_OPEN_REPARSE_POINT = 0x00200000
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_CLOUD_TAG = 0x9000001A
+_MOUNT_POINT_TAG = 0xA0000003
+_SYMLINK_TAG = 0xA000000C
+
+
+def _load(module):
+    spec = importlib.util.spec_from_file_location(
+        f"{module.__name__}_test", module.__file__
+    )
+    assert spec is not None and spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    # Load isolated copies. Patch external APIs, not the walk or its checks.
+    ntdll = SimpleNamespace(NtCreateFile=Mock(), RtlNtStatusToDosError=Mock())
+    kernel = SimpleNamespace(
+        CloseHandle=Mock(),
+        GetDriveTypeW=Mock(return_value=3),
+        GetFileInformationByHandleEx=Mock(),
+        GetFinalPathNameByHandleW=Mock(),
+    )
+    msvcrt = SimpleNamespace(get_osfhandle=lambda fd: fd, open_osfhandle=Mock())
+    winerror = OSError(errno.EACCES, "Unable to query file information")
+    libraries = {"ntdll": ntdll, "kernel32": kernel}
+    with monkeypatch.context() as load:
+        load.setattr(
+            ctypes, "WinDLL", lambda name, **kw: libraries[name], raising=False
+        )
+        load.setitem(sys.modules, "msvcrt", msvcrt)
+        load.setattr(sys, "platform", "win32")
+        native = _load(windows_no_reparse)
+        pinned = _load(pinned_folder)
+    monkeypatch.setattr(ctypes, "WinError", lambda code: winerror, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    monkeypatch.setattr(os, "O_BINARY", getattr(os, "O_BINARY", 0), raising=False)
+    version = SimpleNamespace(build=16299)
+    monkeypatch.setattr(
+        pinned,
+        "sys",
+        SimpleNamespace(platform="win32", getwindowsversion=lambda: version),
+    )
+    monkeypatch.setattr(pinned, "windows_no_reparse", native)
+    return SimpleNamespace(
+        native=native,
+        pinned=pinned,
+        kernel=kernel,
+        ntdll=ntdll,
+        msvcrt=msvcrt,
+        winerror=winerror,
+        version=version,
+    )
+
+
+def _native_creates(windows, outcomes):
+    """Treat each nonnegative outcome as the next returned handle."""
+    opens = []
+    remaining = iter(outcomes)
+
+    def create(
+        handle,
+        access,
+        attrs,
+        status,
+        size,
+        attrib,
+        share,
+        disposition,
+        options,
+        ea,
+        ea_len,
+    ):
+        obj = attrs._obj
+        opens.append(
+            (
+                obj.object_name.contents.buffer,
+                obj.root_directory,
+                obj.attributes,
+                options,
+            )
+        )
+        outcome = next(remaining)
+        if outcome < 0:
+            return outcome
+        handle._obj.value = outcome
+        return 0
+
+    windows.ntdll.NtCreateFile.side_effect = create
+    return opens
+
+
+def _reparse_tag(windows, tag):
+    def query(handle, info_class, result, size):
+        assert info_class == 9  # FileAttributeTagInfo
+        result._obj.attributes = _FILE_ATTRIBUTE_REPARSE_POINT
+        result._obj.tag = tag
+        return True
+
+    windows.kernel.GetFileInformationByHandleEx.side_effect = query
+
+
+def test_open_folders_retries_only_the_cloud_component_and_keeps_its_handle(windows):
+    opens = _native_creates(windows, [10, _REPARSE_ENCOUNTERED, 20, 30])
+    _reparse_tag(windows, _CLOUD_TAG)
+
+    handles = windows.native.open_folders(PureWindowsPath(r"C:\cloud\cache"))
+    try:
+        assert handles == [10, 20, 30]
+        assert [(name, parent) for name, parent, _, _ in opens] == [
+            ("\\??\\C:\\", None),
+            ("cloud", 10),
+            ("cloud", 10),
+            ("cache", 20),
+        ]
+        assert opens[1][2] & _OBJ_DONT_REPARSE
+        assert not opens[2][2] & _OBJ_DONT_REPARSE
+        assert opens[2][3] & _FILE_OPEN_REPARSE_POINT
+        assert opens[3][2] & _OBJ_DONT_REPARSE
+    finally:
+        windows.native.close_handles(handles)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [_MOUNT_POINT_TAG, _SYMLINK_TAG, 0],
+    ids=["mount or junction", "symlink", "unknown"],
+)
+def test_open_folders_refuses_name_surrogate_or_unknown_tags(windows, tag):
+    _native_creates(windows, [10, _REPARSE_ENCOUNTERED, 20])
+    _reparse_tag(windows, tag)
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_folders(PureWindowsPath(r"C:\folder"))
+
+    assert refused.value.errno == errno.ELOOP
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20, 10]
+
+
+def test_open_folders_does_not_retry_the_absolute_volume_open(windows):
+    opens = _native_creates(windows, [_REPARSE_ENCOUNTERED])
+
+    with pytest.raises(OSError) as refused:
+        windows.native.open_folders(PureWindowsPath(r"C:\cloud"))
+
+    assert refused.value.errno == errno.ELOOP
+    assert len(opens) == 1
+
+
+def test_open_file_checks_tag_before_truncating_and_uses_the_checked_handle(
+    windows, tmp_path
+):
+    _native_creates(windows, [_REPARSE_ENCOUNTERED, 20])
+    _reparse_tag(windows, _CLOUD_TAG)
+    path = tmp_path / "staged"
+    path.write_bytes(b"unmodified until tag check")
+    with path.open("r+b") as staged:
+
+        def as_descriptor(handle, flags):
+            assert handle == 20
+            assert path.read_bytes() == b"unmodified until tag check"
+            return os.dup(staged.fileno())
+
+        windows.msvcrt.open_osfhandle.side_effect = as_descriptor
+        os.close(windows.native.open_file(10, "staged", os.O_WRONLY | os.O_TRUNC))
+    assert path.read_bytes() == b""
+    # Neither native create, including the retry, may overwrite the object.
+    assert all(call.args[7] == 1 for call in windows.ntdll.NtCreateFile.call_args_list)
+    assert windows.kernel.GetFileInformationByHandleEx.call_args.args[0] == 20
+
+
+def test_open_folders_fails_closed_when_the_tag_query_fails(windows):
+    _native_creates(windows, [10, _REPARSE_ENCOUNTERED, 20])
+    windows.kernel.GetFileInformationByHandleEx.return_value = False
+
+    with pytest.raises(OSError, match="Unable to query file information"):
+        windows.native.open_folders(PureWindowsPath(r"C:\cloud"))
+
+    assert [c.args[0] for c in windows.kernel.CloseHandle.call_args_list] == [20, 10]
+
+
+@pytest.mark.parametrize("build", [16298, 16299], ids=["before 1709", "1709"])
+def test_open_staged_falls_back_on_einval_only_before_windows_1709(
+    windows, tmp_path, monkeypatch, build
+):
+    windows.version.build = build
+    monkeypatch.setattr(windows.native, "on_local_drive", lambda path: True)
+    error = OSError(errno.EINVAL, "OBJ_DONT_REPARSE unsupported")
+    monkeypatch.setattr(windows.native, "open_folders", Mock(side_effect=error))
+    path = Path(os.path.realpath(tmp_path), "staged")
+    path.write_bytes(b"old data")
+
+    def final_path(handle, buffer, size, flags):
+        buffer.value = str(path)
+        return len(buffer.value)
+
+    windows.kernel.GetFinalPathNameByHandleW.side_effect = final_path
+    write = os.O_WRONLY | os.O_TRUNC
+    if build == 16298:
+        with (
+            pytest.warns(RuntimeWarning, match="checking staged paths by name"),
+            windows.pinned.open_staged(path, write, "wb", label="partial") as staged,
+        ):
+            staged.write(b"new")
+        assert path.read_bytes() == b"new"
+        windows.kernel.GetFinalPathNameByHandleW.assert_called_once()
+    else:
+        with pytest.raises(OSError, match="OBJ_DONT_REPARSE unsupported"):
+            windows.pinned.open_staged(path, write, "wb", label="partial")
+        assert path.read_bytes() == b"old data"
+        windows.kernel.GetFinalPathNameByHandleW.assert_not_called()
+
+
+def test_open_staged_refuses_an_unverifiable_final_path_without_truncating(
+    windows, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(windows.native, "on_local_drive", lambda path: False)
+    path = tmp_path / "staged"
+    path.write_bytes(b"old data")
+    windows.kernel.GetFinalPathNameByHandleW.return_value = 0
+
+    with pytest.raises(
+        windows.pinned.StagedPathError, match="Cannot verify the drive"
+    ) as refused:
+        windows.pinned.open_staged(
+            path, os.O_WRONLY | os.O_TRUNC, "wb", label="partial"
+        )
+
+    assert refused.value.__cause__ is windows.winerror
+    assert path.read_bytes() == b"old data"
+    fd = windows.kernel.GetFinalPathNameByHandleW.call_args.args[0]
+    with pytest.raises(OSError) as closed:
+        os.fstat(fd)
+    assert closed.value.errno == errno.EBADF

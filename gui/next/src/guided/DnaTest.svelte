@@ -28,10 +28,13 @@
     type DnaSubmission,
   } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { navigate } from "../router.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
   let {
     person,
+    fileId,
     formKey,
     sources,
     submissions,
@@ -39,17 +42,13 @@
     demo,
   }: {
     person?: Person;
+    fileId?: string;
     formKey: string;
     sources: Map<string, string>;
     submissions: Map<string, DnaSubmission>;
     api: JobsApi;
     demo: boolean;
   } = $props();
-  const initialInput = untrack(() => sources.get(formKey) ?? "");
-  let input = $state(initialInput);
-  let options = $state<DnaExportOptions>(
-    untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
-  );
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   let resending = $state(false);
@@ -62,6 +61,13 @@
         return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
       })
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
+  );
+  const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
+  const linkedInput = $derived(fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined);
+  const initialInput = untrack(() => linkedInput ?? sources.get(formKey) ?? "");
+  let input = $state(initialInput);
+  let options = $state<DnaExportOptions>(
+    untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
   );
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
   const activeSelected = $derived(
@@ -142,17 +148,31 @@
     return saved && { ...saved, selected: [...saved.selected] };
   }
 
-  function setInput(path: string) {
+  function setInput(path: string, remember = true) {
     if (path === input) return;
     input = path;
-    sources.set(formKey, path);
+    if (remember) sources.set(formKey, path);
     options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
   }
 
+  function chooseInput(path: string) {
+    setInput(path);
+    const file = fileId && selectableFiles.find((item) => item.path === path);
+    if (person && file && file.id !== fileId) navigate(taskHref("microarray", { person, file }));
+  }
+
+  $effect(() => {
+    const path = linkedInput;
+    untrack(() => setInput(path ?? sources.get(formKey) ?? "", false));
+  });
+
   $effect(() => {
     const files = selectableFiles;
+    const usable = usableFiles;
     untrack(() => {
-      if (person && !files.some((file) => file.path === input)) setInput(files[0]?.path ?? "");
+      if (person && !files.some((file) => file.path === input)) {
+        setInput(!fileId && usable.length === 1 ? (usable[0].path ?? "") : "");
+      }
     });
   });
 
@@ -275,10 +295,10 @@
       </p>{/if}
     <SourceField
       person={sourcePerson}
-      bind:input={() => input, setInput}
+      bind:input={() => input, chooseInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
-      manualHref="/next/dna-test"
+      manualHref={taskHref("microarray")}
     />
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>
