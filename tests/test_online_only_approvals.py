@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools
 from tests.test_online_only_files import (
@@ -61,6 +62,33 @@ def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
     )
 
 
+@pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="os.open needs dir_fd")
+def test_record_consent_access_records_dir_fd_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "inputs"
+    directory.mkdir()
+    placeholder = directory / "sample.txt"
+    placeholder.write_bytes(b"sample")
+    unrelated = tmp_path / placeholder.name
+    unrelated.write_bytes(b"unrelated")
+    _offline(monkeypatch, placeholder, unrelated)
+    monkeypatch.chdir(tmp_path)
+
+    dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with record_consent_access() as access:
+            fd = os.open(os.fsencode(placeholder.name), os.O_RDONLY, dir_fd=dir_fd)
+            with os.fdopen(fd, "rb") as stream:
+                assert stream.read() == b"sample"
+    finally:
+        os.close(dir_fd)
+
+    assert access.opened_paths == {placeholder.resolve()}
+    with pytest.raises(AssertionError, match="Undisclosed job access"):
+        access.assert_disclosed()
+
+
 def _fasta(folder: Path, name: str, chr1: int) -> Path:
     fasta = folder / name
     fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
@@ -87,30 +115,32 @@ def run_approved_job(
     """Admit ``params`` with online-only files allowed, then run ``body`` in
     the worker as that job: the files admission disclosed, and ``body``'s
     result."""
-    guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        op = find(op_name)
-        submission = manager.prepare_submission(op, params, guard)
-        monkeypatch.setattr(manager, "_pump", lambda: None)
-        snapshot = manager.submit_prepared(
-            op,
-            submission,
-            approved_online_only=submission.require_admissible(
-                allow_online_only=True,
-                online_only_digest=submission.online_only_digest,
-            ),
-        )
-        request = manager._jobs[snapshot.id].worker_request(
-            "lease",
-            tmp_path / "config.toml",
-            False,
-            [str(tmp_path)],
-            None,
-            working_copy_overrides={},
-        )
-    finally:
-        manager.shutdown()
+    with record_consent_access() as admission_access:
+        guard = PathGuard([tmp_path])
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            op = find(op_name)
+            submission = manager.prepare_submission(op, params, guard)
+            monkeypatch.setattr(manager, "_pump", lambda: None)
+            snapshot = manager.submit_prepared(
+                op,
+                submission,
+                approved_online_only=submission.require_admissible(
+                    allow_online_only=True,
+                    online_only_digest=submission.online_only_digest,
+                ),
+            )
+            request = manager._jobs[snapshot.id].worker_request(
+                "lease",
+                tmp_path / "config.toml",
+                False,
+                [str(tmp_path)],
+                None,
+                working_copy_overrides={},
+            )
+        finally:
+            manager.shutdown()
+    admission_access.assert_disclosed(paths=submission.online_only)
     observed: list[object] = []
 
     class _Outcome:
@@ -139,14 +169,14 @@ def run_approved_job(
             "wgsextract_cli.server.job_invocation.recorded_invocation",
             lambda *_a, **_kw: None,
         )
-        assert (
-            server_worker._run(
+        with record_consent_access() as access:
+            status = server_worker._run(
                 {key: request[key] for key in request if key != "workspace_lease"},
                 io.StringIO(""),
                 io.StringIO(),
             )
-            == 0
-        )
+        access.assert_disclosed(paths=submission.online_only)
+    assert status == 0
     return submission.online_only, observed[0]
 
 
@@ -170,7 +200,6 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     other_fai = Path(f"{other}.fai")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, bai, other_fai)
-    attempts = _forbid_reads(monkeypatch, {other_fai})
 
     def select() -> tuple[str | None, list[str]]:
         library = ReferenceLibrary(
@@ -191,7 +220,6 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
 
     assert disclosed == (bai,)
     assert selected == (str(match), [str(match)])
-    assert attempts == []
 
 
 def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
@@ -214,14 +242,15 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     )
     _use_library(tmp_path, monkeypatch, reflib)
     _offline(monkeypatch, vcf, online)
-    attempts = _forbid_reads(monkeypatch, {online})
     faidx: list[str] = []
 
     def fake_run_command(
         cmd: list[str], **_kwargs: Any
     ) -> subprocess.CompletedProcess[str]:
         assert cmd[1] == "faidx", cmd
-        faidx.append(cmd[2])
+        # Model the native tool's FASTA open; the Python audit hook cannot see it.
+        with Path(cmd[2]).open("rb"):
+            faidx.append(cmd[2])
         stdout = "".join(f">{region}\nA\n" for region in cmd[3:])
         return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
 
@@ -240,7 +269,6 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     assert faidx == [str(local)]
     assert isinstance(detection, vcf_reference.VcfReferenceDetection)
     assert detection.build == "hg38"
-    assert attempts == []
 
 
 def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
@@ -638,7 +666,6 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     )
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
-    attempts = _forbid_reads(monkeypatch, {fasta})
     hashed: list[Path] = []
     monkeypatch.setattr(
         "wgsextract_cli.core.ref_library.download_manifest.file_digest",
@@ -656,7 +683,6 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     assert disclosed == ()
     assert selected == str(fasta)
     assert hashed == []
-    assert attempts == []
 
 
 def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
