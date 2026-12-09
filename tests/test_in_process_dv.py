@@ -244,7 +244,7 @@ def test_tool_version_cache_matches_production_semantics(
         launcher = python_tool(bindir, "samtools", script)
         if HOST_IS_WINDOWS and suffix:
             launcher.write_bytes(
-                launcher.read_bytes() + f"rem {suffix}\r\n".encode("ascii")
+                launcher.read_bytes() + f"@rem {suffix}\r\n".encode("ascii")
             )
         return launcher
 
