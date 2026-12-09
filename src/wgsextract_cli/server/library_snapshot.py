@@ -451,11 +451,11 @@ def enrich_snapshot(
         if include_unlisted:
             file["location"] = str(path)
         listed = file["id"] not in hidden
+        if include_unlisted and listed:
+            file["generation"] = hashlib.sha256(
+                encoded_json([file["id"], stamp])
+            ).hexdigest()
         if file["status"] == "online_only":
-            if include_unlisted and listed:
-                file["generation"] = hashlib.sha256(
-                    encoded_json([file["id"], stamp])
-                ).hexdigest()
             continue
         if not listed and file["kind"] in {"VCF", "gVCF"}:
             continue
@@ -470,24 +470,30 @@ def enrich_snapshot(
             sizes=sizes,
         )
         if listed:
-            sex.add(
-                file,
-                path,
-                stamp,
-                guard,
-                browse_scope,
-                snapshot=sex_snapshot,
-                scanned_workspace=scanned.workspaces.get(file["id"]),
-            )
+            try:
+                sex.add(
+                    file,
+                    path,
+                    stamp,
+                    guard,
+                    browse_scope,
+                    snapshot=sex_snapshot,
+                    scanned_workspace=scanned.workspaces.get(file["id"]),
+                )
+            except OSError as error:
+                if not dataless_read_refused(error):
+                    raise
+                file["status"] = "online_only"
+        if file.get("status") == "online_only":
+            continue
         if variant and include_unlisted:
             variant_headers[file["id"]] = variant
-        if include_unlisted:
-            if listed:
-                file["generation"] = hashlib.sha256(
-                    encoded_json([file["id"], stamp])
-                ).hexdigest()
-            if active_sources and (job := active_sources.get((path, stamp))):
-                file["active_job"] = job
+        if (
+            include_unlisted
+            and active_sources
+            and (job := active_sources.get((path, stamp)))
+        ):
+            file["active_job"] = job
     sex.finish(sex_snapshot)
     if coverage is not None:
         alignments = {

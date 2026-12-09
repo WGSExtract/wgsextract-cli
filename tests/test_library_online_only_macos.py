@@ -26,6 +26,7 @@ from wgsextract_cli.core import dataless_io, paths
 from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
 from wgsextract_cli.server.library import _id
@@ -421,6 +422,32 @@ def test_get_library_keeps_a_catalogued_fastq_evicted_before_readiness_probe(
         assert file["name"] == sample.name
         assert file["status"] == "online_only"
 
+    assert attempts == [sample]
+
+
+def test_get_library_keeps_a_vcf_evicted_during_sex_header_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    root = tmp_path.resolve() / "library"
+    sample = _vcf(root / "Alice" / "LAB1234.vcf", "LAB1234")
+    local = _vcf(sample.with_name("LAB5678.vcf"), "LAB5678")
+    SampleWorkspace(sample.parent).set_overrides({"sex": "Female"}, sample)
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        # Warm readiness facts so the refused open is in the sex header check.
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        before = {file["name"]: file for file in person["files"]}
+        assert before[sample.name]["sex_evidence"]["declared"]
+        assert "selection" in before[sample.name]
+        attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        after = {file["name"]: file for file in person["files"]}
+        assert after[sample.name]["status"] == "online_only"
+        assert after[sample.name]["generation"] == before[sample.name]["generation"]
+        assert "selection" not in after[sample.name]
+        assert after[local.name]["status"] == "ready"
+        assert after[local.name]["selection"] == before[local.name]["selection"]
     assert attempts == [sample]
 
 
