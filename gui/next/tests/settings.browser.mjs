@@ -61,7 +61,7 @@ for (const saveFails of [false, true]) {
       await page.getByRole("link", { name: "Switch once" }).click();
     }
     await page.waitForURL(`${url}/classic/`);
-    await page.getByRole("heading", { name: "Classic fixture" }).waitFor();
+    await page.getByRole("heading", { name: "Classic fixture" }).waitFor(); // locator-guard: dynamic — fixture page or action label
   });
 }
 
@@ -107,35 +107,35 @@ test("the German interface language applies live at 1024px and shares Classic's 
   });
   await page.goto(`${url}/next/settings`);
   await page.getByRole("combobox", { name: "Language" }).selectOption("de");
-  await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Anzeige", exact: true }).waitFor();
-  await page.getByRole("link", { name: "Bibliothek", exact: true }).waitFor();
-  await page.getByRole("link", { name: "Aufträge", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
+  await page.getByRole("heading", { name: "Anzeige", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
+  await page.getByRole("link", { name: "Aufträge", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.locator("html").getAttribute("lang"), "de");
   assert.equal(await page.getByRole("heading", { name: "Settings", exact: true }).count(), 0);
   await assertMainFits(page);
 
-  await page.getByRole("link", { name: "Bibliothek", exact: true }).click();
-  await page.getByRole("heading", { name: "Bibliothek", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).click(); // locator-guard: dynamic — translation under test
+  await page.getByRole("heading", { name: "Bibliothek", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByRole("heading", { name: "Library", exact: true }).count(), 0);
   await assertMainFits(page);
-  await page.getByRole("link", { name: "Aufträge", exact: true }).click();
-  await page.getByRole("heading", { name: "Aufträge", exact: true }).waitFor();
-  await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor();
+  await page.getByRole("link", { name: "Aufträge", exact: true }).click(); // locator-guard: dynamic — translation under test
+  await page.getByRole("heading", { name: "Aufträge", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
+  await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByText("Closing a log doesn’t stop its job.").count(), 0);
   await assertMainFits(page);
-  await page.getByRole("link", { name: "Aufgaben", exact: true }).click();
-  await page.getByRole("heading", { name: "Aufgaben", exact: true, level: 1 }).waitFor();
-  await page.getByRole("link", { name: "Referenzdaten", exact: true }).click();
-  await page.getByRole("heading", { name: "Referenzdaten", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Aufgaben", exact: true }).click(); // locator-guard: dynamic — translation under test
+  await page.getByRole("heading", { name: "Aufgaben", exact: true, level: 1 }).waitFor(); // locator-guard: dynamic — translation under test
+  await page.getByRole("link", { name: "Referenzdaten", exact: true }).click(); // locator-guard: dynamic — translation under test
+  await page.getByRole("heading", { name: "Referenzdaten", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByRole("heading", { name: "Reference data", exact: true }).count(), 0);
   await assertMainFits(page);
-  await page.getByRole("link", { name: "Einstellungen", exact: true }).click();
+  await page.getByRole("link", { name: "Einstellungen", exact: true }).click(); // locator-guard: dynamic — translation under test
   await page.reload();
-  const germanPicker = page.getByRole("combobox", { name: "Sprache" });
+  const germanPicker = page.getByRole("combobox", { name: "Sprache" }); // locator-guard: dynamic — translation under test
   assert.equal(await germanPicker.inputValue(), "de");
   await germanPicker.selectOption("");
-  await page.getByRole("heading", { name: "Paramètres", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Paramètres", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.locator("html").getAttribute("lang"), "fr");
   assert.equal(saved, null);
 });
@@ -220,7 +220,7 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
   assert.equal(await page.getByRole("table", { name: "Required and optional programs" }).isVisible(), false);
   await page.getByText("Bundled programs", { exact: true }).click();
   await page.getByText("Installation log", { exact: true }).click();
-  await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
+  await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
   await mkdir(parityOutput, { recursive: true });
   await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
@@ -358,7 +358,7 @@ test("#2009: Next shows native update results only while opted in", { timeout: 4
   const about = page.getByRole("dialog");
   await about.getByText("Update available: 1.1.0").waitFor();
   await about.getByText("Release notes", { exact: true }).click();
-  await about.getByText("Fixture release notes.").waitFor();
+  await about.getByText("Fixture release notes.").waitFor(); // locator-guard: dynamic — fixture metadata
   await about.getByRole("button", { name: "Done" }).click();
   await allow.click();
   await update.waitFor({ state: "detached" });
@@ -391,7 +391,7 @@ test("#2009: an up-to-date version is shown in About, not the rail", async (t) =
   await about.getByRole("button", { name: "Done" }).click();
   const rail = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
-  assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0);
+  assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata
 });
 
 test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
@@ -836,11 +836,11 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   assert.equal(await notice.count(), 0);
   event = { type: "complete" };
   await page.getByRole("button", { name: "Use default", exact: true }).click();
-  await page.getByRole("group", { name: "Move your files folder here?" }).getByText("~/wgs-extract").waitFor();
+  await page.getByRole("group", { name: "Move your files folder here?" }).getByText("~/wgs-extract").waitFor(); // locator-guard: dynamic — fixture path
   assert.deepEqual(targets, [destination, destination]);
   await confirm.click();
   await page.getByRole("button", { name: "Use default", exact: true }).waitFor({ state: "hidden" });
-  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   assert.deepEqual(targets, [destination, destination, null]);
   assert.equal(await page.getByRole("button", { name: "Use default", exact: true }).count(), 0);
 });
@@ -1002,7 +1002,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
   const top = page.getByRole("banner");
   assert.equal(await top.count(), 0);
-  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   await page.getByText("120 GB free on this volume").waitFor();
   assert.doesNotMatch(await page.getByRole("main").innerText(), /\/home\/fixture/);
   await assertMainFits(page);
@@ -1035,10 +1035,10 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     .filter({ has: page.getByRole("rowheader", { name: "samtools", exact: true }) });
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
   await samtools.getByText("Details", { exact: true }).click();
-  await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
+  await samtools.getByText("~/bin/samtools", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   const blocked = inventory.getByRole("row", { name: /^bcftools/ });
   await blocked.getByText("Details", { exact: true }).click();
-  await blocked.getByText("Could not load the shared library.").waitFor();
+  await blocked.getByText("Could not load the shared library.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   await inventory.getByRole("row", { name: /^vep/ }).getByText("Missing", { exact: true }).waitFor();
   await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
   await inventory.getByRole("row", { name: /^vep/ }).getByText("Install vep", { exact: true }).waitFor();
@@ -1047,8 +1047,8 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByText("Review license for dorado", { exact: true }).click();
   await licensed.waitFor();
   assert.equal(await licensed.isDisabled(), true);
-  await page.getByText("Example Public License", { exact: true }).waitFor();
-  await page.getByText("https://example.org/license", { exact: true }).waitFor();
+  await page.getByText("Example Public License", { exact: true }).waitFor(); // locator-guard: dynamic — fixture metadata
+  await page.getByText("https://example.org/license", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
   await page.getByText("Review license for other-tool", { exact: true }).click();
   await page.getByText(/License details couldn’t be loaded/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Accept license and install" }).last().isDisabled(), true);
@@ -1061,7 +1061,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await top.getByRole("status").getByText("Disconnected", { exact: true }).waitFor();
   assert.equal(await top.getByText("This computer", { exact: true }).count(), 0);
   assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
-  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   assert.equal(await page.getByRole("combobox", { name: "Network mode" }).inputValue(), "off");
   assert.equal(await page.getByRole("checkbox", { name: /allow update checks/i }).isChecked(), false);
   await page.screenshot({ path: `${output}/settings-light.png` });
@@ -1121,7 +1121,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
-  const systemName = page.getByRole("region", { name: "About" }).getByText("Example workstation");
+  const systemName = page.getByRole("region", { name: "About" }).getByText("Example workstation"); // locator-guard: dynamic — fixture metadata
   assert.equal(await systemName.isVisible(), false);
   await page.getByText("Computer name", { exact: true }).click();
   await systemName.waitFor();

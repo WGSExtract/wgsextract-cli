@@ -209,7 +209,7 @@ test(
       .getByRole("link", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
       .and(main.locator('[aria-current="page"]'))
       .waitFor();
-    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 2. gVCF person's Tasks page offers Generate dFASTA (deep-linked) and NOT Upload to YFull.
     await page.goto(`${url}/next/tasks/${gvcfPersonSlug}`);
@@ -220,7 +220,7 @@ test(
 
     await gvcfDfasta.click();
     await page.waitForURL(new RegExp(`/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}$`));
-    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 3. A raw-data-only person's Tasks page offers neither, but does offer the raw data task.
     await page.goto(`${url}/next/tasks/${kitPersonSlug}`);

@@ -306,7 +306,7 @@ test(
       await parts.getByRole("link", { name: "Detailed Coverage", exact: true }).getAttribute("aria-current"),
       "page"
     );
-    await main.getByRole("region", { name: "Source" }).getByText("gordon.cram", { exact: true }).waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText(gordon.files[0].name, { exact: true }).waitFor();
 
     await page.goto(`${url}/next/task/not-a-task`);
     await main.getByRole("heading", { level: 1, name: "Task not found", exact: true }).waitFor();
@@ -321,7 +321,7 @@ test("#2301: a microarray link uses its file instead of another eligible source"
   const taskUrl = `/next/task/microarray/${gordonSlug}`;
   const source = page.getByRole("region", { name: "Source file" });
   await page.goto(`${url}${taskUrl}/${cramSlug}`);
-  await source.getByText("gordon.cram", { exact: true }).waitFor();
+  await source.getByText(gordon.files[0].name, { exact: true }).waitFor();
   await page.evaluate(
     (target) => {
       const view = document.defaultView;
@@ -330,7 +330,7 @@ test("#2301: a microarray link uses its file instead of another eligible source"
     },
     `${taskUrl}/${slugFor("file-vcf")}`
   );
-  await source.getByText("helen.vcf.gz", { exact: true }).waitFor();
+  await source.getByText(helen.files[0].name, { exact: true }).waitFor();
 });
 
 test(
@@ -347,8 +347,8 @@ test(
     const taskUrl = `${url}/next/task/microarray/${gordonSlug}`;
     const source = page.getByRole("region", { name: "Source file" });
     await page.goto(`${taskUrl}/${cramSlug}`);
-    await source.getByText("gordon.cram", { exact: true }).waitFor();
-    const format = page.getByRole("checkbox", { name: "CombinedKit v3", exact: true });
+    await source.getByText("gordon.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    const format = page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await page.getByRole("button", { name: "Select None", exact: true }).click();
     await format.check();
     await page.getByText("More options", { exact: true }).click();
@@ -438,7 +438,7 @@ test(
     const vcfSlug = slugFor("file-vcf");
     await page.goto(`${url}/next/task/combine-split/${helenSlug}/${vcfSlug}`);
     await current.and(parts.getByRole("link", { name: "Merge variant calls", exact: true })).waitFor();
-    await page.getByRole("main").getByText("helen.vcf.gz", { exact: true }).waitFor();
+    await page.getByRole("main").getByText(helen.files[0].name, { exact: true }).waitFor();
 
     await page.goto(`${url}/next/task/long-reads/${gordonSlug}/${slugFor(bam.id)}`);
     await current.and(parts.getByRole("link", { name: "Methylation", exact: true })).waitFor();
@@ -473,7 +473,7 @@ test("#2301: task operations default to the linked file's primary input", { time
 
   await page.goto(`${url}/next/task/indexes/${morganSlug}/${bcfSlug}`);
   await main.locator('[aria-current="page"][href$="?tool=unindex-vcf"]').waitFor();
-  await source.getByText("morgan.bcf", { exact: true }).waitFor();
+  await source.getByText(morgan.files[0].name, { exact: true }).waitFor();
 
   await page.goto(`${url}/next/task/indexes/${linkedVcf}?op=reads%2Funsort`);
   await selected("reads/unsort").waitFor();
@@ -489,10 +489,11 @@ for (const [choice, query] of [
     const browser = await launchBrowser(t);
     const page = await openDesktop(browser, { useNamesInLinks: false });
     const jobs = [];
+    const updatedName = "Helen Updated";
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs } }));
     await page.route("**/v1/library?include_unlisted=1", (route) =>
       route.fulfill({
-        json: { people: [{ ...helen, name: jobs.length ? "Helen Updated" : helen.name }], unassigned: [] },
+        json: { people: [{ ...helen, name: jobs.length ? updatedName : helen.name }], unassigned: [] },
       })
     );
     await page.goto(`${url}/next/task/indexes/${slugFor(helen.id)}/${slugFor(helen.files[0].id)}${query}`);
@@ -508,7 +509,7 @@ for (const [choice, query] of [
     // A completed background job triggers a Library reload. Only the person's display name changes.
     const finished = new Date().toISOString();
     jobs.push({ id: "background-job", op: "reads/index", status: "succeeded", created: finished, finished });
-    await source.getByText("Helen Updated", { exact: true }).waitFor();
+    await source.getByText(updatedName, { exact: true }).waitFor();
     assert.equal(await original.evaluate((element) => element.isConnected), true, "the form stayed mounted");
     assert.equal(await output.inputValue(), draft);
   });
