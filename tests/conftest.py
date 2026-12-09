@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
+from contextvars import Context
 from pathlib import Path
 from typing import Any
 
@@ -421,6 +422,20 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
+
+
+@pytest.fixture(scope="session")
+def packaged_templates() -> Iterator[Context]:
+    """Reuse packaged microarray template IDs across modules on each worker."""
+    from wgsextract_cli.core.microarray.revisions import template_id_cache
+
+    context = Context()
+    with_cache = template_id_cache()
+    context.run(with_cache.__enter__)
+    try:
+        yield context
+    finally:
+        context.run(with_cache.__exit__, None, None, None)
 
 
 @pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
