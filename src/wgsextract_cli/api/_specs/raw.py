@@ -245,6 +245,15 @@ class RawInfoParams(Params):
     )
     outdir: Path | None = outdir_param("WGSEv6/ beside --input")
 
+    def detailed_html_folder(self) -> Path:
+        """Default destination for detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
+        if self.outdir is not None:
+            return absolute_path(self.outdir)
+        parent = absolute_path(self.input).parent
+        if parent.name.lower() in {"wgsev6", "wgse"}:
+            return parent
+        return parent / "WGSEv6"
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         for name, path in (
             ("input", self.input),
@@ -253,6 +262,8 @@ class RawInfoParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
+        if (self.detailed or self.verify_md5) and self.html and self.outdir is None:
+            yield "outdir", self.detailed_html_folder()
         if self.verify_md5:
             yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
 

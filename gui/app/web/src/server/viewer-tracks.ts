@@ -1,12 +1,18 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { type LocalTrack, ViewerFileError } from "../../../shared/genome-viewer.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { errnoCode } from "./errors.js";
 import { expandWorkspaceToken } from "./paths.js";
 import { isMissingViewerPath, localViewerPath } from "./viewer-files.js";
 import { validateViewerTrack } from "./viewer-track-metadata.js";
 
-export async function supplementalViewerTracks(paths: string[], fasta: string, bundleRoot: string): Promise<LocalTrack<string>[]> {
+export async function supplementalViewerTracks(
+    paths: string[],
+    fasta: string,
+    bundleRoot: string,
+    options?: ViewerOnlineOnlyOptions,
+): Promise<LocalTrack<string>[]> {
     if (!paths.length) return [];
     const reference = new Map((await readFile(`${fasta}.fai`, "utf8")).trim().split(/\r?\n/).map((line): [string, number] => {
         const columns = line.split("\t");
@@ -16,11 +22,18 @@ export async function supplementalViewerTracks(paths: string[], fasta: string, b
     for (const requested of paths) {
         const file = expandWorkspaceToken(requested, bundleRoot);
         const name = path.basename(file);
+        let canonical: string;
         try {
-            await localViewerPath(file);
+            canonical = await localViewerPath(file);
         } catch (error) {
             if (isMissingViewerPath(error)) throw new ViewerFileError("trackMissing", name);
             throw error;
+        }
+        if (
+            !options?.allowOnlineOnly &&
+            await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly })
+        ) {
+            throw new ViewerFileError("trackOnlineOnly", name);
         }
         const lower = name.toLowerCase();
         const format = /\.(bw|bigwig)$/.test(lower) ? "bigwig" : /\.bed(\.gz)?$/.test(lower) ? "bed" : /\.bedgraph(\.gz)?$/.test(lower) ? "bedgraph" : undefined;
@@ -38,7 +51,13 @@ export async function supplementalViewerTracks(paths: string[], fasta: string, b
                 }
             }
             if (!index) throw new ViewerFileError("trackIndexMissing", name);
-            await localViewerPath(index);
+            const canonicalIndex = await localViewerPath(index);
+            if (
+                !options?.allowOnlineOnly &&
+                await isOnlineOnlyPath(canonicalIndex, { checkOnlineOnly: options?.checkOnlineOnly })
+            ) {
+                throw new ViewerFileError("trackOnlineOnly", path.basename(index));
+            }
         }
         try {
             await validateViewerTrack(file, format, index, reference);

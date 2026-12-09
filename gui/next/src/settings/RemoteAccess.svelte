@@ -3,8 +3,10 @@
   import { formatDate } from "../locale.ts";
   import { settingsText } from "./strings.ts";
   import {
+    MAX_REMOTE_PASSWORD_LENGTH,
     MIN_REMOTE_PASSWORD_LENGTH,
     readDesktopRemoteAccessStatus,
+    RemoteAccessConfigError,
     revokeRemoteSession,
     updateRemoteAccessConfig,
     type RemoteAccessUrl,
@@ -16,6 +18,8 @@
   let loadFailed = $state(false);
   let enabled = $state(false);
   let sessions = $state<RemoteSessionInfo[]>([]);
+  // A sign-out the server couldn't save yet; it stays shown and retryable until Sign out all saves it.
+  let pendingRevocations = $state(false);
   let remoteListening = $state(false);
   let remoteUrls = $state<RemoteAccessUrl[]>([]);
   let remoteError = $state("");
@@ -26,16 +30,22 @@
   let busy = $state(false);
   let statusNotice = $state("");
   let errorMessage = $state("");
+  // How often the signed-in device list refreshes while remote access is on.
+  const SESSION_REFRESH_MS = 10_000;
+  // Bumped by every change this page makes, so a slower background refresh can't overwrite its result.
+  let statusChanges = 0;
 
   function applyStatus(data: {
     enabled: boolean;
     sessions: RemoteSessionInfo[];
+    pendingRevocations?: boolean;
     remoteListening?: boolean;
     remoteUrls?: RemoteAccessUrl[];
     remoteError?: string;
   }) {
     enabled = data.enabled;
     sessions = data.sessions;
+    pendingRevocations = data.pendingRevocations ?? false;
     remoteListening = data.remoteListening ?? false;
     remoteUrls = data.remoteUrls ?? [];
     remoteError = data.remoteError ?? "";
@@ -58,6 +68,41 @@
     void refresh(controller.signal);
     return () => controller.abort();
   });
+
+  // Other devices sign in while this page is open; keep the list current so they can be signed out.
+  $effect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (busy || document.visibilityState === "hidden") return;
+      const changes = statusChanges;
+      readDesktopRemoteAccessStatus(controller.signal).then(
+        (data) => {
+          if (!controller.signal.aborted && !busy && changes === statusChanges) applyStatus(data);
+        },
+        () => undefined
+      );
+    }, SESSION_REFRESH_MS);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  });
+
+  function beginChange() {
+    busy = true;
+    statusChanges += 1;
+  }
+
+  function configErrorMessage(error: unknown): string {
+    const code = error instanceof RemoteAccessConfigError ? error.code : undefined;
+    if (code === "password_too_short") return t.passwordTooShort(MIN_REMOTE_PASSWORD_LENGTH);
+    if (code === "password_too_long") return t.passwordTooLong(MAX_REMOTE_PASSWORD_LENGTH);
+    if (code === "remote_access_rollback_failed") return t.rollbackFailed;
+    if (code === "remote_access_rolled_back_off") return t.rolledBackOff;
+    if (code === "remote_access_rollback_target_changed") return t.rollbackTargetChanged;
+    return t.saveError;
+  }
 
   function clearForm() {
     formMode = "none";
@@ -82,7 +127,7 @@
       clearForm();
       return;
     }
-    busy = true;
+    beginChange();
     try {
       const result = await updateRemoteAccessConfig({ action: "disable" });
       applyStatus(result);
@@ -91,6 +136,7 @@
     } catch {
       input.checked = enabled;
       errorMessage = t.saveError;
+      await refresh();
     } finally {
       busy = false;
     }
@@ -105,11 +151,15 @@
       errorMessage = t.passwordTooShort(MIN_REMOTE_PASSWORD_LENGTH);
       return;
     }
+    if (password.length > MAX_REMOTE_PASSWORD_LENGTH) {
+      errorMessage = t.passwordTooLong(MAX_REMOTE_PASSWORD_LENGTH);
+      return;
+    }
     if (password !== confirm) {
       errorMessage = t.passwordMismatch;
       return;
     }
-    busy = true;
+    beginChange();
     try {
       const action = formMode === "enable" ? "enable" : "change_password";
       const result = await updateRemoteAccessConfig({ action, password });
@@ -117,8 +167,10 @@
       const notice = action === "enable" ? t.enabledNotice : t.passwordChangedNotice;
       clearForm();
       statusNotice = notice;
-    } catch {
-      errorMessage = t.saveError;
+    } catch (error) {
+      errorMessage = configErrorMessage(error);
+      // A failed change may have rolled remote access back or off; show what is saved now.
+      await refresh();
     } finally {
       busy = false;
     }
@@ -141,15 +193,18 @@
 
   async function signOutOne(id: string) {
     if (busy) return;
-    busy = true;
+    beginChange();
     statusNotice = "";
     errorMessage = "";
     try {
       const result = await revokeRemoteSession({ id });
       sessions = result.sessions;
+      pendingRevocations = result.pendingRevocations ?? false;
       statusNotice = t.signedOutNotice;
     } catch {
       errorMessage = t.saveError;
+      // The device may be signed out here without the sign-out saved; show the pending state to retry.
+      await refresh();
     } finally {
       busy = false;
     }
@@ -157,15 +212,17 @@
 
   async function signOutAll() {
     if (busy) return;
-    busy = true;
+    beginChange();
     statusNotice = "";
     errorMessage = "";
     try {
       const result = await revokeRemoteSession({ all: true });
       sessions = result.sessions;
+      pendingRevocations = result.pendingRevocations ?? false;
       statusNotice = t.signedOutAllNotice;
     } catch {
       errorMessage = t.saveError;
+      await refresh();
     } finally {
       busy = false;
     }
@@ -198,7 +255,7 @@
 
       {#if formMode !== "none"}
         <form class="remote-password-form" onsubmit={(event) => void submitPassword(event)}>
-          <p class="remote-hint">{t.passwordHint(MIN_REMOTE_PASSWORD_LENGTH)}</p>
+          <p class="remote-hint">{t.passwordHint(MIN_REMOTE_PASSWORD_LENGTH, MAX_REMOTE_PASSWORD_LENGTH)}</p>
           <label class="remote-input-row" for="remote-access-password">
             <span>{formMode === "enable" ? t.password : t.newPassword}</span>
             <input
@@ -206,6 +263,7 @@
               type="password"
               autocomplete="new-password"
               minlength={MIN_REMOTE_PASSWORD_LENGTH}
+              maxlength={MAX_REMOTE_PASSWORD_LENGTH}
               required
               disabled={busy}
               bind:value={password}
@@ -218,6 +276,7 @@
               type="password"
               autocomplete="new-password"
               minlength={MIN_REMOTE_PASSWORD_LENGTH}
+              maxlength={MAX_REMOTE_PASSWORD_LENGTH}
               required
               disabled={busy}
               bind:value={confirm}
@@ -258,7 +317,7 @@
         <div class="remote-connect">
           <h3>{t.connectTitle}</h3>
           <p class="remote-hint">{t.connectHelp}</p>
-          {#if remoteError}
+          {#if remoteError || !remoteListening}
             <p role="alert" class="remote-warning">{t.listenerError}</p>
           {:else if remoteUrls.length > 0}
             <ul class="remote-url-list">
@@ -274,21 +333,26 @@
                 </li>
               {/each}
             </ul>
-          {:else if remoteListening}
+          {:else}
             <p class="remote-empty">{t.noUrls}</p>
           {/if}
           <p class="remote-warning" role="note">{t.httpWarning}</p>
         </div>
+      {/if}
 
+      {#if enabled || pendingRevocations}
         <div class="remote-sessions">
           <div class="remote-sessions-head">
             <h3>{t.sessionsTitle}</h3>
-            {#if sessions.length > 1}
+            {#if sessions.length > 1 || pendingRevocations}
               <button class="utility-button" type="button" disabled={busy} onclick={() => void signOutAll()}>
                 {t.signOutAll}
               </button>
             {/if}
           </div>
+          {#if pendingRevocations}
+            <p role="alert" class="remote-warning">{t.pendingSignOuts}</p>
+          {/if}
           {#if sessions.length === 0}
             <p class="remote-empty">{t.noSessions}</p>
           {:else}

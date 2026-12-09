@@ -45,6 +45,11 @@ export function persistsFieldValue(kind: string): boolean {
     return ["text", "path", "dropdown", "toggle", "hidden"].includes(kind);
 }
 
+/** Control IDs marked `persist: false` anywhere in the manifest (kept in memory only, never saved to or loaded from state.json). */
+export function nonPersistedControlIDs(manifest: Partial<BundleManifest> | LooseRecord): Set<string> {
+    return new Set(allControls(manifest).filter((control) => control.persist === false).map((control) => control.id));
+}
+
 /**
  * A checkbox group's selection after its Select all ("all"), Deselect all ("none") or Recommended button: every
  * option the mode shows, none of them, or the ones checked on first entry. Choices the mode hides are kept by "all"

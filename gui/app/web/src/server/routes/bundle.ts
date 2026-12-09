@@ -8,6 +8,7 @@ import { readNetworkSettings } from "../network-settings.js";
 import { resolveNextLocalPath } from "../next-local-path.js";
 import { pickPath } from "../path-picker.js";
 import { requiredString } from "../request-bodies.js";
+import { remoteAccessSuppressedError } from "../request-guard.js";
 import { canUseNextUI, savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
@@ -74,9 +75,17 @@ export function captureBundleSnapshot(context: RequestHandlerContext) {
     };
 }
 
-export async function serveBundleInfo(url: URL, request: IncomingMessage, response: ServerResponse, context: RequestHandlerContext) {
+export async function serveBundleInfo(
+    url: URL,
+    request: IncomingMessage,
+    response: ServerResponse,
+    context: RequestHandlerContext,
+    isSuppressed?: () => boolean,
+) {
     if (url.pathname === "/api/locales") {
-        json(response, await loadLocaleOptions(context.repoRoot, context.bundleRoot));
+        const locales = await loadLocaleOptions(context.repoRoot, context.bundleRoot);
+        if (isSuppressed?.()) throw remoteAccessSuppressedError();
+        json(response, locales);
         return true;
     }
     if (url.pathname === "/api/network-settings") {

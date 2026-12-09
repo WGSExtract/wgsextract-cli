@@ -18,6 +18,11 @@ function applyLocale(locale: Locale) {
   document.documentElement.lang = locale;
 }
 
+/** Shows the browser's preferred language before the app (and its saved language choice) loads. */
+export function applyBrowserLocale() {
+  applyLocale(systemLocale(navigator.languages));
+}
+
 export function changeLanguage(choice: LanguageChoice) {
   return saveChoice?.(choice);
 }

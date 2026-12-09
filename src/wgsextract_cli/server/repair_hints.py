@@ -9,6 +9,7 @@ from wgsextract_cli.core.alignment.splice import BGZF_EOF, CRAM3_EOF
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.bwa_mem2 import INDEX_SUFFIXES as MEM2_INDEX_SUFFIXES
 from wgsextract_cli.core.errors import ArtifactProblem, WGSExtractError
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_dict_path
 from wgsextract_cli.core.variant_integrity import variant_end_stamp
 
@@ -83,8 +84,8 @@ def fasta_sidecars(path: Path) -> tuple[Path, ...]:
         return ()
     try:
         compressed = path.name.lower().endswith((".gz", ".bgz", ".bgzf"))
-        if compressed and not is_bgzf(str(path)):
-            return ()  # Plain gzip can't be indexed in place.
+        if compressed and (is_cloud_offline_path(path) or not is_bgzf(str(path))):
+            return ()  # Plain gzip can't be indexed in place; never sniff online-only files.
     except WGSExtractError:
         return ()
     sidecars = (Path(f"{path}.fai"), Path(reference_dict_path(path)))

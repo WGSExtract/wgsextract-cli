@@ -385,6 +385,14 @@ def _restore_signal_handlers() -> Iterator[None]:
         signal.signal(sig, handler)
 
 
+@pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
+def shared_catalog(request: pytest.FixtureRequest) -> bool:
+    """Run a library server test both with people kept in library.json (no My
+    Genomes root) and in the shared genome-config.toml catalogs, as
+    `wgsextract serve` runs it."""
+    return bool(request.param)
+
+
 @pytest.fixture
 def short_tmp_path() -> Iterator[Path]:
     """A temporary folder with a short absolute path, for paths built up to a

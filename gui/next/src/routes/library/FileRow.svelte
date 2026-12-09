@@ -16,6 +16,8 @@
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
+  import FileOriginBadges from "./FileOriginBadges.svelte";
+  import type { LibraryManage } from "./metadata-text.ts";
   import {
     assignHref,
     buildReference,
@@ -24,7 +26,7 @@
     fileUnverified,
     guidedFileHref,
     isAlignment,
-    isGeneratedFile,
+    onlineOnlyReason,
     referenceIssue,
     sourceFolder,
   } from "./model.ts";
@@ -44,6 +46,8 @@
     openViewer,
     review,
     unlist,
+    manage,
+    onManageError,
     toggleOrigin,
     moveFile,
   }: {
@@ -60,6 +64,8 @@
     openViewer?: OpenViewer;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
+    manage?: LibraryManage;
+    onManageError?: (message: string) => void;
     toggleOrigin?: (file: GenomeFile) => void;
     moveFile?: (file: GenomeFile) => void;
   } = $props();
@@ -67,9 +73,11 @@
   const file = $derived(group.files[0]);
   const kindIcon = $derived(fileTagIcon(file.tag));
   const related = $derived(copy ? [...group.files, copy] : group.files);
+  const onlineOnlyMessage = $derived(onlineOnlyReason(related));
+  const onlineOnly = $derived(onlineOnlyMessage !== undefined);
   const transfers = $derived(
     related.flatMap((item) =>
-      item.status !== "being_made" && /^[a-f0-9]{64}$/.test(item.id)
+      item.status !== "being_made" && item.status !== "online_only" && /^[a-f0-9]{64}$/.test(item.id)
         ? [{ name: item.name, target: `library/${item.id}`, size: item.size_gb * 1e9 }]
         : []
     )
@@ -87,18 +95,26 @@
   const folder = $derived(sourceFolder(file));
   const unverified = $derived(related.some(fileUnverified));
   const status = $derived(
-    building ? "being_made" : issue ? "needs_fix" : pending || unverified || file.tag === "FASTQ" ? "neutral" : "ready"
+    building
+      ? "being_made"
+      : issue
+        ? "needs_fix"
+        : onlineOnly || pending || unverified || file.tag === "FASTQ"
+          ? "neutral"
+          : "ready"
   );
   const statusLabel = $derived(
     building
       ? text.beingMade
       : issue
         ? message("next.files.needsFix")
-        : pending || unverified
-          ? text.checkBeforeUse
-          : file.tag === "FASTQ"
-            ? text.rawReads
-            : text.ready
+        : onlineOnly
+          ? text.onlineOnly
+          : pending || unverified
+            ? text.checkBeforeUse
+            : file.tag === "FASTQ"
+              ? text.rawReads
+              : text.ready
   );
   const reason = $derived(
     building
@@ -109,12 +125,12 @@
           : fraction === undefined
             ? undefined
             : percent(fraction)
-      : issue !== text.needsFix
-        ? (issue ?? referenceWarning)
-        : referenceWarning
+      : issue !== undefined && issue !== text.needsFix
+        ? issue
+        : (onlineOnlyMessage ?? referenceWarning)
   );
   const coverage = $derived.by(() => {
-    if (!isAlignment(file) || file.status === "being_made") return "";
+    if (!isAlignment(file) || file.status === "being_made" || file.status === "online_only") return "";
     const depth = coverageDepth(file);
     const mapped = file.coverage?.mapped_pct;
     return [
@@ -143,14 +159,13 @@
     <div class="file-title">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
       <span class="tag">
-        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "MICROARRAY" : file.tag}{/if}
+        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
+            ? "MICROARRAY"
+            : file.tag === "unknown"
+              ? text.unknown
+              : file.tag}{/if}
       </span>
-      {#if file.origin !== undefined || isGeneratedFile(file)}
-        {@const generated = isGeneratedFile(file)}
-        <span class="origin-tag" class:origin-lab={!generated}>
-          {generated ? message("next.files.generated") : message("next.files.labOriginal")}
-        </span>
-      {/if}
+      <FileOriginBadges {file} primary={group.files.every((item) => item.primary)} />
       <bdi class="filename">{group.name}</bdi>
     </div>
     {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
@@ -195,12 +210,12 @@
           extra={transfers.slice(1)}
         />
       {/if}
-      {#if !remote() && person && ancestry && !issue && !pending}
+      {#if !remote() && person && ancestry && !issue && !pending && !onlineOnly}
         <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person, file)}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}
-      {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made"}
+      {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made" && !onlineOnly}
         <button
           type="button"
           class="ui-button"
@@ -228,7 +243,17 @@
         </a>
       {/if}
       {#if unlist}
-        <FileActions files={related} label={group.name} {review} {unlist} {toggleOrigin} {moveFile} />
+        <FileActions
+          files={related}
+          label={group.name}
+          {person}
+          {manage}
+          {onManageError}
+          {review}
+          {unlist}
+          {toggleOrigin}
+          {moveFile}
+        />
       {/if}
     </div>
   </div>
@@ -265,21 +290,6 @@
   }
   .file-title .tag {
     flex: none;
-  }
-  .origin-tag {
-    flex: none;
-    font-size: 0.7rem;
-    padding: 0.08rem 0.45rem;
-    border-radius: 999px;
-    border: 1px solid var(--c-border);
-    color: var(--c-text-2);
-    background: var(--c-surface-2);
-    white-space: nowrap;
-  }
-  .origin-tag.origin-lab {
-    border-color: var(--c-ok, #2d8a56);
-    color: var(--c-ok, #2d8a56);
-    background: transparent;
   }
   .file-title .filename {
     min-inline-size: 0;

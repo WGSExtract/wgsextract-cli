@@ -17,7 +17,7 @@ import { createProcessManager } from "./process-runner.js";
 import { takeApiToken } from "./request-guard.js";
 import { createRemoteListener } from "./remote-listener.js";
 import { createRequestHandler } from "./routes.js";
-import { loadRemoteAccessState } from "./routes/remote-access.js";
+import { syncRemoteListenerFromConfig } from "./routes/remote-access.js";
 import { forgetSetupWithStaleTools } from "./setup-runner.js";
 import { loadBundleState, replaceBundleContext } from "./bundle-state.js";
 import { migrateNetworkSettingsAfterCompletedSetup, readEffectiveNetworkMode } from "./network-settings.js";
@@ -127,7 +127,7 @@ const requestContext: RequestHandlerContext = {
             useBundleRuntime,
             terminateAllProcesses,
         );
-        void syncRemoteListenerFromConfig();
+        void syncRemoteListener();
         return {
             bundleRootPath: nextRuntime.bundleRoot,
             sourceRootPath: nextRuntime.sourceBundleRoot,
@@ -158,20 +158,15 @@ const requestContext: RequestHandlerContext = {
             // From wherever the users workspace is recorded now, even when a step after the move itself failed.
             if (started) {
                 useBundleRuntime(await loadBundleRuntime(bundleRuntime.sourceBundleRoot, false));
-                void syncRemoteListenerFromConfig();
+                void syncRemoteListener();
             }
         }
     }),
 };
 
-async function syncRemoteListenerFromConfig() {
+async function syncRemoteListener() {
     try {
-        const config = await loadRemoteAccessState(requestContext);
-        const status = await remoteListener.sync({
-            enabled: config.enabled && Boolean(config.passwordHash),
-            configuredPort: config.remotePort,
-            extraAllowedHosts: config.allowedHosts,
-        });
+        const status = await syncRemoteListenerFromConfig(requestContext);
         if (status.listening && status.port !== undefined) {
             console.log(`Remote access Web UI listening on port ${status.port}`);
         }
@@ -200,7 +195,7 @@ listeningServer.listen(port, host, () => {
     console.log(`Bundle source: ${bundleRuntime.sourceBundleRoot}`);
     console.log(`Bundle workspace: ${bundleRuntime.bundleRoot}`);
     console.log(`Users workspace: ${usersWorkspaceFor(bundleRuntime.bundleRoot)}`);
-    void syncRemoteListenerFromConfig();
+    void syncRemoteListener();
     if (portFile) {
         writeFile(portFile, `${boundPort}\n`).catch((error) => {
             console.error(`Could not write GFC_PORT_FILE: ${errorMessage(error)}`);

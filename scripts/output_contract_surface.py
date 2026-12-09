@@ -35,6 +35,8 @@ SUPPORTED = {
     "minimum",
     "maximum",
     "minLength",
+    "minItems",
+    "uniqueItems",
     "default",
     "examples",
 }
@@ -210,9 +212,14 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
     minimums: list[float | None] = []
     maximums: list[float | None] = []
     lengths: list[int | None] = []
+    min_items: list[int | None] = []
+    unique_items: list[bool] = []
     for option in options:
         option_kinds = option_types(option)
         types.update(option_kinds)
+        if "array" in option_kinds:
+            min_items.append(option.get("minItems"))
+            unique_items.append(bool(option.get("uniqueItems", False)))
         if "const" in option or "enum" in option:
             choices = [option["const"]] if "const" in option else option["enum"]
             if values is not None:
@@ -239,6 +246,10 @@ def describe(options: list[Mapping[str, Any]], required: bool) -> dict[str, Any]
         record["maximum"] = max(m for m in maximums if m is not None)
     if lengths and None not in lengths:
         record["minLength"] = min(n for n in lengths if n is not None)
+    if min_items and None not in min_items:
+        record["minItems"] = min(n for n in min_items if n is not None)
+    if unique_items and all(unique_items):
+        record["uniqueItems"] = True
     return record
 
 
@@ -325,6 +336,12 @@ def _narrower(current: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[s
         problems.append(
             f"minLength {current.get('minLength', 0)} (was {baseline['minLength']})"
         )
+    if "minItems" in baseline and current.get("minItems", 0) < baseline["minItems"]:
+        problems.append(
+            f"minItems {current.get('minItems', 0)} (was {baseline['minItems']})"
+        )
+    if baseline.get("uniqueItems") and not current.get("uniqueItems"):
+        problems.append("uniqueItems False (was True)")
     return problems
 
 
@@ -425,6 +442,22 @@ def _values_at(
         yield from _values_at(instance[head], rest, declared, join(prefix, head))
 
 
+def _json_key(value: object) -> object:
+    """Hashable key for JSON Schema equality (bool != number, 1 == 1.0)."""
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if isinstance(value, (int, float)):
+        return ("number", value)
+    if isinstance(value, list):
+        return ("array", tuple(_json_key(item) for item in value))
+    if isinstance(value, dict):
+        return (
+            "object",
+            tuple(sorted((k, _json_key(v)) for k, v in value.items())),
+        )
+    return (_value_type(value), value)
+
+
 def outside(node: Mapping[str, Any], value: object) -> bool:
     """Whether a real value falls outside a recorded value domain."""
     kind = _value_type(value)
@@ -448,6 +481,13 @@ def outside(node: Mapping[str, Any], value: object) -> bool:
         if "minimum" in node and value < node["minimum"]:
             return True
         if "maximum" in node and value > node["maximum"]:
+            return True
+    if isinstance(value, list):
+        if len(value) < node.get("minItems", 0):
+            return True
+        if node.get("uniqueItems") and len({_json_key(item) for item in value}) != len(
+            value
+        ):
             return True
     return False
 
