@@ -495,39 +495,6 @@ from the shared specification modules. Keep specifications independent of
 runners, including path helpers used by parameter methods. Put help text and
 other runner-consumed declarations in a shared module, not a dispatch facade.
 
-### Python module size ratchet
-
-`pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
-The default hard ceiling is 800 physical lines. The desktop app (`gui/`) keeps
-its own policy; generated run outputs, scratch work and environments are not
-scanned.
-
-On 2026-12-08, the one-time baseline pinned each previously unlisted file over
-800 lines at its current size in `scripts/python_size_baseline.json`. Existing
-per-file ceilings were left unchanged, preserving any reserved headroom.
-Exceeding the applicable ceiling fails with `python_size_exceeded`. Do not add
-new entries or raise ceilings: entries may only shrink or be removed. Shorten a
-module or split it where that gives the code a clearer boundary.
-
-After shortening, splitting or deleting an outlier, run
-`pixi run python scripts/check_python_size.py --refresh` and commit the reduced
-baseline. Refresh only lowers/removes existing ceilings: it cannot grandfather
-a new megafile or increase a budget, and refuses to write while a new/growing
-module violates its ceiling. Removed files emit a non-blocking
-`python_size_stale_baseline` warning rather than failing CI; clean them up with
-`--refresh` in periodic maintenance or remove only that entry if other budgets
-still reserve in-flight work. Global refresh also removes entries for files
-at or below 800 lines.
-Wait for reserved pre-policy versions to land before globally refreshing their
-budgets; individual ceilings may be edited downward in the meantime.
-
-The same guard runs in pre-commit, PR, merge-group and nightly lint, and
-exact-head generic certification. Before enqueueing, check the prospective
-merged tree for files close to their ceiling. The merge group enforces the
-ceilings on the actual merged tree. The checker uses no network, extra
-dependencies or environment settings. To scan a separate checkout, use the
-run-specific `--root`/`--baseline` arguments.
-
 ## Network access in new features
 
 Keep the CLI predictable for scripts, server jobs and the desktop app. Use
