@@ -144,6 +144,20 @@ def _show_singlets(params: MyGenomesShowParams) -> None:
         human_output(f"  {row['tester']}: {row['path']}")
 
 
+def _report_walk(plan: dict[str, Any]) -> None:
+    """Say where the scan stopped early and how many links it skipped."""
+    if limited := plan.get("limited"):
+        human_output(
+            f"Stopped at the {limited['reason']} limit ({limited['limit']:,}); "
+            "scan the folders below it separately to find the rest."
+        )
+    if links := plan.get("skipped_links"):
+        human_output(
+            f"Skipped {links:,} symbolic link{'' if links == 1 else 's'}; "
+            "scan the folders they point to, or name the files, to include them."
+        )
+
+
 @without_dataless_materialization()
 def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
@@ -157,6 +171,7 @@ def run_scan(params: MyGenomesScanParams) -> None:
         origin_mode=params.origin_mode,  # type: ignore[arg-type]
     )
     current_result().set_details(plan)
+    _report_walk(plan)
     human_output(
         f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
         "Singlets proposed (nothing added yet):"
@@ -247,6 +262,7 @@ def run_add(params: MyGenomesAddParams) -> None:
         proposals = [p for p in proposals if p["include"]]
     if params.name and len(proposals) == 1:
         proposals[0]["name"] = params.name
+    _report_walk(plan)
     _report_changes(apply_plan(plan, params.library))
 
 

@@ -19,6 +19,7 @@ from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
     VCF_SUFFIXES,
 )
+from wgsextract_cli.core.online_only import local_reads_only, may_read
 from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
@@ -115,20 +116,43 @@ def suffix_role(name: str) -> Role | None:
     return None
 
 
+@local_reads_only()
 def classify(path: Path) -> tuple[Role, bool]:
     """The file's role and whether it is an archive (a lab's zipped BAM or VCF
     download, which tools cannot read until it is unpacked)."""
     role = suffix_role(path.name)
     if role is not None:
         return role, False
-    if not _ends(path.name, _MICROARRAY_CANDIDATES) or is_cloud_offline_path(path):
+    if not needs_contents(path.name) or not may_read(path):
         return "other", False
-    member = _zip_member(path)
+    try:
+        with path.open("rb") as stream:
+            return classify_stream(stream, path.name)
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
+        return "other", False
+
+
+def needs_contents(name: str) -> bool:
+    """Whether only a file's contents can tell its role (see ``suffix_role``)."""
+    return suffix_role(name) is None and _ends(name, _MICROARRAY_CANDIDATES)
+
+
+def classify_stream(stream: BinaryIO, name: str) -> tuple[Role, bool]:
+    """Like ``classify``, reading the already-open file named ``name``."""
+    role = suffix_role(name)
+    if role is not None:
+        return role, False
+    if not _ends(name, _MICROARRAY_CANDIDATES):
+        return "other", False
+    member = _zip_member_stream(stream, name)
     if member is not None:
         inner = suffix_role(member)
         if inner in ("alignment", "vcf", "fastq"):
             return inner, True
-    return ("microarray" if microarray_vendor(path) is not None else "other"), False
+    vendor = microarray_vendor_stream(stream, name)
+    return ("microarray" if vendor is not None else "other"), False
 
 
 def _propagate_dataless_zip_read(error: BaseException) -> None:
@@ -157,19 +181,6 @@ def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
         _propagate_dataless_zip_read(error)
         return None
     return names[0] if len(names) == 1 else None
-
-
-def _zip_member(path: Path) -> str | None:
-    """The one data file a ZIP holds (an index beside it aside), else None."""
-    if not path.name.lower().endswith(".zip") or is_cloud_offline_path(path):
-        return None
-    try:
-        with path.open("rb") as stream:
-            return _zip_member_stream(stream, path.name)
-    except OSError as error:
-        if dataless_read_refused(error):
-            raise
-        return None
 
 
 def _prefix_from_stream(stream: BinaryIO, name: str) -> str:

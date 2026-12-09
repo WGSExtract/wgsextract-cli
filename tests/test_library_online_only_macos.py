@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.library_scan_helpers import _until_done
 from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
@@ -30,6 +31,7 @@ from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
@@ -136,8 +138,9 @@ def test_get_library_lists_managed_macos_placeholder_without_opening_it(
     assert attempts == []
 
 
+@pytest.mark.parametrize("depth", ["quick", "deep"])
 def test_library_scan_with_origin_marks_and_import_do_not_open_macos_placeholder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: str
 ) -> None:
     managed = tmp_path / "managed"
     managed.mkdir()
@@ -164,23 +167,43 @@ def test_library_scan_with_origin_marks_and_import_do_not_open_macos_placeholder
     with _serve(
         tmp_path, [managed], browse_roots=[intake], mygenomes_root=managed
     ) as client:
-        status, plan = client.request("POST", "/library/scan", {"path": str(intake)})
-        assert status == 200, plan
+        status, response = client.request(
+            "POST", "/library/scan", {"path": str(intake), "depth": depth}
+        )
+        scan_id = None
+        if depth == "deep":
+            assert status == 202, response
+            scan_id = response["scan_id"]
+            view = _until_done(client, scan_id)
+            assert view["state"] == "done", view
+            plan = view["plan"]
+        else:
+            assert status == 200, response
+            plan = response
         [proposal] = plan["entries"]
         [file] = proposal["files"]
         assert file["name"] == sample.name
+        assert file["online_only"] is True
         assert file["include"] is False
 
         version = _inventory(client)["version"]
-        status, skipped = client.request(
-            "POST", "/library/import", {"version": version, "plan": plan}
-        )
-        assert status == 200, skipped
-        assert skipped["imported"] == []
-
-        file["include"] = True
+        # Only the quick plan can be reviewed and submitted without releasing
+        # the retained deep plan. Exercise skipping on the quick path.
+        if scan_id is None:
+            status, skipped = client.request(
+                "POST", "/library/import", {"version": version, "plan": plan}
+            )
+            assert status == 200, skipped
+            assert skipped["imported"] == []
+            file["include"] = True
+            review = {"plan": plan}
+        else:
+            review = {
+                "scan_id": scan_id,
+                "decisions": [{"key": proposal["key"], "lab": [file["id"]]}],
+            }
         status, refused = client.request(
-            "POST", "/library/import", {"version": version, "plan": plan}
+            "POST", "/library/import", {"version": version, **review}
         )
         assert (status, refused["error"]["code"]) == (409, "online_only")
         assert _inventory(client)["people"] == []
@@ -363,6 +386,30 @@ def _refuse_open_after_stat(
         return original(target, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", evicted)
+    return attempts
+
+
+def _refuse_read_after_open(
+    monkeypatch: pytest.MonkeyPatch, path: Path, policy: Any
+) -> list[Path]:
+    attempts: list[Path] = []
+    info = path.stat()
+    original = os.fdopen
+
+    class DatalessStream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            attempts.append(path)
+            assert policy.current() == 1
+            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(path))
+
+    def evicted(fd: int, *args: Any, **kwargs: Any) -> Any:
+        stream = original(fd, *args, **kwargs)
+        if not os.path.samestat(info, os.fstat(fd)):
+            return stream
+        stream.close()
+        return DatalessStream(b"\0" * 64)
+
+    monkeypatch.setattr(os, "fdopen", evicted)
     return attempts
 
 
@@ -817,25 +864,86 @@ def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(
     suffix: str,
 ) -> None:
     managed = tmp_path / "managed"
-    sample = tmp_path / "intake" / f"LAB1234.{suffix}"
+    sample = tmp_path.resolve() / "intake" / f"LAB1234.{suffix}"
     if suffix == "vcf":
         _vcf(sample, "LAB1234")
     else:
         sample.parent.mkdir()
         header = b">chr1 [name=LAB1234] [format=wgse-diploid-fasta/1]\nACGT\n"
         sample.write_bytes(header if suffix == "dfna" else gzip.compress(header))
-    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    with monkeypatch.context() as patches:
+        scan_opens = _refuse_os_open_after_stat(patches, sample, mac_thread_io_policy)
+        plan = _mg(managed, "scan", str(sample.parent))
+    [proposal] = plan["entries"]
+    [file] = proposal["files"]
+    assert file["online_only"] is True
+    assert file["include"] is False
+    assert scan_opens == [sample]
+
+    catalog_opens = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+    with pytest.raises(UsageError, match="available on this device") as refused:
+        catalog_file(sample, managed)
+    assert sample.name in str(refused.value)
+    assert catalog_opens == [sample]
+    assert mac_thread_io_policy.current() == 2
+
+
+def test_mygenomes_scan_reports_a_file_evicted_during_its_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    managed = tmp_path / "managed"
+    sample = _vcf(tmp_path / "intake" / "LAB1234.vcf", "LAB1234")
+    attempts = _refuse_read_after_open(monkeypatch, sample, mac_thread_io_policy)
 
     plan = _mg(managed, "scan", str(sample.parent))
     [proposal] = plan["entries"]
     [file] = proposal["files"]
     assert file["online_only"] is True
     assert file["include"] is False
-    with pytest.raises(UsageError, match="available on this device") as refused:
-        catalog_file(sample, managed)
-    assert sample.name in str(refused.value)
-    assert attempts == [sample, sample]
+    assert attempts == [sample]
     assert mac_thread_io_policy.current() == 2
+
+
+@pytest.mark.parametrize("depth", ["quick", "deep"])
+@pytest.mark.parametrize("suffix", ["vcf", "dfna", "zip"])
+def test_library_scan_reports_a_file_evicted_during_its_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    depth: str,
+    suffix: str,
+) -> None:
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    intake = tmp_path / "intake"
+    intake.mkdir()
+    # The FASTQ identifies the test even when the ZIP's role can't be sniffed.
+    (intake / "LAB1234.fastq").touch()
+    sample = intake / f"LAB1234.{suffix}"
+    sample.touch()
+    attempts = _refuse_read_after_open(monkeypatch, sample, mac_thread_io_policy)
+
+    with _serve(
+        tmp_path, [managed], browse_roots=[intake], mygenomes_root=managed
+    ) as client:
+        status, response = client.request(
+            "POST", "/library/scan", {"path": str(intake), "depth": depth}
+        )
+        if depth == "deep":
+            assert status == 202, response
+            view = _until_done(client, response["scan_id"])
+            assert view["state"] == "done", view
+            plan = view["plan"]
+        else:
+            assert status == 200, response
+            plan = response
+        [proposal] = plan["entries"]
+        file = next(f for f in proposal["files"] if f["name"] == sample.name)
+        assert file["online_only"] is True
+        assert file["include"] is False
+
+    assert attempts == [sample]
 
 
 def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
@@ -882,7 +990,20 @@ def test_library_import_returns_online_only_when_header_open_is_refused(
         status, plan = client.request("POST", "/library/scan", {"path": str(intake)})
         assert status == 200, plan
         version = _inventory(client)["version"]
-        attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+        attempts: list[Path] = []
+        real_open = PinnedFolder.open
+
+        def evicted(
+            folder: PinnedFolder, name: str, flags: int, mode: int = 0o666
+        ) -> int:
+            target = folder.path / name
+            if target == sample:
+                attempts.append(target)
+                assert mac_thread_io_policy.current() == 1
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(target))
+            return real_open(folder, name, flags, mode)
+
+        monkeypatch.setattr(PinnedFolder, "open", evicted)
         status, refused = client.request(
             "POST", "/library/import", {"version": version, "plan": plan}
         )

@@ -1,9 +1,11 @@
 import os
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -28,6 +30,13 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, verify_paths_exist
+
+
+def test_is_cloud_offline_treats_unavailable_windows_attributes_as_clear() -> None:
+    info = cast(
+        os.stat_result, SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=None)
+    )
+    assert not paths.is_cloud_offline(info)
 
 
 def test_1682_sqlite_unc_uri_puts_the_share_in_the_path() -> None:

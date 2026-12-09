@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.library_scan_helpers import _files, _scan, _scan_server
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
 from wgsextract_cli.api._specs.raw import RawToFastaParams
@@ -331,14 +332,9 @@ def test_reader_unindexed_streaming_and_random_access_error(tmp_path: Path) -> N
 def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
     tmp_path: Path,
 ) -> None:
-    from tests.server_helpers import _serve
     from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
-    from wgsextract_cli.core.raw._io import peek_dfna_header
     from wgsextract_cli.server.index_access import index_access_problem
-    from wgsextract_cli.server.operations import PathGuard
 
-    managed = tmp_path / "managed"
-    managed.mkdir()
     intake = tmp_path / "intake"
     folder = intake / "Alice"
     folder.mkdir(parents=True)
@@ -360,20 +356,12 @@ def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
     assert facts["samples"] == ["Alice"]
     assert facts["reference"] == "hs38"
 
-    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
-        status, browse = client.request("GET", "/browse")
-        assert status == 200
-        root = next(
-            item["root"] for item in browse["entries"] if item["name"] == "intake"
-        )
-        status, result = client.request(
-            "POST", "/library/folder-scan", {"root": root, "path": ""}
-        )
+    with _scan_server(tmp_path, intake) as client:
+        status, result = _scan(client, intake)
         assert status == 200, result
-        names = {f["name"]: f for p in result["proposals"] for f in p["files"]}
-        assert "alice.dfna.gz" in names
-        assert names["alice.dfna.gz"]["kind"] == "dFASTA"
-        assert names["alice.dfna.gz"].get("build") == "hg38"
+        files = _files(result)
+        assert set(files) == {good.name, corrupt.name}
+        assert all(file["role"] == "fasta" for file in files.values())
 
     # Unrelated sibling alice.dfna.fai (with_suffix) must not block indexing alice.dfna.gz.
     guard = PathGuard([intake])

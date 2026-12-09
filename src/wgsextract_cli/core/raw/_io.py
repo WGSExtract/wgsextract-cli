@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import gzip
-import io
 import subprocess
 import tempfile
 import zlib
@@ -337,8 +336,9 @@ def peek_dfna_header_stream(
     finally:
         try:
             stream.seek(0)
-        except (OSError, io.UnsupportedOperation):
-            pass
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise
     return _parse_first_header_chunk(chunk)
 
 

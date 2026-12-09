@@ -48,12 +48,12 @@ import os
 import stat
 import sys
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import BinaryIO, cast
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.paths import is_reparse_link
+from wgsextract_cli.core.paths import is_reparse_link, same_stat_file
 
 if sys.platform == "win32":
     import ctypes
@@ -150,7 +150,16 @@ class PinnedFolder:
             raise
         try:
             named = os.lstat(path)
-            if is_reparse_link(named) or not os.path.samestat(named, os.fstat(fd)):
+            if is_reparse_link(named):
+                raise StagedPathError(f"{path} changed when opened")
+            opened = os.fstat(fd)
+            if sys.platform == "win32" and not flags & (
+                os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+            ):
+                same = same_stat_file(named, opened)
+            else:
+                same = os.path.samestat(named, opened)
+            if not same:
                 raise StagedPathError(f"{path} changed when opened")
             if sys.platform == "win32":
                 _require_final_path(fd, path)
@@ -161,7 +170,7 @@ class PinnedFolder:
 
     def lstat(self, name: str) -> os.stat_result:
         if self.fd is None:
-            return os.lstat(self.path / name)
+            return os.stat(self.path / name, follow_symlinks=False)
         return os.stat(name, dir_fd=self.fd, follow_symlinks=False)
 
     def names(self) -> list[str]:
@@ -175,6 +184,22 @@ class PinnedFolder:
         listing = os.open(".", _FOLDER, dir_fd=self.fd)
         try:
             return os.listdir(listing)
+        finally:
+            os.close(listing)
+
+    def iter_names(self) -> Generator[str, None, None]:
+        """``names`` one at a time, so a caller can stop partway through a
+        huge folder; the listing closes when the iterator does."""
+        if self.fd is None:
+            with os.scandir(self.path) as entries:
+                for entry in entries:
+                    yield entry.name
+            return
+        listing = os.open(".", _FOLDER, dir_fd=self.fd)
+        try:
+            with os.scandir(listing) as entries:
+                for entry in entries:
+                    yield entry.name
         finally:
             os.close(listing)
 
@@ -331,9 +356,11 @@ def _walk(real: str, *, readable: bool) -> PinnedFolder:
     return PinnedFolder(path, fd)
 
 
-def pin_folder(folder: str | os.PathLike[str]) -> PinnedFolder:
-    """Open ``folder`` as resolved now, using a handle walk when supported."""
-    return _walk(os.path.realpath(folder), readable=True)
+def pin_folder(folder: str | os.PathLike[str], *, resolve: bool = True) -> PinnedFolder:
+    """Open ``folder`` using a handle walk when supported. With ``resolve``
+    false the absolute folder path is already known and must not redirect."""
+    real = os.path.realpath(folder) if resolve else os.fspath(folder)
+    return _walk(real, readable=True)
 
 
 def open_staged(

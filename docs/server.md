@@ -167,6 +167,10 @@ external locations or replace config values.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
+| `POST /v1/library/scan` | Loopback only. Scan a folder into proposed people and file origins; `depth` is `quick` (default) or `deep` |
+| `GET /v1/library/scan/{id}` | Loopback only. A deep scan's progress and, once it finishes, its plan |
+| `DELETE /v1/library/scan/{id}` | Loopback only. Cancel a deep scan |
+| `POST /v1/library/import` | Loopback only. Add a reviewed scan plan to the My Genomes library |
 | `POST /v1/library/people/{id}` | Rename a person or edit their note, relationship, or `first_tested` metadata |
 | `GET /v1/library/people/{id}/removable-outputs` | Loopback only. List verified generated outputs (and sidecar indexes) that would be deleted with a person |
 | `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files, or delete explicitly confirmed generated outputs when `allow_destructive` is enabled |
@@ -852,6 +856,50 @@ cancelled/interrupted) jobs do not reserve space; leftover partials still
 count toward filesystem use. Restart recovery does not restore reservations
 for interrupted jobs. Both endpoints require the server token; the
 responses may reveal private names and metadata.
+
+On loopback only, `POST /v1/library/scan` scans one local folder in an
+allowed folder (`path`), grouped by `layout` and `origin_mode` as
+`mygenomes scan` groups it, and changes nothing. The plan it returns goes to
+`POST /v1/library/import` once the user has reviewed it. A scan never follows
+a symbolic link or junction and counts the ones it skips in `skipped_links`.
+The scanned folder must still resolve into an allowed folder once the scan
+holds it open. On macOS and Linux every file is opened beneath its held
+folder, so a link swapped in mid-scan fails the open. Windows names folders
+by path: a file opened through a junction swapped in mid-scan must still be
+in an allowed folder, but a folder swapped for one after its check is
+listed, so names and sizes from outside can reach the plan. That needs a
+concurrent local writer in the scanned folder. On Windows a scan lists an
+online-only cloud file with `online_only` and unticked, without opening or
+downloading it; macOS online-only files are not detected yet
+([#2443](https://github.com/WGSExtract/wgsextract-cli/issues/2443)). A scan
+skips the My Genomes library, reference libraries and the DNA-test header
+templates.
+
+- **`quick`** (the default) stops 8 folders deep, after 10,000 folder entries
+  or after 500 genome files, and answers 200 with the plan. When it stops
+  early, `limited` names the `reason` (`depth`, `entries` or `files`) and the
+  `limit`.
+- **`deep`** has no file limit and stops 64 folders deep or after 2,000,000
+  folder entries. It runs in
+  the background: the request answers 202 with a `scan_id`, `state` and
+  `progress` (folders, entries and genome files so far).
+  `GET /v1/library/scan/{scan_id}` reports the same, with the `plan` once
+  `state` is `done` (or `error` once it is `failed`), and `DELETE` cancels it.
+  One deep scan runs at a time; starting another cancels it, and the new one
+  waits for the cancelled one to stop. None survives a server restart.
+
+A quick plan goes back to `POST /v1/library/import` whole, as `plan`. A deep
+plan can be larger than a request may be, so the server keeps it until it is
+imported, cancelled with `DELETE` or replaced by the next deep scan, and the
+import sends its `scan_id` with only the user's `decisions`. Each decision
+names a proposal by `key`, the person by `person_id` (or `name` for a new
+one), and the files it gets by the `id` each file has in the plan, listed
+under `lab` or `generated`. A file moved to another proposal is listed under
+that one. One import names at most 50,000 files; more is a 400. Either
+import is refused with 409 `library_changed` once the library changed after
+the scan began, and an import by a `scan_id` whose plan the server no longer
+keeps with 404 `not_found` (imported or replaced) or 409 `conflict`
+(cancelled); scan again rather than resend it.
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The

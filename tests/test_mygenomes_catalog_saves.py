@@ -517,3 +517,106 @@ def test_2335_import_names_what_it_saved_before_a_refused_save(
     assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
     bob = load_entry(library / "Bob", "Bob")
     assert bob.note == "saved by the app" and bob.find(bob_bam) is None
+
+
+def test_a_later_changed_plan_file_refuses_the_whole_import(
+    library: Path, tmp_path: Path
+) -> None:
+    """A file that changed since the scan refuses the import before anything
+    is saved, so a retry can't duplicate an earlier entry."""
+    from wgsextract_cli.core.mygenomes.plan import PlanFileChanged
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {
+                "name": "Bob",
+                "files": [{"path": str(bob_bam), "role": "", "fingerprint": "stale"}],
+            },
+        ],
+    }
+
+    with pytest.raises(PlanFileChanged):
+        apply_plan(plan, library)
+
+    assert not (library / "Ann").exists()
+    assert not (library / "Bob").exists()
+
+
+def test_a_file_replaced_after_the_plan_was_read_is_not_saved(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each entry's files are checked again just before it is saved, so a
+    file replaced while later entries were being read is refused."""
+    from wgsextract_cli.core.mygenomes import plan as plan_module
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_catalog_file = plan_module.catalog_file
+
+    def replace_ann_while_bob_is_read(path: Path, *args: Any, **options: Any) -> Any:
+        found = real_catalog_file(path, *args, **options)
+        if path.name == "bob.bam":
+            ann_bam.unlink()
+            _data(ann_bam, 200)
+        return found
+
+    monkeypatch.setattr(plan_module, "catalog_file", replace_ann_while_bob_is_read)
+
+    with pytest.raises(plan_module.PlanFileChanged):
+        apply_plan(plan, library)
+
+    assert not (library / "Ann").exists()
+    assert not (library / "Bob").exists()
+
+
+def test_an_online_only_file_found_at_save_reports_what_was_already_saved(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An online-only refusal after an earlier entry saved keeps its class
+    and names what was saved, so a retry doesn't make that entry again."""
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.mygenomes import plan as plan_module
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_add_files = plan_module.add_files
+    real_is_cloud_offline = plan_module.is_cloud_offline
+    ann_saved: list[bool] = []
+
+    def note_ann_saved(target: Any, files: Any) -> Any:
+        added = real_add_files(target, files)
+        ann_saved.append(True)
+        return added
+
+    def bob_evicted_once_ann_is_saved(info: Any, *args: Any, **options: Any) -> bool:
+        if ann_saved and info.st_ino == bob_bam.stat().st_ino:
+            return True
+        return real_is_cloud_offline(info, *args, **options)
+
+    monkeypatch.setattr(plan_module, "add_files", note_ann_saved)
+    monkeypatch.setattr(plan_module, "is_cloud_offline", bob_evicted_once_ann_is_saved)
+
+    with pytest.raises(OnlineOnlyError) as refused:
+        apply_plan(plan, library)
+
+    assert "Already saved: made Ann (1 file added)" in str(refused.value)
+    assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
+    assert not (library / "Bob").exists()

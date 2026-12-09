@@ -13,8 +13,14 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
-from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.mygenomes.not_genomes import (
+    HEADER_TEMPLATE_BYTES,
+    header_only,
+    may_be_header_template,
+    reference_folder,
+    reference_roots,
+)
 from wgsextract_cli.core.paths import (
     dataless_read_refused,
     is_cloud_offline,
@@ -30,9 +36,7 @@ from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
 from .library_people import (
     display_name,
     is_people_container,
-    may_be_header_template,
     person_folder,
-    reference_folder,
     unowned_processing_folder,
 )
 from .operations import PathGuard
@@ -128,14 +132,9 @@ def _kind(
 
 
 def _header_only(path: Path, size: int) -> bool:
-    if not may_be_header_template(path) or not 0 < size < 4096:
+    if not may_be_header_template(path) or not 0 < size < HEADER_TEMPLATE_BYTES:
         return False
-    for line in _read_head(path).splitlines():
-        if line.strip() and not line.lstrip().startswith(b"#"):
-            columns = line.replace(b'"', b"").replace(b",", b"\t").lower().split()
-            if not {b"rsid", b"chromosome", b"position"}.issubset(columns):
-                return False
-    return True
+    return header_only(_read_head(path))
 
 
 def is_linked(info: os.stat_result) -> bool:
@@ -267,16 +266,6 @@ def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _reference_roots() -> tuple[Path, ...]:
-    roots: list[Path] = []
-    for key in ("reference_library", "reference_genome_library"):
-        if (value := settings.get(key)) and isinstance(value, str):
-            root = Path(value).expanduser()
-            if root.is_dir():
-                roots.append(root.resolve())
-    return tuple(roots)
-
-
 @without_dataless_materialization()
 def scan_library(
     guard: PathGuard,
@@ -301,7 +290,7 @@ def scan_library(
     ]
     entries = files = 0
     truncated = False
-    reference_roots = _reference_roots()
+    references = reference_roots()
     while pending and entries < entry_limit and files < MAX_FILES:
         folder, depth, inherited, root = pending.pop()
         if preview_exclude is not None and folder.is_relative_to(preview_exclude):
@@ -313,9 +302,9 @@ def scan_library(
         if folder_id in seen or not guard.allows(folder):
             continue
         seen.add(folder_id)
-        if any(
-            folder.is_relative_to(ref) for ref in reference_roots
-        ) or reference_folder(folder):
+        if any(folder.is_relative_to(ref) for ref in references) or reference_folder(
+            folder
+        ):
             continue
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
         # A workspace can sit in a category folder (``Ken/cram/``); it still
