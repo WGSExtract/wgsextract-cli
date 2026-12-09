@@ -456,10 +456,7 @@ async function withBundle(t) {
   await writeFile(path.join(bundleRoot, "server.mjs"), fakeServer);
   const startServer = (args = ["{{bundleRoot}}/server.mjs"]) =>
     createJobServer(
-      {
-        command: { executable: process.execPath, arguments: args },
-        startupTimeoutSeconds: 10,
-      },
+      { command: { executable: process.execPath, arguments: args } },
       bundleRoot,
       manager.runProcess,
     );
@@ -612,7 +609,6 @@ test("#1591 a running CLI job server applies a changed network mode to the next 
         executable: script,
         arguments: [process.execPath, "{{bundleRoot}}/server.mjs"],
       },
-      startupTimeoutSeconds: 10,
     },
     bundle.bundleRoot,
     bundle.manager.runProcess,
@@ -1079,12 +1075,33 @@ test(
     const bundleRoot = await mkdtemp(
       path.join(tmpdir(), "wgsextract-gui-slow-stop-"),
     );
+    const { terminateProcessTree } = await import("../dist/web/src/server/process-tree.js");
+    const firstStopRequested = Promise.withResolvers();
+    const releaseFirstStop = Promise.withResolvers();
+    let firstPid;
+    let stubbornPid;
+    let cleaningUp = false;
     const manager = createProcessManager({
       maxOutputBytes: 65_536,
       maxErrorBytes: 65_536,
       terminationGraceMs: 250,
+      terminateTree: async (pid, graceMs, signal) => {
+        if (pid === firstPid) {
+          firstStopRequested.resolve();
+          await releaseFirstStop.promise;
+        }
+        // Use real escalation for the SIGTERM-ignoring child; graceful exits
+        // must release the lock without racing the SIGKILL deadline.
+        if (pid === stubbornPid || cleaningUp) {
+          await terminateProcessTree(pid, graceMs, signal);
+        } else {
+          process.kill(-pid, "SIGTERM");
+        }
+      },
     });
     t.after(async () => {
+      cleaningUp = true;
+      releaseFirstStop.resolve();
       await manager.terminateAllProcesses();
       await rm(bundleRoot, {
         recursive: true,
@@ -1110,11 +1127,7 @@ test(
       try { closeSync(fd); } catch {}
       try { unlinkSync(lockFile); } catch {}
     };
-    if (process.argv.includes("--slow-exit")) {
-      process.on("SIGTERM", () => {
-        setTimeout(() => { release(); process.exit(0); }, 200);
-      });
-    } else if (process.argv.includes("--ignore-term")) {
+    if (process.argv.includes("--ignore-term")) {
       process.on("SIGTERM", () => {});
     } else {
       process.on("SIGTERM", () => { release(); process.exit(0); });
@@ -1126,27 +1139,35 @@ test(
   `;
     await writeFile(path.join(bundleRoot, "locked.mjs"), lockedServer);
 
-    const slowServer = createJobServer(
+    const runProcess = t.mock.fn(manager.runProcess);
+    const startLockedServer = (...args) => createJobServer(
       {
         command: {
           executable: process.execPath,
-          arguments: ["{{bundleRoot}}/locked.mjs", "--slow-exit"],
+          arguments: ["{{bundleRoot}}/locked.mjs", ...args],
         },
-        startupTimeoutSeconds: 10,
       },
       bundleRoot,
-      manager.runProcess,
+      runProcess,
     );
+    const slowServer = startLockedServer();
     const first = await slowServer.address();
     assert.ok(first);
-    const firstPid = Number(
-      await readFile(path.join(bundleRoot, "server.pid"), "utf8"),
-    );
+    firstPid = Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8"));
     assert.equal(isAlive(firstPid), true);
 
-    // Request a replacement concurrently while stop() is still awaiting the slow exit.
+    const contender = startLockedServer();
+    assert.equal(await contender.address(), undefined);
+    assert.equal(contender.startupLog().at(-1), "refused", "the first server holds the lock");
+
+    // Hold the first server alive until the replacement has been requested.
     const stopPromise = slowServer.stop(first);
+    const launchesBeforeStop = runProcess.mock.callCount();
     const replacementPromise = slowServer.address();
+    await firstStopRequested.promise;
+    assert.equal(isAlive(firstPid), true);
+    assert.equal(runProcess.mock.callCount(), launchesBeforeStop, "no replacement while the lock is held");
+    releaseFirstStop.resolve();
     await stopPromise;
     assert.equal(
       isAlive(firstPid),
@@ -1161,31 +1182,17 @@ test(
     assert.notEqual(replacement.token, first.token);
     await slowServer.stop(replacement);
 
-    if (process.platform !== "win32") {
-      const stubborn = createJobServer(
-        {
-          command: {
-            executable: process.execPath,
-            arguments: ["{{bundleRoot}}/locked.mjs", "--ignore-term"],
-          },
-          startupTimeoutSeconds: 10,
-        },
-        bundleRoot,
-        manager.runProcess,
-      );
-      const stubbornAddr = await stubborn.address();
-      assert.ok(stubbornAddr);
-      const stubbornPid = Number(
-        await readFile(path.join(bundleRoot, "server.pid"), "utf8"),
-      );
-      assert.equal(isAlive(stubbornPid), true);
-      await stubborn.stop(stubbornAddr);
-      assert.equal(
-        isAlive(stubbornPid),
-        false,
-        "stop() escalates a SIGTERM-ignoring server to SIGKILL",
-      );
-    }
+    const stubborn = startLockedServer("--ignore-term");
+    const stubbornAddr = await stubborn.address();
+    assert.ok(stubbornAddr);
+    stubbornPid = Number(await readFile(path.join(bundleRoot, "server.pid"), "utf8"));
+    assert.equal(isAlive(stubbornPid), true);
+    await stubborn.stop(stubbornAddr);
+    assert.equal(
+      isAlive(stubbornPid),
+      false,
+      "stop() escalates a SIGTERM-ignoring server to SIGKILL",
+    );
   },
 );
 
@@ -1246,10 +1253,7 @@ test("#2197: stop rejects when a hung process never exits and blocks restarts un
     });
   };
   const server = createJobServer(
-    {
-      command: { executable: process.execPath, arguments: ["-e", ""] },
-      startupTimeoutSeconds: 5,
-    },
+    { command: { executable: process.execPath, arguments: ["-e", ""] } },
     bundleRoot,
     hungRunProcess,
     undefined,
@@ -1364,7 +1368,6 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
         executable: process.execPath,
         arguments: ["{{bundleRoot}}/stubborn.mjs"],
       },
-      startupTimeoutSeconds: 10,
     },
     bundleRoot,
     manager.runProcess,
@@ -1405,7 +1408,8 @@ test("#2197: job server stop fails and blocks restart when process-tree terminat
 
 test(
   "#2254: createJobServer keeps restart barrier after failed stop when wrapper exits while descendant stays alive, then recovers",
-  { skip: process.platform === "win32", timeout: 20_000 },
+  // Leave room for both real server launches to use the default startup budget.
+  { skip: process.platform === "win32", timeout: 150_000 },
   async (t) => {
     const bundleRoot = await mkdtemp(
       path.join(tmpdir(), "wgsextract-gui-wrapper-descendant-"),
@@ -1489,7 +1493,6 @@ test(
           executable: "/bin/sh",
           arguments: ["{{bundleRoot}}/wrapper.sh"],
         },
-        startupTimeoutSeconds: 10,
       },
       bundleRoot,
       manager.runProcess,
