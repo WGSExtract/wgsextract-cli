@@ -6,11 +6,11 @@ import hashlib
 import io
 import shutil
 import subprocess
+import sys
 import tarfile
 from base64 import b64encode
 from functools import partial
 from pathlib import Path
-from struct import pack
 
 import pytest
 
@@ -165,18 +165,33 @@ fi"""
     )
 
 
+@pytest.fixture
+def macos_gate_bash() -> str:
+    if sys.platform == "win32":
+        pytest.skip(
+            "macOS gate fixtures need POSIX paths and tools; "
+            "Windows bash.exe can be a WSL launcher"
+        )
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("macOS gate fixtures require Bash")
+    return bash
+
+
 @pytest.mark.parametrize("mach_o", [False, True])
 def test_clair3_build_gate_checks_package_before_reporting_minos(
-    tmp_path: Path, mach_o: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, macos_gate_bash: str, mach_o: bool
 ) -> None:
-    if not shutil.which("bash") or not shutil.which("file"):
-        pytest.skip("the Clair3 build script requires Bash and file")
+    fake_file = tmp_path / "file"
+    fake_file.write_text(
+        '#!/bin/bash\n[[ $1 == -b && $2 == -E ]] || exit 1\nshift 2\ncat "$@"\n'
+    )
+    fake_file.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     payload = tmp_path / "shipped-file"
-    # A Mach-O ARM64 executable header is enough for file(1) to classify it.
-    payload.write_bytes(
-        pack("<8I", 0xFEEDFACF, 0x100000C, 0, 2, 0, 0, 0, 0)
-        if mach_o
-        else b"#!/bin/sh\n"
+    # The fixture stands in for file(1)'s classification of the extracted file.
+    payload.write_text(
+        "Mach-O 64-bit arm64 executable\n" if mach_o else "shell script\n"
     )
     out = tmp_path / "output"
     script = """
@@ -198,7 +213,7 @@ payload=$2
 source scripts/macos-build/clair3.sh "$1"
 """
     result = subprocess.run(
-        ["bash", "-c", script, "bash", out.as_posix(), payload.as_posix()],
+        [macos_gate_bash, "-c", script, "bash", out.as_posix(), payload.as_posix()],
         capture_output=True,
         text=True,
         check=False,
@@ -223,26 +238,36 @@ source scripts/macos-build/clair3.sh "$1"
     ],
 )
 def test_shared_macos_binary_checks_links_and_minimum_os(
-    tmp_path: Path, links: str, minos: str, error: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    macos_gate_bash: str,
+    links: str,
+    minos: str,
+    error: str,
 ) -> None:
-    if not shutil.which("bash"):
-        pytest.skip("shared macOS build scripts require Bash")
+    fake_otool = tmp_path / "otool"
+    fake_otool.write_text(
+        r"""#!/bin/bash
+case $1 in
+    -L) printf 'fixture:\n\t%s (compatibility version 1.0.0)\n' "$FIXTURE_LINKS" ;;
+    -l) printf 'Load command 1\n      cmd LC_BUILD_VERSION\n    minos %s\n' "$FIXTURE_MINOS" ;;
+    *) exit 1 ;;
+esac
+"""
+    )
+    fake_otool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setenv("FIXTURE_LINKS", links)
+    monkeypatch.setenv("FIXTURE_MINOS", minos)
     report = tmp_path / "minos.txt"
     script = """
 set -eu -o pipefail
 source scripts/macos-build/common.sh
 export MACOSX_DEPLOYMENT_TARGET=13.0
-otool() {
-    if [[ $1 == -L ]]; then
-        printf 'fixture:\\n\\t%s (compatibility version 1.0.0)\\n' "$links"
-    else
-        printf 'Load command 1\\n      cmd LC_BUILD_VERSION\\n    minos %s\\n' "$minos"
-    fi
-}
-links=$1 minos=$2 check_macos_binary fixture "$3"
+check_macos_binary fixture "$1"
 """
     result = subprocess.run(
-        ["bash", "-c", script, "bash", links, minos, report.as_posix()],
+        [macos_gate_bash, "-c", script, "bash", report.as_posix()],
         capture_output=True,
         text=True,
         check=False,
