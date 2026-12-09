@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { readPanel } from "../scripts/ancestry-region-colours.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
@@ -874,3 +875,66 @@ test(
     assert.equal(await page.getByText(/Time remaining unknown/i).count(), 0);
   }
 );
+
+test("#2355: every region of the reference panel draws its own colour", { timeout: 90_000 }, async (t) => {
+  // The panel's own table decides which regions exist; the palette is
+  // generated from it, so a region added to the panel without regenerating
+  // the palette shows up here as a repeated or fallback colour.
+  const panel = readPanel();
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1600 }, colorScheme: "light" });
+  page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const weights = panel.map((_, index) => 1 / (index + 1.4) ** 1.1);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const metrics = { ancestry_regions_version: 2, ancestry_k7_european: 1, synthetic_preview: true };
+  panel.forEach((region, index) => {
+    metrics[`ancestry_regions_${region.slug}`] = Math.round((weights[index] / total) * 10000) / 10000;
+  });
+  const file = {
+    id: "reads",
+    location: "/data/sam.cram",
+    name: "sam.cram",
+    kind: "CRAM",
+    size_bytes: 300,
+    status: "ready",
+  };
+  const person = { id: "sam", name: "Sam", files: [file] };
+  const summary = { id: "sam-ancestry", op: "ancestry/admixture", status: "succeeded" };
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({ json: { people: [person], unassigned: [] } })
+  );
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [summary] } }));
+  await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: { ...summary, result: { metrics } } }));
+
+  await page.goto(`${url}/next/ancestry/${slugFor(person.id)}/${slugFor(file.id)}`);
+  await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
+  await page.getByText("Regions", { exact: true }).click();
+  await page.locator(".ancestry-swatch").first().waitFor();
+  const read = (selector) =>
+    page
+      .locator(selector)
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.ownerDocument.defaultView.getComputedStyle(node).backgroundColor)
+      );
+  const labels = await page.getByRole("rowheader").evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+  const swatches = await read(".ancestry-swatch");
+  assert.equal(swatches.length, panel.length, "every region of the panel should have a row");
+  const seen = new Map();
+  for (const [index, colour] of swatches.entries()) {
+    assert.ok(!seen.has(colour), `${labels[index]} and ${seen.get(colour)} share ${colour}`);
+    assert.notEqual(colour, "rgb(98, 98, 98)", `${labels[index]} fell back to the unknown colour`);
+    seen.set(colour, labels[index]);
+  }
+  // The bar and the table must agree, region for region, in both themes.
+  assert.deepEqual(await read(".ancestry-chart > span"), swatches);
+  const directory = fileURLToPath(new URL("../../../out/ancestry-regions/", import.meta.url));
+  await mkdir(directory, { recursive: true });
+  await capture(page, "regions", directory);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(new Set(await read(".ancestry-swatch")).size, panel.length, "the dark theme repeats a colour");
+});

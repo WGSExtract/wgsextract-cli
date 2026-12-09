@@ -115,6 +115,67 @@
   --subheading-size: 20px;
   --heading-leading: 1.15;
   --section-heading-size: 15px;
+
+  /* Ancestral Roots regions: generated, see scripts/ancestry-region-colours.mjs */
+  --v2-ar-senegambian: #7e0331;
+  --v2-ar-sierra-leonean: #a12f4d;
+  --v2-ar-nigerian: #c6516b;
+  --v2-ar-east-and-southern-african-bantu-speaking: #d279ca;
+  --v2-ar-central-african-rainforest-forager: #6b1667;
+  --v2-ar-southern-african-khoe-san: #8c3886;
+  --v2-ar-north-african: #885200;
+  --v2-ar-levantine: #b16d00;
+  --v2-ar-arabian-bedouin: #da8a12;
+  --v2-ar-british-and-irish: #00789b;
+  --v2-ar-western-european: #0083aa;
+  --v2-ar-finnish: #008fb9;
+  --v2-ar-eastern-european: #009bc9;
+  --v2-ar-iberian: #00a8d8;
+  --v2-ar-basque: #0073b2;
+  --v2-ar-italian: #007ec3;
+  --v2-ar-sardinian: #0089d4;
+  --v2-ar-north-caucasian: #1a95e1;
+  --v2-ar-gujarati: #009163;
+  --v2-ar-south-indian: #009f6d;
+  --v2-ar-bengali: #00ad77;
+  --v2-ar-punjabi-and-sindhi: #12ba82;
+  --v2-ar-pashtun-and-burusho: #008d88;
+  --v2-ar-kalash: #009a95;
+  --v2-ar-baloch-and-brahui: #00a8a2;
+  --v2-ar-japanese: #37308f;
+  --v2-ar-northern-han-chinese: #4341a0;
+  --v2-ar-southern-han-chinese: #5151b1;
+  --v2-ar-vietnamese-and-cambodian: #5f61c3;
+  --v2-ar-dai: #6e71d5;
+  --v2-ar-southwest-chinese-highland: #7d81e7;
+  --v2-ar-mongolic-and-tungusic: #8c92f9;
+  --v2-ar-siberian-yakut: #4b2888;
+  --v2-ar-indigenous-north-and-central-american: #8d2900;
+  --v2-ar-indigenous-amazonian: #b44722;
+  --v2-ar-papuan: #416800;
+  --v2-ar-melanesian-bougainville: #558608;
+  --v2-ar-horn-of-african: #af59a8;
+  --v2-ar-balkan-and-aegean: #2da1ed;
+  --v2-ar-volga-uralic: #336ac2;
+  --v2-ar-south-caucasian: #3d75ce;
+  --v2-ar-northeast-caucasian: #4881db;
+  --v2-ar-iranian: #6f6000;
+  --v2-ar-iranian-zoroastrian: #927f00;
+  --v2-ar-south-arabian: #b69f00;
+  --v2-ar-mongolian: #593899;
+  --v2-ar-south-siberian-turkic: #6748aa;
+  --v2-ar-yeniseian-ket: #7658bb;
+  --v2-ar-samoyedic-and-ob-ugric: #8668cd;
+  --v2-ar-amur-tungusic: #9679df;
+  --v2-ar-northeast-siberian: #a689f1;
+  --v2-ar-tibetan: #5b207c;
+  --v2-ar-southern-chinese-tai-kadai: #6a318c;
+  --v2-ar-austroasiatic: #7a419d;
+  --v2-ar-tibeto-burman-southeast-asian: #8a51ae;
+  --v2-ar-austronesian-taiwan-and-borneo: #9a61c0;
+  --v2-ar-micronesian: #70a233;
+  --v2-ar-indigenous-oaxacan: #d96944;
+  /* end Ancestral Roots regions */
 }
 
 [data-theme="dark"] {
@@ -165,6 +226,67 @@
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
+
+  /* Ancestral Roots regions: generated, see scripts/ancestry-region-colours.mjs */
+  --v2-ar-senegambian: #982646;
+  --v2-ar-sierra-leonean: #c14d68;
+  --v2-ar-nigerian: #eb728b;
+  --v2-ar-east-and-southern-african-bantu-speaking: #fb9ff2;
+  --v2-ar-central-african-rainforest-forager: #84307e;
+  --v2-ar-southern-african-khoe-san: #aa55a3;
+  --v2-ar-north-african: #885200;
+  --v2-ar-levantine: #c97d00;
+  --v2-ar-arabian-bedouin: #ffb257;
+  --v2-ar-british-and-irish: #00789c;
+  --v2-ar-western-european: #0085ad;
+  --v2-ar-finnish: #0092bd;
+  --v2-ar-eastern-european: #00a0ce;
+  --v2-ar-iberian: #00addf;
+  --v2-ar-basque: #00bbf1;
+  --v2-ar-italian: #24c8ff;
+  --v2-ar-sardinian: #336ac3;
+  --v2-ar-north-caucasian: #3f77d0;
+  --v2-ar-gujarati: #009163;
+  --v2-ar-south-indian: #00ad77;
+  --v2-ar-bengali: #2ec78e;
+  --v2-ar-punjabi-and-sindhi: #52e2a7;
+  --v2-ar-pashtun-and-burusho: #008d88;
+  --v2-ar-kalash: #00a8a2;
+  --v2-ar-baloch-and-brahui: #00c4bd;
+  --v2-ar-japanese: #4a49a9;
+  --v2-ar-northern-han-chinese: #595abb;
+  --v2-ar-southern-han-chinese: #686bce;
+  --v2-ar-vietnamese-and-cambodian: #787ce1;
+  --v2-ar-dai: #888ef5;
+  --v2-ar-southwest-chinese-highland: #9ba2ff;
+  --v2-ar-mongolic-and-tungusic: #b0b7ff;
+  --v2-ar-siberian-yakut: #6040a1;
+  --v2-ar-indigenous-north-and-central-american: #ad411b;
+  --v2-ar-indigenous-amazonian: #d66642;
+  --v2-ar-papuan: #4b7800;
+  --v2-ar-melanesian-bougainville: #6c9e2e;
+  --v2-ar-horn-of-african: #d279ca;
+  --v2-ar-balkan-and-aegean: #4b83de;
+  --v2-ar-volga-uralic: #5790ec;
+  --v2-ar-south-caucasian: #639dfa;
+  --v2-ar-northeast-caucasian: #76abff;
+  --v2-ar-iranian: #6f6000;
+  --v2-ar-iranian-zoroastrian: #a69100;
+  --v2-ar-south-arabian: #ddc53e;
+  --v2-ar-mongolian: #7051b4;
+  --v2-ar-south-siberian-turkic: #8062c6;
+  --v2-ar-yeniseian-ket: #9174d9;
+  --v2-ar-samoyedic-and-ob-ugric: #a285ec;
+  --v2-ar-amur-tungusic: #b397ff;
+  --v2-ar-northeast-siberian: #c3afff;
+  --v2-ar-tibetan: #723995;
+  --v2-ar-southern-chinese-tai-kadai: #834aa7;
+  --v2-ar-austroasiatic: #945bb9;
+  --v2-ar-tibeto-burman-southeast-asian: #a56ccc;
+  --v2-ar-austronesian-taiwan-and-borneo: #b77ddf;
+  --v2-ar-micronesian: #90c457;
+  --v2-ar-indigenous-oaxacan: #ff8d69;
+  /* end Ancestral Roots regions */
 }
 
 @media (prefers-reduced-motion: reduce) {
