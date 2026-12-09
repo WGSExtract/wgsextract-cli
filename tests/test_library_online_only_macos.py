@@ -65,6 +65,20 @@ def _patch_macos_stat_flags(
     monkeypatch.setattr(os, "supports_fd", os.supports_fd | {wrapped_scandir})
 
 
+@pytest.mark.parametrize(
+    "flag_fields", [{}, {"st_flags": None}], ids=["missing", "none"]
+)
+def test_is_cloud_offline_treats_unavailable_macos_flags_as_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag_fields: dict[str, None]
+) -> None:
+    sample = tmp_path / "sample.vcf"
+    sample.touch()
+    info = SimpleNamespace(st_mode=sample.stat().st_mode, **flag_fields)
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="darwin"))
+
+    assert not paths.is_cloud_offline(info)
+
+
 def test_is_cloud_offline_path_checks_macos_dataless_not_compression(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

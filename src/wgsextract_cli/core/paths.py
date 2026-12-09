@@ -85,7 +85,7 @@ def is_cloud_offline(info: os.stat_result) -> bool:
     """
     if not stat.S_ISREG(info.st_mode):
         return False
-    if sys.platform == "darwin" and getattr(info, "st_flags", 0) & _SF_DATALESS:
+    if sys.platform == "darwin" and (getattr(info, "st_flags", 0) or 0) & _SF_DATALESS:
         return True
     return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_OFFLINE_ATTRIBUTES)
 
