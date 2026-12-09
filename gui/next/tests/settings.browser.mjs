@@ -727,6 +727,7 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
     output_directory: "",
     temp_directory: "",
     keep_awake: false,
+    allow_removals: false,
     server_job_history_min_jobs: 100,
     server_job_history_max_bytes: 64 * 1024 ** 2,
   };
@@ -768,6 +769,11 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
   await page.goto(`${url}/next/settings`);
   const row = page.getByRole("group", { name: "Job history", exact: true });
   await row.getByText("212 jobs · 362.4 MiB").waitFor();
+  const borders = await row.evaluate((field) => {
+    const style = globalThis.getComputedStyle(field);
+    return [style.borderBlockStartWidth, style.borderBlockStartStyle, style.borderBlockEndWidth];
+  });
+  assert.deepEqual(borders, ["1px", "solid", "0px"], "the Job history row has only a top divider");
   const minimum = row.getByRole("spinbutton", { name: "Keep at least (jobs)" });
   const maximum = row.getByRole("spinbutton", { name: "Use up to (MiB)" });
   assert.equal(await minimum.inputValue(), "100");
