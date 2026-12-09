@@ -39,6 +39,7 @@ CI_TESTS = (
     "tests/test_ci_repository_paths.py",
     "tests/test_ci_pr_metadata.py",
     "tests/test_github_actions_policy.py",
+    "tests/test_macos_runner_policy.py",
     "tests/test_ci_installlab_apt.py",
     "tests/test_ci_codeql_scope_policy.py",
     "tests/test_ci_main_dedupe_policy.py",

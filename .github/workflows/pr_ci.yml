@@ -352,7 +352,7 @@ jobs:
       - name: Fast routing and workflow regressions
         run: |
           mkdir -p out
-          pixi run --no-install -e ci-policy -x pytest -q tests/test_ci_changes.py tests/test_github_actions_policy.py --basetemp=out/draft-tests
+          pixi run --no-install -e ci-policy -x pytest -q tests/test_ci_changes.py tests/test_github_actions_policy.py tests/test_macos_runner_policy.py --basetemp=out/draft-tests
 
       - name: Fast product unit tests for CLI changes
         if: needs.changes.outputs.draft_cli == 'true'
