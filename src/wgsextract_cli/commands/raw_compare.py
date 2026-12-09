@@ -39,9 +39,7 @@ def run_raw_compare(params: RawCompareParams) -> None:
         template_roots=_template_roots(str(params.ref) if params.ref else None),
     )
 
-    folder = (
-        Path(params.outdir).expanduser().absolute() if params.outdir else file1.parent
-    )
+    folder = params.output_folder()
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{_strip_raw_suffixes(file1)}_vs_{_strip_raw_suffixes(file2)}"
     mismatches_path = folder / f"{stem}_mismatches.tsv"

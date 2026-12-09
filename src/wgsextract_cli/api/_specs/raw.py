@@ -295,6 +295,17 @@ class RawCompareParams(Params):
         if self.max_mismatches < 0:
             raise UsageError("--max-mismatches must be >= 0.")
 
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         for name, path in (
             ("input", self.input),
@@ -304,3 +315,5 @@ class RawCompareParams(Params):
         ):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

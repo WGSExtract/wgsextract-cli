@@ -10,236 +10,71 @@ Supports:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from wgsextract_cli.core.builds import canonical_build
-from wgsextract_cli.core.microarray.raw_parse import (
-    SNV_BASES,
-    normalize_strand_for_ref,
-    parse_raw_file,
-)
+from wgsextract_cli.core.microarray.raw_parse import build_key
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from ._io import InsertionContig, parse_region_spec
+from .dfasta_compare_microarray import (
+    _microarray_alleles as _microarray_alleles,
+)
+from .dfasta_compare_microarray import (
+    compare_dfasta_and_microarray as _compare_dfasta_and_microarray,
+)
+from .dfasta_compare_models import (
+    CompareContigStats as CompareContigStats,
+)
+from .dfasta_compare_models import (
+    CompareFileSummary as CompareFileSummary,
+)
+from .dfasta_compare_models import (
+    CompareMismatch as CompareMismatch,
+)
+from .dfasta_compare_models import (
+    DfastaCompareSummary as DfastaCompareSummary,
+)
+from .dfasta_compare_models import (
+    _classify_pair,
+    _ContigAcc,
+    _sum_contigs,
+)
 from .diploid_codes import (
-    DELETION_CHARS,
     INSERTION_FLAG_LOWER,
     decode_diploid_base,
+    decode_insertion_seq,
 )
-from .reader import DiploidFastaReader, SiteCall, is_dfasta_file
+from .reader import DiploidFastaReader, FaiEntry, is_dfasta_file
 
 _CHUNK_SIZE = 65_536
 _SUBCHUNK_SIZE = 256
 _DEFAULT_MAX_MISMATCHES = 100_000
+_LOWER_INS_RE = re.compile(r"[acgtryswkmbdhv]")
 
 
-@dataclass(frozen=True)
-class CompareFileSummary:
-    """Metadata summary for one input file in a ``raw compare`` run."""
-
-    filename: str
-    kind: str  # "dfasta" or "microarray"
-    sample: str
-    build: str | None
-    reference_code: str | None
-    vendor: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "file": self.filename,
-            "kind": self.kind,
-            "sample": self.sample,
-            "build": self.build,
-            "reference_code": self.reference_code,
-            "vendor": self.vendor,
-        }
+def _normalize_allele_pair(pair: tuple[str, str]) -> tuple[str, str]:
+    a1 = pair[0].upper().replace("U", "T")
+    a2 = pair[1].upper().replace("U", "T")
+    return (a1, a2) if a1 <= a2 else (a2, a1)
 
 
-@dataclass(frozen=True)
-class CompareMismatch:
-    """One discordant site recorded for the mismatches TSV."""
-
-    chrom: str
-    pos: int
-    rsid: str
-    kind: str  # "snv_or_del", "insertion", "microarray_site"
-    file1_call: str
-    file2_call: str
-    category: str  # "partial_match", "mismatch", "insertion_mismatch", "only_file1_ins", "only_file2_ins"
-
-
-@dataclass(frozen=True)
-class CompareContigStats:
-    """Concordance statistics for one contig (or the 'all' total row)."""
-
-    name: str
-    sites_evaluated: int
-    both_called: int
-    both_unread: int
-    only_file1_called: int
-    only_file2_called: int
-    exact_matches: int
-    partial_matches: int
-    mismatches: int
-    non_snv_skipped: int
-    insertion_matches: int
-    insertion_mismatches: int
-
-    @property
-    def matching_pct(self) -> float | None:
-        return (
-            (100.0 * self.exact_matches / self.both_called)
-            if self.both_called > 0
-            else None
-        )
-
-    @property
-    def allele_concordance_pct(self) -> float | None:
-        if self.both_called <= 0:
-            return None
-        shared = 2 * self.exact_matches + self.partial_matches
-        return 100.0 * shared / (2 * self.both_called)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "sites_evaluated": self.sites_evaluated,
-            "both_called": self.both_called,
-            "both_unread": self.both_unread,
-            "only_file1_called": self.only_file1_called,
-            "only_file2_called": self.only_file2_called,
-            "exact_matches": self.exact_matches,
-            "partial_matches": self.partial_matches,
-            "mismatches": self.mismatches,
-            "non_snv_skipped": self.non_snv_skipped,
-            "insertion_matches": self.insertion_matches,
-            "insertion_mismatches": self.insertion_mismatches,
-            "matching_pct": round(self.matching_pct, 4)
-            if self.matching_pct is not None
-            else None,
-            "allele_concordance_pct": round(self.allele_concordance_pct, 4)
-            if self.allele_concordance_pct is not None
-            else None,
-        }
-
-
-@dataclass(frozen=True)
-class DfastaCompareSummary:
-    """Complete result of :func:`compare_dfasta_files`."""
-
-    mode: str  # "dfasta_vs_dfasta" or "dfasta_vs_microarray"
-    file1: CompareFileSummary
-    file2: CompareFileSummary
-    region: str | None
-    build_mismatch: bool
-    warnings: tuple[str, ...]
-    totals: CompareContigStats
-    contigs: tuple[CompareContigStats, ...]
-    mismatches: tuple[CompareMismatch, ...]
-    mismatches_truncated: bool
-    mismatches_file: str | None = None
-
-    def with_mismatches_file(self, filename: str) -> DfastaCompareSummary:
-        return DfastaCompareSummary(
-            mode=self.mode,
-            file1=self.file1,
-            file2=self.file2,
-            region=self.region,
-            build_mismatch=self.build_mismatch,
-            warnings=self.warnings,
-            totals=self.totals,
-            contigs=self.contigs,
-            mismatches=self.mismatches,
-            mismatches_truncated=self.mismatches_truncated,
-            mismatches_file=filename,
-        )
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "mode": self.mode,
-            "file1": self.file1.to_dict(),
-            "file2": self.file2.to_dict(),
-            "region": self.region,
-            "build_mismatch": self.build_mismatch,
-            "warnings": list(self.warnings),
-            "totals": self.totals.to_dict(),
-            "contigs": [c.to_dict() for c in self.contigs],
-            "mismatches_recorded": len(self.mismatches),
-            "mismatches_truncated": self.mismatches_truncated,
-            "mismatches_file": self.mismatches_file,
-        }
-
-
-class _ContigAcc:
-    __slots__ = (
-        "name",
-        "sites_evaluated",
-        "both_called",
-        "both_unread",
-        "only_file1_called",
-        "only_file2_called",
-        "exact_matches",
-        "partial_matches",
-        "mismatches",
-        "non_snv_skipped",
-        "insertion_matches",
-        "insertion_mismatches",
-    )
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-        self.sites_evaluated = 0
-        self.both_called = 0
-        self.both_unread = 0
-        self.only_file1_called = 0
-        self.only_file2_called = 0
-        self.exact_matches = 0
-        self.partial_matches = 0
-        self.mismatches = 0
-        self.non_snv_skipped = 0
-        self.insertion_matches = 0
-        self.insertion_mismatches = 0
-
-    def freeze(self) -> CompareContigStats:
-        return CompareContigStats(
-            name=self.name,
-            sites_evaluated=self.sites_evaluated,
-            both_called=self.both_called,
-            both_unread=self.both_unread,
-            only_file1_called=self.only_file1_called,
-            only_file2_called=self.only_file2_called,
-            exact_matches=self.exact_matches,
-            partial_matches=self.partial_matches,
-            mismatches=self.mismatches,
-            non_snv_skipped=self.non_snv_skipped,
-            insertion_matches=self.insertion_matches,
-            insertion_mismatches=self.insertion_mismatches,
-        )
-
-
-def _classify_pair(a1: tuple[str, str], a2: tuple[str, str]) -> str:
-    """Return ``exact_match``, ``partial_match``, or ``mismatch`` for two allele pairs."""
-    s1 = tuple(sorted(a1))
-    s2 = tuple(sorted(a2))
-    if s1 == s2:
-        return "exact_match"
-    # Unordered multiset overlap: 1 shared allele -> partial_match, 0 -> mismatch.
-    if s1[0] == s2[0] or s1[0] == s2[1] or s1[1] == s2[0] or s1[1] == s2[1]:
-        return "partial_match"
-    return "mismatch"
-
-
-def _insertion_key(ins: InsertionContig | None) -> str:
+def _insertion_key(ins: InsertionContig | None, *, anchored: bool = False) -> str:
     if ins is None:
         return ""
-    if ins.anchor_alleles is not None:
-        return "/".join(sorted(ins.anchor_alleles))
+    if anchored and ins.anchor_alleles is not None:
+        return "/".join(_normalize_allele_pair(ins.anchor_alleles))
     if ins.alleles is not None:
-        return "/".join(sorted(ins.alleles))
-    return ins.seq.upper()
+        return "/".join(_normalize_allele_pair(ins.alleles))
+    if ins.anchor_alleles is not None:
+        return "/".join(
+            _normalize_allele_pair(
+                (ins.anchor_alleles[0][1:], ins.anchor_alleles[1][1:])
+            )
+        )
+    return "/".join(_normalize_allele_pair(decode_insertion_seq(ins.seq)))
 
 
 def _compare_equal_chunk(
@@ -247,8 +82,8 @@ def _compare_equal_chunk(
     chrom: str,
     chunk: str,
     start1: int,
-    ins1: dict[int, InsertionContig],
-    ins2: dict[int, InsertionContig],
+    ins1_get: Callable[[int], InsertionContig | None],
+    ins2_get: Callable[[int], InsertionContig | None],
     records: list[CompareMismatch],
     max_mismatches: int,
     truncated_flag: list[bool],
@@ -259,31 +94,44 @@ def _compare_equal_chunk(
     acc.both_unread += n_cnt
     acc.both_called += len(chunk) - n_cnt
     acc.exact_matches += len(chunk) - n_cnt
-    # Even when main sequence chars match, lowercase insertion anchors may have different inserted sequences.
-    if not chunk.isupper():
-        for idx, ch in enumerate(chunk):
-            if ch in INSERTION_FLAG_LOWER:
-                pos1 = start1 + idx
-                k1 = _insertion_key(ins1.get(pos1))
-                k2 = _insertion_key(ins2.get(pos1))
-                if k1 == k2:
-                    acc.insertion_matches += 1
-                else:
-                    acc.insertion_mismatches += 1
-                    if len(records) < max_mismatches:
-                        records.append(
-                            CompareMismatch(
-                                chrom=chrom,
-                                pos=pos1,
-                                rsid=".",
-                                kind="insertion",
-                                file1_call=f"{ch}+{k1 or '?'}",
-                                file2_call=f"{ch}+{k2 or '?'}",
-                                category="insertion_mismatch",
-                            )
+    if _LOWER_INS_RE.search(chunk):
+        for match in _LOWER_INS_RE.finditer(chunk):
+            pos1 = start1 + match.start()
+            i1 = ins1_get(pos1)
+            i2 = ins2_get(pos1)
+            if i1 is None and i2 is None:
+                continue
+            both_anchored = (
+                i1 is not None
+                and i2 is not None
+                and i1.anchor_alleles is not None
+                and i2.anchor_alleles is not None
+            )
+            k1 = _insertion_key(i1, anchored=both_anchored)
+            k2 = _insertion_key(i2, anchored=both_anchored)
+            if i1 is not None and i2 is not None and k1 == k2:
+                acc.insertion_matches += 1
+            else:
+                acc.insertion_mismatches += 1
+                ch = match.group(0)
+                if len(records) < max_mismatches:
+                    records.append(
+                        CompareMismatch(
+                            chrom=chrom,
+                            pos=pos1,
+                            rsid=".",
+                            kind="insertion",
+                            file1_call=f"{ch}+{k1 or '?'}" if i1 is not None else ch,
+                            file2_call=f"{ch}+{k2 or '?'}" if i2 is not None else ch,
+                            category="insertion_mismatch"
+                            if (i1 is not None and i2 is not None)
+                            else (
+                                "only_file1_ins" if i1 is not None else "only_file2_ins"
+                            ),
                         )
-                    else:
-                        truncated_flag[0] = True
+                    )
+                else:
+                    truncated_flag[0] = True
 
 
 def _compare_diff_chunk(
@@ -292,8 +140,8 @@ def _compare_diff_chunk(
     seq1: str,
     seq2: str,
     start1: int,
-    ins1: dict[int, InsertionContig],
-    ins2: dict[int, InsertionContig],
+    ins1_get: Callable[[int], InsertionContig | None],
+    ins2_get: Callable[[int], InsertionContig | None],
     records: list[CompareMismatch],
     max_mismatches: int,
     truncated_flag: list[bool],
@@ -309,8 +157,8 @@ def _compare_diff_chunk(
                 chrom,
                 s1,
                 start1 + offset,
-                ins1,
-                ins2,
+                ins1_get,
+                ins2_get,
                 records,
                 max_mismatches,
                 truncated_flag,
@@ -340,32 +188,44 @@ def _compare_diff_chunk(
                 p1 = decode_diploid_base(u1)
                 p2 = decode_diploid_base(u2)
                 cat = _classify_pair(p1, p2)
-                if cat == "partial_match":
-                    acc.partial_matches += 1
+                if cat == "exact_match":
+                    acc.exact_matches += 1
                 else:
-                    acc.mismatches += 1
-                if len(records) < max_mismatches:
-                    records.append(
-                        CompareMismatch(
-                            chrom=chrom,
-                            pos=pos1,
-                            rsid=".",
-                            kind="snv_or_del",
-                            file1_call=f"{c1} ({p1[0]}/{p1[1]})",
-                            file2_call=f"{c2} ({p2[0]}/{p2[1]})",
-                            category=cat,
+                    if cat == "partial_match":
+                        acc.partial_matches += 1
+                    else:
+                        acc.mismatches += 1
+                    if len(records) < max_mismatches:
+                        records.append(
+                            CompareMismatch(
+                                chrom=chrom,
+                                pos=pos1,
+                                rsid=".",
+                                kind="snv_or_del",
+                                file1_call=f"{c1} ({p1[0]}/{p1[1]})",
+                                file2_call=f"{c2} ({p2[0]}/{p2[1]})",
+                                category=cat,
+                            )
                         )
-                    )
-                else:
-                    truncated_flag[0] = True
+                    else:
+                        truncated_flag[0] = True
 
-            # Insertion comparison when either file has a lowercase insertion anchor.
             h1 = c1 in INSERTION_FLAG_LOWER
             h2 = c2 in INSERTION_FLAG_LOWER
             if h1 or h2:
-                k1 = _insertion_key(ins1.get(pos1)) if h1 else ""
-                k2 = _insertion_key(ins2.get(pos1)) if h2 else ""
-                if h1 and h2 and k1 == k2:
+                i1 = ins1_get(pos1) if h1 else None
+                i2 = ins2_get(pos1) if h2 else None
+                if h1 and h2 and i1 is None and i2 is None:
+                    continue
+                both_anchored = (
+                    i1 is not None
+                    and i2 is not None
+                    and i1.anchor_alleles is not None
+                    and i2.anchor_alleles is not None
+                )
+                k1 = _insertion_key(i1, anchored=both_anchored) if h1 else ""
+                k2 = _insertion_key(i2, anchored=both_anchored) if h2 else ""
+                if h1 and h2 and i1 is not None and i2 is not None and k1 == k2:
                     acc.insertion_matches += 1
                 else:
                     acc.insertion_mismatches += 1
@@ -381,13 +241,113 @@ def _compare_diff_chunk(
                                 pos=pos1,
                                 rsid=".",
                                 kind="insertion",
-                                file1_call=f"{c1}+{k1}" if h1 else c1,
-                                file2_call=f"{c2}+{k2}" if h2 else c2,
+                                file1_call=f"{c1}+{k1 or '?'}" if h1 else c1,
+                                file2_call=f"{c2}+{k2 or '?'}" if h2 else c2,
                                 category=cat_ins,
                             )
                         )
                     else:
                         truncated_flag[0] = True
+
+
+def _compare_contig_chunks(
+    acc: _ContigAcc,
+    chrom: str,
+    fetch1: Callable[[int, int], str],
+    fetch2: Callable[[int, int], str],
+    ins1_get: Callable[[int], InsertionContig | None],
+    ins2_get: Callable[[int], InsertionContig | None],
+    start1: int,
+    end1: int,
+    mismatches: list[CompareMismatch],
+    max_mismatches: int,
+    truncated_flag: list[bool],
+) -> None:
+    pos = start1
+    while pos <= end1:
+        chunk_end = min(pos + _CHUNK_SIZE - 1, end1)
+        s1 = fetch1(pos, chunk_end)
+        s2 = fetch2(pos, chunk_end)
+        if s1 == s2:
+            _compare_equal_chunk(
+                acc,
+                chrom,
+                s1,
+                pos,
+                ins1_get,
+                ins2_get,
+                mismatches,
+                max_mismatches,
+                truncated_flag,
+            )
+        else:
+            _compare_diff_chunk(
+                acc,
+                chrom,
+                s1,
+                s2,
+                pos,
+                ins1_get,
+                ins2_get,
+                mismatches,
+                max_mismatches,
+                truncated_flag,
+            )
+        pos = chunk_end + 1
+
+
+def _indexed_ins_getter(
+    reader: DiploidFastaReader, chrom: str
+) -> Callable[[int], InsertionContig | None]:
+    positions = {pos1 for (ins_c, pos1) in reader.insertion_index if ins_c == chrom}
+    if not positions:
+        return lambda _pos1: None
+
+    def _get(pos1: int) -> InsertionContig | None:
+        if pos1 not in positions:
+            return None
+        return reader.fetch_insertion(chrom, pos1)
+
+    return _get
+
+
+def _bounds_for_region(
+    len1: int,
+    len2: int,
+    contig_label: str,
+    region: str | None,
+    req_start1: int,
+    req_end1: int | None,
+    warnings: list[str],
+) -> tuple[int, int]:
+    if len1 != len2:
+        warnings.append(
+            f"Contig '{contig_label}' length differs ({len1:,} vs {len2:,} bp); "
+            f"comparing overlapping prefix {min(len1, len2):,} bp."
+        )
+    max_len = min(len1, len2)
+    if region is None:
+        return 1, max_len
+    hi = max_len if req_end1 is None else min(req_end1, max_len)
+    if req_start1 < 1 or req_start1 > hi:
+        raise WGSExtractError(f"Invalid region bounds '{region}'.")
+    return req_start1, hi
+
+
+def _compare_indexed_slice(
+    reader: DiploidFastaReader, entry: FaiEntry
+) -> Callable[[int, int], str]:
+    def _slice(start1: int, end1: int) -> str:
+        return reader.fetch_raw_slice(entry, start1 - 1, end1)
+
+    return _slice
+
+
+def _compare_mem_slice(seq: str) -> Callable[[int, int], str]:
+    def _slice(start1: int, end1: int) -> str:
+        return seq[start1 - 1 : end1]
+
+    return _slice
 
 
 def _compare_dfasta_pair(
@@ -417,147 +377,185 @@ def _compare_dfasta_pair(
             build=r2.build,
             reference_code=r2.reference_code,
         )
-        b1 = canonical_build(r1.build or "") if r1.build else None
-        b2 = canonical_build(r2.build or "") if r2.build else None
+        b1 = build_key(r1.build)
+        b2 = build_key(r2.build)
         build_mismatch = bool(b1 and b2 and b1 != b2)
         if build_mismatch:
             warnings.append(
                 f"Reference builds differ ({r1.build} vs {r2.build}); coordinates may not align."
             )
 
+        reg_raw_c = ""
+        reg_start1 = 1
+        reg_end1: int | None = None
+        if region:
+            known = set(r1.main_contigs) or set(r2.main_contigs)
+            reg_raw_c, reg_start1, reg_end1 = parse_region_spec(
+                region, known_contigs=known
+            )
+
         if r1.indexed and r2.indexed:
-            # Indexed comparison: supports --region directly and chunked low-RAM streaming.
-            contig_pairs: list[tuple[str, str, int, int]] = []
+            pairs: list[tuple[str, str, int, int]] = []
             if region:
-                raw_c, start1, end1 = parse_region_spec(
-                    region, known_contigs=set(r1.main_contigs)
-                )
-                c1 = r1.resolve_contig(raw_c)
-                c2 = r2.resolve_contig(raw_c)
+                c1 = r1.resolve_contig(reg_raw_c)
+                c2 = r2.resolve_contig(reg_raw_c)
                 if c1 is None or c2 is None:
                     raise WGSExtractError(
-                        f"Region contig '{raw_c}' is not present in both dFASTA files."
+                        f"Region contig '{reg_raw_c}' is not present in both dFASTA files."
                     )
-                e1 = r1.main_contigs[c1]
-                e2 = r2.main_contigs[c2]
-                max_len = min(e1.length, e2.length)
-                hi = max_len if end1 is None else min(end1, max_len)
-                if start1 < 1 or start1 > hi:
-                    raise WGSExtractError(f"Invalid region bounds '{region}'.")
-                contig_pairs.append((c1, c2, start1, hi))
+                s1_p, e1_p = _bounds_for_region(
+                    r1.main_contigs[c1].length,
+                    r2.main_contigs[c2].length,
+                    c1,
+                    region,
+                    reg_start1,
+                    reg_end1,
+                    warnings,
+                )
+                pairs.append((c1, c2, s1_p, e1_p))
             else:
-                for c1, e1 in r1.main_contigs.items():
+                for c1, ent1 in r1.main_contigs.items():
                     c2 = r2.resolve_contig(c1)
                     if c2 is None:
                         continue
-                    e2 = r2.main_contigs[c2]
-                    if e1.length != e2.length:
-                        warnings.append(
-                            f"Contig '{c1}' length differs ({e1.length:,} vs {e2.length:,} bp); "
-                            f"comparing overlapping prefix {min(e1.length, e2.length):,} bp."
-                        )
-                    contig_pairs.append((c1, c2, 1, min(e1.length, e2.length)))
-
-            for c1, c2, start1, end1 in contig_pairs:
-                acc = _ContigAcc(c1)
-                e1 = r1.main_contigs[c1]
-                e2 = r2.main_contigs[c2]
-                pos = start1
-                while pos <= end1:
-                    chunk_end = min(pos + _CHUNK_SIZE - 1, end1)
-                    s1 = r1.fetch_raw_slice(e1, pos - 1, chunk_end)
-                    s2 = r2.fetch_raw_slice(e2, pos - 1, chunk_end)
-                    ins1: dict[int, InsertionContig] = {}
-                    ins2: dict[int, InsertionContig] = {}
-                    if not s1.isupper():
-                        for idx, ch in enumerate(s1):
-                            if ch in INSERTION_FLAG_LOWER:
-                                p = pos + idx
-                                if ic := r1.fetch_insertion(c1, p):
-                                    ins1[p] = ic
-                    if not s2.isupper():
-                        for idx, ch in enumerate(s2):
-                            if ch in INSERTION_FLAG_LOWER:
-                                p = pos + idx
-                                if ic := r2.fetch_insertion(c2, p):
-                                    ins2[p] = ic
-                    if s1 == s2:
-                        _compare_equal_chunk(
-                            acc,
-                            c1,
-                            s1,
-                            pos,
-                            ins1,
-                            ins2,
-                            mismatches,
-                            max_mismatches,
-                            truncated_flag,
-                        )
-                    else:
-                        _compare_diff_chunk(
-                            acc,
-                            c1,
-                            s1,
-                            s2,
-                            pos,
-                            ins1,
-                            ins2,
-                            mismatches,
-                            max_mismatches,
-                            truncated_flag,
-                        )
-                    pos = chunk_end + 1
-                contig_accs.append(acc)
-        else:
-            # Unindexed streaming comparison.
-            if region:
-                raise WGSExtractError(
-                    "--region requires indexed .dfna files (.fai, plus .gzi for .dfna.gz)."
-                )
-            seqs2: dict[str, tuple[str, dict[int, InsertionContig]]] = {}
-            for hdr2, seq2, ins2 in r2.iter_contigs():
-                seqs2[hdr2.name] = (seq2, ins2)
-            names2 = list(seqs2)
-            for hdr1, seq1, ins1 in r1.iter_contigs():
-                c2 = match_chromosome_name(hdr1.name, names2)
-                if c2 is None:
-                    continue
-                seq2, ins2 = seqs2[c2]
-                if len(seq1) != len(seq2):
-                    warnings.append(
-                        f"Contig '{hdr1.name}' length differs ({len(seq1):,} vs {len(seq2):,} bp)."
+                    s1_p, e1_p = _bounds_for_region(
+                        ent1.length,
+                        r2.main_contigs[c2].length,
+                        c1,
+                        None,
+                        1,
+                        None,
+                        warnings,
                     )
-                ov = min(len(seq1), len(seq2))
-                acc = _ContigAcc(hdr1.name)
-                for offset in range(0, ov, _CHUNK_SIZE):
-                    s1 = seq1[offset : offset + _CHUNK_SIZE]
-                    s2 = seq2[offset : offset + _CHUNK_SIZE]
-                    if s1 == s2:
-                        _compare_equal_chunk(
-                            acc,
-                            hdr1.name,
-                            s1,
-                            offset + 1,
-                            ins1,
-                            ins2,
-                            mismatches,
-                            max_mismatches,
-                            truncated_flag,
-                        )
-                    else:
-                        _compare_diff_chunk(
-                            acc,
-                            hdr1.name,
-                            s1,
-                            s2,
-                            offset + 1,
-                            ins1,
-                            ins2,
-                            mismatches,
-                            max_mismatches,
-                            truncated_flag,
-                        )
+                    pairs.append((c1, c2, s1_p, e1_p))
+
+            for c1, c2, s1_p, e1_p in pairs:
+                acc = _ContigAcc(c1)
+                _compare_contig_chunks(
+                    acc,
+                    c1,
+                    _compare_indexed_slice(r1, r1.main_contigs[c1]),
+                    _compare_indexed_slice(r2, r2.main_contigs[c2]),
+                    _indexed_ins_getter(r1, c1),
+                    _indexed_ins_getter(r2, c2),
+                    s1_p,
+                    e1_p,
+                    mismatches,
+                    max_mismatches,
+                    truncated_flag,
+                )
                 contig_accs.append(acc)
+        elif r1.indexed or r2.indexed:
+            idx_r, stream_r = (r1, r2) if r1.indexed else (r2, r1)
+            r1_is_idx = r1.indexed
+            target_idx_c = idx_r.resolve_contig(reg_raw_c) if region else None
+            if region and target_idx_c is None:
+                raise WGSExtractError(
+                    f"Region contig '{reg_raw_c}' is not present in '{Path(idx_r.path).name}'."
+                )
+            matched_region = False
+            for hdr_s, seq_s, ins_s in stream_r.iter_contigs():
+                idx_c = idx_r.resolve_contig(hdr_s.name)
+                if idx_c is None:
+                    continue
+                if region and idx_c != target_idx_c:
+                    continue
+                matched_region = True
+                ent_i = idx_r.main_contigs[idx_c]
+                label = idx_c if r1_is_idx else hdr_s.name
+                len1, len2 = (
+                    (ent_i.length, len(seq_s))
+                    if r1_is_idx
+                    else (len(seq_s), ent_i.length)
+                )
+                s1_p, e1_p = _bounds_for_region(
+                    len1, len2, label, region, reg_start1, reg_end1, warnings
+                )
+                acc = _ContigAcc(label)
+                idx_slice = _compare_indexed_slice(idx_r, ent_i)
+                mem_slice = _compare_mem_slice(seq_s)
+                idx_ins = _indexed_ins_getter(idx_r, idx_c)
+                _compare_contig_chunks(
+                    acc,
+                    label,
+                    idx_slice if r1_is_idx else mem_slice,
+                    mem_slice if r1_is_idx else idx_slice,
+                    idx_ins if r1_is_idx else ins_s.get,
+                    ins_s.get if r1_is_idx else idx_ins,
+                    s1_p,
+                    e1_p,
+                    mismatches,
+                    max_mismatches,
+                    truncated_flag,
+                )
+                contig_accs.append(acc)
+                if region:
+                    break
+            if region and not matched_region:
+                raise WGSExtractError(
+                    f"Region contig '{reg_raw_c}' is not present in both dFASTA files."
+                )
+        else:
+            # Lockstep streaming over two unindexed dFASTA files: only buffers contigs
+            # encountered out of order until consumed.
+            iter2 = r2.iter_contigs()
+            pending2: dict[str, tuple[str, dict[int, InsertionContig]]] = {}
+            exhausted2 = False
+            matched_region = False
+            for hdr1, seq1, ins1 in r1.iter_contigs():
+                if region and match_chromosome_name(reg_raw_c, [hdr1.name]) is None:
+                    continue
+                match2 = match_chromosome_name(hdr1.name, pending2)
+                if match2 is not None:
+                    seq2, ins2 = pending2.pop(match2)
+                else:
+                    seq2 = ""
+                    ins2 = {}
+                    found = False
+                    while not exhausted2:
+                        try:
+                            hdr2, candidate_seq2, candidate_ins2 = next(iter2)
+                        except StopIteration:
+                            exhausted2 = True
+                            break
+                        if match_chromosome_name(hdr1.name, [hdr2.name]) is not None:
+                            seq2, ins2 = candidate_seq2, candidate_ins2
+                            found = True
+                            break
+                        pending2[hdr2.name] = (candidate_seq2, candidate_ins2)
+                    if not found:
+                        continue
+                matched_region = True
+                s1_p, e1_p = _bounds_for_region(
+                    len(seq1),
+                    len(seq2),
+                    hdr1.name,
+                    region,
+                    reg_start1,
+                    reg_end1,
+                    warnings,
+                )
+                acc = _ContigAcc(hdr1.name)
+                _compare_contig_chunks(
+                    acc,
+                    hdr1.name,
+                    _compare_mem_slice(seq1),
+                    _compare_mem_slice(seq2),
+                    ins1.get,
+                    ins2.get,
+                    s1_p,
+                    e1_p,
+                    mismatches,
+                    max_mismatches,
+                    truncated_flag,
+                )
+                contig_accs.append(acc)
+                if region:
+                    break
+            if region and not matched_region:
+                raise WGSExtractError(
+                    f"Region contig '{reg_raw_c}' is not present in both dFASTA files."
+                )
 
     frozen = tuple(acc.freeze() for acc in contig_accs)
     totals = _sum_contigs(frozen)
@@ -572,218 +570,6 @@ def _compare_dfasta_pair(
         contigs=frozen,
         mismatches=tuple(mismatches),
         mismatches_truncated=truncated_flag[0],
-    )
-
-
-def _microarray_alleles(genotype: str) -> tuple[str, str] | None:
-    """Decode a normalized microarray SNV genotype (e.g. 'AG', 'A', '--') into a pair."""
-    gt = genotype.strip().upper()
-    if not gt or gt in {"--", "00", "NN", "-", "0", "N"}:
-        return None
-    if len(gt) == 1 and gt in SNV_BASES:
-        return (gt, gt)
-    if len(gt) == 2 and gt[0] in SNV_BASES and gt[1] in SNV_BASES:
-        return (gt[0], gt[1])
-    return None
-
-
-def _compare_dfasta_and_microarray(
-    dfna_path: Path,
-    chip_path: Path,
-    *,
-    dfna_is_first: bool,
-    region: str | None,
-    max_mismatches: int,
-    template_roots: list[str] | None,
-) -> DfastaCompareSummary:
-    warnings: list[str] = []
-    mismatches: list[CompareMismatch] = []
-    truncated_flag = [False]
-
-    parsed_chip = parse_raw_file(chip_path, template_roots=template_roots or [])
-    chip_info = CompareFileSummary(
-        filename=chip_path.name,
-        kind="microarray",
-        sample=chip_path.stem,
-        build=parsed_chip.build,
-        reference_code=None,
-        vendor=parsed_chip.vendor_version,
-    )
-
-    with DiploidFastaReader(dfna_path) as reader:
-        dfna_info = CompareFileSummary(
-            filename=dfna_path.name,
-            kind="dfasta",
-            sample=reader.sample,
-            build=reader.build,
-            reference_code=reader.reference_code,
-        )
-        b_dfna = canonical_build(reader.build or "") if reader.build else None
-        b_chip = canonical_build(parsed_chip.build or "") if parsed_chip.build else None
-        build_mismatch = bool(b_dfna and b_chip and b_dfna != b_chip)
-        if build_mismatch:
-            warnings.append(
-                f"Reference builds differ ({reader.build} vs {parsed_chip.build}); "
-                "positional comparison across builds is unreliable."
-            )
-
-        # Filter chip markers by optional --region.
-        region_chrom: str | None = None
-        region_start1 = 1
-        region_end1: int | None = None
-        if region:
-            known = set(reader.main_contigs)
-            raw_c, region_start1, region_end1 = parse_region_spec(
-                region, known_contigs=known
-            )
-            region_chrom = reader.resolve_contig(raw_c) if known else raw_c
-
-        chip_rows: list[tuple[str, int, str, str]] = []
-        for rsid, _raw_chrom, norm_chrom, pos, raw_gt in parsed_chip.rows:
-            if pos <= 0:
-                continue
-            if region_chrom is not None:
-                matched = (
-                    reader.resolve_contig(norm_chrom)
-                    if reader.main_contigs
-                    else norm_chrom
-                )
-                if matched != region_chrom:
-                    continue
-                if pos < region_start1:
-                    continue
-                if region_end1 is not None and pos > region_end1:
-                    continue
-            gt_adj = normalize_strand_for_ref(
-                raw_gt.strip().upper(),
-                parsed_chip.strand_quirks.get((rsid, norm_chrom, pos)),
-            )
-            chip_rows.append((norm_chrom, pos, rsid, gt_adj))
-
-        # Fetch dFASTA calls at all chip coordinates.
-        site_calls: dict[tuple[str, int], SiteCall] = {}
-        if reader.indexed:
-            site_calls = reader.fetch_sites(
-                [(chrom, pos) for chrom, pos, _, _ in chip_rows],
-                include_insertions=False,
-            )
-        else:
-            needed: dict[str, set[int]] = {}
-            for chrom, pos, _, _ in chip_rows:
-                needed.setdefault(chrom, set()).add(pos)
-            for hdr, seq, _ins in reader.iter_contigs():
-                for raw_c, positions in needed.items():
-                    if match_chromosome_name(raw_c, [hdr.name]) is None:
-                        continue
-                    for pos in positions:
-                        if 1 <= pos <= len(seq):
-                            ch = seq[pos - 1]
-                            site_calls[(raw_c, pos)] = SiteCall(
-                                chrom=hdr.name,
-                                pos=pos,
-                                code=ch,
-                                alleles=decode_diploid_base(ch),
-                                has_insertion=ch in INSERTION_FLAG_LOWER,
-                                insertion=None,
-                            )
-
-        accs_by_chrom: dict[str, _ContigAcc] = {}
-        for chrom, pos, rsid, raw_gt in chip_rows:
-            acc = accs_by_chrom.get(chrom)
-            if acc is None:
-                acc = _ContigAcc(chrom)
-                accs_by_chrom[chrom] = acc
-
-            call = site_calls.get((chrom, pos))
-            if call is None:
-                continue
-            acc.sites_evaluated += 1
-
-            # Non-SNV microarray alleles (I/D) or dFASTA deletions/insertions at SNP probes.
-            chip_gt_u = raw_gt.strip().upper()
-            chip_nocall = chip_gt_u in {"", "--", "00", "NN", "-", "0", "N"}
-            chip_pair = None if chip_nocall else _microarray_alleles(chip_gt_u)
-            dfna_non_snv = (
-                call.upper_code in DELETION_CHARS or call.has_insertion
-            ) and not call.is_unread
-
-            if (not chip_nocall and chip_pair is None) or dfna_non_snv:
-                acc.non_snv_skipped += 1
-                continue
-
-            dfna_unread = call.is_unread
-            if dfna_unread and chip_nocall:
-                acc.both_unread += 1
-                continue
-            if dfna_unread:
-                if dfna_is_first:
-                    acc.only_file2_called += 1
-                else:
-                    acc.only_file1_called += 1
-                continue
-            if chip_nocall or chip_pair is None:
-                if dfna_is_first:
-                    acc.only_file1_called += 1
-                else:
-                    acc.only_file2_called += 1
-                continue
-
-            acc.both_called += 1
-            cat = _classify_pair(call.alleles, chip_pair)
-            if cat == "exact_match":
-                acc.exact_matches += 1
-            else:
-                if cat == "partial_match":
-                    acc.partial_matches += 1
-                else:
-                    acc.mismatches += 1
-                if len(records := mismatches) < max_mismatches:
-                    d_str = f"{call.code} ({call.alleles[0]}/{call.alleles[1]})"
-                    c_str = raw_gt
-                    records.append(
-                        CompareMismatch(
-                            chrom=chrom,
-                            pos=pos,
-                            rsid=rsid,
-                            kind="microarray_site",
-                            file1_call=d_str if dfna_is_first else c_str,
-                            file2_call=c_str if dfna_is_first else d_str,
-                            category=cat,
-                        )
-                    )
-                else:
-                    truncated_flag[0] = True
-
-    frozen = tuple(acc.freeze() for acc in accs_by_chrom.values())
-    totals = _sum_contigs(frozen)
-    return DfastaCompareSummary(
-        mode="dfasta_vs_microarray",
-        file1=dfna_info if dfna_is_first else chip_info,
-        file2=chip_info if dfna_is_first else dfna_info,
-        region=region,
-        build_mismatch=build_mismatch,
-        warnings=tuple(warnings),
-        totals=totals,
-        contigs=frozen,
-        mismatches=tuple(mismatches),
-        mismatches_truncated=truncated_flag[0],
-    )
-
-
-def _sum_contigs(contigs: tuple[CompareContigStats, ...]) -> CompareContigStats:
-    return CompareContigStats(
-        name="all",
-        sites_evaluated=sum(c.sites_evaluated for c in contigs),
-        both_called=sum(c.both_called for c in contigs),
-        both_unread=sum(c.both_unread for c in contigs),
-        only_file1_called=sum(c.only_file1_called for c in contigs),
-        only_file2_called=sum(c.only_file2_called for c in contigs),
-        exact_matches=sum(c.exact_matches for c in contigs),
-        partial_matches=sum(c.partial_matches for c in contigs),
-        mismatches=sum(c.mismatches for c in contigs),
-        non_snv_skipped=sum(c.non_snv_skipped for c in contigs),
-        insertion_matches=sum(c.insertion_matches for c in contigs),
-        insertion_mismatches=sum(c.insertion_mismatches for c in contigs),
     )
 
 
