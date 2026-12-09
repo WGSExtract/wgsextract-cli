@@ -8,7 +8,7 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_resources import RefGtexParams
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
-from wgsextract_cli.core import annotation_resources, gtex_data, read_scope
+from wgsextract_cli.core import annotation_resources, gtex_data, online_only, read_scope
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
@@ -81,9 +81,12 @@ def _installer_assets(
 def _gtex_assets(params: RefGtexParams, root: str) -> set[Asset] | None:
     table = gtex_data.path(root, params.pairs)
     gtex_data.require_allowed(table)
+    receipt_path = gtex_data.receipt_path(table)
+    if not (online_only.may_read(table) and online_only.may_read(receipt_path)):
+        return None
     try:
         db = table.stat()
-        receipt = gtex_data.receipt_path(table).stat()
+        receipt = receipt_path.stat()
     except FileNotFoundError:
         release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
         return {Asset(params.COMMAND, (release["upstream_url"],))}

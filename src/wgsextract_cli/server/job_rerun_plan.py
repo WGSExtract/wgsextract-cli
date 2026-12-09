@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import (
     is_staging_link,
@@ -57,6 +58,7 @@ def describe_rerun(
     return public_download_plan(params_from_json(find(job.op), values), guard)
 
 
+@local_reads_only()
 def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     params = guard.check(params)
     try:
