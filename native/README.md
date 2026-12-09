@@ -1475,10 +1475,9 @@ all four executables, and publishes them when run with a `macos-aligners-N` tag.
 ## Benchmarking on GitHub runners
 
 `.github/workflows/aligner_bench.yml` times both aligners and checks their
-alignments on GitHub-hosted Macs. Standard arm64 runners (`macos-15`,
-`macos-26`, `macos-latest`) are virtual M1s with 3 cores and 7 GiB of RAM, so
-they also show how the aligners behave on small Macs. Run it from Actions >
-Aligner Bench, or:
+alignments on GitHub-hosted Macs. The standard arm64 runner (`macos-26`) is a
+virtual M1 with 3 cores and 7 GiB of RAM, so it also shows how the aligners
+behave on small Macs. Run it from Actions > Aligner Bench, or:
 
 ```bash
 gh workflow run aligner_bench.yml -f variants=main,my-branch -f tiers=small,medium \
@@ -1500,7 +1499,7 @@ gh run watch "$(gh run list --workflow aligner_bench.yml --limit 1 --json databa
   config, such as an out-of-memory kill, is reported but does not fail the job.
   `+ARG` passes an extra argument to the aligner's `mem` command; such runs
   are checked only against runs with the same arguments.
-- `runners`: runner labels; larger runners such as `macos-15-xlarge` work when
+- `runners`: runner labels; larger runners such as `macos-26-xlarge` work when
   the organisation pays for them.
 - `rounds`, `threads`, `balloon_mib` (RAM to wire for the whole job, to act
   like a smaller Mac; a runner can wire about 4.9 GiB), and timeouts.
