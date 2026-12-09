@@ -732,12 +732,7 @@ def _urllib_download(
                 use_cache,
             )
         return _finish_download(
-            url,
-            dest,
-            partial_dest,
-            commit,
-            checksum_hint,
-            use_cache,
+            url, dest, partial_dest, commit, checksum_hint, use_cache
         )
     except DownloadCancelled as e:
         logging.info(redact_urls(str(e), sources=(url,)))
@@ -755,11 +750,7 @@ def _urllib_download(
         if not permanent:
             raise ConnectionError(str(e)) from e
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
-    except (
-        OSError,
-        HTTPException,
-        WGSExtractError,
-    ) as e:
+    except (OSError, HTTPException, WGSExtractError) as e:
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
     return False
 

@@ -19,6 +19,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
+from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser as cli_parser
@@ -906,51 +907,6 @@ def _split_shell_tokens(rest: str) -> list[str]:
         return [tok.strip("\"'") for tok in rest.split() if tok.strip("\"'")]
 
 
-def _extract_ps_array_tokens(text: str, open_paren_index: int) -> list[str]:
-    """Extract top-level elements of a PowerShell ``@(...)`` array literal."""
-    depth = 1
-    i = open_paren_index + 1
-    n = len(text)
-    tokens: list[str] = []
-    while i < n and depth > 0:
-        ch = text[i]
-        if ch in ("'", '"'):
-            quote = ch
-            j = i + 1
-            while j < n:
-                if quote == '"' and text[j] == "`" and j + 1 < n:
-                    j += 2
-                    continue
-                if text[j] == quote:
-                    if quote == "'" and j + 1 < n and text[j + 1] == "'":
-                        j += 2
-                        continue
-                    break
-                j += 1
-            if depth == 1:
-                tokens.append(text[i + 1 : j])
-            i = j + 1
-            continue
-        if ch == "(":
-            if depth == 1:
-                tokens.append("<expr>")
-            depth += 1
-            i += 1
-            continue
-        if ch == ")":
-            depth -= 1
-            i += 1
-            continue
-        if depth == 1 and ch == "$":
-            m = re.match(r"\$[A-Za-z0-9_]+", text[i:])
-            if m:
-                tokens.append(m.group(0))
-                i += len(m.group(0))
-                continue
-        i += 1
-    return tokens
-
-
 def _is_cli_caller_file(rel: str) -> bool:
     return (
         rel.endswith((".ps1", ".sh"))
@@ -977,12 +933,12 @@ def _scan_cli_caller_text(
 
     if rel.endswith(".ps1"):
         for m in _PS_WRAPPER_PREFIX_RX.finditer(text):
-            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            tokens = extract_ps_array_tokens(text, m.end() - 1)
             if "wgsextract" in tokens:
                 tokens = tokens[tokens.index("wgsextract") + 1 :]
             hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
         for m in _PS_ARRAY_START_RX.finditer(text):
-            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            tokens = extract_ps_array_tokens(text, m.end() - 1)
             if "wgsextract" in tokens:
                 after = tokens[tokens.index("wgsextract") + 1 :]
                 hits.update(_check_cli_argv(after, retired_top, global_val_opts))

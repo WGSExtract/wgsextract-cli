@@ -57,8 +57,14 @@ SAMPLE: dict[str, tuple[str, ...]] = {
         "tests/test_managed_binaries.py",
     ),
     "src/wgsextract_cli/commands/_vep_rs_cache.py": ("tests/test_vep_rs.py",),
-    "scripts/ci_select_tests.py": ("tests/test_ci_selection.py",),
-    "scripts/ci_test_dependencies.py": ("tests/test_ci_changes.py",),
+    "scripts/ci_select_tests.py": (
+        "tests/test_ci_selection.py",
+        "tests/test_ci_scan_cache.py",
+    ),
+    "scripts/ci_test_dependencies.py": (
+        "tests/test_ci_changes.py",
+        "tests/test_ci_scan_cache.py",
+    ),
     "scripts/ci_moves.py": ("tests/test_ci_moves.py",),
 }
 MUTANTS_PER_MODULE = 10

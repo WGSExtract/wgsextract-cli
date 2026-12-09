@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import ast as ast
 import fnmatch as fnmatch
 import json as json
 import os as os
-import shutil
 import subprocess as subprocess
 import sys as sys
-from collections.abc import Iterator
 from pathlib import Path as Path
 from pathlib import PurePosixPath as PurePosixPath
 from typing import Any as Any
 
 import pytest as pytest
 
-from scripts import ci_scan_cache as ci_scan_cache
 from scripts import pr_checks_ready as pr_checks_ready
 from scripts.ci_changes import queue_test_targets as queue_test_targets
 from scripts.ci_changes import queue_windows_required as queue_windows_required
@@ -33,13 +29,12 @@ from scripts.ci_select_tests import select_tests as select_tests
 from scripts.ci_test_dependencies import DOCS_ONLY_SCRIPTS as DOCS_ONLY_SCRIPTS
 from scripts.ci_test_dependencies import DOCS_TEST_TARGETS as DOCS_TEST_TARGETS
 from scripts.ci_test_dependencies import GENERATED_DOCS, REPOSITORY_GUARD_TESTS, ROOT
-from scripts.ci_test_dependencies import TestInputs as RepositoryInputs
 from scripts.ci_test_dependencies import docs_test_targets as docs_test_targets
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
 from scripts.ci_test_dependencies import test_module_paths as repository_test_modules
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
-from tests.ci_routing_helpers import run_router, stage_router
+from tests.ci_routing_helpers import run_router, scans_repository, stage_router
 
 
 @pytest.fixture
@@ -403,84 +398,6 @@ def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
     ):
         assert path in inputs
         assert routes([path], repository=tmp_path)["cli"], path
-    # #2297: the same tests in a checkout without the imported module don't
-    # reuse the cached scan, whose filesystem answers no longer hold.
-    copy = tmp_path.parent / f"{tmp_path.name}-copy"
-    shutil.copytree(tmp_path, copy)
-    (copy / "gui/scripts/future.py").unlink()
-    assert "gui/scripts/future.py" not in referenced_inputs(copy)
-
-
-def test_2454_test_inputs_cache_revalidates_containment_across_checkouts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
-
-    # Identical test text naming an absolute path inside checkout `a`:
-    # scanning `b` first must not suppress `config.toml` in `a`, and scanning
-    # `a` first (or an ancestor checkout) must not leak its relative path.
-    checkout_a = (tmp_path / "a").resolve()
-    checkout_b = (tmp_path / "b").resolve()
-    target_a = checkout_a / "config.toml"
-    source_a = (
-        "from pathlib import Path\n"
-        f"CONFIG = Path({str(target_a)!r})\n"
-        "def test_reads():\n"
-        "    assert CONFIG.name == 'config.toml'\n"
-    )
-    for root in (checkout_a, checkout_b, tmp_path.resolve()):
-        (root / "tests").mkdir(parents=True, exist_ok=True)
-        (root / "tests" / "test_abs.py").write_text(source_a, encoding="utf-8")
-    target_a.write_text("", encoding="utf-8")
-
-    assert "config.toml" not in referenced_inputs(checkout_b)
-    assert "config.toml" in referenced_inputs(checkout_a)
-    assert "a/config.toml" in referenced_inputs(tmp_path)
-    assert "config.toml" not in referenced_inputs(tmp_path)
-
-    # Reverse order: scanning the containing checkout first must not leak into
-    # a sibling checkout that does not contain the absolute path.
-    checkout_c = (tmp_path / "c").resolve()
-    checkout_d = (tmp_path / "d").resolve()
-    target_c = checkout_c / "config.toml"
-    source_c = (
-        "from pathlib import Path\n"
-        f"CONFIG = Path({str(target_c)!r})\n"
-        "def test_reads():\n"
-        "    assert CONFIG.name == 'config.toml'\n"
-    )
-    for root in (checkout_c, checkout_d):
-        (root / "tests").mkdir(parents=True, exist_ok=True)
-        (root / "tests" / "test_abs.py").write_text(source_c, encoding="utf-8")
-    target_c.write_text("", encoding="utf-8")
-
-    assert "config.toml" in referenced_inputs(checkout_c)
-    assert "config.toml" not in referenced_inputs(checkout_d)
-
-    # Escaping the checkout root via `.parents` or `..` also depends on the
-    # checkout path and must not reuse another checkout's containment decision.
-    checkout_e = (tmp_path / "e").resolve()
-    checkout_f = (tmp_path / "f").resolve()
-    escape_source = (
-        "from pathlib import Path\n"
-        "ROOT = Path(__file__).resolve().parents[1]\n"
-        "SIBLING = Path(__file__).resolve().parents[2] / 'e' / 'other.toml'\n"
-        "DOTDOT = ROOT / '..' / 'e' / 'dotdot.toml'\n"
-        "def test_reads():\n"
-        "    assert SIBLING.name and DOTDOT.name\n"
-    )
-    for root in (checkout_e, checkout_f):
-        (root / "tests").mkdir(parents=True, exist_ok=True)
-        (root / "tests" / "test_escape.py").write_text(escape_source, encoding="utf-8")
-    (checkout_e / "other.toml").write_text("", encoding="utf-8")
-    (checkout_e / "dotdot.toml").write_text("", encoding="utf-8")
-
-    inputs_f = referenced_inputs(checkout_f)
-    assert "other.toml" not in inputs_f
-    assert "dotdot.toml" not in inputs_f
-    inputs_e = referenced_inputs(checkout_e)
-    assert "other.toml" in inputs_e
-    assert "dotdot.toml" in inputs_e
 
 
 def test_1326_drive_like_literals_never_stat_outside_the_repository(
@@ -934,80 +851,6 @@ def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> 
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
 
-def _scans_repository(test: Path, source: str) -> bool:
-    """os.walk, rglob, recursive glob or git ls-files over the repository root.
-
-    Known blind spots, none used in tests/ today: argument-less ``ROOT.walk()``,
-    bare ``walk(ROOT)`` after ``from os import walk``, ``os.walk(str(ROOT))``,
-    scans relative to the working directory, a ``ROOT`` imported from a helper,
-    scans inside ``async def``, scans delegated to helper modules or scripts and
-    an ``ls-files`` literal written with escapes or split across literals.
-    """
-    # Each scan below names walk/glob or the ls-files literal: skip the parse.
-    if not any(token in source for token in ("walk", "glob", "ls-files")):
-        return False
-    tree = ast.parse(source)
-    top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
-    resolver = RepositoryInputs(ROOT, test, tree, top_directories)
-    nodes = list(ast.walk(tree))
-    functions = {node.name: node for node in nodes if isinstance(node, ast.FunctionDef)}
-    calls = [node for node in nodes if isinstance(node, ast.Call)]
-    # Helper parameters that some call in the module binds to the repository root.
-    root_parameters = {
-        (call.func.id, parameter.arg)
-        for call in calls
-        if isinstance(call.func, ast.Name) and call.func.id in functions
-        for parameter, argument in zip(
-            functions[call.func.id].args.args, call.args, strict=False
-        )
-        if resolver.value(argument) == ROOT
-    }
-    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
-
-    def scopes(call: ast.Call) -> Iterator[str]:
-        """The module and each helper (by name) whose body holds ``call``."""
-        yield ""
-        node = parents.get(call)
-        while node is not None:
-            if isinstance(node, ast.FunctionDef) and functions[node.name] is node:
-                yield node.name
-            node = parents.get(node)
-
-    for call in calls:
-        function = call.func
-        keywords = {keyword.arg: keyword.value for keyword in call.keywords}
-        name = function.attr if isinstance(function, ast.Attribute) else ""
-        receiver = function.value if isinstance(function, ast.Attribute) else None
-        pattern = call.args[0] if call.args else None
-        recursive = not (
-            isinstance(pattern, ast.Constant)
-            and isinstance(pattern.value, str)
-            and "**" not in pattern.value
-        )
-        for scope in scopes(call):
-
-            def is_root(value: ast.AST | None, scope: str = scope) -> bool:
-                if isinstance(value, ast.Name) and (scope, value.id) in root_parameters:
-                    return True
-                return value is not None and resolver.value(value) == ROOT
-
-            if (
-                (name == "walk" and is_root(pattern))
-                or (name == "rglob" and is_root(receiver))
-                or (name == "glob" and recursive and is_root(receiver))
-                or (name in {"glob", "iglob"} and is_root(keywords.get("root_dir")))
-                or (
-                    is_root(keywords.get("cwd"))
-                    and any(
-                        isinstance(item, ast.Constant) and item.value == "ls-files"
-                        for item in ast.walk(call)
-                    )
-                )
-            ):
-                return True
-    return False
-
-
 _ROOT_SOURCE = "from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n"
 
 
@@ -1027,7 +870,7 @@ _ROOT_SOURCE = "from pathlib import Path\nROOT = Path(__file__).resolve().parent
 )
 def test_2425_repository_scan_detector(source: str, scans: bool) -> None:
     test = ROOT / "tests" / "test_synthetic.py"
-    assert _scans_repository(test, _ROOT_SOURCE + source) is scans
+    assert scans_repository(test, _ROOT_SOURCE + source) is scans
 
 
 def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
@@ -1035,7 +878,7 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
     scans = {
         test.relative_to(ROOT).as_posix()
         for test in repository_test_modules(ROOT)
-        if _scans_repository(test, test.read_text(encoding="utf-8"))
+        if scans_repository(test, test.read_text(encoding="utf-8"))
     }
     assert "tests/test_command_renames.py" in scans
     assert scans <= set(REPOSITORY_GUARD_TESTS), (

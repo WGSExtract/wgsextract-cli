@@ -38,6 +38,7 @@ CI_TESTS = (
     "tests/test_ci_bugfix_verdict.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
+    "tests/test_ci_scan_cache.py",
     "tests/test_ci_selection.py",
     "tests/test_ci_repository_paths.py",
     "tests/test_ci_pr_metadata.py",
@@ -76,7 +77,9 @@ CI_TESTS = (
     "tests/test_maintainer_downloads.py",
     NATIVE_UPSTREAM_TEST,
 )
-CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
+CI_TEST_HELPERS = frozenset(
+    {"tests/ci_certify_helpers.py", "tests/ci_routing_helpers.py"}
+)
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
 REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"
 REMOTE_CERTIFICATION_INPUTS = {
