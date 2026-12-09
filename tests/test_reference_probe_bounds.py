@@ -413,9 +413,9 @@ def test_2291_an_unconfirmed_reference_names_every_online_only_fasta_it_may_use(
     # The estimate warns before submission, and the GUI's consent dialog
     # handles the 409 that names the file.
     submission = _submission(tmp_path, bam)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "bam/to-cram", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert {(row["code"], row["field"], row.get("path")) for row in diagnostics} >= {
         ("input_online_only", "ref", str(genomes / "b.fa"))
     }
@@ -444,9 +444,9 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
 
     # It may name any file, so its online-only files can't be named either.
     submission = _submission(tmp_path, bam)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "bam/to-cram", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert ("reference_unconfirmed", "warning", str(manifest)) in {
         (row["code"], row["severity"], row.get("path")) for row in diagnostics
     }
@@ -541,9 +541,9 @@ def test_2291_realign_discloses_the_default_library_fasta_decoding_its_cram(
     assert readiness.fasta == fasta
     submission = _submission(tmp_path, cram, "reads/realign")
     assert ("input_ref", fasta) in submission.online_only_fields
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "reads/realign", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert "reference_unconfirmed" not in {row["code"] for row in diagnostics}
     with pytest.raises(RequestError) as refused:
         submission.require_admissible()
@@ -643,9 +643,9 @@ def test_2291_realign_warns_and_discloses_both_fastas_when_its_ref_has_no_dict(
     assert readiness.needs_checksums == Path(reference_dict_path(source))
     submission = _submission(tmp_path, cram, "reads/realign", ref=str(source))
     assert {("ref", source), ("input_ref", fasta)} <= set(submission.online_only_fields)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "reads/realign", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     unconfirmed = [row for row in diagnostics if row["code"] == "reference_unconfirmed"]
     assert [row["severity"] for row in unconfirmed] == ["warning"]
 

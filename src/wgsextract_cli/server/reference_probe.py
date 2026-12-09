@@ -115,7 +115,7 @@ def local_reference(
     signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
     md5_sig = calculate_bam_md5("", header=header) if signature else None
     with _guarded(guard):
-        fasta, unconfirmed, needs_records = resolve_metadata_reference(
+        fasta, unconfirmed, needs_records, build = resolve_metadata_reference(
             specified,
             md5_sig=md5_sig,
             header=header,
@@ -138,7 +138,9 @@ def local_reference(
         lengths, dictionary, beyond = local_metadata(fasta)
     if beyond is not None:
         return ProbedReference(None, {}, [], beyond)
-    return ProbedReference(fasta, lengths, dictionary, needs_records=needs_records)
+    return ProbedReference(
+        fasta, lengths, dictionary, needs_records=needs_records, build=build
+    )
 
 
 def read_bounded_fai_lengths(
