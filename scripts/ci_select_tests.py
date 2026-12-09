@@ -46,8 +46,6 @@ CI_TESTS = (
     "tests/test_workflow_readiness.py",
     "tests/test_workflow_paths.py",
     SITE_SOURCE_TEST,
-    "tests/test_python_size.py",
-    "tests/test_ci_tighten_size_ceilings.py",
     "tests/test_test_smells.py",
     "tests/test_mypy_policy.py",
     "tests/test_ci_certify.py",
@@ -126,8 +124,6 @@ def ci_path(path: str) -> bool:
         or path
         in {
             "scripts/check_remote_resources.py",
-            "scripts/check_python_size.py",
-            "scripts/python_size_baseline.json",
             "scripts/test_smells.py",
             "scripts/ci_test_budget_baseline.json",
         }
