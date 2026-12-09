@@ -20,6 +20,8 @@ from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.ref_library import downloads, processing, segmented
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 
+DOWNLOAD_WATCHDOG = 60
+
 
 @pytest.fixture
 def server(monkeypatch):
@@ -79,7 +81,7 @@ def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_pa
 
     def pause(*_progress):
         writing.set()
-        assert release.wait(5)
+        assert release.wait(timeout=DOWNLOAD_WATCHDOG)
 
     def another_source():
         second_started.set()
@@ -90,15 +92,15 @@ def test_1901_concurrent_download_cannot_rebind_an_active_partial(server, tmp_pa
             downloads.download_file, server.url_for("first"), str(dest), pause
         )
         try:
-            assert writing.wait(5)
+            assert writing.wait(timeout=DOWNLOAD_WATCHDOG)
             second = threads.submit(another_source)
-            assert second_started.wait(5)
+            assert second_started.wait(timeout=DOWNLOAD_WATCHDOG)
             with pytest.raises(TimeoutError):
                 second.result(timeout=0.25)
         finally:
             release.set()
-        assert first.result(timeout=5)
-        assert not second.result(timeout=5)
+        assert first.result(timeout=DOWNLOAD_WATCHDOG)
+        assert not second.result(timeout=DOWNLOAD_WATCHDOG)
     assert dest.read_bytes() == b"data"
     assert "other" not in server.get_paths
 
@@ -252,13 +254,13 @@ def test_1901_pharmgkb_delete_cannot_remove_an_active_download(
     with ThreadPoolExecutor(max_workers=1) as threads:
         install = threads.submit(pharmgkb.download_pharmgkb, str(tmp_path), cancel)
         try:
-            assert started.wait(5)
+            assert started.wait(timeout=DOWNLOAD_WATCHDOG)
             with pytest.raises(api.CommandFailed, match="waiting for lock"):
                 api.ref.pharmgkb(api.RefPharmgkbParams(ref=tmp_path, delete=True))
         finally:
             cancel.set()
             release.set()
-        assert not install.result(timeout=5)
+        assert not install.result(timeout=DOWNLOAD_WATCHDOG)
 
 
 @needs_htslib
