@@ -32,22 +32,46 @@ RENDER_ENTRYPOINTS = (
 )
 METHODS = {"getByRole", "getByText", "getByLabel", "getByPlaceholder"}
 
-# Tokenize just enough to keep comments, quotes and regex punctuation out of
-# locator arguments. Regex literals are recognized in expression-start positions
-# but must not consume a comment opener after leading whitespace.
 _LITERALS_AND_COMMENTS = (
     r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
     r"|\"(?:\\[\s\S]|[^\"\\\n])*\"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`"
-    r"|(?<=[(:,=\[!&|?;{])\s*/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
 )
-_TOKENS = re.compile(_LITERALS_AND_COMMENTS + r"|[\w$]+|\S")
-_RENDER_LITERALS = re.compile(_LITERALS_AND_COMMENTS)
+_REGEX_SOURCE = r"/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
+# Keep arrow, spread and increment/decrement intact: their final characters
+# alone do not reliably indicate whether an operand can follow.
+_PUNCTUATION_AND_WORDS = r"|=>|\.\.\.|\+\+|--|[\w$]+|\S"
+_TOKENS = re.compile(_LITERALS_AND_COMMENTS + _PUNCTUATION_AND_WORDS)
+_EXPRESSION_TOKENS = re.compile(
+    _LITERALS_AND_COMMENTS + "|" + _REGEX_SOURCE + _PUNCTUATION_AND_WORDS
+)
+_REGEX_PREFIX_PUNCTUATION = set("(:,=[!&|?;{~^<>+*-/%") | {"=>", "..."}
+_REGEX_PREFIX_WORDS = {
+    "await",
+    "case",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "in",
+    "instanceof",
+    "new",
+    "return",
+    "throw",
+    "typeof",
+    "void",
+    "yield",
+}
+# Render fallbacks include mixed HTML and Svelte; don't treat markup such as
+# a closing tag as a JavaScript operator followed by a regex.
+_RENDER_LITERALS = re.compile(
+    _LITERALS_AND_COMMENTS + r"|(?<=[(:,=\[!&|?;{])\s*" + _REGEX_SOURCE
+)
 _ESCAPE = re.compile(r"\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\s\S])")
 _INTERPOLATION = re.compile(r"\\[\s\S]|(\$\{)")
 _ALLOW = re.compile(r"//[ \t]*locator-guard:[ \t]*dynamic[ \t]+.*\w")
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
 _ESCAPE_CHARS = dict(zip("bfnrtv0", "\b\f\n\r\t\v\0", strict=True)) | {"\n": ""}
-_PLACEHOLDER = re.compile(r"%\{\w+\}|\{\{\w+\}\}")
+_PLACEHOLDER = re.compile(r"%\{\w+\}|\{\{\w+(?:\.\w+)*\}\}")
 _STATIC_WORD = re.compile(r"[^\W\d_]+")
 # Do not swallow a composed label's middle-dot separators. When a single
 # static word bounds an edge slot, infer a short value, not arbitrary prose.
@@ -92,6 +116,23 @@ def _parts(tokens: list[str], start: int) -> Iterator[tuple[int, int]]:
             first = position + 1
 
 
+def _token_matches(source: str) -> Iterator[re.Match[str]]:
+    """Scan JS/TS tokens using expression context, not full statement grammar."""
+    previous = ""
+    pattern = _EXPRESSION_TOKENS
+    position = 0
+    while match := pattern.search(source, position):
+        if not match["comment"]:
+            token = match[0]
+            regex_allowed = token in _REGEX_PREFIX_PUNCTUATION or (
+                previous != "." and token in _REGEX_PREFIX_WORDS
+            )
+            pattern = _EXPRESSION_TOKENS if regex_allowed else _TOKENS
+            previous = token
+        yield match
+        position = match.end()
+
+
 def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
     """Yield (line, method, literal, exact) for supported calls in JS/TS source."""
     if not any(method in source for method in METHODS):
@@ -99,7 +140,7 @@ def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
     line_breaks = [m.start() for m in re.finditer("\n", source)]
     matches = []
     allowed_lines = set()
-    for match in _TOKENS.finditer(source):
+    for match in _token_matches(source):
         if not match["comment"]:
             matches.append(match)
         elif _ALLOW.match(match[0]):

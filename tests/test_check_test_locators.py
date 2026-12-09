@@ -137,6 +137,25 @@ def test_find_stale_locators_matches_substrings_of_rendered_templates(
     ]
 
 
+def test_find_stale_locators_matches_dotted_classic_placeholder(tmp_path: Path) -> None:
+    _write(tmp_path, "gui/resources/BuiltinStrings/strings.en.toml", "")
+    _write(
+        tmp_path,
+        "gui/examples/WGSExtract/strings/strings.en.toml",
+        'remove = "Remove {{row.title}} and delete its outputs?"\n',
+    )
+    test_path = "gui/app/tests/classic.test.ts"
+    _write(
+        tmp_path,
+        test_path,
+        'page.getByText("Remove Example and delete its outputs?", { exact: true });\n'
+        'page.getByText("row.title");\n',
+    )
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:2: getByText('row.title'): no English substring match",
+    ]
+
+
 def test_find_stale_locators_does_not_infer_prose_or_composed_labels(
     tmp_path: Path,
 ) -> None:
@@ -218,9 +237,37 @@ page.getByRole("button", { name: // reason
     ]
 
 
-def test_literal_locators_ignores_locator_text_inside_regex() -> None:
-    source = 'page.getByRole("button", { name: /.getByText("ignored regex")/i });'
+@pytest.mark.parametrize(
+    "source",
+    [
+        'page.getByRole("button", { name: /.getByText("ignored regex")/i });',
+        'const pattern = () => /.getByText("ignored regex")/i;',
+    ],
+)
+def test_literal_locators_ignores_locator_text_inside_regex(source: str) -> None:
     assert not list(literal_locators(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'const action = () => /"/.test(value) && page.getByText("Run again offline");',
+        'function action() { return /* reason */ /"/.test(value) && page.getByText("Run again offline"); }',
+        'const action = value / /"/.test(other) && page.getByText("Run again offline");',
+    ],
+)
+def test_literal_locators_finds_locator_after_regex_with_quote(source: str) -> None:
+    assert list(literal_locators(source)) == [
+        (1, "getByText", "Run again offline", False),
+    ]
+
+
+@pytest.mark.parametrize("numerator", ["value", "value++", "obj.return"])
+def test_literal_locators_does_not_swallow_division_operands(numerator: str) -> None:
+    source = f'const ratio = {numerator} / page.getByText("Run again offline") / 2;'
+    assert list(literal_locators(source)) == [
+        (1, "getByText", "Run again offline", False),
+    ]
 
 
 @pytest.mark.parametrize(
