@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import gzip
+import io
 import subprocess
 import tempfile
 import zlib
@@ -308,7 +309,7 @@ def peek_dfna_header(
     try:
         with open_text_maybe_gz(fasta_path) as handle:
             chunk = handle.read(max_bytes)
-    except (OSError, EOFError, zlib.error) as error:
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
         if dataless_read_refused(error):
             raise
         return None
@@ -329,15 +330,21 @@ def peek_dfna_header_stream(
         else:
             raw = stream.read(max_bytes)
         chunk = raw.decode("utf-8", errors="replace")
-    except (OSError, EOFError, zlib.error) as error:
+    except (
+        OSError,
+        EOFError,
+        gzip.BadGzipFile,
+        zlib.error,
+        io.UnsupportedOperation,
+    ) as error:
         if dataless_read_refused(error):
             raise
         return None
     finally:
         try:
             stream.seek(0)
-        except OSError as error:
-            if dataless_read_refused(error):
+        except (OSError, io.UnsupportedOperation) as error:
+            if isinstance(error, OSError) and dataless_read_refused(error):
                 raise
     return _parse_first_header_chunk(chunk)
 

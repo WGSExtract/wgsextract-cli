@@ -20,6 +20,7 @@
     dnaSourcePath,
     filterEnabledFormats,
     hasAadrFormat,
+    isDfasta,
     isVcf,
     microarrayOutputPreview,
     microarrayResourceError,
@@ -357,24 +358,26 @@
             }}
           />
         </div>
-        <label>
-          {message("next.ui.guided.dnaTest.minimum-genotype-quality")}
-          <input
-            type="number"
-            min="0"
-            placeholder={message("next.ui.guided.dnaTest.default")}
-            bind:value={options.quality}
-          />
-        </label>
-        <label>
-          {message("next.ui.guided.dnaTest.minimum-depth")}
-          <input
-            type="number"
-            min="0"
-            placeholder={message("next.ui.guided.dnaTest.default")}
-            bind:value={options.depth}
-          />
-        </label>
+        {#if !isDfasta(input)}
+          <label>
+            {message("next.ui.guided.dnaTest.minimum-genotype-quality")}
+            <input
+              type="number"
+              min="0"
+              placeholder={message("next.ui.guided.dnaTest.default")}
+              bind:value={options.quality}
+            />
+          </label>
+          <label>
+            {message("next.ui.guided.dnaTest.minimum-depth")}
+            <input
+              type="number"
+              min="0"
+              placeholder={message("next.ui.guided.dnaTest.default")}
+              bind:value={options.depth}
+            />
+          </label>
+        {/if}
         <label>
           {message("next.ui.guided.dnaTest.explain-blanks")} <input type="checkbox" bind:checked={options.reasons} />
         </label>

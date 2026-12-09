@@ -7,9 +7,11 @@ import {
   AADR_SAMPLE_ID_PATTERN,
   aadrInstallOutcome,
   aadrSampleIdError,
+  acceptsDna,
   defaultDnaOptions,
   dnaRequest,
   filterEnabledFormats,
+  isDfasta,
   microarrayFormatSpecs,
   microarrayOutputPreview,
   microarrayResourceError,
@@ -92,6 +94,20 @@ test("DNA-test export uses canonical format order and never opts into downloads"
     download: false,
     call_reasons: false,
   });
+  for (const path of ["/samples/sample.dfna", "/samples/sample.dfna.gz", "/samples/sample.dfna.bgz"]) {
+    assert.equal(isDfasta(path), true, path);
+    assert.equal(acceptsDna(path), true, path);
+    assert.deepEqual(
+      dnaRequest({ ...options, input: path, quality: 30, depth: 15, sample: "Ignored" }),
+      {
+        input: path,
+        formats: "all,myheritage_v3",
+        download: false,
+        call_reasons: false,
+      },
+      path
+    );
+  }
 });
 
 test("#2201: AADR opt-in emits bundled panels offline, gates AADR 2M, and includes AADR metadata only when selected", () => {

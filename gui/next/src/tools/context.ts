@@ -120,6 +120,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (field !== "input" && field !== "inputs") return [];
   if (alignmentInputs.has(op)) return alignment;
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
+  if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
