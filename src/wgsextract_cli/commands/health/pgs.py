@@ -22,6 +22,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.ref_library.assets import input_stem
@@ -453,7 +454,7 @@ class _Projection:
             self.training_regions = reference.training_regions(
                 ancestry.pca()["region"].astype(str)
             )
-        except DownloadRequired:
+        except (DownloadRequired, OnlineOnlyError):
             raise
         except WGSExtractError as exc:
             self.problem = f"No ancestry projection of this input: {exc}"
@@ -474,7 +475,7 @@ def _calibration(
             pgs_reference.library_for(str(params.ref) if params.ref else None),
             cancel=cancel_event(),
         )
-    except DownloadRequired:
+    except (DownloadRequired, OnlineOnlyError):
         raise
     except WGSExtractError as exc:
         return None, str(exc)

@@ -33,15 +33,18 @@ def may_read(path: PathInput) -> bool:
 
 @contextmanager
 def reference_read(path: PathInput) -> Iterator[None]:
-    """Guard reference content reads, including verification before parsing."""
+    """Guard reference content reads in server jobs and offline planning."""
+    context = execution_context.current()
     if not _LOCAL_READS_ONLY.get() and (
-        execution_context.online_only_key(path)
-        in execution_context.current().approved_online_only
+        not context.server_job
+        or execution_context.online_only_key(path) in context.approved_online_only
     ):
         yield
         return
     with without_dataless_materialization():
-        if not may_read(path) or execution_context.is_unapproved_online_only(path):
+        if not may_read(path) or (
+            context.server_job and execution_context.is_unapproved_online_only(path)
+        ):
             raise OnlineOnlyError(path)
         try:
             yield

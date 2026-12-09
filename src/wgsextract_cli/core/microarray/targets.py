@@ -27,9 +27,10 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
 from wgsextract_cli.core.microarray.coordinates import sole_placement
 from wgsextract_cli.core.microarray.formats import resolve_format_key
@@ -622,7 +623,8 @@ def installed_chain_copy(
     microarray/ subdirectories (as ReferenceLibrary finds them), with its
     pinned SHA-256, else the first copy by that name (warned): a different
     chain places markers elsewhere, so a pinned copy later in the search order
-    wins. Offline planning excludes online-only copies before hashing."""
+    wins. Offline planning and server jobs skip copies they cannot read."""
+    server_job = execution_context.current().server_job
     copies = [
         path
         for directory in directories
@@ -630,6 +632,7 @@ def installed_chain_copy(
         if read_scope.may_follow(path := Path(directory, sub, source.name))
         and path.is_file()
         and online_only.may_read(path)
+        and not (server_job and execution_context.is_unapproved_online_only(path))
     ]
     for path in copies:
         stat = path.stat()
@@ -671,6 +674,11 @@ def _chain(reflib_dir: str, source: ChainSource, search: Sequence[str] = ()) -> 
     chain = str(Path(reflib_dir, source.name))
     if not read_scope.may_follow(chain):
         raise WGSExtractError(f"LiftOver chain {chain} is outside the allowed folders.")
+    if (
+        execution_context.current().server_job
+        and execution_context.is_unapproved_online_only(chain)
+    ):
+        raise OnlineOnlyError(chain)
     if not Path(chain).is_file():
         Path(chain).parent.mkdir(parents=True, exist_ok=True)
         with _build_lock(chain + ".lock"):

@@ -307,9 +307,12 @@ def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, AncestryAdmixtureParams):
         return _ancestry_reference_files(params)
     if isinstance(params, HealthPgsParams):
-        from wgsextract_cli.core import pgs_reference
+        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
 
-        if params.build == pgs_reference.BUILD:
+        if (
+            needs_calibration_reference(params, will_refresh=params.download is True)
+            is not False
+        ):
             return _pgs_reference_files(params)
     return []
 

@@ -5,10 +5,13 @@ import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.test_online_only_approvals import _offline
+from tests.test_online_only_files import _forbid_reads
 from tests.test_pgs import (
     FIXTURES,
     GOOD_REFERENCE,
@@ -19,8 +22,38 @@ from tests.test_pgs import (
     _reference,
 )
 from wgsextract_cli import api
+from wgsextract_cli.core import ancestry_reference, execution_context, pgs_reference
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.main import main
+
+
+@needs_htslib
+@pytest.mark.parametrize("asset", ["calibration", "ancestry"])
+def test_2516_pgs_reports_a_late_reference_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asset: Literal["calibration", "ancestry"],
+) -> None:
+    library = tmp_path / "genome"
+    world = _calibrated_world(library, monkeypatch)
+    module = pgs_reference if asset == "calibration" else ancestry_reference
+    reference = module.path(str(library))
+    _offline(monkeypatch, reference)
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {reference})
+        refused = _calibrated(world, tmp_path / "refused")
+        assert refused.exit_code != 0
+        assert (
+            f"Make {reference.name} available on this device first."
+            in refused.error.message
+        )
+        assert attempts == []
+
+    approved = frozenset({execution_context.online_only_key(reference)})
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        result = _calibrated(world, tmp_path / "approved")
+        assert result.exit_code == 0, result.error
+        assert result.details["percentile_status"] == "calibrated"
 
 
 @needs_htslib

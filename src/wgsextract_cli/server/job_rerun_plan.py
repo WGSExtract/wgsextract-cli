@@ -57,7 +57,10 @@ def describe_rerun(
                 raise _original_tool()
             return public_download_plan(params_from_json(find(job.op), values), guard)
         if job.op in {"ancestry/admixture", "health/pgs"}:
-            params = with_config_defaults(params_from_json(find(job.op), values))
+            offline_values = {**values, "network": "off", "download": False}
+            params = with_config_defaults(
+                params_from_json(find(job.op), offline_values)
+            )
             inputs = online_only_input_entries(job.op, params, values, guard)
             require_online_only_approval(
                 tuple(path for _, path in inputs.entries),
