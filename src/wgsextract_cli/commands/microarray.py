@@ -4,7 +4,6 @@ import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -65,12 +64,12 @@ from wgsextract_cli.core.microarray.templates import (
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.raw.dfasta_targets import (
     dfasta_contig_lengths,
-    dfasta_to_temp_gvcf,
+    dfasta_temp_gvcf_in_scratch,
     extract_dfasta_target_vcf,
-    validate_dfasta_microarray_params,
+    prepare_dfasta_microarray_params,
+    resolve_dfasta_library_args,
 )
 from wgsextract_cli.core.raw.reader import is_dfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
@@ -78,13 +77,7 @@ from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import FileRecord, current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
-from wgsextract_cli.core.table_writer import (
-    Column,
-    check_format,
-    provenance,
-    table_path,
-    write_table,
-)
+from wgsextract_cli.core.table_writer import check_format, provenance, table_path
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -110,6 +103,7 @@ from ._microarray.outputs import (
     _convert_microarray_outputs,
     _liftover_chain_for,
 )
+from ._microarray.outputs import _export_genotypes as _export_genotypes
 from ._microarray.outputs import _template_search_roots as _template_search_roots
 from ._microarray.vcf import (
     _alignment_chromosomes,
@@ -167,17 +161,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     is_dfasta = not is_vcf and is_dfasta_file(input_path)
     is_variant_input = is_vcf or is_dfasta
     if is_dfasta:
-        validate_dfasta_microarray_params(
-            sample=params.sample, min_dp=params.min_dp, min_gq=params.min_gq
-        )
-        params = replace(
-            params,
-            min_dp=0,
-            min_gq=0,
-            assume_hom_ref=False
-            if params.assume_hom_ref is None
-            else params.assume_hom_ref,
-        )
+        params = prepare_dfasta_microarray_params(params)
     elif params.sample and not is_vcf:
         raise UsageError(
             "--sample picks one sample of a multi-sample VCF; BAM/CRAM input "
@@ -193,16 +177,17 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     calling_outdir = outdir
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
-    if is_dfasta:
-        dfna_ref = resolve_ref_for_dfna(params.ref, input_path)
-        lib = ReferenceLibrary(
-            dfna_ref or (str(params.ref) if params.ref else None), None
+    ref_hint, md5_sig = (
+        resolve_dfasta_library_args(params.ref, input_path)
+        if is_dfasta
+        else (
+            str(params.ref) if params.ref else None,
+            calculate_bam_md5(input_path, None),
         )
-    else:
-        md5_sig = calculate_bam_md5(input_path, None)
-        lib = ReferenceLibrary(
-            str(params.ref) if params.ref else None, md5_sig, input_path=input_path
-        )
+    )
+    lib = ReferenceLibrary(
+        ref_hint, md5_sig, input_path=None if is_dfasta else input_path
+    )
 
     ref_fasta = lib.fasta
     ref_vcf_tab = str(params.ref_vcf_tab) if params.ref_vcf_tab else lib.ref_vcf_tab
@@ -257,12 +242,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     vcf_sample, gvcf = None, is_dfasta
     if is_vcf:
         vcf_sample, gvcf, params = _vcf_input_layout(params)
-    if is_dfasta:
-        from wgsextract_cli.commands.raw_consensus import _strip_raw_suffixes
-
-        base_name = _strip_raw_suffixes(input_path)
-    else:
-        base_name = input_stem(input_path)
+    base_name = input_stem(input_path)
     if vcf_sample:
         base_name += "_" + re.sub(r"[^A-Za-z0-9._-]", "_", vcf_sample)
 
@@ -284,19 +264,16 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         try:
             chm13_params = params
             if is_dfasta:
-                dfna_tmp = cleanup.enter_context(
-                    tempfile.TemporaryDirectory(prefix="wgse_dfasta_chm13_")
+                temp_gvcf = dfasta_temp_gvcf_in_scratch(
+                    cleanup,
+                    input_path,
+                    ref_fasta,
+                    outdir,
+                    region=params.region,
+                    threads=threads,
+                    prefix="wgse_dfasta_chm13_",
                 )
-                chm13_params = replace(
-                    params,
-                    input=dfasta_to_temp_gvcf(
-                        input_path,
-                        ref_fasta,
-                        dfna_tmp,
-                        region=params.region,
-                        threads=threads,
-                    ),
-                )
+                chm13_params = replace(params, input=temp_gvcf)
             elif vcf_sample:
                 chm13_params = replace(
                     params,
@@ -529,16 +506,15 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             input_path, vcf_sample, outdir, cleanup, select_sample=bool(indel_bindings)
         )
     elif is_dfasta and indel_bindings:
-        dfna_indel_tmp = cleanup.enter_context(
-            tempfile.TemporaryDirectory(prefix="wgse_dfasta_indels_")
-        )
         calling_input = str(
-            dfasta_to_temp_gvcf(
+            dfasta_temp_gvcf_in_scratch(
+                cleanup,
                 input_path,
                 ref_fasta,
-                dfna_indel_tmp,
+                outdir,
                 region=params.region,
                 threads=threads,
+                prefix="wgse_dfasta_indels_",
             )
         )
     calling_params = replace(params, input=Path(calling_input))
@@ -550,9 +526,6 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         tabs = [ref_vcf_tab] + ([legacy_target] if legacy_target else [])
         extract_dfasta_target_vcf(
             input_path, ref_fasta, tabs, out_vcf, region=params.region, threads=threads
-        )
-        ref_vcf_tab = _prepare_vcf_target_tab_for_input(
-            ref_vcf_tab, out_vcf, calling_outdir
         )
     else:
         out_vcf, ref_vcf_tab = _prepare_microarray_vcf(
@@ -790,37 +763,6 @@ def _finish_run(
             tally=tallies.get(key),
             autosomal=autosomal,
         )
-
-
-GENOTYPE_TABLE = (
-    Column("rsid", "TEXT", "Target ID: an rsID or a vendor probe ID."),
-    Column("chrom", "TEXT", "Chromosome, as in the input."),
-    Column(
-        "pos",
-        "INTEGER",
-        "1-based position in the input's build (GRCh37 for CHM13 inputs).",
-    ),
-    Column("genotype", "TEXT", "Called alleles, e.g. AG; -- is a no-call."),
-)
-
-
-def _export_genotypes(
-    combined_kit_txt: str, path: str, table_format: str, metadata: dict[str, str]
-) -> None:
-    """Save the combined kit's genotypes (every target, before liftover and
-    vendor formatting) as a typed table."""
-
-    def rows() -> Iterator[tuple[str, str, int, str]]:
-        with open(combined_kit_txt, encoding="utf-8") as kit:
-            for line in kit:
-                if line.startswith("#") or not line.strip():
-                    continue
-                rsid, chrom, pos, genotype = line.rstrip("\n").split("\t")[:4]
-                yield rsid, chrom, int(pos), genotype
-
-    count = write_table(path, GENOTYPE_TABLE, rows(), table_format, metadata=metadata)
-    current_result().add_output(path, "genotype_table", metrics={"rows": count})
-    logging.info(f"Genotype table saved to {path}")
 
 
 def _vcf_input_layout(

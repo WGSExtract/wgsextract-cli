@@ -4,7 +4,7 @@ import functools
 import logging
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pyliftover import LiftOver
@@ -35,6 +35,8 @@ from wgsextract_cli.core.microarray.templates import GenotypeTally
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.results import current_result
+from wgsextract_cli.core.table_writer import Column, write_table
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .combined import record_aadr, record_kept, record_kit, record_liftover
@@ -235,3 +237,34 @@ def _convert_microarray_outputs(
     total_duration = time.time() - start_total
     logging.info(f"Total microarray process took {total_duration:.2f}s")
     return tallies
+
+
+GENOTYPE_TABLE = (
+    Column("rsid", "TEXT", "Target ID: an rsID or a vendor probe ID."),
+    Column("chrom", "TEXT", "Chromosome, as in the input."),
+    Column(
+        "pos",
+        "INTEGER",
+        "1-based position in the input's build (GRCh37 for CHM13 inputs).",
+    ),
+    Column("genotype", "TEXT", "Called alleles, e.g. AG; -- is a no-call."),
+)
+
+
+def _export_genotypes(
+    combined_kit_txt: str, path: str, table_format: str, metadata: dict[str, str]
+) -> None:
+    """Save the combined kit's genotypes (every target, before liftover and
+    vendor formatting) as a typed table."""
+
+    def rows() -> Iterator[tuple[str, str, int, str]]:
+        with open(combined_kit_txt, encoding="utf-8") as kit:
+            for line in kit:
+                if line.startswith("#") or not line.strip():
+                    continue
+                rsid, chrom, pos, genotype = line.rstrip("\n").split("\t")[:4]
+                yield rsid, chrom, int(pos), genotype
+
+    count = write_table(path, GENOTYPE_TABLE, rows(), table_format, metadata=metadata)
+    current_result().add_output(path, "genotype_table", metrics={"rows": count})
+    logging.info(f"Genotype table saved to {path}")

@@ -1,15 +1,19 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { message } from "../../locale.ts";
   import { desktopLocation } from "../../desktop-location.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
+  import Avatar from "../../components/Avatar.svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
   import { useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { JobsStore } from "../../jobs/store.svelte.ts";
-  import { initials, type GenomeFile, type Person } from "../../library.ts";
   import { LibraryError, setFileOrigin, type LibraryAction } from "../../library-edit.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import { isHeicMediaType, PHOTO_ACCEPT, removePersonPhoto, uploadPersonPhoto } from "../../person-photo.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
@@ -32,6 +36,7 @@
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import { metaText, personSummaryLine, preferredAlignment, type LibraryManage } from "./metadata-text.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -42,10 +47,12 @@
     api,
     libraryEdit,
     review,
+    refreshLibrary,
     installed,
     historyRevision,
     openViewer,
     quickFix,
+    libraryManage,
   }: {
     person: Person;
     inventory: GenomeFile[];
@@ -54,10 +61,12 @@
     api?: JobsApi;
     libraryEdit?: { version?: string; open: (action: LibraryAction) => void; changed: (feedback: string) => void };
     review: (files: GenomeFile[]) => void;
+    refreshLibrary?: () => void;
     openViewer?: OpenViewer;
     installed: boolean;
     historyRevision: string;
     quickFix?: QuickFix;
+    libraryManage?: LibraryManage;
   } = $props();
   const { remote } = desktopLocation();
   const edit = $derived(libraryEdit ? () => libraryEdit.open({ kind: "person", person }) : undefined);
@@ -160,8 +169,10 @@
         jobs.get(file.job)?.status === "succeeded"
     )
   );
-  const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
-  const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
+  const alignment = $derived(preferredAlignment(sources, alignments));
+  const coverageFiles = $derived(
+    files.filter((file) => isAlignment(file) && file.status !== "being_made" && file.status !== "online_only")
+  );
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();
   const usableCoverageFiles = $derived(coverageFiles.filter((file) => !fileIssue(file)));
@@ -186,15 +197,113 @@
   );
   const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
+  let photoInput = $state<HTMLInputElement>();
+  const photoBusyByPerson = new SvelteMap<string, "upload" | "remove">();
+  const photoBusy = $derived(photoBusyByPerson.get(person.id) ?? null);
+  let photoError = $state("");
+  let photoDecodeFailed = $state(false);
+  let mounted = true;
+  const heicUndisplayable = $derived(photoDecodeFailed && isHeicMediaType(person.avatar?.media_type));
+
+  onDestroy(() => {
+    mounted = false;
+  });
+
+  $effect(() => {
+    void person.id;
+    photoError = "";
+  });
+
+  function photoErrorMessage(error: unknown, action: "upload" | "remove"): string {
+    if (error instanceof LibraryError) {
+      if (error.status === 413 || error.code === "too_large") return message("next.personPhoto.tooLarge");
+      if (error.status === 415 || error.code === "unsupported_media_type") {
+        return message("next.personPhoto.unsupportedFormat");
+      }
+      if (error.status === 409 && error.code === "no_person_folder") return message("next.personPhoto.noFolder");
+    }
+    return action === "upload" ? message("next.personPhoto.saveFailed") : message("next.personPhoto.removeFailed");
+  }
+
+  async function onPhotoChosen(event: Event & { currentTarget: HTMLInputElement }) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    const personId = person.id;
+    if (!file || photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "upload");
+    photoError = "";
+    try {
+      await uploadPersonPhoto(personId, file, AbortSignal.timeout(30_000));
+      refreshLibrary?.();
+    } catch (error) {
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "upload");
+    } finally {
+      photoBusyByPerson.delete(personId);
+    }
+  }
+
+  async function onRemovePhoto() {
+    const personId = person.id;
+    if (photoBusyByPerson.has(personId)) return;
+    photoBusyByPerson.set(personId, "remove");
+    photoError = "";
+    try {
+      await removePersonPhoto(personId, AbortSignal.timeout(15_000));
+      refreshLibrary?.();
+    } catch (error) {
+      if (mounted && person.id === personId) photoError = photoErrorMessage(error, "remove");
+    } finally {
+      photoBusyByPerson.delete(personId);
+    }
+  }
 </script>
 
 <header class="person-heading">
-  <span class="avatar person-avatar" aria-hidden="true">{initials(person.name)}</span>
+  <Avatar
+    {person}
+    class="person-avatar"
+    onDecodeError={(failed: boolean) => {
+      photoDecodeFailed = failed;
+    }}
+  />
   <div class="person-summary">
     <h1>{person.name}</h1>
-    <p>{[person.relationship, text.fileCount(files.length), ...sourceTypes].filter(Boolean).join(" · ")}</p>
+    <p>{personSummaryLine(person, text.fileCount(files.length), sourceTypes)}</p>
+    {#if person.catalog_unreadable}<p class="person-warning" role="status">{metaText.catalogUnreadable}</p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
     <PersonSex {person} editable={Boolean(edit)} />
+    {#if edit}
+      <div class="person-photo-actions">
+        <input bind:this={photoInput} hidden type="file" accept={PHOTO_ACCEPT} onchange={onPhotoChosen} />
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          disabled={photoBusy !== null}
+          onclick={() => photoInput?.click()}
+        >
+          {photoBusy === "upload" ? message("next.personPhoto.uploading") : message("next.personPhoto.choose")}
+        </button>
+        {#if person.avatar?.removable}
+          <button
+            type="button"
+            class="ui-button"
+            data-kind="quiet"
+            data-size="small"
+            disabled={photoBusy !== null}
+            onclick={onRemovePhoto}
+          >
+            {photoBusy === "remove" ? message("next.personPhoto.removing") : message("next.personPhoto.remove")}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    {#if heicUndisplayable}
+      <p class="person-photo-note" role="status">{message("next.personPhoto.heicUnsupported")}</p>
+    {/if}
+    {#if photoError}
+      <p class="person-photo-error" role="alert">{photoError}</p>
+    {/if}
   </div>
   {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}>
       <Ellipsis size={18} aria-hidden="true" />
@@ -294,6 +403,7 @@
           {jobs}
           {work}
           {showCoverage}
+          manage={libraryManage}
           preferred={alignment}
         />
       {:else}
@@ -366,15 +476,34 @@
     min-inline-size: 14ch;
     overflow-wrap: anywhere;
   }
-  .person-avatar {
+  .person-summary :global(.person-avatar),
+  .person-heading > :global(.person-avatar) {
     inline-size: 44px;
     block-size: 44px;
     font-size: 15px;
     margin-block-start: 5px;
   }
+  .person-photo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-block-start: 8px;
+  }
+  .person-photo-note {
+    color: var(--c-text-2);
+    font-size: var(--fs-sm, 13px);
+  }
+  .person-photo-error {
+    color: var(--c-danger);
+    font-size: var(--fs-sm, 13px);
+  }
   .person-summary p {
     margin: 3px 0 0;
     max-width: 62ch;
+  }
+  .person-summary .person-warning {
+    color: var(--c-warn);
   }
   .person-body {
     display: grid;

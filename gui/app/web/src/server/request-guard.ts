@@ -9,6 +9,18 @@ export const apiTokenHeader = "x-gfc-token";
 const apiTokenEnvironmentKey = "GFC_API_TOKEN";
 const minimumTokenLength = 32;
 const loopbackHostnames = ["127.0.0.1", "localhost", "[::1]"];
+const personPhotoUploadPath = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
+
+export const allowedPhotoMediaTypes = new Set([
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+]);
+
 const remoteListenerRequests = new WeakSet<IncomingMessage>();
 
 /** Marks a request that arrived on the dedicated remote-access listener. */
@@ -35,7 +47,7 @@ export const contentSecurityPolicy = [
     "default-src 'none'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     "font-src 'self'",
     "frame-src 'self'",
     // Tauri IPC uses the ipc: scheme (or http://ipc.localhost on Windows).
@@ -74,6 +86,16 @@ export interface RequestGuardOptions {
     allowNavigation?: () => boolean;
     allowPublicAuth?: boolean;
     remoteSession?: RemoteSessionSummary | undefined;
+    /** A failed rollback suppressed remote access, so session-cookie API requests are refused. */
+    remoteAccessSuppressed?: boolean;
+}
+
+export function remoteAccessSuppressedError(): HttpError {
+    return new HttpError(
+        403,
+        "Remote access is paused until it is turned on again in Settings on the computer running WGS Extract.",
+        "remote_access_suppressed",
+    );
 }
 
 /**
@@ -101,6 +123,8 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
         }
     } else if (options.allowPublicAuth) {
         // Public remote-access auth endpoints still require Host, Origin, and JSON Content-Type checks.
+    } else if (options.remoteAccessSuppressed && hasSessionCookie(request)) {
+        throw remoteAccessSuppressedError();
     } else if (options.remoteSession) {
         if (!isRemoteSessionAllowedRoute(request.method ?? "GET", pathname)) {
             throw new HttpError(403, "This action is not allowed from a remote session.", "remote_forbidden");
@@ -108,8 +132,15 @@ export function guardRequest(request: IncomingMessage, pathname: string, options
     } else if (!options.allowNavigation?.()) {
         throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
     }
-    if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
-        throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
+    if (request.method === "POST") {
+        const type = mediaType(request.headers["content-type"]);
+        if (personPhotoUploadPath.test(pathname)) {
+            if (!type || (type !== "application/octet-stream" && !allowedPhotoMediaTypes.has(type))) {
+                throw new HttpError(415, "Photo uploads must use a supported image Content-Type.", "unsupported_media_type");
+            }
+        } else if (type !== "application/json") {
+            throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
+        }
     }
 }
 

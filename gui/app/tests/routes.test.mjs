@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -18,6 +18,13 @@ const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/se
 const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
+const {
+  isCloudOfflineAttributes,
+  WINDOWS_FILE_ATTRIBUTE_DIRECTORY,
+  WINDOWS_FILE_ATTRIBUTE_OFFLINE,
+  WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+  WINDOWS_FILE_ATTRIBUTE_RECALL_ON_OPEN,
+} = await import("../dist/web/src/server/cloud-offline.js");
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -564,6 +571,18 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   assert.deepEqual(JSON.parse(listed.body), { people: [], unassigned: [{ id: entry.id, name: entry.name }] });
   const lib = await apiFetch(baseURL, `/api/next/files/library/${entry.id}/download`, { headers: { range: "bytes=0-4" } });
   assert.equal(await lib.text(), "bytes");
+  // #2223: job outputs evicted to online-only in the library refuse download, view and save with 409.
+  entry.status = "online_only";
+  for (const [target, options] of [
+    [`${download}/download`, { method: "POST", headers: { "content-type": "application/json" } }],
+    [`${download}/download`, {}],
+    [`${download}/save`, { method: "POST", headers: { "content-type": "application/json" } }],
+  ]) {
+    const blocked = await apiFetch(baseURL, target, options);
+    assert.equal(blocked.status, 409);
+    assert.match(await blocked.text(), /available on this device first/);
+  }
+  delete entry.status;
   const logPreview = "/api/next/jobs/qc/log";
   const logDownload = "/api/next/files/logs/qc/download";
   const nativeOptions = { method: "POST", headers: { "content-type": "application/json" } };
@@ -797,6 +816,28 @@ test("#1992: desktop reruns cannot forward old network permissions", async (t) =
   assert.deepEqual(await accepted.json(), { id: "local-rerun" });
 });
 
+test("#2223: desktop rerun forwards allowOnlineOnly only when confirmed and propagates 409 file_online_only", async (t) => {
+  const seen = [];
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    seen.push(url.search);
+    if (url.searchParams.get("allow_online_only") !== "1") {
+      response.writeHead(409, { "content-type": "application/json" })
+        .end(JSON.stringify({ error: { code: "file_online_only", message: "Make cloud.bam available on this device first." } }));
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "cloud-rerun" }));
+  });
+  address.offlineJobRerun = true;
+  const refused = await apiFetch(baseURL, "/v1/jobs/cloud-job/rerun", { body: { resume: false } });
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).error.code, "file_online_only");
+  const confirmed = await apiFetch(baseURL, "/v1/jobs/cloud-job/rerun", { body: { resume: false, allowOnlineOnly: true } });
+  assert.equal(confirmed.status, 202);
+  assert.deepEqual(await confirmed.json(), { id: "cloud-rerun" });
+  assert.deepEqual(seen, ["?offline=1", "?offline=1&allow_online_only=1"]);
+});
+
 test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {
   const plan = {
     kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
@@ -921,6 +962,8 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
     ["DELETE", "/v1/library/register"],
     ["PATCH", `/v1/library/people/${"a".repeat(32)}`, {}],
     ["POST", "/v1/library/people/example", {}],
+    ["GET", "/v1/library/people"],
+    ["GET", "/v1/library/scan"],
     ["POST", `/v1/library/files/${"a".repeat(64)}/remove`, {}],
     ["GET", "/v1/library/suggest"],
     ["GET", "/v1/jobs/job-1/rerun"],
@@ -968,9 +1011,14 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
     response.end(JSON.stringify(stale ? { error: { code: "library_changed" } } : { body }));
   });
   const edits = [
-    [person, { version, name: "Example", note: "" }],
+    [person, { version, name: "Example", note: "", first_tested: "2021" }],
+    ["/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }],
+    ["/v1/library/scan", { root: "root", path: "family" }],
     [`${person}/remove`, { version, confirmed: true }],
+    [`${person}/primary`, { version, file_id: "b".repeat(64) }],
     [visibility, { version, confirmed: true, listed: false }],
+    ["/v1/library/files/visibility", { version, confirmed: true, listed: false, file_ids: ["b".repeat(64)] }],
+    ["/v1/library/files/origin", { version, file_ids: ["b".repeat(64)], origin: "generated" }],
     ["/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }],
   ];
   assert.equal((await fetch(`${baseURL}${person}`, {
@@ -981,10 +1029,207 @@ test("#1992: authenticated library edits forward confirmation and keep the CLI's
     assert.equal(result.status, 200);
     assert.deepEqual((await result.json()).body, body);
   }
-  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[2][1], version: "older" } });
+  assert.equal((await apiFetch(baseURL, `${person}/removable-outputs`)).status, 200);
+  assert.equal((await apiFetch(baseURL, `${person}/removable-outputs?extra=1`)).status, 400);
+  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[3][1], version: "older" } });
   assert.equal(stale.status, 409);
   assert.equal((await stale.json()).error.code, "library_changed");
   assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);
+});
+
+test("#2191: person photo routes enforce auth, image types, size limits, cache validators, and remote read-only", async (t) => {
+  const personId = "a".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const etag = '"photo-v1"';
+  const uploaded = [];
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const raw = Buffer.concat(chunks);
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (request.headers["if-none-match"] === etag) {
+        // Deliberately include a bogus Content-Length: 0 from upstream to prove the bridge strips it on 304.
+        response.writeHead(304, { etag, "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT", "content-length": "0" }).end();
+        return;
+      }
+      response.writeHead(200, {
+        "content-type": "image/png",
+        "content-length": String(png.length),
+        etag,
+        "last-modified": "Tue, 01 Dec 2026 00:00:00 GMT",
+        "set-cookie": "should-never-leak=1",
+      });
+      response.end(request.method === "HEAD" ? undefined : png);
+      return;
+    }
+    if (request.method === "POST") {
+      uploaded.push({ type: request.headers["content-type"], bytes: raw });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ avatar: { path: "person_photo.png", mtime: 123, media_type: "image/png", etag: "photo-v1", removable: true } }));
+      return;
+    }
+    if (request.method === "DELETE") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ removed: true, avatar: null }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+
+  // Unauthenticated requests are rejected with 401.
+  assert.equal((await fetch(`${baseURL}${photoRoute}`)).status, 401);
+  assert.equal((await fetch(`${baseURL}${remotePhotoRoute}`)).status, 401);
+
+  // Authenticated GET streams image with nosniff, etag, and strips Set-Cookie.
+  const fetched = await fetch(`${baseURL}${photoRoute}?v=1`, { headers: { "x-gfc-token": apiToken } });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get("content-type"), "image/png");
+  assert.equal(fetched.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(fetched.headers.get("etag"), etag);
+  assert.equal(fetched.headers.get("set-cookie"), null);
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), png);
+
+  // Conditional GET/HEAD returns 304 and never forwards a bogus Content-Length (on local or remote routes).
+  for (const route of [photoRoute, remotePhotoRoute]) {
+    for (const method of ["GET", "HEAD"]) {
+      const cached = await fetch(`${baseURL}${route}`, {
+        method,
+        headers: { "x-gfc-token": apiToken, "if-none-match": etag },
+      });
+      assert.equal(cached.status, 304);
+      assert.equal(cached.headers.get("etag"), etag);
+      assert.equal(cached.headers.get("content-length"), null);
+      assert.equal(cached.headers.get("x-content-type-options"), "nosniff");
+    }
+  }
+
+  // HEAD 200 forwards the representation Content-Length without a body.
+  const head = await fetch(`${baseURL}${photoRoute}`, {
+    method: "HEAD",
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+  // Remote read-only route proxies GET and refuses POST/DELETE.
+  const remoteGet = await fetch(`${baseURL}${remotePhotoRoute}?v=1`, { headers: { "x-gfc-token": apiToken } });
+  assert.equal(remoteGet.status, 200);
+  assert.equal(remoteGet.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await remoteGet.arrayBuffer()), png);
+  const remoteDelete = await fetch(`${baseURL}${remotePhotoRoute}`, {
+    method: "DELETE", headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(remoteDelete.status, 405);
+
+  // SVG upload is refused with 415 before hitting the CLI server.
+  const svgUpload = await fetch(`${baseURL}${photoRoute}`, {
+    method: "POST",
+    headers: { "x-gfc-token": apiToken, "content-type": "image/svg+xml" },
+    body: "<svg/>",
+  });
+  assert.equal(svgUpload.status, 415);
+  assert.equal(uploaded.length, 0);
+
+  // Valid binary PNG upload forwards raw bytes and content-type.
+  const okUpload = await fetch(`${baseURL}${photoRoute}`, {
+    method: "POST",
+    headers: { "x-gfc-token": apiToken, "content-type": "image/png" },
+    body: png,
+  });
+  assert.equal(okUpload.status, 200);
+  assert.equal((await okUpload.json()).avatar.path, "person_photo.png");
+  assert.equal(uploaded.length, 1);
+  assert.equal(uploaded[0].type, "image/png");
+  assert.deepEqual(uploaded[0].bytes, png);
+
+  // DELETE forwards to the CLI server.
+  const deleted = await fetch(`${baseURL}${photoRoute}`, {
+    method: "DELETE", headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { removed: true, avatar: null });
+});
+
+test("#2191: remote photo route bounds only response headers by timeout and streams slow bodies completely", async (t) => {
+  const personId = "b".repeat(32);
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const part1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const part2 = Buffer.from("rest-of-photo-stream");
+  const full = Buffer.concat([part1, part2]);
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => realTimeout(ms === 15_000 ? 100 : ms));
+
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const query = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
+    if (query.get("v") === "stall-headers") {
+      const timer = setTimeout(() => {
+        if (!response.writableEnded) {
+          response.writeHead(200, { "content-type": "image/png" }).end(full);
+        }
+      }, 400);
+      request.once("close", () => clearTimeout(timer));
+      return;
+    }
+    response.writeHead(200, {
+      "content-type": "image/png",
+      "content-length": String(full.length),
+    });
+    response.write(part1);
+    const timer = setTimeout(() => {
+      if (!response.writableEnded) response.end(part2);
+    }, 250);
+    request.once("close", () => clearTimeout(timer));
+  });
+
+  // Headers arrive quickly; body finishes well after the 100 ms header timeout without truncation.
+  const slowBody = await fetch(`${baseURL}${remotePhotoRoute}?v=slow-body`, {
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(slowBody.status, 200);
+  assert.equal(slowBody.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await slowBody.arrayBuffer()), full);
+
+  // Stalling before headers still times out to 502.
+  const stalled = await fetch(`${baseURL}${remotePhotoRoute}?v=stall-headers`, {
+    headers: { "x-gfc-token": apiToken },
+  });
+  assert.equal(stalled.status, 502);
+});
+
+test("#2191: person photo bridge rejects disallowed upstream 200 Content-Types with 502", async (t) => {
+  const personId = "c".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  let upstreamType = "image/svg+xml";
+  let upstreamBody = "<svg><script>alert(1)</script></svg>";
+
+  const { baseURL } = await bridgeServer(t, async (_request, response) => {
+    response.writeHead(200, {
+      "content-type": upstreamType,
+      "content-length": String(Buffer.byteLength(upstreamBody)),
+    });
+    response.end(upstreamBody);
+  });
+
+  for (const [contentType, payload] of [
+    ["image/svg+xml", "<svg><script>alert(1)</script></svg>"],
+    ["text/html; charset=utf-8", "<html><script>alert(1)</script></html>"],
+  ]) {
+    upstreamType = contentType;
+    upstreamBody = payload;
+    for (const route of [photoRoute, remotePhotoRoute]) {
+      const response = await fetch(`${baseURL}${route}`, {
+        headers: { "x-gfc-token": apiToken },
+      });
+      assert.equal(response.status, 502);
+      const body = await response.text();
+      assert.doesNotMatch(body, /<svg|<html|alert\(1\)/);
+    }
+  }
 });
 
 test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
@@ -3791,6 +4036,100 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
   assert.equal((await slowDs).status, 200);
   assert.equal(oldDynamicActions.size, 0);
   assert.equal(replacementDynamicActions.size, 0, "stale datasource completion must not populate replacement bundle dynamicActions");
+});
+
+test("#2253: online-only job report outside the Library refuses view/download/save even if library snapshot fails", async (t) => {
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_OFFLINE), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_RECALL_ON_OPEN), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS), true);
+  assert.equal(isCloudOfflineAttributes(WINDOWS_FILE_ATTRIBUTE_DIRECTORY | WINDOWS_FILE_ATTRIBUTE_OFFLINE), false);
+  assert.equal(isCloudOfflineAttributes(0x20), false);
+
+  let allowed = [];
+  const outputs = [];
+  let libraryFails = false;
+  const upstream = createServer((request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${apiToken}`);
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname === "/v1/library") {
+      if (libraryFails) {
+        return response.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: "unavailable" }));
+      }
+      // HTML/PDF reports are absent from the genome Library.
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ people: [], unassigned: [], unlisted: [] }));
+    }
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed }
+      : url.pathname === "/v1/jobs/report-job" ? { id: "report-job", status: "succeeded", result: { outputs } }
+      : undefined;
+    return response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
+  let pickerCalls = 0;
+  const picker = createServer((_request, response) => {
+    pickerCalls++;
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cancelled: true }));
+  });
+  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    picker.closeAllConnections();
+    return new Promise((resolve) => picker.close(resolve));
+  });
+
+  const onlineOnlyFiles = new Set();
+  const checkedPaths = [];
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    nativePicker: { port: picker.address().port, token: apiToken },
+    jobServer: { activeAddress: () => address, address: async () => address },
+    isOnlineOnlyPath: async (filePath) => {
+      checkedPaths.push(filePath);
+      return onlineOnlyFiles.has(filePath);
+    },
+  });
+  const root = path.join(await realpath(tempRoot), "allowed");
+  await mkdir(root);
+  const reportHtml = path.join(root, "report.html");
+  await writeFile(reportHtml, "<!doctype html><p>Cloud Report</p>");
+  allowed = [root];
+  outputs.push({ path: reportHtml });
+  onlineOnlyFiles.add(reportHtml);
+
+  const receiptRes = await (await apiFetch(baseURL, "/api/next/jobs/report-job/outputs")).json();
+  const baseFile = `/api/next/files/jobs/report-job/${receiptRes.files[0].receipt}`;
+
+  // Remove read permission so any attempt to open() the file would fail with EACCES rather than 409 online-only.
+  if (process.platform !== "win32") {
+    await chmod(reportHtml, 0o000);
+    t.after(() => chmod(reportHtml, 0o644).catch(() => {}));
+  }
+
+  for (const failSnapshot of [false, true]) {
+    libraryFails = failSnapshot;
+    for (const [target, options] of [
+      [`${baseFile}/view`, {}],
+      [`${baseFile}/download`, { method: "POST", headers: { "content-type": "application/json" } }],
+      [`${baseFile}/download`, {}],
+      [`${baseFile}/save`, { method: "POST", headers: { "content-type": "application/json" } }],
+    ]) {
+      const blocked = await apiFetch(baseURL, target, options);
+      assert.equal(blocked.status, 409);
+      assert.match(await blocked.text(), /Make report\.html available on this device first\./);
+    }
+  }
+  assert.equal(pickerCalls, 0);
+  assert.ok(checkedPaths.includes(reportHtml));
+
+  // Once local, view succeeds normally.
+  onlineOnlyFiles.delete(reportHtml);
+  if (process.platform !== "win32") await chmod(reportHtml, 0o644);
+  const ok = await apiFetch(baseURL, `${baseFile}/view`);
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), "<!doctype html><p>Cloud Report</p>");
 });
 
 test("#2190: Next UI serves index.html for any /next/* deep path while keeping /next/assets/* strict", async (t) => {

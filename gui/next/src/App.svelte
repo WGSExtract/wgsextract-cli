@@ -883,9 +883,11 @@
               api={installed ? jobsApi : undefined}
               {review}
               libraryEdit={canEdit ? { version, open: openEditor, changed: edited } : undefined}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {installed}
               {historyRevision}
               {quickFix}
+              libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
               openViewer={installed && !remote ? openViewer : undefined}
             />
           {:else}
@@ -915,6 +917,7 @@
                 })}
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
+              createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
             />
           {/if}
           {#if editor}
@@ -932,17 +935,13 @@
     {#if fixes}<FixReview
         files={fixes}
         canEdit={installed && canEdit}
-        close={() => {
-          fixes = undefined;
-        }}
+        close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}
         owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
         failure={repairFailure}
         reserved={batch.isReserved}
-        checked={() => {
-          void load(false);
-        }}
+        checked={() => void load(false)}
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}

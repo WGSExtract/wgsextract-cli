@@ -10,7 +10,7 @@ import { HttpError } from "../errors.js";
 import { withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
 import type { RemoteSessionSummary } from "../remote-access.js";
-import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
+import { isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
@@ -25,6 +25,7 @@ import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { nextToolInventory } from "./next-setup.js";
+import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const retentionSettings = [
@@ -255,6 +256,9 @@ export function nextSettingsRoutes(
                 )).labels;
                 const cliVersion = await localCliVersion(captured);
                 captured.assertCurrent();
+                if (isRemoteAccessSuppressed(context)) {
+                    throw remoteAccessSuppressedError();
+                }
                 return {
                     path: "",
                     target: "",

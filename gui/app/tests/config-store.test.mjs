@@ -10,7 +10,7 @@ import { parseFlatToml } from "../dist/shared/rendering.js";
 const { writeFileAtomically } = await import("../dist/web/src/server/atomic-file.js");
 const { loadBundleState, saveBundleState, takeBundleStateWarning } = await import("../dist/web/src/server/bundle-state.js");
 const { bootstrapConfigFiles } = await import("../dist/web/src/server/config-bootstrap.js");
-const { initialCheckedOptions, loadConfig, saveConfig } = await import("../dist/web/src/server/config-store.js");
+const { initialCheckedOptions, initialFieldValues, loadConfig, saveConfig } = await import("../dist/web/src/server/config-store.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { withSettingsFileLock } = await import("../dist/web/src/server/settings-lock.js");
 
@@ -491,4 +491,75 @@ test("PR #1490: initialCheckedOptions drops removed Microarray format IDs while 
     },
   });
   assert.deepEqual(explicitEmpty.microarray_formats, []);
+});
+
+test("controls with persist: false ignore stale values in state.json", async (t) => {
+  const manifest = {
+    pages: [{
+      id: "datasets",
+      sections: [
+        {
+          id: "scan",
+          controls: [
+            { id: "kept", kind: "text", label: "Kept", value: "default-kept" },
+            { id: "scan_folder", kind: "path", label: "Results Folder", persist: false },
+            { id: "transient_default", kind: "text", label: "Transient Default", value: "fallback", persist: false },
+            { id: "shared_transient", kind: "text", label: "Shared", persist: false },
+            { id: "multi_scan", kind: "path", label: "Multi", multiple: true, persist: false },
+            { id: "transient_checks", kind: "checkboxGroup", label: "Checks", persist: false, options: [{ id: "a", title: "A", selected: true }, { id: "b", title: "B" }] },
+          ],
+        },
+        {
+          id: "mirror",
+          controls: [
+            // A duplicate control ID declared without persist: false still stays non-persisted.
+            { id: "shared_transient", kind: "text", label: "Shared copy" },
+            { id: "transient_checks", kind: "checkboxGroup", label: "Checks copy", options: [{ id: "a", title: "A", selected: true }, { id: "b", title: "B" }] },
+          ],
+        },
+      ],
+    }],
+  };
+  const state = {
+    fieldValues: {
+      kept: "saved-kept",
+      scan_folder: "/Volumes/Missing/OldFolder/",
+      transient_default: "stale-value",
+      shared_transient: "stale-shared",
+      multi_scan: "/missing/a\n/missing/b",
+    },
+    checkedOptions: {
+      transient_checks: ["b"],
+    },
+  };
+  assert.deepEqual(initialFieldValues(manifest, {}, state), {
+    kept: "saved-kept",
+    scan_folder: "",
+    transient_default: "fallback",
+    shared_transient: "",
+    multi_scan: "",
+  });
+  assert.deepEqual(initialCheckedOptions(manifest, {}, state), {
+    transient_checks: ["a"],
+  });
+
+  // Existing WGSExtract state.json files carrying a removed or renamed scan folder start clean.
+  const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+  const wgseRoot = path.join(repoRoot, "examples", "WGSExtract");
+  const bundleRoot = await tempDirectory(t);
+  await cp(wgseRoot, bundleRoot, { recursive: true });
+  await rm(path.join(bundleRoot, "state.json"), { force: true });
+  await saveBundleState({
+    fieldValues: {
+      mygenomes_scan_path: "/lab/results/missing-folder/",
+      mygenomes_proposals_selected: "sample-a",
+      mygenomes_proposals_removed: "22731",
+    },
+    autoFilledFieldIDs: ["mygenomes_scan_path", "bam_path"],
+  }, bundleRoot);
+  const bundle = await loadLocalizedBundle("en", repoRoot, bundleRoot, wgseRoot);
+  assert.equal(bundle.fieldValues.mygenomes_scan_path, "");
+  assert.equal(bundle.fieldValues.mygenomes_proposals_selected, "");
+  assert.equal(bundle.fieldValues.mygenomes_proposals_removed, "");
+  assert.deepEqual(bundle.bundleState.autoFilledFieldIDs, ["bam_path"]);
 });

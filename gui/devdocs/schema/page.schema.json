@@ -91,6 +91,11 @@
           "description": "A heading displays its label as a subheading among the controls and stores no input. A hidden control shows nothing but keeps a value that actions set (setFields), such as the selected My Genomes entry."
         },
         "value": { "type": "string" },
+        "persist": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether this control's value is saved in state.json across sessions. Set false for transient inputs such as scan folders."
+        },
         "visibleWhen": {
           "type": "array",
           "items": { "$ref": "#/$defs/actionCondition" },

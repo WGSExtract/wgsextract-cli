@@ -507,7 +507,15 @@ class PathGuard(FolderScope):
 
     def check_effective_locations(self, params: Params) -> None:
         """Check the resolved public paths and those implied by the operation."""
+        self.check_explicit_locations(params)
+        self.check_implied_locations(params)
+
+    def check_explicit_locations(self, params: Params) -> None:
+        """Check explicit path fields without expanding implied paths."""
         self._check_paths(params)
+
+    def check_implied_locations(self, params: Params) -> None:
+        """Check paths implied by the operation beyond its explicit fields."""
         for name, path in params.implied_paths():
             self.check_path(name, path)
 

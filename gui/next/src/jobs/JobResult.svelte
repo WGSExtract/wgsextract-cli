@@ -9,7 +9,16 @@
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
-  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi, type SavedSource } from "./api.ts";
+  import OnlineOnlyDialog from "../components/OnlineOnlyDialog.svelte";
+  import {
+    active,
+    jobMayHaveStarted,
+    JobRequestError,
+    onlineOnlyName,
+    type Job,
+    type JobsApi,
+    type SavedSource,
+  } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import { dnaTestHref } from "../routes/library/model.ts";
   import { navigate } from "../router.ts";
@@ -98,7 +107,9 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
-  let download = $state<{ id: string; details: Consent }>();
+  let download = $state<{ id: string; details: Consent; allowOnlineOnly: boolean }>();
+  let onlineOnly = $state<{ review: boolean; approval?: string; name: string }>();
+  let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
   let reusePending = $state(false);
   let reuseFailed = $state(false);
@@ -163,7 +174,7 @@
     }
   }
 
-  async function rerun(review = false, approval?: string) {
+  async function rerun(review = false, approval?: string, allowOnlineOnly = false) {
     if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
     const reservation = store.reserveRerun(target);
@@ -171,14 +182,26 @@
     const signal = request?.signal;
     rerunError = "";
     recovery = undefined;
+    onlineOnly = undefined;
     try {
-      const next = await api.rerun(target, false, approval, review);
+      const next = await api.rerun(target, false, approval, review, allowOnlineOnly);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
       if (!signal?.aborted) navigate(jobHref(next.id));
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
-        download = { id: target, details: failure.consent };
+        download = { id: target, details: failure.consent, allowOnlineOnly };
+        return;
+      }
+      if (
+        !signal?.aborted &&
+        failure instanceof JobRequestError &&
+        failure.status === 409 &&
+        failure.code === "file_online_only"
+      ) {
+        onlineOnly = { review, approval, name: onlineOnlyName(failure.message, inputs || title) };
+        await tick();
+        onlineDialog?.showModal();
         return;
       }
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
@@ -192,7 +215,7 @@
             : text.actionError;
     } finally {
       reservation.release();
-      await store.refresh();
+      if (!onlineOnly) await store.refresh();
     }
   }
 
@@ -432,11 +455,22 @@
       download = undefined;
     }}
     accept={(approval: string) => {
+      const allowOnlineOnly = download?.allowOnlineOnly ?? false;
       download = undefined;
-      void rerun(true, approval);
+      void rerun(true, approval, allowOnlineOnly);
     }}
   />
 {/if}
+
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  confirm={() => {
+    const request = onlineOnly;
+    onlineOnly = undefined;
+    if (request) void rerun(request.review, request.approval, true);
+  }}
+/>
 
 <style>
   .result-inputs summary {

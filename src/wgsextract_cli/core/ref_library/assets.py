@@ -10,7 +10,7 @@ from os import fspath
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -24,6 +24,7 @@ from wgsextract_cli.core.paths import (
     absolute_path,
     append_suffix,
     expand_path,
+    is_cloud_offline_path,
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
@@ -297,13 +298,24 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
-def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
+def read_fai_lengths(
+    fasta: PathInput,
+    *,
+    allow_online_only: bool = False,
+    max_index_bytes: int | None = None,
+) -> dict[str, int]:
+    """Contig lengths from the FASTA's .fai index; empty if it is missing,
+    unreadable or larger than ``max_index_bytes``."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    if not read_scope.may_follow(index):
+    permitted = allow_online_only or execution_context.current().allow_online_only
+    if not read_scope.may_follow(index) or (
+        not permitted and is_cloud_offline_path(index)
+    ):
         return lengths
     try:
+        if max_index_bytes is not None and index.stat().st_size > max_index_bytes:
+            return lengths
         with index.open(encoding="utf-8") as fai:
             for line in fai:
                 cols = line.split("\t")
@@ -335,10 +347,13 @@ def fasta_index_build(
     if build := build_from_chr1_length(lengths):
         return build
     dict_path = Path(reference_dict_path(fasta))
+    allow_offline = execution_context.current().allow_online_only
     try:
         dictionary = (
             header_sequences(dict_path.read_text(encoding="utf-8"))
-            if read_scope.may_follow(dict_path) and dict_path.is_file()
+            if read_scope.may_follow(dict_path)
+            and (allow_offline or not is_cloud_offline_path(dict_path))
+            and dict_path.is_file()
             else []
         )
     except (OSError, UnicodeDecodeError):
@@ -369,7 +384,10 @@ def _fasta_description(fasta: PathInput) -> str:
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path):
+    if not read_scope.may_follow(path) or (
+        not execution_context.current().allow_online_only
+        and is_cloud_offline_path(path)
+    ):
         return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:
@@ -407,18 +425,24 @@ def verify_sequence_signature(
     return signature
 
 
-def fasta_signature(fasta: PathInput) -> str | None:
-    lengths = read_fai_lengths(fasta)
+def fasta_signature(
+    fasta: PathInput, *, max_index_bytes: int | None = None
+) -> str | None:
+    lengths = read_fai_lengths(fasta, max_index_bytes=max_index_bytes)
     return sequence_signature(lengths) if lengths else None
 
 
 def find_fasta_by_signature(
-    directories: Iterable[PathInput], signature: str
+    directories: Iterable[PathInput],
+    signature: str,
+    *,
+    max_index_bytes: int | None = None,
 ) -> str | None:
-    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM signature."""
+    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
+    signature, skipping indexes larger than ``max_index_bytes``."""
     for directory in directories:
         for candidate in reference_fasta_candidates(directory):
-            if fasta_signature(candidate) == signature:
+            if fasta_signature(candidate, max_index_bytes=max_index_bytes) == signature:
                 return candidate
     return None
 
@@ -437,7 +461,14 @@ def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
     if not directory.is_dir():
         return ""
     manifest_path = directory / "manifest.json"
-    if read_scope.may_follow(manifest_path) and manifest_path.is_file():
+    if (
+        read_scope.may_follow(manifest_path)
+        and manifest_path.is_file()
+        and (
+            execution_context.current().allow_online_only
+            or not is_cloud_offline_path(manifest_path)
+        )
+    ):
         try:
             with manifest_path.open(encoding="utf-8") as manifest_file:
                 manifest: dict[str, Any] = json.load(manifest_file)

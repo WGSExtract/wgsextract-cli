@@ -1,0 +1,101 @@
+"""`mygenomes remove` deletes an entry folder only when everything in it is
+listed for that entry: never another entry nested in it, a file removed from
+the entry, an unlisted lab record, or anything behind a malformed catalog
+(#2304)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.test_mygenomes import _cli, _data, _mg
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+from wgsextract_cli.core.mygenomes.plan import (
+    add_files,
+    catalog_file,
+    entry_generated_outputs,
+    remove_entry,
+)
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
+from wgsextract_cli.core.utils import WGSExtractError
+
+
+@pytest.fixture
+def library(tmp_path: Path) -> Path:
+    return tmp_path / "library"
+
+
+def _refused_removal(library: Path, entry_id: str) -> str:
+    """Run ``mygenomes remove --delete-outputs``; return its refusal."""
+    code, result = _cli(
+        "--json", "mygenomes", "remove", entry_id, "--delete-outputs",
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0, result
+    return json.dumps(result)
+
+
+@pytest.mark.parametrize("marker", [GENOME_CONFIG_NAME, WORKSPACE_FILE])
+def test_remove_keeps_an_entry_nested_in_the_folder(library: Path, marker: str) -> None:
+    family = create_entry("Family", "genome", library)
+    nested = family.folder / "Alice"
+    lab_bam = _data(nested / "alice.bam", 200)
+    (nested / marker).write_text("", encoding="utf-8")
+
+    refusal = _refused_removal(library, "Family")
+
+    assert "another entry" in refusal
+    assert lab_bam.exists()
+    assert (nested / marker).exists()
+
+
+def test_remove_keeps_a_file_removed_from_the_entry(library: Path) -> None:
+    folder = library / "Jane"
+    lab_bam = _data(folder / "jane.bam", 200)
+    _mg(library, "remove", "Jane", "--file", str(lab_bam))
+    assert lab_bam.exists()
+
+    refusal = _refused_removal(library, "Jane")
+
+    assert "removed from this entry" in refusal
+    assert lab_bam.exists()
+
+
+def test_remove_keeps_an_unlisted_lab_record(library: Path) -> None:
+    jane = create_entry("Jane", "genome", library)
+    lab_bam = _data(jane.folder / "jane.bam", 200)
+    record = catalog_file(lab_bam, library, origin="lab")
+    record.hidden = True
+    add_files(jane, [record])
+    jane.save()
+
+    refusal = _refused_removal(library, "Jane")
+
+    assert "lab files" in refusal
+    assert lab_bam.exists()
+
+
+def test_a_malformed_files_record_makes_the_catalog_unreadable_for_removal(
+    library: Path,
+) -> None:
+    jane = create_entry("Jane", "genome", library)
+    lab_bam = _data(jane.folder / "jane_VarQC.bam", 200)
+    config = jane.config_path.read_text(encoding="utf-8")
+    # A record with no role is dropped when the catalog is read, which
+    # would leave this lab file looking like a generated output.
+    jane.config_path.write_text(
+        config + f'\n[[files]]\npath = "{lab_bam.name}"\norigin = "lab"\n',
+        encoding="utf-8",
+    )
+    loaded = load_entry(jane.folder, "Jane")
+
+    assert [row["id"] for row in _mg(library, "list")["entries"]] == ["Jane"]
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        remove_entry(loaded, delete_outputs=True)
+    assert "unreadable" in _refused_removal(library, "Jane")
+    assert lab_bam.exists()
