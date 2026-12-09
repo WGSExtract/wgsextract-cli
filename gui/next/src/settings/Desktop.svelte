@@ -161,7 +161,7 @@
   <section class="utility-section" aria-labelledby="analysis-tools-title">
     <h2 id="analysis-tools-title">{t.analysisTools}</h2>
     <ToolCheck revision={settings.workspaceRevision} class="utility-sheet utility-pad">
-      <a class="ui-button" data-size="small" data-kind="primary" href="/next/tools/programs">{t.reviewTools}</a>
+      <a class="ui-button" data-size="small" data-kind="primary" href="/next/programs">{t.reviewTools}</a>
     </ToolCheck>
   </section>
   <form onsubmit={save}>

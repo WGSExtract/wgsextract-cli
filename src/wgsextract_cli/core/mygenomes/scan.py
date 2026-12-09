@@ -14,16 +14,18 @@ made from and is never a singlet."""
 
 from __future__ import annotations
 
-import os
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.mygenomes.catalog import Entry, library_root, path_key
-from wgsextract_cli.core.mygenomes.facts import file_facts
+from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
     BOOKKEEPING,
     MAIN_ROLES,
@@ -32,15 +34,29 @@ from wgsextract_cli.core.mygenomes.files import (
     Origin,
     OriginMode,
     Role,
-    classify,
+    classify_stream,
     generated_folder,
     generated_origin,
     is_hidden,
     is_index,
+    needs_contents,
+    suffix_role,
 )
 from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.mygenomes.not_genomes import (
+    HEADER_TEMPLATE_BYTES,
+    header_only,
+    may_be_header_template,
+    reference_roots,
+)
+from wgsextract_cli.core.mygenomes.walk import (
+    DEEP_LIMITS,
+    FolderWalk,
+    WalkedFile,
+    file_fingerprint,
+)
+from wgsextract_cli.core.paths import dataless_read_refused
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
 
@@ -56,6 +72,7 @@ class Found:
     ids: list[str]
     facts: dict[str, Any]
     size: int
+    fingerprint: str
     catalogued_in: str = ""
     online_only: bool = False
     # The origin the library's entries already give the file, which a scan
@@ -87,11 +104,13 @@ class Found:
             "role": self.role,
             "origin": self.origin,
             "size": self.size,
+            "fingerprint": self.fingerprint,
         }
         if self.archive:
             shown["archive"] = True
         if self.online_only:
             shown["online_only"] = True
+            shown["include"] = False
         if self.facts:
             shown["stats"] = self.facts
         if self.catalogued_in:
@@ -133,24 +152,6 @@ class Proposal:
         return shown
 
 
-def _walk(paths: Iterable[Path], skip: Path) -> Iterator[Path]:
-    for path in paths:
-        if path.is_file():
-            yield from (p for p in sorted(path.parent.iterdir()) if p.is_file())
-            continue
-        for dirpath, dirnames, filenames in os.walk(path):
-            here = Path(dirpath)
-            dirnames[:] = sorted(
-                d
-                for d in dirnames
-                if not d.startswith(".")
-                and d != "$RECYCLE.BIN"
-                and d != "System Volume Information"
-                and path_key(here / d) != path_key(skip)
-            )
-            yield from (here / name for name in sorted(filenames))
-
-
 def _proposed_origin(
     path: Path,
     recorded: Origin | None,
@@ -165,22 +166,68 @@ def _proposed_origin(
     return "generated" if generated else "lab"
 
 
+# Roles whose headers (or, for an mtDNA FASTA, sequence) a scan reads.
+_HEADER_ROLES = frozenset({"alignment", "vcf", "fasta"})
+
+
+def _read(walked: WalkedFile) -> tuple[Role, bool, dict[str, Any]] | None:
+    """A file's role, whether it is an archive, and its facts, read through
+    the walk's descriptor; None for a refused open or a DNA-test header
+    template. An online-only file is never opened."""
+    name = walked.path.name
+    role = suffix_role(name)
+    template = (
+        may_be_header_template(walked.path)
+        and walked.info.st_size < HEADER_TEMPLATE_BYTES
+    )
+    if walked.online_only:
+        return None if template else (role or "other", False, {})
+    if not (template or needs_contents(name) or role in _HEADER_ROLES):
+        return role or "other", False, {}
+    with ExitStack() as opened:
+        try:
+            stream = opened.enter_context(walked.open())
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise
+            return None
+        try:
+            if template and header_only(stream.read(HEADER_TEMPLATE_BYTES)):
+                return None
+            stream.seek(0)
+            role, archive = classify_stream(stream, name)
+            if role == "other":
+                return role, archive, {}
+            stream.seek(0)
+            return role, archive, file_facts_from_stream(stream, name, role, archive)
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise
+            return role or "other", False, {}
+
+
 def _found(
-    path: Path,
+    walked: WalkedFile,
     origins: LibraryOrigins,
     catalogued: dict[str, str],
     *,
     origin_mode: OriginMode = "auto",
     tester_root: Path | None = None,
 ) -> Found | None:
+    path = walked.path
     if is_hidden(path) or is_index(path) or path.name in BOOKKEEPING:
         return None
+    online_only = walked.online_only
     try:
-        info = path.stat()
-    except OSError:
-        return None
-    online_only = is_cloud_offline(info)
-    role, archive = classify(path)
+        read = _read(walked)
+        if read is None:
+            return None
+        role, archive, facts = read
+    except OSError as error:
+        if not dataless_read_refused(error):
+            raise
+        online_only = True
+        role, archive, facts = suffix_role(path.name) or "other", False, {}
     recorded = origins.origin(path)
     return Found(
         path,
@@ -188,12 +235,35 @@ def _found(
         _proposed_origin(path, recorded, origin_mode, tester_root),
         archive,
         id_tokens(path.name),
-        {} if online_only else file_facts(path, role, archive),
-        info.st_size,
+        facts,
+        walked.info.st_size,
+        file_fingerprint(walked.folder.path, walked.info),
         catalogued.get(path_key(path), ""),
         online_only=online_only,
         recorded=recorded,
     )
+
+
+def _scanned(
+    walk: FolderWalk,
+    paths: Iterable[Path],
+    library: Path,
+    origins: LibraryOrigins,
+    catalogued: dict[str, str],
+    origin_mode: OriginMode,
+    tester_root: Callable[[Path], Path | None],
+) -> Iterator[Found]:
+    """The files ``walk`` finds under ``paths``, up to its file limit."""
+    for walked in walk.walk(paths, skip=[library], references=reference_roots()):
+        found = _found(
+            walked,
+            origins,
+            catalogued,
+            origin_mode=origin_mode,
+            tester_root=tester_root(walked.path),
+        )
+        if found is not None and (found.role not in MAIN_ROLES or walk.keep()):
+            yield found
 
 
 class _Groups:
@@ -225,17 +295,39 @@ def _is_test(f: Found) -> bool:
     return f.role in MAIN_ROLES and f.role != "microarray"
 
 
-def _cluster(files: list[Found]) -> dict[int, list[int]]:
+# How many files grouping handles between checks for a cancel.
+_CANCEL_CHECK_EVERY = 1000
+
+
+def _cluster(
+    files: list[Found], check_cancel: Callable[[], None]
+) -> dict[int, list[int]]:
     """Sequencing files grouped into tests: by ID, then by folder."""
     groups = _Groups(files)
     owners: dict[str, list[int]] = defaultdict(list)
     for i, f in enumerate(files):
+        if i % _CANCEL_CHECK_EVERY == 0:
+            check_cancel()
         for key in f.keys:
             owners[key].append(i)
+    # The owners of an ID are joined once, by the first file naming it; each
+    # later file joins their group through one of them, so thousands of files
+    # sharing a sample ID group in linear time.
+    joined: set[str] = set()
     for i, f in enumerate(files):
+        if i % _CANCEL_CHECK_EVERY == 0:
+            check_cancel()
         for link in f.links:
-            for j in owners.get(link, ()):
+            linked = owners.get(link)
+            if not linked:
+                continue
+            if link in joined:
+                groups.join(i, linked[0])
+                continue
+            joined.add(link)
+            for j in linked:
                 groups.join(i, j)
+    check_cancel()
     # Only IDs in file names tell tests apart within a folder; files tied
     # together by header sample names alone are still the folder's one test.
     named = {groups.root(i) for i, f in enumerate(files) if f.ids}
@@ -243,6 +335,7 @@ def _cluster(files: list[Found]) -> dict[int, list[int]]:
     for i, f in enumerate(files):
         by_home[_home(f.path)].append(i)
     for members in by_home.values():
+        check_cancel()
         tests = {
             groups.root(i)
             for i in members
@@ -279,21 +372,20 @@ def _cluster(files: list[Found]) -> dict[int, list[int]]:
 def _attach_by_name(files: list[Found], members: list[int], groups: _Groups) -> None:
     """Join an unnamed file to the test file whose name begins its own
     (sample_WH.bam's sample_WH_idxstats.csv), the longest such name."""
-    stems = sorted(
-        (
-            (stem(files[i].path.name).casefold(), i)
-            for i in members
-            if _is_test(files[i])
-        ),
-        key=lambda pair: -len(pair[0]),
-    )
+    tests: dict[str, int] = {}
+    for i in members:
+        if _is_test(files[i]):
+            tests.setdefault(stem(files[i].path.name).casefold(), i)
     for i in members:
         f = files[i]
         if f.links or _is_test(f):
             continue
         name = stem(f.path.name).casefold()
+        # Its own name's beginnings, longest first, looked up rather than
+        # compared with every test file in the folder.
         match = next(
-            (j for s, j in stems if len(s) >= 4 and name.startswith(s) and i != j), None
+            (tests[name[:n]] for n in range(len(name), 3, -1) if name[:n] in tests),
+            None,
         )
         if match is not None:
             groups.join(i, match)
@@ -377,12 +469,13 @@ def _auto_proposals(
     known: list[Entry],
     library: Path | None,
     origin_mode: OriginMode,
+    check_cancel: Callable[[], None],
 ) -> list[Proposal]:
     raw = [f for f in files if f.role == "microarray" and f.origin == "lab"]
     sequencing = [
         f for f in files if not (f.role == "microarray" and f.origin == "lab")
     ]
-    clusters = _cluster(sequencing)
+    clusters = _cluster(sequencing, check_cancel)
     test_of: dict[str, int] = {}
     for root, members in clusters.items():
         for i in members:
@@ -398,6 +491,7 @@ def _auto_proposals(
             sequencing.append(f)
     proposals: list[Proposal] = []
     for members in clusters.values():
+        check_cancel()
         group = [sequencing[i] for i in members]
         folder = _common_folder(group)
         if library is not None and origin_mode == "top-lab-subfolders-generated":
@@ -443,18 +537,7 @@ def _finish_proposals(proposals: list[Proposal], focus: set[str]) -> list[Propos
     return proposals
 
 
-def group_found(
-    files: list[Found],
-    known: Sequence[Entry] = (),
-    *,
-    focus: set[str] | None = None,
-) -> list[Proposal]:
-    """Group pre-discovered files into proposed genome and microarray entries
-    with the ``auto`` layout and origin mode."""
-    proposals = _auto_proposals(files, list(known), None, "auto")
-    return _finish_proposals(proposals, focus or set())
-
-
+@without_dataless_materialization()
 def scan(
     paths: list[Path],
     known: list[Entry],
@@ -463,21 +546,32 @@ def scan(
     layout: LayoutMode = "auto",
     origin_mode: OriginMode = "auto",
     marked: Callable[[Path], Origin | None] | None = None,
+    walk: FolderWalk | None = None,
 ) -> dict[str, Any]:
     """Proposed entries and Microarray Singlets for the files under ``paths``
-    (a file stands for its folder, and only its own entry is proposed).
+    (a file stands for its folder, and only its own entry is proposed; one
+    named through a symbolic link stands for the file it links to).
     ``marked`` gives an origin a caller holds outside the catalogs, which the
-    proposals keep as ``LibraryOrigins`` does."""
+    proposals keep as ``LibraryOrigins`` does. ``walk`` bounds the scan
+    (``DEEP_LIMITS`` if not given); the plan's ``limited`` says which limit
+    stopped it."""
     library = library or library_root()
+    walk = walk or FolderWalk(DEEP_LIMITS)
+    # The walk skips links, so a file the user named through one is resolved.
+    paths = [p.resolve() if p.is_symlink() and p.is_file() else p for p in paths]
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
     origins = LibraryOrigins.of(known, marked=marked)
+
+    def found(
+        roots: Iterable[Path], tester_root: Callable[[Path], Path | None]
+    ) -> Iterator[Found]:
+        return _scanned(
+            walk, roots, library, origins, catalogued, origin_mode, tester_root
+        )
+
     proposals: list[Proposal] = []
     if layout == "single-tester":
-        files = [
-            found
-            for path in dict.fromkeys(_walk(paths, library))
-            if (found := _found(path, origins, catalogued, origin_mode=origin_mode))
-        ]
+        files = list(found(paths, lambda _: None))
         if files:
             roots = [p for p in paths if p.is_dir()]
             tester_root = roots[0] if roots else files[0].path.parent
@@ -498,62 +592,24 @@ def scan(
         loose: list[Found] = []
         for root in paths:
             if root.is_file():
-                for p in sorted(root.parent.iterdir()):
-                    if p.is_file() and (
-                        found := _found(
-                            p,
-                            origins,
-                            catalogued,
-                            origin_mode=origin_mode,
-                            tester_root=root.parent,
-                        )
-                    ):
-                        loose.append(found)
+                loose.extend(found([root], partial(_tester_folder, root=root.parent)))
                 continue
-            children = sorted(
-                p
-                for p in root.iterdir()
-                if not p.name.startswith(".")
-                and p.name not in ("$RECYCLE.BIN", "System Volume Information")
-                and path_key(p) != path_key(library)
-            )
-            for child in children:
-                if child.is_dir():
-                    group = [
-                        found
-                        for p in dict.fromkeys(_walk([child], library))
-                        if (
-                            found := _found(
-                                p,
-                                origins,
-                                catalogued,
-                                origin_mode=origin_mode,
-                                tester_root=child,
-                            )
-                        )
-                    ]
-                    if (
-                        proposal := _folder_proposal(
-                            group,
-                            child,
-                            known,
-                            origin_mode,
-                            prefer_folder_name=True,
-                        )
-                    ) is not None:
-                        proposals.append(proposal)
-                elif child.is_file() and (
-                    found := _found(
-                        child,
-                        origins,
-                        catalogued,
-                        origin_mode=origin_mode,
-                        tester_root=root,
-                    )
-                ):
-                    loose.append(found)
+            testers: dict[Path, list[Found]] = defaultdict(list)
+            for f in found([root], partial(_tester_folder, root=root)):
+                if f.path.parent == root:
+                    loose.append(f)
+                else:
+                    testers[_tester_folder(f.path, root)].append(f)
+            for child, group in testers.items():
+                proposal = _folder_proposal(
+                    group, child, known, origin_mode, prefer_folder_name=True
+                )
+                if proposal is not None:
+                    proposals.append(proposal)
         if loose:
-            proposals.extend(_auto_proposals(loose, known, library, origin_mode))
+            proposals.extend(
+                _auto_proposals(loose, known, library, origin_mode, walk.check_cancel)
+            )
     else:
         roots = [p for p in paths if p.is_dir()]
         default_root = (
@@ -561,23 +617,14 @@ def scan(
             if len(roots) == 1 and origin_mode == "top-lab-subfolders-generated"
             else None
         )
-        files = [
-            found
-            for path in dict.fromkeys(_walk(paths, library))
-            if (
-                found := _found(
-                    path,
-                    origins,
-                    catalogued,
-                    origin_mode=origin_mode,
-                    tester_root=default_root,
-                )
-            )
-        ]
-        proposals = _auto_proposals(files, known, library, origin_mode)
+        files = list(found(paths, lambda _: default_root))
+        proposals = _auto_proposals(
+            files, known, library, origin_mode, walk.check_cancel
+        )
+    walk.check_cancel()
     focus = {path_key(p) for p in paths if p.is_file()}
     proposals = _finish_proposals(proposals, focus)
-    return {
+    plan: dict[str, Any] = {
         "schema": PLAN_SCHEMA,
         "scanned": [str(p) for p in paths],
         "layout": layout,
@@ -585,16 +632,36 @@ def scan(
         "entries": [p.to_json() for p in proposals if p.kind == "genome"],
         "singlets": [p.to_json() for p in proposals if p.kind == "microarray"],
     }
+    if walk.limited is not None:
+        plan["limited"] = dict(walk.limited)
+    if walk.links:
+        plan["skipped_links"] = walk.links
+    return plan
+
+
+def _tester_folder(path: Path, root: Path) -> Path:
+    """The folder directly in ``root`` that ``path`` is under (``root`` for a
+    file directly in it)."""
+    parts = path.relative_to(root).parts
+    return root / parts[0] if len(parts) > 1 else root
 
 
 def _keys(proposals: list[Proposal]) -> None:
     """A key per proposal, unique in the plan, that ``mygenomes add --only``
     picks it by: its sample ID, else its name."""
-    seen: Counter[str] = Counter()
+    used: set[str] = set()
+    tried: dict[str, int] = {}
     for p in proposals:
         base = (p.sample_id or p.name).casefold()
-        seen[base] += 1
-        p.key = base if seen[base] == 1 else f"{base}#{seen[base]}"
+        # A suffixed key can be another proposal's own (a, a, a#2), so the
+        # number goes up until the key is unused.
+        key, n = base, tried.get(base, 1)
+        while key in used:
+            n += 1
+            key = f"{base}#{n}"
+        tried[base] = n
+        used.add(key)
+        p.key = key
 
 
 def _distinct_names(proposals: list[Proposal]) -> None:
@@ -632,12 +699,22 @@ def _testers(files: list[Found]) -> dict[str, list[Found]]:
         by_key[key].append(f)
         names.setdefault(key, display)
         folder_of[key].add(f.path.parent)
+    # Testers by each word of their names, so a name is compared only with
+    # those holding all its words, not with every tester found.
+    by_word: dict[str, set[str]] = defaultdict(set)
+    for key in by_key:
+        for word in key.split():
+            by_word[word].add(key)
     for key in sorted(by_key, key=len):
         words = set(key.split())
+        holding = (
+            set.intersection(*(by_word[w] for w in words)) if words else set(by_key)
+        )
         wider = [
             other
-            for other in by_key
+            for other in holding
             if other != key
+            and other in by_key
             and words < set(other.split())
             and folder_of[key] & folder_of[other]
         ]

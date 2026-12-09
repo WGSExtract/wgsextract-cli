@@ -261,6 +261,7 @@
 <header class="person-heading">
   <Avatar
     {person}
+    size={256}
     class="person-avatar"
     onDecodeError={(failed: boolean) => {
       photoDecodeFailed = failed;
@@ -332,7 +333,7 @@
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">
-    <Wrench size={19} aria-hidden="true" />
+    <Wrench size={18} aria-hidden="true" />
     <div>
       <strong>{text.reviewCount(fixes.length)}</strong>
       <span>
@@ -387,7 +388,7 @@
           </label>
         {/if}
         {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person)}>
-            <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
+            <Plus size={16} aria-hidden="true" />{text.addFor(person.name)}
           </a>{/if}
       </div>
       {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
@@ -402,6 +403,7 @@
           {openViewer}
           {jobs}
           {work}
+          suppressProgressJobId={realign?.id}
           {showCoverage}
           manage={libraryManage}
           preferred={alignment}
@@ -457,7 +459,7 @@
       <section class="person-section">
         <div class="person-section-head">
           <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-          <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
+          <a class="ui-button" data-size="small" href="/next/tasks">{text.allTools}</a>
         </div>
       </section>
     {/if}

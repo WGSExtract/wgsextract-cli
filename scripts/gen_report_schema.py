@@ -28,6 +28,7 @@ def report_schema() -> dict[str, object]:
         report.ReportOverviewDocument: Shape("reportOverview"),
         report.ReportAncestryDocument: Shape("reportAncestry"),
         report.ReportAncestryComponentDocument: Shape("reportAncestryComponent"),
+        report.ReportAncestryRegionDocument: Shape("reportAncestryRegion"),
         report.ReportClinvarDocument: Shape("reportClinvar"),
         report.ReportClinvarCountsDocument: Shape(
             "reportClinvarCounts", additional=report.NonnegativeCount

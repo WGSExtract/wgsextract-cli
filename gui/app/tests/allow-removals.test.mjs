@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +10,6 @@ import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { cliRemovalArguments, readAllowRemovals } = await import("../dist/web/src/server/allow-removals.js");
 const { createJobServer } = await import("../dist/web/src/server/job-server.js");
-const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
@@ -38,7 +37,7 @@ function wgsManifest() {
   };
 }
 
-async function startSettingsServer(t, { activeAddress, hostnames = [] } = {}) {
+async function startSettingsServer(t, { activeAddress, hostnames = [], jobServer } = {}) {
   t.mock.method(systemNetworkCost, "detect", async () => "unconstrained");
   const root = await mkdtemp(path.join(tmpdir(), "wgse-allow-removals-"));
   for (const [key, value] of Object.entries(dataEnvironment(root))) {
@@ -64,7 +63,7 @@ async function startSettingsServer(t, { activeAddress, hostnames = [] } = {}) {
     dynamicActions: new Map(),
     enableDevReload: false,
     hostnames,
-    jobServer: { activeAddress: () => currentActive, address: async () => currentActive, stop() {} },
+    jobServer: jobServer ?? { activeAddress: () => currentActive, address: async () => currentActive, stop() {} },
     localizedBundleLoader: { async load() { return { manifest, labels: {} }; } },
     manifest,
     maxBodyBytes: 65_536,
@@ -227,49 +226,43 @@ test("#2195: cliRemovalArguments and readAllowRemovals fail closed and preserve 
 
 test("#2195: createJobServer passes --allow-destructive only when config.toml opts in", async (t) => {
   const bundleRoot = await mkdtemp(path.join(tmpdir(), "wgse-job-server-removals-"));
-  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
-  t.after(async () => {
-    await manager.terminateAllProcesses();
-    await rm(bundleRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  });
-
-  const fakeCliServer = `
-import { writeFileSync } from "node:fs";
-import path from "node:path";
-const destructive = process.argv.includes("--allow-destructive");
-writeFileSync(path.join(${JSON.stringify(bundleRoot)}, "last-argv.json"), JSON.stringify(process.argv.slice(2)));
-console.log(JSON.stringify({
-  url: "http://127.0.0.1:45678/v1",
-  token: "synthetic-token",
-  ...(destructive ? { destructive_allowed: true, reference_removal: true } : {}),
-}));
-setInterval(() => {}, 60_000);
-`;
-  await writeFile(path.join(bundleRoot, "server.mjs"), fakeCliServer);
-  const wrapper = path.join(bundleRoot, "run-wgsextract.sh");
-  await writeFile(wrapper, '#!/bin/sh\nexec "$@"\n');
-  await chmod(wrapper, 0o755);
-  await writeFile(path.join(bundleRoot, "run-wgsextract.ps1"), "$node, $rest = $args\n& $node @rest\nexit $LASTEXITCODE\n");
-
-  const configPath = path.join(bundleRoot, "config.toml");
-  const spec = {
-    command: { executable: wrapper, arguments: [process.execPath, "{{bundleRoot}}/server.mjs", "serve", "--ready-json"] },
-    startupTimeoutSeconds: 10,
+  let launchArgs;
+  const runProcess = (_executable, args, { onStdout, signal }) => {
+    launchArgs = args;
+    const destructive = args.includes("--allow-destructive");
+    onStdout(JSON.stringify({
+      url: "http://127.0.0.1:45678/v1",
+      token: "synthetic-token",
+      ...(destructive ? { destructive_allowed: true, reference_removal: true } : {}),
+    }) + "\n");
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => {
+        resolve({ exitCode: 0, signal: null, stdout: "", stderr: "" });
+      }, { once: true });
+    });
   };
-
-  // Default (no config.toml): no --allow-destructive.
+  const configPath = path.join(bundleRoot, "config.toml");
   const jobServer = createJobServer(
-    spec,
+    { command: { executable: "wgsextract", arguments: ["serve", "--ready-json"] } },
     bundleRoot,
-    manager.runProcess,
+    runProcess,
     async () => "off",
     { readAllowRemovals: () => readAllowRemovals(configPath) },
   );
+  t.after(async () => {
+    try {
+      await jobServer.stop();
+    } finally {
+      await rm(bundleRoot, { recursive: true, force: true });
+    }
+  });
+
+  // Default (no config.toml): no --allow-destructive.
   const defaultAddress = await jobServer.address();
   assert.ok(defaultAddress);
   assert.equal(defaultAddress.destructiveAllowed, false);
   assert.equal(defaultAddress.referenceRemoval, undefined);
-  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+  assert.equal(launchArgs.includes("--allow-destructive"), false);
 
   // Stop, enable in config.toml, start again: passes --allow-destructive and reports destructiveAllowed: true.
   await jobServer.stop();
@@ -278,9 +271,8 @@ setInterval(() => {}, 60_000);
   assert.ok(optedInAddress);
   assert.equal(optedInAddress.destructiveAllowed, true);
   assert.equal(optedInAddress.referenceRemoval, true);
-  const optedInArgv = JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8"));
-  assert.equal(optedInArgv.includes("--allow-destructive"), true);
-  assert.equal(optedInArgv.includes("--network"), true);
+  assert.equal(launchArgs.includes("--allow-destructive"), true);
+  assert.equal(launchArgs.includes("--network"), true);
 
   // Stop, disable again: returns to no --allow-destructive.
   await jobServer.stop();
@@ -288,7 +280,7 @@ setInterval(() => {}, 60_000);
   const disabledAgain = await jobServer.address();
   assert.ok(disabledAgain);
   assert.equal(disabledAgain.destructiveAllowed, false);
-  assert.equal(JSON.parse(await readFile(path.join(bundleRoot, "last-argv.json"), "utf8")).includes("--allow-destructive"), false);
+  assert.equal(launchArgs.includes("--allow-destructive"), false);
 });
 
 test("#2195: remote/phone sessions cannot remove catalog reference genomes even when allow_removals is enabled", async (t) => {
@@ -364,4 +356,232 @@ test("#2195: remote/phone sessions cannot remove catalog reference genomes even 
   assert.equal(localRemove.status, 200);
   assert.equal(localRemove.json.bytes_freed, 42);
   assert.equal(deleted.length, 1);
+});
+
+async function startAllowedRootsFixture(t, { cliToken = "removals-restart-sync-token", clearBeforeStopThrow = false } = {}) {
+  let listedJobs = [];
+  const upstream = createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${cliToken}`) return res.writeHead(401).end();
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && req.url === "/v1/jobs") return res.end(JSON.stringify({ jobs: listedJobs }));
+    return res.writeHead(404).end("{}");
+  }).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+
+  const makeAddress = (destructiveAllowed) => ({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`,
+    token: cliToken,
+    destructiveAllowed,
+  });
+  let current = makeAddress(false);
+  let stopError;
+  let onStopWait;
+  let failStart = false;
+  let config;
+  const jobServer = {
+    activeAddress: () => current,
+    stop: async (onlyAddress) => {
+      if (onlyAddress && current !== onlyAddress) return;
+      if (clearBeforeStopThrow) {
+        current = undefined;
+        if (onStopWait) await onStopWait();
+        if (stopError) throw stopError;
+        return;
+      }
+      if (stopError) throw stopError;
+      current = undefined;
+    },
+    address: async () => {
+      if (failStart) return undefined;
+      current = makeAddress(await readAllowRemovals(config));
+      return current;
+    },
+  };
+
+  const app = await startSettingsServer(t, { jobServer });
+  config = path.join(app.root, "config.toml");
+  const folder = path.join(app.root, "allowed-folder");
+  const secondFolder = path.join(app.root, "second-folder");
+  await mkdir(folder);
+  await mkdir(secondFolder);
+  await writeFile(config, "threads = 4\n");
+
+  const read = () => app.post("/api/next/settings", {});
+  const initial = await read();
+  assert.equal(initial.status, 200);
+  assert.equal(initial.json.removalsRestartRequired, false);
+
+  return {
+    config,
+    folder,
+    secondFolder,
+    read,
+    save: (values) => app.post("/api/next/settings/save", {
+      path: initial.json.path,
+      target: initial.json.target,
+      values,
+    }),
+    roots: (payload) => app.post("/api/next/settings/allowed-roots", {
+      path: initial.json.path,
+      target: initial.json.target,
+      ...payload,
+    }),
+    current: () => current,
+    setListedJobs: (jobs) => { listedJobs = jobs; },
+    setStopError: (error) => { stopError = error; },
+    setOnStopWait: (fn) => { onStopWait = fn; },
+    setFailStart: (value) => { failStart = value; },
+  };
+}
+
+test("#2263: allowed-roots responses clear removalsRestartRequired after a restart and keep it after deferred or failed restarts", async (t) => {
+  const fixture = await startAllowedRootsFixture(t);
+  const { config, folder, secondFolder, read, save, roots } = fixture;
+
+  // Enable allow_removals, then add an allowed folder on an idle server: restart succeeds and clears the warning.
+  assert.equal((await save({ allow_removals: true })).json.removalsRestartRequired, true);
+  const liveAdd = await roots({ action: "add", folder, expected: [] });
+  assert.equal(liveAdd.status, 200);
+  assert.equal(liveAdd.json.rootsRestartRequired, false);
+  assert.equal(liveAdd.json.removalsRestartRequired, false);
+  assert.equal(fixture.current()?.destructiveAllowed, true);
+  assert.equal((await read()).json.removalsRestartRequired, false);
+
+  // Disabling allow_removals sets the warning; a no-op add does not restart and keeps the warning set.
+  assert.equal((await save({ allow_removals: false })).json.removalsRestartRequired, true);
+  const noopAdd = await roots({ action: "add", folder, expected: liveAdd.json.allowedRoots });
+  assert.equal(noopAdd.status, 200);
+  assert.equal(noopAdd.json.removalsRestartRequired, true);
+  assert.equal(fixture.current()?.destructiveAllowed, true);
+
+  // Active job defers the restart: both rootsRestartRequired and removalsRestartRequired remain true.
+  fixture.setListedJobs([{ id: "job-1", status: "running" }]);
+  const deferredRemove = await roots({ action: "remove", folder: liveAdd.json.allowedRoots[0], expected: liveAdd.json.allowedRoots });
+  assert.equal(deferredRemove.status, 200);
+  assert.equal(deferredRemove.json.rootsRestartRequired, true);
+  assert.equal(deferredRemove.json.removalsRestartRequired, true);
+
+  // Stop failure during Apply now keeps removalsRestartRequired true.
+  fixture.setListedJobs([]);
+  fixture.setStopError(new Error("stop timed out"));
+  const failedStop = await roots({ action: "apply" });
+  assert.equal(failedStop.status, 200);
+  assert.equal(failedStop.json.rootsRestartRequired, true);
+  assert.equal(failedStop.json.rootsRestartFailed, true);
+  assert.equal(failedStop.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  // Replacement startup failure after stop clears activeAddress() still keeps removalsRestartRequired true.
+  fixture.setStopError(undefined);
+  fixture.setFailStart(true);
+  const failedStart = await roots({ action: "apply" });
+  assert.equal(failedStart.status, 200);
+  assert.equal(failedStart.json.rootsRestartRequired, true);
+  assert.equal(failedStart.json.rootsRestartFailed, true);
+  assert.equal(failedStart.json.removalsRestartRequired, true);
+  assert.equal(fixture.current(), undefined);
+  const retryFailed = await roots({ action: "apply" });
+  assert.equal(retryFailed.json.rootsRestartFailed, true);
+  assert.equal(retryFailed.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  // Once replacement startup succeeds, Apply now clears both restart flags.
+  fixture.setFailStart(false);
+  const recovered = await roots({ action: "apply" });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.json.rootsRestartRequired, false);
+  assert.equal(recovered.json.rootsRestartFailed, undefined);
+  assert.equal(recovered.json.removalsRestartRequired, false);
+  assert.equal(fixture.current()?.destructiveAllowed, false);
+  assert.equal((await read()).json.removalsRestartRequired, false);
+
+  // Even when allow_removals was changed on disk without going through /save, a failed replacement
+  // preserves removalsRestartRequired until Apply now succeeds.
+  await writeFile(config, "threads = 4\n\n[server]\nallow_removals = true\n");
+  assert.equal((await read()).json.removalsRestartRequired, true);
+  fixture.setFailStart(true);
+  const externalFailed = await roots({ action: "add", folder: secondFolder, expected: [] });
+  assert.equal(externalFailed.status, 200);
+  assert.equal(externalFailed.json.rootsRestartFailed, true);
+  assert.equal(externalFailed.json.removalsRestartRequired, true);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+  fixture.setFailStart(false);
+  const externalRecovered = await roots({ action: "apply" });
+  assert.equal(externalRecovered.json.rootsRestartRequired, false);
+  assert.equal(externalRecovered.json.removalsRestartRequired, false);
+  assert.equal(fixture.current()?.destructiveAllowed, true);
+});
+
+test("#2263: timed-out stop that clears activeAddress keeps removalsRestartRequired for disk-edited allow_removals", async (t) => {
+  const fixture = await startAllowedRootsFixture(t, {
+    cliToken: "removals-stop-timeout-token",
+    clearBeforeStopThrow: true,
+  });
+  const { config, folder, secondFolder, read, roots } = fixture;
+
+  // allow_removals edited on disk before allowed-roots add; stop clears activeAddress then rejects.
+  await writeFile(config, "threads = 4\n\n[server]\nallow_removals = true\n");
+  assert.equal((await read()).json.removalsRestartRequired, true);
+  fixture.setStopError(new Error("Timed out waiting for job server to stop"));
+
+  let releaseStop;
+  const stopStarted = new Promise((resolve) => {
+    fixture.setOnStopWait(async () => {
+      resolve();
+      await new Promise((done) => { releaseStop = done; });
+    });
+  });
+  const timedOutAddPromise = roots({ action: "add", folder, expected: [] });
+  await stopStarted;
+  try {
+    // While stop is awaiting exit with activeAddress cleared, concurrent settings reads still show the warning.
+    assert.equal(fixture.current(), undefined);
+    assert.equal((await read()).json.removalsRestartRequired, true);
+  } finally {
+    releaseStop();
+  }
+
+  const timedOutAdd = await timedOutAddPromise;
+  fixture.setOnStopWait(undefined);
+  assert.equal(timedOutAdd.status, 200);
+  assert.equal(timedOutAdd.json.rootsRestartRequired, true);
+  assert.equal(timedOutAdd.json.rootsRestartFailed, true);
+  assert.equal(timedOutAdd.json.removalsRestartRequired, true);
+  assert.equal(fixture.current(), undefined);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  // Recovery via Apply now clears both warnings once stop no longer fails.
+  fixture.setStopError(undefined);
+  const recovered = await roots({ action: "apply" });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.json.rootsRestartRequired, false);
+  assert.equal(recovered.json.rootsRestartFailed, undefined);
+  assert.equal(recovered.json.removalsRestartRequired, false);
+  assert.equal(fixture.current()?.destructiveAllowed, true);
+  assert.equal((await read()).json.removalsRestartRequired, false);
+
+  // allow_removals edited on disk while stop is in-flight before rejecting; catch path preserves the warning.
+  fixture.setStopError(new Error("Timed out waiting for job server to stop"));
+  fixture.setOnStopWait(async () => {
+    await writeFile(config, "threads = 4\n\n[server]\nallow_removals = false\n");
+  });
+  const editedDuringStop = await roots({ action: "add", folder: secondFolder, expected: recovered.json.allowedRoots });
+  fixture.setOnStopWait(undefined);
+  assert.equal(editedDuringStop.status, 200);
+  assert.equal(editedDuringStop.json.rootsRestartRequired, true);
+  assert.equal(editedDuringStop.json.rootsRestartFailed, true);
+  assert.equal(editedDuringStop.json.removalsRestartRequired, true);
+  assert.equal(fixture.current(), undefined);
+  assert.equal((await read()).json.removalsRestartRequired, true);
+
+  fixture.setStopError(undefined);
+  const recoveredAfterEdit = await roots({ action: "apply" });
+  assert.equal(recoveredAfterEdit.status, 200);
+  assert.equal(recoveredAfterEdit.json.rootsRestartRequired, false);
+  assert.equal(recoveredAfterEdit.json.removalsRestartRequired, false);
+  assert.equal(fixture.current()?.destructiveAllowed, false);
 });

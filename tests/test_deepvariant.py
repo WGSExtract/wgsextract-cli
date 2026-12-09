@@ -34,6 +34,7 @@ from tests.htslib_helpers import (
     vcf_calls,
     write_fasta,
 )
+from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import (
@@ -69,13 +70,23 @@ def linux_x86(monkeypatch):
     monkeypatch.setattr(deepvariant.platform, "machine", lambda: "x86_64")
 
 
+_CORE_TOOLS_CHECKED = False
+
+
+def _require_core_tools() -> None:
+    global _CORE_TOOLS_CHECKED
+    if not _CORE_TOOLS_CHECKED:
+        require_runnable("samtools", "bcftools", "tabix")
+        _CORE_TOOLS_CHECKED = True
+
+
 @pytest.fixture
 def dv(tmp_path, monkeypatch, linux_x86, ram):
     """Reads, Google's image in a fake Docker, 64 GiB of free RAM, and no
     run_deepvariant on PATH."""
     ram(64 * GIB)
     require_bare_name_fakes()
-    require_runnable("samtools", "bcftools", "tabix")
+    _require_core_tools()
     (tmp_path / "reads").mkdir()
     fake = FakeDeepVariant(
         tmp_path / "deepvariant", CORE_TOOLS["samtools"], CORE_TOOLS["bcftools"]
@@ -86,8 +97,8 @@ def dv(tmp_path, monkeypatch, linux_x86, ram):
         "PATH", f"{docker.root.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
     )
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
-    # A failed container's OOM event comes at once here.
-    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
+    # Ordinary fake failures emit no OOM event; the OOM test enables the grace.
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
     clear_tool_caches()
     return SimpleNamespace(
         sample=snp_sample(tmp_path / "reads"),
@@ -178,11 +189,37 @@ def stage_runs(dv):
 def as_cram(sample, version, name=None):
     """``sample``'s reads as an indexed CRAM ``version``."""
     cram = str(Path(sample.bam).with_name(name or f"v{version}.cram"))
-    run_command(
-        ["samtools", "view", "-C", "--output-fmt-option", f"version={version}",
-         "-T", sample.ref, "-o", cram, sample.bam]
-    )  # fmt: skip
-    run_command(["samtools", "index", "--csi" if name else "-c", cram])
+    samtools = CORE_TOOLS["samtools"] or get_tool_path("samtools")
+    assert samtools is not None
+    if not cacheable_tool(samtools):
+        run_command(
+            [samtools, "view", "-C", "--output-fmt-option", f"version={version}",
+             "-T", sample.ref, "-o", cram, sample.bam]
+        )  # fmt: skip
+        run_command([samtools, "index", "-c", cram])
+        return cram
+    key = (
+        Path(sample.bam).read_bytes()
+        + b"\0"
+        + Path(sample.ref).read_bytes()
+        # The CRAM's @SQ UR embeds the reference path, so samples with equal
+        # contents but different references must not share a cached CRAM.
+        + b"\0"
+        + str(Path(sample.ref).resolve()).encode()
+        + f"\0{version}".encode()
+    )
+
+    def build(root: Path) -> None:
+        out = str(root / "reads.cram")
+        run_command(
+            [samtools, "view", "-C", "--output-fmt-option", f"version={version}",
+             "-T", sample.ref, "-o", out, sample.bam]
+        )  # fmt: skip
+        run_command([samtools, "index", "-c", out])
+
+    prepared = prepared_files(key, samtools, ("reads.cram", "reads.cram.crai"), build)
+    copy_prepared(prepared / "reads.cram", Path(cram))
+    copy_prepared(prepared / "reads.cram.crai", Path(cram + ".crai"))
     return cram
 
 

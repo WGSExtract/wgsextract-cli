@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +105,11 @@ def macos_release_description(tag: str, summary: str) -> str:
 
 
 def commit_certifications(
-    repository: str, sha: str, api: Callable[[str], Any] = gh_api
+    repository: str,
+    sha: str,
+    api: Callable[[str], Any] = gh_api,
+    *,
+    contexts: Collection[str] = CONTEXTS,
 ) -> dict[str, dict[str, Any]]:
     """Return contexts whose latest status is a canonical success by a writer on this commit."""
     valid: dict[str, dict[str, Any]] = {}
@@ -125,7 +129,7 @@ def commit_certifications(
                 if not isinstance(raw_context, str):
                     continue
                 context = raw_context.lower()
-                if context not in CONTEXTS or context in seen:
+                if context not in contexts or context in seen:
                     continue
                 # GitHub treats context names as case-insensitive.
                 seen.add(context)

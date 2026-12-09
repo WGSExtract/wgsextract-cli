@@ -5,7 +5,7 @@
   import { stageLabel } from "../jobs/details.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
-  import { bytes, duration } from "./estimates.ts";
+  import { bytes, duration, positiveBytes } from "./estimates.ts";
 
   let {
     plan,
@@ -21,19 +21,26 @@
   const resources = $derived(
     plan
       ? [
-          ["Duration", plan.wall_time_class && duration(plan)],
-          ["CPU threads", plan.threads],
-          ["Peak memory", plan.memory_bytes != null && bytes(plan.memory_bytes)],
-          ["Output space", plan.output_bytes != null && bytes(plan.output_bytes)],
-          ["Temporary space", plan.temp_bytes != null && bytes(plan.temp_bytes)],
-          ["Download size", plan.download_bytes != null && bytes(plan.download_bytes)],
-        ].filter(([, value]) => value != null && value !== false)
+          ["Duration", duration(plan)],
+          ["CPU threads", plan.threads != null && plan.threads > 0 ? plan.threads : undefined],
+          ["Peak memory", positiveBytes(plan.memory_bytes)],
+          ["Output space", positiveBytes(plan.output_bytes)],
+          ["Temporary space", positiveBytes(plan.temp_bytes)],
+          ["Download size", positiveBytes(plan.download_bytes)],
+        ].filter((entry): entry is [string, string | number] => entry[1] != null)
       : []
   );
   const disks = $derived(
-    plan?.disk?.filter(
-      (row) => row.estimated_bytes !== null || row.available_bytes !== null || Object.keys(row.components).length
-    ) ?? []
+    plan?.disk
+      ?.map((row) => ({
+        paths: row.paths,
+        needed: positiveBytes(row.estimated_bytes),
+        available: bytes(row.available_bytes),
+        components: Object.entries(row.components)
+          .map(([key, value]) => [key, positiveBytes(value)] as const)
+          .filter((entry): entry is [string, string] => Boolean(entry[1])),
+      }))
+      .filter((row) => row.needed || row.available || row.components.length) ?? []
   );
   const notes = $derived(plan?.uncertainty.filter((note) => !note.startsWith("Unreported values are unknown")) ?? []);
   const machine = $derived(
@@ -41,7 +48,7 @@
       ? [
           hardware.architecture,
           hardware.logical_cpus != null && `${hardware.logical_cpus} logical CPUs`,
-          hardware.memory_bytes != null && `${bytes(hardware.memory_bytes)} RAM`,
+          positiveBytes(hardware.memory_bytes) && `${positiveBytes(hardware.memory_bytes)} RAM`,
           hardware.gpu && `GPU: ${hardware.gpu}`,
         ]
           .filter(Boolean)
@@ -85,19 +92,16 @@
               {#each disks as row, index (index)}
                 <li>
                   {#if row.paths.length}<span class="paths">{row.paths.join(" · ")}</span>{/if}
-                  <strong>
-                    {[
-                      row.estimated_bytes != null && `${bytes(row.estimated_bytes)} needed`,
-                      row.available_bytes != null && `${bytes(row.available_bytes)} available`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </strong>
-                  {#if Object.keys(row.components).length}
-                    <small>
-                      {Object.entries(row.components)
-                        .map(([key, value]) => `${key.replaceAll("_", " ")}: ${bytes(value)}`)
+                  {#if row.needed || row.available}
+                    <strong>
+                      {[row.needed && `${row.needed} needed`, row.available && `${row.available} available`]
+                        .filter(Boolean)
                         .join(" · ")}
+                    </strong>
+                  {/if}
+                  {#if row.components.length}
+                    <small>
+                      {row.components.map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join(" · ")}
                     </small>
                   {/if}
                 </li>

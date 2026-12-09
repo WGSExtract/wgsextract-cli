@@ -4,14 +4,11 @@ import { canonicalizeRoute } from "../router.ts";
 import { settingsText as t } from "./strings.ts";
 
 const toolName = /^[A-Za-z0-9][\w.-]{0,47}$/;
-const taskRoute =
-  /^(?:tools\/[a-z0-9-]+(?:\/[^/?#]+){0,2}|(?:ancestry|convert|dna-test)(?:\/[^/?#]+){0,2})(?:\?[^#]*)?$/;
+const taskRoute = /^(?:task\/[a-z0-9-]+|gene)(?:\/[^/?#]+){0,2}(?:\?[^#]*)?$/;
 export const toolSettingsRoute = programsRoute;
 
 function isTaskReturnRoute(from: string | null): from is string {
-  if (!from || !taskRoute.test(from)) return false;
-  const path = from.split("?")[0];
-  return path !== programsRoute;
+  return Boolean(from && taskRoute.test(from));
 }
 
 export function isToolSettingsRoute(fragment: string) {

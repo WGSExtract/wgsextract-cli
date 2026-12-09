@@ -12,6 +12,8 @@ from scripts.ci_efficiency_report import (
 )
 from scripts.ci_github import GitHub
 
+CI_POLICY = True
+
 
 def pr(
     number: int,

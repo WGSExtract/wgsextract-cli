@@ -5,8 +5,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import BinaryIO
 
-from .download_manifest import file_digest
+from .download_manifest import file_digest, stream_digest
 
 _filename: ContextVar[str | None] = ContextVar(
     "download_checksum_filename", default=None
@@ -29,14 +30,19 @@ def verify_sha256(
     *,
     repair: Callable[[str], bool] | None = None,
     filename: str | None = None,
+    opened: BinaryIO | None = None,
 ) -> bool:
+    """Whether ``path``, or the file ``opened`` from it, has ``expected_sha256``."""
     filename = filename or _filename.get() or Path(path).name
     if not expected_sha256:
         logging.error("No expected SHA-256 for %s.", filename)
         return False
 
     try:
-        actual_sha256, _ = file_digest(Path(path))
+        if opened is None:
+            actual_sha256, _ = file_digest(Path(path))
+        else:
+            actual_sha256, _ = stream_digest(opened, name=filename)
     except OSError as e:
         logging.error(
             "Could not verify the checksum of %s: %s", filename, e.strerror or str(e)
@@ -53,6 +59,9 @@ def verify_sha256(
     logging.error("Downloaded file checksum mismatch for %s.", filename)
     logging.error(f"Expected SHA256: {expected_sha256.lower()}")
     logging.error(f"Actual SHA256:   {actual_sha256}")
+    if opened is not None:
+        # Windows can't remove a file open without delete sharing.
+        opened.close()
     try:
         Path(path).unlink()
     except OSError:

@@ -21,8 +21,23 @@ class ErrorDetail(TypedDict):
     message: str
 
 
-class Error(TypedDict):
+class ErrorRequired(TypedDict):
     error: ErrorDetail
+
+
+class OnlineOnlyDisclosure(TypedDict):
+    """The online-only files a 409 ``file_online_only`` or
+    ``reference_unconfirmed`` names, the folders or manifests that left a
+    reference FASTA unconfirmed, and the digest to send back as
+    ``online_only_digest`` to approve exactly them."""
+
+    files: list[str]
+    references: list[str]
+    digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+
+
+class Error(ErrorRequired, total=False):
+    online_only: OnlineOnlyDisclosure
 
 
 class OfflineRerun(TypedDict):
@@ -120,6 +135,10 @@ class EstimateRequired(TypedDict):
 
 class Estimate(EstimateRequired, total=False):
     removal_targets: list[str]
+    # Approves exactly the online-only files this check named (#2375) and
+    # the unconfirmed references in online_only_references (#2411).
+    online_only_digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+    online_only_references: list[str]
 
 
 class Health(TypedDict):
@@ -440,30 +459,6 @@ class LibraryBatchVisibility(LibraryConfirmation):
     file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
 
 
-class LibraryFolderScanRequest(TypedDict):
-    root: Annotated[str, Constraints(minLength=1)]
-    path: str
-
-
-class LibraryFolderScanFileRequired(TypedDict):
-    root: str
-    path: str
-    name: str
-    kind: GenomeKind
-    size_bytes: int
-    in_library: bool
-
-
-class LibraryFolderScanFile(LibraryFolderScanFileRequired, total=False):
-    file_version: LibraryVersion
-    online_only: bool
-    build: str
-    vendor: str
-    origin: Literal["lab", "generated"]
-    unlisted: bool
-    existing_person_id: str
-
-
 class LibraryOriginUpdate(LibraryRevision):
     origin: Literal["lab", "generated"]
 
@@ -479,89 +474,6 @@ class LibraryFileMove(LibraryFileMoveRequired, total=False):
 
 class LibraryFileMoved(LibraryRevision):
     person_id: str
-
-
-class LibraryScanRequestRequired(TypedDict):
-    path: str
-
-
-class LibraryScanRequest(LibraryScanRequestRequired, total=False):
-    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
-    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
-
-
-class LibraryScanFile(TypedDict):
-    path: str
-    name: str
-    role: str
-    origin: Literal["lab", "generated"]
-    size: int
-    folder: str
-    include: bool
-
-
-class LibraryScanProposalRequired(TypedDict):
-    key: str
-    kind: Literal["genome", "microarray"]
-    name: str
-    sample_id: str
-    folder: str
-    include: bool
-    lab_count: int
-    generated_count: int
-    files: list[LibraryScanFile]
-
-
-class LibraryScanProposal(LibraryScanProposalRequired, total=False):
-    existing: str
-    existing_person_id: str
-
-
-class LibraryScanResult(TypedDict):
-    schema: str
-    scanned: list[str]
-    layout: Literal["auto", "single-tester", "multi-tester", "subfolders-per-tester"]
-    origin_mode: Literal["auto", "top-lab-subfolders-generated", "mixed"]
-    entries: list[LibraryScanProposal]
-    singlets: list[LibraryScanProposal]
-
-
-class LibraryImportItem(TypedDict):
-    id: str
-    name: str
-    created: bool
-    added: list[str]
-
-
-class LibraryImportRequest(LibraryRevision):
-    plan: dict[str, object]
-
-
-class LibraryImportResult(LibraryRevision):
-    imported: list[LibraryImportItem]
-
-
-class LibraryFolderScanProposalRequired(TypedDict):
-    key: str
-    kind: Literal["genome", "microarray"]
-    name: str
-    folder: str
-    files: list[LibraryFolderScanFile]
-
-
-class LibraryFolderScanProposal(LibraryFolderScanProposalRequired, total=False):
-    sample_id: str
-    existing_person_id: str
-    other_names: list[str]
-
-
-class LibraryFolderScanResult(TypedDict):
-    root: str
-    path: str
-    folder_name: str
-    proposals: list[LibraryFolderScanProposal]
-    file_count: int
-    truncated: bool
 
 
 class Index(TypedDict):

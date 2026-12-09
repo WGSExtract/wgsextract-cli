@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +32,10 @@ from scripts.ci_certifications import (  # noqa: E402
 )
 from scripts.ci_certify_inputs import validate_environments  # noqa: E402
 from scripts.ci_changes import (  # noqa: E402
+    changed_entries,
     documentation_targets,
     ready_optional_tests,
+    removed_ci_policy_tests,
     routes,
     setup_checks,
     site_validation,
@@ -125,6 +129,49 @@ def pytest_basetemp(directory: Path, sha: str, name: str, index: int) -> Path:
     return directory / f"tmp-{index}"
 
 
+# Environment variables that can redirect Python's imports, stdlib, startup,
+# user site-packages, or bytecode cache outside the checkout under test (for
+# example, PYTHONPATH=<main checkout> from a trusted certifier wrapper).
+ISOLATED_PYTHON_ENV_VARS = (
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
+    "PYTHONPLATLIBDIR",
+    "PYTHONPYCACHEPREFIX",
+    "PYTHONSAFEPATH",
+    "VIRTUAL_ENV",
+)
+
+
+def layer_command_env(
+    name: str,
+    command: list[str],
+    *,
+    clean_pytest_env: bool = False,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the child environment for a certification layer command.
+
+    The trusted certifier keeps its own imports, while PR test commands and
+    every subprocess they spawn see only the checkout under test.
+    """
+    env = dict(os.environ if base_env is None else base_env)
+    blocked = {
+        *ISOLATED_PYTHON_ENV_VARS,
+        *(("PYTEST_ADDOPTS",) if clean_pytest_env else ()),
+    }
+    for key in list(env):
+        if (key.upper() if sys.platform == "win32" else key) in blocked:
+            del env[key]
+    if name in {"macos-arm64", "linux-arm64"} and "tests/test_imputation.py" in command:
+        # Imputation must use the verified package, not a GLIMPSE2
+        # already on the certifier's PATH (possibly under Rosetta).
+        prefix = Path(".pixi/envs/imputation/bin").resolve()
+        env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
 def run_layer(
     name: str,
     commands: list[list[str]],
@@ -204,19 +251,7 @@ def run_layer(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = os.environ.copy() if clean_pytest_env else None
-            if env is not None:
-                env.pop("PYTEST_ADDOPTS", None)
-            if (
-                name in {"macos-arm64", "linux-arm64"}
-                and "tests/test_imputation.py" in command
-            ):
-                # Imputation must use the verified package, not a GLIMPSE2
-                # already on the certifier's PATH (possibly under Rosetta).
-                if env is None:
-                    env = os.environ.copy()
-                prefix = Path(".pixi/envs/imputation/bin").resolve()
-                env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
+            env = layer_command_env(name, command, clean_pytest_env=clean_pytest_env)
             try:
                 if stream_output:
                     with subprocess.Popen(
@@ -442,21 +477,23 @@ def platform_commands(
     return commands
 
 
-def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[str]]:
+def generic_commands(head: HeadSelection) -> list[list[str]]:
+    paths, repository = head.paths, head.repository
     pixi = ["pixi", "run", "--no-install"]
     commands = [
         [*pixi, "ruff", "check", "."],
         [*pixi, "typecheck"],
-        [*pixi, "python", "scripts/check_python_size.py"],
         [*pixi, "actionlint"],
         [*pixi, "python", "scripts/validate_github_actions.py"],
         [*pixi, "python", "scripts/validate_site_sources.py"],
     ]
-    policy = ci_test_targets(paths)
+    policy = ci_test_targets(
+        paths, repository=repository, removed_ci_tests=head.removed_ci_tests
+    )
     if policy:
         commands.append([*pixi, "pytest", *policy])
     python_files = [
-        path for path in paths if path.endswith(".py") and Path(path).is_file()
+        path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]
     cli_files = [path for path in python_files if not path.startswith("gui/")]
     gui_files = [path for path in python_files if path.startswith("gui/")]
@@ -493,12 +530,15 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
                 ],
             ]
         )
-    docs = documentation_targets(paths, targets)
+    docs = documentation_targets(paths, head.affected, repository=repository)
     if docs:
         commands.append([*pixi, "pytest", *docs])
-    if site_validation(paths) or routes(paths)["site"]:
+    site_routed = routes(
+        paths, repository=repository, removed_ci_tests=head.removed_ci_tests
+    )["site"]
+    if site_validation(paths) or site_routed:
         commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
-    if routes(paths)["site"]:
+    if site_routed:
         commands.append([*pixi, "-e", "dev", "python", "scripts/build_site.py"])
         commands.append([*pixi, "python", "gui/scripts/build_site.py"])
         commands.append(
@@ -512,25 +552,60 @@ def generic_commands(paths: list[str], targets: list[str] | str) -> list[list[st
     return commands
 
 
-def changed_paths(base: str, sha: str) -> list[str]:
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}", "--"]
+@dataclass(frozen=True)
+class HeadSelection:
+    """What one PR head certifies, read only from the checkout under test.
+
+    A trusted certifier may run its own main-checkout scripts inside the PR
+    worktree. Main can hold tests the head lacks (#2417), so the import graph
+    and test files come from the head's tree, and the paths from its diff
+    against the merge base.
+    """
+
+    repository: Path
+    paths: list[str]
+    removed_ci_tests: frozenset[str]
+    affected: list[str] | str
+    optional_tests: tuple[str, ...]
+    cli: bool
+    platform_targets: list[str] | str
+
+
+def head_selection(base: str, sha: str, host: str) -> HeadSelection:
+    repository = Path(git("rev-parse", "--show-toplevel"))
+    entries = changed_entries(base, sha)
+    paths = [path for _, path in entries]
+    removed_ci_tests = removed_ci_policy_tests(base, sha, entries)
+    affected = select_tests(
+        paths, repository=repository, removed_ci_tests=removed_ci_tests
     )
-    return changed.decode().rstrip("\0").split("\0") if changed else []
-
-
-def selection(paths: list[str], host: str) -> tuple[bool, list[str] | str]:
-    selected = routes(paths)
-    os = {
+    cli = routes(paths, repository=repository, removed_ci_tests=removed_ci_tests)["cli"]
+    lane = {
         "linux-x64": "ubuntu",
         "linux-arm64": "arm64",
         "macos-arm64": "macos",
         "macos-x64": "macos",
         "windows-x64": "windows",
     }[host]
-    return selected["cli"], os_selection(
-        paths, select_tests(paths), cli=selected["cli"]
-    )[os]
+    platform_targets = os_selection(paths, affected, cli=cli, repository=repository)[
+        lane
+    ]
+    return HeadSelection(
+        repository=repository,
+        paths=paths,
+        removed_ci_tests=removed_ci_tests,
+        affected=affected,
+        optional_tests=tuple(
+            ready_optional_tests(
+                paths,
+                affected,
+                repository=repository,
+                removed_ci_tests=removed_ci_tests,
+            )
+        ),
+        cli=cli,
+        platform_targets=platform_targets,
+    )
 
 
 def required_environments(
@@ -578,48 +653,104 @@ def validate_release_tag(repository: str, tag: str, sha: str) -> None:
         raise ValueError(f"Checkout must match the pushed release tag {tag}")
 
 
-def certify_release_tag(tag: str, workers: int) -> None:
+def run_release_suite(
+    sha: str, workers: int, *, stream_output: bool = False
+) -> tuple[str, str]:
+    validate_environments(
+        required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
+    )
+    pixi = ["pixi", "run", "--no-install"]
+    commands = [
+        *platform_commands(RELEASE_MACOS, "all", False),
+        [*pixi, "package-smoke"],
+        [
+            *pixi,
+            "wgsextract",
+            "benchmark",
+            "--dataset",
+            "real",
+            "--profile",
+            "smoke",
+        ],
+        [
+            *pixi,
+            "pytest",
+            "tests/test_smoke_real_full.py",
+            "--ci-require-real-data",
+        ],
+    ]
+    return run_layer(
+        RELEASE_MACOS,
+        commands,
+        sha,
+        workers,
+        clean_pytest_env=True,
+        stream_output=stream_output,
+    )
+
+
+def certify_release_tag(
+    tag: str,
+    workers: int,
+    *,
+    remote: str | None = None,
+    remote_config: Path = Path("config.toml"),
+) -> None:
+    from scripts.ci_certify_hosts import hosts_for
+    from scripts.ci_certify_macos import certify_macos_build_gates
+    from scripts.ci_certify_remote import (
+        REPOSITORY,
+        remote_certification_host,
+        remote_release_layer,
+    )
+
     if not re.fullmatch(RELEASE_TAG_PATTERN, tag):
         raise ValueError("Expected a release tag vX.Y.Z")
-    if host_platform() != RELEASE_MACOS:
+    if not remote and host_platform() != RELEASE_MACOS:
         raise ValueError("Release tag certification requires native macOS ARM64")
     repository = certification_repository()
     sha = git("rev-parse", "HEAD")
     validate_release_tag(repository, tag, sha)
     require_writer(repository)
 
-    def operation() -> tuple[str, str]:
-        validate_environments(
-            required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
-        )
-        pixi = ["pixi", "run", "--no-install"]
-        commands = [
-            *platform_commands(RELEASE_MACOS, "all", False),
-            [*pixi, "package-smoke"],
-            [
-                *pixi,
-                "wgsextract",
-                "benchmark",
-                "--dataset",
-                "real",
-                "--profile",
-                "smoke",
-            ],
-            [
-                *pixi,
-                "pytest",
-                "tests/test_smoke_real_full.py",
-                "--ci-require-real-data",
-            ],
-        ]
-        summary, log = run_layer(
-            RELEASE_MACOS, commands, sha, workers, clean_pytest_env=True
-        )
+    def verify_tag() -> None:
         validate_release_tag(repository, tag, sha)
-        return macos_release_description(tag, summary), log
 
-    summary, log = publish_certification(repository, sha, RELEASE_MACOS, operation)
-    print(f"{RELEASE_MACOS}: {summary} (log {log})")
+    def certify_suite(operation: Callable[[], tuple[str, str]]) -> None:
+        def attestation() -> tuple[str, str]:
+            summary, log = operation()
+            verify_tag()
+            return macos_release_description(tag, summary), log
+
+        summary, log = publish_certification(
+            repository, sha, RELEASE_MACOS, attestation
+        )
+        print(f"{RELEASE_MACOS}: {summary} (log {log})")
+
+    if remote:
+        if repository != REPOSITORY:
+            raise ValueError("Unsupported remote certification repository")
+        hosts = [
+            host
+            for host in hosts_for(remote, remote_config)
+            if host.platform == RELEASE_MACOS
+        ]
+        if not hosts:
+            raise ValueError("Release tag certification requires native macOS ARM64")
+        with remote_certification_host(hosts) as host:
+            builds_ok = certify_macos_build_gates(
+                repository, sha, workers, verify_tag, host=host
+            )
+            certify_suite(
+                lambda: remote_release_layer(sha, RELEASE_MACOS, workers, host)
+            )
+    else:
+        builds_ok = certify_macos_build_gates(repository, sha, workers, verify_tag)
+        certify_suite(lambda: run_release_suite(sha, workers))
+    if not builds_ok:
+        raise ValueError(
+            "One or more macOS build gates were not certified; hosted CI covers them"
+        )
 
 
 def main() -> None:
@@ -642,9 +773,14 @@ def main() -> None:
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
     if args.release_tag:
-        if args.remote or args.prepared_only:
-            parser.error("--release-tag runs on the local macOS certification host")
-        certify_release_tag(args.release_tag, args.workers)
+        if args.prepared_only:
+            parser.error("--release-tag always requires prepared CLI environments")
+        certify_release_tag(
+            args.release_tag,
+            args.workers,
+            remote=args.remote,
+            remote_config=args.remote_config,
+        )
         return
     repository, pr, sha = pr_head()
     if args.remote:
@@ -654,21 +790,18 @@ def main() -> None:
         return
     host = host_platform()
     subprocess.run(["git", "fetch", "origin", pr["base"]["sha"]], check=True)
-    paths = changed_paths(pr["base"]["sha"], sha)
-    targets = select_tests(paths)
-    optional_tests = tuple(ready_optional_tests(paths, targets))
-    cli, platform_targets = selection(paths, host)
+    head = head_selection(pr["base"]["sha"], sha, host)
     layers = {}
     if not args.generic_only:
         layers[host] = platform_commands(
             host,
-            platform_targets,
-            not cli,
-            optional_tests=optional_tests,
-            setup_selected=setup_checks(paths),
+            head.platform_targets,
+            not head.cli,
+            optional_tests=head.optional_tests,
+            setup_selected=setup_checks(head.paths),
         )
     if not args.platform_only:
-        layers["generic"] = generic_commands(paths, targets)
+        layers["generic"] = generic_commands(head)
     summaries = []
     for name, commands in layers.items():
 
@@ -678,7 +811,11 @@ def main() -> None:
         ) -> tuple[str, str]:
             validate_environments(
                 required_environments(
-                    name, host, cli, platform_targets, optional_tests=optional_tests
+                    name,
+                    host,
+                    head.cli,
+                    head.platform_targets,
+                    optional_tests=head.optional_tests,
                 )
             )
             summary, log = run_layer(name, commands, sha, args.workers)

@@ -1,13 +1,22 @@
-"""HTTP routes for folder scanning, plan import, file origin edits and file moves."""
+"""HTTP routes for folder scanning, plan import, file origin edits and file moves.
+
+A folder scan is ``quick`` (bounded by ``QUICK_LIMITS``, answered at once) or
+``deep`` (run in the background by ``library_scan_jobs``)."""
 
 from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Callable
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import Entry
 from wgsextract_cli.core.mygenomes.files import (
@@ -16,12 +25,24 @@ from wgsextract_cli.core.mygenomes.files import (
     LayoutMode,
     Origin,
     OriginMode,
-    classify,
+    classify_stream,
+    needs_contents,
+    suffix_role,
 )
 from wgsextract_cli.core.mygenomes.library import entries as mygenomes_entries
-from wgsextract_cli.core.mygenomes.plan import apply_plan
+from wgsextract_cli.core.mygenomes.plan import (
+    PlanFileChanged,
+    apply_plan,
+    open_plan_file,
+)
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
-from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_reparse_link,
+    online_only_message,
+)
+from wgsextract_cli.core.pinned_folder import StagedPathError
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .library import _id
@@ -32,19 +53,25 @@ from .library_mygenomes_writes import (
     move_mygenomes_file_person,
     set_mygenomes_file_origin,
 )
+from .library_scan_jobs import SCAN_ID
 from .operations import RequestError
 from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:
     from .http_api import Handler
 
-SCAN_PATH = "/v1/library/scan"
 IMPORT_PATH = "/v1/library/import"
+SCAN_DEPTHS = ("quick", "deep")
 
-_SCAN_KEYS = frozenset({"path", "layout", "origin_mode"})
+_SCAN_KEYS = frozenset({"path", "layout", "origin_mode", "depth"})
 _IMPORT_KEYS = frozenset({"version", "plan"})
+_SCANNED_IMPORT_KEYS = frozenset({"version", "scan_id", "decisions"})
+_DECISION_KEYS = frozenset({"key", "person_id", "name", "lab", "generated"})
 _ORIGIN_KEYS = frozenset({"version", "origin"})
 _MOVE_KEYS = frozenset({"version", "person_id", "name"})
+# The most files one import by scan ID may name; each is re-checked under the
+# library lock.
+MAX_IMPORT_FILES = 50_000
 
 
 def _require_mygenomes(http: Handler) -> Path:
@@ -94,6 +121,7 @@ def _enrich_proposal(
     generated_count = 0
     for f in files:
         origin = "generated" if f.get("origin") == "generated" else "lab"
+        online_only = f.get("online_only") is True
         if origin == "lab":
             lab_count += 1
         else:
@@ -106,7 +134,10 @@ def _enrich_proposal(
                 "origin": origin,
                 "size": int(f.get("size", 0) or 0),
                 "folder": _relative_folder(str(f.get("path", "")), base),
-                "include": f.get("include", True) is not False,
+                # Importing an online-only file is refused; offer it unticked.
+                "include": f.get("include", True) is not False and not online_only,
+                **({"online_only": True} if online_only else {}),
+                "fingerprint": f.get("fingerprint"),
             }
         )
     existing = str(item.get("existing") or "")
@@ -131,27 +162,20 @@ def _enrich_proposal(
 def _allowed_root_pairs(http: Handler) -> tuple[tuple[str, Path], ...]:
     """Pairs of ``(prefix_root_str, trusted_real_root_path)`` from server guards."""
     guards = (http.server.guard, http.server.browse_guard)
-    pairs: dict[str, Path] = {}
+    roots = {
+        root
+        for guard in guards
+        for root in guard.roots
+        if not is_network_path(os.fspath(root))
+    }
+    pairs = {str(root): root for root in roots}
     for guard in guards:
-        for root in guard.roots:
-            raw = os.fspath(root)
-            if is_network_path(raw):
-                continue
-            real_root = Path(os.path.normpath(os.path.realpath(raw)))
-            pairs.setdefault(str(real_root), real_root)
-            abs_root = os.path.normpath(os.path.abspath(raw))
-            pairs.setdefault(abs_root, real_root)
         for lex in guard._lexical_roots:
-            if is_network_path(lex):
+            if lex in pairs or is_network_path(lex):
                 continue
-            lex_norm = os.path.normpath(os.path.abspath(lex))
-            real_target = Path(os.path.normpath(os.path.realpath(lex_norm)))
-            if any(
-                real_target == Path(os.path.normpath(os.path.realpath(os.fspath(r))))
-                for g in guards
-                for r in g.roots
-            ):
-                pairs.setdefault(lex_norm, real_target)
+            real_target = Path(os.path.realpath(lex))
+            if real_target in roots:
+                pairs[lex] = real_target
     # Match longest prefix first so nested roots pick the most specific base.
     return tuple(sorted(pairs.items(), key=lambda item: len(item[0]), reverse=True))
 
@@ -197,94 +221,79 @@ def _relative_parts_under_root(
     )
 
 
+_Listing = dict[str, str]
+
+
+def _name_key(name: str) -> str:
+    return name.lower() if os.name == "nt" else name
+
+
+def _matching_name(
+    folder: Path, part: str, listings: dict[Path, _Listing] | None
+) -> str | None:
+    key = _name_key(part)
+    if listings is None:
+        # Scan-path validation stops at the first match, before the bounded walk.
+        with os.scandir(folder) as entries:
+            return next(
+                (entry.name for entry in entries if _name_key(entry.name) == key), None
+            )
+    if (listed := listings.get(folder)) is None:
+        # Imports share name lookups, but never cache type or link metadata.
+        listed = {}
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                listed.setdefault(_name_key(entry.name), entry.name)
+        listings[folder] = listed
+    return listed.get(key)
+
+
 def _walk_allowed_path(
     raw_path: str,
     root_pairs: tuple[tuple[str, Path], ...],
     *,
     want_dir: bool,
+    listings: dict[Path, _Listing] | None = None,
 ) -> Path:
-    """Resolve ``raw_path`` by walking actual ``os.scandir`` entries beneath a trusted root.
+    """Walk under a trusted root using on-disk names and fresh non-link checks."""
 
-    Every returned ``Path`` is built solely from trusted guard roots and OS
-    ``DirEntry.path`` values (never from untrusted path strings), rejecting any
-    symlink along the way and preserving exact on-disk casing on Windows.
-    """
-    trusted_root, parts = _relative_parts_under_root(raw_path, root_pairs)
-    current = trusted_root
-    if not parts:
-        if not current.exists():
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found." if want_dir else "File not allowed.",
-            )
-        if want_dir and not current.is_dir():
-            raise RequestError(400, "usage", "Choose an existing local folder to scan.")
-        if not want_dir:
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Only regular local non-symlink files can be imported.",
-            )
-        return current
-    for idx, part in enumerate(parts):
-        is_last = idx == len(parts) - 1
-        try:
-            with os.scandir(current) as listing:
-                matched: Path | None = None
-                for entry in listing:
-                    same = (
-                        entry.name.lower() == part.lower()
-                        if os.name == "nt"
-                        else entry.name == part
+    def missing() -> RequestError:
+        return RequestError(
+            404 if want_dir else 403,
+            "not_found" if want_dir else "path_not_allowed",
+            "Folder not found." if want_dir else "File not accessible.",
+        )
+
+    current, parts = _relative_parts_under_root(raw_path, root_pairs)
+    try:
+        for idx in range(len(parts) + 1):
+            if idx:
+                if (
+                    matched := _matching_name(current, parts[idx - 1], listings)
+                ) is None:
+                    raise missing()
+                current /= matched
+            info = current.lstat()
+            if is_reparse_link(info):
+                raise RequestError(
+                    403, "path_not_allowed", "Symlinks cannot be scanned or imported."
+                )
+            is_last = idx == len(parts)
+            if is_last and not want_dir:
+                if not parts or not stat.S_ISREG(info.st_mode):
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        "Only regular local non-symlink files can be imported.",
                     )
-                    if not same:
-                        continue
-                    if entry.is_symlink():
-                        raise RequestError(
-                            403,
-                            "path_not_allowed",
-                            "Symlinks cannot be scanned or imported.",
-                        )
-                    if is_last and not want_dir:
-                        if not entry.is_file(follow_symlinks=False):
-                            raise RequestError(
-                                403,
-                                "path_not_allowed",
-                                "Only regular local non-symlink files can be imported.",
-                            )
-                    else:
-                        if not entry.is_dir(follow_symlinks=False):
-                            if is_last and want_dir:
-                                raise RequestError(
-                                    400,
-                                    "usage",
-                                    "Choose an existing local folder to scan.",
-                                )
-                            raise RequestError(
-                                404 if want_dir else 403,
-                                "not_found" if want_dir else "path_not_allowed",
-                                "Folder not found." if want_dir else "File not found.",
-                            )
-                    matched = Path(entry.path)
-                    break
-        except RequestError:
-            raise
-        except OSError:
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found." if want_dir else "File not accessible.",
-            ) from None
-        if matched is None:
-            raise RequestError(
-                404 if want_dir else 403,
-                "not_found" if want_dir else "path_not_allowed",
-                "Folder not found."
-                if want_dir
-                else "Only regular local non-symlink files can be imported.",
-            )
-        current = matched
+            elif not stat.S_ISDIR(info.st_mode):
+                if is_last:
+                    raise RequestError(
+                        400, "usage", "Choose an existing local folder to scan."
+                    )
+                raise missing()
+    except OSError:
+        raise missing() from None
     return current
 
 
@@ -317,8 +326,9 @@ def _registry_origin(marks: dict[str, Origin]) -> Callable[[Path], Origin | None
     return marked
 
 
-def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
-    """Scan a local folder with My Genomes layout and origin qualifiers."""
+def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]:
+    """Scan a local folder with My Genomes layout and origin qualifiers: a
+    quick scan answers 200 with its plan, a deep one 202 with its scan ID."""
     mygenomes_root = _require_mygenomes(http)
     if not isinstance(data, dict) or not data.keys() <= _SCAN_KEYS:
         raise RequestError(400, "usage", "Expected a JSON object with a folder path.")
@@ -327,10 +337,13 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise RequestError(400, "usage", "Choose a local folder to scan.")
     layout_raw = data.get("layout", "auto")
     origin_raw = data.get("origin_mode", "auto")
+    depth = data.get("depth", "quick")
     if layout_raw not in LAYOUT_MODES:
         raise RequestError(400, "usage", f"Unsupported layout: {layout_raw!r}.")
     if origin_raw not in ORIGIN_MODES:
         raise RequestError(400, "usage", f"Unsupported origin mode: {origin_raw!r}.")
+    if depth not in SCAN_DEPTHS:
+        raise RequestError(400, "usage", f"Unsupported scan depth: {depth!r}.")
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
     target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
@@ -340,36 +353,83 @@ def scan_folder_route(http: Handler, data: object) -> dict[str, Any]:
         raise catalog_error(error) from None
     marks = _registry_origin_marks(http)
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
-    try:
-        plan = scan(
-            [target],
-            known,
-            mygenomes_root,
-            layout=layout,
-            origin_mode=origin_mode,
-            marked=_registry_origin(marks) if marks else None,
+    guards = (http.server.guard, http.server.browse_guard)
+
+    def allowed(path: str) -> bool:
+        return any(guard.allows(path) for guard in guards)
+
+    def run(walk: FolderWalk) -> dict[str, Any]:
+        # The walk refuses a folder that no longer resolves into the allowed
+        # folders once pinned, and (on Windows) a file opened through a link.
+        try:
+            with read_scope.limited_to(allowed):
+                plan = scan(
+                    [target],
+                    known,
+                    mygenomes_root,
+                    layout=layout,
+                    origin_mode=origin_mode,
+                    marked=_registry_origin(marks) if marks else None,
+                    walk=walk,
+                )
+        except StagedPathError:
+            raise RequestError(
+                403, "path_not_allowed", "That folder is outside the allowed folders."
+            ) from None
+        except (UsageError, WGSExtractError) as exc:
+            raise RequestError(400, "usage", str(exc)) from None
+        result: dict[str, Any] = {
+            "schema": PLAN_SCHEMA,
+            "scanned": list(plan.get("scanned", [])),
+            "layout": layout,
+            "origin_mode": origin_mode,
+            "depth": depth,
+            "entries": [
+                _enrich_proposal(item, person_by_entry_id)
+                for item in plan.get("entries", [])
+            ],
+            "singlets": [
+                _enrich_proposal(item, person_by_entry_id)
+                for item in plan.get("singlets", [])
+            ],
+        }
+        # An import of a deep plan names its files by these IDs.
+        listed = (
+            f
+            for section in ("entries", "singlets")
+            for proposal in result[section]
+            for f in proposal["files"]
         )
-    except (UsageError, WGSExtractError) as exc:
-        raise RequestError(400, "usage", str(exc)) from None
-    return {
-        "schema": PLAN_SCHEMA,
-        "scanned": list(plan.get("scanned", [])),
-        "layout": layout,
-        "origin_mode": origin_mode,
-        "entries": [
-            _enrich_proposal(item, person_by_entry_id)
-            for item in plan.get("entries", [])
-        ],
-        "singlets": [
-            _enrich_proposal(item, person_by_entry_id)
-            for item in plan.get("singlets", [])
-        ],
-    }
+        fingerprints: dict[int, str] = {}
+        for number, file in enumerate(listed):
+            file["id"] = number
+            fingerprint = file.pop("fingerprint")
+            if depth == "deep" and fingerprint is not None:
+                fingerprints[number] = fingerprint
+        if depth == "deep":
+            result["fingerprints"] = fingerprints
+        if "limited" in plan:
+            result["limited"] = plan["limited"]
+        if "skipped_links" in plan:
+            result["skipped_links"] = plan["skipped_links"]
+        return result
+
+    if depth == "deep":
+        return 202, http.server.deep_scans.start(run)
+    return 200, run(FolderWalk(QUICK_LIMITS))
 
 
 def _validated_plan_files(
-    raw_files: object, root_pairs: tuple[tuple[str, Path], ...]
+    raw_files: object,
+    root_pairs: tuple[tuple[str, Path], ...],
+    listings: dict[Path, _Listing],
+    *,
+    retained: bool,
 ) -> list[dict[str, Any]]:
+    """An import's files, each re-checked: in the allowed folders with no
+    link on its path, a regular file, not online-only, and a genome file by
+    the server's own reading. ``listings`` is the import's folder listings
+    (see ``_walk_allowed_path``)."""
     if not isinstance(raw_files, list):
         raise RequestError(400, "usage", "Expected a list of files in each proposal.")
     validated: list[dict[str, Any]] = []
@@ -379,26 +439,41 @@ def _validated_plan_files(
         raw_path = listed.get("path")
         if not isinstance(raw_path, str) or not raw_path.strip() or "\0" in raw_path:
             raise RequestError(400, "usage", "Invalid file path in scan plan.")
-        candidate = _walk_allowed_path(raw_path, root_pairs, want_dir=False)
-        resolved = canonical_file(candidate)
-        if resolved is None:
-            raise RequestError(
-                403,
-                "path_not_allowed",
-                "Only regular local non-symlink files can be imported.",
-            )
-        canon_path, info = resolved
-        if is_cloud_offline(info):
-            raise RequestError(409, "online_only", online_only_message(canon_path))
-        # Never trust client-supplied role; classify server-side.
-        role, _archive = classify(canon_path)
+        # A file its name alone says is no genome file is left out before
+        # its path is checked; ``classify`` would only open one it can't tell.
+        name = PurePath(raw_path.strip()).name
+        if suffix_role(name) not in _GENOME_ROLES and not needs_contents(name):
+            continue
+        candidate = _walk_allowed_path(
+            raw_path, root_pairs, want_dir=False, listings=listings
+        )
+        expected = listed.get("fingerprint") if retained else ""
+        if not isinstance(expected, str) or (retained and not expected):
+            raise RequestError(403, "path_not_allowed", "Scan that folder again.")
+        # Never trust client-supplied role or identity. Classify through the
+        # verified descriptor and pass its fingerprint on to the apply step.
+        try:
+            with open_plan_file(candidate, expected, resolve_parent=False) as opened:
+                stream, _info, fingerprint = opened
+                role, _archive = classify_stream(stream, candidate.name)
+        except PlanFileChanged as error:
+            raise RequestError(403, "path_not_allowed", str(error)) from error
+        except OnlineOnlyError as error:
+            raise RequestError(409, "online_only", str(error)) from error
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise RequestError(
+                    409, "online_only", online_only_message(candidate)
+                ) from error
+            raise
         if role not in _GENOME_ROLES:
             continue
         origin = listed.get("origin")
         validated.append(
             {
-                "path": str(canon_path),
+                "path": str(candidate),
                 "role": role,
+                "fingerprint": fingerprint,
                 "origin": origin if origin in ("lab", "generated") else "",
                 "include": True,
             }
@@ -415,16 +490,103 @@ def _check_plan_catalogs_writable(plan: dict[str, Any], known: list[Entry]) -> N
                 check_entry_writable(target)
 
 
+def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]:
+    """The plan a deep scan kept, as the user decided it: each decision names
+    a proposal by ``key``, its person (``person_id``, or ``name`` for a new
+    one) and the IDs of the files it gets, ticked as ``lab`` or ``generated``.
+    A file moved to another proposal is listed under that one."""
+    if not isinstance(decisions, list):
+        raise RequestError(400, "usage", "Expected a list of decisions.")
+    proposals = {
+        item["key"]: (section, item)
+        for section in ("entries", "singlets")
+        for item in retained[section]
+    }
+    files = {f["id"]: f for _section, item in proposals.values() for f in item["files"]}
+    fingerprints = retained["fingerprints"]
+    decided: dict[str, Any] = {"schema": PLAN_SCHEMA, "entries": [], "singlets": []}
+    keys: set[str] = set()
+    ids: set[int] = set()
+    for decision in decisions:
+        if not isinstance(decision, dict) or not decision.keys() <= _DECISION_KEYS:
+            raise RequestError(400, "usage", "Expected a decision for a proposal.")
+        key = decision.get("key")
+        if not isinstance(key, str) or key not in proposals or key in keys:
+            raise RequestError(
+                400, "usage", "Unknown or repeated proposal in decisions."
+            )
+        keys.add(key)
+        person_id = decision.get("person_id", "")
+        name = decision.get("name", "")
+        if not isinstance(person_id, str) or not isinstance(name, str):
+            raise RequestError(400, "usage", "Expected a person ID or name.")
+        listed: list[dict[str, Any]] = []
+        for origin in ("lab", "generated"):
+            chosen = decision.get(origin, [])
+            if not isinstance(chosen, list):
+                raise RequestError(
+                    400, "usage", f"Expected a list of {origin} file IDs."
+                )
+            for file_id in chosen:
+                if type(file_id) is not int or file_id not in files or file_id in ids:
+                    raise RequestError(
+                        400, "usage", "Unknown or repeated file ID in decisions."
+                    )
+                if len(ids) >= MAX_IMPORT_FILES:
+                    raise RequestError(
+                        400,
+                        "usage",
+                        f"An import can name at most {MAX_IMPORT_FILES:,} files.",
+                    )
+                ids.add(file_id)
+                listed.append(
+                    {
+                        "path": files[file_id]["path"],
+                        "origin": origin,
+                        "fingerprint": fingerprints.get(file_id),
+                    }
+                )
+        section, item = proposals[key]
+        decided[section].append(
+            {
+                "name": name,
+                "sample_id": item["sample_id"],
+                "merge_into_person_id": person_id,
+                "files": listed,
+            }
+        )
+    return decided
+
+
+@without_dataless_materialization()
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
-    """Apply a user-reviewed scan plan to the shared My Genomes library."""
+    """Apply a user-reviewed scan plan to the shared My Genomes library: a
+    quick scan's ``plan`` as reviewed, or the plan a deep scan kept
+    (``scan_id``) with the user's ``decisions``."""
     mygenomes_root = _require_mygenomes(http)
-    if not isinstance(data, dict) or not data.keys() <= _IMPORT_KEYS:
+    if not isinstance(data, dict):
         raise RequestError(400, "usage", "Expected a version and scan plan.")
-    plan = data.get("plan")
-    if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
+    scan_id = data.get("scan_id")
+    plan: Any = data.get("plan")
+    if scan_id is not None:
+        if (
+            not data.keys() <= _SCANNED_IMPORT_KEYS
+            or not isinstance(scan_id, str)
+            or not re.fullmatch(SCAN_ID, scan_id)
+        ):
+            raise RequestError(
+                400, "usage", "Expected a version, scan ID and decisions."
+            )
+    elif not data.keys() <= _IMPORT_KEYS:
+        raise RequestError(400, "usage", "Expected a version and scan plan.")
+    elif not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
     with http.server.library_registry.lock:
         _check_version_locked(http, data.get("version"))
+        if scan_id is not None:
+            plan = _decided_plan(
+                http.server.deep_scans.plan(scan_id), data.get("decisions")
+            )
         try:
             known = mygenomes_entries(mygenomes_root, include_removed=False)
         except WGSExtractError as error:
@@ -435,6 +597,8 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
             "entries": [],
             "singlets": [],
         }
+        root_pairs = _allowed_root_pairs(http)
+        listings: dict[Path, _Listing] = {}
         for section in ("entries", "singlets"):
             raw_items = plan.get(section, [])
             if not isinstance(raw_items, list):
@@ -443,7 +607,10 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 if not isinstance(item, dict) or item.get("include") is False:
                     continue
                 files = _validated_plan_files(
-                    item.get("files", []), _allowed_root_pairs(http)
+                    item.get("files", []),
+                    root_pairs,
+                    listings,
+                    retained=scan_id is not None,
                 )
                 if not files:
                     continue
@@ -486,8 +653,14 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 mygenomes_root,
                 marked=_registry_origin(marks) if marks else None,
             )
+        except PlanFileChanged as exc:
+            raise RequestError(403, "path_not_allowed", str(exc)) from None
+        except OnlineOnlyError as exc:
+            raise RequestError(409, "online_only", str(exc)) from None
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
+        if scan_id is not None:
+            http.server.deep_scans.release(scan_id)
         return {"version": _current_version_locked(http), "imported": imported}
 
 

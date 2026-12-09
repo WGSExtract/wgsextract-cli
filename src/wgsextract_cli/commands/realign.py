@@ -74,6 +74,9 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
 from wgsextract_cli.core.paths import absolute_path as absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
+from wgsextract_cli.core.ref_library.assets import (
+    refuse_unapproved_online_only_reference,
+)
 from wgsextract_cli.core.remote_input import check_public
 from wgsextract_cli.core.remote_input import check_url as check_url
 from wgsextract_cli.core.remote_input import is_url as is_url
@@ -346,6 +349,9 @@ def _prepare_alignment_target(
     ):
         signature = calculate_bam_md5(job.input, None)
     target = resolve_reference(job.ref, signature) if job.ref or signature else None
+    if target and Path(target).is_file():
+        # Admission discloses an explicit --ref, not a library's FASTA.
+        refuse_unapproved_online_only_reference(target)
     if selected_aligner == "bonefish":
         # A supplied FASTQ can be the same while --input selects another build.
         # Fingerprint the actual target before accepting a journal hit.

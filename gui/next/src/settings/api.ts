@@ -55,6 +55,7 @@ export type DesktopSettings = {
   ui: "classic" | "next";
   colorTheme?: Theme;
   useNamesInLinks?: boolean;
+  healthTasksAcknowledged?: boolean;
   dismissedJobIDs?: string[];
   network: Network;
 };

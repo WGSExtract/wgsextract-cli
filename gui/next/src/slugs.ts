@@ -13,8 +13,8 @@ const MAX_KEY_CACHE = 2048;
 
 const keyCache = new Map<string, string>();
 
-function computeKey(id: string): string {
-  return BigInt(`0x${sha256Hex(id)}`)
+function computeKey(id: string, hash: (value: string) => string = sha256Hex): string {
+  return BigInt(`0x${hash(id)}`)
     .toString(36)
     .padStart(FULL_KEY_WIDTH, "0");
 }
@@ -40,11 +40,15 @@ export function idKey(id: string): string {
 }
 
 /** Precomputes an id -> full base36 key map, reusing prior entries without thrashing the bounded fallback cache. */
-export function buildKeyMap(ids: Iterable<string>, previous?: ReadonlyMap<string, string>): Map<string, string> {
+export function buildKeyMap(
+  ids: Iterable<string>,
+  previous?: ReadonlyMap<string, string>,
+  hash?: (value: string) => string
+): Map<string, string> {
   const keys = new Map<string, string>();
   for (const id of ids) {
     if (keys.has(id)) continue;
-    keys.set(id, previous?.get(id) ?? keyCache.get(id) ?? computeKey(id));
+    keys.set(id, previous?.get(id) ?? keyCache.get(id) ?? computeKey(id, hash));
   }
   return keys;
 }
@@ -173,6 +177,24 @@ export function resolveBySlug<T extends { id: string; name?: string }>(
   return { status: "not_found" };
 }
 
+/** Resolves multiple segments against one item list, reusing a precomputed key map or building one once for the snapshot. */
+export function resolveManyBySlug<T extends { id: string; name?: string }>(
+  items: readonly T[],
+  segments: readonly string[],
+  keys?: ReadonlyMap<string, string>,
+  hash?: (value: string) => string
+): { item: string; lookup: SlugResolution<T> }[] {
+  const resolvedKeys =
+    keys && items.every((entry) => keys.has(entry.id))
+      ? keys
+      : buildKeyMap(
+          items.map((entry) => entry.id),
+          keys,
+          hash
+        );
+  return segments.map((item) => ({ item, lookup: resolveBySlug(items, item, resolvedKeys) }));
+}
+
 /** Returns the uniquely matched item for a path segment, or undefined when missing or ambiguous. */
 export function findBySlug<T extends { id: string; name?: string }>(
   items: readonly T[],
@@ -264,24 +286,40 @@ export function rememberShortJobId(id: string, knownIds?: Iterable<string>): str
 
 export type JobResolution = { status: "matched"; id: string } | { status: "ambiguous" } | { status: "unresolved" };
 
-/** Resolves a job slug from known jobs or the current tab's cache, rejecting ambiguous prefixes. */
+/** Resolves a job slug against the union of listed jobs and the current tab's cache, rejecting ambiguous prefixes. */
 export function resolveJob(segment: string, jobs: Iterable<{ id: string }>): JobResolution {
-  const list = [...jobs];
-  const exact = list.find((job) => job.id === segment);
-  if (exact) return { status: "matched", id: exact.id };
+  const unionIds = new Set<string>();
+  for (const job of jobs) unionIds.add(job.id);
+  for (const id of loadCachedJobIds()) unionIds.add(id);
+
+  if (unionIds.has(segment)) return { status: "matched", id: segment };
   if (HEX_PREFIX.test(segment)) {
     const key = segment.toLowerCase();
-    const matches = list.filter((job) => compactJobHex(job.id)?.startsWith(key));
-    if (matches.length === 1) return { status: "matched", id: matches[0].id };
+    const matches: string[] = [];
+    for (const id of unionIds) {
+      if (compactJobHex(id)?.startsWith(key)) matches.push(id);
+    }
+    if (matches.length === 1) return { status: "matched", id: matches[0] };
     if (matches.length > 1) return { status: "ambiguous" };
-    const cached = loadCachedJobIds();
-    if (cached.includes(segment)) return { status: "matched", id: segment };
-    const cachedMatches = cached.filter((id) => compactJobHex(id)?.startsWith(key));
-    if (cachedMatches.length === 1) return { status: "matched", id: cachedMatches[0] };
-    if (cachedMatches.length > 1) return { status: "ambiguous" };
     return { status: "unresolved" };
   }
   return { status: "matched", id: segment };
+}
+
+export type JobRouteResolution =
+  { status: "empty" } | { status: "resolving" } | { status: "ambiguous" } | { status: "matched"; id: string };
+
+/** Resolves a route job slug against listed and cached IDs, waiting for the first jobs snapshot before accepting a short prefix. */
+export function resolveJobRoute(
+  segment: string | null | undefined,
+  jobs: Iterable<{ id: string }>,
+  jobsReady: boolean
+): JobRouteResolution {
+  if (!segment) return { status: "empty" };
+  const lookup = resolveJob(segment, jobs);
+  if (lookup.status === "ambiguous") return { status: "ambiguous" };
+  if (isShortJobSlug(segment) && !jobsReady) return { status: "resolving" };
+  return { status: "matched", id: lookup.status === "matched" ? lookup.id : segment };
 }
 
 /** Resolves a job slug to its unique ID, or undefined when unresolved or ambiguous. */

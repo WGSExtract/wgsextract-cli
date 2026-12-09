@@ -5,6 +5,8 @@ import re as re
 from scripts.ci_codeql_scope import LANGUAGES as LANGUAGES
 from tests.test_github_actions_policy import WORKFLOWS
 
+CI_POLICY = True
+
 
 def test_1373_codeql_pr_scoping_never_drops_a_category() -> None:
     text = (WORKFLOWS / "codeql.yml").read_text(encoding="utf-8")

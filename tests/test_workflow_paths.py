@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_changes import routes
+from scripts.ci_test_dependencies import docs_test_targets, repository_guard_targets
 from tests.test_github_actions_policy import (
     event_path_filters as event_path_filters,
 )
@@ -17,6 +18,8 @@ from tests.test_github_actions_policy import (
 from tests.test_github_actions_policy import (
     triggered_workflows as triggered_workflows,
 )
+
+CI_POLICY = True
 
 
 @pytest.mark.parametrize("action", ["synchronize", "ready_for_review"])
@@ -200,9 +203,9 @@ def test_review_911_inline_events_keep_unfiltered_pushes(
 def test_docs_fast_path_909_pr_prose_runs_only_area_checks(paths: list[str]) -> None:
     assert triggered_workflows(paths, "pull_request") == {"pr_ci.yml"}
     selected = routes(paths)
-    assert selected["docs"] == any(
-        path.startswith(("site_src/", "gui/site_src/")) for path in paths
-    )
+    # Prose runs only the repository-wide scans (#2425) in the docs lane.
+    assert selected["docs"]
+    assert docs_test_targets(paths) == repository_guard_targets(paths)
     assert not any(selected[area] for area in ("cli", "native"))
 
 
@@ -257,6 +260,12 @@ def test_docs_fast_path_909_pr_code_still_runs_external_workflows() -> None:
 )
 def test_1537_server_transport_inputs_trigger_gui_type_build(path: str) -> None:
     assert "gui-ci.yml" in triggered_workflows([path], "pull_request")
+
+
+def test_builtin_strings_merge_driver_changes_trigger_gui_ci() -> None:
+    assert "gui-ci.yml" in triggered_workflows(
+        ["scripts/merge_builtin_strings.py"], "pull_request", action="ready_for_review"
+    )
 
 
 @pytest.mark.parametrize(

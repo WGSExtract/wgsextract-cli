@@ -86,12 +86,34 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
 
     missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
-    assert missing["ancestry"] == {"installed": False, "file": str(expected_file)}
+    regions_file = library / "ancestry" / "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+    painting_file = library / "ancestry" / "wgsextract-ancestry-painting-hgdp1kg-v1.npz"
+    painting = {"installed": False, "file": str(painting_file)}
+    assert missing["ancestry"] == {
+        "installed": False,
+        "file": str(expected_file),
+        "regions": {"installed": False, "file": str(regions_file)},
+        "painting": painting,
+    }
 
     expected_file.parent.mkdir(parents=True)
     expected_file.write_bytes(b"npz")
     installed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
-    assert installed["ancestry"] == {"installed": True, "file": str(expected_file)}
+    assert installed["ancestry"] == {
+        "installed": True,
+        "file": str(expected_file),
+        "regions": {"installed": False, "file": str(regions_file)},
+        "painting": painting,
+    }
+    regions_file.write_bytes(b"npz")
+    both = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert both["ancestry"]["regions"] == {"installed": True, "file": str(regions_file)}
+    painting_file.write_bytes(b"npz")
+    three = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert three["ancestry"]["painting"] == {
+        "installed": True,
+        "file": str(painting_file),
+    }
 
     # An explicit nonexistent --ref must report that path as unavailable rather
     # than falling back to a configured or bootstrapped default library.
@@ -115,16 +137,25 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
     secret.write_bytes(b"outside")
     ancestry_file = library / "ancestry" / ancestry_reference.NAME
     ancestry_file.symlink_to(secret)
+    regions_file = library / "ancestry" / ancestry_reference.REGIONS_NAME
+    regions_file.symlink_to(secret)
 
     called = False
     real_installed = ancestry_reference.installed
+    real_regions_installed = ancestry_reference.regions_installed
 
     def spy_installed(reflib: str | None = None) -> bool:
         nonlocal called
         called = True
         return real_installed(reflib)
 
+    def spy_regions_installed(reflib: str | None = None) -> bool:
+        nonlocal called
+        called = True
+        return real_regions_installed(reflib)
+
     monkeypatch.setattr(ancestry_reference, "installed", spy_installed)
+    monkeypatch.setattr(ancestry_reference, "regions_installed", spy_regions_installed)
 
     with read_scope.limited_to_folders([library, datasets]):
         inventory = _status(
@@ -132,13 +163,23 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
         )
         full = _status(ref=library, mygenomes_library=datasets, inventory_only=False)
 
-    assert inventory["ancestry"] == {"installed": False, "file": str(ancestry_file)}
-    assert full["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    expected = {
+        "installed": False,
+        "file": str(ancestry_file),
+        "regions": {"installed": False, "file": str(regions_file)},
+        "painting": {
+            "installed": False,
+            "file": str(library / "ancestry" / ancestry_reference.PAINTING_NAME),
+        },
+    }
+    assert inventory["ancestry"] == expected
+    assert full["ancestry"] == expected
     assert not called
 
     # Replacing the escaped symlink with a symlinked ancestry folder outside scope
     # must also be refused before probing the target.
     ancestry_file.unlink()
+    regions_file.unlink()
     (library / "ancestry").rmdir()
     outside_dir = outside / "ancestry"
     outside_dir.mkdir()
@@ -150,7 +191,7 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
             ref=library, mygenomes_library=datasets, inventory_only=True
         )
 
-    assert folder_escape["ancestry"] == {"installed": False, "file": str(ancestry_file)}
+    assert folder_escape["ancestry"] == expected
     assert not called
 
     # An in-scope ancestry file is still reported as installed.
@@ -161,7 +202,7 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
     with read_scope.limited_to_folders([library, datasets]):
         allowed = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
 
-    assert allowed["ancestry"] == {"installed": True, "file": str(ancestry_file)}
+    assert allowed["ancestry"] == {**expected, "installed": True}
     assert called
 
 
@@ -709,3 +750,31 @@ def test_2194_verify_gnomad_selects_requested_release(tmp_path: Path) -> None:
             resource_build="hg19",
             resource_release="4.1",
         )
+
+
+def test_2247_inventory_reports_gnomad_state_per_release(tmp_path: Path) -> None:
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    vcf = downloads / "gnomad_hg38.vcf.bgz"
+    vcf.write_bytes(b"v2.1.1")
+    Path(f"{vcf}.tbi").write_bytes(b"index")
+    datasets = tmp_path / "datasets"
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"] == {
+        "2.1.1": {
+            "hg19": {"file": "", "installed": False},
+            "hg38": {"file": str(vcf), "installed": True},
+        },
+        "4.1": {"hg38": {"file": "", "installed": False}},
+    }
+
+    table = downloads / "gnomad_hg38.tsv.gz"
+    table.write_bytes(b"v4.1")
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["gnomadReleases"]["2.1.1"]["hg38"]["installed"] is True
+    assert status["gnomadReleases"]["4.1"]["hg38"] == {
+        "file": str(table),
+        "installed": False,
+    }

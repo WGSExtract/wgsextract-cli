@@ -11,6 +11,7 @@ from time import monotonic
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
 from wgsextract_cli.core.quick_sex import (
     MULTISAMPLE_REASON,
@@ -287,6 +288,7 @@ class LibrarySexScreen:
         while len(self._cache) > _CACHE_LIMIT:
             self._cache.popitem(last=False)
 
+    @without_dataless_materialization()
     def _inspect(
         self, file_id: str, key: _Key, kind: str, allowed: Callable[[str], bool]
     ) -> SexEvidence:

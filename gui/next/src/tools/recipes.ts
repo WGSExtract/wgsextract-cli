@@ -1,8 +1,8 @@
 import {
   aadrSampleIdError,
   hasAadrFormat,
+  microarrayResourceError,
   recommendedMicroarrayFormats,
-  unavailableFormats,
 } from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
@@ -82,7 +82,7 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
 }
 
 export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
-  const all = groupedFields(schema)
+  const all = groupedFields(schema, op)
     .flatMap(({ fields }) => fields)
     .filter(({ name }) => !offlineFields.has(name) && !fileRecipeHidden(op).includes(name));
   const rows = new Map(
@@ -174,7 +174,7 @@ function checklistFieldError(
   slug: string,
   field: PresentedField,
   drafts: Record<string, Draft>,
-  options?: { aadr2mInstalled?: boolean }
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ): string | undefined {
   const control = field.presentation?.control;
   if (control !== "checklist" && control !== "ordered") return;
@@ -182,12 +182,11 @@ function checklistFieldError(
   if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) && !list.values.length) {
     return "Choose at least one.";
   }
-  if (
-    op === "microarray" &&
-    field.name === "formats" &&
-    unavailableFormats(list.values, { aadr2mInstalled: options?.aadr2mInstalled === true }).length
-  ) {
-    return message("next.data.dna-test.aadr-2m-needs-panel");
+  if (op === "microarray" && field.name === "formats") {
+    return microarrayResourceError(list.values, {
+      aadr2mInstalled: options?.aadr2mInstalled === true,
+      checkFailed: options?.checkFailed === true,
+    });
   }
   return undefined;
 }
@@ -197,7 +196,7 @@ export function recipeErrors(
   slug: string,
   schema: InputSchema,
   drafts: Record<string, Draft>,
-  options?: { aadr2mInstalled?: boolean }
+  options?: { aadr2mInstalled?: boolean; checkFailed?: boolean }
 ) {
   const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);

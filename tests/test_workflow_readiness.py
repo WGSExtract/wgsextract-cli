@@ -26,14 +26,14 @@ from tests.test_github_actions_policy import (
     triggered_workflows as triggered_workflows,
 )
 
+CI_POLICY = True
+
 
 def test_1495_windows_cert_does_not_skip_the_pinned_fresh_install() -> None:
     pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     caller = pr.split("\n  windows:\n", 1)[1].split("\n\n", 1)[0]
-    assert (
-        "|| contains(needs.changes.outputs.windows_tests, 'tests/test_imputation.py')"
-        in caller
-    )
+    test = "'tests/test_imputation.py'"
+    assert f"|| contains(needs.changes.outputs.windows_tests, {test})" in caller
     assert "platform-certified:" in caller
     windows = (WORKFLOWS / "windows_ci.yml").read_text(encoding="utf-8")
     install, suite = windows.split("\n  imputation-install:\n", 1)[1].split(
@@ -81,7 +81,7 @@ def workflow_concurrency(workflow: Path) -> dict[str, str]:
 
 def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
     """Render the draft-dependent group for a fixed PR and run."""
-    return render_concurrency_group(
+    return render_workflow_expressions(
         workflow_concurrency(workflow)["group"],
         {
             "inputs.build-installers": False,
@@ -94,8 +94,8 @@ def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
     )
 
 
-def render_concurrency_group(
-    group: str, values: dict[str, str | bool | tuple[str, ...]]
+def render_workflow_expressions(
+    template: str, values: dict[str, str | bool | tuple[str, ...]]
 ) -> str:
     def render(expression: re.Match[str]) -> str:
         source = expression[1]
@@ -152,11 +152,11 @@ def render_concurrency_group(
                     return left != right
                 if isinstance(node.ops[0], ast.Eq):
                     return left == right
-            raise AssertionError(f"Unsupported concurrency expression: {source}")
+            raise AssertionError(f"Unsupported workflow expression: {source}")
 
         return str(value(tree.body))
 
-    return re.sub(r"\$\{\{(.*?)\}\}", render, group)
+    return re.sub(r"\$\{\{(.*?)\s+\}\}", render, template)
 
 
 @pytest.mark.parametrize(
@@ -180,7 +180,7 @@ def test_1492_windows_shard_planning_uses_effective_certification(
     assert f"WINDOWS_CERTIFIED: *{anchor}" in planner
     assert '[ "$WINDOWS_CERTIFIED" != true ]' in planner
     assert (
-        render_concurrency_group(
+        render_workflow_expressions(
             expression,
             {
                 "steps.diff.outputs.move_modules": moves,
@@ -195,7 +195,7 @@ def test_1488_noop_pr_runs_do_not_queue_behind_failure_observers() -> None:
     concurrency = workflow_concurrency(WORKFLOWS / "rerun_lost_runners.yml")
 
     def group(event: str, run_id: str, *labels: str) -> str:
-        return render_concurrency_group(
+        return render_workflow_expressions(
             concurrency["group"],
             {
                 "github.event_name": event,
@@ -301,7 +301,7 @@ def test_1929_weekly_crons_only_publish_their_own_measurement() -> None:
     concurrency = workflow_concurrency(workflow)
 
     def group(cron: str, run_id: str) -> str:
-        return render_concurrency_group(
+        return render_workflow_expressions(
             concurrency["group"],
             {"github.event.schedule": cron, "github.run_id": run_id},
         )
@@ -566,14 +566,14 @@ def test_1929_trusted_mac_certification_replaces_only_the_regular_hosted_lane(
     mac_certificate: bool, move_modules: str, runs_hosted: bool
 ) -> None:
     jobs = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))["jobs"]
-    macos_arm64 = render_concurrency_group(
+    macos_arm64 = render_workflow_expressions(
         jobs["changes"]["outputs"]["macos_arm64"],
         {
             "steps.diff.outputs.move_modules": move_modules,
             "steps.cert.outputs.macos_arm64": "true" if mac_certificate else "",
         },
     ).lower()
-    condition = render_concurrency_group(
+    condition = render_workflow_expressions(
         "${{ " + jobs["macos"]["if"] + " }}",
         {
             "github.event.pull_request.draft": False,
@@ -594,7 +594,7 @@ def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() 
         assert output is not None
         assert "steps.diff.outputs.move_modules == '[]' &&" in output[1]
         assert (
-            render_concurrency_group(
+            render_workflow_expressions(
                 output[1],
                 {
                     "steps.diff.outputs.move_modules": '["wgsextract_cli.old"]',
@@ -644,7 +644,7 @@ def test_1554_superseded_runs_cancel_only_for_the_same_pr(workflow: Path) -> Non
             concurrency["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
             {"inputs.build-installers": False, "github.event_name": event},
         ) == (event == "pull_request")
-        rendered = render_concurrency_group(
+        rendered = render_workflow_expressions(
             concurrency["group"],
             {
                 "inputs.build-installers": False,
