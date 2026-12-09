@@ -219,6 +219,9 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   postprocess_variants: "next.data.choice.step-postprocess-variants",
   regulatory: "next.data.recipe.regulatory-annotation",
   revel: "next.data.recipe.revel",
+  // Ancestral Roots painting levels
+  continental: "next.guided.ancestry.continental",
+  regions: "next.guided.ancestry.regions",
   select: "next.data.choice.step-select",
   snp: "next.data.recipe.snps",
   spliceai: "next.data.recipe.spliceai",
