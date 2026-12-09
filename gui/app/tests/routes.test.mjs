@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -27,6 +27,27 @@ const {
 } = await import("../dist/web/src/server/cloud-offline.js");
 
 const apiToken = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
+const apiClientSignals = new Map();
+
+async function listenTestServer(t, listener) {
+  const server = createServer(listener);
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  return server;
+}
+
+async function mockJobServer(t, listener) {
+  const token = randomUUID();
+  const server = await listenTestServer(t, (request, response) => {
+    // Ignore unrelated loopback traffic before it reaches the fixture's assertions.
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    return listener(request, response, token);
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/v1`, token };
+}
 
 function testManifest() {
   return {
@@ -66,6 +87,8 @@ function testManifest() {
 
 async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettled, onRequestClosed, detectedCost = "unconstrained" } = {}) {
   t.mock.method(systemNetworkCost, "detect", async () => detectedCost);
+  const client = new AbortController();
+  t.after(() => client.abort());
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-routes-"));
   for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
       const original = process.env[key];
@@ -122,7 +145,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   };
 
   const handle = createRequestHandler(context);
-  const server = createServer(onRequestSettled || onRequestClosed ? async (request, response) => {
+  const server = await listenTestServer(t, onRequestSettled || onRequestClosed ? async (request, response) => {
     if (onRequestClosed) response.once("close", () => onRequestClosed(request.url));
     try {
       await handle(request, response);
@@ -130,18 +153,17 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
       onRequestSettled?.(request.url);
     }
   } : handle);
-  t.after(async () => {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
-  return { baseURL: `http://127.0.0.1:${port}`, port, calls, context, tempRoot };
+  const baseURL = `http://127.0.0.1:${port}`;
+  apiClientSignals.set(baseURL, client.signal);
+  t.after(() => apiClientSignals.delete(baseURL));
+  return { baseURL, port, calls, context, tempRoot };
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   if (route === "/api/setup/stream" && body && typeof body === "object") body = { setupRevision: 0, ...body };
   return fetch(`${baseURL}${route}`, {
+    signal: apiClientSignals.get(baseURL),
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
       "x-gfc-token": apiToken,
@@ -157,7 +179,7 @@ test("#2000: passive Next Jobs reads require a token, request local input paths 
   const slowList = Promise.withResolvers();
   let delayListing = false;
   let listing = false;
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (request.headers.authorization !== `Bearer ${cliToken}`) {
       response.writeHead(401).end();
@@ -170,7 +192,8 @@ test("#2000: passive Next Jobs reads require a token, request local input paths 
       if (delayListing) {
         listing = true;
         slowList.resolve();
-        setTimeout(finish, 100);
+        const timer = setTimeout(finish, 100);
+        response.once("close", () => clearTimeout(timer));
       } else {
         finish();
       }
@@ -193,11 +216,6 @@ test("#2000: passive Next Jobs reads require a token, request local input paths 
       response.writeHead(404).end();
     }
   });
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   let connected = false;
   const address = () => ({
     url: `http://127.0.0.1:${upstream.address().port}/v1`,
@@ -257,7 +275,7 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   const cliToken = "example-cli-result-token";
   let allowed = [];
   let saved = true;
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
     const result = { inputs, outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
     const id = /^\/v1\/jobs\/(export|another)$/.exec(url.pathname)?.[1];
@@ -266,11 +284,6 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
   });
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, concurrentJobEvents: false };
   const { baseURL, tempRoot, calls } = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
@@ -390,7 +403,7 @@ test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful jo
   const token = "fixture-cli-relatedness";
   const outputs = [];
   let roots = [];
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
     const id = request.url.split("/").at(-1);
     const data = request.url === "/v1" ? { allowed_paths: roots } : {
@@ -398,11 +411,6 @@ test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful jo
     };
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
   });
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const { baseURL, tempRoot } = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
     jobServer: { activeAddress: () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token }) },
@@ -437,7 +445,7 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   let allowed = [];
   const report = "<!doctype html><h1>QC report</h1><script>window.fixtureRan = true;</script>";
   const privateLog = "Input: /private/sample.bam\nOutput folder: /private/results\n";
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     if (request.headers.authorization !== `Bearer ${apiToken}`) return response.writeHead(401).end();
     const url = new URL(request.url, "http://localhost");
     const job = /^\/v1\/jobs\/(qc|other)$/.exec(url.pathname)?.[1];
@@ -459,15 +467,10 @@ test("#2009: browser file actions only serve current opaque receipts, with range
       } : job ? { id: job, status: "succeeded", result: { outputs } } : undefined;
     return response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
   });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
   const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
   let savePath;
   let pickerCalls = 0;
-  const picker = createServer((request, response) => {
+  const picker = await listenTestServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (request.headers["x-gfc-token"] !== apiToken || url.pathname !== "/pick" ||
         url.searchParams.get("kind") !== "save" || !["QC.html", "qc.log"].includes(url.searchParams.get("filename"))) {
@@ -477,11 +480,6 @@ test("#2009: browser file actions only serve current opaque receipts, with range
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(
       savePath ? { path: savePath } : { cancelled: true },
     ));
-  });
-  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    picker.closeAllConnections();
-    return new Promise((resolve) => picker.close(resolve));
   });
   const { baseURL, tempRoot } = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
@@ -670,17 +668,8 @@ test("#1993: Classic is the default and opting into Next serves the real templat
   assert.equal(saved.networkConsent, "deferred");
 });
 
-const cliBearer = "fake-cli-credential-only-known-to-the-host";
-
 async function bridgeServer(t, upstreamHandler) {
-  const upstream = createServer(upstreamHandler).listen(0, "127.0.0.1");
-  await once(upstream, "listening");
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
-  const upstreamURL = `http://127.0.0.1:${upstream.address().port}/v1`;
-  const address = { url: upstreamURL, token: cliBearer };
+  const address = await mockJobServer(t, upstreamHandler);
   const app = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
     jobServer: { address: async () => address, activeAddress: () => address, stop() {} },
@@ -812,14 +801,13 @@ test("#2375: desktop alternate output forwards only a well-formed online-only ap
 });
 
 test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
-  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+  const { baseURL, address } = await bridgeServer(t, (request, response, token) => {
     const url = new URL(request.url, "http://localhost");
-    const authorized = request.headers.authorization === `Bearer ${cliBearer}`;
-    if (!authorized || request.method !== "POST" || url.searchParams.get("offline") !== "1") {
+    if (request.method !== "POST" || url.searchParams.get("offline") !== "1") {
       response.writeHead(500).end();
       return;
     }
-    response.writeHead(202, { "content-type": "application/json", "x-private-token": cliBearer })
+    response.writeHead(202, { "content-type": "application/json", "x-private-token": token })
       .end(JSON.stringify({ id: "local-rerun" }));
   });
   const path = "/v1/jobs/offline/rerun";
@@ -895,12 +883,11 @@ test("#1992: public download resume needs fresh consent under current desktop se
     files: ["reference.fa.gz"], folders: ["/fixtures/references"],
   };
   let submissions = 0;
-  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+  const { baseURL, address } = await bridgeServer(t, (request, response, token) => {
     const url = new URL(request.url, "http://localhost");
-    assert.equal(request.headers.authorization, `Bearer ${cliBearer}`);
     if (request.method === "GET") {
-      response.writeHead(200, { "content-type": "application/json", "x-private-token": cliBearer })
-        .end(JSON.stringify({ ...plan, token: cliBearer }));
+      response.writeHead(200, { "content-type": "application/json", "x-private-token": token })
+        .end(JSON.stringify({ ...plan, token: token }));
       return;
     }
     submissions += 1;
@@ -923,13 +910,14 @@ test("#1992: public download resume needs fresh consent under current desktop se
   assert.equal(first.status, 409);
   assert.equal(first.headers.get("x-private-token"), null);
   const firstBody = await first.text();
-  assert.doesNotMatch(firstBody, new RegExp(cliBearer));
+  assert.doesNotMatch(firstBody, new RegExp(address.token));
   const pending = JSON.parse(firstBody).consent;
   assert.deepEqual(pending.origins, plan.origins);
   assert.deepEqual(pending.files, plan.files);
   assert.deepEqual(pending.folders, plan.folders);
 
   const costProbe = Promise.withResolvers();
+  t.after(costProbe.resolve);
   const probing = Promise.withResolvers();
   const detect = t.mock.method(systemNetworkCost, "detect", () => {
     probing.resolve();
@@ -991,18 +979,18 @@ test("#2009: reviewing an analysis download needs a fresh, job-specific approval
 
 test("#1992: desktop Next authenticates catalog and job routes and refuses other writes", async (t) => {
   const upstreamRequests = [];
-  const { baseURL, port, context } = await bridgeServer(t, (request, response) => {
+  const { baseURL, port, context, address } = await bridgeServer(t, (request, response, token) => {
     upstreamRequests.push({ headers: request.headers, route: request.url, method: request.method });
     response.writeHead(200, {
       "content-type": "application/json",
-      "x-private-token": cliBearer,
-      "set-cookie": `private=${cliBearer}`,
+      "x-private-token": token,
+      "set-cookie": `private=${token}`,
     });
     response.end('{"ok":true}');
   });
 
   assert.equal((await fetch(`${baseURL}/v1/ops`)).status, 401);
-  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { "x-gfc-token": cliBearer } })).status, 401);
+  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { "x-gfc-token": address.token } })).status, 401);
   assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { origin: "http://other.invalid" } })).status, 403);
   context.hostnames = ["review.invalid"];
   assert.equal((await rawRequest(port, "/v1/ops", {
@@ -1046,7 +1034,7 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
   }
   assert.deepEqual(upstreamRequests.map(({ route }) => route), routes);
   for (const { headers } of upstreamRequests) {
-    assert.equal(headers.authorization, `Bearer ${cliBearer}`);
+    assert.equal(headers.authorization, `Bearer ${address.token}`);
     assert.equal(headers["x-gfc-token"], undefined);
     assert.equal(headers.cookie, undefined);
   }
@@ -1370,7 +1358,7 @@ test("#2191: remote photo route bounds only response headers by timeout and stre
           response.writeHead(200, { "content-type": "image/png" }).end(full);
         }
       }, 400);
-      request.once("close", () => clearTimeout(timer));
+      response.once("close", () => clearTimeout(timer));
       return;
     }
     response.writeHead(200, {
@@ -1381,7 +1369,7 @@ test("#2191: remote photo route bounds only response headers by timeout and stre
     const timer = setTimeout(() => {
       if (!response.writableEnded) response.end(part2);
     }, 250);
-    request.once("close", () => clearTimeout(timer));
+    response.once("close", () => clearTimeout(timer));
   });
 
   // Headers arrive quickly; body finishes well after the 100 ms header timeout without truncation.
@@ -1433,7 +1421,7 @@ test("#2191: person photo bridge rejects disallowed upstream 200 Content-Types w
 
 test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
   const submissions = [];
-  const { baseURL, address } = await bridgeServer(t, async (request, response) => {
+  const { baseURL, address } = await bridgeServer(t, async (request, response, token) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
@@ -1442,7 +1430,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
       id: request.headers["x-wgse-job-id"], origin: request.headers["x-wgse-origin"],
     });
     if (request.url === "/v1/ops") {
-      response.writeHead(302, { location: `/v1/jobs?token=${cliBearer}` }).end();
+      response.writeHead(302, { location: `/v1/jobs?token=${token}` }).end();
     } else {
       const error = request.url.endsWith("/unindex") ? "destructive" : request.url.startsWith("/v1/library/register") ? "path_not_allowed" : null;
       response.writeHead(error ? 403 : 202, { "content-type": "application/json" });
@@ -1492,7 +1480,7 @@ test("#1992: Next leaves the conversion move opt-in and confirmation with the CL
     if (request.method === "GET") {
       return response.end(JSON.stringify({ destructive_allowed: allowed }));
     }
-    if (body.network !== "off" || request.headers.authorization !== `Bearer ${cliBearer}`) {
+    if (body.network !== "off") {
       return response.writeHead(500).end("{}");
     }
     if (request.url.endsWith("/verify-conversion")) {
@@ -1525,7 +1513,7 @@ test("#1992: Next receives job events before EOF and closes the upstream after d
   const closed = Promise.withResolvers();
   const progress = 'id: 5\nevent: progress\ndata: {"fraction":0.5}\n\n';
   const { baseURL } = await bridgeServer(t, (request, response) => {
-    if (request.headers.authorization !== `Bearer ${cliBearer}` || request.headers["last-event-id"] !== "4") {
+    if (request.headers["last-event-id"] !== "4") {
       response.writeHead(403, { "content-type": "application/json" }).end("{}");
       return;
     }
@@ -1562,11 +1550,9 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   const details = new Map([
     ["ref/status", status], ["ref/library-list", listing], ["ref/library-delete", { bytes_freed: 24 }],
   ]);
-  const cliToken = "private-cli-test-token";
   const deleted = [];
   const resourceJobs = [];
-  const cli = createServer(async (request, response) => {
-    assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
+  const address = await mockJobServer(t, async (request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (request.method === "POST") {
       const operation = url.pathname.split("/ops/")[1];
@@ -1589,12 +1575,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
     const result = details.get(id === "delete" ? "ref/library-delete" : `ref/${id}`);
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details: result } }));
   });
-  t.after(() => new Promise((resolve) => {
-    cli.closeAllConnections();
-    cli.close(resolve);
-  }));
-  await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
-  const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: cliToken, referenceRemoval: false };
+  address.referenceRemoval = false;
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
   const { removalAllowed, listing: inventory } = await (await apiFetch(baseURL, "/api/next/references", { body: {} })).json();
@@ -1638,13 +1619,11 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
     referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
     genomes: [], annotations: {}, vepCache: { versions: [] },
   };
-  const cliToken = "private-cli-test-token";
   const verified = [];
   const startedJobs = [];
   let followedSlowVerify = false;
   let verifySeq = 0;
-  const cli = createServer(async (request, response) => {
-    assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
+  const address = await mockJobServer(t, async (request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (request.method === "POST") {
       const operation = url.pathname.split("/ops/")[1];
@@ -1679,12 +1658,7 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
     const id = url.pathname.split("/").at(-1);
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details: status } }));
   });
-  t.after(() => new Promise((resolve) => {
-    cli.closeAllConnections();
-    cli.close(resolve);
-  }));
-  await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
-  const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: cliToken, destructiveAllowed: true };
+  address.destructiveAllowed = true;
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
   const manage = (body) => apiFetch(baseURL, "/api/next/references/resource", { body });
@@ -1920,7 +1894,7 @@ test("#2197: allowed-roots restarts an idle job server immediately and defers wh
   const cliToken = "live-roots-cli-token";
   let listedJobs = [{ id: "done-1", status: "succeeded" }];
   let failJobs = false;
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.setHeader("content-type", "application/json");
     if (request.method === "GET" && request.url === "/v1/jobs") {
@@ -1929,8 +1903,6 @@ test("#2197: allowed-roots restarts an idle job server immediately and defers wh
     }
     return response.writeHead(404).end("{}");
   });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const baseAddress = () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken });
   let current = baseAddress();
   const stopped = [];
@@ -2083,8 +2055,12 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   let holdJobsCheck;
   let jobsCheckEntered;
 
+  t.after(() => {
+    holdSubmission?.resolve();
+    holdJobsCheck?.resolve();
+  });
   const startUpstream = async (generation, token) => {
-    const srv = createServer((request, response) => {
+    const srv = await listenTestServer(t, (request, response) => {
       if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
       response.setHeader("content-type", "application/json");
       if (request.method === "GET" && request.url === "/v1/jobs") {
@@ -2113,13 +2089,6 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
       }
       response.writeHead(404).end("{}");
     });
-    t.after(() => {
-      holdSubmission?.resolve();
-      holdJobsCheck?.resolve();
-      srv.closeAllConnections?.();
-      srv.close();
-    });
-    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
     return { url: `http://127.0.0.1:${srv.address().port}/v1`, token };
   };
 
@@ -2246,14 +2215,12 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
 
 test("#2197: failed replacement start or stop timeout reports restart failure and keeps rootsRestartRequired set", async (t) => {
   const cliToken = "fail-restart-token";
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.setHeader("content-type", "application/json");
     if (request.method === "GET" && request.url === "/v1/jobs") return response.end(JSON.stringify({ jobs: [] }));
     return response.writeHead(404).end("{}");
   });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const freshAddress = () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken });
   let current = freshAddress();
   let nextAddressResult = undefined;
@@ -2389,7 +2356,7 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
   const copyID = "a".repeat(64);
   const cliToken = "example-cli-cache-token";
   const listRoute = "/v1/working-copies";
-  const upstream = createServer((request, response) => {
+  const upstream = await listenTestServer(t, (request, response) => {
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.setHeader("content-type", "application/json");
     if (request.method === "GET" && request.url === listRoute) {
@@ -2402,8 +2369,6 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
     }
     return response.writeHead(418).end("{}");
   });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
@@ -2418,7 +2383,7 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
 
 test("#2203: only authenticated loopback job-history removal routes reach the CLI", async (t) => {
   const cliToken = "example-cli-history-token";
-  const upstream = createServer(async (request, response) => {
+  const upstream = await listenTestServer(t, async (request, response) => {
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.setHeader("content-type", "application/json");
     if (request.method === "DELETE" && request.url === "/v1/job-history/done-1") {
@@ -2437,8 +2402,6 @@ test("#2203: only authenticated loopback job-history removal routes reach the CL
     }
     return response.writeHead(418).end("{}");
   });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, port } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
@@ -2468,7 +2431,7 @@ test("#2203: only authenticated loopback job-history removal routes reach the CL
 test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
-  const upstream = createServer((request, response) => {
+  const address = await mockJobServer(t, (request, response) => {
     const url = request.url;
     if (url === "/v1/jobs/check/events") return response.end("event: status\ndata: {\"status\":\"succeeded\"}\n\n");
     response.setHeader("content-type", "application/json");
@@ -2501,8 +2464,7 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
     }] }] });
     const license = { name: "Fixture license", terms: "Research only", url: "https://example.org/terms" };
     let installed = false;
-    const fixture = createServer((request, response) => {
-      assert.equal(request.headers.authorization, "Bearer fixture");
+    const address = await mockJobServer(t, (request, response) => {
       if (request.url === "/v1/jobs/probe/events") return response.end('event: status\ndata: {"status":"succeeded"}\n\n');
       response.setHeader("content-type", "application/json");
       if (request.url === "/v1/ops/deps/list") return response.end('{"id":"probe","status":"running"}');
@@ -2512,9 +2474,6 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
         environment: "jartools", license_acceptance_required: true, license,
       }] } } }));
     });
-    t.after(() => fixture.close());
-    await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve));
-    const address = { url: `http://127.0.0.1:${fixture.address().port}/v1`, token: "fixture" };
     const { baseURL, calls } = await withTestServer(t, {
       manifest, setupRevision: 3, jobServer: { address: async () => address, startupLog: () => ["starting", "ready"] },
     }, { fresh: true });
@@ -2542,9 +2501,6 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
     assert.equal((await fetch(`${baseURL}${logPath}`, { method: "POST" })).status, 401);
     assert.deepEqual(await (await apiFetch(baseURL, logPath, { body: {} })).json(), { log: ["starting", "ready"] });
   });
-  t.after(() => upstream.close());
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: "cli-token" };
   const { baseURL, context } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
   const check = () => apiFetch(baseURL, "/api/next/tools", { body: {} });
   const response = await (await check()).text();
@@ -2795,7 +2751,7 @@ test("#2204: /api/next/settings returns local app, bundle and installed CLI vers
   assert.equal((await read()).cliVersion, "0.14.0");
 
   // Active running local job server's loopback /v1/health overrides marker file without spawning anything.
-  const healthServer = createServer((request, response) => {
+  const healthServer = await listenTestServer(t, (request, response) => {
     if (request.url === "/v1/health" && request.headers.authorization === "Bearer cli-token") {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify({ ok: true, version: "0.14.2" }));
@@ -2804,8 +2760,6 @@ test("#2204: /api/next/settings returns local app, bundle and installed CLI vers
     response.writeHead(404);
     response.end();
   });
-  await new Promise((resolve) => healthServer.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => healthServer.close(resolve)));
   const { port } = healthServer.address();
   active = { url: `http://127.0.0.1:${port}/v1`, token: "cli-token" };
   assert.equal((await read()).cliVersion, "0.14.2");
@@ -3073,6 +3027,7 @@ test("#2009: only actions detached for the interface switch finish after the log
   const interrupted = Promise.withResolvers();
   const detachedLogClosed = Promise.withResolvers();
   const finish = Promise.withResolvers();
+  t.after(finish.resolve);
   const ordinarySettled = Promise.withResolvers();
   const saved = Promise.withResolvers();
   const { baseURL, tempRoot } = await withTestServer(t, {
@@ -3486,6 +3441,7 @@ for (const timing of ["during", "after"]) {
     const { setupRevision } = await (await apiFetch(baseURL, "/api/manifest")).json();
     const checking = Promise.withResolvers();
     const changed = Promise.withResolvers();
+    t.after(changed.resolve);
     t.mock.method(systemNetworkCost, "detect", async () => {
       checking.resolve();
       await changed.promise;
@@ -3508,6 +3464,7 @@ test("PR #531 review: nothing starts or writes while the workspace moves, so no 
   const moving = new Promise((resolve) => {
     finishMove = resolve;
   });
+  t.after(finishMove);
   let started;
   const moveStarted = new Promise((resolve) => {
     started = resolve;
@@ -3565,37 +3522,40 @@ test("#1322: another tab's older settings cannot undo a completed folder move", 
   assert.match(await readFile(path.join(tempRoot, "config.toml"), "utf8"), /"5"/);
 });
 
-test("disconnecting a setup stream cancels the running step and frees the workspace", async (t) => {
-  const runs = [];
+test("disconnecting a setup stream cancels the running step and frees the workspace", { timeout: 5_000 }, async (t) => {
+  const firstStarted = Promise.withResolvers();
+  const firstSettled = Promise.withResolvers();
+  const retryStarted = Promise.withResolvers();
+  const retrySettled = Promise.withResolvers();
+  let runs = 0;
   const { baseURL } = await withTestServer(t, {
     runProcess(_executable, _args, options = {}) {
-      return new Promise((resolve, reject) => {
-        runs.push(options.signal);
-        options.signal?.addEventListener("abort", () => reject(new Error("Process cancelled.")), { once: true });
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("Process cancelled.")), { once: true });
+        if (++runs === 1) firstStarted.resolve();
+        else retryStarted.resolve();
       });
     },
+  }, {
+    onRequestSettled(url) {
+      if (url === "/api/setup/stream?attempt=first") firstSettled.resolve();
+      if (url === "/api/setup/stream?attempt=retry") retrySettled.resolve();
+    },
   });
-  const waitForRuns = async (count) => {
-    while (runs.length < count) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-  };
 
-  const first = await apiFetch(baseURL, "/api/setup/stream", { body: {} });
-  await waitForRuns(1);
+  const first = await apiFetch(baseURL, "/api/setup/stream?attempt=first", { body: { setupRevision: 0 } });
+  await firstStarted.promise;
   const concurrent = await readNDJSON(await apiFetch(baseURL, "/api/setup/stream", { body: {} }));
   await first.body.cancel();
-  while (!runs[0].aborted) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  // Once the cancelled run has settled the workspace lock is free again.
-  const retry = await apiFetch(baseURL, "/api/setup/stream", { body: {} });
-  await waitForRuns(2);
+  await firstSettled.promise;
+  const retry = await apiFetch(baseURL, "/api/setup/stream?attempt=retry", { body: { setupRevision: 0 } });
+  await retryStarted.promise;
   await retry.body.cancel();
+  await retrySettled.promise;
 
   assert.equal(concurrent.at(-1).type, "complete");
   assert.match(concurrent.at(-1).result.error, /already running/);
-  assert.equal(runs.length, 2);
+  assert.equal(runs, 2);
 });
 
 test("#1922: a move with leftover files completes and reports the old folder", async (t) => {
@@ -3637,6 +3597,7 @@ test("#1234: a client that stops reading and disconnects mid-move releases the w
       + `content-type: application/json\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
     client.pause();
   });
+  t.after(() => client.destroy());
   client.on("error", () => {});
   try {
     await within(moveBlocked, 5000, "backpressure");
@@ -3652,14 +3613,16 @@ test("#1234: a client that stops reading and disconnects mid-move releases the w
 });
 
 test("bundles load only from folders picked in the native dialog", async (t) => {
-  const picker = createServer((request, response) => {
-    assert.equal(request.headers["x-gfc-token"], apiToken);
+  const pickerToken = randomUUID();
+  const picker = await listenTestServer(t, (request, response) => {
+    if (request.headers["x-gfc-token"] !== pickerToken) return response.writeHead(401).end();
+    if (request.method !== "GET" || new URL(request.url, "http://localhost").pathname !== "/pick") {
+      return response.writeHead(404).end();
+    }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ path: "/picked/bundle", kind: "directory", cancelled: false }));
   });
-  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => picker.close(resolve)));
-  const { baseURL, calls } = await withTestServer(t, { nativePicker: { port: picker.address().port, token: apiToken } });
+  const { baseURL, calls } = await withTestServer(t, { nativePicker: { port: picker.address().port, token: pickerToken } });
 
   const unpicked = await apiFetch(baseURL, "/api/bundle/load", { body: { path: "/tmp/source-bundle" } });
   const pick = await (await apiFetch(baseURL, "/api/path/pick", { body: { kind: "directory", title: "Bundle" } })).json();
@@ -4286,8 +4249,7 @@ test("#2253: online-only job report outside the Library refuses view/download/sa
   let allowed = [];
   const outputs = [];
   let libraryFails = false;
-  const upstream = createServer((request, response) => {
-    assert.equal(request.headers.authorization, `Bearer ${apiToken}`);
+  const address = await mockJobServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (url.pathname === "/v1/library") {
       if (libraryFails) {
@@ -4301,28 +4263,26 @@ test("#2253: online-only job report outside the Library refuses view/download/sa
       : undefined;
     return response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
   });
-  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    upstream.closeAllConnections();
-    return new Promise((resolve) => upstream.close(resolve));
-  });
-  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
+  address.concurrentJobEvents = true;
+  // Reject a late unauthenticated or foreign request without failing this test.
+  assert.equal((await fetch(`${address.url}/library`)).status, 401);
+  assert.equal((await fetch(`${address.url}/library`, { headers: { authorization: `Bearer ${apiToken}` } })).status, 401);
   let pickerCalls = 0;
-  const picker = createServer((_request, response) => {
+  const pickerToken = randomUUID();
+  const picker = await listenTestServer(t, (request, response) => {
+    if (request.headers["x-gfc-token"] !== pickerToken) return response.writeHead(401).end();
+    if (request.method !== "GET" || new URL(request.url, "http://localhost").pathname !== "/pick") {
+      return response.writeHead(404).end();
+    }
     pickerCalls++;
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ cancelled: true }));
-  });
-  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    picker.closeAllConnections();
-    return new Promise((resolve) => picker.close(resolve));
   });
 
   const onlineOnlyFiles = new Set();
   const checkedPaths = [];
   const { baseURL, tempRoot } = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
-    nativePicker: { port: picker.address().port, token: apiToken },
+    nativePicker: { port: picker.address().port, token: pickerToken },
     jobServer: { activeAddress: () => address, address: async () => address },
     isOnlineOnlyPath: async (filePath) => {
       checkedPaths.push(filePath);
