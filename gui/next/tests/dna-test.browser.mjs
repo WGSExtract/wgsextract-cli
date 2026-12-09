@@ -155,7 +155,7 @@ test(
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview
-      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true })
+      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }) // locator-guard: dynamic — composed fixture counts
       .waitFor();
     await assertMainFits(page);
 
@@ -177,7 +177,7 @@ test(
     await page.getByRole("button", { name: "Select None" }).click();
     await t23v5.check();
     await aadr1240k.check();
-    await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
@@ -197,7 +197,7 @@ test(
     await page.getByRole("checkbox", { name: "MyHeritage · v3", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await page.getByRole("checkbox", { name: "Nucleus Genomics · v1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr1240k.check();
-    await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
 
     await page.getByText("More options", { exact: true }).click();
     const invalidSampleEstimates = [];

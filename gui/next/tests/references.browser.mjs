@@ -163,15 +163,15 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
   await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await data.getByText("Manage VEP cache", { exact: true }).click();
   await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
-  await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click();
+  await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click(); // locator-guard: dynamic — composed reference name and build
   await data.locator('a[href="/next/jobs/verify-dbsnp"]').waitFor();
-  const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" });
+  const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }); // locator-guard: dynamic — composed reference name and build
   await remove.click();
-  const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · GRCh38?" });
+  const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · GRCh38?" }); // locator-guard: dynamic — composed reference name and build
   await dialog.getByRole("button", { name: "Keep it" }).click();
   assert.equal(removed, false);
   await remove.click();
-  await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click();
+  await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click(); // locator-guard: dynamic — composed reference name and build
   await data.locator('a[href="/next/jobs/remove-fixture"]').waitFor();
   assert.equal(removed, true);
   await page.getByRole("combobox", { name: "Show" }).selectOption("viewer");
@@ -307,7 +307,7 @@ test(
 
     removalAllowed = true;
     await refresh.click();
-    const remove = page.getByRole("button", { name: "Remove GRCh37 primary assembly" });
+    const remove = page.getByRole("button", { name: "Remove GRCh37 primary assembly" }); // locator-guard: dynamic — reference action composed with its display name
     await remove.waitFor();
     await page.getByRole("rowheader", { name: "GRCh37 primary assembly", exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Remove hs38", exact: true }).count(), 0);
@@ -325,11 +325,11 @@ test(
     await confirm.getByRole("button", { name: "Keep it" }).click();
     assert.equal(attempts, 0);
     await remove.click();
-    await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
+    await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click(); // locator-guard: dynamic — reference action composed with its display name
     await page.getByText(/Couldn’t remove this reference/).waitFor();
     await remove.click();
-    await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
-    await page.getByText("GRCh37 primary assembly removed.").waitFor();
+    await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click(); // locator-guard: dynamic — reference action composed with its display name
+    await page.getByText("GRCh37 primary assembly removed.").waitFor(); // locator-guard: dynamic — fixture reference name
     await table.getByRole("row", { name: /GRCh37 primary assembly.*Not installed/ }).waitFor();
 
     // Check Reference data page shows annotations and Offline viewer data.
@@ -406,7 +406,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
     });
   });
   await page.goto(`${url}/next/references/genomes?genome=GRCh38-`);
-  const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
+  const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" }); // locator-guard: dynamic — reference action composed with its display name
   const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
   await page.getByText("This download source isn’t supported here.").waitFor();
@@ -531,7 +531,7 @@ test(
     assert.equal(await buildOnly.getByRole("button").count(), 0);
     await table.getByText("Partial download", { exact: true }).waitFor();
     await table.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
-    await table.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor();
+    await table.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor(); // locator-guard: dynamic — reference action composed with fixture download size
     const intro = page.getByText(/4 GB of reference genomes installed\./);
     await intro.waitFor();
     assert.doesNotMatch(await intro.innerText(), /fixture-mount/);
@@ -987,8 +987,8 @@ test(
     // gnomAD release selector forwards the selected release for Verify, install/update and Remove.
     const gnomadRow = table.getByRole("row", { name: /gnomAD allele frequencies/ });
     const gnomadSelect = gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" });
-    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).waitFor();
-    await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v2.1.1 · GRCh38" }).click();
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).waitFor(); // locator-guard: dynamic — composed reference name and release
+    await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v2.1.1 · GRCh38" }).click(); // locator-guard: dynamic — composed reference name, release, and build
     await gnomadRow.locator('a[href="/next/jobs/verify-gnomad"]').waitFor();
     assert.deepEqual(resourceCalls.at(-1), {
       resource: "gnomad",
@@ -998,8 +998,8 @@ test(
     });
     // #2247: with only v2.1.1 installed, v4.1 offers Install, not Verify, Remove or Update.
     await gnomadSelect.selectOption("4.1");
-    await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click();
-    const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" });
+    await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click(); // locator-guard: dynamic — composed reference name and release
+    const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" }); // locator-guard: dynamic — composed reference name and release
     assert.match(await gnomadDialog.innerText(), /900 GB/);
     assert.deepEqual(downloadCalls.at(-1), { kind: "resource", id: "gnomad", options: { release: "4.1" } });
     await gnomadDialog.getByRole("button", { name: "Cancel" }).click();
@@ -1011,10 +1011,10 @@ test(
       ["Install gnomAD allele frequencies · v4.1…"]
     );
     await gnomadSelect.selectOption("2.1.1");
-    await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v2.1.1…" }).waitFor();
-    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click();
-    const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" });
-    await gnomadConfirm.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click();
+    await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v2.1.1…" }).waitFor(); // locator-guard: dynamic — composed reference name and release
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
+    const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" }); // locator-guard: dynamic — composed reference name and release
+    await gnomadConfirm.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click(); // locator-guard: dynamic — composed reference name and release
     await gnomadConfirm.waitFor({ state: "hidden" });
     assert.deepEqual(resourceCalls.at(-1), {
       resource: "gnomad",
@@ -1027,14 +1027,14 @@ test(
     // CADD build selector switches between GRCh38 (missing -> Install) and GRCh37 (installed -> Verify/Remove).
     const caddRow = table.getByRole("row", { name: /CADD/ });
     const caddSelect = caddRow.getByRole("combobox", { name: "Build for CADD" });
-    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38…" }).count(), 1);
+    assert.equal(await caddRow.getByRole("button", { name: "Install CADD · GRCh38…" }).count(), 1); // locator-guard: dynamic — composed reference name and build
     assert.equal(await caddRow.getByRole("button", { name: /Remove CADD/ }).count(), 0);
     await caddSelect.selectOption("hg19");
-    await caddRow.getByRole("button", { name: "Verify CADD · GRCh37" }).click();
+    await caddRow.getByRole("button", { name: "Verify CADD · GRCh37" }).click(); // locator-guard: dynamic — composed reference name and build
     await caddRow.locator('a[href="/next/jobs/verify-cadd"]').waitFor();
-    await caddRow.getByRole("button", { name: "Remove CADD · GRCh37" }).click();
-    const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · GRCh37?" });
-    await caddConfirm.getByRole("button", { name: "Remove CADD · GRCh37" }).click();
+    await caddRow.getByRole("button", { name: "Remove CADD · GRCh37" }).click(); // locator-guard: dynamic — composed reference name and build
+    const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · GRCh37?" }); // locator-guard: dynamic — composed reference name and build
+    await caddConfirm.getByRole("button", { name: "Remove CADD · GRCh37" }).click(); // locator-guard: dynamic — composed reference name and build
     await caddConfirm.waitFor({ state: "hidden" });
     assert.deepEqual(resourceCalls.at(-1), {
       resource: "cadd",
@@ -1046,10 +1046,10 @@ test(
 
     // Ancestral Roots supports verify and confirmed removal when installed.
     const ancestryRow = table.getByRole("row", { name: /Ancestral Roots reference/ });
-    await ancestryRow.getByRole("button", { name: "Verify Ancestral Roots reference" }).click();
-    await ancestryRow.getByRole("button", { name: "Remove Ancestral Roots reference" }).click();
+    await ancestryRow.getByRole("button", { name: "Verify Ancestral Roots reference" }).click(); // locator-guard: dynamic — reference action composed with its display name
+    await ancestryRow.getByRole("button", { name: "Remove Ancestral Roots reference" }).click(); // locator-guard: dynamic — reference action composed with its display name
     const ancestryConfirm = page.getByRole("dialog", { name: "Remove Ancestral Roots reference?" });
-    await ancestryConfirm.getByRole("button", { name: "Remove Ancestral Roots reference" }).click();
+    await ancestryConfirm.getByRole("button", { name: "Remove Ancestral Roots reference" }).click(); // locator-guard: dynamic — reference action composed with its display name
     await ancestryConfirm.waitFor({ state: "hidden" });
     assert.deepEqual(resourceCalls.at(-1), {
       resource: "ancestry",

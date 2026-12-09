@@ -6,6 +6,7 @@ import re
 import sys
 from bisect import bisect_right
 from collections.abc import Iterator
+from dataclasses import dataclass
 from functools import cache
 from html import unescape
 from itertools import chain
@@ -45,7 +46,12 @@ _INTERPOLATION = re.compile(r"\\[\s\S]|(\$\{)")
 _ALLOW = re.compile(r"//[ \t]*locator-guard:[ \t]*dynamic[ \t]+.*\w")
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
 _ESCAPE_CHARS = dict(zip("bfnrtv0", "\b\f\n\r\t\v\0", strict=True)) | {"\n": ""}
-_PLACEHOLDER = re.compile(r"%\{\w+\}")
+_PLACEHOLDER = re.compile(r"%\{\w+\}|\{\{\w+\}\}")
+_STATIC_WORD = re.compile(r"[^\W\d_]+")
+# Do not swallow a composed label's middle-dot separators. When a single
+# static word bounds an edge slot, infer a short value, not arbitrary prose.
+_SLOT = r"[^·]{1,40}?"
+_SHORT_SLOT = r"[^ ·]{1,40}(?: [^ ·]{1,40})?"
 _SVELTE_TEXT = re.compile(r">\s*([^<>{}]+?)\s*</[a-zA-Z]")
 _LOCATOR_ATTRIBUTE = re.compile(r"""\s(?:aria-label|placeholder)\s*=\s*(["'])(.*?)\1""")
 
@@ -178,27 +184,104 @@ def _english_text(root: Path) -> Iterator[str]:
                 yield literal
 
 
-def _rendered_templates(english: set[str]) -> Iterator[tuple[str, str]]:
+@dataclass(frozen=True)
+class _Template:
+    parts: tuple[str, ...]
+    words: tuple[str, ...]
+
+    def matches(self, text: str, exact: bool) -> bool:
+        if not any(word in text for word in self.words):
+            return False
+        short_first = len(self.words) == 1 and not self.parts[0]
+        short_last = len(self.words) == 1 and not self.parts[-1]
+        if exact:
+            return (
+                re.fullmatch(
+                    _template_pattern(self.parts, short_first, short_last), text
+                )
+                is not None
+            )
+        # A substring can start/end within static text or within a slot. Try
+        # spans of slots, clipping only the outside static parts of each span.
+        left = [_overlaps(text, part, from_left=True) for part in self.parts[:-1]]
+        right = [_overlaps(text, part, from_left=False) for part in self.parts[1:]]
+        for first, prefixes in enumerate(left):
+            for last in range(first, len(right)):
+                middle = self.parts[first + 1 : last + 1]
+                middle_words = sum(len(_STATIC_WORD.findall(part)) for part in middle)
+                for start, prefix_words in prefixes:
+                    for end, suffix_words in right[last]:
+                        word_count = middle_words + prefix_words + suffix_words
+                        if not word_count or start >= end:
+                            continue
+                        # Clipping away a bound can also leave a weak edge:
+                        # "Open %{name} in genome viewer" must not license prose.
+                        pattern = _template_pattern(
+                            ("", *middle, ""),
+                            (short_first and first == 0)
+                            or (word_count == 1 and start == 0),
+                            (short_last and last == len(right) - 1)
+                            or (word_count == 1 and end == len(text)),
+                        )
+                        if re.fullmatch(pattern, text[start:end]):
+                            return True
+        return False
+
+
+def _overlaps(text: str, part: str, *, from_left: bool) -> list[tuple[int, int]]:
+    """Return locator slice boundaries and the number of whole static words in each clip."""
+    words = list(_STATIC_WORD.finditer(part))
+    result = [(0 if from_left else len(text), 0)]
+    for length in range(1, min(len(text) - 1, len(part)) + 1):
+        if from_left and text.startswith(part[-length:]):
+            result.append(
+                (length, sum(word.start() >= len(part) - length for word in words))
+            )
+        elif not from_left and text.endswith(part[:length]):
+            result.append(
+                (len(text) - length, sum(word.end() <= length for word in words))
+            )
+    return result
+
+
+@cache
+def _template_pattern(
+    parts: tuple[str, ...], short_first: bool, short_last: bool
+) -> str:
+    slots = [
+        _SHORT_SLOT
+        if (i == 0 and short_first) or (i == len(parts) - 2 and short_last)
+        else _SLOT
+        for i in range(len(parts) - 1)
+    ]
+    return re.escape(parts[0]) + "".join(
+        slot + re.escape(part) for slot, part in zip(slots, parts[1:], strict=True)
+    )
+
+
+def _rendered_templates(english: set[str]) -> Iterator[_Template]:
     for text in sorted(english):
-        parts = _PLACEHOLDER.split(text)
+        parts = tuple(_PLACEHOLDER.split(text))
         if len(parts) == 1:
             continue
         # A bare placeholder or punctuation-only separator cannot establish
         # that any of the locator's words come from current UI text.
-        anchor = max(parts, key=len).strip()
-        if not any(char.isalpha() for char in anchor):
-            continue
-        yield anchor, ".+?".join(re.escape(part) for part in parts)
+        words = tuple(word for part in parts for word in _STATIC_WORD.findall(part))
+        if words:
+            yield _Template(parts, words)
 
 
 def find_stale_locators(root: Path) -> list[str]:
     english = {_normalize(text) for text in _english_text(root)}
+    plain_text = {text for text in english if not _PLACEHOLDER.search(text)}
     lowercased = {text.lower() for text in english}
     exact_templates = list(_rendered_templates(english))
     lowercased_templates = list(_rendered_templates(lowercased))
-    # Normalized locators cannot contain newlines, so a single search cannot
-    # accidentally match across catalogue entries.
-    lowercased_text = "\n".join(lowercased)
+    # Search only static text, not placeholder names. Normalized locators
+    # cannot contain newlines, so matches cannot span separate parts.
+    lowercased_text = "\n".join(
+        part for text in lowercased for part in _PLACEHOLDER.split(text)
+    )
 
     @cache
     def is_current(literal: str, exact: bool) -> bool:
@@ -209,13 +292,10 @@ def find_stale_locators(root: Path) -> list[str]:
                 return True
             templates = lowercased_templates
         else:
-            if text in english:
+            if text in plain_text:
                 return True
             templates = exact_templates
-        return any(
-            anchor in text and re.fullmatch(pattern, text)
-            for anchor, pattern in templates
-        )
+        return any(template.matches(text, exact) for template in templates)
 
     findings = []
     for test_dir in TEST_DIRS:

@@ -435,7 +435,7 @@ test(
     assert.equal(configCalls[0].action, "enable");
 
     // Revoking the session removes it from the list.
-    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).click();
+    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).click(); // locator-guard: dynamic — composed fixture device and browser
     await section.getByText("No other devices are signed in.").waitFor();
     assert.deepEqual(revokeCalls, [{ id: "a".repeat(32) }]);
 
@@ -665,7 +665,7 @@ test(
       },
     ];
     await page.clock.fastForward(10_000);
-    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor();
+    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor(); // locator-guard: dynamic — composed fixture device and browser
 
     // A double failure leaves config.toml on with the listener stopped: Settings says so and asks to turn it off.
     await section.getByRole("button", { name: "Change password" }).click();
@@ -750,7 +750,7 @@ test(
 
     await page.goto(`${url}/next/settings`);
     const section = page.getByRole("region", { name: "Remote access" });
-    await section.getByRole("button", { name: "Sign out iPad · Safari" }).click();
+    await section.getByRole("button", { name: "Sign out iPad · Safari" }).click(); // locator-guard: dynamic — composed fixture device and browser
     await section
       .getByRole("alert")
       .getByText(/Could not update remote access settings/)

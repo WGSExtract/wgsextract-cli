@@ -776,7 +776,7 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await page.keyboard.press("Enter");
   const startBatch = confirm.getByRole("button", { name: "Start 2 jobs" }); // locator-guard: dynamic — fixture batch count
   await startBatch.waitFor();
-  await confirm.getByText("Nothing to fix · 1 with ready source files").waitFor();
+  await confirm.getByText("Nothing to fix · 1 with ready source files").waitFor(); // locator-guard: dynamic — composed fixture counts
   await confirm.getByText("2 need a decision").click(); // locator-guard: dynamic — fixture-derived count
   await confirm.getByText("The file's folder isn't writable.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   await confirm.getByText("The BGZF end marker is missing.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
@@ -2317,12 +2317,12 @@ test(
     const document = await page.goto(`${url}/next/`);
     assert.ok(!(await document.text()).includes(token));
     await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
-    await page.getByText("2 GB of genome files", { exact: true }).waitFor();
-    await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor();
+    await page.getByText("2 GB of genome files", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
     await page
-      .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true })
+      .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }) // locator-guard: dynamic — composed fixture disk measurements
       .waitFor();
     await page.goto(`${url}${personPage}`);
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
@@ -2333,7 +2333,7 @@ test(
     await page.goto(`${url}/next/`);
     await page.reload();
     await page.getByRole("heading", { name: "Add your first genome" }).waitFor();
-    await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+    await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor();
     assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
     assert.deepEqual(exposed, []);
   }
@@ -2542,7 +2542,7 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   await review.getByText(pairName, { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
   await review.getByLabel("Whose is it?").selectOption({ label: "Bob" });
-  await page.getByRole("status").getByText("Add 1 item for Bob", { exact: true }).waitFor();
+  await page.getByRole("status").getByText("Add 1 item for Bob", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture count and person name
   await page
     .getByRole("status")
     .getByText(/Files still to add: 2/)
@@ -2867,7 +2867,7 @@ test(
     );
     await page.goto(`${url}/next/`);
     const alice = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Alice", exact: true }) }); // locator-guard: dynamic — fixture person name
-    await alice.getByText("1 VCF · 1 microarray", { exact: true }).waitFor();
+    await alice.getByText("1 VCF · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     const navigation = page.getByRole("navigation", { name: "WGS Extract" });
     for (const name of ["Alice", "Bob"]) {
       await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
@@ -2949,7 +2949,7 @@ test(
 
     await page.goto(`${url}/next/`);
     const adaSummary = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }); // locator-guard: dynamic — fixture person name
-    await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor();
+    await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     await adaSummary.getByText("GRCh38 · GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
     await adaSummary.getByText("33.6×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await adaSummary.getByText("1 file needs a fix", { exact: true }).waitFor();
@@ -3214,7 +3214,7 @@ test(
       /^\/next\/tools\/coverage\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
     );
 
-    await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter"); // locator-guard: dynamic — composed fixture alignment measurements
     assert.equal(await file.inputValue(), "original");
     assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
@@ -3607,7 +3607,7 @@ test(
     assert.equal(await jobsLink.locator('.rail-pip[data-status="needs_fix"]').count(), 1);
     assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     await page.getByRole("link", { name: "Review jobs" }).waitFor();
-    await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter");
+    await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter"); // locator-guard: dynamic — composed fixture person name and count
     await page.getByText("Why make a GRCh38 copy?", { exact: true }).press("Enter");
     await page.getByRole("link", { name: "Review realignment inputs" }).waitFor();
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
@@ -3874,7 +3874,7 @@ test(
     const adaRow = library
       .getByRole("row")
       .filter({ has: page.getByRole("link", { name: "Ada Lovelace", exact: true }) }); // locator-guard: dynamic — fixture person name
-    await adaRow.getByText("2 CRAM · 1 VCF · 3 FASTQ · 1 microarray", { exact: true }).waitFor();
+    await adaRow.getByText("2 CRAM · 1 VCF · 3 FASTQ · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     await adaRow.getByText("GRCh38 · GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
     await adaRow.getByText("34.2×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await adaRow.getByText("Ready", { exact: true }).waitFor();

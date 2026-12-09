@@ -326,7 +326,7 @@ test(
     await page.goto(`${url}/next/jobs/recorded-y`);
     const result = page.getByRole("region", { name: "Saved Y haplogroup" });
     await result
-      .getByText("Supported by 12 derived markers along the path (3 ancestral); 2 on the final branch.")
+      .getByText("Supported by 12 derived markers along the path (3 ancestral); 2 on the final branch.") // locator-guard: dynamic — composed fixture marker counts
       .waitFor();
     await result.getByText("Low confidence: basal call").waitFor();
     await result.getByText("Few supporting markers").waitFor();
@@ -739,7 +739,7 @@ test(
     await queued.getByText("Waiting to start", { exact: true }).waitFor();
     assert.doesNotMatch(await queued.innerText(), /Queue position|Starts in/);
     const downloads = page.getByRole("region", { name: "Downloads", exact: true });
-    await downloads.getByText("Waiting for a download slot · Queue position 2 · Starts in about 30 sec").waitFor();
+    await downloads.getByText("Waiting for a download slot · Queue position 2 · Starts in about 30 sec").waitFor(); // locator-guard: dynamic — composed fixture queue position and estimate
     await downloads.getByRole("button", { name: "Remove" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Keep job" }).click();
     const history = page.getByRole("region", { name: "History" });
@@ -1559,9 +1559,9 @@ test(
     assert.equal(await recovery.getByRole("button", { name: "Find submitted job" }).isDisabled(), false);
     blockAlternateResend = false;
     await recovery.getByRole("button", { name: "Try again" }).click();
-    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor(); // locator-guard: dynamic — mocked output-folder diagnostic
     await recovery.getByRole("button", { name: "Find submitted job" }).click();
-    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+    await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor(); // locator-guard: dynamic — mocked output-folder diagnostic
     await recovery.getByRole("button", { name: "Close" }).click();
     await recovery.waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("button", { name: "Run again", exact: true }).isDisabled(), true);

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from scripts.check_test_locators import ROOT, find_stale_locators, literal_locators
+from scripts.check_test_locators import (
+    ROOT,
+    TEST_DIRS,
+    find_stale_locators,
+    literal_locators,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -90,6 +95,75 @@ def test_find_stale_locators_matches_english_values_not_keys_or_comments(
     ]
 
 
+def test_find_stale_locators_matches_substrings_of_rendered_templates(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "gui/resources/BuiltinStrings/strings.en.toml",
+        'remove = "Remove %{count} saved files"\n'
+        'budget = "%{size} budgeted for running jobs"\n'
+        'fixture = "%{text}"\n',
+    )
+    _write(
+        tmp_path,
+        "gui/examples/WGSExtract/strings/strings.en.toml",
+        'workspace = "Current {{usersWorkspace}}"\n',
+    )
+    test_path = "gui/next/tests/jobs.browser.mjs"
+    _write(
+        tmp_path,
+        test_path,
+        'page.getByText("2 saved files");\n'
+        'page.getByText("2 saved files", { exact: true });\n'
+        'page.getByText("move 2 SAVED file");\n'
+        'page.getByText("1 GB budgeted", { exact: false });\n'
+        'page.getByText("Remove 2 saved files", { exact: true });\n'
+        'page.getByText("2");\n'
+        'page.getByText("%{count}");\n'
+        'page.getByText("Current workspace", { exact: true });\n'
+        'page.getByText("{{usersWorkspace}}");\n',
+    )
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:2: getByText('2 saved files'): no English exact match",
+        f"{test_path}:6: getByText('2'): no English substring match",
+        f"{test_path}:7: getByText('%{{count}}'): no English substring match",
+        f"{test_path}:9: getByText('{{{{usersWorkspace}}}}'): no English substring match",
+    ]
+
+
+def test_find_stale_locators_does_not_infer_prose_or_composed_labels(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "gui/resources/BuiltinStrings/strings.en.toml",
+        'open = "Open %{name}"\n'
+        'viewer = "Open %{name} in genome viewer"\n'
+        'microarray = "%{count} microarray"\n'
+        'disk = "%{free} free · %{budget} budgeted"\n',
+    )
+    _write(tmp_path, "gui/examples/WGSExtract/strings/strings.en.toml", "")
+    test_path = "gui/next/tests/home.browser.mjs"
+    _write(
+        tmp_path,
+        test_path,
+        'page.getByText("Open Reports folder", { exact: true });\n'
+        'page.getByText("Open the retired dialog");\n'
+        'page.getByText("Open the retired dialog", { exact: true });\n'
+        'page.getByText("2 CRAM · 1 microarray");\n'
+        'page.getByText("2 CRAM · 1 microarray", { exact: true });\n'
+        'page.getByText("2 GB free · 1 GB budgeted", { exact: true });\n'
+        'page.getByText("free · 1 GB budgeted");\n',
+    )
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:2: getByText('Open the retired dialog'): no English substring match",
+        f"{test_path}:3: getByText('Open the retired dialog'): no English exact match",
+        f"{test_path}:4: getByText('2 CRAM · 1 microarray'): no English substring match",
+        f"{test_path}:5: getByText('2 CRAM · 1 microarray'): no English exact match",
+    ]
+
+
 def test_literal_locators_handles_multiline_options_and_dynamic_arguments() -> None:
     source = r"""
 // page.getByText("ignored comment");
@@ -126,6 +200,10 @@ page.getByText("unexplained"); // locator-guard: dynamic
 
 
 def test_repository_gui_locators_match_current_english() -> None:
+    for folder in TEST_DIRS:
+        assert (ROOT / folder).is_dir(), (
+            f"Update the locator guard's test directory: {folder}"
+        )
     findings = find_stale_locators(ROOT)
     assert not findings, (
         "Update stale locators; mark test data with // locator-guard: dynamic and a reason:\n"

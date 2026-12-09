@@ -84,7 +84,7 @@ test(
       { gene: "RNF53", alignment: reads.location, vcf: calls.location, minDepth: 20 },
       { gene: "RNF53", alignment: reads.location, vcf: calls.location, minDepth: 20, export: "clinvar-plp" },
     ]);
-    await page.getByRole("button", { name: "Open in genome viewer: chr17:130", exact: true }).click();
+    await page.getByRole("button", { name: "Open in genome viewer: chr17:130", exact: true }).click(); // locator-guard: dynamic — fixture variant position
     await page
       .getByRole("alert")
       .getByText(/was moved/)

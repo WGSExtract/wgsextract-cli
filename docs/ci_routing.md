@@ -960,9 +960,10 @@ It checks string literals in `getByRole` names and `getByText`, `getByLabel`, an
 `getByPlaceholder` arguments against the built-in and WGS Extract Classic English
 catalogues and hard-coded render-source text. It normalizes whitespace, checks
 `exact: true` case-sensitively, and otherwise looks for a case-insensitive
-substring. A literal can also match a simple catalogue interpolation when it
-includes the surrounding label text. It does not evaluate the JavaScript or check
-regex and computed arguments.
+substring. The same rules apply to rendered `%{name}` and `{{name}}` templates,
+with bounded placeholder values and a static word from the template required
+when matching through a placeholder. It does not evaluate the JavaScript or
+check regex and computed arguments.
 For intentional non-English locators, fixture values, or assertions that obsolete
 copy stays absent, put `// locator-guard: dynamic — reason` on the locator line or
 the line containing its string. The comment applies only to the last literal

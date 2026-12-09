@@ -88,7 +88,7 @@ try {
 
   await coverageJob("coverage-sample", { region: "chr1:101-200", table_format: "tsv" });
   const result = page.getByRole("region", { name: "Coverage result" });
-  await result.getByText("Region: chr1:101-200 · Sampled").waitFor();
+  await result.getByText("Region: chr1:101-200 · Sampled").waitFor(); // locator-guard: dynamic — composed fixture region and coverage status
   await result.getByRole("cell", { name: "≈ 100%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
   await shot("sampled-job-result");

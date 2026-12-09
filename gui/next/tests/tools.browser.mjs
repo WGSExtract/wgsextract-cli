@@ -131,7 +131,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await setup.waitFor();
   assert.match(await setup.getAttribute("href"), /^\/next\/tools\/programs\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
-  await matrix.getByText("This alignment is not from Nanopore.").waitFor();
+  await matrix.getByText("This alignment is not from Nanopore.").waitFor(); // locator-guard: dynamic — mocked caller diagnostic
   const review = matrix.getByRole("button", { name: "Review batch" });
   assert.ok(await review.isDisabled());
   await matrix.getByRole("button", { name: "Select none" }).click();
@@ -1162,7 +1162,7 @@ test("#2195: destructive ToolForm operations require explicit confirmation befor
   const runButton = strip.getByRole("button", { name: "Remove alignment index", exact: true });
   await runButton.click();
 
-  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" });
+  const dialog = page.getByRole("dialog", { name: "Confirm: Remove alignment index" }); // locator-guard: dynamic — confirmation title composed with the tool action
   await dialog.waitFor();
   assert.equal(submissions.length, 0);
   const dialogText = await dialog.innerText();
