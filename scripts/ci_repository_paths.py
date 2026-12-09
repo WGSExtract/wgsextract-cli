@@ -62,12 +62,12 @@ def git_ci_policy_tests(ref: str, paths: Collection[str]) -> frozenset[str]:
 
 
 def main() -> None:
-    from scripts.ci_select_tests import CI_TESTS
+    from scripts.ci_select_tests import ci_policy_tests
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()
-    if problems := violations(args.paths, CI_TESTS):
+    if problems := violations(args.paths, ci_policy_tests()):
         parser.exit(1, "\n".join(problems) + "\n")
 
 

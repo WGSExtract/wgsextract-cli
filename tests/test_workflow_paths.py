@@ -262,6 +262,12 @@ def test_1537_server_transport_inputs_trigger_gui_type_build(path: str) -> None:
     assert "gui-ci.yml" in triggered_workflows([path], "pull_request")
 
 
+def test_builtin_strings_merge_driver_changes_trigger_gui_ci() -> None:
+    assert "gui-ci.yml" in triggered_workflows(
+        ["scripts/merge_builtin_strings.py"], "pull_request", action="ready_for_review"
+    )
+
+
 @pytest.mark.parametrize(
     ("path", "native"),
     [

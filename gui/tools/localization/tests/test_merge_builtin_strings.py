@@ -70,11 +70,13 @@ class BuiltinStringsMergeTests(unittest.TestCase):
             branches["second"] = '"job.first" = "Second"'
         elif case == "unsupported TOML":
             branches["second"] = '"job.second" = """\nSecond\n"""'
+        independent = '"job.independent" = "Independent"  # i18n-source-hash:12345678\n'
         for branch, line in branches.items():
             git("switch", "-c", branch, "base")
+            extra = independent if case == "same key" and branch == "second" else ""
             for file in paths:
                 file.write_text(
-                    f'"job.before" = "Before"\n{line}\n"job.zzz" = "Last"\n',
+                    f'"job.before" = "Before"\n{line}\n{extra}"job.zzz" = "Last"\n',
                     encoding="utf-8",
                 )
             git("commit", "-am", f"add {branch} translation")
@@ -93,7 +95,30 @@ class BuiltinStringsMergeTests(unittest.TestCase):
                 assert all(line in merged for line in branches.values())
         else:
             self.assertEqual(result.returncode, 1)
-            self.assertIn("BuiltinStrings merge refused:", result.stderr)
             assert len(
                 git("diff", "--name-only", "--diff-filter=U").stdout.splitlines()
             ) == len(paths)
+            if case == "same key":
+                self.assertIn(
+                    "BuiltinStrings merge conflicts: job.first", result.stderr
+                )
+            else:
+                self.assertIn("BuiltinStrings merge refused:", result.stderr)
+                git(
+                    "-c",
+                    'merge.builtin-strings.driver=git merge-file -L ours -L base -L theirs "%A" "%O" "%B"',
+                    "checkout",
+                    "--conflict=merge",
+                    "--",
+                    *(str(file.relative_to(tmp_path)) for file in paths),
+                )
+            markers = (
+                f'"job.before" = "Before"\n'
+                f"<<<<<<< ours\n{branches['first']}\n"
+                f"=======\n{branches['second']}\n"
+                f">>>>>>> theirs\n"
+                f"{independent if case == 'same key' else ''}"
+                f'"job.zzz" = "Last"\n'
+            )
+            for file in paths:
+                self.assertEqual(file.read_text(encoding="utf-8"), markers)

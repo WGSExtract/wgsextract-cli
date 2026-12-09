@@ -440,12 +440,19 @@ git config --local merge.builtin-strings.driver 'pixi run --locked --no-install 
 The driver runs code from the local checkout: use it only in trusted developer
 checkouts. Keep one quoted string assignment per line, sorted by key. The
 three-way merge keeps independent key changes and their inline comments,
-including translation source hashes. It leaves a file unmerged if both sides
-change the same key differently, or if the layout is unsupported. If Git leaves
-an unmerged file without conflict markers, use `git checkout --conflict=merge
--- <path>` to see the ordinary text merge. Resolve the key and its translations
-before staging. Run `just gui-lint` after resolving locale conflicts; do not
-refresh hashes to hide stale translations.
+including translation source hashes. If both sides change the same key
+differently, the driver writes conflict markers around that key and leaves the
+file unmerged. If the layout is unsupported, it leaves the file unmerged
+without writing markers. To recreate the file from the index using a text
+merge instead, override the driver for this command (this discards any edits
+made while resolving the conflict):
+
+```bash
+git -c 'merge.builtin-strings.driver=git merge-file -L ours -L base -L theirs "%A" "%O" "%B"' checkout --conflict=merge -- <path>
+```
+
+Resolve the key and its translations before staging. Run `just gui-lint` after
+resolving locale conflicts; do not refresh hashes to hide stale translations.
 
 GitHub does not run this driver. If GitHub reports a conflict, merge locally
 with the driver configured and push the resulting merge commit after review.

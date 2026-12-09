@@ -9,12 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts import ci_select_tests
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
-    CI_TESTS,
+    ci_policy_tests,
     ci_test_targets,
     import_graph,
     os_selection,
@@ -284,7 +283,7 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
     paths = [".github/workflows/macos_ci.yml"]
     selection = select_tests(paths)
     # The retired-command scan reads workflow files, so workflow edits run it too.
-    assert selection == sorted({*CI_TESTS, "tests/test_command_renames.py"})
+    assert selection == sorted({*ci_policy_tests(), "tests/test_command_renames.py"})
     matrix = os_selection(paths, selection, cli=False)
     assert matrix["macos"]
     assert not any(matrix[os] for os in ("ubuntu", "windows", "arm64"))
@@ -293,7 +292,7 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
 def test_914_selector_regressions_do_not_start_the_cli_matrix() -> None:
     paths = ["scripts/ci_select_tests.py", "tests/test_ci_selection.py"]
     assert not routes(paths)["cli"]
-    assert set(CI_TESTS) <= set(select_tests(paths))
+    assert ci_policy_tests() <= set(select_tests(paths))
     assert "tests/test_table_writer.py" not in select_tests(paths)
 
 
@@ -882,8 +881,9 @@ def test_2292_root_tool_config_selects_only_its_readers(
     assert routes([path])["cli"] == bool(readers)
 
 
+@pytest.mark.parametrize("declaration", ["", "CI_POLICY = True\n"])
 def test_2393_pre_commit_config_selects_agent_text_test(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, declaration: str
 ) -> None:
     present = repository(
         tmp_path / "with-test",
@@ -894,20 +894,10 @@ def test_2393_pre_commit_config_selects_agent_text_test(
             ),
             "tests/test_check_agent_text.py": (
                 "from scripts.agent_root import ROOT\n"
-                'CONFIG = ROOT / ".pre-commit-config.yaml"\n'
+                'CONFIG = ROOT / ".pre-commit-config.yaml"\n' + declaration
             ),
             "tests/test_unrelated.py": "import json\n",
         },
-    )
-    assert select_tests([".pre-commit-config.yaml"], repository=present) == [
-        "tests/test_check_agent_text.py"
-    ]
-    assert routes([".pre-commit-config.yaml"], repository=present)["cli"] is True
-
-    monkeypatch.setattr(
-        ci_select_tests,
-        "CI_TESTS",
-        (*CI_TESTS, "tests/test_check_agent_text.py"),
     )
     assert select_tests([".pre-commit-config.yaml"], repository=present) == [
         "tests/test_check_agent_text.py"
@@ -1161,7 +1151,7 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
             regen_script: "X = 1\n",
             "scripts/maintainer_files.py": "X = 1\n",
             regen_test: "",
-            "tests/test_ci_changes.py": "",
+            "tests/test_ci_changes.py": "CI_POLICY = True\n",
             "tests/test_table_writer.py": "",
             "tests/test_contamination.py": "",
             "tests/test_ystr.py": "",
@@ -1174,9 +1164,11 @@ def test_2417_declared_test_lists_filter_to_head_modules(tmp_path: Path) -> None
         [regen_test, newlines_test],
         repository=root,
     ) == [regen_test]
-    assert ci_test_targets(["tests/test_ci_capacity.py"], repository=root) == [
-        "tests/test_ci_changes.py"
-    ]
+    removed_policy = "tests/test_ci_capacity.py"
+    assert ci_test_targets([removed_policy], repository=root) == []
+    assert ci_test_targets(
+        [removed_policy], repository=root, removed_ci_tests=frozenset({removed_policy})
+    ) == ["tests/test_ci_changes.py"]
     assert os_selection(
         [".github/workflows/ubuntu_ci.yml", "scripts/ci_certify.py"],
         [],

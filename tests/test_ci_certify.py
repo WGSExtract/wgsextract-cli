@@ -1042,7 +1042,7 @@ def test_2417_selection_names_only_tests_in_the_certified_head(
     assert select_tests(selected.paths, repository=trusted) == "all"
 
 
-def test_2417_generic_commands_skip_declared_tests_missing_from_head(
+def test_2417_generic_commands_use_the_heads_policy_and_docs_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Build docs-only paths dynamically so test_inputs() does not record this
@@ -1050,14 +1050,17 @@ def test_2417_generic_commands_skip_declared_tests_missing_from_head(
     regen_script = "/".join(("scripts", "regen.py"))
     regen_test = "/".join(("tests", "test_regen.py"))
     newlines_test = "/".join(("tests", "test_text_newlines.py"))
+    new_policy = "tests/test_ci_added_policy.py"
+    old_policy = "tests/test_ci_removed_policy.py"
+    remaining_policy = "tests/test_ci_remaining_policy.py"
     head, trusted, git, commit = _init_certify_git_repo(tmp_path)
     branched = commit(
         head,
         {
             regen_script: "VALUE = 1\n",
             regen_test: "def test_regen():\n    assert True\n",
-            "tests/test_ci_changes.py": "def test_changes():\n    assert True\n",
-            "tests/test_ci_capacity.py": "def test_capacity():\n    assert True\n",
+            old_policy: "CI_POLICY = True\n",
+            remaining_policy: "CI_POLICY = True\n",
         },
         "Branch point",
     )
@@ -1071,16 +1074,15 @@ def test_2417_generic_commands_skip_declared_tests_missing_from_head(
         head,
         {
             regen_script: "VALUE = 2\n",
-            "tests/test_ci_capacity.py": None,
+            old_policy: None,
+            new_policy: "CI_POLICY = True\n",
         },
-        "PR edits regen and deletes a CI test",
+        "PR edits regen and replaces a CI test",
     )
     monkeypatch.chdir(head)
 
     selected = ci_certify.head_selection(main, sha, "linux-x64")
-    commands = ci_certify.generic_commands(
-        selected.paths, selected.affected, repository=selected.repository
-    )
+    commands = ci_certify.generic_commands(selected)
     pytest_targets = [
         target
         for command in commands
@@ -1093,14 +1095,12 @@ def test_2417_generic_commands_skip_declared_tests_missing_from_head(
         if "ruff" in command and "--" in command
     ]
 
-    assert regen_test in pytest_targets
-    assert "tests/test_ci_changes.py" in pytest_targets
-    assert newlines_test not in pytest_targets
-    assert "tests/test_ci_capacity.py" not in pytest_targets
-    assert "tests/test_ci_certify.py" not in pytest_targets
-    assert all((head / target.split("::", 1)[0]).is_file() for target in pytest_targets)
+    assert selected.cli is False
+    assert selected.affected == sorted([new_policy, remaining_policy, regen_test])
+    assert selected.platform_targets == []
+    assert set(pytest_targets) == {new_policy, remaining_policy, regen_test}
     assert ruff_files
     assert all(
-        regen_script in files and "tests/test_ci_capacity.py" not in files
+        regen_script in files and new_policy in files and old_policy not in files
         for files in ruff_files
     )

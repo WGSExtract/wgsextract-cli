@@ -18,9 +18,9 @@ from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
 from scripts.ci_repository_paths import git_ci_policy_tests, violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
-    CI_TESTS,
     SMOKE_TESTS,
     ci_path,
+    ci_policy_tests,
     ci_test_targets,
     os_selection,
     package_smoke_required,
@@ -197,7 +197,7 @@ def routes(
     )
     guards = set(repository_guard_targets(paths, repository=repository))
     for path in paths:
-        if ci_path(path, removed_ci_tests):
+        if ci_path(path, removed_ci_tests, repository=repository):
             continue
         if path.endswith(".md") or path in GENERATED_DOCS:
             continue
@@ -262,6 +262,27 @@ def routes(
     return result
 
 
+def changed_entries(base: str, head: str) -> list[tuple[str, str]]:
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...{head}", "--"]
+    )
+    fields = changed.decode().rstrip("\0").split("\0") if changed else []
+    return list(zip(fields[::2], fields[1::2], strict=True))
+
+
+def removed_ci_policy_tests(
+    base: str, head: str, entries: list[tuple[str, str]]
+) -> frozenset[str]:
+    # A removal retains its policy lane even though the current tree has no marker.
+    removed_paths = [path for status, path in entries if status == "D"]
+    if not removed_paths:
+        return frozenset()
+    merge_base = subprocess.check_output(
+        ["git", "merge-base", base, head], text=True
+    ).strip()
+    return git_ci_policy_tests(merge_base, removed_paths)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True)
@@ -280,35 +301,17 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    changed = subprocess.check_output(
-        [
-            "git",
-            "diff",
-            "--name-status",
-            "--no-renames",
-            "-z",
-            f"{args.base}...{args.head}",
-            "--",
-        ]
-    )
-    fields = changed.decode().rstrip("\0").split("\0") if changed else []
-    entries = list(zip(fields[::2], fields[1::2], strict=True))
+    entries = changed_entries(args.base, args.head)
     paths = [path for _, path in entries]
     live_paths = [path for status, path in entries if status != "D"]
     # Ready routing may execute from a different tree than the PR head. Check
     # the head's declarations as data, without importing its test modules.
-    registry = git_ci_policy_tests(args.head, live_paths) if args.ready else CI_TESTS
+    registry = (
+        git_ci_policy_tests(args.head, live_paths) if args.ready else ci_policy_tests()
+    )
     if problems := violations(live_paths, registry):
         parser.exit(1, "\n".join(problems) + "\n")
-    # A removed policy test must retain its path's lane even though source
-    # discovery in the current checkout can no longer see the marker.
-    removed_paths = [path for status, path in entries if status == "D"]
-    removed_ci_tests: frozenset[str] = frozenset()
-    if removed_paths:
-        merge_base = subprocess.check_output(
-            ["git", "merge-base", args.base, args.head], text=True
-        ).strip()
-        removed_ci_tests = git_ci_policy_tests(merge_base, removed_paths)
+    removed_ci_tests = removed_ci_policy_tests(args.base, args.head, entries)
     selected = routes(paths, draft=args.draft, removed_ci_tests=removed_ci_tests)
     affected_tests = select_tests(paths, removed_ci_tests=removed_ci_tests)
     tests = affected_tests

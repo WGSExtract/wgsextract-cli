@@ -123,8 +123,9 @@ def test_2384_ready_router_reads_marker_from_head_without_importing(
         assert f"{path}: declare CI_POLICY = True" in capfd.readouterr().err
 
 
+@pytest.mark.parametrize("mode", ["--ready", "--queue"])
 def test_removed_policy_test_retains_its_routing_lane(
-    empty_routing_checkout: Path,
+    empty_routing_checkout: Path, mode: str
 ) -> None:
     root = empty_routing_checkout
     path = "tests/test_ci_removed_policy.py"
@@ -136,7 +137,8 @@ def test_removed_policy_test_retains_its_routing_lane(
     subprocess.run([*COMMIT, "add two policy tests"], cwd=root, check=True)
     subprocess.run(["git", "rm", "--", path], cwd=root, check=True)
     subprocess.run([*COMMIT, "remove one policy test"], cwd=root, check=True)
-    assert (
-        'ci_tests=["tests/test_ci_remaining.py"]'
-        in run_router(root, "HEAD^", "--queue").splitlines()
-    )
+    output = run_router(root, "HEAD^", mode).splitlines()
+    assert 'ci_tests=["tests/test_ci_remaining.py"]' in output
+    assert "ci=true" in output
+    assert "cli=false" in output
+    assert "queue_runners=[]" in output

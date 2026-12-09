@@ -31,7 +31,9 @@ def catalogue(path: Path) -> dict[str, str]:
     return lines
 
 
-def merge(base: dict[str, str], ours: dict[str, str], theirs: dict[str, str]) -> str:
+def merge(
+    base: dict[str, str], ours: dict[str, str], theirs: dict[str, str]
+) -> tuple[str, list[str]]:
     merged = []
     conflicts = []
     for key in sorted(base.keys() | ours.keys() | theirs.keys()):
@@ -42,12 +44,17 @@ def merge(base: dict[str, str], ours: dict[str, str], theirs: dict[str, str]) ->
             chosen = right
         else:
             conflicts.append(key)
+            merged.append("<<<<<<< ours\n")
+            if left is not None:
+                merged.append(left + "\n")
+            merged.append("=======\n")
+            if right is not None:
+                merged.append(right + "\n")
+            merged.append(">>>>>>> theirs\n")
             continue
         if chosen is not None:
             merged.append(chosen + "\n")
-    if conflicts:
-        raise ValueError("different changes to the same key: " + ", ".join(conflicts))
-    return "".join(merged)
+    return "".join(merged), conflicts
 
 
 def main() -> int:
@@ -57,12 +64,17 @@ def main() -> int:
     parser.add_argument("theirs", type=Path)
     args = parser.parse_args()
     try:
-        merged = merge(
+        merged, conflicts = merge(
             catalogue(args.base), catalogue(args.ours), catalogue(args.theirs)
         )
         args.ours.write_text(merged, encoding="utf-8", newline="\n")
     except (OSError, ValueError) as error:
         print(f"BuiltinStrings merge refused: {error}", file=sys.stderr)
+        return 1
+    if conflicts:
+        print(
+            "BuiltinStrings merge conflicts: " + ", ".join(conflicts), file=sys.stderr
+        )
         return 1
     return 0
 

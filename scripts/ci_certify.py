@@ -32,8 +32,10 @@ from scripts.ci_certifications import (  # noqa: E402
 )
 from scripts.ci_certify_inputs import validate_environments  # noqa: E402
 from scripts.ci_changes import (  # noqa: E402
+    changed_entries,
     documentation_targets,
     ready_optional_tests,
+    removed_ci_policy_tests,
     routes,
     setup_checks,
     site_validation,
@@ -475,9 +477,8 @@ def platform_commands(
     return commands
 
 
-def generic_commands(
-    paths: list[str], targets: list[str] | str, *, repository: Path
-) -> list[list[str]]:
+def generic_commands(head: HeadSelection) -> list[list[str]]:
+    paths, repository = head.paths, head.repository
     pixi = ["pixi", "run", "--no-install"]
     commands = [
         [*pixi, "ruff", "check", "."],
@@ -487,7 +488,9 @@ def generic_commands(
         [*pixi, "python", "scripts/validate_github_actions.py"],
         [*pixi, "python", "scripts/validate_site_sources.py"],
     ]
-    policy = ci_test_targets(paths, repository=repository)
+    policy = ci_test_targets(
+        paths, repository=repository, removed_ci_tests=head.removed_ci_tests
+    )
     if policy:
         commands.append([*pixi, "pytest", *policy])
     python_files = [
@@ -528,10 +531,12 @@ def generic_commands(
                 ],
             ]
         )
-    docs = documentation_targets(paths, targets, repository=repository)
+    docs = documentation_targets(paths, head.affected, repository=repository)
     if docs:
         commands.append([*pixi, "pytest", *docs])
-    site_routed = routes(paths, repository=repository)["site"]
+    site_routed = routes(
+        paths, repository=repository, removed_ci_tests=head.removed_ci_tests
+    )["site"]
     if site_validation(paths) or site_routed:
         commands.append([*pixi, "python", "gui/scripts/validate_site_sources.py"])
     if site_routed:
@@ -548,32 +553,6 @@ def generic_commands(
     return commands
 
 
-def changed_paths(base: str, sha: str) -> list[str]:
-    changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{sha}", "--"]
-    )
-    return changed.decode().rstrip("\0").split("\0") if changed else []
-
-
-def selection(
-    paths: list[str], host: str, *, repository: Path
-) -> tuple[bool, list[str] | str]:
-    selected = routes(paths, repository=repository)
-    os = {
-        "linux-x64": "ubuntu",
-        "linux-arm64": "arm64",
-        "macos-arm64": "macos",
-        "macos-x64": "macos",
-        "windows-x64": "windows",
-    }[host]
-    return selected["cli"], os_selection(
-        paths,
-        select_tests(paths, repository=repository),
-        cli=selected["cli"],
-        repository=repository,
-    )[os]
-
-
 @dataclass(frozen=True)
 class HeadSelection:
     """What one PR head certifies, read only from the checkout under test.
@@ -586,6 +565,7 @@ class HeadSelection:
 
     repository: Path
     paths: list[str]
+    removed_ci_tests: frozenset[str]
     affected: list[str] | str
     optional_tests: tuple[str, ...]
     cli: bool
@@ -594,15 +574,35 @@ class HeadSelection:
 
 def head_selection(base: str, sha: str, host: str) -> HeadSelection:
     repository = Path(git("rev-parse", "--show-toplevel"))
-    paths = changed_paths(base, sha)
-    affected = select_tests(paths, repository=repository)
-    cli, platform_targets = selection(paths, host, repository=repository)
+    entries = changed_entries(base, sha)
+    paths = [path for _, path in entries]
+    removed_ci_tests = removed_ci_policy_tests(base, sha, entries)
+    affected = select_tests(
+        paths, repository=repository, removed_ci_tests=removed_ci_tests
+    )
+    cli = routes(paths, repository=repository, removed_ci_tests=removed_ci_tests)["cli"]
+    lane = {
+        "linux-x64": "ubuntu",
+        "linux-arm64": "arm64",
+        "macos-arm64": "macos",
+        "macos-x64": "macos",
+        "windows-x64": "windows",
+    }[host]
+    platform_targets = os_selection(paths, affected, cli=cli, repository=repository)[
+        lane
+    ]
     return HeadSelection(
         repository=repository,
         paths=paths,
+        removed_ci_tests=removed_ci_tests,
         affected=affected,
         optional_tests=tuple(
-            ready_optional_tests(paths, affected, repository=repository)
+            ready_optional_tests(
+                paths,
+                affected,
+                repository=repository,
+                removed_ci_tests=removed_ci_tests,
+            )
         ),
         cli=cli,
         platform_targets=platform_targets,
@@ -741,9 +741,7 @@ def main() -> None:
             setup_selected=setup_checks(head.paths),
         )
     if not args.platform_only:
-        layers["generic"] = generic_commands(
-            head.paths, head.affected, repository=head.repository
-        )
+        layers["generic"] = generic_commands(head)
     summaries = []
     for name, commands in layers.items():
 
