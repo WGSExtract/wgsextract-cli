@@ -519,6 +519,16 @@
     },
     {
       "catalog": "release",
+      "entries": ["ancestry-regions-2"],
+      "source_url": "https://reich.hms.harvard.edu/allen-ancient-dna-resource-aadr-downloadable-genotypes-present-day-and-ancient-dna-data",
+      "license": "CC0-1.0 (AADR release label) and CC0-1.0 (gnomAD primary data); terms for all contributing studies unspecified",
+      "license_url": "https://gnomad.broadinstitute.org/terms",
+      "attribution": "AADR v66.p1 Human Origins present-day samples (Mallick et al. 2024, Scientific Data) and gnomAD v3.1 HGDP+1KG; credit the Human Genome Diversity Project, 1000 Genomes/IGSR, the Simons Genome Diversity Project and each contributing study named in docs/ancestry-regions-sources.md.",
+      "restrictions": "Observe cohort-specific use policies, the HGDP Fort Lauderdale data reuse statement and the SGDP per-individual access gate. Only studies on the positive list in docs/ancestry-regions-sources.md contribute; the panel ships allele frequencies over groups of at least ten unrelated individuals and carries no individual genotypes or sample identifiers.",
+      "reason": "The AADR's own CC0 label does not establish a grant for every contributing study it redistributes: v66.p1 carries individuals whose source records forbid public posting and SGDP individuals gated behind a signed letter, so the panel is curated against a positive list instead of relying on the release label."
+    },
+    {
+      "catalog": "release",
       "entries": ["ancestry-painting-1"],
       "source_url": "https://storage.googleapis.com/gcp-public-data--gnomad/resources/hgdp_1kg/phased_haplotypes_v2/",
       "license": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified",

@@ -32,10 +32,16 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
         ]
         if params.paint:
-            files.append((
-                ancestry_reference.PAINTING_URL,
-                ancestry_reference.painting_path(library),
-            ))  # fmt: skip
+            files += [
+                (
+                    ancestry_reference.PAINTING_REGIONS_URL,
+                    ancestry_reference.painting_regions_path(library),
+                ),
+                (
+                    ancestry_reference.PAINTING_URL,
+                    ancestry_reference.painting_path(library),
+                ),
+            ]
         return files
     if not isinstance(params, HealthPgsParams):
         return []

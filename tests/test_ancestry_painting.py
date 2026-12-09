@@ -170,14 +170,28 @@ CODES = ("AFR", "EUR", "MID", "CSA", "EAS", "AMR", "OCE", "CSA", "EAS", "OCE")
 
 @pytest.fixture(autouse=True)
 def regions(sample, monkeypatch):
-    """The regional view, installed beside the test reference."""
+    """Painting's v1 regional view, installed beside the test reference, with
+    a 12-region v2 view over half the sites beside it that painting must not
+    use: the report's view has no chip reference."""
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
-    dest = sample["reflib"] / "ancestry" / ancestry_reference.REGIONS_NAME
+    folder = sample["reflib"] / "ancestry"
+    dest = folder / ancestry_reference.PAINTING_REGIONS_NAME
     monkeypatch.setattr(
-        ancestry_reference, "REGIONS_SHA256", regions_file(sample, dest, codes=CODES)
+        ancestry_reference,
+        "PAINTING_REGIONS_SHA256",
+        regions_file(sample, dest, codes=CODES),
+    )
+    with np.load(folder / ancestry_reference.NAME) as data:
+        total = len(data["P7"])
+    v2 = folder / ancestry_reference.REGIONS_NAME
+    monkeypatch.setattr(
+        ancestry_reference,
+        "REGIONS_SHA256",
+        regions_file(sample, v2, extra=5, seed=9, rows=range(0, total, 2)),
     )
     yield dest
     dest.unlink(missing_ok=True)
+    v2.unlink(missing_ok=True)
 
 
 def dfasta(
@@ -333,12 +347,12 @@ def test_microarray_kit_is_painted(tmp_path, sample):
 
 @needs_htslib
 @pytest.mark.parametrize("view", ["continental", "regions"])
-def test_painting_needs_the_regional_view(tmp_path, sample, regions, view):
+def test_painting_needs_its_regions(tmp_path, sample, regions, view):
     regions.unlink()
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     result = _run(sample, raw, tmp_path / "out", paint=view)
     assert result.exit_code != 0
-    assert "regional view" in str(result.error)
+    assert "regions it paints with" in str(result.error)
     assert not (tmp_path / "out" / "kit.ancestry.tsv").exists()
 
 

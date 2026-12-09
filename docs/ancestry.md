@@ -81,9 +81,13 @@ the configuration file's directory.
 
 ### The regional view
 
-The regions come from a second file, `wgsextract-ancestry-regions-hgdp1kg-v1.npz`
-(about 10 MB), in release `ancestry-regions-1`. It holds each region's allele
-frequencies at the same sites as the first file and pins that file's SHA-256.
+The regions come from a second file, `wgsextract-ancestry-regions-v2.npz`
+(about 1.5 MB), in release `ancestry-regions-2`. It holds each region's allele
+frequencies over the 14,844 sites it shares with the first file, names those
+sites in its own row index, and pins the first file's SHA-256. A run fits the
+regions on whichever of those sites your data covers, so an input that reaches
+fewer of them gets wider intervals, and below 2,000 the regional view is left
+out rather than reported badly.
 `ref ancestry --install` installs both, and `--download` fetches both.
 Without it the run gives K=7 and K=12 only, and the log says how to add it.
 If it can't be downloaded, the run goes on without it. If it is installed but
@@ -98,7 +102,9 @@ and HGDP's), Mexican (MXL), Peruvian (PEL) and Puerto Rican (PUR) samples, and
 HGDP's Hazara and Uygur. The regions describe them as mixtures. The populations
 of each region are in `scripts/ancestry_reference/regions.py`, and
 `build.py regions --base <the first file>` rebuilds the file from the same
-training samples.
+training samples. Where a region draws on a present-day population outside the
+base reference, [the regional panel's source rights](ancestry-regions-sources.md)
+records which contributing study it may use and why.
 
 The reference has no samples from many places, for example Scandinavia,
 Germany, Poland, the Balkans, Turkey, Iran, the Caucasus south of the Adygei,
@@ -246,8 +252,13 @@ the full regions:
 
 `--paint continental` or `--paint regions` also paints each autosome: it
 estimates which reference group each stretch of each chromosome copy comes
-from, and draws a karyogram on the card. Both need the regional view (see
-[Reference](#reference)). Painting uses supervised groups, not the K=7 or
+from, and draws a karyogram on the card. Both paint with the 37 regions of
+the first regional view, `wgsextract-ancestry-regions-hgdp1kg-v1.npz` (release
+`ancestry-regions-1`), which `ref ancestry --install` installs beside the
+58-region one. The 21 regions the newer view adds come from array data with
+no frequencies at the chip sites painting uses for chip-density inputs, so
+painting keeps the first view for every input; the shares in the table and on
+the card still come from all 58. Painting uses supervised groups, not the K=7 or
 K=12 components. Those are learned without labels, so one population carries
 several of them along its whole genome (reference Europeans carry about a
 quarter "Middle Eastern"), and a painting would show that as noise.

@@ -86,14 +86,17 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
 
     missing = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
     expected_file = library / "ancestry" / "wgsextract-ancestry-hgdp1kg-v1.npz"
-    regions_file = library / "ancestry" / "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+    regions_file = library / "ancestry" / "wgsextract-ancestry-regions-v2.npz"
     painting_file = library / "ancestry" / "wgsextract-ancestry-painting-hgdp1kg-v1.npz"
     painting = {"installed": False, "file": str(painting_file)}
+    v1_file = library / "ancestry" / "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+    painting_regions = {"installed": False, "file": str(v1_file)}
     assert missing["ancestry"] == {
         "installed": False,
         "file": str(expected_file),
         "regions": {"installed": False, "file": str(regions_file)},
         "painting": painting,
+        "paintingRegions": painting_regions,
     }
 
     expected_file.parent.mkdir(parents=True)
@@ -104,6 +107,7 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
         "file": str(expected_file),
         "regions": {"installed": False, "file": str(regions_file)},
         "painting": painting,
+        "paintingRegions": painting_regions,
     }
     regions_file.write_bytes(b"npz")
     both = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
@@ -113,6 +117,12 @@ def test_inventory_only_reports_ancestry_reference(tmp_path: Path, monkeypatch) 
     assert three["ancestry"]["painting"] == {
         "installed": True,
         "file": str(painting_file),
+    }
+    v1_file.write_bytes(b"npz")
+    four = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert four["ancestry"]["paintingRegions"] == {
+        "installed": True,
+        "file": str(v1_file),
     }
 
     # An explicit nonexistent --ref must report that path as unavailable rather
@@ -170,6 +180,12 @@ def test_inventory_only_refuses_ancestry_symlink_outside_read_scope(
         "painting": {
             "installed": False,
             "file": str(library / "ancestry" / ancestry_reference.PAINTING_NAME),
+        },
+        "paintingRegions": {
+            "installed": False,
+            "file": str(
+                library / "ancestry" / ancestry_reference.PAINTING_REGIONS_NAME
+            ),
         },
     }
     assert inventory["ancestry"] == expected

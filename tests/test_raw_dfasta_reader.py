@@ -71,6 +71,10 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
     return "".join(line.strip() for line in proc.stdout.splitlines()[1:])
 
 
+# gzip stamps the current time into its header, and those bytes land in the
+# test ids below. Without a fixed mtime, two xdist workers that import this
+# module in different seconds collect differently named tests and the whole
+# run dies with "Different tests were collected between gw2 and gw1".
 @pytest.mark.parametrize(
     ("name", "content", "expected"),
     [

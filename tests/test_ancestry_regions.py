@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import jsonschema
+import numpy as np
 import pytest
 
 from tests.ancestry_helpers import (
@@ -160,13 +161,19 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
         ancestry_reference, "REGIONS_SHA256", regions_file(sample, staged)
     )
     base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
+    # Painting's own v1 regions file, and its chip reference pinned to it.
+    v1 = tmp_path / "staged" / ancestry_reference.PAINTING_REGIONS_NAME
+    monkeypatch.setattr(
+        ancestry_reference, "PAINTING_REGIONS_SHA256", regions_file(sample, v1)
+    )
     painting = tmp_path / "staged" / ancestry_reference.PAINTING_NAME
     monkeypatch.setattr(
-        ancestry_reference, "PAINTING_SHA256", painting_file(staged, painting, base)
+        ancestry_reference, "PAINTING_SHA256", painting_file(v1, painting, base)
     )
     published = {
         ancestry_reference.URL: base,
         ancestry_reference.REGIONS_URL: staged,
+        ancestry_reference.PAINTING_REGIONS_URL: v1,
         ancestry_reference.PAINTING_URL: painting,
     }
     fetched: list[str] = []
@@ -198,19 +205,90 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
 
-    # ref ancestry --install installs all three.
+    # ref ancestry --install installs all four: painting keeps v1's regions.
     fetched.clear()
     serve_regions = True
     library = tmp_path / "library3"
     installed = api.ref.ancestry(api.RefAncestryParams(ref=library))
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
+    assert (library / "ancestry" / ancestry_reference.PAINTING_REGIONS_NAME).is_file()
     assert (library / "ancestry" / ancestry_reference.PAINTING_NAME).is_file()
     assert fetched == [
         ancestry_reference.URL,
         ancestry_reference.REGIONS_URL,
+        ancestry_reference.PAINTING_REGIONS_URL,
         ancestry_reference.PAINTING_URL,
     ]
+
+
+@needs_htslib
+def test_a_file_with_its_own_sites_is_fitted_on_the_shared_ones(
+    tmp_path, sample, monkeypatch
+):
+    """From v2 the regional file holds only the sites it shares with the base
+    reference and names them itself, so the fit intersects them with the
+    sample's rather than assuming they line up row for row."""
+    monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+    # The fixture reference is far smaller than the real one, so halving it
+    # leaves fewer sites than a real run needs; the threshold has its own test.
+    monkeypatch.setattr("wgsextract_cli.commands.ancestry.admixture.MIN_SITES", 100)
+    monkeypatch.setattr("wgsextract_cli.commands.ancestry.admixture.WARN_SITES", 100)
+    dest = sample["reflib"] / "ancestry" / ancestry_reference.REGIONS_NAME
+    with np.load(sample["reflib"] / "ancestry" / ancestry_reference.NAME) as data:
+        total = len(data["P7"])
+    # Every other site, so the file is half the base panel's length.
+    shared = range(0, total, 2)
+    monkeypatch.setattr(
+        ancestry_reference, "REGIONS_SHA256", regions_file(sample, dest, rows=shared)
+    )
+    try:
+        raw = raw_23andme(sample, tmp_path / "kit.txt")
+        result = _run(sample, raw, outdir=tmp_path / "out")
+        assert result.exit_code == 0, result.error
+        table = tmp_path / "out" / "kit.ancestry.tsv"
+        rows = _rows(table, "regions")
+        assert len(rows) == 10
+        assert sum(v[0] for v in rows.values()) == pytest.approx(1.0, abs=1e-3)
+        # The first seven regions are still the K=7 components, so the shares
+        # follow the person's truth even though half the sites are gone.
+        for j, truth in enumerate(TRUTH):
+            assert abs(rows[f"Region {j + 1}"][0] - truth) <= 0.12, (j, rows)
+        manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
+        assert manifest["metrics"]["ancestry_regions_version"] == 2
+        # K=7 and K=12 still use every site they have.
+        assert len(_rows(table, "7")) == 7 and len(_rows(table, "12")) == 12
+    finally:
+        dest.unlink(missing_ok=True)
+
+
+@needs_htslib
+def test_too_few_shared_sites_drops_the_regional_view_but_keeps_the_others(
+    tmp_path, sample, monkeypatch, caplog
+):
+    """A regional file sharing too little with the input is skipped rather than
+    fitted on a handful of sites, and the K views still run."""
+    monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
+    monkeypatch.setattr("wgsextract_cli.commands.ancestry.admixture.MIN_SITES", 10)
+    dest = sample["reflib"] / "ancestry" / ancestry_reference.REGIONS_NAME
+    monkeypatch.setattr(
+        ancestry_reference,
+        "REGIONS_SHA256",
+        regions_file(sample, dest, rows=range(5)),
+    )
+    try:
+        raw = raw_23andme(sample, tmp_path / "kit.txt")
+        result = _run(sample, raw, outdir=tmp_path / "out")
+        assert result.exit_code == 0, result.error
+        table = tmp_path / "out" / "kit.ancestry.tsv"
+        assert _rows(table, "regions") == {}
+        assert len(_rows(table, "7")) == 7 and len(_rows(table, "12")) == 12
+        manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
+        assert not any(
+            k.startswith("ancestry_regions_region") for k in manifest["metrics"]
+        )
+    finally:
+        dest.unlink(missing_ok=True)
 
 
 @needs_htslib
