@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests.server_helpers import _serve
+from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
@@ -163,8 +165,20 @@ def test_online_only_pgs_scoring_file_warns_in_estimate_and_review_overdiscloses
 
 
 @pytest.mark.parametrize("placeholder", ["delta", "base_delta", "base_body"])
+@pytest.mark.parametrize(
+    "platform",
+    [
+        "win32",
+        pytest.param(
+            "darwin",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Simulates macOS on POSIX"
+            ),
+        ),
+    ],
+)
 def test_online_only_template_and_delta_bases_are_not_usable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placeholder: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, placeholder: str, platform: str
 ) -> None:
     body = tmp_path / "raw_file_templates" / "body"
     body.mkdir(parents=True)
@@ -179,7 +193,11 @@ def test_online_only_template_and_delta_bases_are_not_usable(
 
     files = {"delta": delta, "base_delta": base_delta, "base_body": base_body}
     cloud = files[placeholder]
-    attempts = _online_only(monkeypatch, cloud)
+    if platform == "darwin":
+        _patch_macos_stat_flags(monkeypatch, {cloud: _SF_DATALESS})
+        attempts = _forbid_reads(monkeypatch, {cloud})
+    else:
+        attempts = _online_only(monkeypatch, cloud)
     with local_reads_only():
         assert templates.template_resource_paths(tmp_path, "23andMe_V2") == []
         assert resource_identity(cloud) is None

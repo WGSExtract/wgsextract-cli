@@ -98,21 +98,12 @@ def _chrom_from_liftover(chrom: str) -> str:
     return chromosome_name(chrom, prefixed=False)
 
 
-def _iter_template_search_dirs(
-    templates_dir: TemplateSearchInput,
-) -> Iterator[str]:
+def _iter_template_search_dirs(templates_dir: TemplateSearchInput) -> Iterator[str]:
     if not templates_dir:
         return
-
-    search_dirs: Sequence[TemplateSearchPath | None]
     if isinstance(templates_dir, (str, os.PathLike)):
-        search_dirs = (templates_dir,)
-    else:
-        search_dirs = templates_dir
-
-    for search_dir in search_dirs:
-        if search_dir:
-            yield os.fspath(search_dir)
+        templates_dir = (templates_dir,)
+    yield from (os.fspath(path) for path in templates_dir if path)
 
 
 def _resolve_templates_roots(templates_dir: TemplateSearchInput) -> list[str]:

@@ -668,7 +668,7 @@ test(
 
       // Before /v1/library resolves, catalog links and "Run several callers" MUST keep original segments verbatim.
       const deepVariantHref = await page
-        .getByRole("navigation", { name: "Tool catalog" })
+        .getByRole("navigation", { name: "Task catalog" })
         .getByRole("link", { name: "DeepVariant" })
         .getAttribute("href");
       assert.equal(deepVariantHref, `/next/tools/deepvariant/${personSegment}/${fileSegment}`);

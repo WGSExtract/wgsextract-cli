@@ -1,15 +1,15 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
-  import { estimatedBytes, estimatedTime, type Preflight } from "./preflight.svelte.ts";
+  import { estimateParts, type GuidedEstimate } from "./estimate-format.ts";
 
-  let { check }: { check: Preflight } = $props();
-  const outcome = $derived(check.current);
-  const estimate = $derived(outcome?.state === "checked" ? outcome.estimate : undefined);
+  let { estimate }: { estimate?: GuidedEstimate } = $props();
+  const parts = $derived(estimateParts(estimate));
+  const separator = " · ";
 </script>
 
-<small role="status">
-  {message("next.ui.guided.estimateSummary.output")} <strong>{estimatedBytes(estimate?.output_bytes)}</strong>
-  {message("next.ui.guided.estimateSummary.temporary-space")}
-  <strong>{estimatedBytes(estimate?.temp_bytes)}</strong>
-  {message("next.ui.guided.estimateSummary.time")} <strong>{estimatedTime(estimate?.wall_time_class)}</strong>
-</small>
+{#if parts.length}
+  <small class="estimate-summary" role="status">
+    {#each parts as part, index (part.key)}{#if index > 0}{separator}{/if}<span title={part.title}>
+        {#if part.label}{part.label} <strong>{part.value}</strong>{:else}{part.value}{/if}
+      </span>{/each}
+  </small>
+{/if}
