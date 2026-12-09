@@ -45,6 +45,22 @@ def test_machine_references_detect_home_paths_and_private_hostnames() -> None:
     ]
 
 
+def test_machine_references_detect_dotted_unc_hosts() -> None:
+    # Assemble fixture hostnames so the tracked-text guard doesn't flag the test itself.
+    server = "fixture-nas"
+    local = f"{server}.local"
+    tailnet = f"{server}.tail1234.ts.net"
+    fqdn = f"{server}.example.org"
+    source = (
+        rf'"\\{local}\share\file"'
+        "\n"
+        rf'"\\\\{tailnet}\\share\\file"'
+        "\n"
+        rf'"\\{fqdn}\share\file"'
+    )
+    assert list(machine_references(source)) == [(1, local), (2, tailnet), (3, fqdn)]
+
+
 def test_machine_references_detect_shell_remotes_and_alternate_home_layouts() -> None:
     source = (
         "ssh fixture-host.local\n"
@@ -80,6 +96,15 @@ def test_machine_references_ignore_relative_paths_and_non_machine_hosts() -> Non
             "rsync rsync://example.org/path out/"
         )
     )
+
+
+def test_machine_references_ignore_public_urls_with_userinfo() -> None:
+    source = (
+        "https://alice:password@example.org/data\n"
+        "https://test-user:pw@example.org:8443/data\n"
+        "https://alice@example.org/data"
+    )
+    assert not list(machine_references(source))
 
 
 def test_machine_path_exceptions_are_file_and_occurrence_specific(

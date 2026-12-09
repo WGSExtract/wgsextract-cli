@@ -23,6 +23,7 @@ _HOME = re.compile(
 _HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
 _SINGLE_HOST = rf"(?=[a-z0-9-]*[a-z]){_HOST_LABEL}"
 _SHELL_HOST = rf"{_SINGLE_HOST}(?:\.local)?"
+_UNC_HOST = rf"(?=[a-z0-9.-]*[a-z]){_HOST_LABEL}(?:\.{_HOST_LABEL})*"
 _HOST_FLAGS = re.IGNORECASE | re.ASCII
 _PLACEHOLDER_HOSTS = {
     "x",
@@ -41,10 +42,11 @@ _HOST = re.compile(
     rf"(?:^|[\"'`/@=])(?P<local>{_HOST_LABEL}\.local)\.?(?=[:/\s\"'`,;]|$)"
     rf"|(?<![\w.-])(?P<private>(?:{_HOST_LABEL}\.)+(?:lan|localdomain|internal|home\.arpa|ts\.net))"
     r"\.?(?=[:/\s\"'`,;]|$)"
-    r"|\b(?:https?|ssh|smb)://(?:[^\s/@\"'`]+@)?"
-    rf"(?P<single>{_SINGLE_HOST})(?=[:/\s\"'`]|$)(?![^\s/@\"'`]*@)"
+    # If userinfo is present, do not retry with the username as the hostname.
+    r"|\b(?:https?|ssh|smb)://(?:[^\s/@\"'`]+@|(?![^\s/@\"'`]*@))"
+    rf"(?P<single>{_SINGLE_HOST})(?=[:/\s\"'`]|$)"
     rf"|\b[\w.-]+@(?P<scp>{_SHELL_HOST})(?=:[/~])"
-    rf"|(?:^|[\s\"'`])(?P<sep>\\{{1,2}})(?P=sep)(?P<unc>{_SINGLE_HOST})(?P=sep)[\w$]",
+    rf"|(?:^|[\s\"'`])(?P<sep>\\{{1,2}})(?P=sep)(?P<unc>{_UNC_HOST})(?P=sep)[\w$]",
     _HOST_FLAGS,
 )
 _REMOTE_COMMAND = re.compile(r"(?:^\s*|[`$][ \t]*|\brun:[ \t]*)(ssh|scp|rsync)[ \t]+")
