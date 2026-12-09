@@ -10,11 +10,7 @@
   import { Plus } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
-  import Convert from "./guided/Convert.svelte";
-  import { createConversionTracker, type ConvertSubmission } from "./guided/convert-jobs.ts";
-  import type { FollowUp } from "./guided/verification.ts";
-  import Ancestry from "./guided/Ancestry.svelte";
-  import type { AncestryRun } from "./guided/ancestry-jobs.ts";
+  import { createConversionTracker } from "./guided/convert-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
   import References from "./references/References.svelte";
   import { referenceRevisionFromJobs } from "./references/routes.ts";
@@ -49,9 +45,10 @@
     syncRouteJobs,
     writeLinkNamesPreference,
   } from "./router.ts";
-  import ToolsPage from "./tools/ToolsPage.svelte";
-  import DnaTest from "./guided/DnaTest.svelte";
-  import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
+  import TaskRoute from "./tasks/TaskRoute.svelte";
+  import { createGuidedState } from "./tasks/guided-state.ts";
+  import { healthTasks } from "./tasks/health.svelte.ts";
+  import { acceptsDna, dnaSourcePath } from "./guided/dna-test.ts";
   import { localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
@@ -140,8 +137,8 @@
   let parentLink = $state<HTMLAnchorElement>();
   const watchers = new SvelteMap<string, () => void>();
   const libraryJobWatchers = new SvelteMap<string, () => void>();
-  const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
-  const dnaSources = new SvelteMap<string, string>();
+  const guided = createGuidedState();
+  const { dnaSubmissions, dnaSources, conversions } = guided;
   function prepareNewExport(job: Job, source?: string, person?: Person) {
     if (!source || !localPath(source) || !acceptsDna(source)) return;
     if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
@@ -180,11 +177,8 @@
   );
   // Props from the route alone, so library and job refreshes don't rerun the lesson's focus restoration (#2381).
   const learnRoute = $derived(learnLocation(route));
-  const conversions = new SvelteMap<string, ConvertSubmission>();
-  const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
-  const ancestryRuns = new SvelteMap<string, AncestryRun>();
 
   function refreshLibraryForJobs(ids: string[]) {
     if (scope.signal.aborted) return;
@@ -401,6 +395,9 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
+      healthTasks.connect(desktopSettings.healthTasksAcknowledged, () => {
+        if (!remote) persistState({ healthTasksAcknowledged: true });
+      });
       jobs.restoreDismissals(desktopSettings.dismissedJobIDs, desktopSettings.bundleGeneration);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && !linkNamesChosen && typeof desktopSettings.useNamesInLinks === "boolean") {
@@ -583,16 +580,6 @@
   });
 </script>
 
-{#snippet missingTarget(heading: string, ambiguous: boolean, href: string)}
-  <h1>{heading}</h1>
-  {#if loadState === "loading"}
-    <p role="status">{text.loading}</p>
-  {:else}
-    <p role="status">{ambiguous ? text.linkAmbiguous : text.personUnavailable}</p>
-    <a class="back" {href}>{text.useDifferentFile}</a>
-  {/if}
-{/snippet}
-
 {#snippet programToolsPage()}
   {#key dependency?.tool}
     <Tools
@@ -647,7 +634,7 @@
       selection={viewerEntry ? null : (resolved.selection?.id ?? null)}
       settings={parsed.settings && !toolSettings}
       referenceSection={toolSettings ? null : resolved.refSection}
-      tools={parsed.tools && !toolSettings}
+      tasks={Boolean(parsed.tasks || parsed.task || parsed.gene) && !toolSettings}
       programTools={toolSettings}
       jobsRoute={!viewerEntry && parsed.jobsRoute}
       activeJobs={rail.count}
@@ -682,7 +669,7 @@
     {/if}
     <div class="page" data-width={resolved.pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
-      {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tools || parsed.dnaTest || parsed.convert || resolved.refSection || parsed.jobsRoute)}
+      {#if serverFailed && !parsed.settings && !resolved.learn && !parsed.access && (parsed.tasks || parsed.task || parsed.gene || resolved.refSection || parsed.jobsRoute)}
         <ServerRecovery retry={() => void load()} />
       {/if}
       {#if resolved.refSection}
@@ -726,49 +713,24 @@
         <StatesPage canAdd={canEdit} />
       {:else if parsed.jobsRoute}
         <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
-      {:else if parsed.tools}
-        <ToolsPage
+      {:else if parsed.tasks || parsed.task || parsed.gene}
+        <TaskRoute
           {route}
-          {jobsApi}
-          jobs={jobs.jobs}
-          jobsReady={jobs.updated !== undefined}
-          library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
-          onSubmitted={watchLibraryJob}
-          openViewer={installed && !remote ? openViewer : undefined}
-          batch={callerBatch}
-          confirmBatch={batchReview.open}
+          {parsed}
+          {resolved}
+          loading={loadState === "loading"}
+          tools={{
+            jobsApi,
+            jobs: jobs.jobs,
+            jobsReady: jobs.updated !== undefined,
+            library: loadState === "ready" ? { people, unassigned, unlisted, version } : undefined,
+            onSubmitted: watchLibraryJob,
+            openViewer: installed && !remote ? openViewer : undefined,
+            batch: callerBatch,
+            confirmBatch: batchReview.open,
+          }}
+          guided={{ ...guided, trackConversion, api: jobsApi, demo, installed, historyRevision }}
         />
-      {:else if parsed.dnaTest}
-        {#if parsed.dnaTest.personSlug && !resolved.guidedPerson}
-          {@render missingTarget(text.dnaTest, resolved.personAmbiguous, "/next/dna-test")}
-        {:else}
-          {#key resolved.dnaFormKey}
-            <DnaTest
-              person={resolved.guidedPerson}
-              formKey={resolved.dnaFormKey}
-              sources={dnaSources}
-              submissions={dnaSubmissions}
-              api={jobsApi}
-              {demo}
-            />
-          {/key}
-        {/if}
-      {:else if parsed.convert}
-        {#if (parsed.convert.personSlug && !resolved.convertPerson) || resolved.convertFileAmbiguous}
-          {@render missingTarget(text.convert, resolved.convertAmbiguous, "/next/convert")}
-        {:else}
-          {#key parsed.path}
-            <Convert
-              person={resolved.convertPerson}
-              fileId={resolved.convertFile}
-              submissions={conversions}
-              followUps={conversionFollowUps}
-              {trackConversion}
-              {installed}
-              {historyRevision}
-            />
-          {/key}
-        {/if}
       {:else if parsed.access}
         <DesktopAccess
           page={parsed.access}
@@ -785,18 +747,6 @@
         {:catch}
           <p role="alert">{learnText.loadFailed}</p>
         {/await}
-      {:else if parsed.ancestry}
-        {#if (parsed.ancestry.personSlug && !resolved.ancestryPerson) || resolved.ancestryFileAmbiguous}
-          {@render missingTarget(text.ancestry, resolved.ancestryAmbiguous, "/next/ancestry")}
-        {:else}
-          {#key parsed.path}<Ancestry
-              person={resolved.ancestryPerson}
-              fileId={resolved.ancestryFile}
-              runs={ancestryRuns}
-              {installed}
-              {historyRevision}
-            />{/key}
-        {/if}
       {:else if parsed.settings}
         {@render settingsPage(route)}
       {:else if adding && resolved.addAmbiguous}

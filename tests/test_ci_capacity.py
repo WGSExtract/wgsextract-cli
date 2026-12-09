@@ -370,7 +370,7 @@ def test_1373_api_failure_is_an_error_not_an_admission(capsys: Any) -> None:
 
 
 def mac_jobs(*states: str) -> list[dict[str, Any]]:
-    return [{**job, "labels": ["macos-latest"]} for job in jobs(*states)]
+    return [{**job, "labels": ["macos-26"]} for job in jobs(*states)]
 
 
 def mac_route(certificate: str) -> dict[str, Any]:
@@ -477,11 +477,11 @@ def test_1929_aligner_bench_reserves_more_than_two_slots_until_expansion(
     bench_listed: bool, capsys: Any
 ) -> None:
     workflow = run(3, "workflow_dispatch", path=".github/workflows/aligner_bench.yml")
-    labels = ["macos-15"]
+    labels = ["macos-26"]
     workflow_jobs = (
         [
             {"name": "build main", "status": "completed", "labels": labels},
-            {"name": "bench macos-15 small", "status": "in_progress", "labels": labels},
+            {"name": "bench macos-26 small", "status": "in_progress", "labels": labels},
         ]
         if bench_listed
         else [{"name": "build main", "status": "in_progress", "labels": labels}]
@@ -503,7 +503,7 @@ def test_1929_install_lab_budgets_the_installer_and_two_app_jobs(
 ) -> None:
     workflow = run(3, "workflow_dispatch", path=".github/workflows/install_lab.yml")
     workflow_jobs: list[dict[str, Any]] = [
-        {"name": "macos", "status": "in_progress", "labels": ["macos-latest"]},
+        {"name": "macos", "status": "in_progress", "labels": ["macos-26"]},
         {"name": "app-source", "status": "in_progress"},
     ]
     if build_skipped:
@@ -634,7 +634,7 @@ def test_1929_mac_workflow_inventory_follows_nested_reusable_calls(
     for name, body in {
         "root.yml": "uses: './.github/workflows/intermediate.yml'",
         "intermediate.yml": "uses: ./.github/workflows/native.yml",
-        "native.yml": "runs-on: macos-latest",
+        "native.yml": "runs-on: macos-26",
         "linux.yml": "runs-on: ubuntu-latest",
     }.items():
         (tmp_path / name).write_text(f"jobs:\n  check:\n    {body}\n", encoding="utf-8")

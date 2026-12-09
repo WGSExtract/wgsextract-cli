@@ -1,21 +1,21 @@
-"""Open files on a local Windows drive without following reparse points.
+"""Open files on a local Windows drive without following links.
 
 The walk opens the volume, then each folder relative to the handle of the one
-above it, with NtCreateFile and OBJ_DONT_REPARSE: a junction, symbolic link or
-other name-surrogate reparse point anywhere on the way fails the open, as
-ELOOP, instead of being followed. Files are opened the same way relative to
-the last folder. Folders are held without delete sharing, so none of them can
-be renamed, deleted or swapped for a link until their handles are closed.
+above it, with NtCreateFile and OBJ_DONT_REPARSE. For a reparse point at a
+relative name, it can instead open the object itself and check its tag. A
+junction, symbolic link or other name surrogate is refused with ELOOP, not
+followed. Files are opened the same way relative to the last folder. Folder
+handles deny delete sharing to prevent renames and deletion.
 
-A held folder can still be turned into a junction in place: anyone who may
-write to it can open it for FILE_WRITE_ATTRIBUTES, which share modes don't
-cover, and set a reparse point on it. NTFS refuses that on a folder that
-isn't empty, so every held folder but the last is safe: each holds the next
-one open without delete sharing. The last held folder stays exposed while it
-is empty, to a local writer that could already write into it. Denying write
-sharing wouldn't close this, and would make renames into the held folders fail.
+Known residual risk: a local writer can turn an empty held folder into a
+junction in place using FILE_WRITE_ATTRIBUTES, which share modes don't cover.
+On NTFS this is limited to the last held folder while empty: the others each
+hold the next one open without delete sharing. Denying write sharing wouldn't
+close this, and would make renames into the held folders fail.
 
-Network drives aren't walked: their server resolves links itself.
+Mounted-folder volumes use the junction tag too. If realpath does not resolve
+one before the walk, configure the library via the volume's resolved path.
+Network drives aren't walked: their server can resolve links itself.
 ``server/_viewer_windows.py`` has the read-only walk this one follows.
 """
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -30,6 +31,8 @@ if sys.platform == "win32":
     import ctypes
     import msvcrt
     from ctypes import wintypes
+
+    from wgsextract_cli.core.paths import is_reparse_link_tag
 
     class _UnicodeString(ctypes.Structure):
         _fields_ = [
@@ -53,6 +56,9 @@ if sys.platform == "win32":
             ("status_or_pointer", ctypes.c_void_p),
             ("information", ctypes.c_size_t),
         ]
+
+    class _FileAttributeTagInfo(ctypes.Structure):
+        _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
 
     _ntdll = ctypes.WinDLL("ntdll")
     _create_file = _ntdll.NtCreateFile
@@ -82,10 +88,23 @@ if sys.platform == "win32":
     _drive_type.argtypes = (wintypes.LPCWSTR,)
     _drive_type.restype = wintypes.UINT
 
+    _file_information = _kernel32.GetFileInformationByHandleEx
+    _file_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.POINTER(_FileAttributeTagInfo),
+        wintypes.DWORD,
+    )
+    _file_information.restype = wintypes.BOOL
+
+    _FILE_ATTRIBUTE_TAG_INFO = 9
     _OBJ_CASE_INSENSITIVE = 0x40
     _OBJ_DONT_REPARSE = 0x1000
     _SYNCHRONIZE = 0x100000
     _FILE_TRAVERSE = 0x20
+    # SYNCHRONIZE alone does not participate in share checks. FILE_TRAVERSE
+    # counts as read access, making the lack of FILE_SHARE_DELETE effective.
+    _FOLDER_ACCESS = _SYNCHRONIZE | _FILE_TRAVERSE
     _FILE_READ_ATTRIBUTES = 0x80
     _FILE_GENERIC_READ = 0x120089
     _FILE_GENERIC_WRITE = 0x120116
@@ -96,11 +115,10 @@ if sys.platform == "win32":
     _FILE_OPEN = 1
     _FILE_CREATE = 2
     _FILE_OPEN_IF = 3
-    _FILE_OVERWRITE = 4
-    _FILE_OVERWRITE_IF = 5
     _FILE_DIRECTORY_FILE = 0x01
     _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
     _FILE_NON_DIRECTORY_FILE = 0x40
+    _FILE_OPEN_REPARSE_POINT = 0x00200000
     _STATUS_REPARSE_POINT_ENCOUNTERED = 0xC000050B
     _STATUS_STOPPED_ON_SYMLINK = 0x80000603
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
@@ -115,7 +133,7 @@ if sys.platform == "win32":
         attributes: int = 0,
         ignore_case: bool = False,
     ) -> int:
-        """One NtCreateFile call; a reparse point at ``name`` fails with ELOOP."""
+        """Open without following links, including when checking a reparse tag."""
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
         if length > 65535:
@@ -126,25 +144,42 @@ if sys.platform == "win32":
             ctypes.cast(buffer, wintypes.LPWSTR),
         )
         object_attributes = _ObjectAttributes(
-            ctypes.sizeof(_ObjectAttributes),
-            parent,
-            ctypes.pointer(name_string),
-            _OBJ_DONT_REPARSE | (_OBJ_CASE_INSENSITIVE if ignore_case else 0),
+            ctypes.sizeof(_ObjectAttributes), parent, ctypes.pointer(name_string)
         )
         handle = wintypes.HANDLE()
-        status = _create_file(
-            ctypes.byref(handle),
-            access,
-            ctypes.byref(object_attributes),
-            ctypes.byref(_IoStatusBlock()),
-            None,
-            attributes,
-            _FILE_SHARE_READ | _FILE_SHARE_WRITE,
-            disposition,
-            options | _FILE_SYNCHRONOUS_IO_NONALERT,
-            None,
-            0,
+
+        def create(*, reparse: bool) -> int:
+            object_attributes.attributes = _OBJ_CASE_INSENSITIVE if ignore_case else 0
+            desired_access = access
+            create_options = options | _FILE_SYNCHRONOUS_IO_NONALERT
+            if reparse:
+                desired_access |= _FILE_READ_ATTRIBUTES
+                create_options |= _FILE_OPEN_REPARSE_POINT
+            else:
+                object_attributes.attributes |= _OBJ_DONT_REPARSE
+            status: int = _create_file(
+                ctypes.byref(handle),
+                desired_access,
+                ctypes.byref(object_attributes),
+                ctypes.byref(_IoStatusBlock()),
+                None,
+                attributes,
+                _FILE_SHARE_READ | _FILE_SHARE_WRITE,
+                disposition,
+                create_options,
+                None,
+                0,
+            )
+            return status
+
+        status = create(reparse=False)
+        # Only a single name relative to an already-open parent is eligible:
+        # FILE_OPEN_REPARSE_POINT protects the final component, not ancestors.
+        retry = parent is not None and (
+            status & 0xFFFFFFFF == _STATUS_REPARSE_POINT_ENCOUNTERED
         )
+        if retry:
+            status = create(reparse=True)
         if status < 0:
             code = status & 0xFFFFFFFF
             if code in (_STATUS_REPARSE_POINT_ENCOUNTERED, _STATUS_STOPPED_ON_SYMLINK):
@@ -153,6 +188,25 @@ if sys.platform == "win32":
         value: int | None = handle.value
         if value is None:
             raise OSError(errno.EIO, "NtCreateFile returned no handle", name)
+        if retry:
+            # Check and use the same handle. Reopening by name after checking
+            # the tag could follow a link inserted in the meantime.
+            try:
+                info = _FileAttributeTagInfo()
+                if not _file_information(
+                    value,
+                    _FILE_ATTRIBUTE_TAG_INFO,
+                    ctypes.byref(info),
+                    ctypes.sizeof(info),
+                ):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                if info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and (
+                    is_reparse_link_tag(info.tag)
+                ):
+                    raise OSError(errno.ELOOP, "A link or junction is on the way", name)
+            except BaseException:
+                _close_handle(value)
+                raise
         return value
 
     def _drive_anchor(path: Path) -> str | None:
@@ -187,7 +241,7 @@ if sys.platform == "win32":
                 _create(
                     "\\??\\" + anchor,
                     None,
-                    access=_SYNCHRONIZE | _FILE_TRAVERSE,
+                    access=_FOLDER_ACCESS,
                     disposition=_FILE_OPEN,
                     options=_FILE_DIRECTORY_FILE,
                     ignore_case=True,
@@ -199,7 +253,7 @@ if sys.platform == "win32":
                     _create(
                         part,
                         handles[-1],
-                        access=_SYNCHRONIZE | _FILE_TRAVERSE,
+                        access=_FOLDER_ACCESS,
                         disposition=_FILE_OPEN_IF
                         if create_last and last
                         else _FILE_OPEN,
@@ -229,10 +283,8 @@ if sys.platform == "win32":
         truncating = bool(flags & os.O_TRUNC)
         if creating and flags & os.O_EXCL:
             disposition = _FILE_CREATE
-        elif creating:
-            disposition = _FILE_OVERWRITE_IF if truncating else _FILE_OPEN_IF
         else:
-            disposition = _FILE_OVERWRITE if truncating else _FILE_OPEN
+            disposition = _FILE_OPEN_IF if creating else _FILE_OPEN
         handle = _create(
             name,
             folder,
@@ -245,9 +297,17 @@ if sys.platform == "win32":
             ignore_case=True,
         )
         try:
-            return msvcrt.open_osfhandle(
+            fd = msvcrt.open_osfhandle(
                 handle, os.O_BINARY | (flags & (os.O_APPEND | os.O_WRONLY | os.O_RDWR))
             )
         except BaseException:
             _close_handle(handle)
             raise
+        # Do not truncate a reparse object before checking its tag.
+        try:
+            if truncating:
+                os.ftruncate(fd, 0)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd

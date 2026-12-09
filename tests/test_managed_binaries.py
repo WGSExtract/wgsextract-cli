@@ -8,10 +8,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.test_deps_manage import _runnable_dorado
+from wgsextract_cli.core import file_lock
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
@@ -97,7 +99,7 @@ def _unpin(folder: Path) -> None:
             os.chmod(path, stat.S_IRWXU)
 
 
-def test_an_install_waits_for_another_of_the_same_tool(dorado, capsys):
+def test_an_install_waits_for_another_of_the_same_tool(dorado, capsys, monkeypatch):
     """An install doesn't start while another holds the tool's lock; each
     install unpacks in its own folder, and leftovers of an interrupted one
     are swept."""
@@ -106,11 +108,23 @@ def test_an_install_waits_for_another_of_the_same_tool(dorado, capsys):
     (folder / ".unpacking-interrupted").mkdir(parents=True)
     (folder / f".old-{release.installed}-interrupted").mkdir()
     held, released = threading.Event(), []
+    install_found_lock_held = threading.Event()
+    read_text = Path.read_text
+
+    def reading(path: Path, *args: Any, **kwargs: Any) -> str:
+        # The install (on this thread) reads the lock it finds held.
+        if path.name == ".dorado.lock" and threading.current_thread() is main:
+            install_found_lock_held.set()
+        return read_text(path, *args, **kwargs)
+
+    main = threading.current_thread()
+    monkeypatch.setattr(Path, "read_text", reading)
+    monkeypatch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.01)
 
     def other_install() -> None:  # another process installing dorado
         with build_lock(str(jar_dir / ".dorado.lock")):
             held.set()
-            time.sleep(1.5)
+            assert install_found_lock_held.wait(timeout=30)
             released.append(time.monotonic())
 
     holder = threading.Thread(target=other_install)

@@ -835,7 +835,7 @@ test(
 
     await nav.getByRole("link", { name: "Installed programs", exact: true }).click();
     await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
-    assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
+    assert.equal(new URL(page.url()).pathname, "/next/programs");
     assert.equal(
       await nav.getByRole("link", { name: "Installed programs", exact: true }).getAttribute("aria-current"),
       "page"
@@ -847,7 +847,7 @@ test(
     for (const [hash, title] of [
       ["references/genomes", "Reference genomes"],
       ["references/data", "Reference data"],
-      ["tools/programs", "Installed programs"],
+      ["programs", "Installed programs"],
     ]) {
       await page.goto(`${url}/next/${hash}`);
       await page.getByRole("heading", { name: title, exact: true }).waitFor();

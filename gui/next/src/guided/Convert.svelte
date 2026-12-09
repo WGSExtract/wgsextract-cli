@@ -29,7 +29,7 @@
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
-  import { guidedFileHref, toolHrefFor } from "../routes/library/model.ts";
+  import { taskHref, toolTaskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
@@ -150,11 +150,11 @@
     selected = undefined;
     referenceOverride = undefined;
     const file = sourceFiles.find((item) => item.path === path);
-    if (person && file) navigate(guidedFileHref("convert", person, file));
+    if (person && file) navigate(taskHref("convert", { person, file }));
   }
 
   function toolLink(slug: string) {
-    return person && assignedFile ? toolHrefFor(slug, { person, file: assignedFile }) : `/next/tools/${slug}`;
+    return toolTaskHref(slug, person && assignedFile ? { person, file: assignedFile } : undefined);
   }
 
   $effect(() => {
@@ -194,7 +194,7 @@
       accepts={acceptsAlignment}
       label={message("next.ui.guided.convert.from")}
       hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
-      manualHref="/next/convert"
+      manualHref={taskHref("convert")}
     />
   </section>
 

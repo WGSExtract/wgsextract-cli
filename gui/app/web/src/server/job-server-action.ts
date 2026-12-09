@@ -4,7 +4,7 @@ import { parseResultDocument, type ResultDocumentSpec } from "../../../shared/re
 import type { ActionSpec, CommandContext, LooseRecord, RunProcess, ServerOperationSpec } from "../../../shared/types.js";
 import { contextWithFileState, runAction, type ActionEmit, type ActionRunResult } from "./action-runner.js";
 import { errorMessage } from "./errors.js";
-import { withJobSubmission } from "./job-admission-gate.js";
+import { acquireJobResultLease, withJobSubmission } from "./job-admission-gate.js";
 import { cancelJob, followJob, getJob, jobLog, startJob, type JobEvent, type JobServerAddress } from "./job-server-client.js";
 import type { JobServer } from "./job-server.js";
 import { TailBuffer } from "./tail-buffer.js";
@@ -50,14 +50,18 @@ export async function runActionPreferringServer(
         const parameters = renderedParameters(operation, await contextWithFileState(context, bundleRoot));
         const job = await startServerJob(jobServer, operation.operation, parameters, action.resultCard === true, emit, signal);
         if (job) {
-            return runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec, registerStop);
+            try {
+                return await runJob(job.address, job.id, `${operation.operation} ${JSON.stringify(parameters)}`, signal, emit, resultSpec, registerStop);
+            } finally {
+                job.releaseReader();
+            }
         }
     }
     return runAction(action, context, signal, bundleRoot, runProcess, emit, resultSpec);
 }
 
 /** Returns no job only when the server could not have accepted the submission. */
-async function startServerJob(jobServer: JobServer, operation: string, parameters: LooseRecord, card: boolean, emit: ActionEmit, signal?: AbortSignal): Promise<{ address: JobServerAddress; id: string } | undefined> {
+async function startServerJob(jobServer: JobServer, operation: string, parameters: LooseRecord, card: boolean, emit: ActionEmit, signal?: AbortSignal): Promise<{ address: JobServerAddress; id: string; releaseReader: () => void } | undefined> {
     const id = randomUUID();
     for (let attempt = 0; attempt < 2; attempt += 1) {
         const submission = await withJobSubmission(jobServer, async () => {
@@ -68,11 +72,12 @@ async function startServerJob(jobServer: JobServer, operation: string, parameter
             const network = await jobServer.networkMode?.();
             if (signal?.aborted) return undefined;
             const started = await startJob(address, jobID, operation, network ? { ...parameters, network } : parameters, card);
-            return { address, jobID, started };
+            const releaseReader = started.kind === "accepted" ? acquireJobResultLease(jobServer, address) : undefined;
+            return { address, jobID, started, releaseReader };
         }, { signal });
         if (!submission) return undefined;
-        const { address, jobID, started } = submission;
-        if (started.kind === "accepted") return { address, id: started.job.id };
+        const { address, jobID, started, releaseReader } = submission;
+        if (started.kind === "accepted") return { address, id: started.job.id, releaseReader: releaseReader ?? (() => {}) };
         if (started.kind === "blocked") throw new Error(started.reason);
         if (started.kind === "indeterminate") {
             console.warn(`Could not confirm submission for '${operation}': ${started.reason}`);

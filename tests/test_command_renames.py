@@ -8,7 +8,9 @@ import logging
 import os
 import re
 import shlex
+from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -17,6 +19,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
+from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
 from wgsextract_cli.cli import help as cli_help
 from wgsextract_cli.cli import parser as cli_parser
@@ -745,8 +748,23 @@ def test_migrate_paths_rewrites_phase2_reads_and_upgrades_v1_marker(
     assert subset_job["result"]["command"] == "reads subset"
 
 
+class _AnchoredPattern(NamedTuple):
+    """A pattern each of whose matches contains one of ``anchors``: text
+    without them is skipped instead of scanned."""
+
+    rx: re.Pattern[str]
+    anchors: tuple[str, ...]
+
+    def finditer(self, text: str) -> Iterator[re.Match[str]]:
+        if any(anchor in text for anchor in self.anchors):
+            yield from self.rx.finditer(text)
+
+
 def _retired_patterns() -> tuple[
-    re.Pattern[str], re.Pattern[str], re.Pattern[str], list[tuple[str, re.Pattern[str]]]
+    _AnchoredPattern,
+    _AnchoredPattern,
+    _AnchoredPattern,
+    list[tuple[str, re.Pattern[str]]],
 ]:
     unambiguous = [
         k
@@ -761,21 +779,27 @@ def _retired_patterns() -> tuple[
             return rf"(?<!health{re.escape(sep)}){re.escape(token)}"
         return re.escape(token)
 
-    cmd_rx = re.compile(
-        r"(?<![A-Za-z0-9_-])("
-        + "|".join(
-            _guard_new_prefix(k, " ")
-            for k in sorted(unambiguous, key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+    cmd_rx = _AnchoredPattern(
+        re.compile(
+            r"(?<![A-Za-z0-9_-])("
+            + "|".join(
+                _guard_new_prefix(k, " ")
+                for k in sorted(unambiguous, key=len, reverse=True)
+            )
+            + r")(?![A-Za-z0-9_/-])"
+        ),
+        tuple(unambiguous),
     )
-    op_rx = re.compile(
-        r"(?<![A-Za-z0-9_-])("
-        + "|".join(
-            _guard_new_prefix(k, "/")
-            for k in sorted(unambiguous_ops, key=len, reverse=True)
-        )
-        + r")(?![A-Za-z0-9_/-])"
+    op_rx = _AnchoredPattern(
+        re.compile(
+            r"(?<![A-Za-z0-9_-])("
+            + "|".join(
+                _guard_new_prefix(k, "/")
+                for k in sorted(unambiguous_ops, key=len, reverse=True)
+            )
+            + r")(?![A-Za-z0-9_/-])"
+        ),
+        tuple(unambiguous_ops),
     )
     phrase_parts = []
     for phrase in sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True):
@@ -793,7 +817,17 @@ def _retired_patterns() -> tuple[
             r"(?<![A-Za-z0-9_])(?:AlignParams|RealignParams|BasecallParams)(?![A-Za-z0-9_])",
         ]
     )
-    phrase_rx = re.compile("|".join(phrase_parts))
+    # A literal that each part above contains.
+    phrase_anchors = (
+        *_ENGLISH_PHRASE_COMMANDS,
+        "wgsextract ",
+        "/ops/",
+        "api.align",
+        "AlignParams",
+        "RealignParams",
+        "BasecallParams",
+    )
+    phrase_rx = _AnchoredPattern(re.compile("|".join(phrase_parts)), phrase_anchors)
 
     pair_rxs: list[tuple[str, re.Pattern[str]]] = []
     for old in sorted(RENAMED_COMMANDS):
@@ -873,51 +907,6 @@ def _split_shell_tokens(rest: str) -> list[str]:
         return [tok.strip("\"'") for tok in rest.split() if tok.strip("\"'")]
 
 
-def _extract_ps_array_tokens(text: str, open_paren_index: int) -> list[str]:
-    """Extract top-level elements of a PowerShell ``@(...)`` array literal."""
-    depth = 1
-    i = open_paren_index + 1
-    n = len(text)
-    tokens: list[str] = []
-    while i < n and depth > 0:
-        ch = text[i]
-        if ch in ("'", '"'):
-            quote = ch
-            j = i + 1
-            while j < n:
-                if quote == '"' and text[j] == "`" and j + 1 < n:
-                    j += 2
-                    continue
-                if text[j] == quote:
-                    if quote == "'" and j + 1 < n and text[j + 1] == "'":
-                        j += 2
-                        continue
-                    break
-                j += 1
-            if depth == 1:
-                tokens.append(text[i + 1 : j])
-            i = j + 1
-            continue
-        if ch == "(":
-            if depth == 1:
-                tokens.append("<expr>")
-            depth += 1
-            i += 1
-            continue
-        if ch == ")":
-            depth -= 1
-            i += 1
-            continue
-        if depth == 1 and ch == "$":
-            m = re.match(r"\$[A-Za-z0-9_]+", text[i:])
-            if m:
-                tokens.append(m.group(0))
-                i += len(m.group(0))
-                continue
-        i += 1
-    return tokens
-
-
 def _is_cli_caller_file(rel: str) -> bool:
     return (
         rel.endswith((".ps1", ".sh"))
@@ -944,12 +933,12 @@ def _scan_cli_caller_text(
 
     if rel.endswith(".ps1"):
         for m in _PS_WRAPPER_PREFIX_RX.finditer(text):
-            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            tokens = extract_ps_array_tokens(text, m.end() - 1)
             if "wgsextract" in tokens:
                 tokens = tokens[tokens.index("wgsextract") + 1 :]
             hits.update(_check_cli_argv(tokens, retired_top, global_val_opts))
         for m in _PS_ARRAY_START_RX.finditer(text):
-            tokens = _extract_ps_array_tokens(text, m.end() - 1)
+            tokens = extract_ps_array_tokens(text, m.end() - 1)
             if "wgsextract" in tokens:
                 after = tokens[tokens.index("wgsextract") + 1 :]
                 hits.update(_check_cli_argv(after, retired_top, global_val_opts))
@@ -1022,6 +1011,11 @@ def _find_retired_command_references(root: Path) -> list[str]:
             for m in phrase_rx.finditer(text):
                 hits.add(m.group(0))
             for label, rx in pair_rxs:
+                # Both quoted words must appear for the pattern to match.
+                if not all(
+                    f'"{word}"' in text or f"'{word}'" in text for word in label.split()
+                ):
+                    continue
                 for m in rx.finditer(text):
                     if label.startswith("panel "):
                         before = text[max(0, m.start() - 40) : m.start()]

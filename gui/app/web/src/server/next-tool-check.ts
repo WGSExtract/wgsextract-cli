@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { JobServer } from "./job-server.js";
-import { withJobSubmission } from "./job-admission-gate.js";
+import { acquireJobResultLease, withJobSubmission } from "./job-admission-gate.js";
 import { followJob, getJob, startJob } from "./job-server-client.js";
 import { nextLocalPath } from "./next-local-path.js";
 
@@ -64,14 +64,17 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
 export async function checkNextTools(server: JobServer | undefined, diagnostics = false) {
     if (!server) return { status: "runtime_unavailable" } as const;
     const signal = AbortSignal.timeout(45_000);
+    let releaseReader: (() => void) | undefined;
     try {
         const submitted = await withJobSubmission(server, async () => {
             const address = await server.address().catch(() => undefined);
             if (!address) return undefined;
             const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
-            return { address, started };
+            const lease = started.kind === "accepted" ? acquireJobResultLease(server, address) : undefined;
+            return { address, started, releaseReader: lease };
         }, { signal });
         if (!submitted) return { status: "runtime_unavailable" } as const;
+        releaseReader = submitted.releaseReader;
         const { address, started } = submitted;
         if (started.kind !== "accepted") return { status: "check_rejected" } as const;
         await followJob(address, started.job.id, () => {}, signal);
@@ -86,6 +89,8 @@ export async function checkNextTools(server: JobServer | undefined, diagnostics 
         return { status: "ok", cliVersion, tools } as const;
     } catch {
         return { status: signal.aborted ? "check_timed_out" : "check_failed" } as const;
+    } finally {
+        releaseReader?.();
     }
 }
 

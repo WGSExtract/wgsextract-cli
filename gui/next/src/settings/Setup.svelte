@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../tasks/routes.ts";
   import { File } from "@lucide/svelte";
   import { tick } from "svelte";
   import Logo from "../logo.svg";
@@ -71,7 +72,7 @@
         revision={settings.workspaceRevision}
         class="setup-tool-check"
       >
-        <a class="ui-button" data-size="small" href="/next/tools/programs">{t.manageOptionalTools}</a>
+        <a class="ui-button" data-size="small" href="/next/programs">{t.manageOptionalTools}</a>
       </ToolCheck>
     </li>
     <li>
@@ -87,7 +88,7 @@
         bind:this={continueLink}
         class="ui-button"
         data-kind="primary"
-        href={hasAlignment ? "/next/tools/file-info" : "/next/"}
+        href={hasAlignment ? toolTaskHref("file-info") : "/next/"}
       >
         {#if hasAlignment}<File size={16} aria-hidden="true" />{t.continueAlignment}{:else}{t.library}{/if}
       </a>

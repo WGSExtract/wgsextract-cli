@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from importlib.util import resolve_name
 from pathlib import Path
+from typing import Any
 
+from scripts.ci_scan_cache import digest, shared_entries
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
@@ -35,11 +38,13 @@ CI_TESTS = (
     "tests/test_ci_bugfix_verdict.py",
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
+    "tests/test_ci_scan_cache.py",
     "tests/test_ci_selection.py",
     "tests/test_ci_repository_paths.py",
     "tests/test_check_test_locators.py",
     "tests/test_ci_pr_metadata.py",
     "tests/test_github_actions_policy.py",
+    "tests/test_macos_runner_policy.py",
     "tests/test_ci_installlab_apt.py",
     "tests/test_ci_codeql_scope_policy.py",
     "tests/test_ci_main_dedupe_policy.py",
@@ -74,7 +79,9 @@ CI_TESTS = (
     "tests/test_maintainer_downloads.py",
     NATIVE_UPSTREAM_TEST,
 )
-CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
+CI_TEST_HELPERS = frozenset(
+    {"tests/ci_certify_helpers.py", "tests/ci_routing_helpers.py"}
+)
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
 REMOTE_CERTIFICATION_TEST = "tests/test_ci_certify_remote.py"
 REMOTE_CERTIFICATION_INPUTS = {
@@ -143,6 +150,238 @@ def _call_argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
     return next((arg.value for arg in call.keywords if arg.arg == keyword), None)
 
 
+# One module's import facts, independent of which other modules exist:
+# (kind, value) operations replayed against a checkout's module set, and the
+# string constants that ci_moves checks for renamed modules. Kinds: "statement"
+# (import statements), "import" (literal dynamic imports), "reference" (patch
+# targets and similar), "registry" (all-or-nothing registration targets) and
+# "unsafe" (an import the scan cannot resolve).
+FileScan = dict[str, list[Any]]
+# Scans depend on this file and on the Python version's ast.
+_SCANNER = Path(__file__).read_bytes() + sys.version.encode()
+
+
+def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
+    package = name if is_package else name.rpartition(".")[0]
+    ops: dict[tuple[str, str | tuple[str, ...]], None] = {}
+
+    def add(kind: str, value: str | tuple[str, ...] = "") -> None:
+        ops[(kind, value)] = None
+
+    strings: set[str] = set()
+    nodes = list(ast.walk(tree))
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
+    builtin_names = {"__import__"}
+    dynamic_names: set[str] = set()
+    lazy_names = {"command_handler"}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            dynamic_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "import_module"
+            )
+        if isinstance(node, ast.ImportFrom) and node.module == "builtins":
+            builtin_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "__import__"
+            )
+        if isinstance(node, ast.ImportFrom) and node.module == LAZY_LOADER:
+            lazy_names.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "command_handler"
+            )
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add("statement", alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            prefix = node.module or ""
+            if node.level:
+                parts = package.split(".")
+                prefix = ".".join(parts[: len(parts) - node.level + 1])
+                if node.module:
+                    prefix += "." + node.module
+            add("statement", prefix)
+            for alias in node.names:
+                add("statement", f"{prefix}.{alias.name}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            strings.add(node.value)
+            # Patch targets and subprocess -m are useful, but not proof of an import.
+            if node.value.startswith(APP_PREFIX):
+                add("reference", node.value)
+            if (
+                name.startswith("tests.")
+                and node.value
+                in {
+                    "wgsextract",
+                    "wgsextract-cli",
+                    "wgsextract_cli",
+                }
+                and isinstance(parents.get(node), (ast.List, ast.Tuple))
+            ):
+                add("reference", CLI_MAIN)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
+                isinstance(func, ast.Attribute) and func.attr == "__import__"
+            )
+            dynamic = (
+                builtin
+                or (isinstance(func, ast.Name) and func.id in dynamic_names)
+                or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+            )
+            lazy = isinstance(func, ast.Name) and func.id in lazy_names
+            if not (dynamic or lazy):
+                continue
+            if builtin and (level := _call_argument(node, 4, "level")) is not None:
+                if not (isinstance(level, ast.Constant) and level.value == 0):
+                    add("unsafe")
+                    continue
+            argument = _call_argument(node, 0, "module" if lazy else "name")
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                target = argument.value
+                if argument.value.startswith("."):
+                    supplied = _call_argument(node, 1, "package")
+                    if isinstance(supplied, ast.Constant) and isinstance(
+                        supplied.value, str
+                    ):
+                        anchor = supplied.value
+                    elif (
+                        isinstance(supplied, ast.Name) and supplied.id == "__package__"
+                    ):
+                        anchor = package
+                    else:
+                        add("unsafe")
+                        continue
+                    try:
+                        target = resolve_name(target, anchor)
+                    except ImportError:
+                        add("unsafe")
+                        continue
+                add("import", target)
+                if (
+                    builtin
+                    and (names := _call_argument(node, 3, "fromlist")) is not None
+                ):
+                    if isinstance(names, ast.Constant) and names.value is None:
+                        continue
+                    if not isinstance(names, (ast.List, ast.Tuple)):
+                        add("unsafe")
+                        continue
+                    for item in names.elts:
+                        if (
+                            isinstance(item, ast.Constant)
+                            and isinstance(item.value, str)
+                            and item.value != "*"
+                        ):
+                            add("import", f"{target}.{item.value}")
+                        else:
+                            add("unsafe")
+            elif name == LAZY_LOADER:
+                # Resolved at command_handler call sites, not on this shared
+                # execution wrapper (which must not depend on every command).
+                if not (
+                    isinstance(argument, ast.Attribute)
+                    and isinstance(argument.value, ast.Name)
+                    and argument.value.id == "self"
+                    and argument.attr == "_module"
+                ):
+                    add("unsafe")
+            elif name == COMMAND_REGISTRY:
+                targets = registry_targets(tree, argument)
+                if targets is None:
+                    add("unsafe")
+                else:
+                    add("registry", targets)
+            else:
+                add("unsafe")
+    return {
+        "ops": [[kind, value] for kind, value in ops],
+        "strings": sorted(strings),
+    }
+
+
+def registry_targets(
+    tree: ast.Module, argument: ast.AST | None
+) -> tuple[str, ...] | None:
+    """Resolve #804's finite CommandRegistration comprehension explicitly."""
+    if not (
+        isinstance(argument, ast.JoinedStr)
+        and len(argument.values) == 2
+        and isinstance(argument.values[0], ast.Constant)
+        and argument.values[0].value == REGISTRATION_PREFIX
+        and isinstance(argument.values[1], ast.FormattedValue)
+        and isinstance(argument.values[1].value, ast.Attribute)
+        and ast.unparse(argument.values[1].value) == "self.module"
+    ):
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.GeneratorExp):
+            continue
+        if not (
+            isinstance(node.elt, ast.Call)
+            and isinstance(node.elt.func, ast.Name)
+            and node.elt.func.id == "CommandRegistration"
+            and node.elt.args
+            and isinstance(node.elt.args[0], ast.Name)
+            and len(node.generators) == 1
+        ):
+            continue
+        generator = node.generators[0]
+        if (
+            not isinstance(generator.target, ast.Name)
+            or generator.target.id != node.elt.args[0].id
+            or generator.ifs
+            or not isinstance(generator.iter, (ast.Tuple, ast.List))
+        ):
+            return None
+        targets = []
+        for item in generator.iter.elts:
+            if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+                return None
+            targets.append(REGISTRATION_PREFIX + item.value)
+        return tuple(targets)
+    return None
+
+
+def _scan_files(files: dict[str, Path]) -> dict[str, FileScan | None]:
+    """Scan each file once per content; None marks an unreadable module."""
+    keys: dict[str, str] = {}
+    sources: dict[str, bytes] = {}
+    scans: dict[str, FileScan | None] = {}
+    for name, file in files.items():
+        try:
+            sources[name] = file.read_bytes()
+        except OSError:
+            scans[name] = None
+            continue
+        package = b"1" if file.name == "__init__.py" else b"0"
+        keys[name] = digest(_SCANNER, name.encode(), package, sources[name])
+
+    def build(missing: set[str]) -> dict[str, FileScan | None]:
+        built: dict[str, FileScan | None] = {}
+        for name, key in keys.items():
+            if key not in missing or key in built:
+                continue
+            try:
+                # As Path.read_text: UTF-8 with universal newlines.
+                text = sources[name].decode("utf-8")
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+                built[key] = scan_module(
+                    name, files[name].name == "__init__.py", ast.parse(text)
+                )
+            except (SyntaxError, ValueError):
+                built[key] = None
+        return built
+
+    entries = shared_entries("file-scans", set(keys.values()), build)
+    scans.update((name, entries[key]) for name, key in keys.items())
+    return scans
+
+
 class ImportGraph:
     """Module edges include package initializers and literal lazy registries."""
 
@@ -160,19 +399,25 @@ class ImportGraph:
         self.fixture_cache: dict[tuple[Path, bool], set[str]] = {}
         self.reach_cache: dict[tuple[str, bool], frozenset[str]] = {}
         self.unsafe: set[str] = set()
+        self.scans: dict[str, FileScan | None] = {}
+        if parse is None:
+            self.scans = _scan_files(self.files)
         for name, file in self.files.items():
             try:
-                tree = (
-                    parse(file)
-                    if parse
-                    else ast.parse(file.read_text(encoding="utf-8"))
-                )
-                imports, references = self.imports(name, tree)
-                self.import_edges[name] = imports
-                self.edges[name] = imports | references
+                if parse is not None:
+                    self.scans[name] = scan_module(
+                        name, file.name == "__init__.py", parse(file)
+                    )
             except (SyntaxError, ValueError, OSError):
+                self.scans[name] = None
+            scan = self.scans[name]
+            if scan is None:
                 self.edges[name] = set()
                 self.unsafe.add(name)
+                continue
+            imports, references = self.resolve(name, file, scan)
+            self.import_edges[name] = imports
+            self.edges[name] = imports | references
 
     @staticmethod
     def checkout_files(root: Path) -> dict[str, Path]:
@@ -203,194 +448,24 @@ class ImportGraph:
             if ".".join(parts[:length]) in self.files
         }
 
-    def imports(self, name: str, tree: ast.Module) -> tuple[set[str], set[str]]:
-        file = self.files[name]
+    def resolve(
+        self, name: str, file: Path, scan: FileScan
+    ) -> tuple[set[str], set[str]]:
+        """Replay a module's scan against this checkout's modules."""
         package = name if file.name == "__init__.py" else name.rpartition(".")[0]
         result = self.module(package) - {name}
         references: set[str] = set()
-        nodes = list(ast.walk(tree))
-        parents = {
-            child: node for node in nodes for child in ast.iter_child_nodes(node)
-        }
-        builtin_names = {"__import__"}
-        dynamic_names: set[str] = set()
-        lazy_names = {"command_handler"}
-        for node in nodes:
-            if isinstance(node, ast.ImportFrom) and node.module == "importlib":
-                dynamic_names.update(
-                    alias.asname or alias.name
-                    for alias in node.names
-                    if alias.name == "import_module"
-                )
-            if isinstance(node, ast.ImportFrom) and node.module == "builtins":
-                builtin_names.update(
-                    alias.asname or alias.name
-                    for alias in node.names
-                    if alias.name == "__import__"
-                )
-            if isinstance(node, ast.ImportFrom) and node.module == LAZY_LOADER:
-                lazy_names.update(
-                    alias.asname or alias.name
-                    for alias in node.names
-                    if alias.name == "command_handler"
-                )
-        for node in nodes:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    result.update(self.module(alias.name))
-            elif isinstance(node, ast.ImportFrom):
-                prefix = node.module or ""
-                if node.level:
-                    parts = package.split(".")
-                    prefix = ".".join(parts[: len(parts) - node.level + 1])
-                    if node.module:
-                        prefix += "." + node.module
-                result.update(self.module(prefix))
-                for alias in node.names:
-                    result.update(self.module(f"{prefix}.{alias.name}"))
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                # Patch targets and subprocess -m are useful, but not proof of an import.
-                if node.value.startswith(APP_PREFIX):
-                    references.update(self.module(node.value))
-                if (
-                    name.startswith("tests.")
-                    and node.value
-                    in {
-                        "wgsextract",
-                        "wgsextract-cli",
-                        "wgsextract_cli",
-                    }
-                    and isinstance(parents.get(node), (ast.List, ast.Tuple))
-                ):
-                    references.update(self.module(CLI_MAIN))
-            elif isinstance(node, ast.Call):
-                func = node.func
-                builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
-                    isinstance(func, ast.Attribute) and func.attr == "__import__"
-                )
-                dynamic = (
-                    builtin
-                    or (isinstance(func, ast.Name) and func.id in dynamic_names)
-                    or (
-                        isinstance(func, ast.Attribute) and func.attr == "import_module"
-                    )
-                )
-                lazy = isinstance(func, ast.Name) and func.id in lazy_names
-                if not (dynamic or lazy):
-                    continue
-                if builtin and (level := _call_argument(node, 4, "level")) is not None:
-                    if not (isinstance(level, ast.Constant) and level.value == 0):
-                        self.unsafe.add(name)
-                        continue
-                argument = _call_argument(node, 0, "module" if lazy else "name")
-                if isinstance(argument, ast.Constant) and isinstance(
-                    argument.value, str
-                ):
-                    target = argument.value
-                    if argument.value.startswith("."):
-                        supplied = _call_argument(node, 1, "package")
-                        if isinstance(supplied, ast.Constant) and isinstance(
-                            supplied.value, str
-                        ):
-                            anchor = supplied.value
-                        elif (
-                            isinstance(supplied, ast.Name)
-                            and supplied.id == "__package__"
-                        ):
-                            anchor = package
-                        else:
-                            self.unsafe.add(name)
-                            continue
-                        try:
-                            target = resolve_name(target, anchor)
-                        except ImportError:
-                            self.unsafe.add(name)
-                            continue
+        for kind, value in scan["ops"]:
+            if kind in {"statement", "import"}:
+                result.update(self.module(value))
+            elif kind == "reference":
+                references.update(self.module(value))
+            elif kind == "registry" and all(target in self.files for target in value):
+                for target in value:
                     result.update(self.module(target))
-                    if (
-                        builtin
-                        and (names := _call_argument(node, 3, "fromlist")) is not None
-                    ):
-                        if isinstance(names, ast.Constant) and names.value is None:
-                            continue
-                        if not isinstance(names, (ast.List, ast.Tuple)):
-                            self.unsafe.add(name)
-                            continue
-                        for item in names.elts:
-                            if (
-                                isinstance(item, ast.Constant)
-                                and isinstance(item.value, str)
-                                and item.value != "*"
-                            ):
-                                result.update(self.module(f"{target}.{item.value}"))
-                            else:
-                                self.unsafe.add(name)
-                elif name == LAZY_LOADER:
-                    # Resolved at command_handler call sites, not on this shared
-                    # execution wrapper (which must not depend on every command).
-                    if not (
-                        isinstance(argument, ast.Attribute)
-                        and isinstance(argument.value, ast.Name)
-                        and argument.value.id == "self"
-                        and argument.attr == "_module"
-                    ):
-                        self.unsafe.add(name)
-                elif name == COMMAND_REGISTRY:
-                    targets = self.registry_targets(tree, argument)
-                    if targets is None:
-                        self.unsafe.add(name)
-                    else:
-                        result.update(targets)
-                else:
-                    self.unsafe.add(name)
+            else:
+                self.unsafe.add(name)
         return result, references
-
-    def registry_targets(
-        self, tree: ast.Module, argument: ast.AST | None
-    ) -> set[str] | None:
-        """Resolve #804's finite CommandRegistration comprehension explicitly."""
-        if not (
-            isinstance(argument, ast.JoinedStr)
-            and len(argument.values) == 2
-            and isinstance(argument.values[0], ast.Constant)
-            and argument.values[0].value == REGISTRATION_PREFIX
-            and isinstance(argument.values[1], ast.FormattedValue)
-            and isinstance(argument.values[1].value, ast.Attribute)
-            and ast.unparse(argument.values[1].value) == "self.module"
-        ):
-            return None
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.GeneratorExp):
-                continue
-            if not (
-                isinstance(node.elt, ast.Call)
-                and isinstance(node.elt.func, ast.Name)
-                and node.elt.func.id == "CommandRegistration"
-                and node.elt.args
-                and isinstance(node.elt.args[0], ast.Name)
-                and len(node.generators) == 1
-            ):
-                continue
-            generator = node.generators[0]
-            if (
-                not isinstance(generator.target, ast.Name)
-                or generator.target.id != node.elt.args[0].id
-                or generator.ifs
-                or not isinstance(generator.iter, (ast.Tuple, ast.List))
-            ):
-                return None
-            targets = set()
-            for item in generator.iter.elts:
-                if not isinstance(item, ast.Constant) or not isinstance(
-                    item.value, str
-                ):
-                    return None
-                target = REGISTRATION_PREFIX + item.value
-                if target not in self.files:
-                    return None
-                targets.update(self.module(target))
-            return targets
-        return None
 
     def reaches(self, name: str, *, imports_only: bool = False) -> frozenset[str]:
         key = (name, imports_only)
@@ -466,6 +541,16 @@ def selection_context(root: Path) -> SelectionContext:
     )
 
 
+@cache
+def _glob_inputs(root: Path) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Test inputs that can match other paths; the rest match only themselves."""
+    return tuple(
+        (pattern, readers)
+        for pattern, readers in test_inputs(root).items()
+        if any(character in pattern for character in "*?[")
+    )
+
+
 def select_tests(
     paths: list[str], *, repository: Path = ROOT, known_only: bool = False
 ) -> list[str] | str:
@@ -517,7 +602,10 @@ def select_tests(
             return "all"
         readers = {
             test
-            for pattern, modules in inputs.items()
+            for pattern, modules in (
+                *([(path, inputs[path])] if path in inputs else []),
+                *_glob_inputs(root),
+            )
             if path == pattern or fnmatch.fnmatchcase(path, pattern)
             for test in modules
             if ci_path(path)

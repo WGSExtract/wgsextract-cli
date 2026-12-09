@@ -216,7 +216,14 @@ test(
     await page.getByText("Compare read patterns", { exact: true }).click();
     await page.getByText("Only one strand", { exact: true }).waitFor();
     await page.getByRole("link", { name: "Variant table", exact: true }).click();
-    await page.getByRole("heading", { name: "Variant table", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Choose what to do" })
+        .getByRole("link", { name: "Variant table", exact: true })
+        .getAttribute("aria-current"),
+      "page"
+    );
     await page.goBack();
     await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
     const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
@@ -227,7 +234,14 @@ test(
 
     await page.goto(`${url}/next/learn/health/try-it`);
     await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
-    await page.getByRole("heading", { name: "ClinVar", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Choose what to do" })
+        .getByRole("link", { name: "ClinVar", exact: true })
+        .getAttribute("aria-current"),
+      "page"
+    );
 
     await page.goto(`${url}/next/learn`);
     await page.getByRole("button", { name: "H600 Project wiki" }).click();
@@ -263,7 +277,7 @@ test(
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-    await page.goto(`${url}/next/tools/clinvar`);
+    await page.goto(`${url}/next/task/annotate`);
     const help = page.getByText("What is this for?", { exact: true });
     const lesson = page.getByRole("link", { name: "Read the lesson", exact: true });
     await help.waitFor();

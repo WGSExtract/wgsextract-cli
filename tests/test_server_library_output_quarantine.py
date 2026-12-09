@@ -16,6 +16,14 @@ from typing import Any
 
 import pytest
 
+from tests.library_output_quarantine_helpers import (
+    _MACOS_ACL,
+    _OTHERS_MAY_CHANGE,
+    _add_acl_entry,
+    _delete,
+    _leave_in_quarantine,
+    _make_file,
+)
 from wgsextract_cli.server import library_output_quarantine
 from wgsextract_cli.server.library import _id, file_stamp
 from wgsextract_cli.server.library_browse import _directory
@@ -27,28 +35,6 @@ from wgsextract_cli.server.library_outputs import (
 )
 from wgsextract_cli.server.operations import PathGuard, RequestError
 from wgsextract_cli.server.transport import LibraryFile
-
-
-def _make_file(path: Path, data: bytes) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return path
-
-
-def _leave_in_quarantine(root: Path, folder: Path, name: str, data: bytes) -> Path:
-    """Leave ``name`` in a slot, as a deletion interrupted after its move would.
-
-    The slot comes from ``quarantine_slot``, so its owner and permissions are
-    the ones a real deletion gives it on each platform.
-    """
-    parts = folder.relative_to(root).parts
-    with (
-        _directory(root, parts, pin=False) as parent,
-        library_output_quarantine.quarantine_slot(parent, root, parts) as slot,
-    ):
-        left = slot.path / name
-        left.write_bytes(data)
-    return left
 
 
 def _swap(path: Path, data: bytes) -> None:
@@ -98,11 +84,6 @@ def _hold_slot_like_windows(monkeypatch: pytest.MonkeyPatch) -> None:
             yield held
 
     monkeypatch.setattr(library_output_quarantine, "quarantine_slot", slot)
-
-
-def _delete(path: Path, guard: PathGuard) -> None:
-    verified = verify_regular_file_in_root(path, guard)
-    unlink_verified_file(verified, guard, expected_stamp=file_stamp(verified.info))
 
 
 def test_2252_normal_deletion_removes_file_and_leaves_no_quarantine(
@@ -421,14 +402,6 @@ def test_2252_writable_slot_is_never_restored_from(
     assert not left.exists()
 
 
-_MACOS_ACL = pytest.mark.skipif(sys.platform != "darwin", reason="macOS extended ACLs")
-_OTHERS_MAY_CHANGE = "everyone allow list,search,add_file,add_subdirectory,delete_child"
-
-
-def _add_acl_entry(path: Path, entry: str) -> None:
-    subprocess.run(["chmod", "+a", entry, str(path)], check=True)
-
-
 def _acl_entries(path: Path) -> list[str]:
     """The ACL entries ``ls -led`` lists for ``path``, one per line."""
     listing = subprocess.run(
@@ -479,6 +452,8 @@ def test_2374_acl_writable_quarantine_is_refused_and_never_restored_from(
 
     assert (error.value.status, error.value.code) == (500, "delete_failed")
     assert "other users can change it" in str(error.value)
+    assert "Wait for any other deletions in this folder to finish" in str(error.value)
+    assert "delete it yourself" not in str(error.value)
     assert str(quarantine) in caplog.text
     assert not (folder / "planted.bam").exists()
     assert planted.read_bytes() == b"planted"

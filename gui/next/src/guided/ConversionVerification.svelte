@@ -4,6 +4,7 @@
   import { isActive, makeJobId } from "./convert-jobs.ts";
   import { jobLink } from "./operations.ts";
   import {
+    canRetryMove,
     followUpKey,
     knownNoMove,
     moveOp,
@@ -34,9 +35,7 @@
   const recovery = $derived(
     verificationId && evidence ? readRecovery(movedJob, verificationId, evidence.source.path) : undefined
   );
-  const moveRetry = $derived(
-    move?.state === "refused" && ["busy", "in_use", "workspace_busy", "job_server_unavailable"].includes(move.code)
-  );
+  const moveRetry = $derived(canRetryMove(move));
   const staleReceipt = $derived(move?.state === "refused" && move.code === "verification_required");
   const unusableConversion = $derived(
     [

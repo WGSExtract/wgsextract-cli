@@ -132,8 +132,16 @@ test("#2287: navigation, workspace, setup and starter-reference names are user-f
     "next.jobs.task.depsList",
     "next.access.viewer.problems.headerToolMissing",
   ];
-  for (const locale of ["en", "de", "fr", "pt-BR"] as const) {
+  for (const [locale, tasks, jobs] of [
+    ["en", "Tasks", "Jobs"],
+    ["de", "Aufgaben", "Aufträge"],
+    ["fr", "Tâches", "Travaux"],
+    ["pt-BR", "Tarefas", "Trabalhos"],
+  ] as const) {
     setLocale(locale);
+    assert.equal(message("next.shell.allTools"), tasks);
+    assert.equal(message("next.shell.jobs"), jobs);
+    assert.equal(message("next.jobs.jobs"), jobs);
     const seenSidebar = new Map<string, string>();
     for (const key of sidebarKeys) {
       const label = message(key).trim().toLocaleLowerCase(locale);
