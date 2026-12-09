@@ -302,8 +302,9 @@ def run_pharmcat(params: HealthPgxParams) -> None:
     # tell it either way.
     build = (dfasta_build if is_dfasta else get_vcf_build(input_vcf)) or lib.build
     if build and "38" not in build:
+        kind_label = "dFASTA" if is_dfasta else "VCF"
         raise WGSExtractError(
-            f"PharmCAT needs a GRCh38 VCF or dFASTA; {input_vcf} is {build}."
+            f"PharmCAT needs a GRCh38 {kind_label}; {input_vcf} is {build}."
         )
     directory = pharmcat_directory(params, lib)
     python = _python(directory)
