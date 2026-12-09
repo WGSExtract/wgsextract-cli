@@ -19,6 +19,7 @@
     origin,
     api,
     disabled = false,
+    onApproving,
     onStarted,
     onDownloaded,
   }: {
@@ -30,6 +31,7 @@
     origin?: SubmissionOrigin;
     api?: JobsApi;
     disabled?: boolean;
+    onApproving?: () => void;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
   } = $props();
@@ -86,7 +88,9 @@
                   {origin}
                   {api}
                   {disabled}
+                  diagnostics={checked.diagnostics}
                   primary={item.severity !== "warning"}
+                  {onApproving}
                   {onStarted}
                   onInteractionChange={check.downloadInteractionChanged}
                   onDownloaded={() => {

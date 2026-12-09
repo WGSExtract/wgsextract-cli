@@ -14,6 +14,7 @@
     detail,
     error,
     diagnostic,
+    diagnostics,
     op,
     params,
     origin,
@@ -29,6 +30,7 @@
     detail?: string;
     error?: string;
     diagnostic?: Partial<Diagnostic>;
+    diagnostics?: readonly Diagnostic[];
     op: string;
     params?: Params;
     origin?: SubmissionOrigin;
@@ -59,6 +61,7 @@
       {origin}
       {api}
       {disabled}
+      {diagnostics}
       primary
       {onStarted}
       {onDownloaded}

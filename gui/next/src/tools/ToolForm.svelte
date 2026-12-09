@@ -878,6 +878,7 @@
           detail={blocked || message || incomplete || estimates || undefined}
           error={message}
           diagnostic={blockingDiagnostic ?? preflightError}
+          diagnostics={plan?.diagnostics}
           {op}
           {...downloadProps}
         />
