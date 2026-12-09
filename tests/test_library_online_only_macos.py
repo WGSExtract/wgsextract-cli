@@ -19,7 +19,7 @@ import pytest
 from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
-from tests.test_shared_library_mygenomes import _inventory, _vcf
+from tests.test_shared_library_mygenomes import _inventory, _raw, _vcf
 from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
 from wgsextract_cli.commands.mygenomes import run_import
 from wgsextract_cli.core import dataless_io, paths
@@ -378,6 +378,65 @@ def test_dataless_io_does_not_load_the_policy_on_other_platforms(
     with dataless_io.without_dataless_materialization():
         assert mac_thread_io_policy.current() == 2
     mac_thread_io_policy.loader.assert_not_called()
+
+
+def test_get_library_keeps_a_catalogued_file_evicted_after_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    managed = tmp_path / "managed"
+    sample = _raw(tmp_path / "intake" / "sample.txt").resolve()
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    # The external file is found only by loading the My Genomes catalog.
+    with _serve(tmp_path, [managed], mygenomes_root=managed) as client:
+        [person] = _inventory(client)["people"]
+        [file] = person["files"]
+        assert file["name"] == sample.name
+        assert file["status"] == "online_only"
+
+    assert attempts
+
+
+def test_get_library_keeps_a_catalogued_fastq_evicted_before_readiness_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    managed = tmp_path / "managed"
+    intake = tmp_path / "intake"
+    intake.mkdir()
+    sample = (intake / "sample.fastq").resolve()
+    sample.write_bytes(b"@read\nACGT\n+\nIIII\n")
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    with _serve(
+        tmp_path, [managed], browse_roots=[intake], mygenomes_root=managed
+    ) as client:
+        [person] = _inventory(client)["people"]
+        [file] = person["files"]
+        assert file["name"] == sample.name
+        assert file["status"] == "online_only"
+
+    assert attempts == [sample]
+
+
+def test_catalogued_allowed_paths_does_not_materialize_a_file_evicted_after_stat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    managed = tmp_path / "managed"
+    sample = _raw(tmp_path / "intake" / "sample.txt").resolve()
+    entry = create_entry("Alice", "genome", managed)
+    add_files(entry, [catalog_file(sample, managed)])
+    entry.save()
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    assert library_mygenomes.catalogued_allowed_paths(managed) == {str(sample)}
+    assert attempts == [sample]
+    assert mac_thread_io_policy.current() == 2
 
 
 def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(

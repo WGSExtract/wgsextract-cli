@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, TypedDict
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
@@ -128,6 +130,10 @@ def _assignment_selection(
             chosen = genome_selection(scope, root_id, relative)
         except RequestError:
             continue
+        except OSError as error:
+            if dataless_read_refused(error):
+                continue
+            raise
         if chosen.path == path and file_stamp(chosen.info) == stamp:
             return LibrarySelection(
                 root=root_id, path=relative, file_version=chosen.file_version
@@ -154,6 +160,7 @@ def _attach_person_folders(
                 person["avatar"] = photo.to_wire()
 
 
+@without_dataless_materialization()
 def resolve_scan(
     scanned: LibraryScan,
     registry: Registry,
@@ -401,6 +408,7 @@ def combine_library(
     return library
 
 
+@without_dataless_materialization()
 def enrich_snapshot(
     library: Library,
     scanned: LibraryScan,

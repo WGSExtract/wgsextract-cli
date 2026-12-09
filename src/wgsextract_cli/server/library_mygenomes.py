@@ -16,9 +16,12 @@ import threading
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import (
     CatalogFile,
@@ -44,7 +47,7 @@ from .operations import PathGuard
 from .transport import LibraryFile
 
 if TYPE_CHECKING:
-    from .library import LibraryScan
+    from .library import FileKind, LibraryScan
     from .library_registry import Registry
 
 
@@ -196,6 +199,7 @@ class CatalogSnapshot:
     ] = field(default_factory=list)
 
 
+@without_dataless_materialization()
 def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSnapshot:
     """Read My Genomes entries without mutating disk."""
     canon_root = canonical_dir(mygenomes_root)
@@ -221,7 +225,9 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
         snapshot.active_people.add(person_id)
         workspace = _workspace(folder, guard, read_facts=True)
         snapshot.folder_entries.append((folder, person_id, entry, workspace))
-        resolved_files: list[tuple[CatalogFile, Path, os.stat_result, Any]] = []
+        resolved_files: list[
+            tuple[CatalogFile, Path, os.stat_result, FileKind, bool]
+        ] = []
         for catalog_entry in entry.files:
             if catalog_entry.role not in _GENOME_ROLES:
                 continue
@@ -239,28 +245,34 @@ def load_mygenomes_catalog(mygenomes_root: Path, guard: PathGuard) -> CatalogSna
                     and microarray_vendor(canon_path) is not None
                 ):
                     kind = "RAW"
-                if kind is None or (
+                if (
                     not online_only
                     and kind == "RAW"
                     and _header_only(canon_path, info.st_size)
                 ):
                     continue
-            except OSError:
-                continue
-            resolved_files.append((catalog_entry, canon_path, info, kind))
+            except OSError as error:
+                if not dataless_read_refused(error):
+                    continue
+                online_only = True
+                kind = _kind(canon_path, allow_read=False)
+            if kind is not None:
+                resolved_files.append(
+                    (catalog_entry, canon_path, info, kind, online_only)
+                )
         external_parents = {
             canon_path.parent
-            for _, canon_path, _, _ in resolved_files
+            for _, canon_path, _, _, _ in resolved_files
             if not canon_path.is_relative_to(folder)
         }
-        for catalog_entry, canon_path, info, kind in resolved_files:
+        for catalog_entry, canon_path, info, kind, online_only in resolved_files:
             file_id = _id(canon_path)
             file = LibraryFile(
                 id=file_id,
                 name=canon_path.name,
                 kind=kind,
                 size_bytes=info.st_size,
-                status="online_only" if is_cloud_offline(info) else "ready",
+                status="online_only" if online_only else "ready",
                 origin=catalog_entry.origin,
             )
             if canon_path.is_relative_to(folder):
@@ -297,6 +309,7 @@ _INDEX_SUFFIXES: dict[str, tuple[str, ...]] = {
 }
 
 
+@without_dataless_materialization()
 def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
     """Exact local file paths (and adjacent index paths) catalogued in ``mygenomes_root``."""
     canon_root = canonical_dir(mygenomes_root)
@@ -327,8 +340,10 @@ def catalogued_allowed_paths(mygenomes_root: Path) -> frozenset[str]:
                     and microarray_vendor(canon_path) is not None
                 ):
                     kind = "RAW"
-            except OSError:
-                continue
+            except OSError as error:
+                if not dataless_read_refused(error):
+                    continue
+                kind = _kind(canon_path, allow_read=False)
             if kind is None:
                 continue
             allowed.add(str(canon_path))
