@@ -1,10 +1,14 @@
-"""Keep offline planning from recalling a user's cloud placeholders."""
+"""Keep offline planning and unapproved reads from recalling cloud placeholders."""
 
+import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 
-from .paths import PathInput, is_cloud_offline_path
+from . import execution_context
+from .dataless_io import OnlineOnlyError, without_dataless_materialization
+from .paths import PathInput, dataless_read_refused, is_cloud_offline_path
 
 _LOCAL_READS_ONLY: ContextVar[bool] = ContextVar("local_reads_only", default=False)
 
@@ -25,3 +29,32 @@ def may_read(path: PathInput) -> bool:
     This is independent of path scope and of execution's input approval checks.
     """
     return not _LOCAL_READS_ONLY.get() or not is_cloud_offline_path(path)
+
+
+@contextmanager
+def reference_read(path: PathInput) -> Iterator[None]:
+    """Guard reference content reads, including verification before parsing."""
+    if not _LOCAL_READS_ONLY.get() and (
+        execution_context.online_only_key(path)
+        in execution_context.current().approved_online_only
+    ):
+        yield
+        return
+    with without_dataless_materialization():
+        if not may_read(path) or execution_context.is_unapproved_online_only(path):
+            raise OnlineOnlyError(path)
+        try:
+            yield
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise OnlineOnlyError(path) from error
+            raise
+
+
+def reference_sha256(path: Path) -> str:
+    """Hash installed reference bytes only once they are safe to read."""
+    digest = hashlib.sha256()
+    with reference_read(path), path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()

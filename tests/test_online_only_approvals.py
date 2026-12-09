@@ -15,6 +15,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools
+from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
@@ -24,7 +25,7 @@ from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli import api
 from wgsextract_cli.api import VcfGraniteQcParams
-from wgsextract_cli.core import execution_context, vcf_reference
+from wgsextract_cli.core import ancestry_reference, execution_context, vcf_reference
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
 from wgsextract_cli.core.paths import (
@@ -39,6 +40,7 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import worker as server_worker
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
@@ -148,6 +150,97 @@ def run_approved_job(
             == 0
         )
     return submission.online_only, observed[0]
+
+
+def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reflib = tmp_path / "ref"
+    reference = ancestry_reference.path(str(reflib))
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b"synthetic ancestry reference")
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    job = Job(
+        id="interrupted-ancestry",
+        op="ancestry/admixture",
+        kind="job",
+        status="interrupted",
+        params={
+            "input": str(sample),
+            "ref": str(reflib),
+            "outdir": str(tmp_path),
+            "network": "off",
+            "download": False,
+        },
+    )
+    save_record(records, job.record())
+    opened = tmp_path / "reference-opened.txt"
+    worker = [
+        sys.executable,
+        "-c",
+        """
+import os, sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.test_online_only_approvals import _offline
+from wgsextract_cli.server.worker import main
+
+reference = Path(sys.argv[1])
+opened = Path(sys.argv[2])
+
+def audit(event, args):
+    if event == 'open' and isinstance(args[0], (str, bytes)):
+        if Path(os.fsdecode(args[0])) == reference:
+            with opened.open('a', encoding='utf-8') as log:
+                log.write('open\\n')
+
+with MonkeyPatch.context() as patch:
+    _offline(patch, reference)
+    sys.addaudithook(audit)
+    raise SystemExit(main())
+""",
+        str(reference),
+        str(opened),
+    ]
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        route = f"/jobs/{job.id}/rerun"
+        # Only the worker sees the placeholder: it can go online-only after
+        # admission. The real worker must still refuse before the first open.
+        assert client.request("GET", route) == (200, {"kind": "offline"})
+        status, retry = client.request("POST", f"{route}?offline=1")
+        assert status == 202
+        _, refused = client.request("GET", f"/jobs/{retry['id']}?wait=20")
+        assert refused["status"] == "failed", refused
+        assert (
+            f"Make {reference.name} available on this device first."
+            in refused["result"]["error"]["message"]
+        )
+        assert not opened.exists()
+
+        # Now admission and review also see it. Only approval of the exact
+        # disclosed file gets as far as hashing its (deliberately invalid) pin.
+        _offline(monkeypatch, reference)
+        attempts = _forbid_reads(monkeypatch, {reference})
+        status, review = client.request("GET", route)
+        assert (status, review["error"]["code"]) == (409, "file_online_only")
+        assert review["online_only"]["files"] == [reference.name]
+        assert client.request("POST", f"{route}?offline=1") == (409, review)
+        digest = review["online_only"]["digest"]
+        status, approved = client.request(
+            "POST", f"{route}?offline=1&allow_online_only=1&online_only_digest={digest}"
+        )
+        assert status == 202
+        _, done = client.request("GET", f"/jobs/{approved['id']}?wait=20")
+        assert done["status"] == "failed", done
+        assert "pinned SHA-256" in done["result"]["error"]["message"]
+        assert opened.read_text(encoding="utf-8").splitlines() == ["open"]
+        assert attempts == []
 
 
 def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(

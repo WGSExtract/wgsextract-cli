@@ -643,11 +643,7 @@ def installed_chain_copy(
 
 @lru_cache(maxsize=32)
 def _chain_sha256(path: str, _size: int, _mtime_ns: int) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return online_only.reference_sha256(Path(path))
 
 
 @cache
