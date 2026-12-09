@@ -90,7 +90,8 @@ publishes only after preflight passes.
    The controller needs GitHub write permission; the Mac needs no GitHub
    credentials. The remote build and test commands run under `agent-coord`.
    If running directly on a prepared Mac with GitHub access, omit `--remote`
-   and reserve the build resources with `agent-coord` yourself.
+   and reserve the build resources yourself: allow three cores in addition to
+   `--workers` for HTSlib's nested build (seven cores with the default four workers).
 
    Prepare full Xcode, CMake, `samtools`, Pixi and Python 3.11 or newer
    (`python3`) on the Mac's SSH PATH. Check `xcode-select --print-path`;

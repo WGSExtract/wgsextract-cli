@@ -77,7 +77,11 @@ if release:
 coordinator = shutil.which("agent-coord")
 if release and not coordinator:
     raise ValueError("Remote macOS release certification requires agent-coord")
-resources = ["--cores", str(request["workers"]), "--mem", "8G",
+cores = request["workers"]
+if release and request["layer"] in {"macos_aligners.yml", "macos_deepvariant.yml"}:
+    # One CMake job can spawn HTSlib's make -j4 while other jobs keep running.
+    cores += 3
+resources = ["--cores", str(cores), "--mem", "8G",
              "--lock", "wgsextract-certification", "--label", "remote certification"]
 if prepared_only:
     if not worktree.is_dir():
