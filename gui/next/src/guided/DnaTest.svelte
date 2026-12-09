@@ -63,9 +63,8 @@
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
   );
   const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
-  const initialInput = untrack(() =>
-    fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : (sources.get(formKey) ?? "")
-  );
+  const linkedInput = $derived(fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : undefined);
+  const initialInput = untrack(() => linkedInput ?? sources.get(formKey) ?? "");
   let input = $state(initialInput);
   let options = $state<DnaExportOptions>(
     untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
@@ -149,10 +148,10 @@
     return saved && { ...saved, selected: [...saved.selected] };
   }
 
-  function setInput(path: string) {
+  function setInput(path: string, remember = true) {
     if (path === input) return;
     input = path;
-    sources.set(formKey, path);
+    if (remember) sources.set(formKey, path);
     options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
   }
 
@@ -161,6 +160,11 @@
     const file = fileId && selectableFiles.find((item) => item.path === path);
     if (person && file && file.id !== fileId) navigate(taskHref("microarray", { person, file }));
   }
+
+  $effect(() => {
+    const path = linkedInput;
+    untrack(() => setInput(path ?? sources.get(formKey) ?? "", false));
+  });
 
   $effect(() => {
     const files = selectableFiles;

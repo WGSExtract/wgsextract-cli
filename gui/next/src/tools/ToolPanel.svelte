@@ -39,6 +39,7 @@
     jobsApi,
     jobs,
     jobsReady = true,
+    onEdited,
     onSubmitted,
     openViewer,
     batch,
@@ -58,6 +59,7 @@
     jobsApi: JobsApi;
     jobs?: ReadonlyMap<string, Job>;
     jobsReady?: boolean;
+    onEdited?: () => void;
     onSubmitted?: (id: string) => void;
     openViewer?: OpenViewer;
     batch: ReturnType<typeof createBatchRun>;
@@ -226,6 +228,7 @@
       {linkedFiles}
       repair={query.get("repair")}
       {moreLabel}
+      {onEdited}
       {onSubmitted}
     />
   {/key}

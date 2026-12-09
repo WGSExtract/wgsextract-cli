@@ -39,7 +39,11 @@ const ops = [
   job("methylation/pileup"),
   job("reads/basecall"),
   job("reads/realign"),
-  { op: "reads/align", kind: "job", params: { required: ["r1"], properties: { r1: path, r2: path } } },
+  {
+    op: "reads/align",
+    kind: "job",
+    params: { required: ["r1"], properties: { r1: path, r2: path, sample: { type: "string" } } },
+  },
   job("health/paralogs"),
   job("health/target-cnv"),
   {
@@ -329,24 +333,37 @@ test("#2301: a microarray link uses its file instead of another eligible source"
   await source.getByText("helen.vcf.gz", { exact: true }).waitFor();
 });
 
-test("#2470: changing a file-linked microarray source survives reload", { timeout: 60_000 }, async (t) => {
-  const url = await startPreview(t);
-  const browser = await launchBrowser(t);
-  const vcf = helen.files[0];
-  const page = await openDesktop(browser, {
-    people: [{ ...gordon, files: [gordon.files[0], vcf] }],
-    useNamesInLinks: true,
-  });
-  const taskUrl = `${url}/next/task/microarray/${gordonSlug}`;
-  const source = page.getByRole("region", { name: "Source file" });
-  await page.goto(`${taskUrl}/${cramSlug}`);
-  await source.getByText("gordon.cram", { exact: true }).waitFor();
-  await source.getByText("Change source", { exact: true }).click();
-  await source.getByRole("radio", { name: `VCF · ${vcf.name}`, exact: true }).click();
-  await page.waitForURL(`${taskUrl}/helen-vcf-gz-${slugFor(vcf.id)}`);
-  await page.reload();
-  await source.getByText(vcf.name, { exact: true }).waitFor();
-});
+test(
+  "#2470: changing a linked microarray source keeps the draft and survives reload",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const vcf = helen.files[0];
+    const page = await openDesktop(browser, {
+      people: [{ ...gordon, files: [gordon.files[0], vcf] }],
+      useNamesInLinks: true,
+    });
+    const taskUrl = `${url}/next/task/microarray/${gordonSlug}`;
+    const source = page.getByRole("region", { name: "Source file" });
+    await page.goto(`${taskUrl}/${cramSlug}`);
+    await source.getByText("gordon.cram", { exact: true }).waitFor();
+    const format = page.getByRole("checkbox", { name: "CombinedKit v3", exact: true });
+    await page.getByRole("button", { name: "Select None", exact: true }).click();
+    await format.check();
+    await page.getByText("More options", { exact: true }).click();
+    const depth = page.getByRole("spinbutton", { name: "Minimum depth", exact: true });
+    await depth.fill("12");
+    await source.getByText("Change source", { exact: true }).click();
+    await source.getByRole("radio", { name: `VCF · ${vcf.name}`, exact: true }).click();
+    await page.waitForURL(`${taskUrl}/helen-vcf-gz-${slugFor(vcf.id)}`);
+    await source.getByText(vcf.name, { exact: true }).waitFor();
+    assert.equal(await format.isChecked(), true);
+    assert.equal(await depth.inputValue(), "12");
+    await page.reload();
+    await source.getByText(vcf.name, { exact: true }).waitFor();
+  }
+);
 
 test("#2470: a FASTQ-pair-only person opens Align without a file selected", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t);
@@ -495,6 +512,73 @@ for (const [choice, query] of [
     assert.equal(await original.evaluate((element) => element.isConnected), true, "the form stayed mounted");
     assert.equal(await output.inputValue(), draft);
   });
+}
+
+for (const edited of [true, false]) {
+  test(
+    `#2470: a new Library file ${edited ? "keeps the edited" : "can change the untouched"} inferred part`,
+    { timeout: 60_000 },
+    async (t) => {
+      const url = await startPreview(t);
+      const browser = await launchBrowser(t);
+      const page = await openDesktop(browser);
+      const fastq = {
+        id: "file-fastq",
+        name: "gordon.fastq.gz",
+        location: "/fixture/gordon.fastq.gz",
+        kind: "FASTQ",
+        size_bytes: 4096,
+        status: "ready",
+      };
+      const jobs = [];
+      await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs } }));
+      await page.route("**/v1/library?include_unlisted=1", (route) =>
+        route.fulfill({
+          json: { people: [{ ...gordon, files: jobs.length ? [fastq, ...gordon.files] : [fastq] }], unassigned: [] },
+        })
+      );
+      const inferenceStarted = Promise.withResolvers();
+      const releaseInference = Promise.withResolvers();
+      t.after(releaseInference.resolve);
+      await page.route("**/v1/ops/reads/realign", async (route) => {
+        if (jobs.length) {
+          inferenceStarted.resolve();
+          await releaseInference.promise;
+        }
+        await route.fallback();
+      });
+
+      await page.goto(`${url}/next/task/align/${gordonSlug}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      const parts = page.getByRole("navigation", { name: "Choose what to do" });
+      const align = parts.getByRole("link", { name: "Align FASTQ", exact: true });
+      const realign = parts.getByRole("link", { name: "Realign", exact: true });
+      const sample = page.getByRole("textbox", { name: "Sample name", exact: true });
+      await sample.waitFor();
+      assert.equal(await align.getAttribute("aria-current"), "page");
+      const draft = "custom-sample";
+      if (edited) await sample.fill(draft);
+      const original = await sample.elementHandle();
+
+      const finished = new Date().toISOString();
+      jobs.push({ id: "background-align", op: "reads/align", status: "succeeded", created: finished, finished });
+      await inferenceStarted.promise;
+      assert.equal(
+        await original.evaluate((element) => element.isConnected),
+        true,
+        "the form stayed mounted during inference"
+      );
+      const inferred = page.waitForResponse("**/v1/ops/reads/realign");
+      releaseInference.resolve();
+      await (await inferred).finished();
+      if (edited) {
+        assert.equal(await sample.inputValue(), draft);
+        assert.equal(await align.getAttribute("aria-current"), "page");
+        await realign.click();
+        await page.waitForURL(/\?tool=realign$/);
+      }
+      await realign.and(parts.locator('[aria-current="page"]')).waitFor();
+    }
+  );
 }
 
 test(
