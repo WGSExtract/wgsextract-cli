@@ -69,6 +69,10 @@ class LibraryScanResult(LibraryScanResultRequired, total=False):
     skipped_links: Annotated[int, Constraints(minimum=1)]
 
 
+class LibraryQuickScan(LibraryScanResult):
+    scan_id: Annotated[str, Constraints(pattern="^[a-f0-9]{32}$")]
+
+
 class LibraryScanProgress(TypedDict):
     folders: int
     entries: int
@@ -105,8 +109,8 @@ class LibraryImportDecision(LibraryImportDecisionRequired, total=False):
 
 
 class LibraryImportRequest(transport.LibraryRevision, total=False):
-    """A quick scan's reviewed ``plan``, or a deep scan's ``scan_id`` with
-    the user's ``decisions`` about the plan the server kept."""
+    """A retained ``scan_id`` with the user's ``decisions``, or a legacy
+    inline ``plan``."""
 
     plan: dict[str, object]
     scan_id: Annotated[str, Constraints(pattern="^[a-f0-9]{32}$")]

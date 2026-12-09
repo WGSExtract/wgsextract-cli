@@ -19,7 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.library_scan_helpers import _until_done
+from tests.library_scan_helpers import _files, _scan, _scan_server, _until_done
 from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
@@ -974,6 +974,47 @@ def test_mygenomes_import_refuses_a_plan_evicted_after_stat(
         )
     assert attempts == [plan]
     assert mac_thread_io_policy.current() == 2
+
+
+@pytest.mark.parametrize("depth", ["quick", "deep"])
+def test_folder_scan_keeps_a_refused_file_unticked_and_the_local_file_selected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    depth: str,
+) -> None:
+    intake = tmp_path / "intake"
+    offline = _vcf(intake / "LAB1234.vcf", "LAB1234").resolve()
+    ready = _vcf(intake / "BO2345.vcf", "BO2345")
+    attempts: list[Path] = []
+    real_open = PinnedFolder.open
+
+    def evicted(folder: PinnedFolder, name: str, flags: int, mode: int = 0o666) -> int:
+        if folder.path / name == offline:
+            attempts.append(offline)
+            assert mac_thread_io_policy.current() == 1
+            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(offline))
+        return real_open(folder, name, flags, mode)
+
+    monkeypatch.setattr(PinnedFolder, "open", evicted)
+    with _scan_server(tmp_path, intake) as client:
+        status, result = _scan(client, intake, depth=depth)
+        if depth == "deep":
+            assert status == 202, result
+            done = _until_done(client, result["scan_id"])
+            assert done["state"] == "done", done
+            result = done["plan"]
+        else:
+            assert status == 200, result
+        files = _files(result)
+        assert files[offline.name]["online_only"] is True
+        assert files[offline.name]["include"] is False
+        assert files[offline.name]["role"] == "vcf"
+        assert "file_version" not in files[offline.name]
+        assert "stats" not in files[offline.name]
+        assert files[ready.name]["include"] is True
+        assert "online_only" not in files[ready.name]
+    assert attempts == [offline]
 
 
 def test_library_import_returns_online_only_when_header_open_is_refused(

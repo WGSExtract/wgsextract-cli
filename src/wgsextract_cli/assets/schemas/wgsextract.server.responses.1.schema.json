@@ -2695,6 +2695,74 @@
         "singlets"
       ]
     },
+    "LibraryQuickScan": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layout": {
+          "enum": [
+            "auto",
+            "single-tester",
+            "multi-tester",
+            "subfolders-per-tester"
+          ]
+        },
+        "origin_mode": {
+          "enum": [
+            "auto",
+            "top-lab-subfolders-generated",
+            "mixed"
+          ]
+        },
+        "depth": {
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "singlets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryScanProposal"
+          }
+        },
+        "limited": {
+          "$ref": "#/$defs/LibraryScanLimited"
+        },
+        "skipped_links": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scan_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        }
+      },
+      "required": [
+        "schema",
+        "scanned",
+        "layout",
+        "origin_mode",
+        "depth",
+        "entries",
+        "singlets",
+        "scan_id"
+      ]
+    },
     "LibraryScanProgress": {
       "type": "object",
       "properties": {

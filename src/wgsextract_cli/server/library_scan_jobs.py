@@ -1,5 +1,4 @@
-"""Deep library folder scans: one at a time, in the background, with progress
-and cancel.
+"""Retained library folder scans and background deep-scan lifecycle.
 
 ``POST /v1/library/scan`` with ``depth: "deep"`` starts one and answers 202
 with its ``scan_id``; ``GET /v1/library/scan/{scan_id}`` reports progress and,
@@ -7,9 +6,8 @@ once it finishes, the plan; ``DELETE`` cancels it. A new deep scan cancels the
 one before it, and waits for it to stop, so only one walks the disk at a
 time. Scans run in this process and are not kept across restarts.
 
-A finished scan's plan stays here until it is imported (by ``scan_id``, with
-only the user's decisions, since a deep plan can outgrow a request),
-cancelled, or replaced by the next deep scan.
+A finished plan stays here until it is imported (by ``scan_id``, with only
+the user's decisions), discarded, or replaced by a scan of the same depth.
 """
 
 from __future__ import annotations
@@ -66,20 +64,42 @@ class _DeepScan:
         }
         if self.plan is not None:
             # Fingerprints authenticate the retained paths, not client decisions.
-            shown["plan"] = {k: v for k, v in self.plan.items() if k != "fingerprints"}
+            shown["plan"] = _public_plan(self.plan)
         if self.error is not None:
             shown["error"] = self.error
         return shown
 
 
-class DeepScanSlot:
-    """Holds the server's one deep scan: the running one or the last to end."""
+def _public_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in plan.items() if k != "fingerprints"}
+
+
+@dataclass(frozen=True)
+class _QuickScan:
+    id: str
+    plan: dict[str, Any]
+    progress: ScanProgress
+
+
+class LibraryScans:
+    """One retained quick plan, independent of the current deep scan."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._quick: _QuickScan | None = None
         self._scan: _DeepScan | None = None
         self._worker: threading.Thread | None = None
         self._closing = False
+
+    def retain_quick(
+        self, plan: dict[str, Any], progress: ScanProgress
+    ) -> dict[str, Any]:
+        scan = _QuickScan(secrets.token_hex(16), plan, progress)
+        with self._lock:
+            if self._closing:
+                raise RequestError(503, "stopping", "The server is stopping.")
+            self._quick = scan
+        return {"scan_id": scan.id, **_public_plan(plan)}
 
     def start(self, run: Callable[[FolderWalk], dict[str, Any]]) -> dict[str, Any]:
         """Start ``run`` with a deep walk in a background thread, cancelling
@@ -150,6 +170,10 @@ class DeepScanSlot:
     def cancel(self, scan_id: str) -> dict[str, Any]:
         """Cancel a running scan, or discard a finished one's plan."""
         with self._lock:
+            if self._quick is not None and self._quick.id == scan_id:
+                progress = self._quick.progress
+                self._quick = None
+                return {"scan_id": scan_id, "state": "cancelled", "progress": progress}
             scan = self._find(scan_id)
             scan.cancel.set()
             if scan.state == "done":
@@ -160,6 +184,8 @@ class DeepScanSlot:
     def plan(self, scan_id: str) -> dict[str, Any]:
         """The plan of a scan that finished, for an import."""
         with self._lock:
+            if self._quick is not None and self._quick.id == scan_id:
+                return self._quick.plan
             scan = self._find(scan_id)
             if scan.state != "done" or scan.plan is None:
                 raise RequestError(
@@ -170,12 +196,15 @@ class DeepScanSlot:
     def release(self, scan_id: str) -> None:
         """Forget a finished scan once its plan is imported."""
         with self._lock:
-            if self._scan is not None and self._scan.id == scan_id:
+            if self._quick is not None and self._quick.id == scan_id:
+                self._quick = None
+            elif self._scan is not None and self._scan.id == scan_id:
                 self._scan = None
 
     def close(self) -> None:
         with self._lock:
             self._closing = True
+            self._quick = None
             if self._scan is not None:
                 self._scan.cancel.set()
 
@@ -193,14 +222,14 @@ def deep_scan_status(
     http: Handler, match: re.Match[str], query: dict[str, list[str]]
 ) -> None:
     _require_local(http, query)
-    http._send_json(200, http.server.deep_scans.status(match["id"]))
+    http._send_json(200, http.server.library_scans.status(match["id"]))
 
 
-def cancel_deep_scan(
+def cancel_folder_scan(
     http: Handler, match: re.Match[str], query: dict[str, list[str]]
 ) -> None:
     _require_local(http, query)
-    http._send_json(200, http.server.deep_scans.cancel(match["id"]))
+    http._send_json(200, http.server.library_scans.cancel(match["id"]))
 
 
 def library_scan_openapi(
@@ -231,8 +260,8 @@ def library_scan_openapi(
                 },
                 "responses": {
                     "200": response(
-                        "A quick scan's proposed entries and file origins",
-                        "LibraryScanResult",
+                        "A quick scan's ID, proposed entries and file origins",
+                        "LibraryQuickScan",
                     ),
                     "202": response("The deep scan started", "LibraryDeepScan"),
                     **errors(400, 401, 403, 404, 409, 411, 413, 415, 503),
@@ -250,11 +279,11 @@ def library_scan_openapi(
                 },
             },
             "delete": {
-                "operationId": "cancel_library_deep_scan",
-                "summary": "Cancel a deep folder scan",
+                "operationId": "cancel_library_folder_scan",
+                "summary": "Cancel a deep scan or discard a retained scan plan",
                 "parameters": [scan_id],
                 "responses": {
-                    "200": response("The cancelled deep scan", "LibraryDeepScan"),
+                    "200": response("The scan after cancellation", "LibraryDeepScan"),
                     **errors(400, 401, 403, 404),
                 },
             },

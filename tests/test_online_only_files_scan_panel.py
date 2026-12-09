@@ -91,7 +91,9 @@ def _validate_scan_response(payload: dict[str, Any]) -> None:
         {
             "$schema": schema_doc["$schema"],
             "$defs": schema_doc["$defs"],
-            "$ref": "#/$defs/LibraryScanResult",
+            "$ref": "#/$defs/LibraryQuickScan"
+            if "scan_id" in payload
+            else "#/$defs/LibraryScanResult",
         }
     )
     validator.validate(payload)

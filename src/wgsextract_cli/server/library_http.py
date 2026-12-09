@@ -30,7 +30,7 @@ from .library_scan_http import (
 from .library_scan_jobs import (
     SCAN_PATH,
     SCAN_STATUS_PATH,
-    cancel_deep_scan,
+    cancel_folder_scan,
     deep_scan_status,
     library_scan_openapi,
 )
@@ -406,7 +406,7 @@ LIBRARY_ROUTES = (
     ("POST", REGISTER_PATH, _register),
     ("POST", SCAN_PATH, _scan),
     ("GET", SCAN_STATUS_PATH, deep_scan_status),
-    ("DELETE", SCAN_STATUS_PATH, cancel_deep_scan),
+    ("DELETE", SCAN_STATUS_PATH, cancel_folder_scan),
     ("POST", IMPORT_PATH, _import),
     ("POST", SUGGEST_PATH, _suggest),
     ("DELETE", SUGGEST_PATH, _cancel_suggest),
