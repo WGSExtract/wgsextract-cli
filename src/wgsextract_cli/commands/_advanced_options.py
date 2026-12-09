@@ -120,6 +120,10 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--verify-md5",
         "--no-html",
     ),
+    "raw compare": (
+        "--max-mismatches",
+        "--no-html",
+    ),
     **{
         f"mygenomes {name}": ("--mygenomes-library",)
         for name in ("list", "show", "scan", "import", "remove", "set")

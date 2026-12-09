@@ -19,6 +19,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "mygenomes/set": "next.jobs.task.mygenomesSet",
   "mygenomes/show": "next.jobs.task.mygenomesShow",
   "qc/fake-data": "next.jobs.task.qcFakeData",
+  "raw/compare": "next.jobs.task.rawCompare",
   "raw/info": "next.jobs.task.rawInfo",
   "reads/archive": "next.jobs.task.readsArchive",
   "reads/restore": "next.jobs.task.readsRestore",

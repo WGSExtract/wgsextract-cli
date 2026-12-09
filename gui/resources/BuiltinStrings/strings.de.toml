@@ -1244,6 +1244,7 @@
 "next.data.field.manifests" = "Ergebnismanifeste"  # i18n-source-hash:b28047d1
 "next.data.field.map" = "Mappability-Karte (veraltet)"  # i18n-source-hash:2a43dc4d
 "next.data.field.map-help" = "Wird nicht mehr verwendet: Delly 2 ignoriert Mappability-Karten."  # i18n-source-hash:f9f03df4
+"next.data.field.max-mismatches" = "Maximale Abweichungen"  # i18n-source-hash:c674b9f9
 "next.data.field.memory" = "Speicher pro Thread"  # i18n-source-hash:ece90dc3
 "next.data.field.method" = "Übertragungsmethode"  # i18n-source-hash:a7c355a9
 "next.data.field.methylation-build-help" = "Der Build sowohl der Eingabe als auch des Referenz-FASTA."  # i18n-source-hash:b0a5f0c8
@@ -2571,6 +2572,7 @@
 "next.jobs.task.mygenomesSet" = "Bibliothekseintrag aktualisieren"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Bibliothekseintrag anzeigen"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Testgenom erzeugen"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.rawCompare" = "dFASTA vergleichen"  # i18n-source-hash:9821e6b6
 "next.jobs.task.rawInfo" = "dFASTA untersuchen"  # i18n-source-hash:6746f00f
 "next.jobs.task.readsArchive" = "FASTQ-Reads archivieren"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "FASTQ-Archiv wiederherstellen"  # i18n-source-hash:bd90ccff
