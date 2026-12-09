@@ -31,6 +31,7 @@ from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.in_process_dv_tools import (
     can_run_dv_command,
+    map_container_command,
     needs_real_subprocess,
     run_dv_command,
 )
@@ -122,11 +123,11 @@ def _deliver_stream(
 ) -> str | bytes | None:
     if target == "PIPE":
         return content if text else content.encode(encoding)
-    if isinstance(target, int):
+    if target == subprocess.DEVNULL:
+        return None
+    if isinstance(target, int) and target >= 0:
         if content:
             _write_all(target, content.encode(encoding))
-        return None
-    if target == subprocess.DEVNULL:
         return None
     if target is None:
         if content:
@@ -170,6 +171,7 @@ class _FakeDockerProcess(_FakeProcess):
         self._stderr_target, self._stderr_owned_fd = _capture_target(
             kwargs.get("stderr")
         )
+        self._lock = threading.Lock()
         self._done = False
         self._pipe_out: str | bytes | None = None
         self._pipe_err: str | bytes | None = None
@@ -185,34 +187,35 @@ class _FakeDockerProcess(_FakeProcess):
                 os.close(fd)
 
     def _execute(self) -> None:
-        if self._done:
-            return
-        self._done = True
-        try:
-            outcome = _run_fake_docker(self._docker, self._dv, self.args)
-            assert outcome is not None
-            code, out, err = outcome
-            if self._stderr_target == subprocess.STDOUT:
-                out = out + err
-                err = ""
-            self._pipe_out = _deliver_stream(
-                self._stdout_target,
-                out,
-                text=self._text,
-                encoding=self._encoding,
-                default_stream=sys.stdout,
-            )
-            if self._stderr_target != subprocess.STDOUT:
-                self._pipe_err = _deliver_stream(
-                    self._stderr_target,
-                    err,
+        with self._lock:
+            if self._done:
+                return
+            self._done = True
+            try:
+                outcome = _run_fake_docker(self._docker, self._dv, self.args)
+                assert outcome is not None
+                code, out, err = outcome
+                if self._stderr_target == subprocess.STDOUT:
+                    out = out + err
+                    err = ""
+                self._pipe_out = _deliver_stream(
+                    self._stdout_target,
+                    out,
                     text=self._text,
                     encoding=self._encoding,
-                    default_stream=sys.stderr,
+                    default_stream=sys.stdout,
                 )
-            self.returncode = code
-        finally:
-            self._close_owned_fds()
+                if self._stderr_target != subprocess.STDOUT:
+                    self._pipe_err = _deliver_stream(
+                        self._stderr_target,
+                        err,
+                        text=self._text,
+                        encoding=self._encoding,
+                        default_stream=sys.stderr,
+                    )
+                self.returncode = code
+            finally:
+                self._close_owned_fds()
 
     def communicate(
         self, input: Any = None, timeout: float | None = None
@@ -267,7 +270,7 @@ def _parse_docker_run(
     return opts, args[i], args[i + 1 :]
 
 
-def _can_handle_docker(cmd: list[str]) -> bool:
+def _can_handle_docker(cmd: list[str], dv: FakeDeepVariant) -> bool:
     args = cmd[1:]
     if not args:
         return False
@@ -283,7 +286,7 @@ def _can_handle_docker(cmd: list[str]) -> bool:
         effective = (
             [opts["--entrypoint"], *command] if opts.get("--entrypoint") else command
         )
-        return can_run_dv_command(effective)
+        return can_run_dv_command(dv, map_container_command(dv, effective))
     return False
 
 
@@ -368,7 +371,7 @@ def _run_fake_docker(
     effective_command = (
         [opts["--entrypoint"], *command] if opts.get("--entrypoint") else command
     )
-    if not can_run_dv_command(effective_command):
+    if not can_run_dv_command(dv, map_container_command(dv, effective_command)):
         return None
 
     env = dict(e.split("=", 1) for e in opts["-e"])
@@ -453,17 +456,7 @@ def _run_fake_docker(
                 f"{path}: No such file or directory (not mounted in the container)\n",
             )
 
-    if command[0].startswith(("/opt/deepvariant/bin/", "/opt/bin/")):
-        command = [
-            os.path.join(str(dv.bin), os.path.basename(command[0])),
-            *command[1:],
-        ]
-    elif command[:2] == ["/bin/bash", "-c"]:
-        command = [
-            command[0],
-            command[1],
-            command[2].replace("/opt/deepvariant/bin/", str(dv.bin) + "/"),
-        ]
+    command = map_container_command(dv, command)
     record = running / name
     record.write_text(
         json.dumps({"label": opts.get("--label"), "pid": 0}), encoding="utf-8"
@@ -510,7 +503,7 @@ def enable_in_process_dv(
             if len(tokens) > 1 and tokens[1] == "events":
                 _docker_log(docker, {"cmd": "events", "args": tokens[1:]})
                 return _FakeEventsProcess(tokens, text=bool(kwargs.get("text", False)))
-            if _can_handle_docker(tokens):
+            if _can_handle_docker(tokens, dv):
                 return _FakeDockerProcess(docker, dv, tokens, kwargs)
         return orig_spawn(
             self, key, command, new_group=new_group, factory=factory, **kwargs

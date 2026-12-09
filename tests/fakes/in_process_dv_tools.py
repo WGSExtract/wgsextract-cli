@@ -461,19 +461,69 @@ def _run_dv_postprocess_variants(
     return 0, "", ""
 
 
-def _run_dv_parallel(
-    dv: FakeDeepVariant,
-    seq_part: str,
-    parallel_part: str,
-    env: dict[str, str],
-    cwd: str | None = None,
-) -> tuple[int, str, str] | None:
-    seq_tokens = shlex.split(seq_part)
+_DIRECT_TOOLS = frozenset({"run_deepvariant", "postprocess_variants"})
+_SHELL_TOOLS = frozenset({"call_variants", "postprocess_variants", "make_examples"})
+_PARALLEL_TOOLS = frozenset({"parallel"})
+_MAKE_EXAMPLES_TOOLS = frozenset({"make_examples"})
+
+
+def map_container_command(dv: FakeDeepVariant, command: list[str]) -> list[str]:
+    """Apply FakeDocker's container binary mapping without mutating ``command``."""
+    if not command:
+        return []
+    head = command[0]
+    for prefix in ("/opt/deepvariant/bin/", "/opt/bin/"):
+        if head.startswith(prefix):
+            rel = head[len(prefix) :]
+            if rel and "/" not in rel and "\\" not in rel:
+                return [str(dv.bin / rel), *command[1:]]
+            return list(command)
+    if command[:2] == ["/bin/bash", "-c"] and len(command) == 3:
+        return [
+            command[0],
+            command[1],
+            command[2].replace("/opt/deepvariant/bin/", str(dv.bin) + "/"),
+        ]
+    return list(command)
+
+
+def _dv_binary_exists(dv_bin: Path, name: str) -> bool:
+    return (dv_bin / name).is_file() or (dv_bin / f"{name}.cmd").is_file()
+
+
+def _dv_tool_name(dv: FakeDeepVariant, exe: str, allowed: frozenset[str]) -> str | None:
+    if not exe:
+        return None
+    dv_bin = dv.bin.resolve()
+    if "/" not in exe and "\\" not in exe:
+        return exe if exe in allowed and _dv_binary_exists(dv_bin, exe) else None
+    candidate = Path(exe)
+    if not candidate.is_absolute():
+        return None
+    name = candidate.name
+    if name not in allowed or not _dv_binary_exists(dv_bin, name):
+        return None
+    try:
+        return name if candidate.resolve() == dv_bin / name else None
+    except OSError:
+        return None
+
+
+def _parse_parallel_script(
+    dv: FakeDeepVariant, seq_part: str, parallel_part: str
+) -> tuple[list[str], str | None, str | None, bool, list[str]] | None:
+    try:
+        seq_tokens = shlex.split(seq_part)
+        args = shlex.split(parallel_part)
+    except ValueError:
+        return None
     if len(seq_tokens) != 3 or seq_tokens[0] != "seq":
         return None
-    tasks = [str(i) for i in range(int(seq_tokens[1]), int(seq_tokens[2]) + 1)]
-    args = shlex.split(parallel_part)
-    if not args or Path(args[0]).name != "parallel":
+    try:
+        start, end = int(seq_tokens[1]), int(seq_tokens[2])
+    except ValueError:
+        return None
+    if not args or _dv_tool_name(dv, args[0], _PARALLEL_TOOLS) != "parallel":
         return None
     args.pop(0)
     jobs: str | None = None
@@ -482,15 +532,38 @@ def _run_dv_parallel(
     while args and args[0].startswith("-"):
         arg = args.pop(0)
         if arg == "--jobs":
+            if not args:
+                return None
             jobs = args.pop(0)
         elif arg == "--joblog":
+            if not args:
+                return None
             joblog = args.pop(0)
         elif arg == "--resume-failed":
             resume = True
         elif arg == "--halt":
+            if not args:
+                return None
             args.pop(0)
-    if not args or Path(args[0]).name != "make_examples":
+        elif arg not in ("-q", "--line-buffer"):
+            return None
+    if not args or _dv_tool_name(dv, args[0], _MAKE_EXAMPLES_TOOLS) != "make_examples":
         return None
+    tasks = [str(i) for i in range(start, end + 1)]
+    return tasks, jobs, joblog, resume, args
+
+
+def _run_dv_parallel(
+    dv: FakeDeepVariant,
+    seq_part: str,
+    parallel_part: str,
+    env: dict[str, str],
+    cwd: str | None = None,
+) -> tuple[int, str, str] | None:
+    parsed = _parse_parallel_script(dv, seq_part, parallel_part)
+    if parsed is None:
+        return None
+    tasks, jobs, joblog, resume, args = parsed
     joblog_path = _resolve(joblog, cwd) if joblog else None
     done: set[str] = set()
     if joblog_path and resume and os.path.exists(joblog_path):
@@ -532,31 +605,20 @@ def _run_dv_parallel(
     return code, "", err
 
 
-def can_run_dv_command(command: list[str]) -> bool:
+def can_run_dv_command(dv: FakeDeepVariant, command: list[str]) -> bool:
     if command[:2] == ["/bin/bash", "-c"] and len(command) == 3:
         script = command[2].strip()
         if script.startswith("time "):
             script = script[len("time ") :].strip()
         if " | " in script:
             left, right = script.split(" | ", 1)
-            seq_tokens = shlex.split(left.strip())
-            par_tokens = shlex.split(right.strip())
-            return (
-                len(seq_tokens) == 3
-                and seq_tokens[0] == "seq"
-                and bool(par_tokens)
-                and Path(par_tokens[0]).name == "parallel"
-            )
-        tokens = shlex.split(script)
-        return bool(tokens) and Path(tokens[0]).name in {
-            "call_variants",
-            "postprocess_variants",
-            "make_examples",
-        }
-    return bool(command) and Path(command[0]).name in {
-        "run_deepvariant",
-        "postprocess_variants",
-    }
+            return _parse_parallel_script(dv, left.strip(), right.strip()) is not None
+        try:
+            tokens = shlex.split(script)
+        except ValueError:
+            return False
+        return bool(tokens) and _dv_tool_name(dv, tokens[0], _SHELL_TOOLS) is not None
+    return bool(command) and _dv_tool_name(dv, command[0], _DIRECT_TOOLS) is not None
 
 
 def run_dv_command(
@@ -573,10 +635,13 @@ def run_dv_command(
         if " | " in script:
             left, right = script.split(" | ", 1)
             return _run_dv_parallel(dv, left.strip(), right.strip(), env, cwd=cwd)
-        tokens = shlex.split(script)
+        try:
+            tokens = shlex.split(script)
+        except ValueError:
+            return None
         if not tokens:
             return None
-        tool = Path(tokens[0]).name
+        tool = _dv_tool_name(dv, tokens[0], _SHELL_TOOLS)
         if tool == "call_variants":
             return _run_dv_call_variants(dv, tokens[1:], env, cwd=cwd)
         if tool == "postprocess_variants":
@@ -584,7 +649,9 @@ def run_dv_command(
         if tool == "make_examples":
             return _run_dv_make_examples(dv, tokens[1:], env, cwd=cwd)
         return None
-    tool = Path(command[0]).name
+    if not command:
+        return None
+    tool = _dv_tool_name(dv, command[0], _DIRECT_TOOLS)
     if tool == "run_deepvariant":
         return _run_dv_run_deepvariant(dv, command[1:], env)
     if tool == "postprocess_variants":

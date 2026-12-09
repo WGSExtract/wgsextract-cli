@@ -239,7 +239,15 @@ def snp_sample(
         run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
         run_command([samtools, "index", cram])
     else:
-        key = Path(bam).read_bytes() + b"\0" + Path(fasta).read_bytes()
+        fasta_path = fasta.resolve()
+        fasta_digest = hashlib.sha256(fasta.read_bytes()).digest()
+        key = (
+            Path(bam).read_bytes()
+            + b"\0"
+            + str(fasta_path).encode()
+            + b"\0"
+            + fasta_digest
+        )
 
         def build_cram(root: Path) -> None:
             run_command(

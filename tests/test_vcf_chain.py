@@ -727,12 +727,23 @@ def test_1887_partial_publish_cannot_replace_the_failed_track(
     assert final.read_bytes() == b"damaged REVEL resource"
 
 
-def test_in_process_nested_main_preserves_parent_stop_checkpoints() -> None:
+def test_in_process_nested_main_preserves_parent_stop_checkpoints(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(state_directory_setting(tmp_path), encoding="utf-8")
     assert not stop.checkpoints_enabled()
     with stop.signal_handlers():
         assert stop.checkpoints_enabled()
         result = chain_mod.run_command(
-            [sys.executable, "-m", "wgsextract_cli.main", "--version"],
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli.main",
+                "--config",
+                str(config),
+                "config",
+            ],
             capture_output=True,
         )
         assert result.returncode == 0
