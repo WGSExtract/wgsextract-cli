@@ -162,12 +162,19 @@ def test_chunked_realign_writes_the_records_of_a_single_pass(
     assert not (tmp_path / "chunked" / f"x_aligned.{ext}.chunks").exists()
 
 
+def _cram_records(path, ref):
+    lines = _view("view", "-T", ref, str(path)).splitlines()
+    rows = (line.split("\t") for line in lines)
+    return [(*row[:11], tuple(sorted(row[11:]))) for row in rows]
+
+
 @pytest.fixture(scope="module")
 def default_chunked_cram(ont, tmp_path_factory):
     root, source = tmp_path_factory.mktemp("default-chunked-cram"), ont["bam"]
     _realign(source, ont["ref"], root, "--format", "CRAM",
              "--chunk-size", _chunk_size(source))  # fmt: skip
-    return root / "x_aligned.cram"
+    output = root / "x_aligned.cram"
+    return _cram_records(output, ont["ref"]), output.stat().st_size
 
 
 @needs_tools("samtools", "minimap2")
@@ -180,22 +187,15 @@ def test_691_chunked_profiles_keep_supplementary_sequence_qualities_and_modifica
              "--chunk-size", _chunk_size(source))  # fmt: skip
     output = tmp_path / profile / "x_aligned.cram"
     assert cram_version(str(output)) == (3, 0 if profile == "calling" else 1)
-
-    def records(path):
-        return [
-            (*fields[:11], tuple(sorted(fields[11:])))
-            for line in _view("view", "-T", ref, str(path)).splitlines()
-            if (fields := line.split("\t"))
-        ]
-
-    actual = records(output)
-    assert actual == records(default_chunked_cram)
+    expected, default_size = default_chunked_cram
+    actual = _cram_records(output, ref)
+    assert actual == expected
     supplementary = [r for r in actual if int(r[1]) & 0x800]
     assert supplementary and all(len(r[9]) == len(r[10]) == 4000 for r in supplementary)
     assert all(any(tag.startswith("MM:Z:") for tag in r[11]) for r in supplementary)
     _view("quickcheck", str(output))
     if profile == "archive":
-        assert output.stat().st_size < default_chunked_cram.stat().st_size
+        assert output.stat().st_size < default_size
 
 
 def _lines(ont, region):
@@ -428,8 +428,7 @@ def _chunked_argv(ont, out):
 def clean_chunked_resume(ont, tmp_path_factory):
     root = tmp_path_factory.mktemp("clean-chunked-resume")
     shims, log = _dying_tools(root, MAPPING, 3)
-    argv = [*_chunked_argv(ont, root), "--no-preflight"]
-    clean = _realign_cli(root, shims, argv, False)
+    clean = _realign_cli(root, shims, _chunked_argv(ont, root) + ["--no-preflight"], False)  # fmt: skip
     assert clean.returncode == 0, clean.stderr
     bam = str(root / "x_aligned.bam")
     calls = log.read_text(encoding="utf-8").splitlines()
@@ -488,7 +487,6 @@ def test_a_killed_chunked_realign_resumes_with_identical_output(
 
 
 def _kill_chunked_run(tmp_path, ont, out, die, after):
-    """Kill a chunked run and return the arguments needed to resume it."""
     shims, _ = _dying_tools(tmp_path, die, after)
     argv = _chunked_argv(ont, out)
     killed = _realign_cli(tmp_path, shims, [*argv, "--no-preflight"], True)
