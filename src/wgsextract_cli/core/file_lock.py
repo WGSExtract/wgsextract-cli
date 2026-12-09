@@ -241,6 +241,10 @@ def _heartbeat(path: Path, record: str, stop: threading.Event) -> None:
             logging.warning("Could not refresh builder lock %s", path, exc_info=True)
 
 
+# How often a waiting builder checks whether another run released its lock.
+BUILD_LOCK_POLL_SECONDS = 5.0
+
+
 @contextlib.contextmanager
 def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     """Reclaim dead local owners without expiring live local builders.
@@ -290,7 +294,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
             "Waiting for another run to finish building %s...",
             lock.removesuffix(".lock"),
         )
-        time.sleep(min(5, max(0, deadline - time.monotonic())))
+        time.sleep(min(BUILD_LOCK_POLL_SECONDS, max(0, deadline - time.monotonic())))
     stop = threading.Event()
     body_failed = False
     try:

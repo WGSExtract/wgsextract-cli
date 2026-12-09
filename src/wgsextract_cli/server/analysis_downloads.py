@@ -11,7 +11,7 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
-from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core import online_only
 
 from .catalog_sizes import transfer_bytes
 
@@ -99,9 +99,7 @@ def _input_header_build(path: Path) -> str | None:
     from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
     if not (
-        read_scope.may_follow(path)
-        and path.is_file()
-        and not is_cloud_offline_path(path)
+        read_scope.may_follow(path) and path.is_file() and online_only.may_read(path)
     ):
         return None
     suffix = path.suffix.casefold()
@@ -236,7 +234,7 @@ def _liftover_chains(
         if (
             read_scope.may_follow(input_path)
             and input_path.is_file()
-            and not is_cloud_offline_path(input_path)
+            and online_only.may_read(input_path)
         ):
             try:
                 source, _, _ = resolve_source_build(params, input_path)
@@ -244,9 +242,7 @@ def _liftover_chains(
                 return Path(), []
     reflib, directories = liftover_library(params)
     if source is not None:
-        status = raw_liftover_chains.target_status(
-            source, target, directories, local_only=True
-        )
+        status = raw_liftover_chains.target_status(source, target, directories)
         if status.state in ("ready", "download"):
             return Path(reflib), list(status.missing)
         return Path(reflib), []
@@ -311,7 +307,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                     ),
                 ]
             )
-    if needs_calibration_reference(params, will_refresh=True):
+    if needs_calibration_reference(params, will_refresh=True) is not False:
         ref = str(params.ref) if params.ref else None
         files.extend(
             [
@@ -391,7 +387,7 @@ def analysis_licences(params: Params) -> list[str]:
             if params.scoring_file
             else [pgs.CATALOG_DEFAULT_LICENSE, _PGS_SCORE_TERMS]
         )
-        if needs_calibration_reference(params, will_refresh=True):
+        if needs_calibration_reference(params, will_refresh=True) is not False:
             terms.append(ancestry_reference.SOURCE)
         return terms
     if isinstance(params, LineageMtParams):

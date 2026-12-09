@@ -11,7 +11,7 @@ from os import fspath
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from wgsextract_cli.core import execution_context, read_scope
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -345,8 +345,12 @@ def read_fai_lengths(
     ``allow_online_only``, a caller's own consent for this index)."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    if not read_scope.may_follow(index) or (
-        not allow_online_only and execution_context.is_unapproved_online_only(index)
+    if (
+        not read_scope.may_follow(index)
+        or not online_only.may_read(index)
+        or (
+            not allow_online_only and execution_context.is_unapproved_online_only(index)
+        )
     ):
         return lengths
     _check_probe_bounds(index, probe)
@@ -426,6 +430,7 @@ def fasta_index_build(
     try:
         readable = (
             read_scope.may_follow(dict_path)
+            and online_only.may_read(dict_path)
             and not execution_context.is_unapproved_online_only(dict_path)
             and dict_path.is_file()
         )

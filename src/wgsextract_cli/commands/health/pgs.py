@@ -13,6 +13,7 @@ from wgsextract_cli.api._runtime import cancel_event, report
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.core import (
     ancestry_reference,
+    online_only,
     pgs,
     pgs_plink,
     pgs_reference,
@@ -23,7 +24,6 @@ from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
-from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -146,18 +146,19 @@ def selected_pgs_ids(
     )
 
 
+@online_only.local_reads_only()
 def needs_calibration_reference(
     params: HealthPgsParams, *, will_refresh: bool = False
-) -> bool:
+) -> bool | None:
     """Whether ``health pgs`` will load the HGDP+1KG calibration and ancestry references.
 
     Matches ``_calibration()``: calibration requires ``pgs_reference.BUILD`` and a
     scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or a Catalog
     score whose ID is in ``pgs_reference.CALIBRATED_IDS`` when weights are absent
-    or will be refreshed by an approved download run). An online-only scoring
-    file is never hashed, since opening it downloads it: a ``--scoring-file``
-    counts as calibrated so a disclosure covers the references it may need,
-    and a cached Catalog file counts as its ID does.
+    or will be refreshed by an approved download run). An online-only custom
+    scoring file returns None (unknown), so review can disclose the references
+    without treating them as required in estimates. A cached online-only
+    Catalog file falls back to its ID.
     """
     if params.build != pgs_reference.BUILD:
         return False
@@ -168,8 +169,8 @@ def needs_calibration_reference(
                 and params.scoring_file.is_file()
             ):
                 return False
-            if is_cloud_offline_path(params.scoring_file):
-                return True
+            if not online_only.may_read(params.scoring_file):
+                return None
             return (
                 pgs_reference.calibrated_score_id(
                     pgs_reference.file_sha256(params.scoring_file), params.build
@@ -191,7 +192,7 @@ def needs_calibration_reference(
             if (
                 read_scope.may_follow(scoring_path)
                 and scoring_path.is_file()
-                and not is_cloud_offline_path(scoring_path)
+                and online_only.may_read(scoring_path)
             ):
                 if (
                     pgs_reference.calibrated_score_id(

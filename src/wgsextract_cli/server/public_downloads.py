@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
 from .analysis_downloads import REVIEWABLE_ANALYSIS_OPS, can_review
@@ -125,14 +126,14 @@ def review_or_launch(
             }
             if kind == "analysis":
                 extra["download"] = not review
-            submission = manager.prepare_submission(
-                op,
-                {**selection, **extra},
-                guard,
-            )
-            # A download never approves online-only inputs: refuse them before
-            # the plan, which may read an input's header to choose files.
-            submission.require_approved(frozenset())
+            with local_reads_only():
+                submission = manager.prepare_submission(
+                    op,
+                    {**selection, **extra},
+                    guard,
+                )
+                # Consent for public downloads never approves online-only inputs.
+                submission.require_approved(frozenset())
             if kind == "analysis" and not can_review(identifier, selection):
                 raise RequestError(
                     409,

@@ -28,10 +28,12 @@
     type DnaSubmission,
   } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
   let {
     person,
+    fileId,
     formKey,
     sources,
     submissions,
@@ -39,17 +41,13 @@
     demo,
   }: {
     person?: Person;
+    fileId?: string;
     formKey: string;
     sources: Map<string, string>;
     submissions: Map<string, DnaSubmission>;
     api: JobsApi;
     demo: boolean;
   } = $props();
-  const initialInput = untrack(() => sources.get(formKey) ?? "");
-  let input = $state(initialInput);
-  let options = $state<DnaExportOptions>(
-    untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
-  );
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   let resending = $state(false);
@@ -62,6 +60,14 @@
         return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
       })
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
+  );
+  const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
+  const initialInput = untrack(() =>
+    fileId ? (usableFiles.find((file) => file.id === fileId)?.path ?? "") : (sources.get(formKey) ?? "")
+  );
+  let input = $state(initialInput);
+  let options = $state<DnaExportOptions>(
+    untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
   );
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
   const activeSelected = $derived(
@@ -151,8 +157,11 @@
 
   $effect(() => {
     const files = selectableFiles;
+    const usable = usableFiles;
     untrack(() => {
-      if (person && !files.some((file) => file.path === input)) setInput(files[0]?.path ?? "");
+      if (person && !files.some((file) => file.path === input)) {
+        setInput(!fileId && usable.length === 1 ? (usable[0].path ?? "") : "");
+      }
     });
   });
 
@@ -278,7 +287,7 @@
       bind:input={() => input, setInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
-      manualHref="/next/dna-test"
+      manualHref={taskHref("microarray")}
     />
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>

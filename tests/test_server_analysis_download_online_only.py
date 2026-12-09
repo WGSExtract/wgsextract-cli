@@ -10,6 +10,7 @@ the rerun launch refuses until the caller approves the online-only files.
 
 from __future__ import annotations
 
+import gzip
 import json
 import sys
 import uuid
@@ -28,17 +29,21 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
+from wgsextract_cli.api.vcf_specs.annotations import VcfGtexParams, VcfRegulatoryParams
 from wgsextract_cli.commands import microarray_liftover
+from wgsextract_cli.commands._microarray.outputs import template_search_roots
 from wgsextract_cli.commands.health.pgs import needs_calibration_reference
 from wgsextract_cli.core import (
     ancestry_reference,
     artifact_facts,
+    gtex_data,
     pgs_reference,
+    regulatory_data,
     vcf_repair,
 )
 from wgsextract_cli.core.alignment import cram_header
 from wgsextract_cli.core.config import get_config_path, reload_settings
-from wgsextract_cli.core.microarray import raw_parse
+from wgsextract_cli.core.microarray import raw_parse, targets
 from wgsextract_cli.core.microarray.raw_liftover_chains import CHAINS
 from wgsextract_cli.core.microarray.targets import (
     HG19_TO_HG38_CHAIN,
@@ -195,10 +200,16 @@ def test_2202_analysis_download_review_refuses_an_online_only_input_unread(
     assert attempts == []
 
 
+@pytest.mark.parametrize("launch", [False, True])
 def test_2202_public_download_refuses_online_only_input_before_planning(
-    setup: _Setup,
+    setup: _Setup, launch: bool
 ) -> None:
     options, online_only = setup.options("microarray/liftover")
+    body = {"kind": "analysis", "id": "microarray/liftover", "options": options}
+    job_id = None
+    if launch:
+        body.update(plan="0" * 64, network="full", allow_large_download=True)
+        job_id = str(uuid.uuid4())
     attempts = setup.go_online_only(online_only)
 
     def refuse_planning(*args: object, **kwargs: object) -> None:
@@ -209,8 +220,8 @@ def test_2202_public_download_refuses_online_only_input_before_planning(
         public_downloads.review_or_launch(
             setup.manager,
             setup.guard,
-            {"kind": "analysis", "id": "microarray/liftover", "options": options},
-            None,
+            body,
+            job_id,
         )
     assert (refused.value.status, refused.value.code) == (409, "file_online_only")
     assert attempts == []
@@ -312,8 +323,8 @@ def test_2202_estimate_never_opens_an_online_only_kit_or_scoring_file(
     scoring = HealthPgsParams(
         input=setup.calls, scoring_file=setup.scoring, build="GRCh38"
     )
-    # An unhashed --scoring-file may be calibrated.
-    assert needs_calibration_reference(scoring)
+    # An unhashed --scoring-file with an unknown checksum may be calibrated.
+    assert needs_calibration_reference(scoring) is None
     catalog = HealthPgsParams(
         input=setup.calls, outdir=setup.outdir, pgs_id=calibrated, build="GRCh38"
     )
@@ -370,6 +381,42 @@ def test_2202_legacy_microarray_estimate_does_not_read_online_only_target_files(
     assert attempts == []
 
 
+@pytest.mark.parametrize("placeholder", ["delta", "base_delta", "base_body"])
+def test_2463_legacy_microarray_estimate_cannot_confirm_target_with_online_only_template(
+    setup: _Setup, placeholder: str
+) -> None:
+    body = setup.library / "raw_file_templates" / "body"
+    body.mkdir(parents=True)
+    delta = body / "23andMe_V2.txt.delta.gz"
+    delta.write_bytes(gzip.compress(b"#base\t23andMe_V3\n=1\n"))
+    base_delta = body / "23andMe_V3.txt.delta.gz"
+    base_delta.write_bytes(gzip.compress(b"#base\t23andMe_V4\n=1\n"))
+    base_body = body / "23andMe_V4.txt"
+    base_body.write_text("rs1\t1\t1000\n", encoding="utf-8")
+
+    library = str(setup.library)
+    roots = template_search_roots(None, library)
+    output, _, _, _, inputs = targets._target_plan(library, "hg38", roots)
+    target = Path(output)
+    target.parent.mkdir()
+    target.write_bytes(
+        gzip.compress(
+            f"##wgsextract_microarray_target_version={targets.TARGET_VERSION}\n".encode()
+        )
+    )
+    Path(f"{output}.tbi").touch()
+    Path(f"{output}.inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
+    params = MicroarrayParams(input=setup.calls, formats="23andme_v3")
+    chain = HG19_TO_HG38_CHAIN.name
+    assert chain not in {asset.label for asset in missing_analysis_data(params, "hg38")}
+
+    attempts = setup.go_online_only(
+        {"delta": delta, "base_delta": base_delta, "base_body": base_body}[placeholder]
+    )
+    assert chain in {asset.label for asset in missing_analysis_data(params, "hg38")}
+    assert attempts == []
+
+
 def test_2202_aadr_estimate_does_not_hash_an_online_only_chain_in_the_output_folder(
     setup: _Setup,
 ) -> None:
@@ -381,5 +428,30 @@ def test_2202_aadr_estimate_does_not_hash_an_online_only_chain_in_the_output_fol
     params = MicroarrayParams(input=setup.calls, formats="aadr_ho", outdir=setup.outdir)
     assert [asset.label for asset in missing_analysis_data(params, "hg38")] == [
         chain.name
+    ]
+    assert attempts == []
+
+
+@pytest.mark.parametrize("track", ["gtex", "regulatory"])
+def test_2224_annotation_estimate_does_not_read_online_only_receipt(
+    setup: _Setup, track: str
+) -> None:
+    if track == "gtex":
+        table = gtex_data.path(str(setup.library))
+        receipt = gtex_data.receipt_path(table)
+        params = VcfGtexParams(input=setup.calls)
+    else:
+        table = regulatory_data.path(str(setup.library))
+        receipt = regulatory_data.marker(table)
+        params = VcfRegulatoryParams(input=setup.calls)
+    table.parent.mkdir(parents=True)
+    table.touch()
+    if track == "regulatory":
+        regulatory_data.index(table).touch()
+    receipt.write_text("{}", encoding="utf-8")
+    attempts = setup.go_online_only(receipt)
+
+    assert [asset.download_id for asset in missing_analysis_data(params, "hg38")] == [
+        track
     ]
     assert attempts == []

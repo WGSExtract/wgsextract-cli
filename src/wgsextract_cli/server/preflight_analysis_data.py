@@ -26,7 +26,7 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     VcfRevelParams,
     VcfSpliceaiParams,
 )
-from wgsextract_cli.core import haplogrep_trees, read_scope
+from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import build_from_path, canonical_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray.targets import (
@@ -35,7 +35,7 @@ from wgsextract_cli.core.microarray.targets import (
     ChainSource,
     missing_target_chains,
 )
-from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
+from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     find_liftover_chain,
     resolve_annotation_track,
@@ -59,6 +59,7 @@ class Asset(NamedTuple):
     download_id: str | None = None
     download_label: str | None = None
     download_options: tuple[tuple[str, str | bool], ...] = ()
+    requires_local_score_to_confirm: bool = False
 
     def describe(self) -> str:
         return f"{self.label} ({self.urls[0]})" if self.urls else self.label
@@ -81,6 +82,7 @@ def _present(path: Path, size: int | None = None) -> bool:
         return (
             read_scope.may_follow(path)
             and path.is_file()
+            and online_only.may_read(path)
             and (
                 size is None or (not path.is_symlink() and path.stat().st_size == size)
             )
@@ -200,7 +202,10 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                             "Polygenic score data",
                         )
                     )
-    if needs_calibration_reference(params, will_refresh=params.download is True):
+    calibration = needs_calibration_reference(
+        params, will_refresh=params.download is True
+    )
+    if calibration is not False:
         ref = str(params.ref) if params.ref else None
         pgs_lib = pgs_reference.library_for(ref)
         if not _present(pgs_reference.path(pgs_lib)):
@@ -212,6 +217,7 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                     "analysis",
                     "health/pgs",
                     "Polygenic score data",
+                    requires_local_score_to_confirm=calibration is None,
                 )
             )
         anc_lib = ancestry_reference.library_for(ref)
@@ -224,6 +230,7 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                     "analysis",
                     "health/pgs",
                     "Polygenic score data",
+                    requires_local_score_to_confirm=calibration is None,
                 )
             )
     return missing
@@ -251,16 +258,14 @@ def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
             if not (
                 read_scope.may_follow(input_path)
                 and input_path.is_file()
-                and not is_cloud_offline_path(input_path)
+                and online_only.may_read(input_path)
             ):
                 return []
             source, _, _ = resolve_source_build(params, input_path)
     except WGSExtractError:
         return []
     reflib, directories = liftover_library(params)
-    status = raw_liftover_chains.target_status(
-        source, target, directories, local_only=True
-    )
+    status = raw_liftover_chains.target_status(source, target, directories)
     if status.state != "download":
         return []
     return [
@@ -354,7 +359,12 @@ def _track_missing(
         from wgsextract_cli.core import regulatory_data
 
         table = regulatory_data.path(root)
-        if _present(table) and regulatory_data.provenance(table) is not None:
+        if (
+            _present(table)
+            and _present(regulatory_data.index(table))
+            and _present(regulatory_data.marker(table))
+            and regulatory_data.provenance(table) is not None
+        ):
             return None
         return Asset(
             regulatory_data.LABEL,
@@ -372,7 +382,11 @@ def _track_missing(
         from wgsextract_cli.core.resource_releases import pinned_resource
 
         table = gtex_data.path(root, pairs)
-        if _present(table) and gtex_data.installed(table, pairs=pairs):
+        if (
+            _present(table)
+            and _present(gtex_data.receipt_path(table))
+            and gtex_data.installed(table, pairs=pairs)
+        ):
             return None
         release = pinned_resource(gtex_data.resource(pairs), gtex_data.BUILD)
         label = gtex_data.label(pairs)
@@ -450,6 +464,7 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     return []
 
 
+@online_only.local_reads_only()
 def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, LineageMtParams):
@@ -592,7 +607,6 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                     outdir=outdir if outdir and read_scope.may_follow(outdir) else None,
                     allow_outdir=allow_analysis_chain,
                     exists=_present,
-                    local_only=True,
                 )
                 if chain_installed is None:
                     if allow_analysis_chain:
@@ -662,7 +676,10 @@ def analysis_data_diagnostics(
     for assets in groups.values():
         target = assets[0].download_target()
         names = ", ".join(asset.describe() for asset in assets)
-        if target and target["kind"] == "resource":
+        if all(asset.requires_local_score_to_confirm for asset in assets):
+            hint = "Make the scoring file available on this device to check if these references are needed."
+            severity: Literal["error", "warning"] = "warning"
+        elif target and target["kind"] == "resource":
             hint = (
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
@@ -670,9 +687,7 @@ def analysis_data_diagnostics(
                 from wgsextract_cli.commands.vcf.chain import MANDATORY_CHAIN_TRACKS
 
                 optional_track = target["id"] not in MANDATORY_CHAIN_TRACKS
-                severity: Literal["error", "warning"] = (
-                    "warning" if (optional_track or skip_missing) else "error"
-                )
+                severity = "warning" if (optional_track or skip_missing) else "error"
             else:
                 severity = "error"
         else:

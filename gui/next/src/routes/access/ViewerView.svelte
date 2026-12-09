@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../tasks/routes.ts";
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -33,7 +34,7 @@
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
-  const indexHref = $derived(`/next/tools/sort-index?op=${format === "VCF" ? "vcf" : "reads"}%2Findex`);
+  const indexHref = $derived(toolTaskHref("sort-index", { op: format === "VCF" ? "vcf/index" : "reads/index" }));
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
   let result = $state.raw<ViewerResult>();
@@ -350,7 +351,7 @@
           {:else if problem === "trackDenied"}
             <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="ui-button" data-size="small" href="/next/tools/programs">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="/next/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
             <a class="ui-button" data-size="small" href="/next/">{t.library}</a>
           {/if}

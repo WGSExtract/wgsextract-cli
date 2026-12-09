@@ -459,7 +459,7 @@
       <section class="person-section">
         <div class="person-section-head">
           <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-          <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
+          <a class="ui-button" data-size="small" href="/next/tasks">{text.allTools}</a>
         </div>
       </section>
     {/if}

@@ -70,6 +70,7 @@
     file,
     linkedFiles,
     repair,
+    moreLabel,
     onSubmitted,
   }: {
     op: string;
@@ -80,6 +81,7 @@
     repair: string | null;
     jobsApi: JobsApi;
     linkedFiles?: string[];
+    moreLabel?: string;
     onSubmitted?: (id: string) => void;
   } = $props();
   let operation = $state<Description>();
@@ -125,6 +127,7 @@
     onResourceUpdate: handleResourceUpdate,
   });
   const recipe = $derived(recipeFor(op, slug));
+  const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
@@ -278,11 +281,8 @@
   $effect(() => {
     if (initialized || !library || !operation || !primary.length) return;
     initialized = true;
-    const entry = file
-      ? choices.find(({ file: candidate }) => candidate.id === file)
-      : person && choices.length === 1
-        ? choices[0]
-        : undefined;
+    const onlyChoice = person && choices.length === 1 ? choices[0] : undefined;
+    const entry = file ? choices.find(({ file: candidate }) => candidate.id === file) : onlyChoice;
     if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) update(entry.field, entry.path);
   });
 
@@ -826,7 +826,7 @@
         class="tool-disclosure"
         open={Boolean(sharedTrio) || advanced.some((field) => errors[field.name]) || undefined}
       >
-        <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? formText.moreOptions}</summary>
+        <summary><ChevronRight size={16} aria-hidden="true" /> {moreOptions}</summary>
         <div class="sheet sheet-pad sheet-rows settings">
           {#each advanced as field (field.name)}{@render control(field)}{/each}
         </div>

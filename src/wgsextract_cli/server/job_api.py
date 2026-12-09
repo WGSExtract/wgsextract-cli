@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.result_files import FileRecord
 
 from . import online_only_approval
@@ -125,16 +126,17 @@ def rerun(
         if not job.is_download:
             # The plan may read an input's header: refuse an online-only input
             # the caller has not approved before describing it.
-            manager.prepare_submission(
-                op,
-                values,
-                guard,
-                rerun=True,
-                allow_online_only=flag(query, "allow_online_only"),
-            ).require_admissible(
-                allow_online_only=flag(query, "allow_online_only"),
-                online_only_digest=online_only_digest(query),
-            )
+            with local_reads_only():
+                manager.prepare_submission(
+                    op,
+                    values,
+                    guard,
+                    rerun=True,
+                    allow_online_only=flag(query, "allow_online_only"),
+                ).require_admissible(
+                    allow_online_only=flag(query, "allow_online_only"),
+                    online_only_digest=online_only_digest(query),
+                )
         current = describe_rerun(job, guard, review=not job.is_download)
         if current["kind"] != "public-download" or current["plan"] != plan:
             raise RequestError(

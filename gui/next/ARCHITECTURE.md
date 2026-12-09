@@ -103,13 +103,17 @@ unknown vendor metadata and test for schema drift against the supported CLI.
 Grouping is presentational: no change to CLI validation or scientific defaults.
 
 Use History API path routes under `/next/` (such as `/next/people/<slug>`,
-`/next/ancestry/<slug>`, `/next/jobs/<short-id>`, `/next/tools/<tool>`, and
-`/next/references/genomes`), with the Node app server, Tauri shell, phone
-access and dev server serving `index.html` for any `/next/*` path. People and
-files use readable `<name>-<suffix>` slugs derived deterministically from their
-stable IDs (looked up by suffix so renames keep links working), or just the
-short suffix when **Settings → Display → Use names in links** is turned off.
-Query strings stay for real parameters (`?op=…`, `?genome=…`), not identity.
+`/next/tasks`, `/next/task/<task>/<person>/<file>`, `/next/jobs/<short-id>`,
+`/next/gene`, `/next/programs` and `/next/references/genomes`), with the Node
+app server, Tauri shell, phone access and dev server serving `index.html` for
+any `/next/*` path. People and files use readable `<name>-<suffix>` slugs
+derived deterministically from their stable IDs (looked up by suffix so renames
+keep links working), or just the short suffix when **Settings → Display → Use
+names in links** is turned off. Query strings stay for real parameters
+(`?tool=…`, `?op=…`, `?genome=…`), not identity. The task registry in
+`src/tasks/registry.ts` lists every task, its goal group, the file kinds it
+reads and the tool forms it wraps; the Tasks page, task pages, the person
+page's short list and search all read it.
 Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
 `/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's

@@ -22,6 +22,7 @@ from wgsextract_cli.core.microarray.targets import (
     ChainSource,
     installed_chain_copy,
 )
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.utils import UsageError
 
 # Builds in the order they are offered, by build_key().
@@ -181,8 +182,6 @@ def target_status(
     source: str | None,
     target: str,
     directories: Sequence[str],
-    *,
-    local_only: bool = False,
 ) -> TargetStatus:
     """How target can be reached from source (None: from any other build):
     the first route whose chains are all installed, else the first route."""
@@ -198,11 +197,7 @@ def target_status(
                     b,
                     CHAINS[(a, b)],
                     str(found)
-                    if (
-                        found := installed_chain_copy(
-                            CHAINS[(a, b)], directories, local_only=local_only
-                        )
-                    )
+                    if (found := installed_chain_copy(CHAINS[(a, b)], directories))
                     else None,
                 )
                 for a, b in pairs
@@ -213,6 +208,7 @@ def target_status(
     return first or TargetStatus(target, "unavailable")
 
 
+@local_reads_only()
 def all_target_statuses(
     source: str | None, directories: Sequence[str]
 ) -> list[TargetStatus]:

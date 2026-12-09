@@ -10,7 +10,8 @@
   import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
-  import { guidedFileHref, lineageEvidence } from "./model.ts";
+  import { taskHref } from "../../tasks/routes.ts";
+  import { lineageEvidence } from "./model.ts";
 
   let {
     person,
@@ -36,7 +37,7 @@
     savedOnly && proportions
       ? jobHref(proportions.job.id)
       : sources.length
-        ? guidedFileHref("ancestry", person, proportions?.file ?? sources[0])
+        ? taskHref("haplogroups", { person, file: proportions?.file ?? sources[0] })
         : undefined
   );
 </script>
@@ -44,7 +45,11 @@
 <section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.lineage")}</h2>
-    {#if lineageSource}<a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person, lineageSource)}>
+    {#if lineageSource}<a
+        class="ui-button"
+        data-size="small"
+        href={taskHref("haplogroups", { person, file: lineageSource })}
+      >
         {message("next.ui.routes.personAncestry.lineage-details")}
       </a>{/if}
   </div>
@@ -91,7 +96,7 @@
                 {message("next.ui.routes.personAncestry.from")}
                 <a
                   href={sources.includes(entry.file)
-                    ? guidedFileHref("ancestry", person, entry.file)
+                    ? taskHref("haplogroups", { person, file: entry.file })
                     : jobHref(entry.job.id)}
                 >
                   {entry.file.name}

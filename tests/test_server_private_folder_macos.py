@@ -17,17 +17,37 @@ OTHER = bytes(16)
 ALLOW, DENY = 1, 2
 LIST, ADD_FILE, SEARCH = 1 << 1, 1 << 2, 1 << 3
 DELETE_CHILD, WRITE_SECURITY = 1 << 6, 1 << 12
+READ_ATTRIBUTES, READ_EXTATTRIBUTES = 1 << 7, 1 << 9
+READ_SECURITY, SYNCHRONIZE = 1 << 11, 1 << 20
+GENERIC_ALL, GENERIC_WRITE = 1 << 21, 1 << 23
 
 
 @pytest.mark.parametrize(
     ("entries", "changeable"),
     [
         ([], False),
-        ([AclEntry(ALLOW, OTHER, LIST | SEARCH)], False),
+        (
+            [
+                AclEntry(
+                    ALLOW,
+                    OTHER,
+                    LIST
+                    | SEARCH
+                    | READ_ATTRIBUTES
+                    | READ_EXTATTRIBUTES
+                    | READ_SECURITY
+                    | SYNCHRONIZE,
+                )
+            ],
+            False,
+        ),
         ([AclEntry(DENY, OTHER, ADD_FILE)], False),
         ([AclEntry(ALLOW, USER, ADD_FILE | DELETE_CHILD)], False),
         ([AclEntry(ALLOW, OTHER, ADD_FILE)], True),
         ([AclEntry(ALLOW, OTHER, WRITE_SECURITY)], True),
+        ([AclEntry(ALLOW, OTHER, GENERIC_WRITE)], True),
+        ([AclEntry(ALLOW, OTHER, GENERIC_ALL)], True),
+        ([AclEntry(ALLOW, OTHER, LIST | (1 << 32))], True),
         ([AclEntry(ALLOW, USER, ADD_FILE), AclEntry(ALLOW, OTHER, DELETE_CHILD)], True),
     ],
     ids=[
@@ -37,6 +57,9 @@ DELETE_CHILD, WRITE_SECURITY = 1 << 6, 1 << 12
         "user-write",
         "others-add-file",
         "others-write-acl",
+        "others-generic-write",
+        "others-generic-all",
+        "others-read-and-unknown",
         "user-and-others",
     ],
 )

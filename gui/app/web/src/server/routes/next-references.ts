@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { LooseRecord } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
-import { withJobSubmission } from "../job-admission-gate.js";
+import { acquireJobResultLease, withJobSubmission } from "../job-admission-gate.js";
 import type { JobServer } from "../job-server.js";
 import { followJob, getJob, startJob } from "../job-server-client.js";
 import { createReferenceFolders, referenceFolders } from "../reference-folders.js";
@@ -164,26 +164,31 @@ function referenceLibrary(status: LooseRecord) {
 }
 
 async function referenceJob(jobServer: JobServer, operation: string, parameters: LooseRecord = {}): Promise<LooseRecord> {
-    const { server, started } = await withJobSubmission(jobServer, async () => {
+    const { server, started, releaseReader } = await withJobSubmission(jobServer, async () => {
         const server = await jobServer.address();
         if (!server) throw new HttpError(503, "CLI runtime is unavailable");
         const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, operation, { ...parameters, network: "off" });
-        return { server, started };
+        const releaseReader = started.kind === "accepted" ? acquireJobResultLease(jobServer, server) : undefined;
+        return { server, started, releaseReader };
     });
-    if (started.kind === "blocked") throw new HttpError(409, started.reason);
-    if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference operation.");
-    const signal = AbortSignal.timeout(45_000);
-    await followJob(server, started.job.id, () => {}, signal);
-    const job = await getJob(server, started.job.id, signal);
-    if (job.status !== "succeeded") {
-        const error = job.error;
-        const message = error && typeof error === "object" && "message" in error && typeof error.message === "string"
-            ? error.message : "The reference operation did not finish.";
-        const conflict = operation === "ref/library-delete" && error && typeof error === "object" && "kind" in error && error.kind === "usage";
-        throw new HttpError(conflict ? 409 : 502, message);
+    try {
+        if (started.kind === "blocked") throw new HttpError(409, started.reason);
+        if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference operation.");
+        const signal = AbortSignal.timeout(45_000);
+        await followJob(server, started.job.id, () => {}, signal);
+        const job = await getJob(server, started.job.id, signal);
+        if (job.status !== "succeeded") {
+            const error = job.error;
+            const message = error && typeof error === "object" && "message" in error && typeof error.message === "string"
+                ? error.message : "The reference operation did not finish.";
+            const conflict = operation === "ref/library-delete" && error && typeof error === "object" && "kind" in error && error.kind === "usage";
+            throw new HttpError(conflict ? 409 : 502, message);
+        }
+        const result = job.result;
+        const details = result && typeof result === "object" && "details" in result ? result.details : undefined;
+        if (!details || typeof details !== "object" || Array.isArray(details)) throw new HttpError(502, "The CLI did not report reference details.");
+        return details as LooseRecord;
+    } finally {
+        releaseReader?.();
     }
-    const result = job.result;
-    const details = result && typeof result === "object" && "details" in result ? result.details : undefined;
-    if (!details || typeof details !== "object" || Array.isArray(details)) throw new HttpError(502, "The CLI did not report reference details.");
-    return details as LooseRecord;
 }

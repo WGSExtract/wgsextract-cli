@@ -175,7 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, windows-latest ]
+        os: [ macos-26, windows-latest ]
     steps:
       - name: Checkout code
         timeout-minutes: 3

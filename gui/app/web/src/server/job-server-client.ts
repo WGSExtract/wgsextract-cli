@@ -270,10 +270,11 @@ function jobServerAuthorization(address: JobServerAddress) {
 
 /** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials.
  * If ``headerSignal`` is supplied, it aborts the request only until response headers arrive;
- * ``signal`` governs the full request and body stream lifetime. */
+ * ``signal`` governs the full request and body stream lifetime; omit it to keep a
+ * submission open until the CLI answers even after the renderer disconnects. */
 export async function openJobServerResponse(
     address: JobServerAddress, method: string, path: string, headers: Record<string, string>,
-    body: string | Buffer | undefined, signal: AbortSignal,
+    body: string | Buffer | undefined, signal?: AbortSignal,
     headerSignal?: AbortSignal,
 ): Promise<IncomingMessage> {
     const local = localJobServerURL(address.url);
@@ -302,7 +303,7 @@ export async function openJobServerResponse(
         };
         const cleanup = () => headerSignal?.removeEventListener("abort", onHeaderAbort);
         const upstream = httpRequest(base, {
-            agent: bridgeAgent, method, path, signal,
+            agent: bridgeAgent, method, path, ...(signal ? { signal } : {}),
             headers: {
                 ...headers,
                 ...jobServerAuthorization(address),

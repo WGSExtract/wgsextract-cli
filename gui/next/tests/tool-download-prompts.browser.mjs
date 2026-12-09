@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser, slugFor } from "./browser.mjs";
+import { taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const vcfLibrary = {
@@ -13,6 +14,8 @@ const vcfLibrary = {
   ],
   unassigned: [],
 };
+
+const fixtureToolHref = (tool) => toolTaskHref(tool, { person: "fixture", file: "calls" });
 
 async function routePgsMissing(page, op) {
   await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
@@ -115,7 +118,7 @@ test(
       route.fulfill({ json: { id: "clinvar-dl-1", op: "ref/clinvar", status: "succeeded", created: "2026-01-01" } })
     );
 
-    await page.goto(`${url}/next/tools/clinvar/${slugFor("fixture")}/${slugFor("calls")}`);
+    await page.goto(`${url}${fixtureToolHref("clinvar")}`);
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download…" });
     await review.waitFor();
@@ -224,7 +227,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`);
+    await page.goto(`${url}${fixtureToolHref("pgs")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height");
     await page.getByText("GRCh37", { exact: true }).click();
 
@@ -357,7 +360,7 @@ test(
       ["y-haplogroup", "lineage/y", "https://github.com", "CC-BY-4.0 tree; CC-BY-SA YBrowse positions"],
       ["microarray", "microarray", "https://hgdownload.soe.ucsc.edu", "UCSC Chain Files: free for non-commercial use"],
     ]) {
-      await page.goto(`${url}/next/tools/${slug}/${slugFor("fixture")}/${slugFor("calls")}`);
+      await page.goto(`${url}${fixtureToolHref(slug)}`);
       const actions = page.getByRole("region", { name: "Tool actions" });
       await actions.getByRole("button", { name: "Review download and run…" }).click();
       const dialog = page.getByRole("dialog", { name: "Review download and run" });
@@ -447,7 +450,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`);
+    await page.goto(`${url}${fixtureToolHref("pgs")}`);
     await page.getByLabel("Trait", { exact: true }).selectOption("height");
     await page.getByText("GRCh37", { exact: true }).click();
 
@@ -544,7 +547,7 @@ test(
         : route.fulfill({ status: 404, json: { error: { code: "unknown_job", message: "Not found" } } })
     );
 
-    const tool = `/next/tools/pgs/${slugFor("fixture")}/${slugFor("calls")}`;
+    const tool = fixtureToolHref("pgs");
     await page.goto(`${url}${tool}`);
     async function selectRun() {
       await page.getByLabel("Trait", { exact: true }).selectOption("height");
@@ -565,7 +568,7 @@ test(
         globalThis.dispatchEvent(new globalThis.PopStateEvent("popstate"));
       }, path);
     }
-    await navigate("/next/tools");
+    await navigate(tasksHref());
     await actions.waitFor({ state: "detached" });
     await navigate(tool);
     await selectRun();
@@ -658,7 +661,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/tools/clinvar/${slugFor("fixture")}/${slugFor("calls")}`);
+    await page.goto(`${url}${fixtureToolHref("clinvar")}`);
     const actions = page.getByRole("region", { name: "Tool actions" });
     await actions.getByRole("button", { name: "Review download…" }).click();
     const dialog = page.getByRole("dialog", { name: "Download NCBI ClinVar?" });
@@ -712,7 +715,7 @@ test("DNA-test keeps a download review open during background preflight refreshe
     })
   );
 
-  await page.goto(`${url}/next/dna-test`);
+  await page.goto(`${url}${taskHref("microarray")}`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/calls.vcf.bgz");
   await page.getByRole("button", { name: "Review download and run…" }).click();
   const dialog = page.getByRole("dialog", { name: "Review download and run" });

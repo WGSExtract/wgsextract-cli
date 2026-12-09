@@ -27,7 +27,7 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
@@ -46,7 +46,6 @@ from wgsextract_cli.core.microarray.templates import (
     template_rows,
 )
 from wgsextract_cli.core.network_policy import require_download
-from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -180,14 +179,20 @@ def is_genome_wide_target(path: str, reflib_dir: str, build: str) -> bool:
 
 
 def _is_current(target: str, inputs: dict[str, object]) -> bool:
-    if not (Path(target).is_file() and Path(target + ".tbi").is_file()):
+    index = Path(target + ".tbi")
+    sidecar = Path(target + ".inputs.json")
+    if not (
+        Path(target).is_file()
+        and index.is_file()
+        and all(online_only.may_read(path) for path in (Path(target), index, sidecar))
+    ):
         return False
     try:
         with gzip.open(target, "rt", encoding="utf-8") as f:
             if f.readline() != _VERSION_LINE:
                 return False
         try:
-            recorded = Path(target + ".inputs.json").read_text(encoding="utf-8")
+            recorded = sidecar.read_text(encoding="utf-8")
         except FileNotFoundError:
             # Current-version targets predate resource sidecars.
             return True
@@ -300,8 +305,6 @@ def _target_plan(
     target_build: str,
     template_roots: Sequence[str | None],
     chain_roots: Sequence[str] = (),
-    *,
-    local_only: bool = False,
 ) -> tuple[str, list[str], bool, dict[str, str | None], dict[str, object]]:
     out = genome_wide_target_path(reflib_dir, target_build)
     roots = _resolve_templates_roots(list(template_roots))
@@ -322,25 +325,23 @@ def _target_plan(
     builds = sorted(lifted_builds(template_roots))
     chain38_needed = target_build == "hg38" and bool(template_files)
     lifts: dict[str, str | None] = {
-        build: _installed_chain(
-            reflib_dir, _CHAINS_TO_GRCH37[build], chain_roots, local_only=local_only
-        )
+        build: _installed_chain(reflib_dir, _CHAINS_TO_GRCH37[build], chain_roots)
         for build in builds
     }
     chain38 = (
-        _installed_chain(
-            reflib_dir, HG19_TO_HG38_CHAIN, chain_roots, local_only=local_only
-        )
+        _installed_chain(reflib_dir, HG19_TO_HG38_CHAIN, chain_roots)
         if chain38_needed
         else None
     )
     recorded_inputs: dict[str, object] = {}
-    try:
-        recorded = json.loads(Path(out + ".inputs.json").read_text(encoding="utf-8"))
-        if isinstance(recorded, dict):
-            recorded_inputs = recorded
-    except (OSError, ValueError):
-        pass
+    sidecar = Path(out + ".inputs.json")
+    if online_only.may_read(sidecar):
+        try:
+            recorded = json.loads(sidecar.read_text(encoding="utf-8"))
+            if isinstance(recorded, dict):
+                recorded_inputs = recorded
+        except (OSError, ValueError):
+            pass
     inputs: dict[str, object] = {
         "version": TARGET_VERSION,
         "templates": templates,
@@ -491,6 +492,7 @@ def requested_chain_builds(format_keys: Iterable[str]) -> list[str]:
     )
 
 
+@online_only.local_reads_only()
 def missing_target_chains(
     reflib_dir: str,
     build: str,
@@ -508,8 +510,7 @@ def missing_target_chains(
     def add_if_missing(source: ChainSource) -> None:
         if (
             source not in needed
-            and _installed_chain(reflib_dir, source, chain_roots, local_only=True)
-            is None
+            and _installed_chain(reflib_dir, source, chain_roots) is None
         ):
             needed.append(source)
 
@@ -524,7 +525,7 @@ def missing_target_chains(
     # sidecar is fine, but an online-only one can't confirm currency.
     has_local_target = (
         all(
-            read_scope.may_follow(path) and not is_cloud_offline_path(path)
+            read_scope.may_follow(path) and online_only.may_read(path)
             for path in (out_path, tbi_path, inputs_path)
         )
         and out_path.is_file()
@@ -532,7 +533,7 @@ def missing_target_chains(
     )
     if has_local_target:
         _, builds, chain38_needed, _, inputs = _target_plan(
-            reflib_dir, target_build, template_roots, chain_roots, local_only=True
+            reflib_dir, target_build, template_roots, chain_roots
         )
         current = _is_current(out, inputs)
     else:
@@ -615,7 +616,7 @@ def download_chain(source: ChainSource, dest: str) -> bool:
 
 
 def installed_chain_copy(
-    source: ChainSource, directories: Iterable[str | Path], *, local_only: bool = False
+    source: ChainSource, directories: Iterable[str | Path]
 ) -> Path | None:
     """The first copy of source in directories, or their downloads/, ref/ and
     microarray/ subdirectories (as ReferenceLibrary finds them), with its
@@ -628,7 +629,7 @@ def installed_chain_copy(
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
         if read_scope.may_follow(path := Path(directory, sub, source.name))
         and path.is_file()
-        and (not local_only or not is_cloud_offline_path(path))
+        and online_only.may_read(path)
     ]
     for path in copies:
         stat = path.stat()
@@ -662,10 +663,8 @@ def _installed_chain(
     reflib_dir: str,
     source: ChainSource,
     search: Sequence[str] = (),
-    *,
-    local_only: bool = False,
 ) -> str | None:
-    found = installed_chain_copy(source, (*search, reflib_dir), local_only=local_only)
+    found = installed_chain_copy(source, (*search, reflib_dir))
     return str(found) if found else None
 
 
