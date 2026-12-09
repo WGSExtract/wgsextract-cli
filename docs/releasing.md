@@ -102,7 +102,10 @@ publishes only after preflight passes.
    14 respectively), including when using a newer SDK. DeepVariant downloads
    the WGS weights from the last published macOS DeepVariant release and
    checks `native/deepvariant/weights-sha256.txt` before building. It never
-   reconverts weights; if the asset is missing or doesn't match, use hosted CI.
+   reconverts weights. The certifier checks that `convert_weights.py` and the
+   pinned `DEEPVARIANT_IMAGE` match the successful hosted run named in the
+   weights release notes. Missing provenance or inputs, conversion input
+   changes, or a missing or mismatched asset leave the gate to hosted CI.
 
    Prepare the locked environments and reference inputs as in
    [Certifying a PR](ci_routing.md#certifying-a-pr) in the tag's worker checkout
@@ -163,7 +166,8 @@ publishes only after preflight passes.
    `local-ci/macos_deepvariant` or `local-ci/macos_clair3` on the exact commit.
    Each status records the input hash and the Mach-O minimum OS (`minos`). The
    aligner values are in BWA, BWA-MEM2, bwa-mem3 and minimap2 order. Clair3
-   reports `n/a` because the tested Conda package ships no Mach-O files.
+   reports `n/a` only after unpacking the built Conda package and checking
+   that it ships no Mach-O files.
 
    Release preflight accepts either a valid matching local status or a
    successful first-party run with the same build inputs on any commit. It

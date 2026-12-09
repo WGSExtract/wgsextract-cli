@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import io
+import shutil
+import subprocess
 import tarfile
+from base64 import b64encode
+from functools import partial
 from pathlib import Path
+from struct import pack
 
 import pytest
 
 from scripts import ci_certify_macos
+from scripts.ci_certifications import publish_certification
 from scripts.ci_release_gate import MACOS_BUILD_GATES
+from tests.test_github_actions_policy import WORKFLOWS
 
 CI_POLICY = True
 
@@ -48,10 +55,12 @@ def test_extract_deepvariant_weights_only_uses_regular_pinned_files(
     assert not (tmp_path / "unexpected").exists()
 
 
-def test_certify_macos_build_gates_reuses_passed_and_attests_only_after_tag_recheck(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("drift", ["none", "converter", "image", "provenance"])
+def test_certify_macos_build_gates_reuses_passed_and_checks_deepvariant_provenance(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], drift: str
 ) -> None:
-    repo, sha = "owner/repo", "a" * 40
+    repo, sha, built_sha = "WGSExtract/wgsextract-cli", "a" * 40, "b" * 40
+    url = f"https://github.com/{repo}/releases/download/macos-deepvariant-5/wgse-deepvariant-weights-1.10.0-wgs.tar.gz"
     aligners, deepvariant, clair3 = MACOS_BUILD_GATES
     hashes = {aligners: "a" * 64, deepvariant: "b" * 64, clair3: "c" * 64}
     monkeypatch.setattr(ci_certify_macos, "build_input_hashes", lambda *_: hashes)
@@ -59,34 +68,149 @@ def test_certify_macos_build_gates_reuses_passed_and_attests_only_after_tag_rech
     monkeypatch.setattr(
         ci_certify_macos, "satisfied_build_gates", lambda *_: {aligners: 123}
     )
-    monkeypatch.setattr(
-        ci_certify_macos, "deepvariant_weights_url", lambda _: "fixture-url"
-    )
+
+    def api(endpoint: str):
+        path, _, commit = endpoint.removeprefix(f"repos/{repo}/").partition("?ref=")
+        if path == "releases?per_page=100":
+            return [
+                {
+                    "tag_name": "macos-deepvariant-5",
+                    "body": (
+                        ""
+                        if drift == "provenance"
+                        else f"Built from native/deepvariant at {built_sha} by https://github.com/{repo}/actions/runs/123.\n"
+                    ),
+                    "target_commitish": "main",
+                    "assets": [
+                        {"name": url.rsplit("/", 1)[1], "browser_download_url": url}
+                    ],
+                }
+            ]
+        if path == "actions/runs/123":
+            return {
+                "id": 123,
+                "head_repository": {"full_name": repo},
+                "path": f".github/workflows/{deepvariant}",
+                "status": "completed",
+                "conclusion": "success",
+                "head_sha": built_sha,
+                "run_attempt": 1,
+            }
+        assert commit in (sha, built_sha), endpoint
+        if path == "contents/native/deepvariant/convert_weights.py":
+            blob = "d" if drift == "converter" and commit == sha else "c"
+            return {"sha": blob * 40, "type": "file"}
+        assert path == f"contents/.github/workflows/{deepvariant}", endpoint
+        digest = "f" if drift == "image" and commit == sha else "e"
+        # Changes elsewhere in the workflow must not invalidate the weights.
+        source = f"# {commit}\nenv:\n  DEEPVARIANT_IMAGE: model@sha256:{digest * 64}\n"
+        return {
+            "type": "file",
+            "encoding": "base64",
+            "content": b64encode(source.encode()).decode(),
+        }
+
+    monkeypatch.setattr(ci_certify_macos, "gh_api", api)
     events = []
 
     def build(
         commit: str, workflow: str, workers: int, *, weights_url: str
     ) -> tuple[str, str]:
-        assert commit == sha and workers == 2 and weights_url == "fixture-url"
+        assert commit == sha and workers == 2 and weights_url == url
         events.append(workflow)
         return "14.0", "log"
 
-    def publish(repository: str, commit: str, context: str, operation):
-        assert repository == repo and commit == sha
-        summary, log = operation()
-        events.append(context)
-        assert summary == f"sha256:{hashes[deepvariant]} minos:14.0"
-        return summary, log
+    def post(repository: str, commit: str, context: str, state: str, description: str):
+        assert (repository, commit, context) == (repo, sha, "macos_deepvariant")
+        if state == "success":
+            assert description == f"sha256:{hashes[deepvariant]} minos:14.0"
+        events.append(state)
 
     monkeypatch.setattr(ci_certify_macos, "run_macos_build_gate", build)
-    monkeypatch.setattr(ci_certify_macos, "publish_certification", publish)
-    assert ci_certify_macos.certify_macos_build_gates(
+    monkeypatch.setattr(
+        ci_certify_macos,
+        "publish_certification",
+        partial(publish_certification, post=post),
+    )
+    result = ci_certify_macos.certify_macos_build_gates(
         repo, sha, 2, lambda: events.append("tag")
     )
-    assert events == [deepvariant, "tag", "macos_deepvariant"]
-    console = capsys.readouterr().out
-    assert f"Skipping {aligners}: successful run 123" in console
-    assert f"Skipping {clair3}: valid exact-tag status" in console
+    console = capsys.readouterr()
+    assert f"Skipping {aligners}: successful run 123" in console.out
+    assert f"Skipping {clair3}: valid exact-tag status" in console.out
+    if drift == "none":
+        assert result
+        assert events == ["pending", deepvariant, "tag", "success"]
+    else:
+        assert not result
+        assert events == ["pending", "error"]
+        assert "hosted CI covers this gate" in console.err
+        assert (
+            "No unique build provenance"
+            if drift == "provenance"
+            else "differs from the published WGS weights build"
+        ) in console.err
+
+
+def test_clair3_recipe_rejects_mach_o_without_following_dependency_symlinks() -> None:
+    recipe_build = WORKFLOWS.parents[1] / "packaging/wgse-clair3/build.sh"
+    source = recipe_build.read_text(encoding="utf-8")
+    assert 'file_types=$(find "$PREFIX" -type f -exec file -b {} +)' in source
+    assert (
+        """if grep 'Mach-O' <<< "$file_types"; then
+    echo 'wgse-clair3 must not ship Mach-O files' >&2
+    exit 1
+fi"""
+        in source
+    )
+
+
+@pytest.mark.parametrize("mach_o", [False, True])
+def test_clair3_build_gate_checks_package_before_reporting_minos(
+    tmp_path: Path, mach_o: bool
+) -> None:
+    if not shutil.which("bash") or not shutil.which("file"):
+        pytest.skip("the Clair3 build script requires Bash and file")
+    payload = tmp_path / "shipped-file"
+    # A Mach-O ARM64 executable header is enough for file(1) to classify it.
+    payload.write_bytes(
+        pack("<8I", 0xFEEDFACF, 0x100000C, 0, 2, 0, 0, 0, 0)
+        if mach_o
+        else b"#!/bin/sh\n"
+    )
+    out = tmp_path / "output"
+    script = """
+pixi() {
+    shift 5  # Skip the Pixi wrapper and rattler-build executable.
+    case $1 in
+        build)
+            mkdir -p "$out/conda/osx-arm64"
+            touch "$out/conda/osx-arm64/wgse-clair3-fixture.conda"
+            ;;
+        package)
+            [[ $2 == extract && $3 == --dest && -f $5 ]] || return 1
+            cp "$payload" "$4/"
+            ;;
+        *) return 1 ;;
+    esac
+}
+payload=$2
+source scripts/macos-build/clair3.sh "$1"
+"""
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", out.as_posix(), payload.as_posix()],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    report = out / "minos.txt"
+    if mach_o:
+        assert result.returncode != 0
+        assert "wgse-clair3 package must not ship Mach-O files" in result.stderr
+        assert not report.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert report.read_text() == "n/a\n"
 
 
 @pytest.mark.parametrize(
@@ -101,9 +225,6 @@ def test_certify_macos_build_gates_reuses_passed_and_attests_only_after_tag_rech
 def test_shared_macos_binary_checks_links_and_minimum_os(
     tmp_path: Path, links: str, minos: str, error: str
 ) -> None:
-    import shutil
-    import subprocess
-
     if not shutil.which("bash"):
         pytest.skip("shared macOS build scripts require Bash")
     report = tmp_path / "minos.txt"

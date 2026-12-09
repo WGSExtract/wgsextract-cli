@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from base64 import b64decode
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,6 +22,7 @@ from scripts.ci_certify_ssh import RemoteStillRunning
 from scripts.ci_release_gate import (
     MACOS_BUILD_GATES,
     build_input_hashes,
+    build_run_is_first_party_success,
     certified_build_gates,
     macos_build_description,
     satisfied_build_gates,
@@ -31,11 +33,36 @@ WEIGHTS_PIN = Path("native/deepvariant/weights-sha256.txt")
 WEIGHTS_ASSET = r"wgse-deepvariant-weights-[0-9.]+-wgs\.tar\.gz"
 WEIGHTS_URL = (
     r"https://github\.com/WGSExtract/wgsextract-cli/releases/download/"
-    rf"macos-deepvariant-[0-9]+/{WEIGHTS_ASSET}"
+    rf"(?P<tag>macos-deepvariant-[0-9]+)/{WEIGHTS_ASSET}"
 )
 
 
-def deepvariant_weights_url(repository: str) -> str:
+def deepvariant_conversion_inputs(repository: str, commit: str) -> tuple[str, str]:
+    contents = f"repos/{repository}/contents"
+    converter = gh_api(f"{contents}/native/deepvariant/convert_weights.py?ref={commit}")
+    converter_blob = converter.get("sha") if isinstance(converter, dict) else None
+    if (
+        not isinstance(converter_blob, str)
+        or converter.get("type") != "file"
+        or not re.fullmatch(r"[0-9a-f]{40}", converter_blob)
+    ):
+        raise ValueError(f"Cannot verify the DeepVariant converter at {commit}")
+    workflow = gh_api(f"{contents}/.github/workflows/{DEEPVARIANT_GATE}?ref={commit}")
+    content = workflow.get("content") if isinstance(workflow, dict) else None
+    if (
+        not isinstance(content, str)
+        or workflow.get("type") != "file"
+        or workflow.get("encoding") != "base64"
+    ):
+        raise ValueError(f"Cannot read the DeepVariant workflow at {commit}")
+    source = b64decode("".join(content.split()), validate=True).decode("utf-8")
+    images = re.findall(r"(?m)^[ \t]*DEEPVARIANT_IMAGE:[ \t]*([^\n]+)$", source)
+    if len(images) != 1 or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", images[0]):
+        raise ValueError(f"Cannot verify the pinned DeepVariant image at {commit}")
+    return converter_blob, images[0]
+
+
+def deepvariant_weights_url(repository: str, sha: str) -> str:
     releases = gh_api(f"repos/{repository}/releases?per_page=100")
     for release in releases:
         if release.get("draft") or not release["tag_name"].startswith(
@@ -47,9 +74,32 @@ def deepvariant_weights_url(repository: str) -> str:
             for asset in release["assets"]
             if re.fullmatch(WEIGHTS_ASSET, asset["name"])
         ]
-        if len(assets) == 1 and re.fullmatch(WEIGHTS_URL, assets[0]):
-            return str(assets[0])
-        break
+        asset = re.fullmatch(WEIGHTS_URL, assets[0]) if len(assets) == 1 else None
+        if asset is None or asset["tag"] != release["tag_name"]:
+            break
+        # A release's target_commitish can be a branch, not the artifact's source.
+        builds = re.findall(
+            rf"(?m)^Built from native/deepvariant at ([0-9a-f]{{40}}) by "
+            rf"https://github\.com/{re.escape(repository)}/actions/runs/([0-9]+)\.$",
+            str(release.get("body")),
+        )
+        if len(builds) != 1:
+            raise ValueError("No unique build provenance for the published WGS weights")
+        built_sha, run_id = builds[0]
+        run = gh_api(f"repos/{repository}/actions/runs/{run_id}")
+        if not build_run_is_first_party_success(repository, DEEPVARIANT_GATE, run) or (
+            run["head_sha"] != built_sha or str(run["id"]) != run_id
+        ):
+            raise ValueError(
+                "Cannot verify the hosted build of the published WGS weights"
+            )
+        if deepvariant_conversion_inputs(
+            repository, sha
+        ) != deepvariant_conversion_inputs(repository, built_sha):
+            raise ValueError(
+                "DeepVariant converter or pinned image differs from the published WGS weights build"
+            )
+        return asset[0]
     raise ValueError(
         "No unique WGS weights asset in the last macOS DeepVariant release"
     )
@@ -176,7 +226,7 @@ def certify_macos_build_gates(
 
         def operation(workflow: str = workflow) -> tuple[str, str]:
             weights_url = (
-                deepvariant_weights_url(repository)
+                deepvariant_weights_url(repository, sha)
                 if workflow == DEEPVARIANT_GATE
                 else ""
             )

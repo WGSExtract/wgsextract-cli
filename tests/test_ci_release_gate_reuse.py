@@ -503,11 +503,35 @@ def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
     for action in re.findall(r"uses: \./\.github/actions/([\w-]+)", build):
         for file in (WORKFLOWS.parent / "actions" / action).iterdir():
             assert inputs.cover(f".github/actions/{action}/{file.name}")
-    for folder in re.findall(r"(?:-S|--recipe-dir) (\S+)", source):
-        assert inputs.cover(f"{folder}/CMakeLists.txt") or inputs.cover(
-            f"{folder}/recipe.yaml"
-        )
     root = WORKFLOWS.parents[1]
+    scripts = re.findall(r"\bbash (scripts/macos-build/[^\s]+\.sh)\b", build)
+    assert scripts, f"{name} must call a shared build script"
+    script_sources = {}
+    while scripts:
+        script = scripts.pop()
+        if script in script_sources:
+            continue
+        assert inputs.cover(script), (name, script)
+        text = (root / script).read_text(encoding="utf-8")
+        script_sources[script] = text
+        for target in re.findall(r"(?m)^[ \t]*(?:source|\.)[ \t]+(.+)$", text):
+            helper = re.fullmatch(r'"\$\(dirname "\$0"\)/([^"\s]+)"', target)
+            assert helper, f"Unreviewed source command in {script}: {target}"
+            scripts.append(
+                ((root / script).parent / helper[1])
+                .resolve()
+                .relative_to(root)
+                .as_posix()
+            )
+    directories = re.findall(
+        r"(?<!\S)(-S|--recipe-dir)[ \t]+(\S+)",
+        "\n".join([build, *script_sources.values()]),
+    )
+    assert directories, f"{name} must name a CMake source or recipe directory"
+    for option, folder in directories:
+        manifest = f"{folder}/{'CMakeLists.txt' if option == '-S' else 'recipe.yaml'}"
+        assert (root / manifest).is_file(), (name, manifest)
+        assert inputs.cover(f"{folder}/") and inputs.cover(manifest), (name, folder)
     recipe = root / "packaging/wgse-clair3/recipe.yaml"
     if name == "macos_clair3.yml":
         for source_path in re.findall(r"\.\./\.\./(\S+)", recipe.read_text()):
