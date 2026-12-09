@@ -11,7 +11,9 @@ import threading
 import time
 import weakref
 from pathlib import Path
-from typing import Any, BinaryIO
+from types import SimpleNamespace
+from typing import Any, BinaryIO, cast
+from unittest.mock import patch
 
 import pytest
 
@@ -26,6 +28,7 @@ from tests.library_scan_helpers import (
     _write_vcf,
 )
 from tests.server_helpers import TOKEN, Client
+from wgsextract_cli.core import paths, windows_no_reparse
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.mygenomes import scan as scan_module
 from wgsextract_cli.core.mygenomes.files import Role
@@ -484,6 +487,59 @@ def test_an_import_by_scan_id_rechecks_each_file_on_disk(
         )
         assert (status, skipped["imported"]) == (200, [])
         assert os.path.realpath(notes.parent) not in listed
+
+
+@pytest.mark.parametrize(
+    "by_path",
+    [
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform != "win32", reason="Windows path fallback"
+            ),
+        ),
+    ],
+)
+def test_windows_stat_and_fstat_metadata_differences_do_not_block_scan_or_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_path: bool
+) -> None:
+    intake = tmp_path / "intake"
+    sample = intake / "Alice" / "AL123.vcf"
+    _write_vcf(sample, sample="AL123")
+    named = sample.stat()
+    fstat = os.fstat
+
+    def descriptor_stat(fd: int) -> os.stat_result:
+        info = fstat(fd)
+        if info.st_ino != named.st_ino:
+            return info
+        simulated = SimpleNamespace(
+            **{
+                name: getattr(info, name)
+                for name in dir(info)
+                if name.startswith("st_")
+            }
+        )
+        simulated.st_dev = named.st_dev ^ 1
+        simulated.st_ctime_ns = named.st_ctime_ns + 1_000_000_000
+        simulated.st_birthtime_ns = getattr(named, "st_birthtime_ns", named.st_ctime_ns)
+        return cast(os.stat_result, simulated)
+
+    if by_path:
+        monkeypatch.setattr(windows_no_reparse, "on_local_drive", lambda path: False)
+    monkeypatch.setattr(os, "fstat", descriptor_stat)
+    with (
+        patch.object(paths, "os", wraps=os) as path_os,
+        _scan_server(tmp_path, intake) as client,
+    ):
+        path_os.name = "nt"
+        scan_id, plan = _deep_plan(client, intake)
+        assert set(_files(plan)) == {sample.name}
+        status, imported = _import_by_id(client, scan_id, _decisions(plan))
+        assert status == 200, imported
+        [person] = _library(client)["people"]
+        assert {f["name"] for f in person["files"]} == {sample.name}
 
 
 @pytest.mark.parametrize("swap", ["symlink", "regular", "symlink_at_apply"])

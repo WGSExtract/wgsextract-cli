@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import BinaryIO, cast
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.paths import is_reparse_link
+from wgsextract_cli.core.paths import is_reparse_link, same_stat_file
 
 if sys.platform == "win32":
     import ctypes
@@ -150,7 +150,16 @@ class PinnedFolder:
             raise
         try:
             named = os.lstat(path)
-            if is_reparse_link(named) or not os.path.samestat(named, os.fstat(fd)):
+            if is_reparse_link(named):
+                raise StagedPathError(f"{path} changed when opened")
+            opened = os.fstat(fd)
+            if sys.platform == "win32" and not flags & (
+                os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+            ):
+                same = same_stat_file(named, opened)
+            else:
+                same = os.path.samestat(named, opened)
+            if not same:
                 raise StagedPathError(f"{path} changed when opened")
             if sys.platform == "win32":
                 _require_final_path(fd, path)

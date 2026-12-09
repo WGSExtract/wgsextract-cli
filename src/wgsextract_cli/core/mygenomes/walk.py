@@ -41,7 +41,12 @@ from wgsextract_cli.core.mygenomes.not_genomes import (
     in_reference_folder,
     reference_folder,
 )
-from wgsextract_cli.core.paths import is_cloud_offline, is_reparse_link
+from wgsextract_cli.core.paths import (
+    is_cloud_offline,
+    is_reparse_link,
+    same_stat_file,
+    stat_file_identity,
+)
 from wgsextract_cli.core.pinned_folder import (
     PinnedFolder,
     StagedPathError,
@@ -84,15 +89,13 @@ class ScanCancelled(Exception):
     """The scan was cancelled before it finished."""
 
 
-def _file_stat(info: os.stat_result) -> tuple[int, int, int, int, int]:
-    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
-
-
 def file_fingerprint(parent: Path, info: os.stat_result) -> str:
     """Bind a listed file to its resolved parent and stat generation. The
     timestamps also catch ordinary in-place changes and inode reuse."""
     data = (
-        os.fsencode(path_key(parent)) + b"\0" + repr(_file_stat(info)).encode("ascii")
+        os.fsencode(path_key(parent))
+        + b"\0"
+        + repr(stat_file_identity(info)).encode("ascii")
     )
     return hashlib.sha256(data).hexdigest()
 
@@ -117,8 +120,8 @@ class WalkedFile:
         fd = self.folder.open(self.path.name, os.O_RDONLY | _NONBLOCK)
         try:
             opened = os.fstat(fd)
-            if not stat.S_ISREG(opened.st_mode) or _file_stat(opened) != _file_stat(
-                self.info
+            if not stat.S_ISREG(opened.st_mode) or not same_stat_file(
+                self.info, opened
             ):
                 raise OSError(f"{self.path} changed while it was scanned")
             stream = os.fdopen(fd, "rb")

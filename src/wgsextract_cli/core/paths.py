@@ -66,6 +66,26 @@ def stat_identity_time_ns(info: os.stat_result) -> int:
     return info.st_ctime_ns
 
 
+def stat_file_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """Identity within a checked folder, for pathname and descriptor stat."""
+    # Windows pathname and handle queries can encode the volume ID differently.
+    device = 0 if os.name == "nt" else info.st_dev
+    return (
+        device,
+        info.st_ino,
+        stat_identity_time_ns(info),
+        info.st_mtime_ns,
+        info.st_size,
+    )
+
+
+def same_stat_file(first: os.stat_result, second: os.stat_result) -> bool:
+    """Compare file generations without treating an absent file index as one."""
+    if os.name == "nt" and not first.st_ino:
+        return False
+    return stat_file_identity(first) == stat_file_identity(second)
+
+
 FILE_ATTRIBUTE_OFFLINE: int = 0x1000
 FILE_ATTRIBUTE_RECALL_ON_OPEN: int = 0x40000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: int = 0x400000
