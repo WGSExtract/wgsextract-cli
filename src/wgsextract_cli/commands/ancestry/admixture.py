@@ -563,16 +563,16 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
-    # Painting keeps v1's 37 regions; see ancestry_reference's docstring.
-    paint_regions = (
-        ancestry_reference.load_painting_regions(reflib, cancel=cancel_event())
+    # Painting has its own file; see ancestry_reference's docstring.
+    groups = (
+        ancestry_reference.load_painting(reflib, cancel=cancel_event())
         if params.paint
         else None
     )
-    if params.paint and paint_regions is None:
+    if params.paint and groups is None:
         raise WGSExtractError(
-            "--paint needs the regions it paints with; run 'wgsextract ref "
-            "ancestry --install' (or add --download) to add them."
+            "--paint needs the chromosome painting reference; run 'wgsextract ref "
+            "ancestry --install' (or add --download) to add it."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -603,18 +603,15 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             return microarray_genotypes(params, sites)
 
         genotypes, source, fasta = read(reference)
-        if params.paint and _painting.chip_density(genotypes):
-            dense = ancestry_reference.load_painting(reflib, cancel=cancel_event())
-            if dense is not None:
-                logging.info("Reading the chip painting reference's sites...")
-                chip = (dense, read(dense)[0])
-                result.add_input(dense.path, "ancestry_painting_reference")
+        if groups is not None and _painting.chip_density(genotypes):
+            logging.info("Reading the painting reference's chip sites...")
+            chip = read(groups)[0]
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:
         result.add_input(regions.path, "ancestry_regions_reference")
-    if paint_regions is not None:
-        result.add_input(paint_regions.path, "ancestry_painting_regions_reference")
+    if groups is not None:
+        result.add_input(groups.path, "ancestry_painting_reference")
     if fasta:
         result.set_reference(fasta)
     n = len(genotypes.rows)
@@ -725,12 +722,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.set_details({"reference_populations": populations})
     _report(views, genotypes, n)
     painted = ""
-    if params.paint and paint_regions is not None:
+    if params.paint and groups is not None:
         painted = _painting.run(
             params.paint,
             genotypes,
             reference,
-            paint_regions,
+            groups,
             outdir / f"{stem}.painting.tsv",
             chip,
         )

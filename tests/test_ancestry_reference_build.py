@@ -218,3 +218,84 @@ def test_regions_step_refuses_a_base_with_other_sites(tmp_path: Path) -> None:
     )  # fmt: skip
     assert result.returncode != 0
     assert "doesn't hold base.npz's sites" in result.stderr
+
+
+def _npz(path: Path, **arrays) -> str:
+    import hashlib
+
+    import numpy as np
+
+    np.savez_compressed(path, **arrays)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_painting_continental_step_derives_the_groups_from_the_v1_files(
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    sites = {
+        f"{k}_{b}": np.array(v, dtype=t)
+        for b in ("GRCh38", "GRCh37", "CHM13")
+        for k, v, t in (("chrom", [1, 1, 2], np.uint8), ("pos", [10, 20, 30], np.int32))
+    } | {"ref": np.array([b"A", b"C", b"G"]), "alt": np.array([b"G", b"T", b"A"])}
+    base = tmp_path / "base.npz"
+    base_sha = _npz(base, info=np.array("{}"), **sites)
+    regions = [
+        {"name": "West", "region": "AFR", "populations": {"YRI": 30}},
+        {"name": "Isles", "region": "EUR", "populations": {"GBR": 10}},
+        {"name": "East", "region": "AFR", "populations": {"LWK": 10}},
+    ]
+    p = np.array([[0, 65535, 65535], [65535, 0, 0], [32768, 32768, 0]], np.uint16)
+    regions_file = tmp_path / "regions-v1.npz"
+    regions_sha = _npz(
+        regions_file,
+        P=p,
+        info=np.array(json.dumps({"base_sha256": base_sha, "regions": regions,
+                                  "training_samples": 50,
+                                  "admixed_not_sources": ["ASW"]})),
+    )  # fmt: skip
+    chip = np.array([[65535, 0, 65535], [0, 0, 0]], np.uint16)
+    painting_v1 = tmp_path / "painting-v1.npz"
+    _npz(
+        painting_v1,
+        P=chip,
+        info=np.array(json.dumps({"regions_sha256": regions_sha, "source": "gnomAD",
+                                  "sites_from": "chips", "training_samples": 49,
+                                  "lifted": {}, "temper": 0.25})),
+        **{k: v[:2] for k, v in sites.items()},
+    )  # fmt: skip
+    work = tmp_path / "work"
+    work.mkdir()
+    result = subprocess.run(
+        [sys.executable, str(BUILD), "painting-continental", "--work", str(work),
+         "--base", str(base), "--regions-file", str(regions_file),
+         "--painting-v1", str(painting_v1)],
+        text=True, encoding="utf-8", capture_output=True, timeout=60,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    with np.load(work / "wgsextract-ancestry-painting-hgdp1kg-v2.npz") as data:
+        info = json.loads(str(data["info"]))
+        base_p = data["P_base"] / 65535
+        chip_p = data["P"] / 65535
+        assert list(data["pos_GRCh38"]) == [10, 20]
+    # AFR is 3:1 West:East by training samples; EUR is Isles alone.
+    assert [g["name"] for g in info["groups"]] == ["Sub-Saharan African", "European"]
+    assert info["groups"][0]["regions"] == {"West": 30, "East": 10}
+    assert np.allclose(base_p[:, 0], [0.25, 0.75, 0.375], atol=1e-4)
+    assert np.allclose(base_p[:, 1], [1.0, 0.0, 0.5], atol=1e-4)
+    assert np.allclose(chip_p, [[1.0, 0.0], [0.0, 0.0]], atol=1e-4)
+    assert info["base_sha256"] == base_sha
+    assert info["temper"] == 0.25
+
+    # A chip file built for another regions file is refused.
+    _npz(painting_v1, P=chip, info=np.array(json.dumps({"regions_sha256": "x"})),
+         **{k: v[:2] for k, v in sites.items()})  # fmt: skip
+    refused = subprocess.run(
+        [sys.executable, str(BUILD), "painting-continental", "--work", str(work),
+         "--base", str(base), "--regions-file", str(regions_file),
+         "--painting-v1", str(painting_v1)],
+        text=True, encoding="utf-8", capture_output=True, timeout=60,
+    )  # fmt: skip
+    assert refused.returncode != 0
+    assert "wasn't built for regions-v1.npz" in refused.stderr

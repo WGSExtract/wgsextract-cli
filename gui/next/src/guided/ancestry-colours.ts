@@ -32,7 +32,7 @@ const regions = new Map<string, [region: keyof typeof series, basePercent?: 75 |
   ["ancestry_k12_oceanian", ["OCE"]],
 ]);
 
-// The regional view (ancestry-regions-1): one hue family per gnomAD region,
+// The regional view (ancestry-regions-2): one hue family per gnomAD region,
 // each region a distinct shade of it.
 const regionalFamilies: Record<keyof typeof series, string[]> = {
   AFR: [

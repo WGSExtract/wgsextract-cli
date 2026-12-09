@@ -147,7 +147,6 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         "ancestry",
         _file_bytes(ancestry_reference.path(library))
         + _file_bytes(ancestry_reference.regions_path(library))
-        + _file_bytes(ancestry_reference.painting_regions_path(library))
         + _file_bytes(ancestry_reference.painting_path(library)),
     )
     ybrowse_total = 0
@@ -461,17 +460,6 @@ def verify_resource(
                     "The regional ancestry reference was built for another "
                     f"version of {ancestry_reference.NAME}."
                 )
-        if ancestry_reference.painting_regions_installed(library):
-            if not _file(ancestry_reference.painting_regions_path(library)):
-                raise WGSExtractError(
-                    "The chromosome painting regions reference is outside the "
-                    "library's allowed folders."
-                )
-            if ancestry_reference.load_painting_regions(library) is None:
-                raise WGSExtractError(
-                    "The chromosome painting regions reference was built for "
-                    f"another version of {ancestry_reference.NAME}."
-                )
         if ancestry_reference.painting_installed(library):
             if not _file(ancestry_reference.painting_path(library)):
                 raise WGSExtractError(
@@ -481,7 +469,7 @@ def verify_resource(
             if ancestry_reference.load_painting(library) is None:
                 raise WGSExtractError(
                     "The chromosome painting reference was built for another "
-                    f"version of {ancestry_reference.PAINTING_REGIONS_NAME}."
+                    f"version of {ancestry_reference.NAME}."
                 )
     elif kind == "bootstrap":
         _verify_bootstrap(library)
