@@ -1290,6 +1290,8 @@
 "next.data.field.output-profile" = "Profil de sortie CRAM"  # i18n-source-hash:f2731555
 "next.data.field.output-r2" = "FASTQ de sortie Lecture 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.pacbio" = "Lectures PacBio HiFi"  # i18n-source-hash:9f3558c7
+"next.data.field.paint" = "Peinture chromosomique"  # i18n-source-hash:021785df
+"next.data.field.paint-help" = "Colorer aussi chaque segment de chaque chromosome selon son ascendance probable, par continent ou par région. Un BAM/CRAM ou un gVCF est lu via son FASTA diploïde, créé d’abord s’il manque."  # i18n-source-hash:5faa2d0d
 "next.data.field.pairs" = "Tissu GTEx pour les paires"  # i18n-source-hash:b07f5f55
 "next.data.field.pairs-help" = "Utiliser les paires significatives GTEx de ce tissu au lieu des données SuSiE à cartographie fine."  # i18n-source-hash:5d7251c1
 "next.data.field.panel-audit-vcf-help" = "Un VCF, gVCF ou BCF annoté local."  # i18n-source-hash:700713df
@@ -2303,7 +2305,8 @@
 "next.guided.ancestry.confidence" = "Confiance signalée: %{confidence}"  # i18n-source-hash:1d048723
 "next.guided.ancestry.continental" = "Continental"  # i18n-ignore
 "next.guided.ancestry.panelVersion" = "Version du panneau de référence : %{version}"  # i18n-source-hash:147dbd02
-"next.guided.ancestry.regional" = "Régional"  # i18n-source-hash:a4e69e4a
+"next.guided.ancestry.regional" = "Sous-continental"  # i18n-source-hash:07657681
+"next.guided.ancestry.regions" = "Régions"  # i18n-source-hash:03971123
 "next.guided.ancestry.sitesAvailable" = "Sites %{used} utilisés de %{available} disponibles"  # i18n-source-hash:a8e1abb1
 "next.guided.ancestry.sitesUsed" = "Sites %{used} utilisés"  # i18n-source-hash:c11326cc
 "next.guided.convert.detail.an-indexed-bam-with-the-same" = "Un BAM indexé avec les mêmes lectures alignées."  # i18n-source-hash:cd4985a0

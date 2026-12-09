@@ -770,7 +770,7 @@ single failure: distinguish omissions from flakes, runner failures and
 interactions between merges. File a `ci-automation` issue for a confirmed
 omission, naming the PR, failing test and selection rule, and requesting a
 selector regression. This does not replace other OS, smoke, installer,
-certification, or merged-tree guard coverage, including `python-size`.
+certification, or merged-tree guard coverage.
 
 The replay estimated 39.2% fewer regular Ubuntu pytest minutes and retained
 all 140 independently identified test targets and the known escape tests
@@ -795,10 +795,7 @@ Tests are selected when they reach a changed Python module, directly change,
 or read a changed path/glob recorded by `test_inputs`. Declare source-tree
 scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
 selects its import-layer and text-newline checks. Both the current and
-decisive selectors use these declarations. The Python-size check runs
-separately in lint: it reports review warnings and fails on hard-ceiling
-violations on the checked-out tree. Its pytest module tests the checker on
-fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
+decisive selectors use these declarations.
 
 Changes to conftest, shared fixture data (`tests/fixtures/`, `tests/data/`),
 the dependency manifests/lockfile, deleted modules and unknown paths trigger

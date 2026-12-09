@@ -250,10 +250,24 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 
 def _ancestry_status(reflib: str) -> dict[str, Any]:
     path = ancestry_reference.path(reflib)
+    regions = ancestry_reference.regions_path(reflib)
+    painting = ancestry_reference.painting_path(reflib)
     return {
         "installed": read_scope.may_follow(path)
         and ancestry_reference.installed(reflib),
         "file": str(path),
+        # The optional regional view (#2349), installed beside the base file.
+        "regions": {
+            "installed": read_scope.may_follow(regions)
+            and ancestry_reference.regions_installed(reflib),
+            "file": str(regions),
+        },
+        # The optional chromosome painting chip reference (#2353).
+        "painting": {
+            "installed": read_scope.may_follow(painting)
+            and ancestry_reference.painting_installed(reflib),
+            "file": str(painting),
+        },
     }
 
 
@@ -298,6 +312,9 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         "library.aadrInstalled": _json_bool(status["aadr"]["installed"]),
         "library.somalierInstalled": _json_bool(status["somalier"]["installed"]),
         "library.ancestryInstalled": _json_bool(status["ancestry"]["installed"]),
+        "library.ancestryRegionsInstalled": _json_bool(
+            status["ancestry"]["regions"]["installed"]
+        ),
         "library.regulatoryInstalled": _json_bool(status["regulatory"]["installed"]),
         "library.gtexInstalled": _json_bool(status["gtex"]["installed"]),
         **{
@@ -342,6 +359,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"AADR 2M panel: {_path_status(status['aadr'])}")
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
+    human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")
     sv_tables = [
         f"{k.rsplit('_', 1)[0]} ({display_build(k.rsplit('_', 1)[1]) or k.rsplit('_', 1)[1]})"
         if "_" in k

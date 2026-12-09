@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.htslib_helpers import write_fasta
 from tests.test_alignment_commands import _samtools, _short_reads
 from tests.test_native_aligners import (
     _GENOME_SIZED,
@@ -24,7 +23,6 @@ from tests.test_native_aligners import (
     _mem3_realign_source,
     _native,
     _run_realign,
-    _run_tool,
 )
 from tests.test_native_aligners import (
     apple_silicon as apple_silicon,
@@ -245,12 +243,7 @@ def test_aligner_bwa_mem3_without_bwa_mem2s_index_fails_clearly(tmp_path, mem3_b
 def test_realign_fast_streams_into_bwa_mem3_and_a_resumed_run_still_warns(
     tmp_path, mem3_bin
 ):
-    genome = _short_reads(tmp_path / "reads").genome[:6_000]
-    (tmp_path / "old").mkdir()
-    ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": genome}))
-    for indexer in (["bwa", "index"], ["bwa-mem2", "index"]):
-        _run_tool([*indexer, ref])
-    source, _ = _old_alignment(tmp_path, genome)
+    source, ref = _mem3_realign_source(tmp_path)
     _install_bwa_mem3(mem3_bin)
     outdir = tmp_path / "out"
 

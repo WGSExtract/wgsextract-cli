@@ -812,7 +812,7 @@ def test_2292_load_schema_guard_selected_for_scanned_python_paths(
     ("path", "readers"),
     [
         ("gui/tests/wgsextract/test_bundle_cli_args.py", set()),
-        ("gui/tools/check_next_size.py", {"tests/test_bump_version.py"}),
+        ("gui/tools/tasks.py", {"tests/test_bump_version.py"}),
         (
             "gui/examples/WGSExtract/scripts/viewer_region.py",
             {

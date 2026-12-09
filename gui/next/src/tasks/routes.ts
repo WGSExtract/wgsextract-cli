@@ -51,11 +51,13 @@ export const tasksHref = (person?: PersonRef | null) =>
 export const geneHref = (options?: Pick<TaskLinkOptions, "person" | "file" | "personSegment" | "fileSegment">) =>
   routeHref(entitySegments(["gene"], options));
 
-/**
- * The tool a task page shows when its link names none. A guided task leads
- * with its guided page, so its tools are always named.
- */
-export const defaultTool = (task: TaskDefinition) => (task.page === "tools" ? task.parts[0].tool : undefined);
+/** The tool a link can omit when it leads to neither a guided page nor an inferred part. */
+export function defaultTool(task: TaskDefinition, options?: TaskLinkOptions) {
+  const hasFile = options?.file || options?.fileSegment;
+  const hasPerson = options?.person || options?.personSegment;
+  if (task.page !== "tools" || hasFile || (hasPerson && task.parts.length > 1)) return;
+  return task.parts[0].tool;
+}
 
 /** The task page that wraps a tool form, with that tool chosen. */
 export function toolTaskHref(slug: string, options?: Omit<TaskLinkOptions, "tool">) {
@@ -63,6 +65,8 @@ export function toolTaskHref(slug: string, options?: Omit<TaskLinkOptions, "tool
   if (slug === "gene" && !options?.op && !options?.receipt) return geneHref(options);
   const match = taskForTool(slug, options?.op);
   if (!match) return tasksHref();
-  const hasFile = options?.file || options?.fileSegment;
-  return taskHref(match.task.id, { ...options, tool: !hasFile && defaultTool(match.task) === slug ? undefined : slug });
+  return taskHref(match.task.id, {
+    ...options,
+    tool: defaultTool(match.task, options) === slug ? undefined : slug,
+  });
 }

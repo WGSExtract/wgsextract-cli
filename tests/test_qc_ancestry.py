@@ -506,6 +506,8 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
     def download(url, dest, *_args, expected_sha256=None, **_kwargs):
         # The network boundary: GitHub serves the published file.
         fetched.append(url)
+        if url == ancestry_reference.REGIONS_URL:
+            return False  # the optional regional view; see test_ancestry_regions.py
         assert expected_sha256 == sample["sha256"]
         Path(dest).write_bytes(published.read_bytes())
         return True
@@ -527,13 +529,13 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
         download=True if consent == "flag" else None,
     )
     assert result.exit_code == 0, result.error
-    assert fetched == [ancestry_reference.URL]
+    assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert (library / "ancestry" / ancestry_reference.NAME).is_file()
 
     # Installed: no second download.
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
     assert _run(sample, raw, build=None, ref=library).exit_code == 0
-    assert len(fetched) == 1
+    assert len(fetched) == 2
 
     deleted = api.ref.ancestry(api.RefAncestryParams(ref=library, delete=True))
     assert deleted.exit_code == 0

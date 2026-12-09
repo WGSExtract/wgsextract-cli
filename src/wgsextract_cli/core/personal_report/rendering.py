@@ -33,6 +33,7 @@ from wgsextract_cli.core.report_documents import (
     section_items,
 )
 
+from .ancestry_rendering import ancestry_html, ancestry_markdown
 from .callability_rendering import callability_html, callability_markdown
 
 RenderedSection = (
@@ -312,26 +313,7 @@ def _html_section_body(
             f'<p class="muted">{_h(line)}</p>' for line in _review_notes(section)
         )
     elif name == "ancestry" and sections["ancestry"]["components"]:
-        section = sections["ancestry"]
-        out.append(f'<p class="muted">{_h(section["note"])}</p>')
-        for k in sorted({c["k"] for c in section["components"]}):
-            out.append(
-                f"<h3>{'Continental' if k == 7 else 'Sub-continental'} (K={k})</h3>"
-                "<table><tr><th>Component</th><th>Share</th><th>95% interval</th>"
-                "<th></th><th>Most common in</th></tr>"
-            )
-            for c in section["components"]:
-                if c["k"] != k or c["upper"] < 0.005:
-                    continue
-                width = round(100 * c["proportion"])
-                out.append(
-                    f"<tr><td>{_h(c['name'])}</td>"
-                    f'<td class="n">{c["proportion"]:.1%}</td>'
-                    f'<td class="n">{c["lower"]:.1%}-{c["upper"]:.1%}</td>'
-                    f'<td><div style="background:#4a7;height:0.8em;width:{width}px">'
-                    f"</div></td><td>{_h(c['reference_populations'])}</td></tr>"
-                )
-            out.append("</table>")
+        out += ancestry_html(sections["ancestry"], _h)
     elif name == "structural_variants" and sections["structural_variants"].get(
         "all_svs"
     ):
@@ -730,23 +712,7 @@ def render_markdown(report: ReportDocument, base: str = ".") -> str:
             section = sections["medication_review"]
             out += ["", *(_md(line) for line in _review_notes(section))]
         if name == "ancestry" and sections["ancestry"]["components"]:
-            section = sections["ancestry"]
-            out += ["", f"_{_md(section['note'])}_"]
-            for k in sorted({c["k"] for c in section["components"]}):
-                out += [
-                    "",
-                    f"K={k}:",
-                    "",
-                    "| Component | Share | 95% interval | Most common in |",
-                    "|---|---|---|---|",
-                ]
-                out += [
-                    f"| {_md(c['name'])} | {c['proportion']:.1%} | "
-                    f"{c['lower']:.1%}-{c['upper']:.1%} | "
-                    f"{_md(c['reference_populations'])} |"
-                    for c in section["components"]
-                    if c["k"] == k and c["upper"] >= 0.005
-                ]
+            out += ancestry_markdown(sections["ancestry"], _md)
         if name == "structural_variants" and sections["structural_variants"].get(
             "all_svs"
         ):
