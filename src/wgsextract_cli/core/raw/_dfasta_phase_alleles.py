@@ -129,20 +129,16 @@ def build_contig_header(
 
 
 class HaploidFastaWriter:
-    """Buffered writer for ``.hfna`` / ``.hfna.gz`` that stages plain output when compressing."""
+    """Buffered atomic writer for ``.hfna`` / ``.hfna.gz`` staged in a temp directory."""
 
     def __init__(self, target: Path, *, compress: bool, threads: int | str = 1) -> None:
         self.target = target
         self.compress = compress
         self.threads = max(1, int(threads))
-        self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
-        if compress:
-            self._tmpdir = tempfile.TemporaryDirectory(
-                dir=target.parent, prefix=f".wgse_{target.stem}_"
-            )
-            self._plain_path = Path(self._tmpdir.name) / "out.hfna"
-        else:
-            self._plain_path = target
+        self._tmpdir = tempfile.TemporaryDirectory(
+            dir=target.parent, prefix=f".wgse_{target.stem}_"
+        )
+        self._plain_path = Path(self._tmpdir.name) / "out.hfna"
         self._handle: IO[str] = self._plain_path.open(
             "w", encoding="utf-8", newline="\n"
         )
@@ -201,7 +197,7 @@ class HaploidFastaWriter:
         try:
             self._handle.close()
             if publish and self.compress:
-                staged_gz = Path(self._tmpdir.name) / "out.hfna.gz"  # type: ignore[union-attr]
+                staged_gz = Path(self._tmpdir.name) / "out.hfna.gz"
                 with staged_gz.open("wb") as out_fh:
                     run_command(
                         ["bgzip", "-@", str(self.threads), "-c", str(self._plain_path)],
@@ -210,10 +206,10 @@ class HaploidFastaWriter:
                 staged_gz.replace(self.target)
                 build_fasta_indexes(self.target)
             elif publish:
+                self._plain_path.replace(self.target)
                 build_fasta_indexes(self.target)
         finally:
-            if self._tmpdir is not None:
-                self._tmpdir.cleanup()
+            self._tmpdir.cleanup()
 
 
 def decode_base_pair(ch: str) -> tuple[str, str] | None:
@@ -342,7 +338,7 @@ class _InsOutcome:
     pat_alleles: tuple[str, str] | None = None
     mat_anchor: tuple[str, str] | None = None
     pat_anchor: tuple[str, str] | None = None
-    resolved_het_anchor: bool = False
+    het_phased_delta: int = 0
     is_het: bool = False
     violation: bool = False
     phased: bool = False
@@ -363,7 +359,7 @@ def phase_autosomal_insertion(
     has_dad: bool,
 ) -> _InsOutcome:
     """Resolve maternal/paternal insertion (and ``anchor_alleles``) at one site."""
-    del has_mom, has_dad, k_ch
+    del has_mom, has_dad
     out = _InsOutcome()
 
     if k_ins.anchor_alleles is not None:
@@ -399,16 +395,22 @@ def phase_autosomal_insertion(
             out.pat_ins = pi if (pi and p_can) else None
             out.phased = (not mi or m_can) and (not pi or p_can) and bool(mi or pi)
             if c1[0] != c2[0] and mat_cur_base == pat_cur_base:
-                out.resolved_het_anchor = True
+                out.het_phased_delta = 1
             return out
 
         out.violation = not (ok1 or ok2)
         if unphased_mode == "iupac":
-            if mat_cur_base in INSERTION_FLAG_UPPER:
+            # Composite phasing failed/ambiguous: keep consistent anchor IUPAC code so
+            # preserved [anchor_alleles=...] stays valid on each emitted insertion contig.
+            anchor_u = k_ch.upper()
+            out.mat_base = anchor_u
+            out.pat_base = anchor_u
+            if c1[0] != c2[0] and mat_cur_base != pat_cur_base:
+                out.het_phased_delta = -1
+            if anchor_u in INSERTION_FLAG_UPPER:
                 out.mat_ins = k_ins.seq
                 out.mat_anchor = k_ins.anchor_alleles
                 out.mat_alleles = k_ins.alleles
-            if pat_cur_base in INSERTION_FLAG_UPPER:
                 out.pat_ins = k_ins.seq
                 out.pat_anchor = k_ins.anchor_alleles
                 out.pat_alleles = k_ins.alleles
@@ -416,6 +418,8 @@ def phase_autosomal_insertion(
             if c1[0] != c2[0]:
                 out.mat_base = "N"
                 out.pat_base = "N"
+                if mat_cur_base != pat_cur_base:
+                    out.het_phased_delta = -1
         return out
 
     ins1, ins2 = (

@@ -25,6 +25,7 @@ from wgsextract_cli.core.raw._dfasta_phase_alleles import (
 from wgsextract_cli.core.raw._io import InsertionContig, parse_region_spec
 from wgsextract_cli.core.raw.diploid_codes import (
     DIPLOID_FASTA_FORMAT_VERSION,
+    INSERTION_FLAG_LOWER,
     INSERTION_FLAG_UPPER,
     FastaHeader,
 )
@@ -51,7 +52,7 @@ def _y_male_from_samples(seq_slices: list[str]) -> bool:
     for s in seq_slices:
         total += len(s)
         called += len(s) - s.upper().count("N")
-    return total > 0 and called > 0 and (called / total) >= 0.01
+    return total > 0 and called > 0 and (called / total) >= 0.05
 
 
 def _detect_proband_male_indexed(reader: DiploidFastaReader) -> bool:
@@ -276,9 +277,10 @@ def _phase_chunk(
                     else (chr(f_ord) if (not is_mat and f_ord) else None)
                 )
                 p_ins = m_ins.get(pos1) if is_mat else f_ins.get(pos1)
+                k_ch = chr(k_ord)
                 uni = phase_uniparental_site(
-                    chr(k_ord),
-                    k_ins.get(pos1),
+                    k_ch,
+                    k_ins.get(pos1) if k_ch in INSERTION_FLAG_LOWER else None,
                     p_ch,
                     p_ins,
                     unphased_mode=unphased_mode,
@@ -328,10 +330,11 @@ def _phase_chunk(
 
             mat_ch = chr(mat_ord)
             pat_ch = chr(pat_ord)
-            k_ins_entry = k_ins.get(pos1)
+            k_ch = chr(k_ord)
+            k_ins_entry = k_ins.get(pos1) if k_ch in INSERTION_FLAG_LOWER else None
             if k_ins_entry is not None:
                 out = phase_autosomal_insertion(
-                    chr(k_ord),
+                    k_ch,
                     k_ins_entry,
                     chr(m_ord) if m_ord else None,
                     m_ins.get(pos1),
@@ -347,9 +350,9 @@ def _phase_chunk(
                     mat_ch = out.mat_base
                 if out.pat_base is not None:
                     pat_ch = out.pat_base
-                if out.resolved_het_anchor:
-                    stats.het_phased += 1
-                    stats.het_unphased -= 1
+                if out.het_phased_delta:
+                    stats.het_phased += out.het_phased_delta
+                    stats.het_unphased -= out.het_phased_delta
                 if out.violation:
                     stats.mendelian_violations += 1
                 if out.is_het:
@@ -477,222 +480,238 @@ def phase_dfasta_trio(
         mom_sample = mom_reader.sample if mom_reader is not None else None
         dad_sample = dad_reader.sample if dad_reader is not None else None
         build = proband_reader.build
+        header_build = proband_reader.reference_code or build
 
         mat_writer = HaploidFastaWriter(
             maternal_out, compress=compress, threads=threads
         )
-        pat_writer = HaploidFastaWriter(
-            paternal_out, compress=compress, threads=threads
-        )
         publish_outputs = False
         try:
-            res = PhaseResult(
-                proband_sample=proband_sample,
-                mother_sample=mom_sample,
-                father_sample=dad_sample,
-                build=build,
-                proband_male=proband_male,
-                maternal_path=str(maternal_out),
-                paternal_path=str(paternal_out),
-                unphased_mode=unphased,
-                region=region,
+            pat_writer = HaploidFastaWriter(
+                paternal_out, compress=compress, threads=threads
             )
-
-            for idx, chrom in enumerate(selected_contigs):
-                full_len = k_lengths[chrom]
-                seg_start1 = filter_start1 if filter_chrom == chrom else 1
-                seg_end1 = (
-                    min(full_len, filter_end1)
-                    if (filter_chrom == chrom and filter_end1 is not None)
-                    else full_len
+            try:
+                res = PhaseResult(
+                    proband_sample=proband_sample,
+                    mother_sample=mom_sample,
+                    father_sample=dad_sample,
+                    build=build,
+                    proband_male=proband_male,
+                    maternal_path=str(maternal_out),
+                    paternal_path=str(paternal_out),
+                    unphased_mode=unphased,
+                    region=region,
                 )
-                if seg_end1 < seg_start1 or full_len <= 0:
-                    raise UsageError(
-                        f"Region {region!r} is outside contig '{chrom}' (length {full_len})."
+
+                for idx, chrom in enumerate(selected_contigs):
+                    full_len = k_lengths[chrom]
+                    seg_start1 = filter_start1 if filter_chrom == chrom else 1
+                    seg_end1 = (
+                        min(full_len, filter_end1)
+                        if (filter_chrom == chrom and filter_end1 is not None)
+                        else full_len
                     )
-                seg_len = seg_end1 - seg_start1 + 1
-                mode, x_nonpar = _contig_mode(
-                    chrom, full_len, proband_male=proband_male
-                )
-                cstats = ContigPhaseStats(contig=chrom, length=seg_len, mode=mode)
-
-                is_first = idx == 0
-                mat_writer.write_raw(
-                    build_contig_header(
-                        chrom,
-                        seg_len,
-                        first=is_first,
-                        haplotype_label="maternal",
-                        proband_sample=proband_sample,
-                        format_version=DIPLOID_FASTA_FORMAT_VERSION,
-                        mother_sample=mom_sample,
-                        father_sample=dad_sample,
-                        build=build,
+                    if seg_end1 < seg_start1 or full_len <= 0:
+                        raise UsageError(
+                            f"Region {region!r} is outside contig '{chrom}' (length {full_len})."
+                        )
+                    seg_len = seg_end1 - seg_start1 + 1
+                    out_contig = (
+                        chrom
+                        if (seg_start1 == 1 and seg_end1 == full_len)
+                        else f"{chrom}:{seg_start1}-{seg_end1}"
                     )
-                )
-                pat_writer.write_raw(
-                    build_contig_header(
-                        chrom,
-                        seg_len,
-                        first=is_first,
-                        haplotype_label="paternal",
-                        proband_sample=proband_sample,
-                        format_version=DIPLOID_FASTA_FORMAT_VERSION,
-                        mother_sample=mom_sample,
-                        father_sample=dad_sample,
-                        build=build,
+                    mode, x_nonpar = _contig_mode(
+                        chrom, full_len, proband_male=proband_male
                     )
-                )
-
-                k_entry = (
-                    proband_reader.main_contigs[chrom]
-                    if proband_reader.indexed
-                    else None
-                )
-                k_unidx_seq, k_unidx_ins = (
-                    (None, None) if proband_reader.indexed else k_unidx_map[chrom]
-                )
-
-                m_match = (
-                    match_chromosome_name(chrom, m_contig_names)
-                    if m_contig_names
-                    else None
-                )
-                m_entry = (
-                    mom_reader.main_contigs[m_match]
-                    if (mom_reader is not None and mom_reader.indexed and m_match)
-                    else None
-                )
-                m_unidx_seq, m_unidx_ins = (
-                    m_unidx_map[m_match]
-                    if (m_match is not None and m_match in m_unidx_map)
-                    else (None, {})
-                )
-
-                f_match = (
-                    match_chromosome_name(chrom, f_contig_names)
-                    if f_contig_names
-                    else None
-                )
-                f_entry = (
-                    dad_reader.main_contigs[f_match]
-                    if (dad_reader is not None and dad_reader.indexed and f_match)
-                    else None
-                )
-                f_unidx_seq, f_unidx_ins = (
-                    f_unidx_map[f_match]
-                    if (f_match is not None and f_match in f_unidx_map)
-                    else (None, {})
-                )
-
-                for win_start1 in range(seg_start1, seg_end1 + 1, _CHUNK_BASES):
-                    win_end1 = min(seg_end1, win_start1 + _CHUNK_BASES - 1)
-                    k_bytes = _fetch_slice_ascii(
-                        proband_reader if proband_reader.indexed else None,
-                        k_entry,
-                        k_unidx_seq,
-                        win_start1 - 1,
-                        win_end1,
-                    )
-                    assert k_bytes is not None
-                    m_bytes = _fetch_slice_ascii(
-                        mom_reader
-                        if (mom_reader is not None and mom_reader.indexed)
-                        else None,
-                        m_entry,
-                        m_unidx_seq,
-                        win_start1 - 1,
-                        win_end1,
-                    )
-                    f_bytes = _fetch_slice_ascii(
-                        dad_reader
-                        if (dad_reader is not None and dad_reader.indexed)
-                        else None,
-                        f_entry,
-                        f_unidx_seq,
-                        win_start1 - 1,
-                        win_end1,
+                    cstats = ContigPhaseStats(
+                        contig=out_contig, length=seg_len, mode=mode
                     )
 
-                    if proband_reader.indexed:
-                        positions = [
-                            p
-                            for p in k_ins_by_chrom.get(chrom, ())
-                            if win_start1 <= p <= win_end1
-                        ]
-                        k_ins_win: dict[int, InsertionContig] = {}
+                    is_first = idx == 0
+                    mat_writer.write_raw(
+                        build_contig_header(
+                            out_contig,
+                            seg_len,
+                            first=is_first,
+                            haplotype_label="maternal",
+                            proband_sample=proband_sample,
+                            format_version=DIPLOID_FASTA_FORMAT_VERSION,
+                            mother_sample=mom_sample,
+                            father_sample=dad_sample,
+                            build=header_build,
+                        )
+                    )
+                    pat_writer.write_raw(
+                        build_contig_header(
+                            out_contig,
+                            seg_len,
+                            first=is_first,
+                            haplotype_label="paternal",
+                            proband_sample=proband_sample,
+                            format_version=DIPLOID_FASTA_FORMAT_VERSION,
+                            mother_sample=mom_sample,
+                            father_sample=dad_sample,
+                            build=header_build,
+                        )
+                    )
+
+                    k_entry = (
+                        proband_reader.main_contigs[chrom]
+                        if proband_reader.indexed
+                        else None
+                    )
+                    k_unidx_seq, k_unidx_ins = (
+                        (None, None) if proband_reader.indexed else k_unidx_map[chrom]
+                    )
+
+                    m_match = (
+                        match_chromosome_name(chrom, m_contig_names)
+                        if m_contig_names
+                        else None
+                    )
+                    m_entry = (
+                        mom_reader.main_contigs[m_match]
+                        if (mom_reader is not None and mom_reader.indexed and m_match)
+                        else None
+                    )
+                    m_unidx_seq, m_unidx_ins = (
+                        m_unidx_map[m_match]
+                        if (m_match is not None and m_match in m_unidx_map)
+                        else (None, {})
+                    )
+
+                    f_match = (
+                        match_chromosome_name(chrom, f_contig_names)
+                        if f_contig_names
+                        else None
+                    )
+                    f_entry = (
+                        dad_reader.main_contigs[f_match]
+                        if (dad_reader is not None and dad_reader.indexed and f_match)
+                        else None
+                    )
+                    f_unidx_seq, f_unidx_ins = (
+                        f_unidx_map[f_match]
+                        if (f_match is not None and f_match in f_unidx_map)
+                        else (None, {})
+                    )
+
+                    for win_start1 in range(seg_start1, seg_end1 + 1, _CHUNK_BASES):
+                        win_end1 = min(seg_end1, win_start1 + _CHUNK_BASES - 1)
+                        k_bytes = _fetch_slice_ascii(
+                            proband_reader if proband_reader.indexed else None,
+                            k_entry,
+                            k_unidx_seq,
+                            win_start1 - 1,
+                            win_end1,
+                        )
+                        assert k_bytes is not None
+                        m_bytes = _fetch_slice_ascii(
+                            mom_reader
+                            if (mom_reader is not None and mom_reader.indexed)
+                            else None,
+                            m_entry,
+                            m_unidx_seq,
+                            win_start1 - 1,
+                            win_end1,
+                        )
+                        f_bytes = _fetch_slice_ascii(
+                            dad_reader
+                            if (dad_reader is not None and dad_reader.indexed)
+                            else None,
+                            f_entry,
+                            f_unidx_seq,
+                            win_start1 - 1,
+                            win_end1,
+                        )
+
+                        if proband_reader.indexed:
+                            k_ins_win: dict[int, InsertionContig] = {}
+                            for p in k_ins_by_chrom.get(chrom, ()):
+                                if win_start1 <= p <= win_end1:
+                                    k_got = proband_reader.fetch_insertion(chrom, p)
+                                    if k_got is not None:
+                                        k_ins_win[p] = k_got
+                        else:
+                            assert k_unidx_ins is not None
+                            k_ins_win = {
+                                p: v
+                                for p, v in k_unidx_ins.items()
+                                if win_start1 <= p <= win_end1
+                            }
+
                         m_ins_win: dict[int, InsertionContig] = {}
-                        f_ins_win: dict[int, InsertionContig] = {}
-                        for p in positions:
-                            k_got = proband_reader.fetch_insertion(chrom, p)
-                            if k_got is not None:
-                                k_ins_win[p] = k_got
-                                if mom_reader is not None and m_match is not None:
-                                    mg = mom_reader.fetch_insertion(m_match, p)
-                                    if mg is not None:
+                        if k_ins_win and mom_reader is not None and m_match is not None:
+                            if mom_reader.indexed:
+                                for p in k_ins_win:
+                                    if (
+                                        mg := mom_reader.fetch_insertion(m_match, p)
+                                    ) is not None:
                                         m_ins_win[p] = mg
-                                if dad_reader is not None and f_match is not None:
-                                    fg = dad_reader.fetch_insertion(f_match, p)
-                                    if fg is not None:
+                            else:
+                                m_ins_win = {
+                                    p: m_unidx_ins[p]
+                                    for p in k_ins_win
+                                    if p in m_unidx_ins
+                                }
+
+                        f_ins_win: dict[int, InsertionContig] = {}
+                        if k_ins_win and dad_reader is not None and f_match is not None:
+                            if dad_reader.indexed:
+                                for p in k_ins_win:
+                                    if (
+                                        fg := dad_reader.fetch_insertion(f_match, p)
+                                    ) is not None:
                                         f_ins_win[p] = fg
-                    else:
-                        assert k_unidx_ins is not None
-                        k_ins_win = {
-                            p: v
-                            for p, v in k_unidx_ins.items()
-                            if win_start1 <= p <= win_end1
-                        }
-                        m_ins_win = {
-                            p: v
-                            for p, v in m_unidx_ins.items()
-                            if win_start1 <= p <= win_end1
-                        }
-                        f_ins_win = {
-                            p: v
-                            for p, v in f_unidx_ins.items()
-                            if win_start1 <= p <= win_end1
-                        }
+                            else:
+                                f_ins_win = {
+                                    p: f_unidx_ins[p]
+                                    for p in k_ins_win
+                                    if p in f_unidx_ins
+                                }
 
-                    _phase_chunk(
-                        chrom,
-                        win_start1,
-                        k_bytes,
-                        m_bytes,
-                        f_bytes,
-                        k_ins=k_ins_win,
-                        m_ins=m_ins_win,
-                        f_ins=f_ins_win,
-                        mode=mode,
-                        x_nonpar=x_nonpar,
-                        unphased_mode=unphased,
-                        has_mom=mom_reader is not None,
-                        has_dad=dad_reader is not None,
-                        stats=cstats,
-                        mat_writer=mat_writer,
-                        pat_writer=pat_writer,
-                    )
+                        _phase_chunk(
+                            chrom,
+                            win_start1,
+                            k_bytes,
+                            m_bytes,
+                            f_bytes,
+                            k_ins=k_ins_win,
+                            m_ins=m_ins_win,
+                            f_ins=f_ins_win,
+                            mode=mode,
+                            x_nonpar=x_nonpar,
+                            unphased_mode=unphased,
+                            has_mom=mom_reader is not None,
+                            has_dad=dad_reader is not None,
+                            stats=cstats,
+                            mat_writer=mat_writer,
+                            pat_writer=pat_writer,
+                        )
 
-                mat_writer.finish_contig()
-                pat_writer.finish_contig()
-                res.contigs.append(cstats)
-                res.totals.length += cstats.length
-                res.totals.called += cstats.called
-                res.totals.unread += cstats.unread
-                res.totals.homozygous += cstats.homozygous
-                res.totals.het_total += cstats.het_total
-                res.totals.het_phased += cstats.het_phased
-                res.totals.het_unphased += cstats.het_unphased
-                res.totals.mendelian_violations += cstats.mendelian_violations
-                res.totals.ins_phased += cstats.ins_phased
-                res.totals.ins_unphased += cstats.ins_unphased
+                    mat_writer.finish_contig()
+                    pat_writer.finish_contig()
+                    res.contigs.append(cstats)
+                    res.totals.length += cstats.length
+                    res.totals.called += cstats.called
+                    res.totals.unread += cstats.unread
+                    res.totals.homozygous += cstats.homozygous
+                    res.totals.het_total += cstats.het_total
+                    res.totals.het_phased += cstats.het_phased
+                    res.totals.het_unphased += cstats.het_unphased
+                    res.totals.mendelian_violations += cstats.mendelian_violations
+                    res.totals.ins_phased += cstats.ins_phased
+                    res.totals.ins_unphased += cstats.ins_unphased
 
-            mat_writer.flush_insertions()
-            pat_writer.flush_insertions()
-            publish_outputs = True
-            return res
+                mat_writer.flush_insertions()
+                pat_writer.flush_insertions()
+                publish_outputs = True
+                return res
+            finally:
+                pat_writer.close(publish=publish_outputs)
         finally:
             mat_writer.close(publish=publish_outputs)
-            pat_writer.close(publish=publish_outputs)
     finally:
         proband_reader.close()
         if mom_reader is not None:

@@ -354,3 +354,127 @@ def test_raw_phase_review_regressions(tmp_path: Path):
                 input=kid_raw, mother=short_m, compress=False, outdir=tmp_path / "err2"
             )
         )
+
+    # 3. Mixed indexed proband + unindexed parent preserves parent insertions.
+    idx_kid = _write_dfna(
+        tmp_path / "idx_kid.dfna.gz",
+        {"chr1": "AAaAA"},
+        sample="IKID",
+        insertions=[("chr1", 3, "VV")],
+        compress=True,
+    )
+    unidx_mom = _write_dfna(
+        tmp_path / "unidx_mom.dfna",
+        {"chr1": "AAaAA"},
+        sample="UMOM",
+        insertions=[("chr1", 3, "VV")],
+        compress=False,
+    )
+    unidx_dad = _write_dfna(
+        tmp_path / "unidx_dad.dfna",
+        {"chr1": "AAAAA"},
+        sample="UDAD",
+        compress=False,
+    )
+    res_mix = api.raw.phase(
+        api.RawPhaseParams(
+            input=idx_kid,
+            mother=unidx_mom,
+            father=unidx_dad,
+            compress=False,
+            outdir=tmp_path / "mix_out",
+        )
+    )
+    assert res_mix.metrics["ins_phased"] == 1
+    mix_mat = _read_hfna(tmp_path / "mix_out/idx_kid_maternal.hfna")
+    mix_pat = _read_hfna(tmp_path / "mix_out/idx_kid_paternal.hfna")
+    assert mix_mat["chr1_3"] == "TT" and "chr1_3" not in mix_pat
+
+    # 4. --region preserves coordinate slice in output header & insertion anchor stays in bounds.
+    region_kid = _write_dfna(
+        tmp_path / "reg_slice_kid.dfna.gz",
+        {"chr1": "AAAAaAAAAA"},
+        sample="RKID",
+        insertions=[("chr1", 5, "VV")],
+        compress=True,
+    )
+    region_mom = _write_dfna(
+        tmp_path / "reg_slice_mom.dfna.gz",
+        {"chr1": "AAAAaAAAAA"},
+        sample="RMOM",
+        insertions=[("chr1", 5, "VV")],
+        compress=True,
+    )
+    region_dad = _write_dfna(
+        tmp_path / "reg_slice_dad.dfna.gz",
+        {"chr1": "AAAAAAAAAA"},
+        sample="RDAD",
+        compress=True,
+    )
+    api.raw.phase(
+        api.RawPhaseParams(
+            input=region_kid,
+            mother=region_mom,
+            father=region_dad,
+            region="chr1:3-8",
+            compress=False,
+            outdir=tmp_path / "region_out",
+        )
+    )
+    reg_mat = _read_hfna(tmp_path / "region_out/reg_slice_kid_maternal.hfna")
+    assert "chr1:3-8" in reg_mat and len(reg_mat["chr1:3-8"]) == 6
+    assert reg_mat["chr1:3-8"][2] == "a" and reg_mat["chr1_5"] == "TT"
+
+    # 5. De novo [anchor_alleles=AG,C] on phased het anchor stays valid in iupac & n modes.
+    dn_mom = tmp_path / "dn_mom.dfna"
+    dn_dad = tmp_path / "dn_dad.dfna"
+    dn_kid = tmp_path / "dn_kid.dfna"
+    dn_mom.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=DM] [reference=GRCh38] [LN=4]\nCAAA\n",
+        encoding="utf-8",
+    )
+    dn_dad.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=DF] [reference=GRCh38] [LN=4]\nAAAA\n",
+        encoding="utf-8",
+    )
+    dn_kid.write_text(
+        f">chr1 [format={DIPLOID_FASTA_FORMAT_VERSION}] [assembly_type=diploid] [name=DK] [reference=GRCh38] [LN=4]\nmAAA\n"
+        ">chr1_1 [anchor=chr1:1] [anchor_alleles=AG,C] [LN=1]\nH\n",
+        encoding="utf-8",
+    )
+    res_iupac = api.raw.phase(
+        api.RawPhaseParams(
+            input=dn_kid,
+            mother=dn_mom,
+            father=dn_dad,
+            unphased="iupac",
+            compress=False,
+            outdir=tmp_path / "dn_iupac",
+        )
+    )
+    assert (
+        res_iupac.metrics["het_phased"] == 0 and res_iupac.metrics["het_unphased"] == 1
+    )
+    assert res_iupac.metrics["mendelian_violations"] == 1
+    dn_mat = _read_hfna(tmp_path / "dn_iupac/dn_kid_maternal.hfna")
+    dn_pat = _read_hfna(tmp_path / "dn_iupac/dn_kid_paternal.hfna")
+    assert dn_mat["chr1"][0] == "m" and dn_pat["chr1"][0] == "m"
+    with DiploidFastaReader(tmp_path / "dn_iupac/dn_kid_maternal.hfna") as r:
+        ins = r.fetch_insertion("chr1", 1)
+        assert ins is not None and ins.anchor_alleles == ("AG", "C")
+
+    res_n = api.raw.phase(
+        api.RawPhaseParams(
+            input=dn_kid,
+            mother=dn_mom,
+            father=dn_dad,
+            unphased="n",
+            compress=False,
+            outdir=tmp_path / "dn_n",
+        )
+    )
+    assert res_n.metrics["het_phased"] == 0 and res_n.metrics["het_unphased"] == 1
+    dn_n_mat = _read_hfna(tmp_path / "dn_n/dn_kid_maternal.hfna")
+    dn_n_pat = _read_hfna(tmp_path / "dn_n/dn_kid_paternal.hfna")
+    assert dn_n_mat["chr1"][0] == "N" and "chr1_1" not in dn_n_mat
+    assert dn_n_pat["chr1"][0] == "N" and "chr1_1" not in dn_n_pat
