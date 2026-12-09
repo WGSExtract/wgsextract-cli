@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,6 +15,7 @@ const { createRequestHandler } = await import("../dist/web/src/server/routes.js"
 const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
 const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
 const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
+const { isRemoteAccessSuppressed, syncRemoteListenerFromConfig } = await import("../dist/web/src/server/routes/remote-access.js");
 const { hashRemotePassword, passwordFingerprint, verifyRemotePassword } = await import("../dist/web/src/server/remote-access-config.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { recordWorkspaceMove, registerUsersWorkspace, usersWorkspaceFor } = await import("../dist/web/src/server/users-workspace.js");
@@ -52,7 +55,9 @@ function wgsManifest() {
 }
 
 async function rawRequest(baseURL, target, { method = "GET", headers = {}, body } = {}) {
-    const payload = body === undefined ? undefined : (typeof body === "string" ? body : JSON.stringify(body));
+    const payload = body === undefined
+        ? undefined
+        : (Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body));
     return new Promise((resolve, reject) => {
         const req = httpRequest(baseURL, {
             path: target,
@@ -65,10 +70,12 @@ async function rawRequest(baseURL, target, { method = "GET", headers = {}, body 
             try {
                 const chunks = [];
                 for await (const chunk of response) chunks.push(chunk);
-                const text = Buffer.concat(chunks).toString("utf8");
+                const buffer = Buffer.concat(chunks);
+                const text = buffer.toString("utf8");
                 resolve({
                     status: response.statusCode,
                     headers: response.headers,
+                    buffer,
                     text,
                     json() { return JSON.parse(text); },
                 });
@@ -128,6 +135,12 @@ async function setupServer(t, {
 
     const libraryId = createHash("sha256").update(vcfPath).digest("hex");
     const largeLibraryId = createHash("sha256").update(largePath).digest("hex");
+    const onlineOnlyPath = path.join(allowedRoot, "cloud-only.vcf.gz");
+    await writeFile(onlineOnlyPath, "cloud-placeholder");
+    const onlineOnlyLibraryId = createHash("sha256").update(onlineOnlyPath).digest("hex");
+    const personId = "a".repeat(32);
+    const photoPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const photoEtag = '"remote-photo-v1"';
     const outputs = [
         { path: reportPath },
         { path: vcfPath },
@@ -137,9 +150,24 @@ async function setupServer(t, {
     let allowedPaths = allowedFiles ? [allowedRoot] : [];
     const cliToken = "fake-cli-bearer-token-never-exposed";
     const sseClients = new Set();
+    const upstreamRequests = [];
     const upstream = createServer((req, res) => {
         if (req.headers.authorization !== `Bearer ${cliToken}`) {
             res.writeHead(401).end();
+            return;
+        }
+        upstreamRequests.push(`${req.method} ${req.url}`);
+        if (req.url?.startsWith(`/v1/library/people/${personId}/photo`) && (req.method === "GET" || req.method === "HEAD")) {
+            if (req.headers["if-none-match"] === photoEtag) {
+                res.writeHead(304, { etag: photoEtag }).end();
+                return;
+            }
+            res.writeHead(200, {
+                "content-type": "image/png",
+                "content-length": String(photoPng.length),
+                etag: photoEtag,
+            });
+            res.end(req.method === "HEAD" ? undefined : photoPng);
             return;
         }
         if (req.url?.startsWith("/v1/jobs/qc1/events")) {
@@ -172,6 +200,7 @@ async function setupServer(t, {
                     files: [
                         { id: libraryId, name: "variants.vcf.gz", location: vcfPath, size_bytes: 24, status: "ready" },
                         { id: largeLibraryId, name: "large-download.bin", location: largePath, size_bytes: 32 * 1024 * 1024, status: "ready" },
+                        { id: onlineOnlyLibraryId, name: "cloud-only.vcf.gz", location: onlineOnlyPath, size_bytes: 17, status: "online_only" },
                     ],
                 }],
                 unassigned: [],
@@ -253,6 +282,11 @@ async function setupServer(t, {
         configFile,
         libraryId,
         largeLibraryId,
+        onlineOnlyLibraryId,
+        personId,
+        photoPng,
+        photoEtag,
+        upstreamRequests,
         tempRoot,
         context,
         handler,
@@ -310,6 +344,7 @@ test("#2260: remote access is off by default and refuses non-desktop clients wit
         hasPassword: false,
         remote: false,
         hostName: status.json().hostName,
+        pendingRevocations: false,
         sessions: [],
         remoteListening: false,
         remoteUrls: [],
@@ -1859,3 +1894,843 @@ test(
     },
 );
 
+test("#2269: remote session gets 403 on all Library cluster mutating/local routes while read-only photo and online-only checks hold", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "library-cluster-secret" } });
+    const login = await env.remote("/api/remote-access/login", {
+        method: "POST",
+        body: { password: "library-cluster-secret" },
+        headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" },
+    });
+    assert.equal(login.status, 200);
+    const cookie = cookiePair(login.headers["set-cookie"]);
+    const person = `/v1/library/people/${env.personId}`;
+    const fileHex = "c".repeat(64);
+    const version = "d".repeat(64);
+
+    // Every new/mutating/local-only Library cluster route must refuse a signed-in remote session with 403
+    // and must never reach the upstream local CLI job server.
+    env.upstreamRequests.length = 0;
+    const refusedRoutes = [
+        // Photo upload / delete / local read routes
+        ["POST", `${person}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `${person}/photo`, { bad: true }, { "content-type": "application/json" }],
+        ["DELETE", `${person}/photo`, undefined, {}],
+        ["GET", `${person}/photo`, undefined, {}],
+        ["HEAD", `${person}/photo`, undefined, {}],
+        ["POST", `/api/next/people/${env.personId}/photo`, env.photoPng, { "content-type": "image/png" }],
+        ["POST", `/api/next/people/${env.personId}/photo`, {}, { "content-type": "application/json" }],
+        ["DELETE", `/api/next/people/${env.personId}/photo`, undefined, {}],
+        // Person creation, metadata edits, primary alignment, removal & removable-outputs preview
+        ["POST", "/v1/library/people", { version, name: "New person", relationship: "Sister", note: "" }, {}],
+        ["POST", person, { version, name: "Edited", note: "note", first_tested: "2021" }, {}],
+        ["POST", `${person}/remove`, { version, confirmed: true, delete_outputs: true }, {}],
+        ["POST", `${person}/primary`, { version, file_id: fileHex }, {}],
+        ["GET", `${person}/removable-outputs`, undefined, {}],
+        // File visibility (single & batch) and origin metadata edits
+        ["POST", `/v1/library/files/${fileHex}/visibility`, { version, confirmed: true, listed: false }, {}],
+        ["POST", "/v1/library/files/visibility", { version, confirmed: true, listed: false, file_ids: [fileHex] }, {}],
+        ["POST", "/v1/library/files/origin", { version, file_ids: [fileHex], origin: "generated" }, {}],
+        // Folder scan, registration, and suggestions
+        ["POST", "/v1/library/scan", { root: "root", path: "family" }, {}],
+        ["POST", "/v1/library/register", { files: [] }, {}],
+        ["POST", "/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }, {}],
+        ["DELETE", "/v1/library/suggest?id=example", undefined, {}],
+        // Online-only job rerun & alternate-output flags
+        ["POST", "/v1/jobs/qc1/alternate-output?allow_online_only=1", { output: "out.vcf" }, {}],
+        ["POST", "/v1/jobs/qc1/rerun", { resume: true, allowOnlineOnly: true }, {}],
+    ];
+    for (const [method, target, body, extraHeaders] of refusedRoutes) {
+        const res = await env.remote(target, { method, body, cookie, headers: extraHeaders });
+        assert.equal(res.status, 403, `Remote session must get 403 on ${method} ${target}`);
+        // Also verify a loopback request carrying only a remote session cookie gets 403.
+        const loopbackRes = await rawRequest(env.baseURL, target, {
+            method,
+            body,
+            headers: {
+                cookie,
+                ...(method === "POST" ? { "content-type": "application/json", origin: env.baseURL } : {}),
+                ...extraHeaders,
+            },
+        });
+        assert.equal(loopbackRes.status, 403, `Loopback remote session must get 403 on ${method} ${target}`);
+    }
+    assert.deepEqual(env.upstreamRequests, [], "Refused remote requests must never reach the local CLI server");
+
+    // Read-only remote avatar route requires auth (401 without session) and succeeds for a signed-in remote session.
+    const remotePhoto = `/api/next/people/${env.personId}/photo?v=1`;
+    assert.equal((await env.remote(remotePhoto)).status, 401);
+    const photoGet = await env.remote(remotePhoto, { cookie });
+    assert.equal(photoGet.status, 200);
+    assert.equal(photoGet.headers["content-type"], "image/png");
+    assert.equal(photoGet.headers["x-content-type-options"], "nosniff");
+    assert.deepEqual(photoGet.buffer, env.photoPng);
+    const photoHead = await env.remote(remotePhoto, { method: "HEAD", cookie });
+    assert.equal(photoHead.status, 200);
+    assert.equal(photoHead.buffer.length, 0);
+    const photoNotModified = await env.remote(remotePhoto, { cookie, headers: { "if-none-match": env.photoEtag } });
+    assert.equal(photoNotModified.status, 304);
+    // A stray wgse_file cookie alongside wgse_session does not break read-only photo fetches.
+    const photoWithFileCookie = await env.remote(remotePhoto, { cookie: `${cookie}; wgse_file=stale` });
+    assert.equal(photoWithFileCookie.status, 200);
+
+    // Online-only library entries still fail with 409 for remote sessions (never triggering cloud hydration).
+    const onlineOnlyPrep = await env.remote(`/api/next/files/library/${env.onlineOnlyLibraryId}/download`, {
+        method: "POST",
+        cookie,
+    });
+    assert.equal(onlineOnlyPrep.status, 409);
+    assert.match(onlineOnlyPrep.json().error, /Make cloud-only\.vcf\.gz available on this device first\./);
+});
+
+function failRenamesOnto(t, basename) {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const originalRename = fsPromises.rename;
+    const control = { failing: false, failNext: 0, failures: 0 };
+    fsPromises.rename = async (from, to) => {
+        if ((control.failing || control.failNext > 0) && path.basename(String(to)) === basename) {
+            if (control.failNext > 0) control.failNext -= 1;
+            control.failures += 1;
+            throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+        }
+        return originalRename(from, to);
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+        fsPromises.rename = originalRename;
+        syncBuiltinESMExports();
+    });
+    return control;
+}
+
+function createTestRemoteListener(t, getHandler, getDesktopPort) {
+    const remoteListener = createRemoteListener({
+        getDesktopPort,
+        handleRequest: (req, res) => getHandler()(req, res),
+        discoverAddresses: async () => ({
+            hostnames: ["192.168.1.42"],
+            targets: [{ host: "192.168.1.42", kind: "lan" }],
+        }),
+    });
+    t.after(() => remoteListener.stop());
+    return remoteListener;
+}
+
+async function createWildcardLanClient(t, env) {
+    env.context.wildcardHost = true;
+    // A primary server launched with --host 0.0.0.0, reached by a LAN client that sends a loopback Host header.
+    const wildcard = createServer((req, res) => {
+        Object.defineProperty(req.socket, "remoteAddress", { value: "192.168.1.77", configurable: true });
+        Object.defineProperty(req.socket, "localAddress", { value: "192.168.1.42", configurable: true });
+        env.handler(req, res);
+    }).listen(0, "0.0.0.0");
+    await once(wildcard, "listening");
+    t.after(() => {
+        wildcard.closeAllConnections();
+        return new Promise((resolve) => wildcard.close(resolve));
+    });
+    const wildcardPort = wildcard.address().port;
+    return (target, { method = "GET", body, cookie } = {}) => {
+        const host = `127.0.0.1:${wildcardPort}`;
+        return rawRequest(`http://127.0.0.1:${wildcardPort}`, target, {
+            method,
+            body,
+            headers: {
+                host,
+                ...(method === "POST" ? { "content-type": "application/json", origin: `http://${host}` } : {}),
+                ...(cookie ? { cookie } : {}),
+            },
+        });
+    };
+}
+
+test("#2273: a failed revocation write stays pending and a retried sign-out, logout or Sign out all writes it before succeeding", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "pending-revoke-pw" } });
+    const storeFile = path.join(env.tempRoot, "remote-sessions.json");
+    const persistedIds = async () => JSON.parse(await readFile(storeFile, "utf8")).map((s) => s.id);
+    const signIn = async () => {
+        const res = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "pending-revoke-pw" } });
+        assert.equal(res.status, 200);
+        return { id: res.json().session.id, cookie: cookiePair(res.headers["set-cookie"]) };
+    };
+    const a = await signIn();
+    const b = await signIn();
+    const c = await signIn();
+    const d = await signIn();
+    const sessionWrites = failRenamesOnto(t, "remote-sessions.json");
+
+    // Per-device sign-out: the write fails after A left memory, so A is refused now but still on disk.
+    sessionWrites.failing = true;
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } })).status, 500);
+    assert.equal((await env.remote("/api/next/library", { cookie: a.cookie })).status, 401);
+    assert.ok((await persistedIds()).includes(a.id), "The failed write leaves A on disk");
+    const pendingStatus = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(pendingStatus.pendingRevocations, true, "Settings learns a sign-out is waiting to be saved");
+    assert.equal(pendingStatus.sessions.some((s) => s.id === a.id), false);
+    // A retry while the disk still fails must not report success.
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } })).status, 500);
+    sessionWrites.failing = false;
+    const retried = await env.desktop("/api/remote-access/sessions/revoke", { body: { id: a.id } });
+    assert.equal(retried.status, 200);
+    assert.equal(retried.json().pendingRevocations, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().pendingRevocations, false);
+    assert.deepEqual((await persistedIds()).sort(), [b.id, c.id, d.id].sort());
+
+    // Logout: the retry no longer finds B in memory, but still writes its revocation before answering 200.
+    sessionWrites.failing = true;
+    assert.equal((await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: b.cookie })).status, 500);
+    assert.ok((await persistedIds()).includes(b.id));
+    assert.equal((await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: b.cookie })).status, 500);
+    sessionWrites.failing = false;
+    const loggedOut = await env.remote("/api/remote-access/logout", { method: "POST", body: {}, cookie: b.cookie });
+    assert.equal(loggedOut.status, 200);
+    assert.match(String(loggedOut.headers["set-cookie"]), /Max-Age=0/);
+    assert.deepEqual((await persistedIds()).sort(), [c.id, d.id].sort());
+
+    // Sign out all: memory is already empty on the retry, which must still write the revocations.
+    sessionWrites.failing = true;
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 500);
+    assert.deepEqual((await persistedIds()).sort(), [c.id, d.id].sort());
+    const emptyButPending = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.deepEqual(emptyButPending.sessions, []);
+    assert.equal(emptyButPending.pendingRevocations, true, "Pending sign-outs stay visible when no live session is left");
+    sessionWrites.failing = false;
+    assert.equal((await env.desktop("/api/remote-access/sessions/revoke", { body: { all: true } })).status, 200);
+    assert.deepEqual(await persistedIds(), []);
+    assert.ok(sessionWrites.failures >= 5);
+
+    // A restart with the same password restores nothing.
+    const passwordHash = parseToml(await readFile(env.configFile, "utf8")).remote_access.password_hash;
+    const restarted = new RemoteAccessStore({ storePath: () => storeFile });
+    for (const session of [a, b, c, d]) {
+        assert.equal(await restarted.authenticate(session.cookie, passwordFingerprint(passwordHash)), undefined);
+    }
+});
+
+test("#2273: a store that reloads its file keeps pending revocations out until a write succeeds", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-pending-revoke-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    let storeFile = path.join(tempRoot, "first", "remote-sessions.json");
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    const store = new RemoteAccessStore({ storePath: () => storeFile });
+    const { session, cookieValue } = await store.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    const sessionWrites = failRenamesOnto(t, "remote-sessions.json");
+    sessionWrites.failing = true;
+    await assert.rejects(() => store.revokeSession(session.id), /EIO/);
+
+    // Switching to another store file and back re-reads the stale file; the pending revocation keeps the session out.
+    const firstFile = storeFile;
+    storeFile = path.join(tempRoot, "second", "remote-sessions.json");
+    assert.deepEqual(await store.listSessions(fp), []);
+    storeFile = firstFile;
+    assert.deepEqual(await store.listSessions(fp), []);
+    assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
+
+    sessionWrites.failing = false;
+    await store.flushPendingRevocations();
+    assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
+});
+
+/** Fails or holds renames onto one store file and holds one read of it, so a test can order a load against a write. */
+function controlStoreFileIo(t, file) {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { readFile: originalReadFile, rename: originalRename } = fsPromises;
+    let renameHold;
+    let readHold;
+    const control = {
+        failRenames: false,
+        holdNextRename() {
+            const hold = { reached: Promise.withResolvers(), released: Promise.withResolvers() };
+            renameHold = hold;
+            return { reached: hold.reached.promise, release: () => hold.released.resolve() };
+        },
+        holdNextRead() {
+            const hold = { released: Promise.withResolvers(), contents: undefined };
+            readHold = hold;
+            return { release: () => hold.released.resolve(), contents: () => hold.contents };
+        },
+    };
+    fsPromises.rename = async (from, to) => {
+        if (String(to) === file) {
+            if (control.failRenames) throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+            const hold = renameHold;
+            renameHold = undefined;
+            if (hold) {
+                hold.reached.resolve();
+                await hold.released.promise;
+            }
+        }
+        return originalRename(from, to);
+    };
+    fsPromises.readFile = async (target, options) => {
+        const hold = String(target) === file ? readHold : undefined;
+        if (!hold) return originalReadFile(target, options);
+        readHold = undefined;
+        // Take the contents when the read starts, as a read that opened the file before a rename would.
+        hold.contents = readFileSync(target, options);
+        await hold.released.promise;
+        return hold.contents;
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+        fsPromises.rename = originalRename;
+        fsPromises.readFile = originalReadFile;
+        syncBuiltinESMExports();
+    });
+    return control;
+}
+
+test("#2334: a store reload that overlaps a revocation retry to the same file can't reinstate the revoked session", async (t) => {
+    const tempRoot = await mkdtemp(path.join(tmpdir(), "wgse-overlapping-load-"));
+    t.after(() => rm(tempRoot, { force: true, recursive: true }));
+    const firstFile = path.join(tempRoot, "first", "remote-sessions.json");
+    let storeFile = firstFile;
+    const fp = passwordFingerprint("scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    const store = new RemoteAccessStore({ storePath: () => storeFile });
+    const { session, cookieValue } = await store.createSession(fp, "Mozilla/5.0 (iPhone) Safari/604.1");
+    const io = controlStoreFileIo(t, firstFile);
+    io.failRenames = true;
+    await assert.rejects(() => store.revokeSession(session.id), /EIO/);
+    io.failRenames = false;
+
+    // The retry's write stalls just before it renames the contents without the session into place.
+    const heldRename = io.holdNextRename();
+    const retry = store.flushPendingRevocations();
+    await heldRename.reached;
+    // Meanwhile the active store switches away and back, which reloads the first file.
+    storeFile = path.join(tempRoot, "second", "remote-sessions.json");
+    assert.deepEqual(await store.listSessions(fp), []);
+    storeFile = firstFile;
+    const heldRead = io.holdNextRead();
+    const reload = store.listSessions(fp);
+    // The write finishes and clears the pending revocation before the reload finishes.
+    heldRename.release();
+    await retry;
+    heldRead.release();
+
+    assert.deepEqual(await reload, []);
+    assert.deepEqual(JSON.parse(heldRead.contents()), [], "The reload reads the file only after the write");
+    assert.equal(await store.authenticate(`wgse_session=${cookieValue}`, fp), undefined);
+    assert.equal(store.hasPendingRevocations(), false);
+    assert.deepEqual(JSON.parse(await readFile(firstFile, "utf8")), []);
+});
+
+test("#2273: startup, bundle-load and workspace-move listener sync waits for the transition mutex, so a stale enabled read can't reopen the listener after disable", async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    const enabled = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "stale-sync-password" } });
+    assert.equal(enabled.status, 200);
+    const remotePort = enabled.json().remotePort;
+
+    // The background sync reads enabled:true, then stalls before reaching the listener.
+    const origSync = remoteListener.sync.bind(remoteListener);
+    let syncStartedResolve;
+    let releaseSyncResolve;
+    const syncStarted = new Promise((resolve) => { syncStartedResolve = resolve; });
+    const releaseSync = new Promise((resolve) => { releaseSyncResolve = resolve; });
+    let holdNextEnable = true;
+    remoteListener.sync = async (opts) => {
+        if (opts.enabled && holdNextEnable) {
+            holdNextEnable = false;
+            syncStartedResolve();
+            await releaseSync;
+        }
+        return origSync(opts);
+    };
+    const backgroundSync = syncRemoteListenerFromConfig(env.context);
+    await syncStarted;
+
+    let disableFinished = false;
+    const disablePromise = env.desktop("/api/remote-access/config", { body: { action: "disable" } }).then((res) => {
+        disableFinished = true;
+        return res;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(disableFinished, false, "Disable must wait for the background listener sync");
+
+    releaseSyncResolve();
+    assert.equal((await backgroundSync).listening, true);
+    const disabled = await disablePromise;
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.json().remoteListening, false);
+    assert.equal(parseToml(await readFile(env.configFile, "utf8")).remote_access.enabled, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+    await assert.rejects(() => rawRequest(`http://127.0.0.1:${remotePort}`, "/next/"), /ECONNREFUSED|ECONNRESET/);
+
+    // A later background sync reads the disabled config and keeps the listener stopped.
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+});
+
+test("#2273: when the rollback write fails too, enable and change_password turn remote access off instead of leaving config on with the listener stopped", async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    const configWrites = failRenamesOnto(t, "config.toml");
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failRevokeThenConfigWrites;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failRevokeThenConfigWrites !== undefined) {
+            // The new hash is already saved; the next config.toml writes (the rollback) fail.
+            configWrites.failNext = failRevokeThenConfigWrites;
+            failRevokeThenConfigWrites = undefined;
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-1" } })).status, 200);
+
+    // Only the checked rollback fails: change_password falls back to turning remote access off.
+    failRevokeThenConfigWrites = 1;
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "failed-change-password" },
+    });
+    assert.equal(changed.status, 500);
+    assert.equal(changed.json().code, "remote_access_rolled_back_off");
+    assert.equal(configWrites.failures, 1);
+    const tomlAfterChange = parseToml(await readFile(env.configFile, "utf8"));
+    assert.equal(tomlAfterChange.remote_access.enabled, false);
+    assert.equal(tomlAfterChange.remote_access.password_hash, undefined);
+    const statusAfterChange = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfterChange.enabled, false);
+    assert.equal(statusAfterChange.remoteListening, false);
+
+    // Both rollback writes fail: the listener stays stopped and the error says remote access may still be on.
+    failRevokeThenConfigWrites = 2;
+    const enableAgain = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "double-failure-pw" } });
+    assert.equal(enableAgain.status, 500);
+    assert.equal(enableAgain.json().code, "remote_access_rollback_failed");
+    assert.equal(configWrites.failures, 3, "Both the checked rollback and the last-resort disable were attempted");
+    assert.match(enableAgain.json().error, /config\.toml still has remote access on with the password you just entered/);
+    const statusAfterDouble = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(statusAfterDouble.enabled, true);
+    assert.equal(statusAfterDouble.remoteListening, false);
+
+    // A bundle load or workspace move syncs from config.toml, which still says on; the listener stays stopped.
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+    assert.equal((await env.desktop("/api/remote-access/status", { method: "GET" })).json().remoteListening, false);
+
+    // Only an explicit change in Settings lifts that: a successful enable listens, and later syncs follow config again.
+    const reenabled = await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "after-double-failure" } });
+    assert.equal(reenabled.status, 200);
+    assert.equal(reenabled.json().remoteListening, true);
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, true);
+});
+
+test("#2273: after a double rollback failure, a wildcard-bound primary refuses remote login and sessions until Settings enables or disables", async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    const lanClient = await createWildcardLanClient(t, env);
+    const lanLogin = (password) => lanClient("/api/remote-access/login", { method: "POST", body: { password } });
+
+    const configWrites = failRenamesOnto(t, "config.toml");
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let failRevokeThenConfigWrites;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (failRevokeThenConfigWrites !== undefined) {
+            configWrites.failNext = failRevokeThenConfigWrites;
+            failRevokeThenConfigWrites = undefined;
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+    const failEnableTwice = async (password) => {
+        failRevokeThenConfigWrites = 2;
+        const failed = await env.desktop("/api/remote-access/config", { body: { action: "enable", password } });
+        assert.equal(failed.status, 500);
+        assert.equal(failed.json().code, "remote_access_rollback_failed");
+        assert.equal(isRemoteAccessSuppressed(env.context), true);
+        // config.toml still has remote access on with the password that enable reported as failed.
+        return parseToml(await readFile(env.configFile, "utf8")).remote_access.password_hash;
+    };
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-1" } })).status, 200);
+    const signedIn = await lanLogin("working-password-1");
+    assert.equal(signedIn.status, 200, "Before suppression the wildcard primary accepts remote sign-in");
+    assert.equal((await lanClient("/api/remote-access/status", { cookie: cookiePair(signedIn.headers["set-cookie"]) })).json().authenticated, true);
+
+    const failedHash = await failEnableTwice("double-failure-pw");
+    assert.equal(await verifyRemotePassword("double-failure-pw", failedHash), true);
+    // Login with the saved password is refused before and regardless of the password check.
+    const refusedLogin = await lanLogin("double-failure-pw");
+    assert.equal(refusedLogin.status, 403);
+    assert.equal(refusedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedLogin.headers["set-cookie"], undefined);
+    // A session that matches the saved password is refused on the primary as well.
+    const { cookieValue } = await env.remoteAccessStore.createSession(passwordFingerprint(failedHash), "Android");
+    const sessionCookie = `wgse_session=${cookieValue}`;
+    for (const target of ["/api/remote-access/status", "/api/next/library"]) {
+        const refused = await lanClient(target, { cookie: sessionCookie });
+        assert.equal(refused.status, 403, target);
+        assert.equal(refused.json().code, "remote_access_suppressed", target);
+    }
+    // Desktop requests are unaffected.
+    const desktopStatus = await env.desktop("/api/remote-access/status", { method: "GET" });
+    assert.equal(desktopStatus.status, 200);
+    assert.equal(desktopStatus.json().enabled, true);
+    assert.equal(desktopStatus.json().remoteListening, false);
+    assert.equal((await env.desktop("/api/next/library", { method: "GET" })).status, 200);
+
+    // A successful disable clears suppression.
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "disable" } })).status, 200);
+    assert.equal(isRemoteAccessSuppressed(env.context), false);
+    assert.equal((await lanLogin("double-failure-pw")).json().code, "remote_access_disabled");
+
+    // A successful enable clears it too, and the wildcard primary accepts sign-in again.
+    await failEnableTwice("second-double-failure");
+    assert.equal((await lanLogin("second-double-failure")).json().code, "remote_access_suppressed");
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "after-suppression" } })).status, 200);
+    assert.equal(isRemoteAccessSuppressed(env.context), false);
+    const resumed = await lanLogin("after-suppression");
+    assert.equal(resumed.status, 200);
+    assert.equal((await lanClient("/api/remote-access/status", { cookie: cookiePair(resumed.headers["set-cookie"]) })).json().authenticated, true);
+});
+
+test("#2273: a failed rollback leaves a retargeted config.toml symlink alone and only stops the listener", { skip: process.platform === "win32" }, async (t) => {
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    env = await setupServer(t, { remoteListener });
+    const settingsDir = path.dirname(env.configFile);
+    const originalTarget = path.join(settingsDir, "config-original.toml");
+    const otherTarget = path.join(settingsDir, "config-other.toml");
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(originalTarget, await readFile(env.configFile, "utf8").catch(() => ""));
+    await rm(env.configFile, { force: true });
+    await symlink(originalTarget, env.configFile);
+    const otherHash = await hashRemotePassword("other-settings-file-pw");
+    const otherContent = `[remote_access]\nenabled = true\npassword_hash = "${otherHash}"\n`;
+    await writeFile(otherTarget, otherContent);
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "first-target-pw-1" } })).status, 200);
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    let retargetOnRevoke = true;
+    env.remoteAccessStore.revokeAll = async () => {
+        if (retargetOnRevoke) {
+            retargetOnRevoke = false;
+            // The new hash is saved in the original file; then config.toml is pointed at another file.
+            await rm(env.configFile);
+            await symlink(otherTarget, env.configFile);
+            throw new Error("simulated revokeAll failure");
+        }
+        return origRevokeAll();
+    };
+
+    const changed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "stale-target-password" },
+    });
+    assert.equal(changed.status, 500);
+    assert.equal(changed.json().code, "remote_access_rollback_target_changed");
+    assert.equal(await readFile(otherTarget, "utf8"), otherContent, "The file config.toml now points at is left alone");
+    const original = parseToml(await readFile(originalTarget, "utf8")).remote_access;
+    assert.equal(original.enabled, true);
+    assert.equal(await verifyRemotePassword("stale-target-password", original.password_hash), true);
+    const status = (await env.desktop("/api/remote-access/status", { method: "GET" })).json();
+    assert.equal(status.remoteListening, false);
+    // The other file says on, but the listener stays stopped until an explicit change in Settings.
+    assert.equal((await syncRemoteListenerFromConfig(env.context)).listening, false);
+});
+
+/**
+ * Fails enable's revokeAll once, after its new hash is saved. Before the checked rollback write, `beforeRollback`
+ * runs; or, when `atLockedDisable` is set, the checked rollback's rename fails with EIO and `atLockedDisable` runs as
+ * the last-resort disable write takes the settings lock, after its pre-check passed. Each returns an undo callback.
+ */
+function staleDuringFailedRollback(t, env, { beforeRollback, atLockedDisable }) {
+    const require = createRequire(import.meta.url);
+    const fsPromises = require("node:fs/promises");
+    const { open: originalOpen, rename: originalRename } = fsPromises;
+    let stage = "idle";
+    const undo = [];
+    fsPromises.rename = async (from, to) => {
+        if (stage === "fail-rollback-rename" && String(to).endsWith(".toml")) {
+            stage = "inject-at-lock";
+            throw Object.assign(new Error(`EIO: i/o error, rename '${from}'`), { code: "EIO" });
+        }
+        return originalRename(from, to);
+    };
+    fsPromises.open = async (file, ...rest) => {
+        if (stage === "inject-at-lock" && String(file).endsWith(".toml.lock")) {
+            stage = "done";
+            undo.push(await atLockedDisable());
+        }
+        return originalOpen(file, ...rest);
+    };
+    syncBuiltinESMExports();
+    const origRevokeAll = env.remoteAccessStore.revokeAll.bind(env.remoteAccessStore);
+    env.remoteAccessStore.revokeAll = async () => {
+        if (stage !== "armed") return origRevokeAll();
+        if (beforeRollback) {
+            stage = "done";
+            undo.push(await beforeRollback());
+        } else {
+            stage = "fail-rollback-rename";
+        }
+        throw new Error("simulated revokeAll failure");
+    };
+    const restore = () => {
+        for (const step of undo.splice(0).reverse()) step();
+        fsPromises.open = originalOpen;
+        fsPromises.rename = originalRename;
+        syncBuiltinESMExports();
+    };
+    t.after(restore);
+    return {
+        arm() { stage = "armed"; },
+        get injected() { return stage === "done"; },
+        restore,
+    };
+}
+
+const staleSettingsTargetInjections = {
+    workspaceMoveStale: (env) => {
+        env.context.workspaceMoveRevision = "moved-meanwhile";
+        return () => { delete env.context.workspaceMoveRevision; };
+    },
+    setupBundleChanged: (env) => {
+        const generation = env.context.bundleGeneration;
+        env.context.bundleGeneration = (generation ?? 0) + 1;
+        return () => { env.context.bundleGeneration = generation; };
+    },
+};
+
+async function failChangePasswordRollback(env, injection, savedFile = env.configFile) {
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "first-password-1" } })).status, 200);
+    injection.arm();
+    const failed = await env.desktop("/api/remote-access/config", { body: { action: "change_password", password: "unsaved-password" } });
+    assert.equal(injection.injected, true);
+    injection.restore();
+    assert.equal(failed.status, 500);
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+    const saved = parseToml(await readFile(savedFile, "utf8")).remote_access;
+    assert.equal(saved.enabled, true, "Nothing turned remote access off");
+    assert.equal(await verifyRemotePassword("unsaved-password", saved.password_hash), true);
+    return failed.json();
+}
+
+test("#2334: a failed rollback reports a stale settings target in the pre-check as target changed, and other pre-check failures as rollback failed", async (t) => {
+    const cases = [
+        ...Object.entries(staleSettingsTargetInjections).map(([name, inject]) => ({
+            name,
+            beforeRollback: inject,
+            code: "remote_access_rollback_target_changed",
+        })),
+        {
+            name: "EACCES resolving config.toml",
+            beforeRollback: () => {
+                const require = createRequire(import.meta.url);
+                const fsPromises = require("node:fs/promises");
+                const originalRealpath = fsPromises.realpath;
+                fsPromises.realpath = async (target, ...rest) => {
+                    if (path.basename(String(target)) === "config.toml") {
+                        throw Object.assign(new Error(`EACCES: permission denied, realpath '${target}'`), { code: "EACCES" });
+                    }
+                    return originalRealpath(target, ...rest);
+                };
+                syncBuiltinESMExports();
+                return () => {
+                    fsPromises.realpath = originalRealpath;
+                    syncBuiltinESMExports();
+                };
+            },
+            code: "remote_access_rollback_failed",
+        },
+    ];
+    for (const { name, beforeRollback, code } of cases) {
+        await t.test(name, async (t) => {
+            const env = await setupServer(t);
+            const injection = staleDuringFailedRollback(t, env, { beforeRollback: () => beforeRollback(env) });
+            const failed = await failChangePasswordRollback(env, injection);
+            assert.equal(failed.code, code);
+            assert.match(failed.error, /Turn remote access off/);
+        });
+    }
+});
+
+/** Points config.toml at config-original.toml, then at another file once the disable write holds the lock. */
+async function retargetConfigSymlinkAtLock(env) {
+    const settingsDir = path.dirname(env.configFile);
+    const originalTarget = path.join(settingsDir, "config-original.toml");
+    const otherTarget = path.join(settingsDir, "config-other.toml");
+    await mkdir(settingsDir, { recursive: true });
+    await writeFile(originalTarget, "");
+    await writeFile(otherTarget, "[remote_access]\nenabled = false\n");
+    await rm(env.configFile, { force: true });
+    await symlink(originalTarget, env.configFile);
+    const inject = async () => {
+        await rm(env.configFile);
+        await symlink(otherTarget, env.configFile);
+        return () => {};
+    };
+    return { inject, savedFile: originalTarget };
+}
+
+test("#2334: a stale settings target seen by the locked disable write after a passing pre-check reports target changed", async (t) => {
+    const cases = [
+        ...Object.entries(staleSettingsTargetInjections).map(([name, inject]) => ({
+            name,
+            prepare: async (env) => ({ inject: () => inject(env), savedFile: env.configFile }),
+        })),
+        { name: "settings_target_changed", prepare: retargetConfigSymlinkAtLock, skip: process.platform === "win32" },
+    ];
+    for (const { name, prepare, skip } of cases) {
+        await t.test(name, { skip }, async (t) => {
+            const env = await setupServer(t);
+            const { inject, savedFile } = await prepare(env);
+            const injection = staleDuringFailedRollback(t, env, { atLockedDisable: inject });
+            const failed = await failChangePasswordRollback(env, injection, savedFile);
+            assert.equal(failed.code, "remote_access_rollback_target_changed");
+            assert.match(failed.error, /remote listener is stopped/);
+        });
+    }
+});
+
+test("#2273: the remote person photo route forwards only the v query parameter", async (t) => {
+    const env = await setupServer(t);
+    await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "photo-query-password" } });
+    const login = await env.remote("/api/remote-access/login", { method: "POST", body: { password: "photo-query-password" } });
+    const cookie = cookiePair(login.headers["set-cookie"]);
+    const photo = `/api/next/people/${env.personId}/photo`;
+    env.upstreamRequests.length = 0;
+    assert.equal((await env.remote(`${photo}?v=3&size=full&v=4&include_unlisted=1`, { cookie })).status, 200);
+    assert.equal((await env.remote(`${photo}?size=full`, { cookie })).status, 200);
+    assert.equal((await env.remote(`${photo}?v=a%26b`, { method: "HEAD", cookie })).status, 200);
+    assert.deepEqual(env.upstreamRequests, [
+        `GET /v1/library/people/${env.personId}/photo?v=3`,
+        `GET /v1/library/people/${env.personId}/photo`,
+        `HEAD /v1/library/people/${env.personId}/photo?v=a%26b`,
+    ]);
+});
+
+test("#2273: remote requests paused in authenticate() or login verifyPassword() are refused when suppression starts mid-wait", async (t) => {
+    let env;
+    const configWrites = failRenamesOnto(t, "config.toml");
+    const baseListener = createTestRemoteListener(t, () => env.handler, () => env.port);
+    let failNextEnableSync = false;
+    let rollbackWriteFailures = 2;
+    const remoteListener = {
+        ...baseListener,
+        async sync(options) {
+            if (options.enabled && failNextEnableSync) {
+                failNextEnableSync = false;
+                configWrites.failNext = rollbackWriteFailures;
+                throw new Error("simulated listener bind failure before revokeAll");
+            }
+            return baseListener.sync(options);
+        },
+    };
+    let verifyPaused;
+    let verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
+    let releaseVerify;
+    let releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
+    let pauseNextVerify = false;
+    env = await setupServer(t, {
+        remoteListener,
+        remoteAccessCrypto: {
+            hashPassword: hashRemotePassword,
+            async verifyPassword(password, storedHash) {
+                const valid = await verifyRemotePassword(password, storedHash);
+                if (pauseNextVerify) {
+                    pauseNextVerify = false;
+                    verifyPaused();
+                    await releaseVerifyPromise;
+                }
+                return valid;
+            },
+        },
+    });
+    const lanClient = await createWildcardLanClient(t, env);
+
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-1" } })).status, 200);
+    const signedIn = await lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } });
+    assert.equal(signedIn.status, 200);
+    const sessionCookie = cookiePair(signedIn.headers["set-cookie"]);
+
+    // Pause authenticate() after it resolves the session (simulating a slow last-seen write).
+    const origAuthenticate = env.remoteAccessStore.authenticate.bind(env.remoteAccessStore);
+    let authPaused;
+    let authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
+    let releaseAuth;
+    let releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
+    let pauseNextAuth = true;
+    env.remoteAccessStore.authenticate = async (...args) => {
+        const session = await origAuthenticate(...args);
+        if (pauseNextAuth) {
+            pauseNextAuth = false;
+            assert.ok(session, "Session was still valid before suppression started");
+            authPaused();
+            await releaseAuthPromise;
+        }
+        return session;
+    };
+
+    env.upstreamRequests.length = 0;
+    const streamRequest = lanClient("/api/next/jobs/qc1/events", { cookie: sessionCookie });
+    await authPausedPromise;
+
+    pauseNextVerify = true;
+    const loginRequest = lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-1" } });
+    await verifyPausedPromise;
+
+    // While both awaits are paused, a listener sync failure + double rollback write failure starts suppression
+    // before revokeAll() runs, so the session stays in memory while active responses are closed.
+    failNextEnableSync = true;
+    const failed = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "failed-change-pw" },
+    });
+    assert.equal(failed.status, 500);
+    assert.equal(failed.json().code, "remote_access_rollback_failed");
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+
+    releaseAuth();
+    releaseVerify();
+    const [refusedStream, refusedLogin] = await Promise.all([streamRequest, loginRequest]);
+    assert.equal(refusedStream.status, 403);
+    assert.equal(refusedStream.json().code, "remote_access_suppressed");
+    assert.equal(env.sseClients.size, 0);
+    assert.deepEqual(env.upstreamRequests, []);
+
+    assert.equal(refusedLogin.status, 403);
+    assert.equal(refusedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedLogin.headers["set-cookie"], undefined);
+
+    // Only the checked rollback fails, so the fallback turns remote access off. Requests paused with the earlier
+    // enabled config stay refused: suppression stays on until Settings changes remote access again.
+    assert.equal((await env.desktop("/api/remote-access/config", { body: { action: "enable", password: "working-password-2" } })).status, 200);
+    const signedInAgain = await lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-2" } });
+    assert.equal(signedInAgain.status, 200);
+    authPausedPromise = new Promise((resolve) => { authPaused = resolve; });
+    releaseAuthPromise = new Promise((resolve) => { releaseAuth = resolve; });
+    verifyPausedPromise = new Promise((resolve) => { verifyPaused = resolve; });
+    releaseVerifyPromise = new Promise((resolve) => { releaseVerify = resolve; });
+    pauseNextAuth = true;
+    const pausedStream = lanClient("/api/next/jobs/qc1/events", { cookie: cookiePair(signedInAgain.headers["set-cookie"]) });
+    await authPausedPromise;
+    pauseNextVerify = true;
+    const pausedLogin = lanClient("/api/remote-access/login", { method: "POST", body: { password: "working-password-2" } });
+    await verifyPausedPromise;
+
+    rollbackWriteFailures = 1;
+    failNextEnableSync = true;
+    const turnedOff = await env.desktop("/api/remote-access/config", {
+        body: { action: "change_password", password: "failed-change-pw-2" },
+    });
+    assert.equal(turnedOff.status, 500);
+    assert.equal(turnedOff.json().code, "remote_access_rolled_back_off");
+    assert.equal(parseToml(await readFile(env.configFile, "utf8")).remote_access.enabled, false);
+    assert.equal(isRemoteAccessSuppressed(env.context), true);
+
+    releaseAuth();
+    releaseVerify();
+    const [refusedPausedStream, refusedPausedLogin] = await Promise.all([pausedStream, pausedLogin]);
+    assert.equal(refusedPausedStream.status, 403);
+    assert.equal(refusedPausedStream.json().code, "remote_access_suppressed");
+    assert.equal(env.sseClients.size, 0);
+    assert.deepEqual(env.upstreamRequests, []);
+    assert.equal(refusedPausedLogin.status, 403);
+    assert.equal(refusedPausedLogin.json().code, "remote_access_suppressed");
+    assert.equal(refusedPausedLogin.headers["set-cookie"], undefined);
+});

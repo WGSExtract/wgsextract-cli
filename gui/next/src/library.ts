@@ -2,6 +2,7 @@ import { desktopFetch, desktopJson } from "./desktop-api.ts";
 import { HttpStatusError } from "./settings/api.ts";
 import type { Progress } from "./jobs/api.ts";
 import { isRecord } from "./json.ts";
+import { syncPersonPhotoCache } from "./person-photo.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
 import type { RepairHint } from "./repair.ts";
@@ -26,8 +27,7 @@ export interface GenomeFile {
   caller?: string;
   kit?: string;
   size_gb: number;
-  status: "ready" | "needs_fix" | "being_made";
-  origin?: "lab" | "generated";
+  status: "ready" | "needs_fix" | "being_made" | "online_only";
   job?: string;
   active_job?: string;
   location?: string;
@@ -53,6 +53,16 @@ export interface GenomeFile {
   sources_complete?: boolean;
   person_sources_complete?: boolean;
   result_ids?: string[];
+  origin?: "lab" | "generated";
+  primary?: boolean;
+}
+
+export interface PersonAvatar {
+  path: string;
+  mtime: number;
+  media_type: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif" | "image/heic" | "image/heif";
+  etag?: string;
+  removable?: boolean;
 }
 
 export interface Person {
@@ -60,10 +70,13 @@ export interface Person {
   name: string;
   note?: string;
   relationship?: string;
+  first_tested?: string;
   folder?: string;
   location?: string;
   removed?: boolean;
   sex_evidence?: SexEvidence;
+  avatar?: PersonAvatar;
+  catalog_unreadable?: boolean;
   files: GenomeFile[];
 }
 
@@ -107,7 +120,15 @@ async function json<T>(response: Response): Promise<T> {
   return desktopJson<T>(response);
 }
 
+let latestLibraryRead = 0;
+const photoCleanupSignals = new WeakSet<AbortSignal>();
+
 export async function readLibrary(signal: AbortSignal, includeUnlisted = false, remote = false) {
+  if (!photoCleanupSignals.has(signal)) {
+    photoCleanupSignals.add(signal);
+    signal.addEventListener("abort", () => syncPersonPhotoCache([]), { once: true });
+  }
+  const readId = ++latestLibraryRead;
   const endpoint = remote ? "/api/next/library" : includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library";
   const libraryResponse = await desktopFetch(endpoint, { signal });
   if (libraryResponse.status === 404) {
@@ -115,14 +136,19 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false, 
     return null;
   }
   const library = await json<WireLibrary>(libraryResponse);
+  const people = library.people
+    .filter((person) => !person.removed)
+    .map((person) => ({ ...person, files: person.files.map(displayFile) }));
+  const disks = remote ? [] : await readDisks(signal, true);
+  if (readId === latestLibraryRead && !signal.aborted) {
+    syncPersonPhotoCache(people);
+  }
   return {
-    people: library.people
-      .filter((person) => !person.removed)
-      .map((person) => ({ ...person, files: person.files.map(displayFile) })),
+    people,
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
-    disks: remote ? [] : await readDisks(signal, true),
+    disks,
   } satisfies Library & { disks: Disk[] };
 }
 

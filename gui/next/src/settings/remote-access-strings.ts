@@ -19,7 +19,7 @@ export const remoteAccessText = {
   get confirmPassword() {
     return message("next.settings.remoteAccess.confirmPassword");
   },
-  passwordHint: (min: number) => message("next.settings.remoteAccess.passwordHint", { min }),
+  passwordHint: (min: number, max: number) => message("next.settings.remoteAccess.passwordHint", { min, max }),
   get enableAction() {
     return message("next.settings.remoteAccess.enableAction");
   },
@@ -30,6 +30,7 @@ export const remoteAccessText = {
     return message("next.settings.remoteAccess.savePassword");
   },
   passwordTooShort: (min: number) => message("next.settings.remoteAccess.passwordTooShort", { min }),
+  passwordTooLong: (max: number) => message("next.settings.remoteAccess.passwordTooLong", { max }),
   get passwordMismatch() {
     return message("next.settings.remoteAccess.passwordMismatch");
   },
@@ -67,6 +68,18 @@ export const remoteAccessText = {
   },
   get saveError() {
     return message("next.settings.remoteAccess.saveError");
+  },
+  get rollbackFailed() {
+    return message("next.settings.remoteAccess.rollbackFailed");
+  },
+  get rolledBackOff() {
+    return message("next.settings.remoteAccess.rolledBackOff");
+  },
+  get rollbackTargetChanged() {
+    return message("next.settings.remoteAccess.rollbackTargetChanged");
+  },
+  get pendingSignOuts() {
+    return message("next.settings.remoteAccess.pendingSignOuts");
   },
   get desktopOnly() {
     return message("next.settings.remoteAccess.desktopOnly");

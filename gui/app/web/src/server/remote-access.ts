@@ -109,6 +109,7 @@ export function summarizeDevice(userAgentHeader: string | string[] | undefined):
 
 const remoteJobReadPattern = /^\/api\/next\/jobs\/[A-Za-z0-9-]+(?:\/(?:events|outputs|relatedness|report|variants))?$/;
 const remoteFileRoutePattern = /^\/api\/next\/files\/(?:jobs\/[A-Za-z0-9-]+\/[A-Za-z0-9_-]{43}|library\/[a-f0-9]{64})\/(?:view|download)$/;
+const remotePersonPhotoPattern = /^\/api\/next\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
 
 /**
  * Strict allow-list of API routes accessible to a signed-in remote session.
@@ -122,10 +123,12 @@ export function isRemoteSessionAllowedRoute(method: string, pathname: string): b
             || pathname === "/api/next/library"
             || pathname === "/api/next/jobs"
             || remoteJobReadPattern.test(pathname)
-            || remoteFileRoutePattern.test(pathname);
+            || remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
     }
     if (method === "HEAD") {
-        return remoteFileRoutePattern.test(pathname);
+        return remoteFileRoutePattern.test(pathname)
+            || remotePersonPhotoPattern.test(pathname);
     }
     if (method === "POST") {
         return pathname === "/api/remote-access/logout"
@@ -160,9 +163,18 @@ export class RemoteAccessStore {
     private loadingPath: string | undefined;
     private loadingPromise: Promise<void> | undefined;
     private sessions = new Map<string, StoredSession>();
+    /**
+     * Session IDs removed from memory whose removal has not reached the store file yet, keyed by store file.
+     * Kept until a later write succeeds so a failed write can't let a restart restore a revoked session.
+     */
+    private pendingRevocations = new Map<string, Set<string>>();
     private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
     private expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    private writeChain = Promise.resolve();
+    /**
+     * One queue per store file for writes and load reads. A read can't overlap a write to the same file, so a
+     * load never applies an old read after that write has already cleared the pending revocations it removed.
+     */
+    private storeFileQueues = new Map<string, Promise<void>>();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
     private inFlightByClient = new Map<string, Set<symbol>>();
@@ -177,6 +189,38 @@ export class RemoteAccessStore {
         this.expiryCheckIntervalMs = options.expiryCheckIntervalMs ?? DEFAULT_EXPIRY_CHECK_INTERVAL_MS;
     }
 
+    private enqueueStoreFileWork<T>(target: string, work: () => Promise<T>): Promise<T> {
+        const result = (this.storeFileQueues.get(target) ?? Promise.resolve()).then(work);
+        const settled = result.then(() => undefined, () => undefined);
+        this.storeFileQueues.set(target, settled);
+        void settled.then(() => {
+            if (this.storeFileQueues.get(target) === settled) this.storeFileQueues.delete(target);
+        });
+        return result;
+    }
+
+    private async readStoreFile(target: string): Promise<Map<string, StoredSession>> {
+        const loadedSessions = new Map<string, StoredSession>();
+        try {
+            const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
+            if (Array.isArray(parsed)) {
+                for (const item of parsed) {
+                    if (isStoredSession(item)) {
+                        loadedSessions.set(item.id, item);
+                    }
+                }
+            }
+        } catch (error) {
+            if (errnoCode(error) !== "ENOENT") {
+                loadedSessions.clear();
+            }
+        }
+        for (const id of this.pendingRevocations.get(target) ?? []) {
+            loadedSessions.delete(id);
+        }
+        return loadedSessions;
+    }
+
     private async ensureLoaded(): Promise<void> {
         const target = this.storePath?.();
         if (!target || this.loadedPath === target) return;
@@ -188,21 +232,7 @@ export class RemoteAccessStore {
         const load = (async () => {
             if (previousLoad) await previousLoad.catch(() => undefined);
             if (this.loadedPath === target) return;
-            const loadedSessions = new Map<string, StoredSession>();
-            try {
-                const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
-                if (Array.isArray(parsed)) {
-                    for (const item of parsed) {
-                        if (isStoredSession(item)) {
-                            loadedSessions.set(item.id, item);
-                        }
-                    }
-                }
-            } catch (error) {
-                if (errnoCode(error) !== "ENOENT") {
-                    loadedSessions.clear();
-                }
-            }
+            const loadedSessions = await this.enqueueStoreFileWork(target, () => this.readStoreFile(target));
             if (this.loadingPath === target) {
                 this.sessions = loadedSessions;
                 this.loadedPath = target;
@@ -221,12 +251,13 @@ export class RemoteAccessStore {
     private persist(): Promise<void> {
         const target = this.storePath?.();
         if (!target) return Promise.resolve();
+        const flushedRevocations = [...(this.pendingRevocations.get(target) ?? [])];
         const serialized = JSON.stringify(
             [...this.sessions.values()].map(({ id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint }) => ({
                 id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
             })),
         );
-        const write = this.writeChain.then(async () => {
+        return this.enqueueStoreFileWork(target, async () => {
             await mkdir(path.dirname(target), { recursive: true });
             const temp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
             try {
@@ -237,9 +268,33 @@ export class RemoteAccessStore {
                 await rm(temp, { force: true }).catch(() => undefined);
                 throw error;
             }
+            const pending = this.pendingRevocations.get(target);
+            if (pending) {
+                for (const id of flushedRevocations) pending.delete(id);
+                if (pending.size === 0) this.pendingRevocations.delete(target);
+            }
         });
-        this.writeChain = write.catch(() => undefined);
-        return write;
+    }
+
+    /** Removes a session from memory and records it as pending until a store write succeeds. */
+    private removeSession(id: string): boolean {
+        if (!this.sessions.delete(id)) return false;
+        const target = this.storePath?.();
+        if (target) {
+            let pending = this.pendingRevocations.get(target);
+            if (!pending) {
+                pending = new Set();
+                this.pendingRevocations.set(target, pending);
+            }
+            pending.add(id);
+        }
+        return true;
+    }
+
+    /** True while a sign-out removed a session from memory but its removal hasn't been saved to the store file. */
+    hasPendingRevocations(): boolean {
+        const target = this.storePath?.();
+        return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
     }
 
     private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
@@ -310,7 +365,7 @@ export class RemoteAccessStore {
         const session = this.sessions.get(sessionId);
         if (!session || this.isSessionExpired(session)) {
             if (session) {
-                this.sessions.delete(sessionId);
+                this.removeSession(sessionId);
                 void this.persist().catch(() => undefined);
             }
             this.destroySessionResponses(sessionId);
@@ -357,7 +412,7 @@ export class RemoteAccessStore {
         }
         let removedAny = false;
         for (const sessionId of expiredIds) {
-            if (this.sessions.delete(sessionId)) {
+            if (this.removeSession(sessionId)) {
                 removedAny = true;
             }
             this.destroySessionResponses(sessionId);
@@ -373,7 +428,7 @@ export class RemoteAccessStore {
         let changed = false;
         for (const [id, session] of this.sessions) {
             if (this.isSessionExpired(session, currentMs) || session.passwordFingerprint !== currentPasswordFingerprint) {
-                this.sessions.delete(id);
+                this.removeSession(id);
                 this.destroySessionResponses(id);
                 changed = true;
             }
@@ -407,7 +462,7 @@ export class RemoteAccessStore {
         if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
             const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt))[0];
             if (oldest) {
-                this.sessions.delete(oldest.id);
+                this.removeSession(oldest.id);
                 this.destroySessionResponses(oldest.id);
             }
         }
@@ -444,7 +499,7 @@ export class RemoteAccessStore {
         if (!candidate || !hashMatches) return undefined;
         const nowMs = this.now();
         if (this.isSessionExpired(candidate, nowMs) || candidate.passwordFingerprint !== currentPasswordFingerprint) {
-            this.sessions.delete(candidate.id);
+            this.removeSession(candidate.id);
             this.destroySessionResponses(candidate.id);
             await this.persist();
             return undefined;
@@ -457,22 +512,31 @@ export class RemoteAccessStore {
         return toSummary(candidate);
     }
 
+    /**
+     * Revokes one session. Also writes any revocations an earlier failed write left pending, even when
+     * this session is already gone from memory, so a retry only succeeds once they are on disk.
+     */
     async revokeSession(id: string): Promise<boolean> {
         this.destroySessionResponses(id);
         await this.ensureLoaded();
-        const removed = this.sessions.delete(id);
+        const removed = this.removeSession(id);
         this.destroySessionResponses(id);
-        if (removed) await this.persist();
+        if (removed || this.hasPendingRevocations()) await this.persist();
         return removed;
     }
 
     async revokeAll(): Promise<void> {
         this.destroyActiveResponses();
         await this.ensureLoaded();
-        const hadSessions = this.sessions.size > 0;
-        this.sessions.clear();
+        for (const id of [...this.sessions.keys()]) this.removeSession(id);
         this.destroyActiveResponses();
-        if (hadSessions) await this.persist();
+        if (this.hasPendingRevocations()) await this.persist();
+    }
+
+    /** Writes revocations that an earlier failed write left pending; resolves only once they are on disk. */
+    async flushPendingRevocations(): Promise<void> {
+        await this.ensureLoaded();
+        if (this.hasPendingRevocations()) await this.persist();
     }
 
     checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {

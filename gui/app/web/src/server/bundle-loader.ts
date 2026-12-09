@@ -4,6 +4,7 @@ import path from "node:path";
 import { mergeIconMaps, parseIconMapToml } from "../../../shared/icon-map.js";
 import { parseJsonWithComments } from "../../../shared/json-comments.js";
 import { isDesktopStringKey, localizeManifest, localizationLabels, mergeTables, parseTomlStrings, parseTomlStringValue } from "../../../shared/localization.js";
+import { nonPersistedControlIDs } from "../../../shared/rendering.js";
 import type { BundleManifest, BundlePage, ExitCodeReference, LocalizedOption, SetupStep, StringMap } from "../../../shared/types.js";
 import { loadBundleState, takeBundleStateWarning } from "./bundle-state.js";
 import { bootstrapConfigFiles } from "./config-bootstrap.js";
@@ -275,6 +276,7 @@ export async function loadLocalizedBundle(locale: string | undefined, repoRoot: 
     const configValues = await initialConfigValues(manifest, configFilePaths, bundleRoot, configWarnings);
     const fieldValues = initialFieldValues(manifest, configValues, bundleState);
     const checkedOptions = initialCheckedOptions(manifest, configValues, bundleState);
+    const nonPersisted = nonPersistedControlIDs(manifest);
     const stateWarning = takeBundleStateWarning(bundleRoot);
     return {
         ...(stateWarning ? { stateWarning } : {}),
@@ -292,6 +294,7 @@ export async function loadLocalizedBundle(locale: string | undefined, repoRoot: 
         lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot),
         bundleState: {
             ...bundleState,
+            autoFilledFieldIDs: bundleState.autoFilledFieldIDs.filter((id) => !nonPersisted.has(id)),
             jobHistory: bundleState.jobHistory.map((job) => ({ ...job, title: table[job.title] ?? job.title })),
         },
         configFilePaths,

@@ -180,7 +180,7 @@ def parse_fai(fai_path: Path) -> dict[str, FaiEntry]:
     entries: dict[str, FaiEntry] = {}
     try:
         text = fai_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise WGSExtractError(f"Could not read FASTA index {fai_path}: {exc}") from exc
     for lineno, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
@@ -202,6 +202,15 @@ def parse_fai(fai_path: Path) -> dict[str, FaiEntry]:
             raise WGSExtractError(
                 f"Malformed .fai index {fai_path} line {lineno}: non-integer field."
             ) from exc
+        if (
+            entry.length < 0
+            or entry.offset < 0
+            or entry.line_bases <= 0
+            or entry.line_bytes < entry.line_bases
+        ):
+            raise WGSExtractError(
+                f"Malformed .fai index {fai_path} line {lineno}: invalid field bounds."
+            )
         entries[entry.name] = entry
     return entries
 
@@ -235,6 +244,10 @@ class _GziIndex:
             c_off, u_off = struct.unpack_from("<QQ", data, 8 + i * 16)
             if c_off == 0 and u_off == 0:
                 continue
+            if c_off <= comp[-1] or u_off <= uncomp[-1]:
+                raise WGSExtractError(
+                    f"Malformed .gzi index {gzi_path}: non-monotonic offsets at entry {i}."
+                )
             comp.append(c_off)
             uncomp.append(u_off)
         return cls(comp, uncomp)
@@ -278,12 +291,9 @@ class _GziIndex:
                     break
                 chunk = fh.read(_GZI_READ_CHUNK)
                 if not chunk:
-                    flushed = decomp.flush()
-                    if flushed:
-                        collected.extend(flushed)
-                    pending = b""
-                    eof = True
-                    break
+                    raise WGSExtractError(
+                        f"Truncated BGZF block at uncompressed offset {uncomp_offset}."
+                    )
                 pending = chunk
             if eof:
                 break
@@ -389,7 +399,15 @@ class DiploidFastaReader:
 
     @property
     def build(self) -> str | None:
-        return infer_dfasta_build(self.metadata, self.contig_lengths or None)
+        lengths: dict[str, int] | None = self.contig_lengths or None
+        if lengths is None and self.header is not None:
+            raw_ln = self.metadata.get("LN")
+            if raw_ln:
+                try:
+                    lengths = {self.header.name: int(raw_ln)}
+                except ValueError:
+                    lengths = None
+        return infer_dfasta_build(self.metadata, lengths)
 
     def resolve_contig(self, chrom: str) -> str | None:
         """Match a chromosome name (e.g. ``1`` / ``chr1``, ``MT`` / ``chrM``)."""
@@ -436,7 +454,13 @@ class DiploidFastaReader:
         b_start = entry.byte_offset(start0)
         b_last = entry.byte_offset(end0 - 1)
         raw = self._read_uncompressed(b_start, b_last - b_start + 1)
-        seq = raw.replace(b"\n", b"").replace(b"\r", b"").decode("ascii")
+        try:
+            seq = raw.replace(b"\n", b"").replace(b"\r", b"").decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise WGSExtractError(
+                f"Non-ASCII sequence bytes on '{entry.name}' [{start0}, {end0}): "
+                "the .fai index may be stale or corrupt."
+            ) from exc
         if len(seq) != end0 - start0:
             raise WGSExtractError(
                 f"Index mismatch on '{entry.name}' [{start0}, {end0}): "
@@ -446,13 +470,28 @@ class DiploidFastaReader:
 
     def fetch_header_for_entry(self, entry: FaiEntry) -> FastaHeader:
         """Read the ``>...`` header line immediately preceding ``entry.offset``."""
-        start = max(0, entry.offset - _HEADER_LOOKBACK)
-        raw = self._read_uncompressed(start, entry.offset - start)
-        text = raw.decode("utf-8", errors="replace")
-        for line in reversed(text.splitlines()):
-            if line.startswith(">"):
-                return parse_fasta_header(line)
-        return FastaHeader(entry.name, {})
+        if entry.offset <= 0:
+            return FastaHeader(entry.name, {})
+        lookback = _HEADER_LOOKBACK
+        max_lookback = min(entry.offset, 1 << 20)
+        while True:
+            start = max(0, entry.offset - lookback)
+            raw = self._read_uncompressed(start, entry.offset - start)
+            text = raw.decode("utf-8", errors="replace")
+            # Find the last '>' that starts a line (at offset 0 or right after '\n').
+            pos = text.rfind("\n>")
+            if pos >= 0:
+                header_line = text[pos + 1 :].splitlines()[0]
+                return parse_fasta_header(header_line)
+            if start == 0 and text.startswith(">"):
+                header_line = text.splitlines()[0]
+                return parse_fasta_header(header_line)
+            if lookback >= max_lookback:
+                raise WGSExtractError(
+                    f"Could not locate FASTA header line preceding '{entry.name}' "
+                    f"at offset {entry.offset}."
+                )
+            lookback = min(lookback * 2, max_lookback)
 
     def fetch_insertion(self, chrom: str, pos1: int) -> InsertionContig | None:
         """Fetch and validate the insertion contig anchored at ``(chrom, pos1)``."""
@@ -610,6 +649,7 @@ class DiploidFastaReader:
         insertions, _meta, _headers = scan_insertions_and_metadata(
             str(self.path), known
         )
+        known.update(h.name for h in _headers)
         by_chrom: dict[str, dict[int, InsertionContig]] = {}
         for (chrom, pos1), contig in insertions.items():
             by_chrom.setdefault(chrom, {})[pos1] = contig
@@ -617,4 +657,4 @@ class DiploidFastaReader:
             base_chrom, _, _ = parse_region_spec(
                 header.name, known_contigs=known, strict=False
             )
-            yield header, seq, by_chrom.get(base_chrom, {})
+            yield header, seq, by_chrom.get(header.name) or by_chrom.get(base_chrom, {})

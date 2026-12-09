@@ -23,9 +23,10 @@ export type ViewerEntry = (
   locus?: string;
   build?: ViewerBuild;
   backLabel?: string;
+  confirmOnlineOnly?: boolean;
 };
 export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => boolean;
-export type ViewerResult = ViewerPresentation | { problem: string };
+export type ViewerResult = ViewerPresentation | { problem: string; fileName?: string };
 export type ViewerLabels = {
   locale: string;
   direction: string;
@@ -69,7 +70,12 @@ export function resolveViewer(entry: ViewerEntry) {
       : entry.source === "result"
         ? { source: "result", jobId: entry.jobId, outputIndex: entry.outputIndex }
         : { source: "job-input", jobId: entry.jobId };
-  return viewerPost<ViewerResult>("open-context", { ...selection, locus: entry.locus, build: entry.build });
+  return viewerPost<ViewerResult>("open-context", {
+    ...selection,
+    locus: entry.locus,
+    build: entry.build,
+    ...(entry.confirmOnlineOnly ? { confirmOnlineOnly: true } : {}),
+  });
 }
 
 export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {

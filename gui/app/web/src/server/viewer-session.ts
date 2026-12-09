@@ -113,7 +113,7 @@ export async function checkLibraryTracks(inputs: string[], context: RequestHandl
     return results;
 }
 
-export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath): Promise<LibraryViewerSession | ViewerProblemResult> {
+export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath, confirmOnlineOnly = false): Promise<LibraryViewerSession | ViewerProblemResult> {
     const trimmedLocus = locus.trim();
     const initialRsid = /^rs\d+$/i.test(trimmedLocus) ? trimmedLocus : undefined;
     let position: string | undefined;
@@ -135,7 +135,11 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     const script = await resolvePlatformScriptPath(path.join(context.bundleRoot, "scripts", "viewer-reference.sh"), context.bundleRoot);
     // rCRS-numbered rows need the reference's mitochondrion identified by sequence, not length.
     const rcrs = position?.toLowerCase().startsWith(`${rcrsContig.toLowerCase()}:`) ?? false;
-    const result = await context.runProcess(script, [input, library.config, ...(rcrs ? ["--mito-origin"] : [])], {
+    const flags = [
+        ...(rcrs ? ["--mito-origin"] : []),
+        ...(confirmOnlineOnly ? ["--allow-online-only"] : []),
+    ];
+    const result = await context.runProcess(script, [input, library.config, ...flags], {
         cwd: context.bundleRoot,
         env: { ...process.env, ...bundleEnvironment(context.bundleRoot) },
         timeoutMs: 30_000,
@@ -150,7 +154,10 @@ export async function openLibraryViewer(requested: string, locus: string, contex
         throw new HttpError(500, "Invalid local reference result.");
     }
     if ("problem" in resolved && typeof resolved.problem === "string") {
-        return { problem: resolved.problem };
+        return {
+            problem: resolved.problem,
+            ...("fileName" in resolved && typeof resolved.fileName === "string" ? { fileName: resolved.fileName } : {}),
+        };
     }
     if (!("fasta" in resolved) || typeof resolved.fasta !== "string" || !("locus" in resolved) || typeof resolved.locus !== "string") {
         throw new HttpError(500, "Invalid local reference result.");
@@ -169,11 +176,21 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     }
     await guardedViewerPath(fasta, library.referenceRoots);
     await guardedViewerPath(fai, library.referenceRoots);
-    const genes = await installedViewerGenes(fasta, library.referenceRoot);
-    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot);
-    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot);
-    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot);
-    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot);
+    // Confirming the primary file or one named dependency must not implicitly
+    // approve reads of auto-discovered optional tables or annotation tracks.
+    const optionalOnlineOnlyOptions = {
+        allowOnlineOnly: false,
+        checkOnlineOnly: context.isOnlineOnlyPath,
+    };
+    const supplementalOnlineOnlyOptions = {
+        allowOnlineOnly: confirmOnlineOnly,
+        checkOnlineOnly: context.isOnlineOnlyPath,
+    };
+    const genes = await installedViewerGenes(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
     if (initialRsid) {
         if (!rsid.index) {
             return { problem: "invalidLocus" };
@@ -201,7 +218,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     position ??= localViewerLocus(resolved.locus);
     let supplemental;
     try {
-        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot);
+        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, supplementalOnlineOnlyOptions);
     } catch (error) {
         if (error instanceof ViewerFileError) return { problem: error.code, fileName: error.fileName };
         throw error;

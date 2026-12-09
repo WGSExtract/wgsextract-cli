@@ -217,6 +217,37 @@ def test_unseen_layout_scores_exactly_against_installed_templates(tmp_path):
     assert "other_vendor" not in {c.revision.id for c in exact.candidates}
 
 
+def test_template_id_cache_parses_each_body_once_until_it_changes(
+    tmp_path, monkeypatch
+):
+    body = tmp_path / "raw_file_templates" / "body" / "LDNA_V1.txt"
+    body.parent.mkdir(parents=True)
+    roots = [str(body.parent.parent)]
+
+    def write(rows):
+        body.write_text("".join(f"{m}\t{c}\t{p}\n" for m, c, p in rows), "utf-8")
+
+    parsed = []
+    real_rows = revisions.template_rows
+    monkeypatch.setattr(
+        revisions,
+        "template_rows",
+        lambda name, path: parsed.append(path) or real_rows(name, path),
+    )
+    write(REVISED)
+    with revisions.template_id_cache():
+        first = revisions.template_ids("LDNA_V1", roots)
+        assert revisions.template_ids("LDNA_V1", roots) is first
+        assert first == {m for m, _, _ in REVISED} and len(parsed) == 1
+        write(REVISED[:-1])
+        assert revisions.template_ids("LDNA_V1", roots) == first - {REVISED[-1][0]}
+        assert len(parsed) == 2
+    # Outside a scope, as for single-file detection, nothing is kept.
+    revisions.template_ids("LDNA_V1", roots)
+    revisions.template_ids("LDNA_V1", roots)
+    assert len(parsed) == 4
+
+
 def test_estimated_runner_up_keeps_an_exact_best_ambiguous(tmp_path):
     root = tmp_path / "raw_file_templates"
     (root / "body").mkdir(parents=True)

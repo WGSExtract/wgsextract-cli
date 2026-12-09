@@ -2,6 +2,16 @@ import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { desktopToken, HttpStatusError } from "./api.ts";
 
 export const MIN_REMOTE_PASSWORD_LENGTH = 8;
+export const MAX_REMOTE_PASSWORD_LENGTH = 256;
+
+/** A refused remote-access settings change, with the server's error code when it sent one. */
+export class RemoteAccessConfigError extends HttpStatusError {
+  readonly code: string | undefined;
+  constructor(status: number, message: string, code: string | undefined) {
+    super(status, message);
+    this.code = code;
+  }
+}
 
 export interface RemoteSessionInfo {
   id: string;
@@ -28,6 +38,8 @@ export interface DesktopRemoteAccessStatus {
   remote: false;
   hostName?: string;
   sessions: RemoteSessionInfo[];
+  /** A sign-out removed a device here but couldn't be saved yet; Sign out all retries the save. */
+  pendingRevocations?: boolean;
   remoteListening?: boolean;
   remotePort?: number;
   remoteUrls?: RemoteAccessUrl[];
@@ -138,10 +150,11 @@ export async function updateRemoteAccessConfig(
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    throw new HttpStatusError(
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
+    throw new RemoteAccessConfigError(
       response.status,
-      typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${response.status}`
+      typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${response.status}`,
+      typeof body?.code === "string" ? body.code : undefined
     );
   }
   return desktopJson(response);
@@ -149,7 +162,7 @@ export async function updateRemoteAccessConfig(
 
 export async function revokeRemoteSession(
   target: { id: string } | { all: true }
-): Promise<{ sessions: RemoteSessionInfo[] }> {
+): Promise<{ sessions: RemoteSessionInfo[]; pendingRevocations?: boolean }> {
   const response = await desktopFetch("/api/remote-access/sessions/revoke", {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -10,6 +10,7 @@ from typing import Any
 
 import tomli_w
 
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_types import SCHEMA_ID
 
@@ -41,6 +42,8 @@ _HEADER = (
 
 
 def read_workspace(path: Path, *, max_bytes: int | None = None) -> WorkspaceState:
+    if is_cloud_offline_path(path):
+        return WorkspaceState({}, True, False, "online-only cloud file")
     try:
         with open(path, "rb") as stream:
             raw: dict[str, object]
