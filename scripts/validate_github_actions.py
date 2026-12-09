@@ -28,7 +28,6 @@ CHECKOUT_WRITE_EXCEPTIONS = {
     ("pages.yml", "sync-main-site", "Checkout wgsextract.github.io"),
     ("pixi_updates.yml", "pull-request", "Checkout for lockfile update"),
     ("release.yml", "tag", "Checkout for release tag"),
-    ("tighten_size_ceilings.yml", "pull-request", "Checkout for size ceiling update"),
 }
 CHECKOUT_EXCEPTION_COMMENT = "allow-persist-credentials:"
 

@@ -575,7 +575,7 @@ def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     selected = select_tests(["src/wgsextract_cli/commands/benchmark/chip.py"])
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
-    assert len(selected) < 20
+    assert len(set(selected) - set(REPOSITORY_GUARD_TESTS)) < 19
 
 
 def test_914_empty_selection_skips_without_starting_pixi() -> None:
@@ -812,7 +812,7 @@ def test_2292_load_schema_guard_selected_for_scanned_python_paths(
     ("path", "readers"),
     [
         ("gui/tests/wgsextract/test_bundle_cli_args.py", set()),
-        ("gui/tools/check_next_size.py", {"tests/test_bump_version.py"}),
+        ("gui/tools/tasks.py", {"tests/test_bump_version.py"}),
         (
             "gui/examples/WGSExtract/scripts/viewer_region.py",
             {

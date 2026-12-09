@@ -156,7 +156,7 @@ function toolsFixture() {
 }
 
 test(
-  "#2200: Library, Reference genomes, Reference data and Tools support keyboard sorting, numeric order, keyword filtering and reset",
+  "#2200: Library, Reference genomes, Reference data and Installed programs support keyboard sorting, numeric order, keyword filtering and reset",
   { timeout: 90_000 },
   async (t) => {
     const { page, url } = await createPage(t);
@@ -304,7 +304,7 @@ test(
     assert.deepEqual(await dataNames(), defaultData);
 
     // 4. Installed programs table: natural version sort flattens groups and Reset order restores shared environment grouping.
-    await page.goto(`${url}/next/tools/programs`);
+    await page.goto(`${url}/next/programs`);
     const toolsTable = page.getByRole("table", { name: "Required and optional programs" });
     await toolsTable.waitFor();
     const toolNames = () =>
@@ -374,7 +374,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/tools/programs?tool=sniffles`);
+    await page.goto(`${url}/next/programs?tool=sniffles`);
     const toolsTable = page.getByRole("table", { name: "Required and optional programs" });
     await toolsTable.waitFor();
     const snifflesRow = toolsTable.getByRole("row", { name: /^sniffles/ });

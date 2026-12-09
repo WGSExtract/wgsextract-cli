@@ -119,6 +119,35 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         vendor, chip, build = raw_header_identity(header)
         kit = f"{vendor} {chip}" if vendor and chip and len(chip) <= 32 else vendor
         return HeaderFacts(build=build, indexable=False, kit=kit)
+    if kind == "dfasta":
+        from wgsextract_cli.core.raw._io import peek_dfna_header
+        from wgsextract_cli.core.raw.reader import infer_dfasta_build
+
+        header_obj = peek_dfna_header(path)
+        meta = header_obj.modifiers if header_obj is not None else {}
+        dfna_lengths: dict[str, int] | None = None
+        if header_obj is not None and (raw_ln := meta.get("LN")):
+            try:
+                dfna_lengths = {header_obj.name: int(raw_ln)}
+            except ValueError:
+                dfna_lengths = None
+        build = infer_dfasta_build(meta, dfna_lengths)
+        reference = meta.get("reference", "").strip() or None
+        raw_caller = meta.get("caller", "").strip()
+        caller = (
+            _CALLER_NAMES.get(raw_caller.lower(), raw_caller) if raw_caller else None
+        )
+        compressed = path.name.lower().endswith((".gz", ".bgz"))
+        try:
+            indexable = is_bgzf(str(path)) if compressed else True
+        except WGSExtractError:
+            indexable = False
+        return HeaderFacts(
+            build=build,
+            indexable=indexable,
+            reference=reference,
+            caller=caller,
+        )
     if kind == "vcf":
         probe = probe_vcf_header(path)
         if probe.problem or not (header := probe.text):
@@ -231,7 +260,7 @@ def add_readiness(
     kind = file["kind"].lower()
     if kind == "gvcf":
         kind = "vcf"
-    if kind not in {"bam", "cram", "vcf", "raw", "fastq"}:
+    if kind not in {"bam", "cram", "vcf", "raw", "fastq", "dfasta"}:
         return None
     scopes = (guard, browse_scope)
     allowed = [scope for scope in scopes if scope.allows(path)]
@@ -271,6 +300,22 @@ def add_readiness(
                 found_indexes = index_paths(path, kind)
             if not found_indexes:
                 readiness["index"] = "missing"
+            elif kind == "dfasta" and path.name.lower().endswith((".gz", ".bgz")):
+                gzi = Path(f"{path}.gzi")
+                with read_scope.limited_to(
+                    lambda p: any(scope.allows(p) for scope in allowed)
+                ):
+                    gzi_ok = read_scope.may_follow(gzi) and gzi.is_file()
+                if not gzi_ok:
+                    readiness["index"] = "missing"
+                else:
+                    try:
+                        fai_mtime = Path(found_indexes[0]).lstat().st_mtime_ns
+                        gzi_mtime = gzi.lstat().st_mtime_ns
+                        stale = min(fai_mtime, gzi_mtime) < info.st_mtime_ns
+                    except OSError:
+                        stale = True
+                    readiness["index"] = "stale" if stale else "present"
             else:
                 stale = True
                 for idx in found_indexes:

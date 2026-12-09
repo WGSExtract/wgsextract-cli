@@ -115,7 +115,7 @@ test(
     // 1. Navigate from Library -> Person -> Ancestry -> Tool -> Job with readable slugs (no # or 64-char hashes).
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personLink = nav.getByRole("link", { name: "Minoo Bassari", exact: true });
+    const personLink = nav.getByRole("link", { name: "Minoo Bassari", exact: true }); // locator-guard: dynamic — fixture person name
     await personLink.waitFor();
     const initialHref = await personLink.getAttribute("href");
     assert.match(initialHref, /^\/next\/people\/minoo-bassari-[0-9a-z]{6}$/);
@@ -123,27 +123,30 @@ test(
     assert.equal(initialHref.includes(personHash), false);
 
     await personLink.click();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
     assert.equal(new URL(page.url()).hash, "");
     assert.equal(await page.title(), "Minoo Bassari · WGS Extract");
 
-    const ancestryLink = page.getByRole("link", { name: "Ancestry and lineage", exact: true });
+    const ancestryLink = page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true });
     const ancestryHref = await ancestryLink.getAttribute("href");
-    assert.match(ancestryHref, new RegExp(`^/next/ancestry/minoo-bassari-${suffix}/minoo-30x-cram-[0-9a-z]{6}$`));
+    assert.match(
+      ancestryHref,
+      new RegExp(`^/next/task/haplogroups/minoo-bassari-${suffix}/minoo-30x-cram-[0-9a-z]{6}$`)
+    );
     assert.equal(ancestryHref.includes(fileHash), false);
     await ancestryLink.click();
     await page.getByRole("heading", { level: 1, name: "Ancestry and lineage for Minoo Bassari" }).waitFor();
     assert.equal(new URL(page.url()).pathname, ancestryHref);
 
-    // 2. Reload on a deep path (/next/ancestry/<person>/<file>) and verify it renders cleanly.
+    // 2. Reload on a deep path (/next/task/haplogroups/<person>/<file>) and verify it renders cleanly.
     await page.reload();
     await page.getByRole("heading", { level: 1, name: "Ancestry and lineage for Minoo Bassari" }).waitFor();
     assert.equal(new URL(page.url()).pathname, ancestryHref);
 
     // 3. Browser Back and Forward work across History API entries.
     await page.goBack();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
 
     await page.goBack();
@@ -151,7 +154,7 @@ test(
     assert.equal(new URL(page.url()).pathname, "/next/");
 
     await page.goForward();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
 
     // 4. Short job ID routing & reload on /next/jobs/<8-hex>.
@@ -173,13 +176,13 @@ test(
     // 5. Slug rename stability: old slug resolves by suffix after person is renamed and canonicalizes URL.
     personName = "Minoo K. Bassari";
     await page.goto(`${url}${initialHref}`);
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.waitForFunction(
       (expected) => globalThis.location.pathname === expected,
       `/next/people/minoo-k-bassari-${suffix}`
     );
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/minoo-k-bassari-${suffix}`);
 
     // 6. Privacy switch "Use names in links" hides person/file names in links and persists.
@@ -193,23 +196,23 @@ test(
       true
     );
 
-    const opaquePersonLink = nav.getByRole("link", { name: "Minoo K. Bassari", exact: true });
+    const opaquePersonLink = nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }); // locator-guard: dynamic — fixture person name
     assert.equal(await opaquePersonLink.getAttribute("href"), `/next/people/${suffix}`);
     await opaquePersonLink.click();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
     assert.equal(page.url().toLowerCase().includes("minoo"), false);
     assert.equal(await page.title(), "Person · WGS Extract");
 
     const opaqueAncestryHref = await page
-      .getByRole("link", { name: "Ancestry and lineage", exact: true })
+      .getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true })
       .getAttribute("href");
-    assert.match(opaqueAncestryHref, new RegExp(`^/next/ancestry/${suffix}/[0-9a-z]{6}$`));
+    assert.match(opaqueAncestryHref, new RegExp(`^/next/task/haplogroups/${suffix}/[0-9a-z]{6}$`));
     assert.equal(opaqueAncestryHref.toLowerCase().includes("minoo"), false);
 
     // Reloading with privacy mode off still resolves the person and keeps the opaque URL and generic title.
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
     assert.equal(await page.title(), "Person · WGS Extract");
 
@@ -222,7 +225,7 @@ test(
     await nav.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("checkbox", { name: /Use names in links/ }).check();
     assert.equal(
-      await nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       `/next/people/minoo-k-bassari-${suffix}`
     );
   }
@@ -319,29 +322,29 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
 
     // 1. Formerly colliding 06526368... and 06526369... get distinct opaque suffixes and open the exact right person.
-    const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href");
-    const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href");
+    const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
+    const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
     assert.notEqual(minooHref, helenHref);
     await page.goto(`${url}${helenHref}`);
-    await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // 2. Real 6-char collision pair ("5qwz0y") extends to 7-char unique slugs ("5qwz0yp" & "5qwz0y3").
     assert.equal(
-      await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       "/next/people/5qwz0yp"
     );
     assert.equal(
-      await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       "/next/people/5qwz0y3"
     );
-    await nav.getByRole("link", { name: "Bob Collide", exact: true }).click();
-    await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Bob Collide", exact: true }).click(); // locator-guard: dynamic — fixture person name
+    await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // 3. Ambiguous 6-char person link shows ambiguous notice and NEVER selects Alice or Bob.
     await page.goto(`${url}/next/people/5qwz0y`);
     await page.getByText("This link matches more than one item in the library.").waitFor();
-    assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0);
-    assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0);
+    assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
+    assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
 
     // 4. Colliding job UUIDs link to collision-safe full UUIDs and open the right job.
     await nav.getByRole("link", { name: /^Jobs/ }).click();
@@ -452,7 +455,7 @@ test(
     });
 
     // 1. Tools receipt link with a listed-vs-cached 8-char collision rejects lookup without fetching either job.
-    await page.goto(`${url}/next/tools/coverage-sample?op=info%2Fcoverage-sample&receipt=12345678`);
+    await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=12345678`);
     await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
     assert.deepEqual(requestedJobIds, []);
 
@@ -462,7 +465,7 @@ test(
     assert.deepEqual(requestedJobIds, []);
 
     // 3. A unique cached-only short receipt link still opens the cached job cleanly.
-    await page.goto(`${url}/next/tools/coverage-sample?op=info%2Fcoverage-sample&receipt=87654321`);
+    await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=87654321`);
     await page.getByRole("region", { name: "Job receipt" }).waitFor();
     assert.equal(requestedJobIds.includes(cachedOnlyId), true);
   }
@@ -543,21 +546,21 @@ test(
     // Discover the real opaque suffixes via Library links.
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href");
+    const personHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
     const personSuf = personHref.split("/").pop();
     const assignHref = await page.locator('a[href^="/next/add/file/"]').first().getAttribute("href");
     const unassignedSuf = assignHref.split("/").pop();
     await page.goto(`${url}${personHref}`);
     const ancestryHref = await page
-      .getByRole("link", { name: "Ancestry and lineage", exact: true })
+      .getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true })
       .getAttribute("href");
     const fileSuf = ancestryHref.split("/").pop();
 
     // 1. Named tool link with ?op= and ?source= canonicalizes to name-free form while preserving op.
     await page.goto(
-      `${url}/next/tools/call-variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall&source=minoo-30x-cram-${fileSuf}`
+      `${url}/next/task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall&source=minoo-30x-cram-${fileSuf}`
     );
-    const expectedToolPath = `/next/tools/call-variants/${personSuf}/${fileSuf}`;
+    const expectedToolPath = `/next/task/variants/${personSuf}/${fileSuf}`;
     await page.waitForFunction(
       ([path, expectedFileSuf]) => {
         const u = new URL(globalThis.location.href);
@@ -585,9 +588,9 @@ test(
     assert.equal(page.url().toLowerCase().includes("unassigned-reads"), false);
 
     // 4. Named ?from= dependency URL canonicalizes to name-free form and keeps op.
-    const namedFrom = `tools/call-variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall`;
-    const expectedFrom = `tools/call-variants/${personSuf}/${fileSuf}?op=vcf%2Fcall`;
-    await page.goto(`${url}/next/tools/programs?tool=freebayes&from=${encodeURIComponent(namedFrom)}`);
+    const namedFrom = `task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall`;
+    const expectedFrom = `task/variants/${personSuf}/${fileSuf}?op=vcf%2Fcall`;
+    await page.goto(`${url}/next/programs?tool=freebayes&from=${encodeURIComponent(namedFrom)}`);
     await page.waitForFunction((expected) => {
       const u = new URL(globalThis.location.href);
       return u.searchParams.get("tool") === "freebayes" && u.searchParams.get("from") === expected;
@@ -649,12 +652,12 @@ test(
     });
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personSegment = (await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"))
+    const personSegment = (await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href")) // locator-guard: dynamic — fixture person name
       .split("/")
       .pop();
-    await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).click();
+    await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).click(); // locator-guard: dynamic — fixture person name
     const fileSegment = (
-      await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href")
+      await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).getAttribute("href")
     )
       .split("/")
       .pop();
@@ -662,28 +665,26 @@ test(
     // Now block /v1/library and load a deep tool URL with those slugs.
     releaseLibrary = Promise.withResolvers();
     try {
-      await page.goto(`${url}/next/tools/call-variants/${personSegment}/${fileSegment}`);
+      await page.goto(`${url}/next/task/variants/${personSegment}/${fileSegment}`);
       const callersLink = page.getByRole("link", { name: "Run several callers" });
       await callersLink.waitFor();
 
-      // Before /v1/library resolves, catalog links and "Run several callers" MUST keep original segments verbatim.
+      // Before /v1/library resolves, the task's tool links and "Run several callers" MUST keep original segments verbatim.
       const deepVariantHref = await page
-        .getByRole("navigation", { name: "Task catalog" })
+        .getByRole("navigation", { name: "Choose what to do" })
         .getByRole("link", { name: "DeepVariant" })
         .getAttribute("href");
-      assert.equal(deepVariantHref, `/next/tools/deepvariant/${personSegment}/${fileSegment}`);
+      assert.equal(deepVariantHref, `/next/task/variants/${personSegment}/${fileSegment}?tool=deepvariant`);
 
       const callersHref = await callersLink.getAttribute("href");
       assert.equal(
         callersHref,
-        `/next/tools/call-variants/${personSegment}/${fileSegment}?op=vcf%2Fcall&callers=several`
+        `/next/task/variants/${personSegment}/${fileSegment}?tool=call-variants&op=vcf%2Fcall&callers=several`
       );
 
       // Click "Run several callers" BEFORE /v1/library resolves.
       await callersLink.click();
-      await page.waitForURL(
-        new RegExp(`/next/tools/call-variants/${personSegment}/${fileSegment}\\?.*callers=several`)
-      );
+      await page.waitForURL(new RegExp(`/next/task/variants/${personSegment}/${fileSegment}\\?.*callers=several`));
     } finally {
       releaseLibrary.resolve();
     }

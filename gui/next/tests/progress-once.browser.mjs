@@ -222,7 +222,7 @@ test(
 
     // 2. Library (All files view): single progress bar in Gordon's header, none in sidebar or gordon_grch38.cram row.
     await page.getByText("All files", { exact: true }).click();
-    await page.getByText("gordon_grch38.cram", { exact: true }).waitFor();
+    await page.getByText("gordon_grch38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByText("Being made", { exact: true }).waitFor();
     assert.deepEqual(await visibleProgressBars(page), [{ label: "Job progress", inSidebar: false, inMain: true }]);
     assert.equal(await countVisibleText(page, /About 15 min left/), 1);
@@ -230,9 +230,9 @@ test(
 
     // 3. Gordon's Person page: single progress bar in the realign banner, none in sidebar or file row.
     await nav.locator("a.person-nav").filter({ hasText: "Gordon McDonald" }).click();
-    await page.getByRole("heading", { name: "Gordon McDonald", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.getByText("A new alignment is being made").waitFor();
-    await page.getByText("gordon_grch38.cram", { exact: true }).waitFor();
+    await page.getByText("gordon_grch38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByText("Being made", { exact: true }).waitFor();
     assert.deepEqual(await visibleProgressBars(page), [{ label: "Job progress", inSidebar: false, inMain: true }]);
     assert.equal(await countVisibleText(page, /About 15 min left/), 1);
@@ -240,7 +240,7 @@ test(
 
     // 4. Ada's Person page: Gordon's job isn't shown on Ada's page, so the sidebar is the single progress view.
     await nav.locator("a.person-nav").filter({ hasText: "Ada Lovelace" }).click();
-    await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
     assert.deepEqual(await visibleProgressBars(page), [{ label: "Job progress", inSidebar: true, inMain: false }]);
 

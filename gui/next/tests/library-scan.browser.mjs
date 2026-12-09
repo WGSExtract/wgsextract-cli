@@ -303,7 +303,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
 
   // Bob appears in Library with "No files" status
   const libraryTable = page.getByRole("table", { name: "Library" });
-  await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor();
+  await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
   await libraryTable.getByText("No files").waitFor();
 
   // 2. Navigate to /next/add and create another empty person directly from Add
@@ -319,7 +319,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   // 3. Scan the fixture family subfolder recursively into proposals
   await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
-  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Scan this folder" }).click();
 
   // Proposals heading, truncation ("more files") note, and all 3 grouped people appear
@@ -351,7 +351,7 @@ test("#2198: create empty person in Library and Add, then recursively scan folde
   // 4. Scan the large/ folder (24 files across 2 people) and import all without a 20-file ceiling
   await page.getByRole("button", { name: "Scan another folder" }).click();
   await page.getByRole("button", { name: "Up one folder" }).click();
-  await page.getByRole("button", { name: "large", exact: true }).click();
+  await page.getByRole("button", { name: "large", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Scan this folder" }).click();
   await page.getByRole("heading", { name: "Proposals from large" }).waitFor();
   await page.getByRole("button", { name: "Add all (24)" }).click();
@@ -407,7 +407,7 @@ test("#2198: Add all disables competing intake controls and aborts panel-owned r
   await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
-  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Scan this folder" }).click();
   await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
 
@@ -448,7 +448,7 @@ test("#2198: library_changed refresh reconciles proposals before retrying Add al
   await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
-  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Scan this folder" }).click();
   await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
   await page.getByRole("button", { name: "Add all (5)" }).waitFor();
@@ -501,7 +501,7 @@ test("#2198: post-import refresh reconciles external registrations and requires 
   await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
-  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Scan this folder" }).click();
   await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
 
@@ -574,7 +574,7 @@ test("#2251: a library refresh while the scan is pending blocks Add until the pr
   await page.goto(`${previewUrl}/next/add`);
   await page.getByRole("button", { name: "Find genome files in a folder" }).click();
   await page.getByRole("button", { name: rootName }).click();
-  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click(); // locator-guard: dynamic — fixture directory name
 
   // Background reads that find the same version leave the scan applicable. The
   // second read after the hold starts proves the first one reached the page.

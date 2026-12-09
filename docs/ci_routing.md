@@ -770,7 +770,7 @@ single failure: distinguish omissions from flakes, runner failures and
 interactions between merges. File a `ci-automation` issue for a confirmed
 omission, naming the PR, failing test and selection rule, and requesting a
 selector regression. This does not replace other OS, smoke, installer,
-certification, or merged-tree guard coverage, including `python-size`.
+certification, or merged-tree guard coverage.
 
 The replay estimated 39.2% fewer regular Ubuntu pytest minutes and retained
 all 140 independently identified test targets and the known escape tests
@@ -795,10 +795,7 @@ Tests are selected when they reach a changed Python module, directly change,
 or read a changed path/glob recorded by `test_inputs`. Declare source-tree
 scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
 selects its import-layer and text-newline checks. Both the current and
-decisive selectors use these declarations. The Python-size check runs
-separately in lint: it reports review warnings and fails on hard-ceiling
-violations on the checked-out tree. Its pytest module tests the checker on
-fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
+decisive selectors use these declarations.
 
 Changes to conftest, shared fixture data (`tests/fixtures/`, `tests/data/`),
 the dependency manifests/lockfile, deleted modules and unknown paths trigger
@@ -918,15 +915,15 @@ The same routing/output contract applies to PR and merge-queue diffs, and
 
 #### Repository guards
 
-`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists tests that
-scan every text file in the checkout, Markdown included; today that is
-`tests/test_command_renames.py`, whose retired-command scan walks the whole
-repository. No import or path literal connects them to the files they read, so
-#2386 (a `gui/next/tests/*.ts`-only change listing retired op names) skipped the
-scan and merged red main (#2425). Every non-empty diff now selects these guards.
-They add no CLI lane, and a path read only by a guard doesn't start one. Alone
-they run in the documentation job (and in generic certification). A diff that
-touches CI paths runs them in the `ci-policy` job instead, because
+`REPOSITORY_GUARD_TESTS` in `scripts/ci_test_dependencies.py` lists checks of
+repository contents. The retired-command scan in `tests/test_command_renames.py`
+walks the whole repository, Markdown included. No import or path literal linked
+it to #2386 (a `gui/next/tests/*.ts`-only change listing retired op names), so that
+change skipped the scan and merged red main (#2425). Every non-empty diff now
+selects these guards. They add no CLI lane, and a path read only by a guard
+doesn't start one. Alone they run in the documentation job (and in generic
+certification). A diff that touches CI paths runs them in the `ci-policy` job
+instead, because
 `ci_test_targets` selects them and `docs_tests` drops anything in `ci_tests`.
 With product changes the CLI lanes collect them, including pure-move PRs
 (`scripts/ci_moves.py` / `scripts/ci_changes.py`) and the Ubuntu symbol-mode
@@ -951,6 +948,29 @@ test job at all.
 `tests/test_ci_changes.py` statically finds root tests that call `os.walk`,
 `rglob`, a recursive glob or `git ls-files` on the repository root (directly or
 through a helper parameter) and fails until they are declared here.
+
+##### GUI test locator guard
+
+`python scripts/check_test_locators.py` (stdlib on Python 3.11+) checks
+JavaScript and TypeScript tests under `gui/next/tests` and `gui/app/tests`.
+It checks string literals in `getByRole` names and `getByText`, `getByLabel`, and
+`getByPlaceholder` arguments against the built-in and WGS Extract Classic English
+catalogues and hard-coded render-source text. It normalizes whitespace, checks
+`exact: true` case-sensitively, and otherwise looks for a case-insensitive
+substring. The same rules apply to rendered `%{name}` and `{{name}}` templates,
+with bounded placeholder values and a static word from the template required
+when matching through a placeholder. It does not evaluate the JavaScript or
+check regex and computed arguments.
+For intentional non-English locators, fixture values, or assertions that obsolete
+copy stays absent, put `// locator-guard: dynamic — reason` on the locator line or
+the line containing its string. The comment applies only to the last literal
+locator on that line. Prefer reusing a fixture value if it already has a variable.
+
+`tests/test_check_test_locators.py` uses the repository-guard routing above and
+checks the merged tree in `required` without launching a browser. Its regression
+covers #2451: #2420 added a locator for “Run again offline” while #2428
+independently renamed the button to “Run again”. This detects text drift, not
+whether a string is rendered in a given component or reachable in a given state.
 
 ### Test result cache
 
@@ -1048,6 +1068,12 @@ distribution and Install Lab. Direct runs never build installers, and calls
 never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
+
+Intel macOS (`macos-15-intel`) builds run only for releases. GUI distribution
+includes the Intel installer when given a release `tag`, both for Release
+preflight and for repairing a published release. Untagged installer builds
+omit it. The fastVEP and vep-rs Conda builds include `osx-64` only for a manual
+run with `release_tag`, the same condition that enables publishing.
 
 Markdown-only main pushes therefore start the secret scan and conflict watch,
 plus Pages for site sources. See the [docs fast path](../AGENTS.md#docs-fast-path)
@@ -1244,6 +1270,13 @@ inputs. Locking and a completion marker prevent partially built cache hits.
 Complete entries need no lock; Pixi launch-command wrappers bypass caching and
 still prepare inputs with the real tools.
 This is a local content-addressed cache, not another Actions cache family.
+The CI-policy tests' repository scans (the selector's import graph and the
+test-input map) are shared the same way in `out/test-fixtures/repo-scan/`:
+one entry per Python file, keyed by its name and bytes, the scanner's source
+and the Python version, and a test-input map keyed by every test file and
+checked against the filesystem answers it was built from. Whole-folder
+`pytest -n` runs scan the checkout once in the background while the workers
+collect. The selection scripts run without this cache in CI.
 Large metadata-only stand-ins explicitly request sparse allocation on Windows;
 plain `truncate()` otherwise allocated up to 64 GiB on NTFS. Their logical sizes
 and memory-estimator assertions are unchanged.

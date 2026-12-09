@@ -403,6 +403,7 @@ _KIND_COMMANDS = {
     "vcf": "vcf info",
     "microarray": "info chip",
     "fasta": "ref verify",
+    "dfasta": "raw from-fasta",
 }
 
 
@@ -413,8 +414,7 @@ def _fasta(reference: str | None) -> str | None:
 
 
 def _require_alignment(params: InfoLikeParams) -> None:
-    """The CLI's `info` hands other kinds of file to their own command
-    (cli/info_routing.py); here (the API) one names the command to call."""
+    """CLI `info` delegates other kinds (cli/info_routing.py); the API names the command."""
     from wgsextract_cli.core.input_kinds import input_kind
 
     if params.input is None or not Path(params.input).is_file():

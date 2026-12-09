@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
@@ -283,9 +284,9 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.variants.try-it")} />
   <p>
     {message("next.ui.routes.variants.open")}
-    <a class="v2-link" href="/next/tools/vcf-quality">{message("next.ui.routes.variants.vcf-quality")}</a>
+    <a class="v2-link" href={toolTaskHref("vcf-quality")}>{message("next.ui.routes.variants.vcf-quality")}</a>
     {message("next.ui.routes.variants.for-call-statistics-or")}
-    <a class="v2-link" href="/next/tools/variant-table">{message("next.ui.routes.variants.variant-table")}</a>
+    <a class="v2-link" href={toolTaskHref("variant-table")}>{message("next.ui.routes.variants.variant-table")}</a>
     {message("next.ui.routes.variants.to-inspect-the-fields-your-vcf")}
   </p>
   <h2>{message("next.ui.routes.variants.key-terms")}</h2>

@@ -152,23 +152,40 @@ async def _session(served: Served):
         yield session
 
 
-def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
-    with _serve("--allow", str(work)) as served:
-        status, reply = _post(served.url, INITIALIZE, {})
-        assert status == 401 and reply["body"]["error"]["code"] == "unauthorized"
-        assert reply["www-authenticate"] == "Bearer"
-        status, reply = _post(served.url, INITIALIZE, {"Authorization": "Bearer no"})
-        assert status == 401
+@pytest.fixture(scope="module")
+def served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
+    """Share one listener for request-only cases, not job or lifecycle tests."""
+    with _serve("--allow", str(tmp_path_factory.mktemp("mcp-http"))) as server:
+        yield server
 
-        auth = {"Authorization": f"Bearer {served.token}"}
-        status, reply = _post(served.url, INITIALIZE, {**auth, "Host": "evil.test"})
-        assert (status, reply["body"]["error"]["code"]) == (403, "bad_host")
-        origin = {**auth, "Origin": "http://evil.test"}
-        status, reply = _post(served.url, INITIALIZE, origin)
-        assert (status, reply["body"]["error"]["code"]) == (403, "bad_origin")
 
-        status, _ = _post(served.url, INITIALIZE, auth)
-        assert status == 200
+@pytest.fixture(scope="module")
+def limited_served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
+    """Share one transport-limited listener for connection-limit cases."""
+    with _serve(
+        "--allow",
+        str(tmp_path_factory.mktemp("mcp-http-limited")),
+        transport_limits=(3, 2),
+    ) as server:
+        yield server
+
+
+def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(served: Served):
+    status, reply = _post(served.url, INITIALIZE, {})
+    assert status == 401 and reply["body"]["error"]["code"] == "unauthorized"
+    assert reply["www-authenticate"] == "Bearer"
+    status, reply = _post(served.url, INITIALIZE, {"Authorization": "Bearer no"})
+    assert status == 401
+
+    auth = {"Authorization": f"Bearer {served.token}"}
+    status, reply = _post(served.url, INITIALIZE, {**auth, "Host": "evil.test"})
+    assert (status, reply["body"]["error"]["code"]) == (403, "bad_host")
+    origin = {**auth, "Origin": "http://evil.test"}
+    status, reply = _post(served.url, INITIALIZE, origin)
+    assert (status, reply["body"]["error"]["code"]) == (403, "bad_origin")
+
+    status, _ = _post(served.url, INITIALIZE, auth)
+    assert status == 200
 
 
 @pytest.mark.parametrize(
@@ -182,68 +199,63 @@ def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(work):
     ],
 )
 def test_1961_mcp_http_refuses_post_without_resetting_connection(
-    work: Path, headers: list[tuple[str, str]], status: int, code: str | None
+    served: Served, headers: list[tuple[str, str]], status: int, code: str | None
 ) -> None:
-    with _serve("--allow", str(work)) as served:
-        url = urlsplit(served.url)
-        body = b"x" * (2 * 1024 * 1024)
-        with contextlib.closing(
-            http.client.HTTPConnection(url.netloc, timeout=5)
-        ) as peer:
-            peer.connect()
-            assert peer.sock is not None
-            # Keep the upload in flight when the server processes the headers.
-            peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
-            peer.putrequest(
-                "POST", url.path, skip_host=any(name == "Host" for name, _ in headers)
-            )
-            peer.putheader("Connection", "close")
-            peer.putheader("Content-Length", str(len(body)))
-            peer.putheader("Accept", "application/json, text/event-stream")
-            peer.putheader("Content-Type", "application/json")
-            for name, value in headers:
-                if name == "Host":
-                    value = url.netloc if value == "local" else "other.test"
-                elif name == "Origin":
-                    value = f"http://{url.netloc}"
-                elif name == "Authorization":
-                    value = f"Bearer {served.token}"
-                peer.putheader(name, value)
-            peer.endheaders(body)
-            with peer.getresponse() as reply:
-                assert reply.status == status
-                if code is not None:
-                    assert json.load(reply)["error"]["code"] == code
-                else:
-                    assert reply.read()
+    url = urlsplit(served.url)
+    body = b"x" * (2 * 1024 * 1024)
+    with contextlib.closing(http.client.HTTPConnection(url.netloc, timeout=5)) as peer:
+        peer.connect()
+        assert peer.sock is not None
+        # Keep the upload in flight when the server processes the headers.
+        peer.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+        peer.putrequest(
+            "POST", url.path, skip_host=any(name == "Host" for name, _ in headers)
+        )
+        peer.putheader("Connection", "close")
+        peer.putheader("Content-Length", str(len(body)))
+        peer.putheader("Accept", "application/json, text/event-stream")
+        peer.putheader("Content-Type", "application/json")
+        for name, value in headers:
+            if name == "Host":
+                value = url.netloc if value == "local" else "other.test"
+            elif name == "Origin":
+                value = f"http://{url.netloc}"
+            elif name == "Authorization":
+                value = f"Bearer {served.token}"
+            peer.putheader(name, value)
+        peer.endheaders(body)
+        with peer.getresponse() as reply:
+            assert reply.status == status
+            if code is not None:
+                assert json.load(reply)["error"]["code"] == code
+            else:
+                assert reply.read()
 
 
 @pytest.mark.parametrize("expect_continue", [False, True])
 def test_1961_mcp_http_refuses_before_upload_finishes(
-    work: Path, expect_continue: bool
+    served: Served, expect_continue: bool
 ) -> None:
-    with _serve("--allow", str(work)) as served:
-        url = urlsplit(served.url)
-        assert url.port is not None
-        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
-            request = (
-                f"POST {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\n"
-                "Content-Length: 100\r\n"
-            )
-            request += (
-                "Expect: 100-continue\r\n\r\n"
-                if expect_continue
-                else "Connection: close\r\n\r\nx"
-            )
-            peer.sendall(request.encode("ascii"))
-            with http.client.HTTPResponse(peer) as reply:
-                reply.begin()
-                assert reply.status == 401
-                assert json.load(reply)["error"]["code"] == "unauthorized"
-                assert reply.getheader("Connection") == "close"
-            if not expect_continue:
-                peer.sendall(b"x" * 99)
-                assert peer.recv(1) == b""
+    url = urlsplit(served.url)
+    assert url.port is not None
+    with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+        request = (
+            f"POST {url.path} HTTP/1.1\r\nHost: {url.netloc}\r\nContent-Length: 100\r\n"
+        )
+        request += (
+            "Expect: 100-continue\r\n\r\n"
+            if expect_continue
+            else "Connection: close\r\n\r\nx"
+        )
+        peer.sendall(request.encode("ascii"))
+        with http.client.HTTPResponse(peer) as reply:
+            reply.begin()
+            assert reply.status == 401
+            assert json.load(reply)["error"]["code"] == "unauthorized"
+            assert reply.getheader("Connection") == "close"
+        if not expect_continue:
+            peer.sendall(b"x" * 99)
+            assert peer.recv(1) == b""
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal delivery")
@@ -340,76 +352,77 @@ main()
 
 
 @pytest.mark.parametrize("name", ["Host", "Origin", "Authorization"])
-def test_1711_mcp_http_refuses_duplicate_security_headers(work, name):
-    with _serve("--allow", str(work)) as served:
-        url = urlsplit(served.url)
-        body = json.dumps(INITIALIZE).encode()
-        with contextlib.closing(
-            http.client.HTTPConnection(url.hostname, url.port, timeout=5)
-        ) as peer:
-            peer.putrequest("POST", url.path, skip_host=True)
-            for key, value in {
-                "Host": url.netloc,
-                "Origin": f"http://{url.netloc}",
-                "Authorization": f"Bearer {served.token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-                "Content-Length": str(len(body)),
-            }.items():
+def test_1711_mcp_http_refuses_duplicate_security_headers(served: Served, name):
+    url = urlsplit(served.url)
+    body = json.dumps(INITIALIZE).encode()
+    with contextlib.closing(
+        http.client.HTTPConnection(url.hostname, url.port, timeout=5)
+    ) as peer:
+        peer.putrequest("POST", url.path, skip_host=True)
+        for key, value in {
+            "Host": url.netloc,
+            "Origin": f"http://{url.netloc}",
+            "Authorization": f"Bearer {served.token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Content-Length": str(len(body)),
+        }.items():
+            peer.putheader(key, value)
+            if key == name:
                 peer.putheader(key, value)
-                if key == name:
-                    peer.putheader(key, value)
-            peer.endheaders(body)
-            with peer.getresponse() as response:
-                assert response.status == 400
-                if (
-                    name != "Host"
-                ):  # uvicorn can refuse duplicate Host before middleware.
-                    assert json.loads(response.read())["error"]["code"] == "bad_headers"
+        peer.endheaders(body)
+        with peer.getresponse() as response:
+            assert response.status == 400
+            if name != "Host":  # uvicorn can refuse duplicate Host before middleware.
+                assert json.loads(response.read())["error"]["code"] == "bad_headers"
 
 
-def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(work):
-    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
-        url = urlsplit(served.url)
-        with contextlib.ExitStack() as stack:
-            connections = [
-                stack.enter_context(
-                    contextlib.closing(
-                        http.client.HTTPConnection(url.hostname, url.port, timeout=8)
-                    )
+def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(
+    limited_served: Served,
+):
+    url = urlsplit(limited_served.url)
+    with contextlib.ExitStack() as stack:
+        connections = [
+            stack.enter_context(
+                contextlib.closing(
+                    http.client.HTTPConnection(url.hostname, url.port, timeout=8)
                 )
-                for _ in range(3)
-            ]
-            for connection in connections[:2]:
-                connection.request("GET", url.path)
-                with connection.getresponse() as reply:
-                    assert reply.status == 401
-                    reply.read()
-            rejected = connections[2]
-            rejected.connect()
-            assert rejected.sock is not None
-            rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
-            rejected.request("POST", url.path, body=b"x" * (512 * 1024))
-            with rejected.getresponse() as reply:
-                assert reply.status == 503
-                assert reply.read()
-            idle = connections[0].sock
-            assert idle is not None
-            assert idle.recv(1) == b""
-        assert (
-            _post(served.url, INITIALIZE, {"Authorization": f"Bearer {served.token}"})[
-                0
-            ]
-            == 200
-        )
+            )
+            for _ in range(3)
+        ]
+        for connection in connections[:2]:
+            connection.request("GET", url.path)
+            with connection.getresponse() as reply:
+                assert reply.status == 401
+                reply.read()
+        rejected = connections[2]
+        rejected.connect()
+        assert rejected.sock is not None
+        rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+        rejected.request("POST", url.path, body=b"x" * (512 * 1024))
+        with rejected.getresponse() as reply:
+            assert reply.status == 503
+            assert reply.read()
+        idle = connections[0].sock
+        assert idle is not None
+        assert idle.recv(1) == b""
+    assert (
+        _post(
+            limited_served.url,
+            INITIALIZE,
+            {"Authorization": f"Bearer {limited_served.token}"},
+        )[0]
+        == 200
+    )
 
 
-def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(work):
-    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
-        url = urlsplit(served.url)
-        with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
-            peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
-            assert peer.recv(1) == b""
+def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(
+    limited_served: Served,
+):
+    url = urlsplit(limited_served.url)
+    with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
+        peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
+        assert peer.recv(1) == b""
 
 
 def _accepts(host: str, port: int) -> bool:
@@ -431,7 +444,7 @@ def _non_loopback_ipv4() -> set[str]:
 
 
 def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
-    with _serve("--allow", str(work)) as served:
+    with contextlib.ExitStack() as peers, _serve("--allow", str(work)) as served:
         assert served.url.startswith("http://127.0.0.1:")
         if sys.platform != "win32":
             assert served.discovery.stat().st_mode & 0o777 == 0o600
@@ -442,6 +455,15 @@ def test_mcp_http_listens_on_loopback_only_and_cleans_up(work):
         assert _accepts("127.0.0.1", port)
         reachable = [ip for ip in _non_loopback_ipv4() if _accepts(ip, port)]
         assert reachable == [], f"also listening on {reachable}"
+        # Keep an accepted, idle connection open until the server shuts down.
+        peer = peers.enter_context(
+            contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5))
+        )
+        peer.request("GET", urlsplit(served.url).path)
+        with peer.getresponse() as reply:
+            assert reply.status == 401
+            reply.read()
+        assert peer.sock is not None
         if sys.platform != "win32":
             process = psutil.Process(served.proc.pid)
             listening = []

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 
 const path = { type: "string", format: "path" };
 const text = { type: "string" };
@@ -45,8 +46,8 @@ async function setup(t, schemas) {
       },
     })
   );
-  const go = async (route) => {
-    await page.goto(`${url}/next/tools/${route}`);
+  const go = async (slug) => {
+    await page.goto(`${url}${toolTaskHref(slug)}`);
     await page.getByRole("region", { name: "Input compatibility" }).waitFor();
   };
   return { page, go, url };
@@ -149,13 +150,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select All" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
-  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
   await formats.getByRole("button", { name: "Select Recommended" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select None" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 0);
-  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check();
-  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check();
+  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
   const microEstimate = page.waitForRequest(
     (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
   );
@@ -274,9 +275,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       },
     })
   );
-  await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).and(page.locator(":enabled")).waitFor({
-    timeout: 12_000,
-  });
+  await formats
+    .getByRole("checkbox", {
+      name: "AADR · 2M", // locator-guard: dynamic — runtime DNA-test format label
+      exact: true,
+    })
+    .and(page.locator(":enabled"))
+    .waitFor({ timeout: 12_000 });
   await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
 
   // Submitting valid formats locks the form while preserving checked state on the matrix.
@@ -293,9 +298,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     route.fulfill({ json: { id: "tool-microarray-job", op: "microarray", status: "running" } })
   );
   await start.click();
-  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor();
+  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
-  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false); // locator-guard: dynamic — runtime DNA-test format label
 });
 
 test(
@@ -327,19 +332,19 @@ test(
         json: { sections: { clinvar: { status: "available", summary: "Evidence recorded" } } },
       })
     );
-    await page.goto(`${url}/next/tools/align?receipt=alignment`);
+    await page.goto(`${url}/next/task/align?tool=align&receipt=alignment`);
     const outcome = page.getByRole("region", { name: "Recorded outcome" });
     await outcome.getByText("12", { exact: true }).waitFor();
     assert.equal(await outcome.getByText("Mapped records").count(), 0);
-    await page.goto(`${url}/next/tools/align?receipt=report`);
+    await page.goto(`${url}/next/task/align?tool=align&receipt=report`);
     await page
       .getByRole("alert")
       .getByText(/belongs to another operation/)
       .waitFor();
-    await page.goto(`${url}/next/tools/variant-table?receipt=table`);
+    await page.goto(`${url}/next/task/annotate?tool=variant-table&receipt=table`);
     await page.getByText(/did not save a search index/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Search saved variants" }).count(), 0);
-    await page.goto(`${url}/next/tools/report?receipt=report`);
+    await page.goto(`${url}/next/task/personal-report?receipt=report`);
     await page.getByRole("button", { name: /Evidence recorded/ }).waitFor();
   }
 );
@@ -404,10 +409,10 @@ test(
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       return route.fulfill({ json: { id, status: "succeeded", ...outcomes[id] } });
     });
-    await page.goto(`${url}/next/tools/y-str?receipt=ystr`);
+    await page.goto(`${url}/next/task/haplogroups?tool=y-str&receipt=ystr`);
     const marker = page.getByRole("row", { name: /DYS393/ });
     await marker.getByText("Repeat convention not verified").waitFor();
-    await page.goto(`${url}/next/tools/file-info?receipt=chromosomes`);
+    await page.goto(`${url}/next/task/check?receipt=chromosomes`);
     const chromosome = page.getByRole("row", { name: /chr2/ });
     await chromosome.getByText("Not measured").waitFor();
     assert.match(await chromosome.innerText(), /0×/);

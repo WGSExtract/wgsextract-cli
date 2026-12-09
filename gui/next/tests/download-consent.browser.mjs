@@ -70,9 +70,9 @@ test(
     const resume = history.getByRole("button", { name: "Resume download…" });
     const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
     await resume.click();
-    await dialog.getByText("https://public.example", { exact: true }).waitFor();
+    await dialog.getByText("https://public.example", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     await dialog.getByText(/won’t send your samples or results/).waitFor();
-    await dialog.getByText("/fixtures/references", { exact: true }).waitFor();
+    await dialog.getByText("/fixtures/references", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     const cancel = dialog.getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.evaluate((button) => document.activeElement === button), true);
     const captures = fileURLToPath(new URL("../../../out/w2c/", import.meta.url));

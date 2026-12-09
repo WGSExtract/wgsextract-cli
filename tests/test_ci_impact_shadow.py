@@ -45,6 +45,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_impact_symbols",
         "ci_impact_wide",
         "ci_run_tests",
+        "ci_scan_cache",
         "ci_select_tests",
         "ci_test_cache",
         "ci_test_dependencies",

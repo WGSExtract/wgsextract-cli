@@ -11,6 +11,9 @@ const genome = {
   ancestry_k7_component_b: 0.4,
   ancestry_k12_component_c: 0.6,
   ancestry_k12_component_d: 0.4,
+  ancestry_regions_version: 1,
+  ancestry_regions_region_e: 0.7,
+  ancestry_regions_region_f: 0.3,
 };
 
 export function guidedAncestryBody(route, body) {

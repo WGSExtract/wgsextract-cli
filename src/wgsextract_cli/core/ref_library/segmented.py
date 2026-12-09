@@ -30,7 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import RedirectRefused, cancellable_http
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -87,8 +87,10 @@ def _backoff(attempt: int) -> float:
 
 
 def _transient(error: Exception) -> bool:
-    """A failure worth retrying the piece for: a dropped or refused connection,
-    or a server that is busy (429, 5xx), not one that refuses the file (4xx)."""
+    """Retry dropped or refused connections and busy servers (429, 5xx),
+    but not redirect policy refusals or permanent HTTP errors."""
+    if isinstance(error, RedirectRefused):
+        return False
     if isinstance(error, HTTPError):
         return retryable_http_status(error.code)
     return isinstance(error, (*_RESUMABLE, URLError))

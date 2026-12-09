@@ -6,7 +6,8 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import JobProgress from "./JobProgress.svelte";
-  import { addHref, canMakeDna, derivedFiles, dnaTestHref, fileIssue } from "./model.ts";
+  import { taskHref } from "../../tasks/routes.ts";
+  import { addHref, canMakeDna, derivedFiles, fileIssue } from "./model.ts";
   import type { QuickFix } from "./repair-plan.ts";
 
   let {
@@ -63,7 +64,7 @@
       <ChevronRight size={16} aria-hidden="true" />
     </a>
   {:else if !work && showDna && person.files.some(canMakeDna)}
-    <a class="ui-button" data-size="small" href={dnaTestHref(person)}>
+    <a class="ui-button" data-size="small" href={taskHref("microarray", { person })}>
       <WgseIcon name="microarray" size={16} aria-hidden="true" />{text.makeDna}
     </a>
   {:else if canEdit && !person.files.length}

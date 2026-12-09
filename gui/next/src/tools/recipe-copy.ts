@@ -143,6 +143,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   output: ["next.data.recipe.save-as", "next.data.recipe.choose-a-separate-output-file-or"],
   outside_call: ["next.data.recipe.existing-gene-calls", "next.data.recipe.add-compatible-calls-from-a-separate"],
   pad_kb: ["next.data.recipe.padding-around-targets-kb", "next.data.recipe.expand-each-side-of-the-target"],
+  paint: ["next.data.field.paint", "next.data.field.paint-help"],
   pairs: ["next.data.field.pairs", "next.data.field.pairs-help"],
   paths: ["next.data.recipe.files-to-include", "next.data.recipe.choose-files-or-folders-files-inside"],
   ped: ["next.data.recipe.pedigree-file", "next.data.recipe.optionally-compare-the-estimates-with-known"],

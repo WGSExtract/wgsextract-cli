@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast as ast
 import fnmatch as fnmatch
 import json as json
 import os as os
@@ -30,13 +29,12 @@ from scripts.ci_select_tests import select_tests as select_tests
 from scripts.ci_test_dependencies import DOCS_ONLY_SCRIPTS as DOCS_ONLY_SCRIPTS
 from scripts.ci_test_dependencies import DOCS_TEST_TARGETS as DOCS_TEST_TARGETS
 from scripts.ci_test_dependencies import GENERATED_DOCS, REPOSITORY_GUARD_TESTS, ROOT
-from scripts.ci_test_dependencies import TestInputs as RepositoryInputs
 from scripts.ci_test_dependencies import docs_test_targets as docs_test_targets
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
 from scripts.ci_test_dependencies import test_module_paths as repository_test_modules
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
-from tests.ci_routing_helpers import run_router, stage_router
+from tests.ci_routing_helpers import run_router, scans_repository, stage_router
 
 
 @pytest.fixture
@@ -197,6 +195,7 @@ def test_1199_optional_caller_and_router_changes_exercise_integrations(
     [
         ("README.md", False),
         ("gui/app/shared/config.ts", False),
+        ("gui/next/tests/jobs.browser.mjs", False),
         ("src/wgsextract_cli/core/contamination.py", True),
     ],
 )
@@ -216,8 +215,8 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     consumer.write_text(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
-    (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
-    (tmp_path / "tests" / "test_command_renames.py").write_text("", encoding="utf-8")
+    for test_path in ("tests/test_server_paths.py", *REPOSITORY_GUARD_TESTS):
+        (tmp_path / test_path).write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -229,18 +228,17 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     output = run_router(
         tmp_path, base, "--queue", "--certified", "linux-x64", "generic"
     )
-    selected = dict(line.split("=", 1) for line in output.splitlines())
-    assert json.loads(selected["queue_runners"]) == (
+    lanes = dict(line.split("=", 1) for line in output.splitlines())
+    assert json.loads(lanes["queue_runners"]) == (
         ["ubuntu-latest", "windows-latest"] if runtime else []
     )
     for lane in ("ubuntu", "windows", "optional"):
-        assert json.loads(selected[f"{lane}_tests"]) == []
-    assert selected["test_certified"] == "false"
-    tests = json.loads(selected["queue_tests"])
-    assert ("tests/test_server_paths.py" in tests) is runtime
+        assert json.loads(lanes[f"{lane}_tests"]) == []
+    assert lanes["test_certified"] == "false"
+    assert ("tests/test_server_paths.py" in json.loads(lanes["queue_tests"])) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
-    assert "tests/test_command_renames.py" in json.loads(selected[guard_suite])
+    assert set(REPOSITORY_GUARD_TESTS) <= set(json.loads(lanes[guard_suite]))
 
 
 @pytest.mark.skipif(
@@ -348,7 +346,6 @@ def test_757_every_test_referenced_input_selects_pytest() -> None:
             "tests/test_github_actions_policy.py",
             "tests/test_workflow_readiness.py",
             "tests/test_workflow_paths.py",
-            "tests/test_python_size.py",
         }
         readers = frozenset(
             reader for reader in readers if Path(reader).name.startswith("test_")
@@ -853,69 +850,6 @@ def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> 
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
 
 
-def _scans_repository(test: Path, source: str) -> bool:
-    """os.walk, rglob, recursive glob or git ls-files over the repository root.
-
-    Known blind spots, none used in tests/ today: argument-less ``ROOT.walk()``,
-    bare ``walk(ROOT)`` after ``from os import walk``, ``os.walk(str(ROOT))``,
-    scans relative to the working directory, a ``ROOT`` imported from a helper,
-    scans inside ``async def`` and scans delegated to helper modules or scripts.
-    """
-    tree = ast.parse(source)
-    top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
-    resolver = RepositoryInputs(ROOT, test, tree, top_directories)
-    functions = {
-        node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-    }
-    # Helper parameters that some call in the module binds to the repository root.
-    root_parameters = {
-        (call.func.id, parameter.arg)
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Name)
-        and call.func.id in functions
-        for parameter, argument in zip(
-            functions[call.func.id].args.args, call.args, strict=False
-        )
-        if resolver.value(argument) == ROOT
-    }
-    scopes: list[tuple[str, ast.AST]] = [("", tree), *functions.items()]
-    for scope, node in scopes:
-
-        def is_root(value: ast.AST | None, scope: str = scope) -> bool:
-            if isinstance(value, ast.Name) and (scope, value.id) in root_parameters:
-                return True
-            return value is not None and resolver.value(value) == ROOT
-
-        for call in ast.walk(node):
-            if not isinstance(call, ast.Call):
-                continue
-            function = call.func
-            keywords = {keyword.arg: keyword.value for keyword in call.keywords}
-            name = function.attr if isinstance(function, ast.Attribute) else ""
-            receiver = function.value if isinstance(function, ast.Attribute) else None
-            literals = {
-                item.value
-                for item in ast.walk(call)
-                if isinstance(item, ast.Constant) and isinstance(item.value, str)
-            }
-            pattern = call.args[0] if call.args else None
-            recursive = not (
-                isinstance(pattern, ast.Constant)
-                and isinstance(pattern.value, str)
-                and "**" not in pattern.value
-            )
-            if (
-                (name == "walk" and is_root(pattern))
-                or (name == "rglob" and is_root(receiver))
-                or (name == "glob" and recursive and is_root(receiver))
-                or (name in {"glob", "iglob"} and is_root(keywords.get("root_dir")))
-                or ("ls-files" in literals and is_root(keywords.get("cwd")))
-            ):
-                return True
-    return False
-
-
 _ROOT_SOURCE = "from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n"
 
 
@@ -935,7 +869,7 @@ _ROOT_SOURCE = "from pathlib import Path\nROOT = Path(__file__).resolve().parent
 )
 def test_2425_repository_scan_detector(source: str, scans: bool) -> None:
     test = ROOT / "tests" / "test_synthetic.py"
-    assert _scans_repository(test, _ROOT_SOURCE + source) is scans
+    assert scans_repository(test, _ROOT_SOURCE + source) is scans
 
 
 def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
@@ -943,7 +877,7 @@ def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
     scans = {
         test.relative_to(ROOT).as_posix()
         for test in repository_test_modules(ROOT)
-        if _scans_repository(test, test.read_text(encoding="utf-8"))
+        if scans_repository(test, test.read_text(encoding="utf-8"))
     }
     assert "tests/test_command_renames.py" in scans
     assert scans <= set(REPOSITORY_GUARD_TESTS), (
