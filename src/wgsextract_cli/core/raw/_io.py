@@ -308,7 +308,7 @@ def peek_dfna_header(
     try:
         with open_text_maybe_gz(fasta_path) as handle:
             chunk = handle.read(max_bytes)
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+    except (OSError, EOFError, zlib.error) as error:
         if dataless_read_refused(error):
             raise
         return None
@@ -329,7 +329,7 @@ def peek_dfna_header_stream(
         else:
             raw = stream.read(max_bytes)
         chunk = raw.decode("utf-8", errors="replace")
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+    except (OSError, EOFError, zlib.error) as error:
         if dataless_read_refused(error):
             raise
         return None

@@ -9,12 +9,15 @@ import random
 import shutil
 import struct
 import sys
+import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from wgsextract_cli import api
 from wgsextract_cli.commands import bam as bam_module
 from wgsextract_cli.core import results
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
@@ -99,7 +102,6 @@ def test_968_sort_and_standalone_cram_use_their_own_auto_budgets(
     genome, tmp_path, monkeypatch
 ):
     from tests.test_alignment_commands import _m1_core_levels
-    from wgsextract_cli import api
 
     _m1_core_levels(monkeypatch)
     monkeypatch.setitem(settings, "cpu_threads", "auto")
@@ -294,6 +296,174 @@ def test_failed_sort_leaves_no_partial_output(genome, tmp_path, monkeypatch, sam
     out_dir = tmp_path / "out"
     with pytest.raises(WGSExtractError):
         _bam("sort", "--input", str(broken), "--outdir", str(out_dir))
+    assert list(out_dir.iterdir()) == []
+
+
+def _fake_sambamba(tmp_path, monkeypatch, finish: str) -> None:
+    fake = tmp_path / "sambamba"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, resource, signal, sys, time\n"
+        "from pathlib import Path\n"
+        "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+        "assert sys.argv[1] == 'sort'\n"
+        "sys.stdin.buffer.read()\n"
+        "output = Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        "output.write_bytes(b'partial BAM')\n"
+        "Path(str(output) + '.bai').write_bytes(b'partial index')\n" + finish,
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+@pytest.mark.parametrize("crash_signal", ["SIGSEGV", "SIGKILL"])
+def test_sort_retries_sambamba_crash_and_records_fallback(
+    genome, tmp_path, monkeypatch, caplog, crash_signal
+):
+    _fake_sambamba(
+        tmp_path, monkeypatch, f"os.kill(os.getpid(), signal.{crash_signal})\n"
+    )
+    out_dir = tmp_path / "out"
+    result = api.reads.sort(
+        api.ReadsSortParams(
+            input=genome["bam"], outdir=out_dir, region="chr2", threads=1, memory="100M"
+        )
+    )
+    assert (
+        caplog.text.count(f"crashed ({crash_signal}); retrying once with samtools sort")
+        == 1
+    )
+    (fallback,) = [
+        warning for warning in result.warnings if warning.code == "sort_fallback"
+    ]
+    assert fallback.details == {
+        "sorter": "samtools",
+        "failed_tool": "sambamba",
+        "signal": crash_signal,
+    }
+    out = out_dir / "s_sorted.bam"
+    expected = _samtools("view", genome["bam"], "chr2")
+    assert _samtools("view", str(out)) == expected
+    assert _samtools("view", str(out), "chr2") == expected
+    assert out.with_name("s_sorted.bam.bai").is_file()
+    assert not list(out_dir.glob("*.csi"))
+    header = _samtools("view", "-H", "--no-PG", str(out))
+    assert "SO:coordinate" in header
+    assert any(
+        line.startswith("@PG\t")
+        and "\tPN:samtools" in line
+        and "\tCL:samtools sort " in line
+        for line in header.splitlines()
+    )
+    assert not list(out_dir.glob(".sort_*"))
+    assert not list(out_dir.glob(".wgse_alignment_*"))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+@pytest.mark.parametrize(
+    ("finish", "code"),
+    [
+        ("sys.exit(17)\n", 17),
+        ("os.kill(os.getpid(), signal.SIGTERM)\n", -15),
+        (
+            "signal.signal(signal.SIGINT, signal.SIG_DFL)\nos.kill(os.getpid(), signal.SIGINT)\n",
+            -2,
+        ),
+    ],
+    ids=["nonzero-exit", "sigterm", "sigint"],
+)
+def test_sort_does_not_retry_non_crash_sambamba_failure(
+    genome, tmp_path, monkeypatch, caplog, finish, code
+):
+    _fake_sambamba(tmp_path, monkeypatch, finish)
+    out_dir = tmp_path / "out"
+    with pytest.raises(WGSExtractError, match=rf"sambamba sort \(exit {code}\)"):
+        _bam("sort", "--input", genome["bam"], "--outdir", str(out_dir), "-r", "chr2")
+    assert "sambamba sort crashed" not in caplog.text
+    assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+def test_sort_api_cancel_does_not_retry_or_log_a_crash(
+    genome, tmp_path, monkeypatch, caplog
+):
+    started = tmp_path / "sort-started"
+    _fake_sambamba(
+        tmp_path,
+        monkeypatch,
+        # Force the registry to escalate to SIGKILL, otherwise a retry would
+        # also be ruled out by the sorter's SIGTERM exit alone.
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"Path({str(started)!r}).touch()\n"
+        "time.sleep(30)\n",
+    )
+    token = api.CancelToken()
+    out_dir = tmp_path / "out"
+
+    def cancel_running_sort() -> None:
+        deadline = time.monotonic() + 10
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert started.exists(), "sambamba never reached its blocking sort"
+        token.cancel()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        cancellation = executor.submit(cancel_running_sort)
+        result = api.reads.sort(
+            api.ReadsSortParams(
+                input=genome["bam"], outdir=out_dir, threads=1, memory="100M"
+            ),
+            cancel=token,
+            check=False,
+        )
+        cancellation.result()
+
+    assert (result.status, result.exit_code) == ("cancelled", 130)
+    assert "sambamba sort crashed" not in caplog.text
+    assert not any(warning.code == "sort_fallback" for warning in result.warnings)
+    assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+def test_sort_does_not_retry_sambamba_crash_if_input_stream_failed(
+    genome, tmp_path, monkeypatch, caplog
+):
+    broken = _copy(genome, tmp_path)
+    _truncate_alignment_block(broken)
+    _fake_sambamba(tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n")
+    out_dir = tmp_path / "out"
+    with pytest.raises(WGSExtractError, match="samtools view") as failure:
+        _bam("sort", "--input", str(broken), "--outdir", str(out_dir))
+    assert "sambamba sort (exit -11)" in str(failure.value)
+    assert "retrying" not in caplog.text
+    assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux uses sambamba sort")
+def test_sort_failed_samtools_retry_leaves_no_partial_output(
+    genome, tmp_path, monkeypatch, caplog
+):
+    samtools = shutil.which("samtools")
+    assert samtools is not None
+    fake = tmp_path / "samtools"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, subprocess, sys\n"
+        f"args = [{samtools!r}, *sys.argv[1:]]\n"
+        "if sys.argv[1] == 'sort':\n"
+        "    subprocess.run(args, check=True)\n"
+        "    sys.exit(23)\n"
+        "os.execv(args[0], args)\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    _fake_sambamba(tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n")
+    out_dir = tmp_path / "out"
+    with pytest.raises(WGSExtractError, match=r"samtools sort \(exit 23\)"):
+        _bam("sort", "--input", genome["bam"], "--outdir", str(out_dir), "-r", "chr2")
+    assert caplog.text.count("retrying once with samtools sort") == 1
     assert list(out_dir.iterdir()) == []
 
 
