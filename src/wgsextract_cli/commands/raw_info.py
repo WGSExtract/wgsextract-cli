@@ -35,11 +35,7 @@ def run_raw_info(params: RawInfoParams) -> None:
     )
 
     if summary.detailed and params.html:
-        folder = (
-            Path(params.outdir).expanduser().absolute()
-            if params.outdir
-            else input_path.parent
-        )
+        folder = params.detailed_html_folder()
         folder.mkdir(parents=True, exist_ok=True)
         stem = _strip_raw_suffixes(input_path)
         html_path = folder / f"{stem}_dfasta_info.html"
