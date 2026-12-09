@@ -15,10 +15,15 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.fakes.pixi import FakePixi
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.cli.parser import build_parser
-from wgsextract_cli.core import dependency_checks, pixi_tools, windows_arm64
+from wgsextract_cli.core import (
+    dependency_checks,
+    pixi_tools,
+    process_registry,
+    windows_arm64,
+)
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -99,6 +104,19 @@ def _runs(log: Path) -> int:
 def _logging_runs(log: Path) -> str:
     """Tool body: record each start in log."""
     return f"open({str(log)!r}, 'a').write('run\\n')\n"
+
+
+def _expire_captures(capture, blocked, *timeouts):
+    attempts = []
+
+    def run(command, *, timeout, **kwargs):
+        attempts.append((command, timeout))
+        if timeout in timeouts:
+            # Keep real polling and cleanup without waiting out the full budget.
+            return capture([str(blocked), *command[1:]], timeout=0.25, **kwargs)
+        return capture(command, timeout=timeout, **kwargs)
+
+    return run, attempts
 
 
 # Version probes.
@@ -250,37 +268,37 @@ def test_not_found_in_help_text_is_no_error(host):
     assert get_tool_version("fastp") == "Available"
 
 
-def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, tmp_path, monkeypatch):
-    """A tool's first start on a fresh Windows PC can take far longer than
-    later ones; this one takes longer than the first limit, but not the
-    second, every time."""
-    log = tmp_path / "runs.log"
-    _tool(
-        host,
-        "samtools",
-        _logging_runs(log) + 'time.sleep(2.25); print("samtools 1.21")',
-    )
-    # The clock: the real limits are a minute, then three.
+def test_a_timed_out_probe_is_retried_with_a_longer_limit(host, monkeypatch):
+    samtools = _tool(host, "samtools", 'print("samtools 1.21")')
+    blocked = _tool(host, "blocked", "time.sleep(60)")
+    run, attempts = _expire_captures(process_registry.run_captured_pipes, blocked, 2)
+    monkeypatch.setattr(process_registry, "run_captured_pipes", run)
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 2)
     monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 60)
 
     assert get_tool_version("samtools") == "samtools 1.21"
-    assert _runs(log) == 2
+    expected = [([samtools, "--version"], limit) for limit in (2, 60)]
+    assert attempts == expected
     # Cached: a second probe in the same process runs nothing.
     assert get_tool_version("samtools") == "samtools 1.21"
-    assert _runs(log) == 2
+    assert attempts == expected
 
 
 def test_a_probe_that_times_out_twice_is_slow_to_start(host, monkeypatch):
-    _tool(host, "samtools", "time.sleep(3)")
-    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 1)
-    monkeypatch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 2)
-
-    with pytest.raises(MissingDependencyError) as error:
-        verify_dependencies(["samtools"])
+    blocked = _tool(host, "samtools", "time.sleep(60)")
+    with monkeypatch.context() as patch:
+        run, attempts = _expire_captures(
+            process_registry.run_captured_pipes, blocked, 1, 2
+        )
+        patch.setattr(process_registry, "run_captured_pipes", run)
+        patch.setattr(dependency_checks, "VERSION_PROBE_TIMEOUT", 1)
+        patch.setattr(dependency_checks, "VERSION_PROBE_RETRY_TIMEOUT", 2)
+        with pytest.raises(MissingDependencyError) as error:
+            verify_dependencies(["samtools"])
 
     assert str(error.value).startswith("samtools is slow to start: ")
     assert str(error.value).endswith("did not finish in 1 seconds, nor in 2 on a retry")
+    assert [timeout for _, timeout in attempts] == [1, 2]
     # Not cached: once the tool starts promptly, the same process finds it.
     _tool(host, "samtools", 'print("samtools 1.21")')
     assert get_tool_version("samtools") == "samtools 1.21"
@@ -490,22 +508,14 @@ def test_deps_check_follows_wgse_deepvariant_into_its_pixi_environment_719(
 
 
 def test_a_slow_lockfile_query_still_gives_the_install_hint(
-    host, fake_pixi, tmp_path, monkeypatch
+    host, tmp_path, monkeypatch
 ):
     """#518: a pixi query that stalled past its limit on a cold Windows start
     dropped minimap2's install hint from `deps check`; it is retried."""
-    log = tmp_path / "runs.log"
-    slow = python_tool(
-        tmp_path / "slow-pixi",
-        "pixi",
-        _logging_runs(log) + "import subprocess, sys, time\ntime.sleep(2.25)\n"
-        f"sys.exit(subprocess.call([{str(fake_pixi.exe)!r}, *sys.argv[1:]]))\n",
-    )
-    monkeypatch.setenv("PIXI_EXE", str(slow))
-    # The clock: only the first limit shrinks, below the 2.25 s stall; the
-    # retry keeps its real budget so a slow runner can't fail this test.
-    retry = pixi_tools.PIXI_QUERY_TIMEOUTS[-1]
-    monkeypatch.setattr(pixi_tools, "PIXI_QUERY_TIMEOUTS", (2, retry))
+    blocked = _tool(tmp_path, "blocked-pixi", "time.sleep(60)")
+    first, retry = pixi_tools.PIXI_QUERY_TIMEOUTS
+    run, attempts = _expire_captures(process_registry.run_captured, blocked, first)
+    monkeypatch.setattr(pixi_tools, "run_captured", run)
 
     results = check_all_dependencies([], ["minimap2"])
 
@@ -513,7 +523,11 @@ def test_a_slow_lockfile_query_still_gives_the_install_hint(
     assert minimap2["path"] is None
     assert minimap2["version"].startswith("Run: ")
     assert "install --locked" in minimap2["version"]
-    assert _runs(log) >= 2
+    first_list, retried_list = [
+        attempt for attempt in attempts if attempt[0][1] == "list"
+    ]
+    assert first_list[1] == first
+    assert retried_list == (first_list[0], retry)
 
 
 def test_log_dependency_info(host, caplog):
