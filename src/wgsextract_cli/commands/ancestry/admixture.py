@@ -107,9 +107,9 @@ GUIDE = "docs/ancestry.md"
 MIN_SITES = 2_000
 WARN_SITES = 10_000
 _PASSING = (".", "PASS")
-# The `k` column value, metric prefix and card section of the regional view.
+# The regional view's `k` value, metric prefix and card section; a View is
+# (K or REGIONS_VIEW, projection, its components).
 REGIONS_VIEW = "regions"
-# (K or REGIONS_VIEW, projection, its components)
 View = tuple[str, ancestry.Projection, list[ancestry_reference.Component]]
 _SLUG = re.compile(r"[^a-z0-9]+")
 _AUTOSOMES = frozenset(str(c) for c in range(1, 23))
@@ -686,10 +686,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             regions.components(),
         ))  # fmt: skip
     else:
-        logging.info(
-            "The regional view isn't installed; run 'wgsextract ref ancestry "
-            "--install' (or add --download) to add it."
-        )
+        logging.info("No regional view; 'wgsextract ref ancestry --install' adds it.")
     with (
         atomic_output(table) as staged,
         open(staged, "w", encoding="utf-8", newline="\n") as f,
