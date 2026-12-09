@@ -115,8 +115,10 @@ export function dnaRequest(options: DnaOptions): Parameters | undefined {
     call_reasons: reasons,
   };
   if (strand) params.strand_ambiguous = strand;
-  if (quality != null) params.min_gq = quality;
-  if (depth != null) params.min_dp = depth;
+  if (!isDfasta(input)) {
+    if (quality != null) params.min_gq = quality;
+    if (depth != null) params.min_dp = depth;
+  }
   if (reference?.trim()) params.ref = reference.trim();
   if (sample.trim() && isVcf(input)) params.sample = sample.trim();
   if (hasAadrFormat(formats)) {
