@@ -3,7 +3,7 @@ import test from "node:test";
 import { dependencyLocation, dependencyTarget } from "../src/settings/dependency-route.ts";
 import { appendLog } from "../src/settings/setup-run.ts";
 
-test("#2009: dependency links open Tools and preserve the task", () => {
+test("#2009: dependency links open Installed programs and preserve the task", () => {
   const from = "task/long-reads/alice-123456?op=reads%2Fbasecall";
   const action = dependencyTarget(
     { code: "tool_missing", severity: "error", tool: "dorado", environment: "jartools", message: "" },

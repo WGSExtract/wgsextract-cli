@@ -24,7 +24,7 @@ export function searchDestinations(people: readonly Person[], canAdd: boolean): 
     [accessText.viewer.title, "/next/viewer"],
     [text.referenceGenomes, "/next/references/genomes", "reference genomes"],
     [text.references, "/next/references/data", "reference data"],
-    [text.programTools, "/next/programs", "tools optional dependencies install"],
+    [text.programTools, "/next/programs", "tools programs optional dependencies install"],
     [text.learn, "/next/learn", "workflow guide"],
     [accessText.phone.title, "/next/phone"],
     [text.settings, "/next/settings"],

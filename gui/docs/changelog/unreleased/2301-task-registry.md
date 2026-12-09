@@ -16,7 +16,7 @@
 
 - The person page keeps its summary and shows a short list of the most used
   tasks for that person's files, with the file already chosen.
-- Task pages replace the All tools catalog: each task keeps today's forms, and
+- Individual task pages keep the existing forms, and
   the microarray, Convert and haplogroup pages keep their guided layout with the
   full form under a collapsed **All options** section.
 - New interface addresses moved: `/next/tasks` and

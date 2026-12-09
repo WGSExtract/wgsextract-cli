@@ -8,6 +8,7 @@
   import { formatPercent } from "../../coverage/model.ts";
   import { taskHref } from "../../tasks/routes.ts";
   import { active, type Job } from "../../jobs/api.ts";
+  import { getProgressClaims } from "../../jobs/progress-claims.svelte.ts";
   import { bytes, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -41,6 +42,7 @@
     helper,
     job,
     fraction,
+    showProgress = true,
     assign = false,
     showCoverage,
     openViewer,
@@ -59,6 +61,7 @@
     helper?: string;
     job?: Job;
     fraction?: number;
+    showProgress?: boolean;
     assign?: boolean;
     showCoverage?: (id: string) => void;
     openViewer?: OpenViewer;
@@ -84,6 +87,8 @@
   );
   const pending = $derived(related.some(({ status }) => status === "being_made"));
   const building = $derived(pending && job && active(job));
+  const progressClaims = getProgressClaims();
+  $effect(() => (building && showProgress && job ? progressClaims.claim(job.id) : undefined));
   const issue = $derived(related.map(fileIssue).find(Boolean));
   const referenceWarning = $derived.by(() => {
     const missing = related.find((candidate) => referenceIssue(candidate));
@@ -118,13 +123,15 @@
   );
   const reason = $derived(
     building
-      ? job?.cancel_requested
-        ? jobsText.stopping
-        : job?.status === "queued"
-          ? text.queued
-          : fraction === undefined
-            ? undefined
-            : percent(fraction)
+      ? !showProgress
+        ? undefined
+        : job?.cancel_requested
+          ? jobsText.stopping
+          : job?.status === "queued"
+            ? text.queued
+            : fraction === undefined
+              ? undefined
+              : percent(fraction)
       : issue !== undefined && issue !== text.needsFix
         ? issue
         : (onlineOnlyMessage ?? referenceWarning)
@@ -197,7 +204,8 @@
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
       {#if reason}<small>{reason}</small>{/if}
-      {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
+      {#if building && showProgress}<progress aria-label={text.progress(file.name)} max="1" value={fraction}
+        ></progress>{/if}
     </div>
     <div class="file-actions">
       {#if installed && transfers[0]}

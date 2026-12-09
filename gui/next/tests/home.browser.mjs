@@ -19,77 +19,75 @@ const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-test(
-  "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
-  { timeout: 90_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const alignment = {
-      id: fileId,
-      name: "fixture.cram",
-      location: fixtureLocation,
-      kind: "CRAM",
-      size_bytes: 4096,
-      status: "ready",
-      build: "GRCh38",
-      coverage: {
-        job_id: "mobile-coverage",
-        scope: "whole_file",
-        sampled: true,
-        mean_depth: 32,
-        chromosomes: [
-          ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
-          { name: "chrM", depth: 1150 },
-        ],
-      },
-    };
-    const job = {
-      id: "mobile-running",
-      op: "info/coverage-sample",
-      status: "running",
-      created: "2026-12-05T15:00:00Z",
-      started: "2026-12-05T15:02:00Z",
-    };
-    const coverageJob = {
-      ...job,
-      id: alignment.coverage.job_id,
-      status: "succeeded",
-      result: { metrics: {}, outputs: [] },
-    };
-    const routes = [
-      ["", "Library"],
-      [`people/${slugFor(personId)}`, "Ada Lovelace"],
-      ["add", "Add files"],
-      ["jobs", "Jobs"],
-      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-      ["tasks", "All tools"],
-      [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
-      [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
-      [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
-      [`task/convert/${slugFor(personId)}`, /^Convert/],
-      ["references/genomes", "Reference genomes"],
-      ["references/data", "Reference data"],
-      ["references/examples", /datasets/i],
-      ["settings", "Settings"],
-      ["programs", "Tools"],
-      ["setup", "Welcome to WGS Extract"],
-      ["learn", "Understand your genome"],
-      ["learn/glossary", "Glossary", 2],
-      ["viewer", "Genome viewer"],
-      ["phone", "Phone access"],
-    ];
+test("#2009: the New UI fits touch viewports and keeps navigation keyboard accessible", async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const alignment = {
+    id: fileId,
+    name: "fixture.cram",
+    location: fixtureLocation,
+    kind: "CRAM",
+    size_bytes: 4096,
+    status: "ready",
+    build: "GRCh38",
+    coverage: {
+      job_id: "mobile-coverage",
+      scope: "whole_file",
+      sampled: true,
+      mean_depth: 32,
+      chromosomes: [
+        ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
+        { name: "chrM", depth: 1150 },
+      ],
+    },
+  };
+  const job = {
+    id: "mobile-running",
+    op: "info/coverage-sample",
+    status: "running",
+    created: "2026-12-05T15:00:00Z",
+    started: "2026-12-05T15:02:00Z",
+  };
+  const coverageJob = {
+    ...job,
+    id: alignment.coverage.job_id,
+    status: "succeeded",
+    result: { metrics: {}, outputs: [] },
+  };
+  const routes = [
+    ["", "Library"],
+    [`people/${slugFor(personId)}`, "Ada Lovelace"],
+    ["add", "Add files"],
+    ["jobs", "Jobs"],
+    [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+    ["tasks", "Tasks"],
+    [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
+    [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
+    [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
+    [`task/convert/${slugFor(personId)}`, /^Convert/],
+    ["references/genomes", "Reference genomes"],
+    ["references/data", "Reference data"],
+    ["references/examples", /datasets/i],
+    ["settings", "Settings"],
+    ["programs", "Installed programs"],
+    ["setup", "Welcome to WGS Extract"],
+    ["learn", "Understand your genome"],
+    ["learn/glossary", "Glossary", 2],
+    ["viewer", "Genome viewer"],
+    ["phone", "Phone access"],
+  ];
 
-    async function assertTapTarget(locator) {
-      await locator.waitFor();
-      assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
-    }
+  async function assertTapTarget(locator) {
+    await locator.waitFor();
+    assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+  }
 
-    for (const [width, height] of [
-      [375, 812],
-      [414, 896],
-      [768, 1024],
-    ]) {
+  for (const [width, height] of [
+    [375, 812],
+    [414, 896],
+    [768, 1024],
+  ]) {
+    await t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
       const page = await browser.newPage({
         viewport: { width, height },
         isMobile: true,
@@ -201,9 +199,9 @@ test(
       } finally {
         await page.close();
       }
-    }
+    });
   }
-);
+});
 
 test(
   "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
@@ -318,7 +316,10 @@ test(
     assert.equal(jobs.length, 0);
     await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
     await confirm.waitFor({ state: "hidden" });
-    await page.getByRole("link", { name: /Quick coverage estimate 1 of 3/ }).waitFor();
+    const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
+    await batchBar.waitFor();
+    assert.equal(await batchBar.count(), 1);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
     await page.getByText("Batch results · 0 of 3 finished").click();
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -783,8 +784,10 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await startBatch.focus();
   await page.keyboard.press("Enter");
   await confirm.waitFor({ state: "hidden" });
-  await page.getByRole("link", { name: "Indexing 1 of 2" }).waitFor();
-  await page.getByRole("progressbar", { name: "Indexing 1 of 2" }).last().waitFor();
+  const batchBar = page.getByRole("progressbar", { name: "Indexing 1 of 2" });
+  await batchBar.waitFor();
+  assert.equal(await batchBar.count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
   await page.getByText("Batch results · 0 of 2 finished").waitFor();
   await page.getByText("Batch results · 0 of 2 finished").click();
   await page.getByRole("link", { name: "View job" }).nth(1).waitFor();
@@ -1252,7 +1255,7 @@ test(
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
     const main = page.getByRole("main");
-    await page.getByRole("link", { name: "All tools", exact: true }).click();
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
@@ -3624,16 +3627,23 @@ test(
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
     replay = true;
     await page.reload({ waitUntil: "domcontentloaded" });
-    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
-    await work.waitFor();
-    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
-    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     await page.getByText("A new alignment is being made").waitFor();
     await page.getByText(/original\.bam remains in the Library/).waitFor();
+    const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
+    await bannerLink.waitFor();
+    assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
+    await nav.getByRole("link", { name: /Align reads/ }).waitFor();
+    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
     await unrelated.getByText("existing.cram", { exact: true }).waitFor();
     assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
+    // Off the person page, the sidebar rail prioritizes the person's active_job over unrelated work.
+    await nav.getByRole("link", { name: "Settings", exact: true }).click();
+    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
+    await work.waitFor();
+    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
   }
 );
 
@@ -4245,7 +4255,7 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
     await nav.waitFor();
 
-    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Tools), Smartphone (Phone).
+    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Smartphone (Phone).
     assert.equal(
       await nav
         .getByRole("link", { name: "Jobs", exact: true })
@@ -4255,7 +4265,7 @@ test(
     );
     assert.equal(
       await nav
-        .getByRole("link", { name: "Tools", exact: true })
+        .getByRole("link", { name: "Installed programs", exact: true })
         .locator('svg.lucide-package[aria-hidden="true"]')
         .count(),
       1

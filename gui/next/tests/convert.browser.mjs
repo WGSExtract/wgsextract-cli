@@ -162,7 +162,7 @@ test(
       await route.fulfill({ status: 409, json: { error: { code: "workspace_busy" } } });
     });
     await run.click();
-    await page.getByText(/The workspace is busy/).waitFor();
+    await page.getByText(/Your files folder is busy/).waitFor();
     await page.unroute(endpoint);
     let firstId;
     await page.route(endpoint, async (route) => {

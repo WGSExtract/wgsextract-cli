@@ -15,7 +15,10 @@ import { tasksHref } from "./tasks/routes.ts";
 // Guided pages laid out for reading rather than for wide option forms.
 const narrowTasks = new Set(["microarray", "convert"]);
 
+export type ActiveAppScreen = "overlay" | "jobs" | "library" | "person" | "other";
+
 export interface ResolvedAppRoute {
+  activeScreen: ActiveAppScreen;
   selection?: Person;
   /** The person a `task/<task>/<person>` or `gene/<person>` route names. */
   taskPerson?: Person;
@@ -109,6 +112,20 @@ export function resolveAppRoute(input: {
 
   const learn = learnLocation(route);
   const refSection = referenceSection(route);
+  const activeScreen: ActiveAppScreen =
+    viewerEntry || dependencyFrom
+      ? "overlay"
+      : refSection || toolSettings || jobAmbiguous || jobResolving || jobId || parsed.statesRoute
+        ? "other"
+        : parsed.jobsRoute
+          ? "jobs"
+          : parsed.tasks || parsed.task || parsed.gene || parsed.access || learn || parsed.settings || adding
+            ? "other"
+            : selection
+              ? "person"
+              : !parsed.personSlug
+                ? "library"
+                : "other";
   const pageWidth =
     viewerEntry || parsed.access === "viewer"
       ? "wide"
@@ -164,6 +181,7 @@ export function resolveAppRoute(input: {
   });
 
   return {
+    activeScreen,
     selection,
     taskPerson,
     taskFile,

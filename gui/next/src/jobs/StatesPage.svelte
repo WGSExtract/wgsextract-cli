@@ -51,10 +51,10 @@
       href: "/next/",
     },
     {
-      context: "Any task, when an analysis tool is missing",
+      context: "Any task, when a required program is missing",
       kind: "info",
       icon: Package,
-      title: "A tool this task needs isn’t installed",
+      title: "A program this task needs isn’t installed",
       description: "Without its required software, this task can’t start. Other tasks still work.",
       action: "See what’s missing",
       href: "/next/programs",

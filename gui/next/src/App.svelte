@@ -19,6 +19,7 @@
   import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore, provideJobsStore } from "./jobs/store.svelte.ts";
+  import { provideProgressClaims } from "./jobs/progress-claims.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
@@ -27,7 +28,7 @@
   import StateEmpty from "./components/StateEmpty.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
-  import { activeWork } from "./jobs/rail.ts";
+  import { activeWork, sidebarLiveWork } from "./jobs/rail.ts";
   import { createStateSaver, readThemePreference, resolveAppRoute, writeThemePreference } from "./app-routing.ts";
   import {
     currentPath,
@@ -157,6 +158,7 @@
     if (remoteSession) remoteSignOut?.signOut(true);
   });
   const jobs = provideJobsStore(createJobsStore(jobsApi));
+  const progressClaims = provideProgressClaims();
   const refreshJobs = () => void jobs.refresh();
   const resolved = $derived(
     resolveAppRoute({
@@ -262,6 +264,9 @@
 
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files, jobs.dismissed));
+  const sidebarWork = $derived(
+    sidebarLiveWork(rail, jobs, resolved, loadState, people, unassigned, batch.progress, progressClaims.ids)
+  );
   const referenceRevision = $derived(referenceRevisionFromJobs(jobs.snapshot));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const activeRealigns = $derived(
@@ -634,15 +639,12 @@
       jobsRoute={!viewerEntry && parsed.jobsRoute}
       activeJobs={rail.count}
       attentionJobs={rail.attention}
-      running={rail.running && {
-        ...rail.running,
-        job: { ...rail.running.job, progress: jobs.progress(rail.running.job) },
-      }}
+      running={sidebarWork.running}
       personWork={rail.byPerson}
       canAdd={canEdit}
       learn={!!resolved.learn}
       access={viewerEntry ? "viewer" : parsed.access}
-      batchProgress={batch.progress}
+      batchProgress={sidebarWork.batchProgress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
       {compact}
       updateVersion={updates.visible?.availableVersion ?? undefined}

@@ -744,10 +744,17 @@ test(
       );
       assert.ok(bar.y >= parts.y + parts.height, `The tool strip should stay below the task's tools at ${width}px`);
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const nav = page.getByRole("navigation", { name: "WGS Extract" });
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
     await strip.getByText("50%", { exact: true }).waitFor();
+    assert.equal(
+      await nav.getByRole("progressbar").count(),
+      0,
+      "Sidebar hides the running tool job already shown in ToolRunStrip (#2286)"
+    );
     assert.equal(await strip.getByLabel("Recorded command").textContent(), recorded);
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();
@@ -764,9 +771,16 @@ test(
     await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
+    await strip.getByRole("progressbar").waitFor();
+    assert.equal(await nav.getByRole("progressbar").count(), 0);
     cannotRefresh = true;
     await status.getByText("Could not refresh job status").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
+    assert.equal(await strip.getByRole("progressbar").count(), 0);
     cannotRefresh = false;
+    await status.getByText("Running", { exact: true }).waitFor();
+    await strip.getByRole("progressbar").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
     await status.getByText("Failed", { exact: true }).waitFor();
