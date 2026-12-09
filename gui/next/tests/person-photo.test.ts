@@ -4,8 +4,11 @@ import { readLibrary, type PersonAvatar } from "../src/library.ts";
 import {
   acquirePersonPhoto,
   cachedPersonPhoto,
+  downscalePhotoBlob,
   invalidatePersonPhoto,
   loadPersonPhoto,
+  MAX_RETAINED_ORIGINAL_BYTES,
+  photoEndpoint,
   retainPersonPhoto,
   syncPersonPhotoCache,
 } from "../src/person-photo.ts";
@@ -380,4 +383,297 @@ test("#2191: readLibrary snapshot automatically revokes cached photos of removed
   scope.abort();
   assert.deepEqual(env.revokedUrls, [graceUrl, adaUrl]);
   assert.equal(cachedPersonPhoto(adaId, sampleAvatar), undefined);
+});
+
+test("#2218: an original served for a thumbnail fills both size slots from one download and one decode", async (t) => {
+  const personId = "thumb-person";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  assert.equal(
+    photoEndpoint(personId, sampleAvatar, false, 64),
+    `/v1/library/people/${personId}/photo?size=64&v=${encodeURIComponent(`${sampleAvatar.mtime}-${sampleAvatar.etag}`)}`
+  );
+  assert.equal(
+    photoEndpoint(personId, sampleAvatar, true, 256),
+    `/api/next/people/${personId}/photo?size=256&v=${encodeURIComponent(`${sampleAvatar.mtime}-${sampleAvatar.etag}`)}`
+  );
+
+  const requestedUrls: string[] = [];
+  const createdBlobs: Blob[] = [];
+  const env = stubPhotoEnv(t, (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    requestedUrls.push(url);
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "image/jpeg" } })
+    );
+  });
+  let seq = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: (blob: Blob) => {
+      seq += 1;
+      createdBlobs.push(blob);
+      const url = `blob:thumb-photo-${seq}`;
+      env.createdUrls.push(url);
+      return url;
+    },
+  });
+
+  // Stub createImageBitmap + OffscreenCanvas to verify browser-side downscale once.
+  const prevBitmap = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
+  const prevOffscreen = Object.getOwnPropertyDescriptor(globalThis, "OffscreenCanvas");
+  let bitmapCalls = 0;
+  let closedBitmaps = 0;
+  let bitmapDimensions = { width: 1200, height: 800 };
+  const drawnSizes: [number, number][] = [];
+
+  Object.defineProperty(globalThis, "createImageBitmap", {
+    configurable: true,
+    writable: true,
+    value: (blob: Blob) => {
+      bitmapCalls += 1;
+      if (blob.type === "image/heic") return Promise.reject(new Error("Unsupported codec"));
+      return Promise.resolve({
+        width: bitmapDimensions.width,
+        height: bitmapDimensions.height,
+        close: () => {
+          closedBitmaps += 1;
+        },
+      });
+    },
+  });
+  Object.defineProperty(globalThis, "OffscreenCanvas", {
+    configurable: true,
+    writable: true,
+    value: class FakeOffscreenCanvas {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext() {
+        return {
+          imageSmoothingEnabled: false,
+          imageSmoothingQuality: "low",
+          drawImage: (_img: unknown, _x: number, _y: number, w: number, h: number) => {
+            drawnSizes.push([w, h]);
+          },
+        };
+      }
+      convertToBlob(options?: { type?: string }) {
+        return Promise.resolve(new Blob([new Uint8Array([9, 8])], { type: options?.type ?? "image/jpeg" }));
+      }
+    },
+  });
+  t.after(() => {
+    if (prevBitmap) Object.defineProperty(globalThis, "createImageBitmap", prevBitmap);
+    else Reflect.deleteProperty(globalThis, "createImageBitmap");
+    if (prevOffscreen) Object.defineProperty(globalThis, "OffscreenCanvas", prevOffscreen);
+    else Reflect.deleteProperty(globalThis, "OffscreenCanvas");
+  });
+
+  // The stub response has no thumbnail ETag, so it is the original photo.
+  const controller = new AbortController();
+  const smallUrl = await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 64);
+  assert.equal(smallUrl, "blob:thumb-photo-1");
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), "blob:thumb-photo-2");
+  assert.deepEqual(drawnSizes, [
+    [64, 43],
+    [256, 171],
+  ]);
+  assert.equal(createdBlobs[0]?.size, 2);
+  assert.equal(createdBlobs[1]?.size, 2);
+  assert.equal(bitmapCalls, 1);
+  assert.equal(closedBitmaps, 1);
+  assert.equal(requestedUrls.length, 1);
+  assert.ok(requestedUrls[0]?.includes("size=64"));
+
+  // Cache hits do not re-fetch or re-downscale.
+  const largeUrl = await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 256);
+  assert.equal(largeUrl, "blob:thumb-photo-2");
+  assert.equal(await loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 64), smallUrl);
+  assert.equal(requestedUrls.length, 1);
+  assert.equal(bitmapCalls, 1);
+
+  // Already-bounded image skips canvas re-encoding; undecodable HEIC keeps original blob.
+  bitmapDimensions = { width: 48, height: 32 };
+  const smallOriginal = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+  assert.equal(await downscalePhotoBlob(smallOriginal, 64), smallOriginal);
+  assert.equal(drawnSizes.length, 2);
+  const heicBlob = new Blob([new Uint8Array([1, 2, 3])], { type: "image/heic" });
+  assert.equal(await downscalePhotoBlob(heicBlob, 64), heicBlob);
+
+  // Transparent formats other than JPEG keep alpha when the browser downscales them.
+  bitmapDimensions = { width: 1200, height: 800 };
+  const avif = new Blob([new Uint8Array([1, 2, 3])], { type: "image/avif" });
+  assert.equal((await downscalePhotoBlob(avif, 64)).type, "image/png");
+  const jpeg = new Blob([new Uint8Array([1, 2, 3])], { type: "image/jpeg" });
+  assert.equal((await downscalePhotoBlob(jpeg, 64)).type, "image/jpeg");
+
+  // Changing avatar invalidates both 64 px and 256 px cached slots.
+  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1000 };
+  syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+  assert.deepEqual(env.revokedUrls, [smallUrl, largeUrl]);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+});
+
+function requestUrl(input: Parameters<typeof globalThis.fetch>[0]): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
+test("#2218: server thumbnails are cached per size without browser downscaling", async (t) => {
+  const personId = "server-thumb-person";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  const requested: string[] = [];
+  stubPhotoEnv(t, (input) => {
+    const url = requestUrl(input);
+    requested.push(url);
+    const size = url.includes("size=256") ? 256 : 64;
+    return Promise.resolve(
+      new Response(new Uint8Array([1, 2]), {
+        status: 200,
+        headers: { "content-type": "image/jpeg", etag: `"${"a".repeat(32)}-t${size}"` },
+      })
+    );
+  });
+
+  const controller = new AbortController();
+  const [small, large] = await Promise.all([
+    loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 64),
+    loadPersonPhoto(personId, sampleAvatar, false, controller.signal, 256),
+  ]);
+  assert.equal(small, "blob:test-photo-1");
+  assert.equal(large, "blob:test-photo-2");
+  assert.equal(requested.length, 2);
+  assert.ok(requested[0]?.includes("size=64"));
+  assert.ok(requested[1]?.includes("size=256"));
+});
+
+test("#2218: a large original the browser can't shrink is fetched once and kept only while leased", async (t) => {
+  const personId = "lease-only-original";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  const pending = deferred<Response>();
+  const requests: { url: string; cache: RequestCache | undefined }[] = [];
+  const env = stubPhotoEnv(t, (input, init) => {
+    requests.push({ url: requestUrl(input), cache: init?.cache });
+    return requests.length === 1
+      ? pending.promise
+      : Promise.resolve(new Response(new Uint8Array(MAX_RETAINED_ORIGINAL_BYTES + 1), { status: 200 }));
+  });
+
+  // Sidebar (64 px) and person header (256 px) mount together: one download serves both.
+  const c64 = new AbortController();
+  const c256 = new AbortController();
+  const leases = Promise.all([
+    acquirePersonPhoto(personId, sampleAvatar, false, c64.signal, 64),
+    acquirePersonPhoto(personId, sampleAvatar, false, c256.signal, 256),
+  ]);
+  assert.equal(requests.length, 1);
+  pending.resolve(new Response(new Uint8Array(MAX_RETAINED_ORIGINAL_BYTES + 1), { status: 200 }));
+  const [small, large] = await leases;
+  assert.ok(small && large);
+  assert.equal(requests.length, 1);
+  assert.equal(small.url, large.url);
+  assert.deepEqual(env.createdUrls, [small.url]);
+
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), small.url);
+  small.release();
+  assert.deepEqual(env.revokedUrls, []);
+  large.release();
+  assert.deepEqual(env.revokedUrls, [small.url]);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+
+  // A remount revalidates through the browser HTTP cache (ETag) rather than forcing a full download.
+  const again = await acquirePersonPhoto(personId, sampleAvatar, false, new AbortController().signal, 64);
+  assert.ok(again);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(
+    requests.map((request) => request.cache),
+    ["no-cache", "no-cache"]
+  );
+  again.release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(env.revokedUrls, [small.url, again.url]);
+});
+
+test("#2218: a small original the browser can't shrink stays cached in one shared entry", async (t) => {
+  const personId = "shared-small-original";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  let fetches = 0;
+  const env = stubPhotoEnv(t, () => {
+    fetches += 1;
+    return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+  });
+
+  const lease = await acquirePersonPhoto(personId, sampleAvatar, false, new AbortController().signal, 256);
+  assert.ok(lease);
+  lease.release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(fetches, 1);
+  assert.deepEqual(env.createdUrls, [lease.url]);
+  assert.deepEqual(env.revokedUrls, []);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), lease.url);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), lease.url);
+
+  invalidatePersonPhoto(personId);
+  assert.deepEqual(env.revokedUrls, [lease.url]);
+});
+
+test("#2218: invalidating a photo while another thumbnail size waits does not start a stale fetch", async (t) => {
+  const personId = "cross-size-invalidated";
+  t.after(() => invalidatePersonPhoto(personId));
+
+  const pendingResponses: { signal: AbortSignal | undefined; response: Deferred<Response> }[] = [];
+  const env = stubPhotoEnv(t, (_input, init) => {
+    const response = deferred<Response>();
+    pendingResponses.push({ signal: init?.signal ?? undefined, response });
+    return response.promise;
+  });
+
+  // Case 1: explicit invalidatePersonPhoto while 256 px waits on an in-flight 64 px load.
+  const c64 = new AbortController();
+  const c256 = new AbortController();
+  const load64 = loadPersonPhoto(personId, sampleAvatar, false, c64.signal, 64);
+  const load256 = loadPersonPhoto(personId, sampleAvatar, false, c256.signal, 256);
+  assert.equal(pendingResponses.length, 1);
+
+  invalidatePersonPhoto(personId);
+  assert.equal(pendingResponses[0]?.signal?.aborted, true);
+  assert.equal(c256.signal.aborted, false);
+
+  pendingResponses[0]?.response.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+  assert.equal(await load64, null);
+  assert.equal(await load256, null);
+  assert.equal(pendingResponses.length, 1);
+  assert.deepEqual(env.createdUrls, []);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
+
+  // Case 2: syncPersonPhotoCache invalidating the avatar while 256 px waits on 64 px.
+  const updatedAvatar: PersonAvatar = { ...sampleAvatar, etag: "etag-2", mtime: sampleAvatar.mtime + 1_000 };
+  const c64Sync = new AbortController();
+  const c256Sync = new AbortController();
+  const syncLoad64 = loadPersonPhoto(personId, sampleAvatar, false, c64Sync.signal, 64);
+  const syncLoad256 = loadPersonPhoto(personId, sampleAvatar, false, c256Sync.signal, 256);
+  assert.equal(pendingResponses.length, 2);
+
+  syncPersonPhotoCache([{ id: personId, avatar: updatedAvatar }]);
+  assert.equal(pendingResponses[1]?.signal?.aborted, true);
+  assert.equal(c256Sync.signal.aborted, false);
+
+  pendingResponses[1]?.response.resolve(new Response(new Uint8Array([4, 5, 6]), { status: 200 }));
+  assert.equal(await syncLoad64, null);
+  assert.equal(await syncLoad256, null);
+  assert.equal(pendingResponses.length, 2);
+  assert.deepEqual(env.createdUrls, []);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 64), undefined);
+  assert.equal(cachedPersonPhoto(personId, sampleAvatar, 256), undefined);
 });

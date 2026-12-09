@@ -309,7 +309,7 @@ def write_genome_config(
     *,
     expected_stamp: GenomeConfigStamp | None = None,
     check_stamp: bool = False,
-) -> None:
+) -> GenomeConfigStamp | None:
     """Write the known path keys (or commented placeholders), keeping any other keys.
 
     The file is replaced atomically, so a crash or a concurrent reader never
@@ -318,6 +318,10 @@ def write_genome_config(
     ``GenomeConfigChanged`` when the file's ``genome_config_stamp`` is no
     longer ``expected_stamp``; ``genome_config_lock`` makes that check and the
     rename one step for every writer.
+
+    Returns the stamp of the file as written, taken while the lock is still
+    held: a stamp taken after the lock is released could be another writer's,
+    and saving again with it would overwrite that writer's change.
     """
     target = config_path.resolve() if config_path.is_symlink() else config_path
     payload = format_genome_config(config).encode("utf-8")
@@ -331,6 +335,7 @@ def write_genome_config(
     # Created with the existing file's mode (the umask can only narrow it).
     descriptor = os.open(temp, flags, 0o666 if mode is None else mode & 0o777)
     committed = False
+    written: GenomeConfigStamp | None = None
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)
@@ -340,7 +345,7 @@ def write_genome_config(
             os.chmod(temp, mode)
 
         def publish() -> None:
-            nonlocal committed
+            nonlocal committed, written
             if committed:
                 return
             with genome_config_lock(target) as confirm_held:
@@ -351,6 +356,7 @@ def write_genome_config(
                 confirm_held()
                 os.replace(temp, target)
                 committed = True
+                written = genome_config_stamp(target)
 
         # The staged file is closed above: Windows refuses to rename an open
         # file. Each try takes the lock afresh, so none is held while waiting.
@@ -364,6 +370,7 @@ def write_genome_config(
         # Saved: only removing the lock failed, which the next save reclaims.
         # Reporting a failure would leave the caller's stamp stale.
         logging.warning(f"Saved {config_path}, but couldn't remove its lock: {error}")
+    return written
 
 
 def _discard_staged_config(temp: Path) -> None:

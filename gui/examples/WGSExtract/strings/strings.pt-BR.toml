@@ -7,10 +7,11 @@
 "sidebar.groups.raw" = "RAW"  # i18n-ignore
 "setup.xcode-command-line-tools.label" = "Verificar ou instalar as ferramentas de linha de comando do Xcode"  # i18n-source-hash:34f22c43
 "setup.pixi.label" = "Verificar se o Pixi está pré-instalado"  # i18n-source-hash:859a1264
-"setup.install-wgsextract.label" = "Instalar ou atualizar a CLI do WGS Extract"  # i18n-source-hash:1ed47d25
-"setup.install-wgsextract-windows.label" = "Instalar ou atualizar a CLI do WGS Extract"  # i18n-source-hash:1ed47d25
-"setup.wgsextract.label" = "Verificar se a CLI do WGS Extract existe"  # i18n-source-hash:5ce8ecda
-"setup.deps-check.label" = "Verificar dependências do WGS Extract"  # i18n-source-hash:01ea1ed0
+"setup.install-wgsextract.label" = "Instalar ou atualizar os programas do WGS Extract"  # i18n-source-hash:77bf2986
+"setup.install-wgsextract-windows.label" = "Instalar ou atualizar os programas do WGS Extract"  # i18n-source-hash:77bf2986
+"setup.wgsextract.label" = "Verificar a instalação do WGS Extract"  # i18n-source-hash:2ddee8db
+"setup.deps-check.label" = "Verificar programas instalados"  # i18n-source-hash:87eb27df
+"setup.bootstrap-reference-library.label" = "Baixar arquivos de referência iniciais"  # i18n-source-hash:775c0a88
 "pages.workflow.title" = "Fluxo de trabalho"  # i18n-source-hash:d7a48414
 "pages.workflow.summary" = "Visualize o fluxo de trabalho de bioinformática desde os dados brutos de sequenciamento até os resultados finais da análise. Passe o mouse sobre cada marco para ver a orientação original do WGS Extract."  # i18n-source-hash:ece4ae57
 "sections.workflow.workflow-overview.title" = "Visão geral do fluxo de trabalho"  # i18n-source-hash:ff8133e6

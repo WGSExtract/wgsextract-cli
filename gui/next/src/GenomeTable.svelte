@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ChevronRight, Wrench } from "@lucide/svelte";
   import Avatar from "./components/Avatar.svelte";
   import WgseIcon from "./icons/WgseIcon.svelte";
@@ -8,7 +9,7 @@
   import TableControls from "./components/TableControls.svelte";
   import { nextTableSort, type SortOption, type TableSort } from "./components/table-sort.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
-  import { fraction, type Job, type Progress } from "./jobs/api.ts";
+  import { active, fraction, type Job, type Progress } from "./jobs/api.ts";
   import { activeInputPaths } from "./jobs/rail.ts";
   import type { GenomeFile, JobUpdate, Person } from "./library.ts";
   import { activeLocale, message } from "./locale.ts";
@@ -103,6 +104,45 @@
   const visibleFileGroups = $derived(
     activeView === "files" ? filterLibraryFileGroups(summaries, filter, query, jobs, runningPaths) : []
   );
+  const progressOwners = $derived.by(() => {
+    const peopleOwners = new SvelteMap<string, string>();
+    const fileOwners = new SvelteMap<string, string>();
+    const claimedJobs = new SvelteSet<string>();
+    if (activeView === "people") {
+      for (const row of sortedPeople) {
+        if (row.work && !claimedJobs.has(row.work.id)) {
+          claimedJobs.add(row.work.id);
+          peopleOwners.set(row.work.id, row.person.id);
+        }
+      }
+    } else {
+      for (const { summary } of visibleFileGroups) {
+        if (summary.work && !claimedJobs.has(summary.work.id)) {
+          claimedJobs.add(summary.work.id);
+          peopleOwners.set(summary.work.id, summary.person.id);
+        }
+      }
+      for (const { files } of visibleFileGroups) {
+        for (const { group, copy } of listedFileGroups(files)) {
+          const pending = copy?.status === "being_made" ? copy : group.files[0];
+          const job = pending.job ? jobs.get(pending.job) : undefined;
+          if (job && active(job) && !claimedJobs.has(job.id)) {
+            claimedJobs.add(job.id);
+            fileOwners.set(job.id, group.files[0].id);
+          }
+        }
+      }
+    }
+    for (const { group, copy } of listedFileGroups(visibleUnassigned)) {
+      const pending = copy?.status === "being_made" ? copy : group.files[0];
+      const job = pending.job ? jobs.get(pending.job) : undefined;
+      if (job && active(job) && !claimedJobs.has(job.id)) {
+        claimedJobs.add(job.id);
+        fileOwners.set(job.id, group.files[0].id);
+      }
+    }
+    return { people: peopleOwners, files: fileOwners };
+  });
   const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
   const filtering = $derived(filter !== "all" || query.trim().length > 0);
   const hasVisibleResults = $derived(
@@ -202,6 +242,7 @@
           {person}
           {job}
           fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
+          showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
           assign={!person && !group.files.some(({ id }) => id === firstAssignable?.id)}
           {openViewer}
           {review}
@@ -317,7 +358,11 @@
               <td class="person-state-cell" data-actions>
                 <div class="person-state-stack">
                   {#if row.work}
-                    <JobProgress job={row.work} person={person.name} />
+                    <JobProgress
+                      job={row.work}
+                      person={person.name}
+                      showProgress={progressOwners.people.get(row.work.id) === person.id}
+                    />
                   {/if}
                   {#if row.attentionJob}
                     <div class="person-failed-job">
@@ -375,6 +420,7 @@
                       {inventory}
                       {jobs}
                       work={summary.work ?? summary.attentionJob}
+                      showWorkProgress={!summary.work || progressOwners.people.get(summary.work.id) === person.id}
                       {review}
                       {quickFix}
                       canEdit={!!unlist}
@@ -410,7 +456,7 @@
               type="button"
               onclick={() => review(visibleUnassigned.filter(fileIssue))}
             >
-              <Wrench size={14} aria-hidden="true" />{text.reviewFix}
+              <Wrench size={16} aria-hidden="true" />{text.reviewFix}
             </button>
           {/if}
         </div>
@@ -425,6 +471,7 @@
                 {copy}
                 {job}
                 fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
+                showProgress={!job || progressOwners.files.get(job.id) === group.files[0].id}
                 assign={!group.files.some(({ id }) => id === firstAssignable?.id)}
                 {openViewer}
                 {review}

@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, Literal, NamedTuple
 
-from wgsextract_cli.core import dependencies, execution_context, read_scope
+from wgsextract_cli.core import dependencies, execution_context
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.alignment.read_counts import (
     UNPAIRED_SAMPLE_LIMIT,
@@ -39,7 +39,6 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import managed_process, run_captured
-from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.ref_library.bounded import (
     MAX_INDEX_BYTES,
     resolve_bounded_cram_source,
@@ -530,21 +529,6 @@ def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
     return mappers[0] if mappers else None
 
 
-def _cram_source_reference(
-    header: str,
-    lengths: dict[str, int],
-    ref: PathInput | None,
-) -> Path | None:
-    """Resolve a CRAM's local source FASTA like ``base_args()`` within bounded limits."""
-    return resolve_bounded_cram_source(
-        ref,
-        lengths,
-        header_sequences(header),
-        allowed=read_scope.may_follow,
-        max_bytes=_MAX_INDEX_BYTES,
-    ).fasta
-
-
 def yfull_realign_mappers(
     path: Path, *, ref: PathInput | None = None
 ) -> tuple[YFullMapper, ...]:
@@ -566,7 +550,7 @@ def yfull_realign_mappers(
             header, "associated", mt=True, source=str(path)
         ).contigs
     source_ref = (
-        _cram_source_reference(header, lengths, ref) if kind == "cram" else None
+        resolve_bounded_cram_source(ref, header).fasta if kind == "cram" else None
     )
     can_sample = False
     if contigs and (kind != "cram" or source_ref is not None):

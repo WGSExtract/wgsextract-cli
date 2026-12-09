@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
-import { errnoCode } from "./errors.js";
+import { errnoCode, HttpError } from "./errors.js";
 
 export const REMOTE_SESSION_COOKIE = "wgse_session";
 export const SESSION_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
@@ -142,6 +142,23 @@ export function isValidSessionId(value: unknown): value is string {
     return typeof value === "string" && SESSION_ID_PATTERN.test(value);
 }
 
+/**
+ * A session store file exists but can't be read or parsed. Its sessions are unknown, not absent, so no session change
+ * is written to it until a read succeeds; writing the empty in-memory snapshot would sign out other devices (#2377).
+ * Only Sign out all, which enable, password change and disable also run, replaces it: an empty file is what signing
+ * out every device leaves. Until that replacement succeeds, the file stays unreadable even once it can be read (#2398).
+ */
+export class RemoteSessionStoreUnreadableError extends HttpError {
+    constructor(cause?: unknown) {
+        super(
+            500,
+            "Couldn't read the remote access sessions file, so it wasn't changed.",
+            "remote_session_store_unreadable",
+        );
+        if (cause !== undefined) this.cause = cause;
+    }
+}
+
 function toSummary(session: StoredSession): RemoteSessionSummary {
     return {
         id: session.id,
@@ -160,6 +177,8 @@ export class RemoteAccessStore {
     private readonly windowMs: number;
     private readonly expiryCheckIntervalMs: number;
     private loadedPath: string | undefined;
+    /** Set while the loaded store file's last read failed: its sessions are unknown, so nothing may persist over it. */
+    private loadedStoreReadError: RemoteSessionStoreUnreadableError | undefined;
     private loadingPath: string | undefined;
     private loadingPromise: Promise<void> | undefined;
     private sessions = new Map<string, StoredSession>();
@@ -168,6 +187,12 @@ export class RemoteAccessStore {
      * Kept until a later write succeeds so a failed write can't let a restart restore a revoked session.
      */
     private pendingRevocations = new Map<string, Set<string>>();
+    /**
+     * Store files each known session was loaded from or created in; a copied bundle store can hold the same session.
+     * A revocation after a workspace or bundle switch uses them to reach every file the session is in, not only the
+     * newly active one (#2358).
+     */
+    private sessionStoreFiles = new Map<string, Set<string>>();
     private activeResponses = new Map<string, Set<TrackedRemoteResponse>>();
     private expiryTimer: ReturnType<typeof setTimeout> | undefined;
     /**
@@ -175,6 +200,20 @@ export class RemoteAccessStore {
      * load never applies an old read after that write has already cleared the pending revocations it removed.
      */
     private storeFileQueues = new Map<string, Promise<void>>();
+    /**
+     * Unreadable store files Sign out all must replace with an empty list, kept until a replacement succeeds and
+     * mirrored on disk by a marker beside each file. A load of one reads no sessions and stays unreadable, so neither
+     * a read that finishes before the replacement nor one after a failed replacement signs its old sessions back in,
+     * and every later write of pending revocations retries the replacement (#2377, #2398).
+     */
+    private signOutAllIntents = new Set<string>();
+    /**
+     * Store files whose Sign out all marker this process has read. Only this process writes or removes markers after
+     * that, and the intents above hold the same state, so each file's marker is read once rather than on every load.
+     */
+    private signOutAllMarkersRead = new Set<string>();
+    /** Store files with a Sign out all intent whose marker couldn't be written, so a restart would lose the intent. */
+    private signOutAllMarkerFailures = new Set<string>();
     private failedByClient = new Map<string, number[]>();
     private failedGlobal: number[] = [];
     private inFlightByClient = new Map<string, Set<symbol>>();
@@ -199,31 +238,64 @@ export class RemoteAccessStore {
         return result;
     }
 
-    private async readStoreFile(target: string): Promise<Map<string, StoredSession>> {
-        const loadedSessions = new Map<string, StoredSession>();
+    /**
+     * Reads a store file's sessions, or undefined when the file doesn't exist. A read error or contents that aren't a
+     * JSON array throw RemoteSessionStoreUnreadableError, so a load and a revocation rewrite can tell them from an
+     * empty file and fail closed (#2377).
+     */
+    private async readStoredSessions(target: string): Promise<Map<string, StoredSession> | undefined> {
+        let parsed: unknown;
         try {
-            const parsed: unknown = JSON.parse(await readFile(target, "utf8"));
-            if (Array.isArray(parsed)) {
-                for (const item of parsed) {
-                    if (isStoredSession(item)) {
-                        loadedSessions.set(item.id, item);
-                    }
-                }
-            }
+            parsed = JSON.parse(await readFile(target, "utf8"));
         } catch (error) {
-            if (errnoCode(error) !== "ENOENT") {
-                loadedSessions.clear();
+            if (errnoCode(error) === "ENOENT") return undefined;
+            throw new RemoteSessionStoreUnreadableError(error);
+        }
+        if (!Array.isArray(parsed)) throw new RemoteSessionStoreUnreadableError();
+        const storedSessions = new Map<string, StoredSession>();
+        for (const item of parsed) {
+            if (isStoredSession(item)) {
+                storedSessions.set(item.id, item);
             }
+        }
+        return storedSessions;
+    }
+
+    /** Loads a store file's sessions without its pending revocations; `readError` marks a failed read, not an empty file. */
+    private async readStoreFile(target: string): Promise<{
+        sessions: Map<string, StoredSession>;
+        readError?: RemoteSessionStoreUnreadableError;
+    }> {
+        let loadedSessions: Map<string, StoredSession>;
+        try {
+            // A marker left by an earlier process whose Sign out all couldn't replace the file (#2398).
+            if (!this.signOutAllMarkersRead.has(target)) {
+                if (await hasSignOutAllMarker(target)) this.signOutAllIntents.add(target);
+                this.signOutAllMarkersRead.add(target);
+            }
+            loadedSessions = await this.readStoredSessions(target) ?? new Map<string, StoredSession>();
+        } catch (error) {
+            const readError = error instanceof RemoteSessionStoreUnreadableError
+                ? error
+                : new RemoteSessionStoreUnreadableError(error);
+            return { sessions: new Map(), readError };
+        }
+        // Stay unreadable until a replacement succeeds and clears the error; a
+        // read that lands first, or after a failed replacement, must not mark
+        // the file readable, or Sign out all would fail open.
+        if (this.signOutAllIntents.has(target)) {
+            return { sessions: new Map(), readError: new RemoteSessionStoreUnreadableError() };
         }
         for (const id of this.pendingRevocations.get(target) ?? []) {
             loadedSessions.delete(id);
         }
-        return loadedSessions;
+        return { sessions: loadedSessions };
     }
 
     private async ensureLoaded(): Promise<void> {
         const target = this.storePath?.();
-        if (!target || this.loadedPath === target) return;
+        // A store file whose last read failed is read again, so a transient error doesn't outlive the next request.
+        if (!target || (this.loadedPath === target && !this.loadedStoreReadError && !this.loadingPromise)) return;
         if (this.loadingPromise && this.loadingPath === target) {
             return this.loadingPromise;
         }
@@ -231,12 +303,21 @@ export class RemoteAccessStore {
         this.loadingPath = target;
         const load = (async () => {
             if (previousLoad) await previousLoad.catch(() => undefined);
-            if (this.loadedPath === target) return;
-            const loadedSessions = await this.enqueueStoreFileWork(target, () => this.readStoreFile(target));
-            if (this.loadingPath === target) {
-                this.sessions = loadedSessions;
-                this.loadedPath = target;
+            if (this.loadedPath === target && !this.loadedStoreReadError) return;
+            const { sessions: loadedSessions, readError } = await this.enqueueStoreFileWork(
+                target,
+                () => this.readStoreFile(target),
+            );
+            this.sessions = loadedSessions;
+            this.loadedPath = target;
+            this.loadedStoreReadError = readError;
+            // A failed read authenticates no session from the file, but the sessions it held are still on disk, so keep
+            // their store file associations for a later revocation to rewrite (#2358).
+            if (readError) return;
+            for (const id of [...this.sessionStoreFiles.keys()]) {
+                if (!loadedSessions.has(id)) this.forgetSessionStoreFile(id, target);
             }
+            for (const id of loadedSessions.keys()) this.addSessionStoreFile(id, target);
         })();
         const tracked = load.finally(() => {
             if (this.loadingPromise === tracked) {
@@ -248,53 +329,172 @@ export class RemoteAccessStore {
         return tracked;
     }
 
-    private persist(): Promise<void> {
-        const target = this.storePath?.();
-        if (!target) return Promise.resolve();
-        const flushedRevocations = [...(this.pendingRevocations.get(target) ?? [])];
-        const serialized = JSON.stringify(
-            [...this.sessions.values()].map(({ id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint }) => ({
-                id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
-            })),
-        );
-        return this.enqueueStoreFileWork(target, async () => {
-            await mkdir(path.dirname(target), { recursive: true });
-            const temp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    /** Atomically replaces a store file; callers run it through that file's queue. */
+    private async writeStoreFile(target: string, serialized: string): Promise<void> {
+        await mkdir(path.dirname(target), { recursive: true });
+        const temp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+        try {
+            const handle = await open(temp, "w", 0o600);
             try {
-                await writeFile(temp, serialized, { encoding: "utf8", mode: 0o600 });
-                if (process.platform !== "win32") await chmod(temp, 0o600).catch(() => undefined);
-                await rename(temp, target);
+                await handle.writeFile(serialized, "utf8");
+                // Flush before the rename, so a crash can't leave an empty store file in place of the old one.
+                await handle.sync();
             } catch (error) {
-                await rm(temp, { force: true }).catch(() => undefined);
+                // A close error here would hide why the write failed.
+                await handle.close().catch(() => undefined);
                 throw error;
             }
-            const pending = this.pendingRevocations.get(target);
-            if (pending) {
-                for (const id of flushedRevocations) pending.delete(id);
-                if (pending.size === 0) this.pendingRevocations.delete(target);
-            }
+            await handle.close();
+            if (process.platform !== "win32") await chmod(temp, 0o600).catch(() => undefined);
+            await rename(temp, target);
+        } catch (error) {
+            await rm(temp, { force: true }).catch(() => undefined);
+            throw error;
+        }
+    }
+
+    private clearPendingRevocations(target: string, written: readonly string[]): void {
+        const pending = this.pendingRevocations.get(target);
+        if (!pending) return;
+        for (const id of written) pending.delete(id);
+        if (pending.size === 0) this.pendingRevocations.delete(target);
+    }
+
+    /**
+     * Persists the in-memory sessions only to the file they were loaded from, through its per-file queue. Rejects
+     * without writing when that file's last read failed, since the empty snapshot isn't its sessions (#2377).
+     */
+    private persist(): Promise<void> {
+        const target = this.loadedPath;
+        if (!target) return Promise.resolve();
+        if (this.loadedStoreReadError) return Promise.reject(this.loadedStoreReadError);
+        const flushedRevocations = [...(this.pendingRevocations.get(target) ?? [])];
+        const serialized = serializeSessions(this.sessions.values());
+        return this.enqueueStoreFileWork(target, async () => {
+            await this.writeStoreFile(target, serialized);
+            this.clearPendingRevocations(target, flushedRevocations);
         });
     }
 
-    /** Removes a session from memory and records it as pending until a store write succeeds. */
+    /**
+     * Writes the pending revocations of a store file that isn't loaded, or whose load failed: through its queue it
+     * reads the file and writes back only that file's own sessions without them, so no other store's sessions reach
+     * it (#2342). A read that fails again rejects without writing and keeps the revocations pending (#2377).
+     */
+    private rewriteStoreFileFromDisk(target: string): Promise<void> {
+        return this.enqueueStoreFileWork(target, async () => {
+            const stored = await this.readStoredSessions(target);
+            const revoked = [...(this.pendingRevocations.get(target) ?? [])];
+            const remaining = [...(stored?.values() ?? [])].filter((session) => !revoked.includes(session.id));
+            if (stored && remaining.length < stored.size) await this.writeStoreFile(target, serializeSessions(remaining));
+            this.clearPendingRevocations(target, revoked);
+        });
+    }
+
+    /**
+     * Sign out all's write for a store file whose read failed: its sessions are unknown, so it is replaced with an empty
+     * list through its queue. Once written, its Sign out all intent, read error and pending revocations are cleared,
+     * since none of its old sessions are left in it (#2377). A failed replacement keeps the intent for a retry (#2398).
+     */
+    private replaceUnreadableStoreFile(target: string): Promise<void> {
+        return this.enqueueStoreFileWork(target, async () => {
+            // A concurrent retry queued before an earlier replacement succeeded has nothing left to do. Writing the
+            // marker again would leave it behind if this replacement failed, blocking sign-in after a restart.
+            if (!this.signOutAllIntents.has(target)) return;
+            const marker = signOutAllMarkerPath(target);
+            // Written first, so a restart after a failed replacement or a crash still honours the intent. The
+            // replacement is what signs the sessions out, so a marker that can't be written doesn't stop it; the
+            // status reports that the intent won't survive a restart until the replacement succeeds.
+            try {
+                await this.writeStoreFile(marker, "");
+                await syncDirectory(path.dirname(marker));
+                this.signOutAllMarkerFailures.delete(target);
+            } catch {
+                this.signOutAllMarkerFailures.add(target);
+            }
+            await this.writeStoreFile(target, serializeSessions([]));
+            // The empty store must be on disk before its marker goes, or a power loss could bring the old sessions
+            // back without their intent. A failed sync keeps the intent for a retry.
+            await syncDirectory(path.dirname(target));
+            await rm(marker, { force: true });
+            // Best effort: losing the removal only leaves a marker for an already-empty store, cleared on retry.
+            await syncDirectory(path.dirname(marker)).catch(() => undefined);
+            this.signOutAllIntents.delete(target);
+            this.signOutAllMarkerFailures.delete(target);
+            this.pendingRevocations.delete(target);
+            for (const id of [...this.sessionStoreFiles.keys()]) this.forgetSessionStoreFile(id, target);
+            if (this.loadedPath === target) this.loadedStoreReadError = undefined;
+        });
+    }
+
+    private addSessionStoreFile(id: string, target: string): void {
+        let storeFiles = this.sessionStoreFiles.get(id);
+        if (!storeFiles) {
+            storeFiles = new Set();
+            this.sessionStoreFiles.set(id, storeFiles);
+        }
+        storeFiles.add(target);
+    }
+
+    private forgetSessionStoreFile(id: string, target: string): void {
+        const storeFiles = this.sessionStoreFiles.get(id);
+        if (!storeFiles) return;
+        storeFiles.delete(target);
+        if (storeFiles.size === 0) this.sessionStoreFiles.delete(id);
+    }
+
+    /** Records a session as revoked in one store file until a write of that file succeeds. */
+    private addPendingRevocation(target: string, id: string): void {
+        this.forgetSessionStoreFile(id, target);
+        let pending = this.pendingRevocations.get(target);
+        if (!pending) {
+            pending = new Set();
+            this.pendingRevocations.set(target, pending);
+        }
+        pending.add(id);
+    }
+
+    /** Removes a session from memory and records it as pending for the loaded store file until a write succeeds. */
     private removeSession(id: string): boolean {
         if (!this.sessions.delete(id)) return false;
-        const target = this.storePath?.();
-        if (target) {
-            let pending = this.pendingRevocations.get(target);
-            if (!pending) {
-                pending = new Set();
-                this.pendingRevocations.set(target, pending);
-            }
-            pending.add(id);
-        }
+        const target = this.loadedPath;
+        if (target) this.addPendingRevocation(target, id);
         return true;
     }
 
-    /** True while a sign-out removed a session from memory but its removal hasn't been saved to the store file. */
+    /**
+     * Writes every store file's pending revocations, each through its own queue: the loaded file from memory and any
+     * other file, or a loaded file whose read failed, by rewriting it from disk. A file with a Sign out all intent is
+     * replaced with an empty list instead. Rejects with the first failure once all writes have settled.
+     */
+    private async writePendingRevocations(): Promise<void> {
+        const targets = new Set([...this.pendingRevocations.keys(), ...this.signOutAllIntents]);
+        const results = await Promise.allSettled([...targets].map((target) => {
+            if (this.signOutAllIntents.has(target)) return this.replaceUnreadableStoreFile(target);
+            return target === this.loadedPath && !this.loadedStoreReadError
+                ? this.persist()
+                : this.rewriteStoreFileFromDisk(target);
+        }));
+        const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+        if (failure) throw failure.reason;
+    }
+
+    /** The read error of the active store file's last load, while its sessions are unknown; undefined once a read succeeds. */
+    activeStoreReadError(): RemoteSessionStoreUnreadableError | undefined {
+        return this.loadedStoreReadError;
+    }
+
+    /**
+     * True while a sign-out removed a session from memory but its removal hasn't been saved to its store file, or a
+     * Sign out all hasn't replaced a store file it couldn't read.
+     */
     hasPendingRevocations(): boolean {
-        const target = this.storePath?.();
-        return target !== undefined && (this.pendingRevocations.get(target)?.size ?? 0) > 0;
+        return this.pendingRevocations.size > 0 || this.signOutAllIntents.size > 0;
+    }
+
+    /** True while a Sign out all hasn't replaced a store file and couldn't write the marker that keeps it after a restart. */
+    hasSignOutAllNotDurable(): boolean {
+        return this.signOutAllMarkerFailures.size > 0;
     }
 
     private isSessionExpired(session: StoredSession, nowMs = this.now()): boolean {
@@ -458,6 +658,7 @@ export class RemoteAccessStore {
         userAgent: string | string[] | undefined,
     ): Promise<{ session: RemoteSessionSummary; cookieValue: string }> {
         await this.ensureLoaded();
+        if (this.loadedStoreReadError) throw this.loadedStoreReadError;
         this.prune(currentPasswordFingerprint);
         if (this.sessions.size >= MAX_ACTIVE_SESSIONS) {
             const oldest = [...this.sessions.values()].sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt))[0];
@@ -481,6 +682,7 @@ export class RemoteAccessStore {
             lastPersistedSeenMs: nowMs,
         };
         this.sessions.set(id, stored);
+        if (this.loadedPath) this.addSessionStoreFile(id, this.loadedPath);
         await this.persist();
         return { session: toSummary(stored), cookieValue: `${id}.${secret}` };
     }
@@ -513,30 +715,50 @@ export class RemoteAccessStore {
     }
 
     /**
-     * Revokes one session. Also writes any revocations an earlier failed write left pending, even when
-     * this session is already gone from memory, so a retry only succeeds once they are on disk.
+     * Revokes one session in every store file it was loaded from or created in, even after a workspace or bundle
+     * switch made another store file active. Also writes any revocations an earlier failed write left pending,
+     * even when this session is already gone, so a retry only succeeds once they are on disk. An active store file
+     * whose read failed may hold the session too, so it is rewritten from disk, or the revocation fails (#2377).
      */
     async revokeSession(id: string): Promise<boolean> {
         this.destroySessionResponses(id);
         await this.ensureLoaded();
-        const removed = this.removeSession(id);
+        const sessionStoreFiles = [...(this.sessionStoreFiles.get(id) ?? [])];
+        const removed = this.removeSession(id) || sessionStoreFiles.length > 0;
+        for (const storeFile of sessionStoreFiles) this.addPendingRevocation(storeFile, id);
+        if (this.loadedPath && this.loadedStoreReadError) this.addPendingRevocation(this.loadedPath, id);
         this.destroySessionResponses(id);
-        if (removed || this.hasPendingRevocations()) await this.persist();
+        await this.writePendingRevocations();
         return removed;
     }
 
+    /**
+     * Revokes every session in every store file this process has loaded or created sessions in, not only the active
+     * one. An active store file that can't be read is replaced with an empty list, since its unknown sessions are all
+     * meant to be signed out; only a failed replacement rejects, and its intent stays until a retry replaces it (#2377,
+     * #2398).
+     */
     async revokeAll(): Promise<void> {
         this.destroyActiveResponses();
         await this.ensureLoaded();
+        // Decide on this load's result: a concurrent request's retry can clear the read error before the writes below,
+        // but this process never knew the file's sessions, so only replacing it signs them out.
+        if (this.loadedPath && this.loadedStoreReadError) this.signOutAllIntents.add(this.loadedPath);
         for (const id of [...this.sessions.keys()]) this.removeSession(id);
+        for (const [id, storeFiles] of [...this.sessionStoreFiles]) {
+            for (const storeFile of [...storeFiles]) this.addPendingRevocation(storeFile, id);
+        }
         this.destroyActiveResponses();
-        if (this.hasPendingRevocations()) await this.persist();
+        await this.writePendingRevocations();
     }
 
-    /** Writes revocations that an earlier failed write left pending; resolves only once they are on disk. */
+    /**
+     * Writes revocations that an earlier failed write left pending in any store file, and retries Sign out all's
+     * replacement of any it couldn't replace; resolves only once they are on disk.
+     */
     async flushPendingRevocations(): Promise<void> {
         await this.ensureLoaded();
-        if (this.hasPendingRevocations()) await this.persist();
+        await this.writePendingRevocations();
     }
 
     checkRateLimit(clientKey: string): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
@@ -615,6 +837,51 @@ export class RemoteAccessStore {
     clearRateLimit(clientKey: string): void {
         this.failedByClient.delete(clientKey);
     }
+}
+
+/** Marks beside a store file that Sign out all still has to replace it, so the intent survives a restart (#2398). */
+function signOutAllMarkerPath(target: string): string {
+    return `${target}.sign-out-all`;
+}
+
+/**
+ * True when a Sign out all marker is beside the store file. A marker that isn't a regular file isn't one this app wrote,
+ * so the store reads as unreadable with that cause rather than keeping an intent; a directory there also stops Sign out
+ * all from removing it (#2398).
+ */
+async function hasSignOutAllMarker(target: string): Promise<boolean> {
+    const marker = signOutAllMarkerPath(target);
+    let isFile: boolean;
+    try {
+        isFile = (await lstat(marker)).isFile();
+    } catch (error) {
+        if (errnoCode(error) === "ENOENT") return false;
+        throw new RemoteSessionStoreUnreadableError(error);
+    }
+    if (isFile) return true;
+    throw new RemoteSessionStoreUnreadableError(Object.assign(
+        new Error(`The Sign out all marker ${marker} isn't a regular file.`),
+        { code: "remote_sign_out_all_marker_not_file" },
+    ));
+}
+
+/** Flushes a folder's entries, so a rename into it survives a power loss; Windows can't open a folder to sync it. */
+async function syncDirectory(directory: string): Promise<void> {
+    if (process.platform === "win32") return;
+    const handle = await open(directory, "r");
+    try {
+        await handle.sync();
+    } finally {
+        await handle.close();
+    }
+}
+
+function serializeSessions(sessions: Iterable<StoredSession>): string {
+    return JSON.stringify(
+        [...sessions].map(({ id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint }) => ({
+            id, device, createdAt, lastSeenAt, expiresAt, secretHash, passwordFingerprint,
+        })),
+    );
 }
 
 function isStoredSession(value: unknown): value is StoredSession {

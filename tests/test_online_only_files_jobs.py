@@ -273,9 +273,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         assert body["error"]["code"] == "file_online_only"
         assert "sample.bam.bai" in body["error"]["message"]
 
-        # 3. Direct submission with ?allow_online_only=1 is admitted.
+        # 3. Direct submission approving the listed files is admitted.
         status, submitted = _http_json(
-            f"{base}/v1/ops/info?allow_online_only=1&wait=5",
+            f"{base}/v1/ops/info?allow_online_only=1&wait=5"
+            f"&online_only_digest={body['online_only']['digest']}",
             token,
             body={"input": str(bam), "outdir": str(outdir)},
         )
@@ -295,9 +296,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         assert rerun_err["error"]["code"] == "file_online_only"
         assert "sample.bam" in rerun_err["error"]["message"]
 
-        # 5. Rerun with ?offline=1&allow_online_only=1 succeeds.
+        # 5. Rerun approving the listed files succeeds.
         status, rerun_ok = _http_json(
-            f"{base}/v1/jobs/{job_id}/rerun?offline=1&allow_online_only=1",
+            f"{base}/v1/jobs/{job_id}/rerun?offline=1&allow_online_only=1"
+            f"&online_only_digest={rerun_err['online_only']['digest']}",
             token,
         )
         assert status == 202
@@ -357,6 +359,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": "ref.dict",
+            "onlineOnlyPaths": [str(dict_file)],
         }
         assert dict_attempts == []
 
@@ -375,10 +378,12 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
             "fileName": "ref.fa",
+            "onlineOnlyPaths": [str(fasta)],
         }
         assert fasta_attempts == []
 
-    # Online-only .fai (even when the whole reference bundle is online-only) must not be read.
+    # Online-only .fai (even when the whole reference bundle is online-only) must not
+    # be read; the problem names all three so one approval covers them.
     with monkeypatch.context() as mp:
         _patch_cloud_stats(
             mp,
@@ -390,6 +395,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         fai_attempts = _forbid_reads(mp, {fai, dict_file, fasta})
         assert module.resolve_reference(str(bam), str(config)) == {
             "problem": "trackOnlineOnly",
-            "fileName": "ref.fa.fai",
+            "fileName": "ref.fa.fai, ref.fa, ref.dict",
+            "onlineOnlyPaths": [str(fai), str(fasta), str(dict_file)],
         }
         assert fai_attempts == []

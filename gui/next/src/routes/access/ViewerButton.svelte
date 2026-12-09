@@ -2,7 +2,7 @@
   import { ScanLine } from "@lucide/svelte";
   import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { accessText } from "./text.ts";
-  import type { OpenViewer, ViewerEntry } from "./viewer.ts";
+  import { approveOnlineOnlyTrack, type OpenViewer, type ViewerEntry } from "./viewer.ts";
 
   let {
     entry,
@@ -37,12 +37,12 @@
   title={label ? entry.name : undefined}
   onclick={(event) => trigger(event.currentTarget)}
 >
-  <ScanLine size={15} aria-hidden="true" />{label ?? t.view}
+  <ScanLine size={16} aria-hidden="true" />{label ?? t.view}
 </button>
 {#if entry.file?.status === "online_only"}
   <OnlineOnlyDialog
     bind:dialog
     name={entry.name}
-    confirm={() => opener && open({ ...entry, confirmOnlineOnly: true }, opener)}
+    confirm={() => opener && open(approveOnlineOnlyTrack(entry), opener)}
   />
 {/if}

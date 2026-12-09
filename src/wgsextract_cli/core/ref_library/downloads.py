@@ -18,7 +18,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.atomic_output import publication_lock
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publication_lock,
+    publish_output_set,
+)
 from wgsextract_cli.core.cancellable_http import cancellable_http, http_response
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.dev_download_cache import (
@@ -35,6 +39,11 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.pinned_folder import (
+    StagedPathError,
+    open_staged,
+    require_held,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from . import segmented
@@ -44,11 +53,12 @@ from .download_manifest import (
     manifest_path,
     publish_first_use,
     recorded_sha256,
+    stream_digest,
     warn_unpinned,
 )
 from .download_resume import bind_single_partial, read_source, write_source
 from .download_sha256 import checksum_filename, verify_sha256
-from .segmented import range_start
+from .segmented import PARTIAL_LABEL, range_start
 
 
 class CancelEvent(Protocol):
@@ -410,40 +420,73 @@ def _download_file(
         return True
 
     def commit(path: str, revision: segmented.Revision) -> bool:
-        if expected_sha256 is not None and not verify_sha256(
-            path,
-            expected_sha256,
-            repair=lambda pin: repair_bgzf(path, url, revision, pin, cancel_event),
-            filename=dest_path.name,
+        # A linked partial is refused before it is hashed, repaired or published.
+        # It stays open from its checks through publication, so a file swapped
+        # in at its name can't reuse its inode number and is refused. A caller's
+        # verify_checksum still reads it by name. Its own publication scope
+        # releases the lock guards next to dest_path before it returns, so a
+        # caller can remove a temporary destination folder on Windows.
+        with (
+            output_publication_scope(),
+            open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged,
         ):
-            return False
-        if verify_checksum is not None:
-            try:
-                verify_checksum(Path(path))
-            except WGSExtractError as exc:
-                Path(path).unlink(missing_ok=True)
-                raise DownloadChecksumError(str(exc)) from exc
-        elif expected_sha256 is None:
-            try:
-                publish_first_use(
-                    manifest_for,
-                    dest_path,
-                    Path(path),
-                    url,
-                    revision.shown_etag or revision.etag,
-                    cancel_event,
-                    refresh=refresh,
-                    warn_on_record=warn_on_record,
-                )
-            except ManifestMismatch as exc:
-                logging.error(
-                    "Download verification failed: %s",
-                    redact_urls(str(exc), sources=(url,)),
-                )
+            held = os.fstat(staged.fileno())
+            if held.st_nlink != 1:
+                raise StagedPathError(f"{PARTIAL_LABEL} ({path}) has another hard link")
+            if expected_sha256 is not None and not verify_sha256(
+                path,
+                expected_sha256,
+                repair=lambda pin: repair_bgzf(
+                    path, url, revision, pin, cancel_event, held=held
+                ),
+                filename=dest_path.name,
+                opened=staged,
+            ):
                 return False
+            if verify_checksum is not None:
+                try:
+                    verify_checksum(Path(path))
+                except WGSExtractError as exc:
+                    # Closed first: Windows can't remove a file open without
+                    # delete sharing.
+                    staged.close()
+                    Path(path).unlink(missing_ok=True)
+                    raise DownloadChecksumError(str(exc)) from exc
+            elif expected_sha256 is None:
+                digest = stream_digest(staged, cancel_event, name=dest_path.name)
+                require_published = require_held(
+                    staged, path, dest_path, label=PARTIAL_LABEL
+                )
+                try:
+                    publish_first_use(
+                        manifest_for,
+                        dest_path,
+                        Path(path),
+                        url,
+                        revision.shown_etag or revision.etag,
+                        cancel_event,
+                        digest=digest,
+                        require_published=require_published,
+                        refresh=refresh,
+                        warn_on_record=warn_on_record,
+                    )
+                except ManifestMismatch as exc:
+                    logging.error(
+                        "Download verification failed: %s",
+                        redact_urls(str(exc), sources=(url,)),
+                    )
+                    return False
+                return True
+            # Under the lock on dest_path, a refused file is moved back and the
+            # previous dest_path restored.
+            publish_output_set(
+                {Path(path): dest_path},
+                finalize=require_held(staged, path, dest_path, label=PARTIAL_LABEL),
+                preserve_permissions=False,
+                allow_empty=True,
+                retain_staged_on_error=True,
+            )
             return True
-        Path(path).replace(dest_path)
-        return True
 
     # A large file over several connections (servers that cap each one), unless
     # an earlier single-connection attempt left a partial to resume.
@@ -647,7 +690,13 @@ def _urllib_download(
                         "starting from scratch."
                     )
                     initial_size = 0
-                with open(partial_dest, "wb" if whole else "ab") as f:
+                start = os.O_TRUNC if whole else os.O_APPEND
+                with open_staged(
+                    partial_dest,
+                    os.O_WRONLY | os.O_CREAT | start,
+                    "wb" if whole else "ab",
+                    label=PARTIAL_LABEL,
+                ) as f:
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
                         write_source(url, partial_path, served)

@@ -67,7 +67,7 @@ test(
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const initialPng = solidPng(48, [34, 118, 165]);
-    const uploadedPng = solidPng(48, [48, 152, 108]);
+    const largeUploadedPng = solidPng(320, [48, 152, 108]);
     const fakeHeic = Buffer.from([
       0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66,
       0x31, 0x68, 0x65, 0x69, 0x63,
@@ -83,7 +83,8 @@ test(
     let currentPhotoBytes = initialPng;
     let uploadCalls = 0;
     let deleteCalls = 0;
-    let failInitialGetOnce = true;
+    const failedInitialSizes = new Set();
+    const requestedSizes = [];
     let failDeleteOnce = true;
     let pendingUploadGate = null;
     let pendingDeleteGate = null;
@@ -149,8 +150,10 @@ test(
           await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "No photo" } } });
           return;
         }
-        if (failInitialGetOnce) {
-          failInitialGetOnce = false;
+        const sizeParam = new URL(route.request().url()).searchParams.get("size") ?? "full";
+        requestedSizes.push(sizeParam);
+        if (!failedInitialSizes.has(sizeParam)) {
+          failedInitialSizes.add(sizeParam);
           await route.fulfill({ status: 503, json: { error: { code: "busy", message: "Temporary failure" } } });
           return;
         }
@@ -247,16 +250,21 @@ test(
     await page.getByRole("button", { name: "Choose photo…" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Remove photo" }).count(), 0);
 
-    // Upload a photo -> sends POST, updates avatar, reveals Remove photo.
+    // Upload a large 320x320 photo -> sends POST, updates avatar, reveals Remove photo,
+    // and requests 64 px (sidebar) and 256 px (header) thumbnails bounded by canvas fallback.
     await page.locator("header.person-heading input[type=file]").setInputFiles({
       name: "portrait.png",
       mimeType: "image/png",
-      buffer: uploadedPng,
+      buffer: largeUploadedPng,
     });
     await page.getByRole("button", { name: "Remove photo" }).waitFor();
     assert.equal(uploadCalls, 1);
     await headerImg.waitFor();
     await sidebarImg.waitFor();
+    assert.ok(requestedSizes.includes("64"), "sidebar avatar requests size=64");
+    assert.ok(requestedSizes.includes("256"), "header avatar requests size=256");
+    assert.equal(await sidebarImg.evaluate((img) => img.naturalWidth <= 64 && img.naturalHeight <= 64), true);
+    assert.equal(await headerImg.evaluate((img) => img.naturalWidth <= 256 && img.naturalHeight <= 256), true);
 
     // Library summary rows and All files headers render Avatar photos for Ada and initials for Grace.
     await page.locator('nav.sidebar a.nav[href="/next/"]').click();
@@ -294,7 +302,7 @@ test(
     await page.locator("header.person-heading input[type=file]").setInputFiles({
       name: "slow-fail.png",
       mimeType: "image/png",
-      buffer: uploadedPng,
+      buffer: largeUploadedPng,
     });
     await uploadStarted.promise;
     await page.getByRole("button", { name: "Saving photo…" }).waitFor();

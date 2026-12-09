@@ -52,7 +52,7 @@ _ANNOTATION_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "alphamissense": (".tsv.gz",),
     "pharmgkb": (".tsv.gz", ".vcf.gz"),
 }
-_GNOMAD_RELEASE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+GNOMAD_RELEASE_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "2.1.1": (".vcf.bgz", ".vcf.gz"),
     "4.1": (".tsv.gz",),
 }
@@ -93,7 +93,7 @@ def _annotation_file(
 ) -> Path | None:
     prefix = stem or key
     if key == "gnomad" and release is not None:
-        extensions = _GNOMAD_RELEASE_EXTENSIONS.get(release)
+        extensions = GNOMAD_RELEASE_EXTENSIONS.get(release)
         if extensions is None:
             raise UsageError(f"Unsupported gnomAD release: {release!r}.")
     else:

@@ -326,7 +326,7 @@ test(
     assert.equal(attempts, 0);
     await remove.click();
     await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
-    await page.getByText(/The server refused removal/).waitFor();
+    await page.getByText(/Couldn’t remove this reference/).waitFor();
     await remove.click();
     await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
     await page.getByText("GRCh37 primary assembly removed.").waitFor();
@@ -409,7 +409,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
   const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
-  await page.getByText("This download source isn’t supported in Next.").waitFor();
+  await page.getByText("This download source isn’t supported here.").waitFor();
   assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 0);
   await review.click();
   await dialog.getByText("https://public.example", { exact: true }).waitFor();
@@ -760,7 +760,7 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
     await nav.getByRole("link", { name: "Reference genomes", exact: true }).waitFor();
     await nav.getByRole("link", { name: "Reference data", exact: true }).waitFor();
-    await nav.getByRole("link", { name: "Tools", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Installed programs", exact: true }).waitFor();
     assert.equal(
       await nav.getByRole("link", { name: "Reference genomes", exact: true }).getAttribute("aria-current"),
       "page"
@@ -791,6 +791,8 @@ test(
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     const t2tRow = genomesTable.getByRole("row", { name: /T2T-CHM13 v2\.0/ });
     await t2tRow.getByRole("progressbar").waitFor();
+    await t2tRow.getByText("400 MB of 1 GB transferred · About 30 sec left in this step").waitFor();
+    assert.equal(await page.getByRole("progressbar").count(), 1);
     await t2tRow.getByRole("button", { name: "Stop job…" }).click();
     await page.getByRole("dialog", { name: "Stop this download?" }).getByRole("button", { name: "Stop job" }).click();
     await t2tRow.getByRole("button", { name: /Download 1 GB for T2T-CHM13/ }).waitFor();
@@ -831,10 +833,13 @@ test(
     await dataTable.getByRole("row", { name: /ClinVar/ }).waitFor();
     assert.equal(await dataTable.getByRole("row", { name: /Gene maps/ }).count(), 0);
 
-    await nav.getByRole("link", { name: "Tools", exact: true }).click();
-    await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Installed programs", exact: true }).click();
+    await page.getByRole("heading", { name: "Installed programs", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
-    assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
+    assert.equal(
+      await nav.getByRole("link", { name: "Installed programs", exact: true }).getAttribute("aria-current"),
+      "page"
+    );
     await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
     await assertMainFits(page);
 
@@ -842,7 +847,7 @@ test(
     for (const [hash, title] of [
       ["references/genomes", "Reference genomes"],
       ["references/data", "Reference data"],
-      ["tools/programs", "Tools"],
+      ["tools/programs", "Installed programs"],
     ]) {
       await page.goto(`${url}/next/${hash}`);
       await page.getByRole("heading", { name: title, exact: true }).waitFor();
@@ -891,6 +896,13 @@ test(
         cadd: { hg38: { installed: false }, hg19: { installed: true, file: `${library}/downloads/cadd_hg19.tsv.gz` } },
         spliceai: { hg38: { installed: false }, hg19: { installed: false } },
         pharmgkb: { hg38: { installed: true, file: `${library}/downloads/pharmgkb_hg38.tsv.gz` } },
+      },
+      gnomadReleases: {
+        "2.1.1": {
+          hg38: { installed: true, file: `${library}/downloads/gnomad_hg38.vcf.bgz` },
+          hg19: { installed: false, file: "" },
+        },
+        4.1: { hg38: { installed: false, file: "" } },
       },
       resourceSizes: { clinvar: 205_000_000, cadd: 86_000_000_000, ancestry: 16_200_000 },
       bootstrap: {
@@ -964,10 +976,10 @@ test(
     await clinvarRow.locator("summary", { hasText: /^Details$/ }).click();
     assert.match(await clinvarRow.innerText(), /NCBI ClinVar|Public domain/);
 
-    // Bootstrap direct update goes through consent disclosure before starting.
-    const bootstrapRow = table.getByRole("row", { name: /Bootstrap support files/ });
-    await bootstrapRow.getByRole("button", { name: "Update Bootstrap support files…" }).click();
-    const bootstrapDialog = page.getByRole("dialog", { name: "Download Bootstrap support files?" });
+    // Starter reference files direct update goes through consent disclosure before starting.
+    const bootstrapRow = table.getByRole("row", { name: /Starter reference files/ });
+    await bootstrapRow.getByRole("button", { name: "Update Starter reference files…" }).click();
+    const bootstrapDialog = page.getByRole("dialog", { name: "Download Starter reference files?" });
     await bootstrapDialog.getByText("https://fixtures.invalid", { exact: true }).waitFor();
     assert.equal(downloadCalls.length, 1);
     assert.equal(downloadCalls[0].id, "bootstrap");
@@ -989,28 +1001,30 @@ test(
       options: { build: "hg38", release: "2.1.1" },
       action: "verify",
     });
+    // #2247: with only v2.1.1 installed, v4.1 offers Install, not Verify, Remove or Update.
     await gnomadSelect.selectOption("4.1");
-    await gnomadRow.getByRole("button", { name: "Verify gnomAD allele frequencies · v4.1 · GRCh38" }).click();
-    assert.deepEqual(resourceCalls.at(-1), {
-      resource: "gnomad",
-      expected: library,
-      options: { build: "hg38", release: "4.1" },
-      action: "verify",
-    });
-    await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v4.1…" }).click();
+    await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click();
     const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" });
     assert.match(await gnomadDialog.innerText(), /900 GB/);
     assert.deepEqual(downloadCalls.at(-1), { kind: "resource", id: "gnomad", options: { release: "4.1" } });
     await gnomadDialog.getByRole("button", { name: "Cancel" }).click();
     await gnomadDialog.waitFor({ state: "hidden" });
-    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v4.1" }).click();
-    const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v4.1?" });
-    await gnomadConfirm.getByRole("button", { name: "Remove gnomAD allele frequencies · v4.1" }).click();
+    assert.deepEqual(
+      await gnomadRow
+        .getByRole("button", { name: /v4\.1/ })
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent)),
+      ["Install gnomAD allele frequencies · v4.1…"]
+    );
+    await gnomadSelect.selectOption("2.1.1");
+    await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v2.1.1…" }).waitFor();
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click();
+    const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v2.1.1?" });
+    await gnomadConfirm.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).click();
     await gnomadConfirm.waitFor({ state: "hidden" });
     assert.deepEqual(resourceCalls.at(-1), {
       resource: "gnomad",
       expected: library,
-      options: { release: "4.1" },
+      options: { release: "2.1.1" },
       action: "remove",
       confirmed: true,
     });

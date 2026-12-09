@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import ExitStack
 from email.message import Message
 from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from wgsextract_cli.core.person_photo import (
     ALLOWED_EXTENSIONS,
@@ -21,9 +22,24 @@ from wgsextract_cli.core.person_photo import (
     sniff_image_type,
     write_person_photo,
 )
+from wgsextract_cli.core.photo_thumbnails import (
+    THUMBNAIL_SIZES,
+    generate_thumbnail,
+    has_thumbnail_encoder,
+    invalidate_person_thumbnails,
+    read_cached_thumbnail,
+    remember_thumbnail_decode_failure,
+    thumbnail_cache_dir,
+    thumbnail_decode_failed,
+    write_cached_thumbnail,
+)
 
 from .http_request import body_length, read_request_body
-from .library_browse import canonical_library_scope
+from .library_browse import (
+    canonical_library_scope,
+    require_local_library_edit,
+    state_dir_in_library_roots,
+)
 from .operations import PathGuard, RequestError
 from .viewer_files import CHUNK_BYTES
 
@@ -55,27 +71,7 @@ def require_photo_upload_headers(headers: Message[str, str]) -> None:
 
 
 def _check_mutation_access(http: Handler, query: dict[str, list[str]]) -> None:
-    server = http.server
-    if not server.loopback:
-        raise RequestError(
-            403, "library_read_only", "Photo edits require a local server."
-        )
-    if not server.token:
-        raise RequestError(401, "unauthorized", "Photo edits require a server token.")
-    state = canonical_library_scope(
-        PathGuard([server.library_registry.path.parent])
-    ).roots[0]
-    if any(
-        canonical_library_scope(guard).allows(state)
-        for guard in (server.guard, server.browse_guard)
-    ):
-        raise RequestError(
-            403,
-            "library_read_only",
-            "Photo edits need state outside the genome folders.",
-        )
-    if query:
-        raise RequestError(400, "usage", "Photo edits do not accept query parameters.")
+    require_local_library_edit(http, query, subject="Photo edits")
 
 
 def _resolve_person_folder(
@@ -83,8 +79,7 @@ def _resolve_person_folder(
 ) -> tuple[Path, str, PathGuard]:
     server = http.server
     guard = canonical_library_scope(server.guard)
-    with server.library_registry.lock:
-        registry = server.library_registry._read()
+    registry = server.library_registry.read_registry()
     edit = registry.people.get(person_id, {})
     if edit.get("removed"):
         raise RequestError(404, "not_found", "This person is no longer available.")
@@ -150,18 +145,108 @@ def serve_person_photo(
         http.abort_response()
 
 
+def _parse_photo_query(query: dict[str, list[str]]) -> int | None:
+    if not query:
+        return None
+    if set(query) - {"v", "size"}:
+        raise RequestError(
+            400, "usage", "Expected only optional cache-buster (v) and size parameters."
+        )
+    if "v" in query and len(query["v"]) != 1:
+        raise RequestError(400, "usage", "Expected at most one cache-buster parameter.")
+    if "size" not in query:
+        return None
+    if len(query["size"]) != 1:
+        raise RequestError(400, "usage", "Expected at most one thumbnail size.")
+    raw_size = query["size"][0]
+    if raw_size not in {str(size) for size in THUMBNAIL_SIZES}:
+        raise RequestError(400, "usage", "Thumbnail size must be 64 or 256.")
+    return int(raw_size)
+
+
+def _send_not_modified(http: Handler, etag: str, last_modified: str) -> None:
+    http.send_response(304)
+    http.send_header("ETag", etag)
+    http.send_header("Last-Modified", last_modified)
+    http.send_header("Cache-Control", _CACHE_CONTROL)
+    http.send_header("X-Content-Type-Options", "nosniff")
+    http.end_headers()
+
+
+def _is_not_modified(http: Handler, etag: str, mtime: float) -> bool:
+    if_none_match = http.headers.get("If-None-Match")
+    if if_none_match is not None:
+        return _etag_matches(if_none_match, etag)
+    return _not_modified_since(http.headers.get("If-Modified-Since"), mtime)
+
+
+def _send_photo_headers(
+    http: Handler,
+    media_type: str,
+    content_length: int,
+    etag: str,
+    last_modified: str,
+) -> None:
+    http.send_response(200)
+    http.send_header("Content-Type", media_type)
+    http.send_header("Content-Length", str(content_length))
+    http.send_header("X-Content-Type-Options", "nosniff")
+    http.send_header("Cache-Control", _CACHE_CONTROL)
+    http.send_header("ETag", etag)
+    http.send_header("Last-Modified", last_modified)
+    http.end_headers()
+
+
+def _read_verified_photo_bytes(
+    file: BinaryIO,
+    descriptor: int,
+    size: int,
+    version: tuple[int, int, int, int, int],
+) -> bytes:
+    file.seek(0)
+    data = file.read(size + 1)
+    if len(data) != size or _file_version(os.fstat(descriptor)) != version:
+        raise RequestError(
+            409,
+            "file_changed",
+            "Person photo changed while reading; try again.",
+        )
+    return data
+
+
+def _send_photo_bytes(
+    http: Handler,
+    media_type: str,
+    data: bytes,
+    etag: str,
+    mtime: float,
+    last_modified: str,
+) -> None:
+    if _is_not_modified(http, etag, mtime):
+        _send_not_modified(http, etag, last_modified)
+        return
+    _send_photo_headers(http, media_type, len(data), etag, last_modified)
+    if http.command != "HEAD":
+        http.wfile.write(data)
+
+
 def _serve_person_photo(
     http: Handler, person_id: str, query: dict[str, list[str]]
 ) -> None:
-    if query and (set(query) != {"v"} or len(query["v"]) != 1):
-        raise RequestError(400, "usage", "Expected at most one cache-buster parameter.")
+    thumb_size = _parse_photo_query(query)
     owner, person_name, guard = _resolve_person_folder(http, person_id)
     detected = detect_person_photo(owner, person_name=person_name, allowed=guard.allows)
     if detected is None or detected.path.parent != owner:
         raise RequestError(404, "not_found", "No photo found for this person.")
 
     try:
-        with open_person_photo(owner, detected, allowed=guard.allows) as (file, info):
+        # Release the photo handle before sending final response bytes or
+        # aborting so Windows callers can delete or rename the folder right
+        # after the HTTP response completes without hitting WinError 32.
+        with ExitStack() as stack:
+            file, info = stack.enter_context(
+                open_person_photo(owner, detected, allowed=guard.allows)
+            )
             descriptor = file.fileno()
             head = file.read(SNIFF_BYTES)
             media_type = sniff_image_type(head)
@@ -178,46 +263,92 @@ def _serve_person_photo(
                     "file_changed",
                     "Person photo changed while reading; try again.",
                 )
-            etag = f'"{photo_etag(info)}"'
+            raw_etag = photo_etag(info)
             last_modified = formatdate(info.st_mtime, usegmt=True)
 
-            if_none_match = http.headers.get("If-None-Match")
-            not_modified = (
-                _etag_matches(if_none_match, etag)
-                if if_none_match is not None
-                else _not_modified_since(
-                    http.headers.get("If-Modified-Since"), info.st_mtime
+            if thumb_size is not None:
+                cache_root = thumbnail_cache_dir(
+                    http.server.library_registry.path.parent
                 )
-            )
-            if not_modified:
-                http.send_response(304)
-                http.send_header("ETag", etag)
-                http.send_header("Last-Modified", last_modified)
-                http.send_header("Cache-Control", _CACHE_CONTROL)
-                http.send_header("X-Content-Type-Options", "nosniff")
-                http.end_headers()
+                thumb = read_cached_thumbnail(
+                    cache_root, person_id, raw_etag, thumb_size
+                )
+                if thumb is not None:
+                    stack.close()
+                    _send_photo_bytes(
+                        http,
+                        thumb.media_type,
+                        thumb.data,
+                        f'"{raw_etag}-t{thumb_size}"',
+                        info.st_mtime,
+                        last_modified,
+                    )
+                    return
+                if has_thumbnail_encoder() and not thumbnail_decode_failed(raw_etag):
+                    raw_bytes = _read_verified_photo_bytes(
+                        file, descriptor, info.st_size, version
+                    )
+                    stack.close()
+                    thumb = generate_thumbnail(raw_bytes, thumb_size)
+                    if thumb is None:
+                        remember_thumbnail_decode_failure(raw_etag)
+                        _send_photo_bytes(
+                            http,
+                            media_type,
+                            raw_bytes,
+                            f'"{raw_etag}"',
+                            info.st_mtime,
+                            last_modified,
+                        )
+                        return
+                    if not state_dir_in_library_roots(http.server):
+                        # Like edits, GETs never write into shared genome folders.
+                        write_cached_thumbnail(
+                            cache_root, person_id, raw_etag, thumb_size, thumb
+                        )
+                    _send_photo_bytes(
+                        http,
+                        thumb.media_type,
+                        thumb.data,
+                        f'"{raw_etag}-t{thumb_size}"',
+                        info.st_mtime,
+                        last_modified,
+                    )
+                    return
+
+            etag = f'"{raw_etag}"'
+            if _is_not_modified(http, etag, info.st_mtime):
+                stack.close()
+                _send_not_modified(http, etag, last_modified)
                 return
 
-            http.send_response(200)
-            http.send_header("Content-Type", media_type)
-            http.send_header("Content-Length", str(info.st_size))
-            http.send_header("X-Content-Type-Options", "nosniff")
-            http.send_header("Cache-Control", _CACHE_CONTROL)
-            http.send_header("ETag", etag)
-            http.send_header("Last-Modified", last_modified)
-            http.end_headers()
             if http.command == "HEAD":
+                stack.close()
+                _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
                 return
 
+            if info.st_size <= CHUNK_BYTES:
+                data = _read_verified_photo_bytes(
+                    file, descriptor, info.st_size, version
+                )
+                stack.close()
+                _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
+                http.wfile.write(data)
+                return
+
+            _send_photo_headers(http, media_type, info.st_size, etag, last_modified)
             file.seek(0)
             remaining = info.st_size
             while remaining:
                 chunk = file.read(min(CHUNK_BYTES, remaining))
                 if not chunk or _file_version(os.fstat(descriptor)) != version:
+                    stack.close()
                     http.abort_response()
                     return
-                http.wfile.write(chunk)
                 remaining -= len(chunk)
+                if remaining == 0:
+                    stack.close()
+                http.wfile.write(chunk)
     except FileNotFoundError:
         raise RequestError(
             404, "not_found", "No photo found for this person."
@@ -261,6 +392,9 @@ def upload_person_photo(
         raise RequestError(
             500, "io_error", f"Could not save person photo: {error.strerror or error}"
         ) from None
+    invalidate_person_thumbnails(
+        thumbnail_cache_dir(http.server.library_registry.path.parent), match["id"]
+    )
     http._send_json(200, {"avatar": saved.to_wire()})
 
 
@@ -279,6 +413,9 @@ def delete_person_photo(
         raise RequestError(
             500, "io_error", f"Could not remove person photo: {error.strerror or error}"
         ) from None
+    invalidate_person_thumbnails(
+        thumbnail_cache_dir(http.server.library_registry.path.parent), match["id"]
+    )
     next_photo = detect_person_photo(
         owner, person_name=person_name, allowed=guard.allows
     )
@@ -308,6 +445,12 @@ def person_photo_openapi(
         "required": False,
         "schema": {"type": "string"},
     }
+    size_param = {
+        "name": "size",
+        "in": "query",
+        "required": False,
+        "schema": {"type": "integer", "enum": sorted(THUMBNAIL_SIZES)},
+    }
     image_content = {
         media_type: {"schema": {"type": "string", "format": "binary"}}
         for media_type in sorted(set(ALLOWED_EXTENSIONS.values()))
@@ -320,7 +463,7 @@ def person_photo_openapi(
         "get": {
             "operationId": "get_person_photo",
             "summary": "Read the detected photo for a person",
-            "parameters": [id_param, cache_param],
+            "parameters": [id_param, cache_param, size_param],
             "responses": {
                 "200": {
                     "description": "The detected image bytes",
@@ -333,7 +476,7 @@ def person_photo_openapi(
         "head": {
             "operationId": "head_person_photo",
             "summary": "Check cache validators and type of a person's photo",
-            "parameters": [id_param, cache_param],
+            "parameters": [id_param, cache_param, size_param],
             "responses": {
                 "200": {"description": "Photo metadata headers"},
                 "304": {"description": "Not Modified"},

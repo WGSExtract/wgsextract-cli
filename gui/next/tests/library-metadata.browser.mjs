@@ -320,8 +320,8 @@ test(
     await page.getByRole("button", { name: "Unlist 2 files…" }).click();
     await batchDialog.getByRole("button", { name: "Unlist files" }).click();
     await page.getByText("Unlisted 2 files.").waitFor();
-    assert.equal(await page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" }).count(), 0);
-    assert.equal(await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).count(), 0);
+    await page.locator(".source-files > li").filter({ hasText: "alice_realigned.bam" }).waitFor({ state: "detached" });
+    await page.locator(".source-files > li").filter({ hasText: "alice_calls.vcf.gz" }).waitFor({ state: "detached" });
 
     // 5. Remove person with separate explicit confirmed deletion of generated outputs.
     await page.getByRole("button", { name: "Rename, notes, remove" }).click();
@@ -350,7 +350,7 @@ test(
     // Lab file remains unassigned and untouched; generated file is gone.
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
     await unassignedRegion.getByText("alice.cram").waitFor();
-    assert.equal(await unassignedRegion.getByText("alice_VarQC.vcf.gz").count(), 0);
+    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor({ state: "detached" });
 
     const removeReq = requests.find((r) => r.url === `/v1/library/people/${personId}/remove`);
     assert.deepEqual(removeReq?.data.delete_outputs, true);
@@ -395,7 +395,7 @@ test(
     const toggle = dialog.getByLabel("Also delete 1 generated output file");
     assert.equal(await toggle.isDisabled(), true);
     assert.equal(await toggle.isChecked(), false);
-    await dialog.getByText("Deleting generated outputs is off on this server.", { exact: false }).waitFor();
+    await dialog.getByText("Deleting generated outputs is turned off.", { exact: false }).waitFor();
     await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
@@ -529,7 +529,7 @@ test(
     await singleRow.getByLabel("Actions for single.fastq.gz").click();
     await singleRow.getByRole("button", { name: "Set as default" }).click();
     await singleRow.getByText("Default", { exact: true }).waitFor();
-    assert.equal(await pairBRow.getByText("Default", { exact: true }).count(), 0);
+    await pairBRow.getByText("Default", { exact: true }).waitFor({ state: "detached" });
     const singleReq = requests.filter((r) => r.url === `/v1/library/people/${personId}/primary`).at(-1);
     assert.equal(singleReq?.data.file_id, singleFqId);
     assert.equal(singleReq?.data.mate_file_id, undefined);
@@ -550,6 +550,7 @@ test(
     assert.equal(copyVcfReq?.data.file_id, plainVcfId);
     assert.equal(copyVcfReq?.data.mate_file_id, undefined);
     await copyVcfRow.getByLabel("Actions for plain_calls.vcf").click();
+    await copyVcfRow.getByRole("button", { name: "Mark as generated" }).waitFor();
     assert.equal(await copyVcfRow.getByRole("button", { name: "Set as default" }).count(), 0);
   }
 );

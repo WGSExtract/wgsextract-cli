@@ -169,24 +169,29 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     name: GUI test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The job timeout also counts time queued for a hosted runner, and macOS
+    # queues have outlasted 15 minutes (#2371). Step timeouts bound the run.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, windows-latest ]
+        os: [ macos-26, windows-latest ]
     steps:
       - name: Checkout code
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up the app toolchain
+        timeout-minutes: 8
         uses: ./.github/actions/setup-gui
         with:
           npm-install: ci-ignore-scripts
           cli-python: "true"
 
       - name: Run tests
+        timeout-minutes: 10
         env:
           CHOKIDAR_USEPOLLING: "1"
         run: python3 tools/tasks.py test

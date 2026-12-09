@@ -33,7 +33,7 @@
       {@const disclosure = linkDescription(link.id, haplogroup)}
       <ExternalLink href={link.href} button title={disclosure} description={disclosure}>
         {linkLabel(link.id)}
-        <ExternalIcon size={14} aria-hidden="true" />
+        <ExternalIcon size={16} aria-hidden="true" />
       </ExternalLink>
     {/each}
   </div>

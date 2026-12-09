@@ -12,6 +12,7 @@ from scripts.ci_select_tests import import_graph, selection_context
 from scripts.ci_test_dependencies import (
     ROOT,
     STRUCTURAL_TEST_INPUTS,
+    repository_guard_targets,
     structural_test_targets,
     test_inputs,
 )
@@ -176,6 +177,7 @@ def select_moves(
             for reader in readers
         }
         readers.update(structural_test_targets(list(changed), repository=root))
+        readers.update(repository_guard_targets(list(changed), repository=root))
         reader_modules = {
             context.by_path[path] for path in readers if path in context.by_path
         }

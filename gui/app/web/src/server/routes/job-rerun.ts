@@ -15,10 +15,13 @@ export async function guardedRerun(
     address: JobServerAddress, path: string, input: Record<string, unknown>, response: ServerResponse, signal: AbortSignal,
     dispatch: (target: string) => Promise<void>,
 ) {
-    const { resume, approval, review = false, allowOnlineOnly = false } = input;
-    if (Object.keys(input).some((key) => !["resume", "approval", "review", "allowOnlineOnly"].includes(key)) ||
+    const { resume, approval, review = false, allowOnlineOnly = false, onlineOnlyDigest } = input;
+    if (Object.keys(input).some((key) => !["resume", "approval", "review", "allowOnlineOnly", "onlineOnlyDigest"].includes(key)) ||
         typeof resume !== "boolean" ||
         typeof review !== "boolean" || typeof allowOnlineOnly !== "boolean" || (review && resume) ||
+        // The digest from the 409 file_online_only: the CLI approves only an unchanged list.
+        (onlineOnlyDigest !== undefined && (!allowOnlineOnly || typeof onlineOnlyDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(onlineOnlyDigest))) ||
         (approval !== undefined && (typeof approval !== "string" || (!resume && !review)))) {
         throw new HttpError(400, "Invalid job rerun request.", "usage");
     }
@@ -27,7 +30,10 @@ export async function guardedRerun(
     if (!pending) approvals.set(address, pending = new Map());
     const approved = typeof approval === "string" ? pending.get(approval) : undefined;
     if (typeof approval === "string") pending.delete(approval);
-    const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${allowOnlineOnly ? "&allow_online_only=1" : ""}`;
+    const onlineOnly = allowOnlineOnly
+        ? `&allow_online_only=1${typeof onlineOnlyDigest === "string" ? `&online_only_digest=${onlineOnlyDigest}` : ""}`
+        : "";
+    const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${onlineOnly}`;
     if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
     const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
     if (plan.kind === "offline" && approval === undefined && !review) return dispatch(offline);
@@ -43,6 +49,7 @@ export async function guardedRerun(
                 ...(resume ? { resume: "1" } : {}), download: "1", network: mode, plan: plan.plan,
                 ...(mode === "low" ? { allow_large_download: "1" } : {}),
                 ...(allowOnlineOnly ? { allow_online_only: "1" } : {}),
+                ...(typeof onlineOnlyDigest === "string" ? { online_only_digest: onlineOnlyDigest } : {}),
             });
             return dispatch(`${path}?${query}`);
         }

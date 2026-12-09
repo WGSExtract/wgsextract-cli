@@ -95,7 +95,8 @@ _BINARY_SUFFIXES = frozenset(
     }
 )
 # Files allowed to mention retired command paths (the one-time migration module,
-# its tests, immutable historical changelogs, and the #2181 rename-table notes).
+# its tests, the New UI guard that asserts labels never show them, immutable
+# historical changelogs, and the #2181 rename-table notes).
 _ALLOWED_EXACT = frozenset(
     {
         "src/wgsextract_cli/core/command_migration.py",
@@ -103,6 +104,8 @@ _ALLOWED_EXACT = frozenset(
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
+        # Guard test listing retired op names so humanised labels never show them.
+        "gui/next/tests/humanised-labels.test.ts",
     }
 )
 _ALLOWED_PREFIXES = ("docs/release-notes/v",)

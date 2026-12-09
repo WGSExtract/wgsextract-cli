@@ -184,10 +184,18 @@ SCHEMA_LOADER = "load_schema"
 # needs only the root tests that read these files.
 TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
     ".git-blame-ignore-revs": (),
-    ".pre-commit-config.yaml": (),
+    # The agent-text hook test reads the pre-commit config via an imported ROOT.
+    ".pre-commit-config.yaml": ("tests/test_check_agent_text.py",),
     # The retired-command scan parses the justfile as a CLI caller.
     "justfile": ("tests/test_command_renames.py",),
 }
+
+# Tests that scan every repository text file, Markdown included. #2386's
+# gui/next/tests/*.ts-only change merged red main because no import or literal
+# input selected the retired-command scan (#2425). The selector must not import
+# their skip rules, so every changed path selects them; without a CLI lane
+# they run in the documentation lane.
+REPOSITORY_GUARD_TESTS = ("tests/test_command_renames.py",)
 
 
 def schema_path(path: str) -> bool:
@@ -226,13 +234,24 @@ STRUCTURAL_TEST_INPUTS = {
 }
 
 
+def target_exists(target: str, repository: Path) -> bool:
+    return (repository / target.split("::", 1)[0]).is_file()
+
+
+def repository_guard_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+    """Repository-wide scans run for any change."""
+    if not paths:
+        return []
+    return [test for test in REPOSITORY_GUARD_TESTS if target_exists(test, repository)]
+
+
 def structural_test_targets(paths: list[str], *, repository: Path = ROOT) -> set[str]:
     """Find source guards for the bounded merge-group smoke suite."""
     return {
         test
         for pattern, tests in STRUCTURAL_TEST_INPUTS.items()
         for test in tests
-        if (repository / test).is_file()
+        if target_exists(test, repository)
         and (test in paths or any(fnmatch.fnmatchcase(path, pattern) for path in paths))
     }
 
@@ -257,6 +276,12 @@ def docs_test_targets(
     """Select light checks; a full CLI lane already collects all these tests."""
     if cli:
         return []
+    guards = repository_guard_targets(paths, repository=repository)
+    present = [
+        target for target in DOCS_TEST_TARGETS if target_exists(target, repository)
+    ]
+    if not present:
+        return guards
     selected = set()
     inputs = test_inputs(repository)
     for path in paths:
@@ -266,7 +291,7 @@ def docs_test_targets(
         # Literal reads complement the declared transitive inputs. Inferred
         # fixture globs (e.g. f"scripts/{generator}") are too broad for this lane.
         readers = inputs.get(path, frozenset())
-        for target in DOCS_TEST_TARGETS:
+        for target in present:
             module = target.split("::")[0]
             # Routing/policy fixtures mention arbitrary paths rather than reading them.
             discovered = (
@@ -293,7 +318,7 @@ def docs_test_targets(
                 )
             ):
                 selected.add(target)
-    return [target for target in DOCS_TEST_TARGETS if target in selected]
+    return [target for target in present if target in selected] + guards
 
 
 class TestInputs:

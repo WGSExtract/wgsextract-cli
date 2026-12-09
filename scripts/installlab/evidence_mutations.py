@@ -153,7 +153,7 @@ WINDOWS_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
     ),
     "app-still-running": lambda r: _append(
         r / "inventory-after_uninstall.txt",
-        f"proc\t{_WIN_HOME}/AppData/Local/WGSExtract/node/node.exe",
+        f"proc\t{_WIN_HOME}/AppData/Local/Programs/WGSExtract/node/node.exe",
     ),
     "signature-flipped": lambda r: _flip_signature(r, "signature", gui_oracle.WINDOWS),
     "no-window": lambda r: (r / "app-stdout.txt").write_text("", encoding="utf-8"),

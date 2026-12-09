@@ -15,6 +15,7 @@ import {
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
+import { savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
@@ -345,6 +346,19 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   const blankParams: Record<string, string> = { aadr_sample_id: "   " };
   normalizeRecipeParams("microarray", blankParams);
   assert.deepEqual(blankParams, {});
+
+  assert.match(
+    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
+    /AADR 2M/
+  );
+  assert.match(
+    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
+    /Couldn’t check installed data/
+  );
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, true, true), {});
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, false), {});
+  assert.deepEqual(savedToolProblems("vcf/call", undefined, { formats: "aadr_2m" }, false), {});
 });
 
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {

@@ -16,13 +16,14 @@ if __package__ in {None, ""}:
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
-from scripts.ci_repository_paths import violations  # noqa: E402
+from scripts.ci_repository_paths import head_ci_tests, violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
     CI_TESTS,
     SMOKE_TESTS,
     ci_path,
     ci_test_targets,
     os_selection,
+    package_smoke_required,
     ready_test_selection,
     select_tests,
 )
@@ -30,10 +31,13 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_ONLY_SCRIPTS,
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
+    REPOSITORY_GUARD_TESTS,
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    repository_guard_targets,
     structural_test_targets,
+    target_exists,
     test_inputs,
 )
 from scripts.ci_test_tiers import QUEUE_SMOKE_TESTS  # noqa: E402
@@ -114,20 +118,32 @@ def queue_runners(
     ]
 
 
-def queue_test_targets(paths: list[str]) -> list[str]:
-    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(paths)
+def queue_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
+    # Queued CLI lanes run no targets, so the merged tree's repository-wide scan
+    # must run here (#2425).
+    tests = (
+        set(QUEUE_SMOKE_TESTS)
+        | structural_test_targets(paths, repository=repository)
+        | set(repository_guard_targets(paths, repository=repository))
+    )
     if any(
         (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
         or path == HELP_BUDGET_TEST.split("::")[0]
         for path in paths
     ):
         tests.add(HELP_BUDGET_TEST)
-    return sorted(tests)
+    return sorted(test for test in tests if target_exists(test, repository))
 
 
-def ready_optional_tests(paths: list[str], affected: list[str] | str) -> list[str]:
+def ready_optional_tests(
+    paths: list[str], affected: list[str] | str, *, repository: Path = ROOT
+) -> list[str]:
     return routed_suites(
-        paths, select_tests(paths, known_only=True) if affected == "all" else affected
+        paths,
+        select_tests(paths, repository=repository, known_only=True)
+        if affected == "all"
+        else affected,
+        repository=repository,
     )
 
 
@@ -144,7 +160,11 @@ def documentation_targets(
 ) -> list[str]:
     targets = docs_test_targets(paths, repository=repository)
     if isinstance(tests, list):
-        targets += sorted((set(tests) & DOCS_TEST_MODULES) - set(targets))
+        targets += sorted(
+            test
+            for test in (set(tests) & DOCS_TEST_MODULES) - set(targets)
+            if target_exists(test, repository)
+        )
     return targets
 
 
@@ -176,7 +196,9 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = readers - DOCS_TEST_MODULES - policy_tests
+        uncovered = (
+            readers - DOCS_TEST_MODULES - policy_tests - set(REPOSITORY_GUARD_TESTS)
+        )
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (
@@ -202,8 +224,10 @@ def routes(
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
+    # Every change selects the repository guards; alone they need no CLI lane.
+    product = set(tests) - set(REPOSITORY_GUARD_TESTS) if tests != "all" else set()
     result["cli"] = (
-        tests == "all" or bool(tests) and (result["cli"] or bool(set(tests) - covered))
+        tests == "all" or bool(product) and (result["cli"] or bool(product - covered))
     )
     if draft:
         result["fast"] = bool(paths) and any(
@@ -252,8 +276,12 @@ def main() -> None:
     fields = changed.decode().rstrip("\0").split("\0") if changed else []
     entries = list(zip(fields[::2], fields[1::2], strict=True))
     paths = [path for _, path in entries]
+    # The trusted ready router runs main's code, so read the head's registry as
+    # data; an unparseable registry keeps main's (fail closed).
+    head_registry = head_ci_tests(args.head) if args.ready else None
+    registry = CI_TESTS if head_registry is None else head_registry
     if problems := violations(
-        [path for status, path in entries if status != "D"], CI_TESTS
+        [path for status, path in entries if status != "D"], registry
     ):
         parser.exit(1, "\n".join(problems) + "\n")
     selected = routes(paths, draft=args.draft)
@@ -261,7 +289,9 @@ def main() -> None:
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
-        tests = moves.tests
+        # Pure-move selection replaces affected tests while cli=true suppresses
+        # docs_tests, so keep repository-wide guards explicitly (#2425).
+        tests = sorted({*moves.tests, *repository_guard_targets(paths)})
     if args.ready:
         tests = ready_test_selection(paths, tests)
     if args.print_tests:
@@ -270,6 +300,8 @@ def main() -> None:
     ci_tests = ci_test_targets(paths)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
     output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
+    package_smoke = False if args.draft else package_smoke_required(paths)
+    output += f"package_smoke={str(package_smoke).lower()}\n"
     output += "move_modules=" + json.dumps(moves.modules if moves else []) + "\n"
     optional = []
     if not args.draft and not args.queue:
