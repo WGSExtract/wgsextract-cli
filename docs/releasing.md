@@ -92,8 +92,9 @@ publishes only after preflight passes.
    If running directly on a prepared Mac with GitHub access, omit `--remote`
    and reserve the build resources with `agent-coord` yourself.
 
-   Prepare full Xcode, CMake, `samtools` and Pixi on the Mac's SSH PATH.
-   Check `xcode-select --print-path`; select full Xcode with `xcode-select`
+   Prepare full Xcode, CMake, `samtools`, Pixi and Python 3.11 or newer
+   (`python3`) on the Mac's SSH PATH. Check `xcode-select --print-path`;
+   select full Xcode with `xcode-select`
    or set `DEVELOPER_DIR` for the worker if it points at Command Line Tools.
    The build scripts set `SDKROOT` to the selected Xcode's macOS SDK. The
    aligners and DeepVariant keep the hosted deployment targets (macOS 13 and

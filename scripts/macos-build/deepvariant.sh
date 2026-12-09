@@ -8,7 +8,8 @@ weights_dir=$3
 export MACOSX_DEPLOYMENT_TARGET=14.0
 prepare_macos_sdk
 
-cmake -S native/deepvariant -B "$out/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET"
+cmake -S native/deepvariant -B "$out/build" -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" -DWGSE_BUILD_JOBS="$jobs"
 cmake --build "$out/build" -j "$jobs"
 cmake --install "$out/build" --prefix "$out/prefix"
 binary="$out/prefix/bin/wgse-deepvariant"

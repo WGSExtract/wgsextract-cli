@@ -71,6 +71,8 @@ worktree = root / "scratch" / ("certify-" + request["sha"])
 prepared_only = request.get("prepared_only", False)
 release = request.get("release", False)
 if release:
+    if sys.version_info < (3, 11):
+        raise ValueError("Remote macOS release certification requires Python 3.11+ as python3")
     os.environ["PATH"] = str(pathlib.Path.home() / ".local/bin") + os.pathsep + os.environ["PATH"]
 coordinator = shutil.which("agent-coord")
 if release and not coordinator:
