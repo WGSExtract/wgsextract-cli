@@ -4,15 +4,19 @@ import json
 import os
 import sys
 from pathlib import Path
+from tempfile import mkstemp
 from threading import Event, Thread
 from unittest.mock import patch
 
 
-def fake_runner(root: Path) -> None:
+def fake_runner(root: Path, generation: int) -> None:
     request = sys.stdin.readline()
     if not request:
         return
     params = json.loads(request)["params"]
+    # One persistent marker per invocation, independent of job/log retention.
+    fd, _ = mkstemp(prefix=f"launch-{params['seed']}-{generation}-", dir=root)
+    os.close(fd)
     result_file = root / f"finish-{params['seed']}"
     stopped = Event()
 
@@ -59,7 +63,13 @@ def serve(root: Path, generation: int) -> None:
                 root,
                 [root / "work"],
                 max_jobs=2,
-                worker_command=[sys.executable, __file__, "runner", str(root)],
+                worker_command=[
+                    sys.executable,
+                    __file__,
+                    "runner",
+                    str(root),
+                    str(generation),
+                ],
                 history_policy=JobHistoryPolicy(0, 0) if prune else None,
             ) as client:
                 ready = root / f"ready-{generation}"
@@ -75,7 +85,8 @@ def serve(root: Path, generation: int) -> None:
 
 if __name__ == "__main__":
     root = Path(sys.argv[2])
+    generation = int(sys.argv[3])
     if sys.argv[1] == "runner":
-        fake_runner(root)
+        fake_runner(root, generation)
     else:
-        serve(root, int(sys.argv[3]))
+        serve(root, generation)

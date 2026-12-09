@@ -96,6 +96,7 @@ class JobServerModel(RuleBasedStateMachine):
         for folder in self.folders:
             folder.mkdir(parents=True)
         self.attempts: dict[int, Attempt] = {}
+        self.terminal_launch_generation: dict[int, int | None] = {}
         self.retired: set[int] = set()
         self.outputs: set[Path] = set()
         self.seed = 0
@@ -214,6 +215,12 @@ class JobServerModel(RuleBasedStateMachine):
                 if other.folder == attempt.folder and other.status == "queued":
                     other.status = "running"
                     break
+        self.terminal_launch_generation[attempt.seed] = (
+            self.generation
+            if any(self.root.glob(f"launch-{attempt.seed}-{self.generation}-*"))
+            and body.get("started") is not None
+            else None
+        )
         attempt.status = status
 
     @rule(slot=SLOT)
@@ -311,10 +318,15 @@ class JobServerModel(RuleBasedStateMachine):
                 lambda: "terminal records did not become durable before the crash",
             )
             self.stop(crash=True)
-        self.start()
         for attempt in self.attempts.values():
             if attempt.status in ACTIVE:
+                # After a crash the old worker may still read its request and
+                # write its marker; no new server generation may run it.
+                self.terminal_launch_generation[attempt.seed] = (
+                    self.generation if attempt.status == "running" else None
+                )
                 attempt.status = "interrupted"
+        self.start()
 
     @precondition(
         lambda self: (
@@ -344,13 +356,14 @@ class JobServerModel(RuleBasedStateMachine):
         for slot in range(3):
             jid = job_id(slot)
             record = self.jobs / f"{jid}.json"
-            if slot in self.retired:
-                assert not record.exists()
-                assert record.with_suffix(".json.retired").is_file()
-                assert record.with_suffix(".log").is_file()
-                assert self.request("GET", f"/jobs/{jid}")[0] == 404
-            elif (attempt := self.attempts.get(slot)) is None:
-                assert not list(self.jobs.glob(f"{jid}.*"))
+            if (attempt := self.attempts.get(slot)) is None:
+                if slot in self.retired:
+                    assert not record.exists()
+                    assert record.with_suffix(".json.retired").is_file()
+                    assert record.with_suffix(".log").is_file()
+                else:
+                    assert not list(self.jobs.glob(f"{jid}.*"))
+                assert self.request("GET", f"/jobs/{jid}")[0] == 404, jid
             else:
                 assert record.is_file()
                 code, body = self.request("GET", f"/jobs/{jid}")
@@ -360,6 +373,12 @@ class JobServerModel(RuleBasedStateMachine):
                         Path(output["path"]) == attempt.output
                         for output in body["result"]["outputs"]
                     )
+        for seed, generation in self.terminal_launch_generation.items():
+            launches = list(self.root.glob(f"launch-{seed}-*"))
+            assert not launches or (
+                len(launches) == 1
+                and launches[0].name.startswith(f"launch-{seed}-{generation}-")
+            ), f"terminal attempt {seed} launched again: {launches}"
         for output in self.outputs:
             assert output.read_text(encoding="utf-8") == "fake published output"
 
