@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatNumber, message } from "../locale.ts";
+  import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { isActive, makeJobId } from "./convert-jobs.ts";
   import { jobLink } from "./operations.ts";
   import {
@@ -86,6 +87,16 @@
 
   $effect(() => (activeVerification ? watch(verifyOp, verifyKey, activeVerification) : undefined));
   $effect(() => (activeMove && moveKey ? watch(moveOp, moveKey, activeMove) : undefined));
+  const progressClaims = getProgressClaims();
+  $effect(() => {
+    const ids = [verification, move].flatMap((task) =>
+      task && (task.state === "submitting" || (task.state === "tracking" && !task.unreadable)) ? [task.id] : []
+    );
+    const releases = ids.map((id) => progressClaims.claim(id));
+    return () => {
+      for (const release of releases) release();
+    };
+  });
 
   function watch(op: FollowUpOp, key: string, id: string) {
     const controller = new AbortController();

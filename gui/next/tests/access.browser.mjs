@@ -8,7 +8,7 @@ import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
 
 test(
-  "Phone access shows no pairing controls and the demo viewer does not pretend to have local tracks",
+  "Phone access points to Remote access in Settings with no pairing spec card and the demo viewer does not pretend to have local tracks",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -22,8 +22,10 @@ test(
     const phone = page.getByRole("link", { name: "Phone access" });
     await page.getByRole("heading", { name: "Phone access" }).waitFor();
     assert.equal(await phone.getAttribute("aria-current"), "page");
-    await page.getByText("Not available yet").waitFor();
-    await page.getByText(/no public port forwarding or cloud relay/).waitFor();
+    await page.getByText("Sign in from other devices").waitFor();
+    assert.equal(await page.getByText(/What phone pairing would require/).count(), 0);
+    const settingsLink = page.locator("main").getByRole("link", { name: "Open Remote access in Settings" });
+    assert.equal(await settingsLink.getAttribute("href"), "/next/settings");
     assert.equal(await page.locator("main").getByRole("button").count(), 0);
     assert.equal(await page.getByRole("switch").count(), 0);
 

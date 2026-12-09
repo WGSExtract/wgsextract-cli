@@ -138,9 +138,6 @@ export const jobsText = {
   },
   queuePosition: (position: number) => message("next.jobs.queuePosition", { position }),
   queueEta: (time: string) => message("next.jobs.queueEta", { time }),
-  get etaUnknown() {
-    return message("next.jobs.etaUnknown");
-  },
   get alternate() {
     return message("next.jobs.alternate");
   },

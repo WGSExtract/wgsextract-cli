@@ -205,7 +205,7 @@ REVIEW_DOWNLOAD = boolean_query(
 )
 ALLOW_ONLINE_ONLY = boolean_query(
     "allow_online_only",
-    "Confirm downloading Windows online-only cloud input files.",
+    "Confirm downloading online-only cloud input files.",
 )
 ONLINE_ONLY_DIGEST = {
     "name": online_only_approval.QUERY,

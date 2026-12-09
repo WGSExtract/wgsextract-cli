@@ -57,11 +57,7 @@ from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
-from .preflight_analysis_data import (
-    Asset,
-    analysis_data_diagnostics,
-    missing_analysis_data,
-)
+from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     cram_source_reference,
@@ -218,12 +214,11 @@ def check_inputs(
                 None,
             )
             if input_field is not None:
-                missing = missing_analysis_data(params, None)
-                if missing:
-                    prerequisites.update(missing)
-                    result.extend(
-                        analysis_data_diagnostics(name, input_field, missing, values)
+                result.extend(
+                    check_analysis_data(
+                        name, input_field, params, values, prerequisites, None
                     )
+                )
     return result
 
 
@@ -523,10 +518,7 @@ def _check_one(
                 rows,
             )
         )
-    missing = missing_analysis_data(params, build)
-    if missing:
-        prerequisites.update(missing)
-        rows.extend(analysis_data_diagnostics(name, field, missing, values))
+    rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
     return rows, build, lengths
 
 

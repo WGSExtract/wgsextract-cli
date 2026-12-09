@@ -38,6 +38,7 @@
     onStarted,
     onDownloaded,
     onPendingChange,
+    onInteractionChange,
   }: {
     target: PublicDownloadTarget;
     params?: Params;
@@ -48,6 +49,7 @@
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
     onPendingChange?: (pending: boolean) => void;
+    onInteractionChange?: (active: boolean) => void;
   } = $props();
 
   const scope = new AbortController();
@@ -66,6 +68,13 @@
   function active() {
     return Boolean(pendingId || downloadingId);
   }
+
+  $effect(() => {
+    if (!onInteractionChange || !(busy || consent || active())) return;
+    const reportInteraction = onInteractionChange;
+    reportInteraction(true);
+    return () => reportInteraction(false);
+  });
 
   function report(wasActive: boolean) {
     if (wasActive !== active()) onPendingChange?.(!wasActive);

@@ -13,7 +13,6 @@
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
   import { usePreflight, type Preflight as EstimateCheck } from "./preflight.svelte.ts";
 
   let {
@@ -198,7 +197,6 @@
         ? message("next.context.conversionDestination", { folder: params.outdir })
         : message("next.context.conversionDefault")}
     </small>
-    {#if !locked}<EstimateSummary check={preflight} />{/if}
     {#if jobId}<small role="status">
         {statusText(jobStatus)} · <a href={jobLink(jobId)}>{message("next.ui.guided.convertRun.view-job")}</a>
       </small>{/if}

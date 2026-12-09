@@ -677,3 +677,50 @@ test(
     });
   }
 );
+
+test("DNA-test keeps a download review open during background preflight refreshes", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await (await launchBrowser(t)).newPage();
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      json: {
+        ready: false,
+        diagnostics: [
+          {
+            code: "analysis_data_missing",
+            field: "input",
+            severity: "error",
+            message: "Missing local analysis data: microarray templates.",
+            download: { kind: "analysis", id: "microarray", label: "Microarray templates" },
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/references/download", (route) =>
+    route.fulfill({
+      json: {
+        consent: {
+          mode: "full",
+          approval: "microarray-ticket",
+          origins: ["https://example.com"],
+          folders: ["/references/microarray"],
+          files: ["template.tsv.gz"],
+          downloadBytes: null,
+        },
+      },
+    })
+  );
+
+  await page.goto(`${url}/next/dna-test`);
+  await page.getByRole("textbox", { name: "Made from" }).fill("/data/calls.vcf.bgz");
+  await page.getByRole("button", { name: "Review download and run…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review download and run" });
+  await dialog.waitFor();
+  await page.evaluate(async () => {
+    globalThis.dispatchEvent(new globalThis.Event("wgse:dependency-recheck"));
+    await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+  });
+  await dialog.getByRole("button", { name: "Allow download and run" }).waitFor();
+  assert.equal(await dialog.isVisible(), true);
+});

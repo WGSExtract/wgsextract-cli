@@ -9,6 +9,19 @@ from typing import Annotated, Literal, TypedDict
 from wgsextract_cli.core.certification import CertificationLabel
 from wgsextract_cli.core.output_schema import Constraints
 
+from .download_transport import (
+    DownloadRerun as DownloadRerun,
+)
+from .download_transport import (
+    OfflineRerun as OfflineRerun,
+)
+from .download_transport import (
+    PublicDownloadTarget as PublicDownloadTarget,
+)
+from .download_transport import (
+    ReferenceDownload as ReferenceDownload,
+)
+
 Kind = Literal["query", "job"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
 Timestamp = Annotated[str, Constraints(format="date-time")]
@@ -38,23 +51,6 @@ class OnlineOnlyDisclosure(TypedDict):
 
 class Error(ErrorRequired, total=False):
     online_only: OnlineOnlyDisclosure
-
-
-class OfflineRerun(TypedDict):
-    kind: Literal["offline"]
-
-
-class DownloadRerunRequired(TypedDict):
-    kind: Literal["public-download"]
-    plan: str
-    origins: list[str]
-    files: list[str]
-    folders: list[str]
-    download_bytes: int | None
-
-
-class DownloadRerun(DownloadRerunRequired, total=False):
-    licences: list[str]
 
 
 class Capabilities(TypedDict):
@@ -91,16 +87,6 @@ class RepairTarget(TypedDict):
 
 class RepairHint(RepairTarget, total=False):
     requires_consent: Literal[True]
-
-
-class PublicDownloadTargetRequired(TypedDict):
-    kind: Literal["analysis", "resource", "reference"]
-    id: str
-    label: str
-
-
-class PublicDownloadTarget(PublicDownloadTargetRequired, total=False):
-    options: dict[str, str | bool]
 
 
 class Diagnostic(DiagnosticRequired, total=False):
@@ -722,11 +708,6 @@ class JobDetailRequired(JobRequired):
     supports_step_resume: bool
     output_count: int
     warning_count: int
-
-
-class ReferenceDownload(TypedDict):
-    code: str
-    library: str
 
 
 class JobInputs(TypedDict):

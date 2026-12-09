@@ -42,56 +42,44 @@ def check(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "limit"),
-    [("src/new.py", 1000), ("scripts/new.py", 1000), ("tests/new.py", 1200)],
-)
-def test_1930_review_warning_does_not_block_until_scope_ceiling(
-    tmp_path: Path, name: str, limit: int
-) -> None:
+@pytest.mark.parametrize("name", ["src/new.py", "scripts/new.py", "tests/new.py"])
+def test_2300_unlisted_modules_fail_above_800_lines(tmp_path: Path, name: str) -> None:
     baseline(tmp_path, {})
     module(tmp_path, name, 800)
-    result = check(tmp_path)
-    assert result.returncode == 0
-    assert "python_size_warning" not in result.stdout
-
-    for count in (801, limit):
-        module(tmp_path, name, count)
-        result = check(tmp_path)
-        assert result.returncode == 0
-        assert name in result.stdout and "python_size_warning" in result.stdout
-
-    module(tmp_path, name, limit + 1)
-    result = check(tmp_path)
-    assert result.returncode == 1
-    assert name in result.stdout and "python_size_exceeded" in result.stdout
-    assert f"ceiling {limit}" in result.stdout
-
-
-def test_1930_only_ratchets_above_the_new_ceiling_still_block_growth(
-    tmp_path: Path,
-) -> None:
-    baseline(tmp_path, {"src/existing.py": 920, "tests/legacy.py": 1320})
-    module(tmp_path, "src/existing.py", 921)
-    module(tmp_path, "tests/legacy.py", 1320)
     assert check(tmp_path).returncode == 0
 
-    module(tmp_path, "tests/legacy.py", 1321)
+    module(tmp_path, name, 801)
     result = check(tmp_path)
     assert result.returncode == 1
-    assert "tests/legacy.py: python_size_exceeded" in result.stdout
-    assert "ceiling 1320" in result.stdout
+    assert f"{name}: python_size_exceeded: 801 lines, ceiling 800" in result.stdout
 
 
-def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
+@pytest.mark.parametrize(
+    ("name", "ceiling"), [("src/existing.py", 920), ("tests/legacy.py", 1320)]
+)
+def test_2300_listed_modules_cannot_grow_past_their_ratchet(
+    tmp_path: Path, name: str, ceiling: int
+) -> None:
+    baseline(tmp_path, {name: ceiling})
+    module(tmp_path, name, ceiling)
+    assert check(tmp_path).returncode == 0
+
+    module(tmp_path, name, ceiling + 1)
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert f"{name}: python_size_exceeded" in result.stdout
+    assert f"ceiling {ceiling}" in result.stdout
+
+
+def test_2300_refresh_lowers_budgets_and_retires_entries_at_800_lines(
     tmp_path: Path,
 ) -> None:
     file = baseline(
         tmp_path,
-        {"src/reduced.py": 1100, "tests/split.py": 1300, "scripts/deleted.py": 1100},
+        {"src/reduced.py": 900, "tests/split.py": 900, "scripts/deleted.py": 1100},
     )
-    module(tmp_path, "src/reduced.py", 1050)
-    module(tmp_path, "tests/split.py", 1200)
+    module(tmp_path, "src/reduced.py", 850)
+    module(tmp_path, "tests/split.py", 800)
     stale = check(tmp_path)
     assert stale.returncode == 0
     assert "scripts/deleted.py: python_size_stale_baseline" in stale.stdout
@@ -99,10 +87,10 @@ def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
     result = check(tmp_path, "--refresh")
     assert result.returncode == 0, result.stdout
     assert json.loads(file.read_text(encoding="utf-8"))["files"] == {
-        "src/reduced.py": 1050
+        "src/reduced.py": 850
     }
 
-    module(tmp_path, "src/reduced.py", 1051)
+    module(tmp_path, "src/reduced.py", 851)
     assert check(tmp_path).returncode == 1
 
 
@@ -117,20 +105,23 @@ def test_2240_stale_baseline_warning_does_not_mask_exceeded_ceiling(
     assert "src/large.py: python_size_exceeded" in result.stdout
 
 
-@pytest.mark.parametrize("name", ["src/existing.py", "scripts/new.py"])
-def test_1930_refresh_cannot_raise_a_ratchet_or_grandfather_a_new_megafile(
-    tmp_path: Path, name: str
+@pytest.mark.parametrize(
+    ("name", "lines"), [("src/existing.py", 851), ("scripts/new.py", 801)]
+)
+def test_2300_refresh_cannot_raise_a_ratchet_or_add_an_entry(
+    tmp_path: Path, name: str, lines: int
 ) -> None:
-    file = baseline(tmp_path, {"src/existing.py": 1100})
+    file = baseline(tmp_path, {"src/existing.py": 850, "tests/shrunk.py": 900})
     original = file.read_bytes()
-    module(tmp_path, "src/existing.py", 1050)
-    module(tmp_path, name, 1101)
+    module(tmp_path, "src/existing.py", 850)
+    module(tmp_path, "tests/shrunk.py", 800)
+    module(tmp_path, name, lines)
     assert check(tmp_path, "--refresh").returncode == 1
     assert file.read_bytes() == original
 
 
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
-def test_1930_size_warning_counts_last_lines_and_ignores_outside_scopes(
+def test_2300_size_check_counts_last_lines_and_ignores_outside_scopes(
     tmp_path: Path, ending: bytes
 ) -> None:
     baseline(tmp_path, {})
@@ -152,16 +143,16 @@ def test_1930_size_warning_counts_last_lines_and_ignores_outside_scopes(
         module(tmp_path, f"scripts/{folder}/lib/third_party.py", 1500)
     file = module(tmp_path, "src/portable.py", 0)
     file.write_bytes((b"pass" + ending) * 799 + b"pass")
-    result = check(tmp_path)
-    assert result.returncode == 0
-    assert "python_size_warning" not in result.stdout
+    assert check(tmp_path).returncode == 0
     nested = module(tmp_path, "src/scratch/real_module.py", 801)
-    assert "src/scratch/real_module.py" in check(tmp_path).stdout
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert "src/scratch/real_module.py: python_size_exceeded" in result.stdout
     nested.unlink()
     file.write_bytes(file.read_bytes() + ending + b"pass")
     result = check(tmp_path)
-    assert result.returncode == 0
-    assert "python_size_warning: 801 lines" in result.stdout
+    assert result.returncode == 1
+    assert "src/portable.py: python_size_exceeded: 801 lines" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -171,6 +162,7 @@ def test_1930_size_warning_counts_last_lines_and_ignores_outside_scopes(
         '{"version": 2, "files": {}}',
         '{"version": 1, "files": {"../outside.py": 900}}',
         '{"version": 1, "files": {"src/anything.py": true}}',
+        '{"version": 1, "files": {"src/anything.py": 800}}',
     ],
 )
 def test_826_malformed_size_baselines_fail_instead_of_disabling_the_guard(

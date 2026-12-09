@@ -2,7 +2,7 @@ import functools
 import logging
 import os
 import subprocess
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -13,16 +13,16 @@ from wgsextract_cli.core.alignment.metadata import (
     vcf_metadata_build_hint,
 )
 from wgsextract_cli.core.builds import (
-    HG37_BUILD_ALIASES,
-    HG38_BUILD_ALIASES,
     build_from_chr1_length,
     build_from_path,
     canonical_build,
-    is_hg37_build,
-    is_hg38_build,
 )
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.paths import PathInput, expand_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    find_liftover_chain,
+    resolve_annotation_track,
+)
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -48,124 +48,6 @@ from wgsextract_cli.core.sample_context import WorkspaceBeyondBounds, known_with
 
 _UNKNOWN_SIGNATURE = "0" * 32
 _PREFLIGHT_PROBE = ReferenceProbe()
-
-# Annotation track -> (config_key, filename prefix, preferred extensions).
-ANNOTATION_TRACK_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "clinvar": ("clinvar_vcf_path", "clinvar", (".vcf.gz",)),
-    "revel": ("revel_tsv_path", "revel", (".tsv.gz", ".vcf.gz")),
-    "phylop": ("phylop_tsv_path", "phylop", (".bw", ".tsv.gz", ".vcf.gz")),
-    "cadd": ("cadd_tsv_path", "cadd", (".tsv.gz",)),
-    "cadd_indel": ("cadd_indel_tsv_path", "cadd_indel", (".tsv.gz",)),
-    "gerp": ("gerp_bigwig_path", "gerp", (".bw", ".bigWig")),
-    # The v4.1 allele-frequency table (`ref gnomad --release 4.1`) wins over
-    # the v2.1.1 exome VCF when both are installed.
-    "gnomad": ("gnomad_vcf_path", "gnomad", (".tsv.gz", ".vcf.bgz", ".vcf.gz")),
-    "spliceai": ("spliceai_vcf_path", "spliceai", (".vcf.gz", ".vcf.bgz")),
-    "alphamissense": (
-        "alphamissense_vcf_path",
-        "alphamissense",
-        (".tsv.gz", ".vcf.gz", ".vcf.bgz"),
-    ),
-    "pharmgkb": ("pharmgkb_vcf_path", "pharmgkb", (".vcf.gz", ".vcf.bgz", ".tsv.gz")),
-}
-
-
-def annotation_search_groups(resource_roots: Sequence[str]) -> list[list[str]]:
-    """Per resource root: the root, then downloads/ and ref/ as one place,
-    so a better-ranked name (gnomAD v4.1 over v2.1.1) wins across both."""
-    return [
-        [str(Path(root, d)) for d in group]
-        for root in resource_roots
-        for group in ([""], DOWNLOAD_DIRS)
-    ]
-
-
-def _first_existing(
-    search_dirs: Sequence[str],
-    names: Sequence[str],
-    *,
-    exists: Callable[[Path], bool] = Path.exists,
-) -> str | None:
-    for search_dir in search_dirs:
-        if not read_scope.may_follow(search_dir) or not Path(search_dir).is_dir():
-            continue
-        for name in names:
-            potential = Path(search_dir, name)
-            if exists(potential):
-                return str(potential)
-    return None
-
-
-def resolve_annotation_file(
-    configured_path: object,
-    prefix: str,
-    extensions: Sequence[str],
-    search_groups: Sequence[Sequence[str]],
-    build: str | None,
-    *,
-    exists: Callable[[Path], bool] = Path.exists,
-) -> str | None:
-    """Resolve an annotation file across folder groups and build aliases:
-    group by group, the best-ranked name in any folder of a group."""
-    if isinstance(configured_path, str) and configured_path:
-        expanded = expand_path(configured_path)
-        if exists(Path(expanded)):
-            return expanded
-
-    if not build:
-        return None
-
-    aliases = [build]
-    if is_hg38_build(build):
-        aliases.extend([*sorted(HG38_BUILD_ALIASES), "GRCh38"])
-    elif is_hg37_build(build):
-        aliases.extend([*sorted(HG37_BUILD_ALIASES), "GRCh37"])
-    names = [f"{prefix}_{alias}{ext}" for alias in aliases for ext in extensions]
-    names.extend(f"{prefix}{ext}" for ext in extensions)
-
-    for group in search_groups:
-        for name in names:
-            found = _first_existing(group, [name], exists=exists)
-            if found:
-                return found
-    return None
-
-
-def resolve_annotation_track(
-    track: str,
-    resource_roots: Sequence[str],
-    build: str | None,
-    *,
-    exists: Callable[[Path], bool] = Path.exists,
-) -> str | None:
-    """Resolve a named annotation track via config overrides, resource roots, and build aliases."""
-    spec = ANNOTATION_TRACK_SPECS.get(track)
-    if spec is None:
-        return None
-    from wgsextract_cli.core.config import settings
-
-    config_key, prefix, extensions = spec
-    groups = annotation_search_groups(resource_roots)
-    return resolve_annotation_file(
-        settings.get(config_key), prefix, extensions, groups, build, exists=exists
-    )
-
-
-def find_liftover_chain(
-    resource_roots: Sequence[str],
-    build: str | None,
-    *,
-    exists: Callable[[Path], bool] = Path.exists,
-) -> str | None:
-    """Find the hg38->hg19 liftOver chain across resource roots in runtime order."""
-    if not (build and is_hg38_build(build)):
-        return None
-    dirs = [
-        str(Path(root, sub))
-        for root in resource_roots
-        for sub in ("", *DOWNLOAD_DIRS, "microarray")
-    ]
-    return _first_existing(dirs, ["hg38ToHg19.over.chain.gz"], exists=exists)
 
 
 @functools.cache
@@ -869,19 +751,6 @@ class ReferenceLibrary:
                     if name in files:
                         return str(Path(current_dir, name))
         return None
-
-    def _resolve_annotation_file(
-        self,
-        configured_path: object,
-        prefix: str,
-        extensions: list[str],
-        search_groups: list[list[str]],
-    ) -> str | None:
-        """Resolve an annotation file across folder groups and build aliases:
-        group by group, the best-ranked name in any folder of a group."""
-        return resolve_annotation_file(
-            configured_path, prefix, extensions, search_groups, self.build
-        )
 
 
 def header_contig_lengths(header: str) -> dict[str, int]:

@@ -16,7 +16,7 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
   await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
   await page.goto(`${url}/next/tools/merge-fastq`);
-  await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
+  await page.getByRole("navigation", { name: "Aufgabenkatalog" }).waitFor();
   await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
   await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
   assert.equal(await page.getByText("Join sequencing lanes", { exact: true }).count(), 0);
@@ -235,7 +235,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     })
   );
   await page.goto(`${url}/next/tools`);
-  const nav = page.getByRole("navigation", { name: "Tool catalog" });
+  const nav = page.getByRole("navigation", { name: "Task catalog" });
   const actions = page.getByRole("region", { name: "Tool actions" });
   for (const [slug, , name, option] of cases) {
     const tool = nav.getByRole("link", { name, exact: true });
@@ -734,7 +734,7 @@ test(
       await page.setViewportSize({ width, height: 900 });
       const [article, catalog, bar] = await settledBoundingBoxes(page, [
         page.locator("main article").first(),
-        page.getByRole("navigation", { name: "Tool catalog" }),
+        page.getByRole("navigation", { name: "Task catalog" }),
         strip,
       ]);
       assert.ok(
@@ -746,10 +746,17 @@ test(
         `The tool strip should not overlap the ${stacked ? "stacked" : "side"} catalog at ${width}px`
       );
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const nav = page.getByRole("navigation", { name: "WGS Extract" });
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
     jobs.get("sample-1").invocation = { shell: "posix", command: recorded };
     jobs.get("sample-1").progress = { fraction: 0.5, fraction_scope: "job" };
     await strip.getByText("50%", { exact: true }).waitFor();
+    assert.equal(
+      await nav.locator("progress").count(),
+      0,
+      "Sidebar hides the running tool job already shown in ToolRunStrip (#2286)"
+    );
     assert.equal(await strip.getByLabel("Recorded command").textContent(), recorded);
     jobs.get("sample-1").status = "succeeded";
     jobs.get("sample-1").finished = new Date().toISOString();
@@ -766,9 +773,16 @@ test(
     await page.getByText(/Input checks passed/).waitFor();
     await button("Estimate coverage").click();
     await status.getByText("Running", { exact: true }).waitFor();
+    await strip.getByRole("progressbar").waitFor();
+    assert.equal(await nav.locator("progress").count(), 0);
     cannotRefresh = true;
     await status.getByText("Could not refresh job status").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor();
+    assert.equal(await strip.locator("progress").count(), 0);
     cannotRefresh = false;
+    await status.getByText("Running", { exact: true }).waitFor();
+    await strip.getByRole("progressbar").waitFor();
+    await nav.getByRole("progressbar", { name: "Job progress" }).waitFor({ state: "hidden" });
     jobs.get("sample-2").status = "failed";
     jobs.get("sample-2").error = { message: "Could not read the alignment." };
     await status.getByText("Failed", { exact: true }).waitFor();
@@ -971,7 +985,7 @@ test(
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
     await page.goto(`${url}/next/tools/diploid-consensus`);
 
-    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    const catalogNav = page.getByRole("navigation", { name: "Task catalog", exact: true });
     await catalogNav.waitFor();
 
     const expectedGroups = [

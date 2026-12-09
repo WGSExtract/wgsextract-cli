@@ -36,16 +36,16 @@ from wgsextract_cli.core.microarray.targets import (
     missing_target_chains,
 )
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    find_liftover_chain,
+    resolve_annotation_track,
+)
 from wgsextract_cli.core.ref_library.assets import (
     configured_reference_library,
     fasta_index_build,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.resolver import (
-    find_liftover_chain,
-    library_roots,
-    resolve_annotation_track,
-)
+from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .transport import Diagnostic, PublicDownloadTarget
@@ -622,6 +622,19 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     else:
         return _annotation_missing(params, build)
     return []
+
+
+def check_analysis_data(
+    name: str,
+    field: str,
+    params: Params,
+    values: Mapping[str, Any],
+    prerequisites: set[Asset],
+    build: str | None,
+) -> list[Diagnostic]:
+    missing = missing_analysis_data(params, build)
+    prerequisites.update(missing)
+    return analysis_data_diagnostics(name, field, missing, values)
 
 
 def analysis_data_diagnostics(

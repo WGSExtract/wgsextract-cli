@@ -471,19 +471,7 @@ class Handler(LimitedHandler):
     def public_download(
         self, match: re.Match[str], query: dict[str, list[str]]
     ) -> None:
-        body = read_json_body(self)
-        status, response = public_downloads.review_or_launch(
-            self.server.manager,
-            self.server.guard,
-            body,
-            self.headers.get("X-WGSE-Job-ID"),
-            origin=public_downloads.analysis_origin(
-                body,
-                self.headers.get("X-WGSE-Origin"),
-                local=self.server.loopback and bool(self.server.token),
-            ),
-        )
-        self._send_json(status, response)
+        public_downloads.serve_public_download(self)
 
     def _job(self, match: re.Match[str]) -> JobSnapshot:
         return require_job(self.server.manager, match["id"])

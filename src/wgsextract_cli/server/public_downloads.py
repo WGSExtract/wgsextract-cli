@@ -1,21 +1,27 @@
 """Review and launch a catalog transfer without exposing generic network dispatch."""
 
+from __future__ import annotations
+
 import contextlib
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
 from .analysis_downloads import REVIEWABLE_ANALYSIS_OPS, can_review
+from .http_request import read_json_body
 from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
 from .operations import PathGuard, RequestError, find
 from .reference_resources import RESOURCE_INSTALLS
 from .transport import DownloadRerun, Job, JobOrigin
+
+if TYPE_CHECKING:
+    from .http_api import Handler
 
 PATH = "/v1/downloads"
 _SELECTORS = {
@@ -29,6 +35,22 @@ _ANALYSIS_NETWORK_KEYS = {"network", "download", "allow_large_download"}
 _KEYS = {"kind", "id"}
 _APPROVAL = {"plan", "network", "allow_large_download"}
 _OP_PATTERN = re.compile(r"[a-z0-9-]+(?:/[a-z0-9-]+)*")
+
+
+def serve_public_download(http: Handler) -> None:
+    body = read_json_body(http)
+    status, response = review_or_launch(
+        http.server.manager,
+        http.server.guard,
+        body,
+        http.headers.get("X-WGSE-Job-ID"),
+        origin=analysis_origin(
+            body,
+            http.headers.get("X-WGSE-Origin"),
+            local=http.server.loopback and bool(http.server.token),
+        ),
+    )
+    http._send_json(status, response)
 
 
 def review_or_launch(
