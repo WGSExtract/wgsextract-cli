@@ -4,6 +4,7 @@ here writes beside them, moves or deletes them."""
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import stat
@@ -356,11 +357,15 @@ def apply_plan(
                 )
             added = add_files(target, files)
             target.save()
-        except (GenomeConfigChanged, PlanFileChanged) as error:
+        except (GenomeConfigChanged, PlanFileChanged, OnlineOnlyError) as error:
             saved = _saved_changes(done, made)
             if not saved:
                 raise
-            raise type(error)(f"{error} Already saved: {saved}.") from error
+            # Keep the error's class (online-only, changed or config) and add
+            # what was already saved, so a retry doesn't repeat it blindly.
+            reported = copy.copy(error)
+            reported.args = (f"{error} Already saved: {saved}.",)
+            raise reported from error
         created = made is not None
         done.append(
             {

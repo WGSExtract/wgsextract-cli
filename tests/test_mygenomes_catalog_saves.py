@@ -578,3 +578,37 @@ def test_a_file_replaced_after_the_plan_was_read_is_not_saved(
 
     assert not (library / "Ann").exists()
     assert not (library / "Bob").exists()
+
+
+def test_an_online_only_file_found_at_save_reports_what_was_already_saved(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An online-only refusal after an earlier entry saved keeps its class
+    and names what was saved, so a retry doesn't make that entry again."""
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.mygenomes import plan as plan_module
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_recheck = plan_module._recheck
+
+    def bob_goes_online_only(files: Any) -> Any:
+        if any(checked.path.name == "bob.bam" for checked, _ in files):
+            raise OnlineOnlyError(bob_bam)
+        return real_recheck(files)
+
+    monkeypatch.setattr(plan_module, "_recheck", bob_goes_online_only)
+
+    with pytest.raises(OnlineOnlyError) as refused:
+        apply_plan(plan, library)
+
+    assert "Already saved: made Ann (1 file added)" in str(refused.value)
+    assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
+    assert not (library / "Bob").exists()
