@@ -97,6 +97,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("wgsextract", "WGS Extract real-data test inputs")
     group.addoption(
+        "--job-server-model-profile",
+        choices=("ci", "long"),
+        default="ci",
+        help="Select the job-server state machine's example budget.",
+    )
+    group.addoption(
         "--ci-tier",
         choices=("all", "core", "integration"),
         default="all",
