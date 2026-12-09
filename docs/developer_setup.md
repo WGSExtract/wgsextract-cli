@@ -625,6 +625,28 @@ tests never removes their checks from readiness or certification.
 - **Keep the PR fast tier small.** Reserve it for regressions that guard security, data correctness, or code changed in roughly the last 30 days. Put other regressions in the nightly tier. CI marks whole modules in `NIGHTLY_ONLY_MODULES` in `scripts/ci_test_tiers.py`; don't move a shared module out of the fast tier if it contains tests that need to stay there. Directly affected tests still run on the relevant PR.
 - **Don't restate constants, defaults or re-exports.**
 
+### Sampled mutation check
+
+`scripts/mutation_sample.py` checks that tests still catch small bugs after a
+change to the tests, such as a speed-up that shares or fakes work. It needs no
+mutation tool. For each module in its fixed sample it applies a seeded set of
+mutants (flipped comparisons, `and`/`or` swaps, a dropped `not`, inverted
+constants and dropped return values), runs only that module's covering tests
+against each one and reports how many mutants they kill:
+
+```bash
+pixi run -e dev python scripts/mutation_sample.py --json out/mutants.json
+pixi run -e dev python scripts/mutation_sample.py --baseline scripts/mutation_baseline.json
+pixi run -e dev python scripts/mutation_sample.py \
+  --module src/wgsextract_cli/core/file_lock.py --tests tests/test_file_lock_shared.py
+```
+
+`--baseline` exits 1 when a module's tests kill fewer mutants than the
+committed baseline: fewer kills of the same mutants, or a lower kill rate once
+the module or sample changed. A speed-up PR runs it on its base and its head and
+reports both. The script writes each mutant over the module and restores the
+original afterwards, so run it in a worktree where nothing else is running.
+
 `pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
 
 ## Make a change with an AI agent
