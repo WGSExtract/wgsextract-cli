@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -19,6 +21,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index
+from tests.tool_version_cache import cached_tool_version
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core import dependency_checks
@@ -184,19 +187,6 @@ def _shared_fake_assets() -> _FakeStepAssets:
     return _FakeStepAssets(outputs=outputs, tools_dir=tools_dir)
 
 
-_MODULE_TOOL_VERSIONS: dict[tuple[str, str | None, bool], str | None] = {}
-_REAL_GET_TOOL_VERSION = dependency_checks.get_tool_version
-
-
-def _cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
-    key = (tool, get_tool_path(tool), full_banner)
-    if key not in _MODULE_TOOL_VERSIONS:
-        _MODULE_TOOL_VERSIONS[key] = _REAL_GET_TOOL_VERSION(
-            tool, full_banner=full_banner
-        )
-    return _MODULE_TOOL_VERSIONS[key]
-
-
 def _step_name_and_options(argv: list[str]) -> tuple[str, dict[str, str]]:
     tokens = list(argv)
     while tokens[0].startswith("--"):
@@ -229,14 +219,22 @@ class FakeSteps:
             if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:
                 start = 4 if command[3].startswith("--workspace-lease=") else 3
                 argv = command[start:]
-                parser.parse_args(argv)
+                err_buf = io.StringIO()
+                try:
+                    with contextlib.redirect_stderr(err_buf):
+                        parser.parse_args(argv)
+                except SystemExit as exc:
+                    code = exc.code if isinstance(exc.code, int) and exc.code else 2
+                    raise subprocess.CalledProcessError(
+                        code, command, stderr=err_buf.getvalue()
+                    ) from exc
                 name, opt = _step_name_and_options(argv)
                 if name != self.die:
                     return self._run_in_process(command, argv, name, opt)
             return run_command(command, **kwargs)
 
         monkeypatch.setattr(wf, "run_command", run_step)
-        monkeypatch.setattr(dependency_checks, "get_tool_version", _cached_tool_version)
+        monkeypatch.setattr(dependency_checks, "get_tool_version", cached_tool_version)
         data = home / "data"
         data.mkdir()
         self.config = get_config_path().read_text(encoding="utf-8")

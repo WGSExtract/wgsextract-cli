@@ -25,6 +25,20 @@ def needs_real_subprocess(dv: FakeDeepVariant) -> bool:
     return bool(failure and (failure.get("oom") or failure.get("interrupt")))
 
 
+def _resolve(path: str, cwd: str | None) -> str:
+    return os.path.join(cwd, path) if cwd and not os.path.isabs(path) else path
+
+
+def _own_python_error(env: dict[str, str]) -> tuple[int, str, str] | None:
+    if env.get("PYTHONPATH"):
+        return (
+            1,
+            "",
+            "ImportError: DeepVariant's Python loaded modules from PYTHONPATH\n",
+        )
+    return None
+
+
 def _dv_options(argv: list[str]) -> dict[str, str]:
     opts: dict[str, str] = {}
     i = 0
@@ -72,10 +86,11 @@ def _write_gvcf(
     ref: str,
     out: str,
     bed: str | None = None,
+    cwd: str | None = None,
 ) -> None:
     sequence: dict[str, list[str]] = {}
     name: str | None = None
-    with open(ref, encoding="utf-8") as ref_stream:
+    with open(_resolve(ref, cwd), encoding="utf-8") as ref_stream:
         for line in ref_stream:
             if line.startswith(">"):
                 name = line[1:].split()[0]
@@ -96,12 +111,21 @@ def _write_gvcf(
         capture_output=True,
         text=True,
         check=True,
+        cwd=cwd,
     ).stdout
     header = subprocess.run(
-        [dv.bcftools, "view", "-h", vcf], capture_output=True, text=True, check=True
+        [dv.bcftools, "view", "-h", vcf],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=cwd,
     ).stdout.splitlines()
     records = subprocess.run(
-        [dv.bcftools, "view", "-H", vcf], capture_output=True, text=True, check=True
+        [dv.bcftools, "view", "-H", vcf],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=cwd,
     ).stdout.splitlines()
     called = {
         (r.split("\t")[0], int(r.split("\t")[1]) + i)
@@ -133,14 +157,15 @@ def _write_gvcf(
     ]
     text = "\n".join(header[:-1] + extra + header[-1:] + records + rows) + "\n"
     unsorted = out + ".unsorted.vcf"
-    Path(unsorted).write_text(text, encoding="utf-8")
+    Path(_resolve(unsorted, cwd)).write_text(text, encoding="utf-8")
     subprocess.run(
         [dv.bcftools, "sort", "-Oz", "-o", out, unsorted],
         check=True,
         capture_output=True,
+        cwd=cwd,
     )
-    os.unlink(unsorted)
-    subprocess.run([dv.bcftools, "index", "-t", out], check=True)
+    os.unlink(_resolve(unsorted, cwd))
+    subprocess.run([dv.bcftools, "index", "-t", out], check=True, cwd=cwd)
 
 
 def _run_dv_run_deepvariant(
@@ -156,6 +181,8 @@ def _run_dv_run_deepvariant(
             "env": {k: env.get(k) for k in ("HOME", "TMPDIR")},
         },
     )
+    if error := _own_python_error(env):
+        return error
     if "--dry_run=true" not in argv:
         return 1, "", "this fake only plans: give --dry_run=true\n"
     bindir = "/opt/deepvariant/bin"
@@ -203,16 +230,22 @@ def _run_dv_run_deepvariant(
 
 
 def _run_dv_make_examples(
-    dv: FakeDeepVariant, argv: list[str], env: dict[str, str]
+    dv: FakeDeepVariant,
+    argv: list[str],
+    env: dict[str, str],
+    cwd: str | None = None,
 ) -> tuple[int, str, str]:
     opts = _dv_options(argv)
+    if error := _own_python_error(env):
+        return error
     task, reads, ref = int(opts["task"]), opts["reads"], opts["ref"]
-    with open(reads, "rb") as source:
+    reads_path = _resolve(reads, cwd)
+    with open(reads_path, "rb") as source:
         head = source.read(6)
     version = list(head[4:6]) if head[:4] == b"CRAM" else None
     if version and version >= [3, 1] and not dv_state(dv).get("cram31"):
         return 1, "", "[E::rans_uncompress_O1_4x16] Failed to decode a CRAM 3.1 block\n"
-    if not any(os.path.exists(reads + s) for s in (".bai", ".crai", ".csi")):
+    if not any(os.path.exists(reads_path + s) for s in (".bai", ".crai", ".csi")):
         return (
             1,
             "",
@@ -220,7 +253,7 @@ def _run_dv_make_examples(
         )
     for selection in (opts.get("regions") or "").split():
         if selection.endswith((".bed", ".bed.gz", ".bedpe")) and not os.path.isfile(
-            selection
+            _resolve(selection, cwd)
         ):
             return 1, "", f"ValueError: Not found: Could not open {selection}\n"
     if task == 0:
@@ -229,6 +262,7 @@ def _run_dv_make_examples(
             capture_output=True,
             text=True,
             check=True,
+            cwd=cwd,
         )
         _dv_log(
             dv,
@@ -243,13 +277,15 @@ def _run_dv_make_examples(
                 "tmpdir": env.get("TMPDIR"),
             },
         )
-    shard = _shard_names(opts["examples"])[task]
+    shard = _resolve(_shard_names(opts["examples"])[task], cwd)
 
     def write() -> None:
         with open(shard, "w", encoding="utf-8") as out:
             json.dump({"ref": ref, "reads": reads, "regions": opts.get("regions")}, out)
         if opts.get("gvcf"):
-            Path(_shard_names(opts["gvcf"])[task]).write_text("", encoding="utf-8")
+            Path(_resolve(_shard_names(opts["gvcf"])[task], cwd)).write_text(
+                "", encoding="utf-8"
+            )
 
     code = _fail_here(dv, "make_examples", task, write)
     if code is not None:
@@ -258,9 +294,16 @@ def _run_dv_make_examples(
     return 0, "", ""
 
 
-def _run_dv_call_variants(dv: FakeDeepVariant, argv: list[str]) -> tuple[int, str, str]:
+def _run_dv_call_variants(
+    dv: FakeDeepVariant,
+    argv: list[str],
+    env: dict[str, str],
+    cwd: str | None = None,
+) -> tuple[int, str, str]:
     opts = _dv_options(argv)
-    shards = _shard_names(opts["examples"])
+    if error := _own_python_error(env):
+        return error
+    shards = [_resolve(s, cwd) for s in _shard_names(opts["examples"])]
     if not all(os.path.exists(s) for s in shards):
         return (
             1,
@@ -268,9 +311,10 @@ def _run_dv_call_variants(dv: FakeDeepVariant, argv: list[str]) -> tuple[int, st
             f"ValueError: Cannot find matching files with the pattern {opts['examples']}\n",
         )
     _dv_log(dv, {"tool": "call_variants", "opts": opts})
+    outfile = _resolve(opts["outfile"], cwd)
 
     def write() -> None:
-        Path(opts["outfile"]).write_text(
+        Path(outfile).write_text(
             Path(shards[0]).read_text(encoding="utf-8"), encoding="utf-8"
         )
 
@@ -282,20 +326,25 @@ def _run_dv_call_variants(dv: FakeDeepVariant, argv: list[str]) -> tuple[int, st
 
 
 def _run_dv_postprocess_variants(
-    dv: FakeDeepVariant, argv: list[str]
+    dv: FakeDeepVariant,
+    argv: list[str],
+    env: dict[str, str],
+    cwd: str | None = None,
 ) -> tuple[int, str, str]:
     if argv == ["--helpfull"]:
         return 0, str(dv_state(dv)["helpfull"]) + "\n", ""
     opts = _dv_options(argv)
+    if error := _own_python_error(env):
+        return error
     _dv_log(dv, {"tool": "postprocess_variants", "opts": opts})
-    called = json.loads(Path(opts["infile"]).read_text(encoding="utf-8"))
+    called = json.loads(Path(_resolve(opts["infile"], cwd)).read_text(encoding="utf-8"))
 
     def write() -> None:
         selection = called.get("regions")
         regions: list[str] = []
         lengths = {
             r.split()[0]: int(r.split()[1])
-            for r in Path(called["ref"] + ".fai")
+            for r in Path(_resolve(called["ref"] + ".fai", cwd))
             .read_text(encoding="utf-8")
             .splitlines()
         }
@@ -303,7 +352,7 @@ def _run_dv_postprocess_variants(
             from wgsextract_cli.core.region_selection import selected_intervals
 
             bed = opts["outfile"] + ".bed"
-            with open(bed, "w", encoding="utf-8") as out:
+            with open(_resolve(bed, cwd), "w", encoding="utf-8") as out:
                 for chrom, spans in selected_intervals(selection, lengths).items():
                     for start, end in spans:
                         out.write(f"{chrom}\t{start}\t{end}\n")
@@ -313,7 +362,7 @@ def _run_dv_postprocess_variants(
             par: dict[str, list[tuple[int, int]]] = {}
             if opts.get("par_regions_bed"):
                 lines = (
-                    Path(opts["par_regions_bed"])
+                    Path(_resolve(opts["par_regions_bed"], cwd))
                     .read_text(encoding="utf-8")
                     .splitlines()
                 )
@@ -323,7 +372,7 @@ def _run_dv_postprocess_variants(
                     chrom, start_s, end_s = line.split()
                     par.setdefault(chrom, []).append((int(start_s), int(end_s)))
             table = opts["outfile"] + ".ploidy"
-            with open(table, "w", encoding="utf-8") as out:
+            with open(_resolve(table, cwd), "w", encoding="utf-8") as out:
                 for chrom in opts["haploid_contigs"].split(","):
                     cursor = 0
                     for start, end in sorted(par.get(chrom, [])) + [
@@ -346,6 +395,7 @@ def _run_dv_postprocess_variants(
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            cwd=cwd,
         )
         output = opts["outfile"] + ".haploid.vcf.gz" if ploidy else opts["outfile"]
         try:
@@ -354,6 +404,7 @@ def _run_dv_postprocess_variants(
                 stdin=mpileup.stdout,
                 stderr=subprocess.DEVNULL,
                 check=True,
+                cwd=cwd,
             )
         finally:
             if mpileup.stdout is not None:
@@ -374,15 +425,18 @@ def _run_dv_postprocess_variants(
                 ],
                 stderr=subprocess.DEVNULL,
                 check=True,
+                cwd=cwd,
             )
         subprocess.run(
             [dv.bcftools, "index", "-t", opts["outfile"]],
             stderr=subprocess.DEVNULL,
             check=True,
+            cwd=cwd,
         )
         if opts.get("gvcf_outfile"):
             if not all(
-                map(os.path.exists, _shard_names(opts["nonvariant_site_tfrecord_path"]))
+                os.path.exists(_resolve(s, cwd))
+                for s in _shard_names(opts["nonvariant_site_tfrecord_path"])
             ):
                 raise RuntimeError(
                     "postprocess_variants: make_examples wrote no gVCF records"
@@ -394,6 +448,7 @@ def _run_dv_postprocess_variants(
                 called["ref"],
                 opts["gvcf_outfile"],
                 regions[1] if regions else None,
+                cwd=cwd,
             )
 
     try:
@@ -411,6 +466,7 @@ def _run_dv_parallel(
     seq_part: str,
     parallel_part: str,
     env: dict[str, str],
+    cwd: str | None = None,
 ) -> tuple[int, str, str] | None:
     seq_tokens = shlex.split(seq_part)
     if len(seq_tokens) != 3 or seq_tokens[0] != "seq":
@@ -435,14 +491,15 @@ def _run_dv_parallel(
             args.pop(0)
     if not args or Path(args[0]).name != "make_examples":
         return None
+    joblog_path = _resolve(joblog, cwd) if joblog else None
     done: set[str] = set()
-    if joblog and resume and os.path.exists(joblog):
-        for line in Path(joblog).read_text(encoding="utf-8").splitlines()[1:]:
+    if joblog_path and resume and os.path.exists(joblog_path):
+        for line in Path(joblog_path).read_text(encoding="utf-8").splitlines()[1:]:
             fields = line.split("\t")
             if fields[6] == "0":
                 done.add(fields[0])
-    elif joblog:
-        Path(joblog).write_text(
+    elif joblog_path:
+        Path(joblog_path).write_text(
             "Seq\tHost\tStarttime\tJobRuntime\tSend\tReceive\tExitval\tSignal\tCommand\n",
             encoding="utf-8",
         )
@@ -456,9 +513,9 @@ def _run_dv_parallel(
         command = [task if a == "{}" else a for a in args]
         if len(" ".join(command).encode()) >= 131_072:
             return 1, "", "parallel: Error: Command line too long\n"
-        code, _, err = _run_dv_make_examples(dv, command[1:], env)
-        if joblog:
-            with open(joblog, "a", encoding="utf-8") as out:
+        code, _, err = _run_dv_make_examples(dv, command[1:], env, cwd=cwd)
+        if joblog_path:
+            with open(joblog_path, "a", encoding="utf-8") as out:
                 out.write(f"{task}\t:\t0\t0\t0\t0\t{code}\t0\t{' '.join(command)}\n")
         if code:
             break
@@ -503,7 +560,11 @@ def can_run_dv_command(command: list[str]) -> bool:
 
 
 def run_dv_command(
-    dv: FakeDeepVariant, command: list[str], env: dict[str, str]
+    dv: FakeDeepVariant,
+    command: list[str],
+    env: dict[str, str],
+    *,
+    cwd: str | None = None,
 ) -> tuple[int, str, str] | None:
     if command[:2] == ["/bin/bash", "-c"] and len(command) == 3:
         script = command[2].strip()
@@ -511,21 +572,21 @@ def run_dv_command(
             script = script[len("time ") :].strip()
         if " | " in script:
             left, right = script.split(" | ", 1)
-            return _run_dv_parallel(dv, left.strip(), right.strip(), env)
+            return _run_dv_parallel(dv, left.strip(), right.strip(), env, cwd=cwd)
         tokens = shlex.split(script)
         if not tokens:
             return None
         tool = Path(tokens[0]).name
         if tool == "call_variants":
-            return _run_dv_call_variants(dv, tokens[1:])
+            return _run_dv_call_variants(dv, tokens[1:], env, cwd=cwd)
         if tool == "postprocess_variants":
-            return _run_dv_postprocess_variants(dv, tokens[1:])
+            return _run_dv_postprocess_variants(dv, tokens[1:], env, cwd=cwd)
         if tool == "make_examples":
-            return _run_dv_make_examples(dv, tokens[1:], env)
+            return _run_dv_make_examples(dv, tokens[1:], env, cwd=cwd)
         return None
     tool = Path(command[0]).name
     if tool == "run_deepvariant":
         return _run_dv_run_deepvariant(dv, command[1:], env)
     if tool == "postprocess_variants":
-        return _run_dv_postprocess_variants(dv, command[1:])
+        return _run_dv_postprocess_variants(dv, command[1:], env, cwd=cwd)
     return None

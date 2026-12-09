@@ -27,9 +27,10 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
+from tests.tool_version_cache import cached_tool_version
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.commands.vcf import chain as chain_mod
-from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core import dependency_checks, stop
 from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -38,18 +39,6 @@ from wgsextract_cli.main import main
 
 pytestmark = needs_tools("samtools", "bcftools", "bgzip", "tabix")
 ChainCase = tuple[list[str], Path, str]
-
-_MODULE_TOOL_VERSIONS: dict[tuple[str, str | None, bool], str | None] = {}
-_REAL_GET_TOOL_VERSION = dependency_checks.get_tool_version
-
-
-def _cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
-    key = (tool, get_tool_path(tool), full_banner)
-    if key not in _MODULE_TOOL_VERSIONS:
-        _MODULE_TOOL_VERSIONS[key] = _REAL_GET_TOOL_VERSION(
-            tool, full_banner=full_banner
-        )
-    return _MODULE_TOOL_VERSIONS[key]
 
 
 def _run_main_in_process(
@@ -60,6 +49,7 @@ def _run_main_in_process(
     saved_handlers = list(root_logger.handlers)
     saved_level = root_logger.level
     saved_config = get_config_path()
+    saved_stop = (stop.signum, stop._delivered, stop._installed)
     code = 0
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -68,6 +58,7 @@ def _run_main_in_process(
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
     finally:
+        stop.signum, stop._delivered, stop._installed = saved_stop
         root_logger.handlers[:] = saved_handlers
         root_logger.setLevel(saved_level)
         set_config_path(saved_config)
@@ -77,7 +68,7 @@ def _run_main_in_process(
 
 @pytest.fixture(autouse=True)
 def _in_process_chain_children(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(dependency_checks, "get_tool_version", _cached_tool_version)
+    monkeypatch.setattr(dependency_checks, "get_tool_version", cached_tool_version)
 
     def run_step_command(command: list[str], **kwargs: Any) -> Any:
         if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:
@@ -734,3 +725,16 @@ def test_1887_partial_publish_cannot_replace_the_failed_track(
     ])  # fmt: skip
     assert code == 2, errors
     assert final.read_bytes() == b"damaged REVEL resource"
+
+
+def test_in_process_nested_main_preserves_parent_stop_checkpoints() -> None:
+    assert not stop.checkpoints_enabled()
+    with stop.signal_handlers():
+        assert stop.checkpoints_enabled()
+        result = chain_mod.run_command(
+            [sys.executable, "-m", "wgsextract_cli.main", "--version"],
+            capture_output=True,
+        )
+        assert result.returncode == 0
+        assert stop.checkpoints_enabled()
+    assert not stop.checkpoints_enabled()
