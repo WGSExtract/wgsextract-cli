@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { active, fraction, type Job, type JobsApi } from "../jobs/api.ts";
+  import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { jobTitle, numberReported } from "../jobs/details.ts";
   import { bytes, duration, jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
@@ -40,6 +41,14 @@
               (job.op.startsWith("ref/") || job.op.startsWith("vep/")))
     )
   );
+
+  const progressClaims = getProgressClaims();
+  $effect(() => {
+    const releases = jobs.filter((job) => job.status === "running").map((job) => progressClaims.claim(job.id));
+    return () => {
+      for (const release of releases) release();
+    };
+  });
 
   async function stop(job: Job) {
     confirmation?.close();

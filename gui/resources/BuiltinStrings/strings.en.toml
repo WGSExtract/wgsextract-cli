@@ -4167,6 +4167,7 @@
 "next.scan.scanFolderAction" = "Scan a folder"
 "next.scan.scanning" = "Scanning folder…"
 "next.scan.skippedLinks" = "Skipped %{count} symbolic links. Scan the folders they point to separately to include their files."
+"next.scan.stale" = "The library changed since this scan. Refresh the library to update these proposals before importing."
 "next.settings.about" = "About"
 "next.settings.addFirst" = "Add your first genome"
 "next.settings.addRoot" = "Add a folder…"

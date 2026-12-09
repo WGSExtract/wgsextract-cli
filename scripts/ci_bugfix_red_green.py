@@ -314,6 +314,8 @@ def run_pytest(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
 ) -> PytestRunResult:
+    # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
+    tree = tree.resolve()
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         (str(tree / "src"), str(tree), str(tree / "tests"))

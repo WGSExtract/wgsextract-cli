@@ -4167,6 +4167,7 @@
 "next.scan.scanFolderAction" = "Ordner scannen"  # i18n-source-hash:0e38632c
 "next.scan.scanning" = "Ordner wird gescannt…"  # i18n-source-hash:1f11010b
 "next.scan.skippedLinks" = "%{count} symbolische Links übersprungen. Scannen Sie die Ordner, auf die sie zeigen, separat, um ihre Dateien einzubeziehen."  # i18n-source-hash:947034ab
+"next.scan.stale" = "Die Bibliothek hat sich seit diesem Scan geändert. Aktualisieren Sie die Bibliothek, um diese Vorschläge vor dem Import anzupassen."  # i18n-source-hash:1eb2fbeb
 "next.settings.about" = "Über:"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Hinzufügen Ihres ersten Genoms"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Fügen Sie einen Ordner hinzu..."  # i18n-source-hash:cb3c631a

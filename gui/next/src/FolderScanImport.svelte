@@ -51,7 +51,7 @@
   let error = $state("");
   let plan = $state<ScanPlan>();
   let imported = $state<ImportItem[]>();
-  let currentVersion = $state("");
+  let planVersion = $state("");
   let notice = $state("");
   // The running deep scan's progress, and what it scans. A failed progress
   // check stalls it: the scan may still run, so its ID (and with it Cancel)
@@ -95,9 +95,11 @@
   const selectedFileCount = $derived(
     selectedProposals.reduce((sum, item) => sum + item.files.filter((file) => file.include).length, 0)
   );
+  const planStale = $derived(Boolean(plan) && planVersion !== version);
   const canImport = $derived(
     !scanning &&
       !importing &&
+      !planStale &&
       selectedFileCount > 0 &&
       selectedProposals.every((item) => Boolean(item.merge_into_person_id || item.name.trim()))
   );
@@ -129,13 +131,13 @@
   // A plan keeps the library version from before its scan, so an import
   // after the library changed mid-scan is refused as stale. A deep plan
   // stays on the server under its scan ID.
-  function showPlan(result: ScanPlan, planVersion: string, scanId = "") {
+  function showPlan(result: ScanPlan, versionAtStart: string, scanId = "") {
     const all = [...result.entries, ...result.singlets];
     for (const item of all) {
       item.merge_into_person_id = item.existing_person_id ?? (all.length === 1 ? (initialPerson ?? "") : "");
     }
     plan = result;
-    currentVersion = planVersion;
+    planVersion = versionAtStart;
     planScanId = scanId;
   }
 
@@ -156,7 +158,7 @@
     await quickScan({ path: target, layout, originMode }, version);
   }
 
-  async function quickScan(folder: ScannedFolder, planVersion: string) {
+  async function quickScan(folder: ScannedFolder, versionAtStart: string) {
     scanning = true;
     error = "";
     notice = "";
@@ -166,7 +168,7 @@
       const result = await scanFolder(folder.path, folder.layout, folder.originMode, own.signal);
       if (own.signal.aborted) return;
       scanned = folder;
-      showPlan(result, planVersion);
+      showPlan(result, versionAtStart);
     } catch (cause) {
       if (own.signal.aborted) return;
       plan = undefined;
@@ -179,7 +181,7 @@
     }
   }
 
-  async function scanDeeper(planVersion: string) {
+  async function scanDeeper(versionAtStart: string) {
     if (!scanned || scanning || importing) return;
     quick = plan;
     releasePlan();
@@ -200,7 +202,7 @@
       void cancelDeepScan(view.scan_id).catch(() => undefined);
       return;
     }
-    deepVersion = planVersion;
+    deepVersion = versionAtStart;
     plan = undefined;
     await followDeep(view);
   }
@@ -322,14 +324,12 @@
     error = "";
     notice = "";
     try {
-      const activeVersion = currentVersion || version;
       const result = scanId
-        ? await importScannedPlan(scanId, decisions(selectedProposals), activeVersion, own.signal)
-        : await importFolderPlan(plan, activeVersion, own.signal);
+        ? await importScannedPlan(scanId, decisions(selectedProposals), planVersion, own.signal)
+        : await importFolderPlan(plan, planVersion, own.signal);
       if (own.signal.aborted) return;
       planScanId = "";
       imported = result.imported;
-      currentVersion = result.version;
       await refresh();
     } catch (reason) {
       if (own.signal.aborted) return;
@@ -344,6 +344,7 @@
   // are scanned again, at the same depth, rather than resent.
   async function replan() {
     const depth = plan?.depth;
+    importing = true;
     plan = undefined;
     releasePlan();
     const next = await refresh();
@@ -353,9 +354,9 @@
       error = text.libraryChanged;
       return;
     }
-    const planVersion = next?.version ?? version;
-    if (depth === "deep") await scanDeeper(planVersion);
-    else await quickScan(scanned, planVersion);
+    const versionAtStart = next?.version ?? version;
+    if (depth === "deep") await scanDeeper(versionAtStart);
+    else await quickScan(scanned, versionAtStart);
     if (plan && !error && !notice) notice = message("next.scan.rescanned");
   }
 </script>
@@ -457,6 +458,22 @@
       </div>
     </div>
   {:else if plan}
+    {#if planStale}
+      <div class="scan-deep" role="status">
+        <span>{message("next.scan.stale")}</span>
+        <button
+          class="ui-button"
+          data-size="small"
+          type="button"
+          disabled={scanning || importing}
+          onclick={() => {
+            if (planStale && !scanning && !importing) void replan();
+          }}
+        >
+          {text.refreshLibrary}
+        </button>
+      </div>
+    {/if}
     {#if plan.limited}
       <div class="scan-deep" role="status">
         <span>{limitedMessage(plan.limited)}</span>

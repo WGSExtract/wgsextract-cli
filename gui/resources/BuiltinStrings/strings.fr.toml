@@ -4167,6 +4167,7 @@
 "next.scan.scanFolderAction" = "Analyser un dossier"  # i18n-source-hash:0e38632c
 "next.scan.scanning" = "Analyse du dossier…"  # i18n-source-hash:1f11010b
 "next.scan.skippedLinks" = "%{count} liens symboliques ignorés. Analysez séparément les dossiers vers lesquels ils pointent pour inclure leurs fichiers."  # i18n-source-hash:947034ab
+"next.scan.stale" = "La bibliothèque a changé depuis cette analyse. Actualisez-la pour mettre à jour ces propositions avant de les importer."  # i18n-source-hash:1eb2fbeb
 "next.settings.about" = "À propos"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Ajouter un dossier..."  # i18n-source-hash:cb3c631a
