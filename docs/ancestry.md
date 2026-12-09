@@ -75,9 +75,13 @@ the configuration file's directory.
 
 ### The regional view
 
-The regions come from a second file, `wgsextract-ancestry-regions-hgdp1kg-v1.npz`
-(about 10 MB), in release `ancestry-regions-1`. It holds each region's allele
-frequencies at the same sites as the first file and pins that file's SHA-256.
+The regions come from a second file, `wgsextract-ancestry-regions-v2.npz`
+(about 1.5 MB), in release `ancestry-regions-2`. It holds each region's allele
+frequencies over the 14,844 sites it shares with the first file, names those
+sites in its own row index, and pins the first file's SHA-256. A run fits the
+regions on whichever of those sites your data covers, so an input that reaches
+fewer of them gets wider intervals, and below 2,000 the regional view is left
+out rather than reported badly.
 `ref ancestry --install` installs both, and `--download` fetches both.
 Without it the run gives K=7 and K=12 only, and the log says how to add it.
 If it can't be downloaded, the run goes on without it. If it is installed but

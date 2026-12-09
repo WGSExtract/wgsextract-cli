@@ -15,10 +15,11 @@ checked against a pinned SHA-256 before every load. It holds:
 - a PCA of the 3,129 training samples: allele frequencies, SNP loadings, and
   the samples' scores with their population and region.
 
-A second, optional file, ``wgsextract-ancestry-regions-hgdp1kg-v1.npz``, holds
-the regional view: the allele frequencies of 37 named regions, each a group of
-reference populations (supervised, unlike K=7 and K=12), aligned row for row
-with the first file's sites and pinned to its SHA-256. ``ref ancestry
+A second, optional file, ``wgsextract-ancestry-regions-v2.npz``, holds
+the regional view: the allele frequencies of 58 named regions, each a group of
+reference populations (supervised, unlike K=7 and K=12), over the subset of the
+first file's sites it names in its own row index, and pinned to that file's
+SHA-256. ``ref ancestry
 --install`` installs both; ``ancestry admixture`` adds the regional view when
 it is installed (or downloads it with ``--download``).
 """
@@ -49,12 +50,12 @@ URL = (
 )
 SHA256 = "c7fab2fac52e75900de0e5c239c1a480b239bf3a49ee3ecafe032aae437a5688"
 KS = (7, 12)
-REGIONS_NAME = "wgsextract-ancestry-regions-hgdp1kg-v1.npz"
+REGIONS_NAME = "wgsextract-ancestry-regions-v2.npz"
 REGIONS_URL = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
-    f"ancestry-regions-1/{REGIONS_NAME}"
+    f"ancestry-regions-2/{REGIONS_NAME}"
 )
-REGIONS_SHA256 = "221ea8b78c8edfdbf93284cb393ec8721cd234f3e65c4808602fb148e1bad443"
+REGIONS_SHA256 = "b5ff4f846f072385e4a5001387fbcb930a5f3be7b406d5834d315cbb2967507e"
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}
 SOURCE = (

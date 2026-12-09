@@ -1,6 +1,7 @@
 # Ancestral Roots regions v2 — build and validation report
 
-Issue #2355. Branch `claude/ancestry-bigger-panel-97f522`. Nothing published.
+Issue #2355. Branch `claude/ancestry-bigger-panel-97f522`. Published as release
+`ancestry-regions-2`.
 
 Artifact: `wgsextract-ancestry-regions-v2.npz`, **58 regions × 14,844 sites**,
 1,511,295 bytes,
@@ -202,8 +203,8 @@ and Measurement 5 as deciding which regions belong.
 
 ## Open items
 
-- The v2 file is not published and `REGIONS_URL` / `REGIONS_SHA256` are not
-  bumped; both need approval.
+- Published as release `ancestry-regions-2`, with `REGIONS_NAME`, `REGIONS_URL`
+  and `REGIONS_SHA256` bumped to it.
 - Regions have no entries in the GUI colour map
   (`gui/next/src/guided/ancestry-colours.ts`), so every region renders with
   the fallback colour. That is pre-existing for v1, not introduced here.
