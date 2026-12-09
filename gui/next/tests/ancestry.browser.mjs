@@ -810,7 +810,7 @@ test(
     });
 
     // Unknown / zero estimates on Ancestry render nothing and offer no Recheck estimate buttons.
-    await page.goto(`${url}/next/ancestry`);
+    await page.goto(`${url}/next/task/haplogroups`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam");
     await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
     await page.getByRole("button", { name: "Find mtDNA haplogroup" }).and(page.locator(":enabled")).waitFor();
@@ -832,7 +832,7 @@ test(
     }
 
     // DNA-test action strip also renders nothing before a source is chosen, and exactly one estimate when known.
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview.getByText("Check the source and settings before starting.").waitFor();
     assert.equal(await preview.locator(".estimate-summary").count(), 0);

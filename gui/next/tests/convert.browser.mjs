@@ -707,7 +707,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });
@@ -767,7 +767,7 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const convert = page.getByRole("button", { name: "Convert", exact: true });
