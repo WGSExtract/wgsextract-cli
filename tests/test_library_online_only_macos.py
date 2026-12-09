@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import gzip
 import io
 import json
 import os
@@ -25,6 +26,7 @@ from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
 from wgsextract_cli.commands.mygenomes import run_import
 from wgsextract_cli.core import dataless_io, paths
 from wgsextract_cli.core.mygenomes.catalog import create_entry
+from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -622,6 +624,22 @@ def test_get_library_keeps_a_catalogued_fastq_evicted_before_readiness_probe(
     assert attempts == [sample]
 
 
+def test_get_library_keeps_a_vcf_evicted_during_readiness_header_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    root = tmp_path.resolve() / "library"
+    sample = _vcf(root / "Alice" / "LAB1234.vcf", "LAB1234")
+    attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
+
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        [person] = _inventory(client, including_unlisted=True)["people"]
+        [file] = person["files"]
+        assert file["name"] == sample.name
+        assert file["status"] == "online_only"
+        assert "selection" not in file
+    assert attempts == [sample]
+
+
 def test_get_library_keeps_a_vcf_evicted_during_sex_header_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
 ) -> None:
@@ -663,11 +681,21 @@ def test_catalogued_allowed_paths_does_not_materialize_a_file_evicted_after_stat
     assert mac_thread_io_policy.current() == 2
 
 
+@pytest.mark.parametrize("suffix", ["vcf", "dfna", "dfna.gz", "dfna.bgz"])
 def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    suffix: str,
 ) -> None:
     managed = tmp_path / "managed"
-    sample = _vcf(tmp_path / "intake" / "LAB1234.vcf", "LAB1234")
+    sample = tmp_path / "intake" / f"LAB1234.{suffix}"
+    if suffix == "vcf":
+        _vcf(sample, "LAB1234")
+    else:
+        sample.parent.mkdir()
+        header = b">chr1 [name=LAB1234] [format=wgse-diploid-fasta/1]\nACGT\n"
+        sample.write_bytes(header if suffix == "dfna" else gzip.compress(header))
     attempts = _refuse_open_after_stat(monkeypatch, sample, mac_thread_io_policy)
 
     plan = _mg(managed, "scan", str(sample.parent))
@@ -675,9 +703,25 @@ def test_mygenomes_scan_and_catalog_file_handle_eviction_after_stat(
     [file] = proposal["files"]
     assert file["online_only"] is True
     assert file["include"] is False
-    with pytest.raises(UsageError, match=r"Make LAB1234\.vcf available on this device"):
+    with pytest.raises(UsageError, match="available on this device") as refused:
         catalog_file(sample, managed)
+    assert sample.name in str(refused.value)
     assert attempts == [sample, sample]
+    assert mac_thread_io_policy.current() == 2
+
+
+def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
+    mac_thread_io_policy: Any,
+) -> None:
+    class DatalessStream(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            assert mac_thread_io_policy.current() == 1
+            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK))
+
+    with DatalessStream() as stream, dataless_io.without_dataless_materialization():
+        with pytest.raises(OSError) as refused:
+            file_facts_from_stream(stream, "sample.dfna", "fasta")
+    assert refused.value.errno == errno.EDEADLK
     assert mac_thread_io_policy.current() == 2
 
 

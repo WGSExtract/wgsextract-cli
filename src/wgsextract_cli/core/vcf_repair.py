@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import NamedTuple, Protocol
 
 from .artifact_facts import HeaderLimit, _gzip_reader, _text_header
-from .paths import file_generation
+from .paths import dataless_read_refused, file_generation
 from .variant_integrity import VariantProblem
 
 COPY_BYTES = 16 << 20
@@ -58,7 +58,9 @@ def probe_vcf_header(path: Path) -> VcfHeader:
         header = _text_header(path, HEADER_BYTES)
     except HeaderLimit:
         return VcfHeader(problem="The VCF header exceeds the 16 MiB inspection limit.")
-    except (OSError, EOFError, ValueError, zlib.error):
+    except (OSError, EOFError, ValueError, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
         return VcfHeader(
             problem="The VCF header could not be read. Check the original file."
         )

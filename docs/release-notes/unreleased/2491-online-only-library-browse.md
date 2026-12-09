@@ -2,5 +2,7 @@
 
 - On macOS, browsing the Library and migrating legacy Library entries at startup
   no longer trigger iCloud downloads. Files that become online-only during
-  browsing or assignment lookup stay visible as online-only
+  browsing, assignment lookup, or VCF readiness checks stay visible as
+  online-only. dFASTA files that become online-only during header reads are
+  left unselected in My Genomes scans and refused on import
   ([#2491](https://github.com/WGSExtract/wgsextract-cli/issues/2491)).
