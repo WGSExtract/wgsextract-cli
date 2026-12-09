@@ -267,6 +267,7 @@ def multiqc_stub(monkeypatch):
 
     monkeypatch.setattr(commands, "verify_dependencies", lambda _tools: None)
     monkeypatch.setattr(commands, "log_dependency_info", lambda _tools: None)
+    monkeypatch.setattr(commands, "get_tool_path", lambda _tool: None)
     return lambda command: monkeypatch.setattr(commands, "run_command", command)
 
 

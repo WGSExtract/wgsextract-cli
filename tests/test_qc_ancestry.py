@@ -51,6 +51,18 @@ def pinned(sample, monkeypatch):
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
 
 
+@pytest.fixture(scope="module")
+def deep_reads(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("ancestry-reads")
+    return reads_bam(sample, folder / "deep.bam", depth=10)
+
+
+def _copy_bam(source: Path, dest: Path) -> Path:
+    shutil.copyfile(source, dest)
+    shutil.copyfile(f"{source}.bai", f"{dest}.bai")
+    return dest
+
+
 def _genome(tmp_path: Path) -> Path:
     folder = tmp_path / "genome"
     folder.mkdir()
@@ -101,9 +113,9 @@ def test_projection_recovers_known_proportions_from_calls():
 
 
 @needs_htslib
-def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
+def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample, deep_reads):
     folder = _genome(tmp_path)
-    bam = reads_bam(sample, folder / "s.bam", depth=10)
+    bam = _copy_bam(deep_reads, folder / "s.bam")
     result = _run(sample, bam)
     assert result.exit_code == 0, result.error
     table = folder / "WGSEv6" / "s.ancestry.tsv"
@@ -137,12 +149,12 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
 @needs_htslib
 @pytest.mark.parametrize("query_fails", [False, True])
 def test_1247_ancestry_finishes_when_tools_fill_stderr(
-    tmp_path, sample, monkeypatch, query_fails
+    tmp_path, sample, deep_reads, monkeypatch, query_fails
 ):
     require_bare_name_fakes()
     bcftools = shutil.which("bcftools")
     assert bcftools is not None
-    bam = reads_bam(sample, tmp_path / "noisy.bam", depth=10)
+    bam = _copy_bam(deep_reads, tmp_path / "noisy.bam")
     bindir = tmp_path / "bin"
     python_tool(
         bindir,
@@ -172,8 +184,8 @@ def test_1247_ancestry_finishes_when_tools_fill_stderr(
 
 
 @needs_htslib
-def test_low_coverage_widens_the_intervals_without_bias(tmp_path, sample):
-    deep = _run(sample, reads_bam(sample, tmp_path / "deep.bam", depth=10))
+def test_low_coverage_widens_the_intervals_without_bias(tmp_path, sample, deep_reads):
+    deep = _run(sample, _copy_bam(deep_reads, tmp_path / "deep.bam"))
     shallow = _run(sample, reads_bam(sample, tmp_path / "shallow.bam", depth=2))
     k_deep = _k7(tmp_path / "WGSEv6" / "deep.ancestry.tsv")
     k_shallow = _k7(tmp_path / "WGSEv6" / "shallow.ancestry.tsv")
@@ -524,6 +536,7 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
         raw,
         build=None,
         ref=library,
+        bootstrap=0,
         download=True if consent == "flag" else None,
     )
     assert result.exit_code == 0, result.error
@@ -532,7 +545,7 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
 
     # Installed: no second download.
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
-    assert _run(sample, raw, build=None, ref=library).exit_code == 0
+    assert _run(sample, raw, build=None, ref=library, bootstrap=0).exit_code == 0
     assert len(fetched) == 1
 
     deleted = api.ref.ancestry(api.RefAncestryParams(ref=library, delete=True))
