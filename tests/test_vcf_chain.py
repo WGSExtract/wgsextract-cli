@@ -4,6 +4,7 @@ import csv
 import gzip
 import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -34,8 +35,9 @@ def _tool(name: str) -> str:
     return path
 
 
-@pytest.fixture
-def chain_case(tmp_path: Path) -> ChainCase:
+@pytest.fixture(scope="module")
+def chain_inputs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    tmp_path = tmp_path_factory.mktemp("chain-inputs")
     sample = _sample(
         tmp_path, ["45 shifted AA A . PASS . GT 0/1", *SAMPLE_ROWS], length=1000
     )
@@ -47,10 +49,20 @@ def chain_case(tmp_path: Path) -> ChainCase:
     )
     _bgzip(Path(sample), content + "chr2\t100\tofftarget\tA\tG\t.\tPASS\t.\tGT\t0/1\n")
     subprocess.run([_tool("tabix"), "-f", "-p", "vcf", sample], check=True)
-    ref = reference_for_vcf(tmp_path / "ref" / "hg38.fa.gz", sample)
-    clinvar = _vcf(tmp_path / "clinvar.vcf.gz",
-                   ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
-                   contig="1", length=1000, info=("CLNSIG", "CLNDN"))  # fmt: skip
+    reference_for_vcf(tmp_path / "ref" / "hg38.fa.gz", sample)
+    _vcf(tmp_path / "clinvar.vcf.gz",
+         ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
+         contig="1", length=1000, info=("CLNSIG", "CLNDN"))  # fmt: skip
+    return tmp_path
+
+
+@pytest.fixture
+def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
+    # Resume cases rewrite the input VCF and index; never share those files.
+    shutil.copytree(chain_inputs, tmp_path, dirs_exist_ok=True)
+    sample = str(tmp_path / "in" / "sample.vcf.gz")
+    ref = tmp_path / "ref" / "hg38.fa.gz"
+    clinvar = str(tmp_path / "clinvar.vcf.gz")
     revel = tmp_path / "revel.tsv.gz"
     config = tmp_path / "config.toml"
     config.write_text(
