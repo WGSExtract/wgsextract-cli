@@ -1395,6 +1395,10 @@ supervisors can overshoot `--max-ready` by at most one run each.
 
 #### macOS runner budget
 
+ARM64 macOS CI jobs use a single pinned image (`macos-26`) so there is one
+runner pool and one image to maintain; pinned deployment targets keep
+older-macOS support.
+
 With `--pr N`, the check estimates the PR's macOS fan-out from its exact
 base/head diff: a regular CLI lane can use two slots, a CLI smoke lane one,
 and standalone GUI, setup and native checks are counted separately. It adds

@@ -452,7 +452,7 @@ def test_install_lab_retries_only_verified_runner_loss_once(
                 "jobs": [
                     {
                         "id": 100,
-                        "labels": ["macos-latest"],
+                        "labels": ["macos-26"],
                         "runner_name": "",
                         "steps": [],
                         "conclusion": "cancelled",

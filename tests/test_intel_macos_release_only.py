@@ -69,9 +69,15 @@ def test_conda_builds_intel_macos_only_on_publish_dispatch(
     rows = render_matrix_array(matrix["include"], context)
     platforms = {row["platform"] for row in rows}
     expected = {"linux-64", "linux-aarch64", "osx-arm64", "win-64"}
-    intel_rows = [row["platform"] for row in rows if row["runner"] == "macos-15-intel"]
+    mac_runners = {
+        row["platform"]: row["runner"]
+        for row in rows
+        if row["platform"].startswith("osx-") or row["runner"].startswith("macos-")
+    }
+    expected_mac_runners = {"osx-arm64": "macos-26"}
     if releasing:
         expected.add("osx-64")
+        expected_mac_runners["osx-64"] = "macos-15-intel"
     assert platforms == expected
-    assert intel_rows == (["osx-64"] if releasing else [])
+    assert mac_runners == expected_mac_runners
     assert matches_workflow_condition(jobs["publish"]["if"], context) is releasing

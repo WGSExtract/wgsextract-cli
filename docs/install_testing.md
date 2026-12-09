@@ -443,7 +443,7 @@ that release (`-f app_release=<tag>`; the run is named after it):
 | --- | --- | --- |
 | `linux` | a fresh `ubuntu:24.04` container on `ubuntu-latest` | the CLI; again into a folder with a space; an update from the latest release; `selftest` |
 | `linux-app` | the same | the app's `.deb`: the latest release, or built from the tree (see below) |
-| `macos` | a new account on `macos-latest` | the CLI; `selftest` |
+| `macos` | a new account on `macos-26` | the CLI; `selftest` |
 | `macos-app` | the runner's signed-in account | the app's DMG, chosen the same way |
 | `windows` | a new standard user on `windows-latest` | the CLI; each sabotage on its own runner |
 | `windows-app` | a new standard user's desktop on `windows-latest` | the app's installer, chosen the same way |

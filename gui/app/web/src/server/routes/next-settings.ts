@@ -3,11 +3,12 @@ import { statfs } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
+import { readAllowRemovals } from "../allow-removals.js";
 import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
-import { withJobServerRestart } from "../job-admission-gate.js";
+import { waitForJobResultReaders, withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
 import type { RemoteSessionSummary } from "../remote-access.js";
 import { isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
@@ -80,6 +81,7 @@ export function nextSettingsRoutes(
 
     function folderPermissions(
         roots: string[],
+        allowRemovals: unknown,
         server: NonNullable<RequestHandlerContext["jobServer"]>,
         bundleRoot = context.bundleRoot,
         restartFailed = false,
@@ -89,6 +91,7 @@ export function nextSettingsRoutes(
             allowedRoots: roots,
             allowedRootLabels: roots.map((root) => nextLocalPath(displayWorkspacePath(root, paths))),
             rootsRestartRequired: rootsNeedingRestart.has(server),
+            removalsRestartRequired: removalsRestartRequired(allowRemovals, server),
             ...(restartFailed ? { rootsRestartFailed: true } : {}),
         };
     }
@@ -103,6 +106,7 @@ export function nextSettingsRoutes(
     async function applyAllowedRoots(
         server: NonNullable<RequestHandlerContext["jobServer"]>,
         captured: ReturnType<typeof captureBundleSnapshot>,
+        target: string,
     ): Promise<"applied" | "deferred" | "failed"> {
         const isCurrent = () =>
             context.jobServer === server &&
@@ -154,6 +158,11 @@ export function nextSettingsRoutes(
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
+            // A job that just finished may still have a caller reading its result from this server.
+            if (!await waitForJobResultReaders(server, active)) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
             if (!isCurrent()) {
                 rootsNeedingRestart.add(server);
                 return "deferred";
@@ -166,14 +175,26 @@ export function nextSettingsRoutes(
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
+            const keepPendingRemovals = async () => {
+                if ((active.destructiveAllowed === true) !== (await readAllowRemovals(target))) {
+                    removalsNeedingRestart.add(server);
+                }
+            };
+            await keepPendingRemovals();
+            if (!isCurrent() || (server.activeAddress() !== active && server.activeAddress())) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
             try {
                 await server.stop(active);
             } catch {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 rootsRestartFailed.add(server);
                 return "failed";
             }
             if (!isCurrent()) {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
@@ -181,6 +202,7 @@ export function nextSettingsRoutes(
                 ? await server.address().catch(() => undefined)
                 : undefined;
             if (!replacement) {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 rootsRestartFailed.add(server);
                 return "failed";
@@ -298,8 +320,12 @@ export function nextSettingsRoutes(
                 context.defaultLocale, preferredLocales(request.headers["accept-language"]),
             )).labels;
             const permissions = captured.jobServer && usesWorkspaceConfig(configFilePath, captured.bundleRoot) ? {
-                ...folderPermissions(await readAllowedRoots(target), captured.jobServer, captured.bundleRoot),
-                removalsRestartRequired: removalsRestartRequired(config.values.allow_removals, captured.jobServer),
+                ...folderPermissions(
+                    await readAllowedRoots(target),
+                    config.values.allow_removals,
+                    captured.jobServer,
+                    captured.bundleRoot,
+                ),
                 jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
             } : {};
             const ui = await savedAppUI();
@@ -393,12 +419,12 @@ export function nextSettingsRoutes(
             if (body.action === "apply") {
                 const roots = await readAllowedRoots(target);
                 captured.assertCurrent();
-                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
-                return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
+                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
+                return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
             }
             const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
-            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
-            return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
+            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
+            return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();

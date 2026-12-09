@@ -134,6 +134,8 @@ export function followUpError(op: FollowUpOp, code?: string) {
       return message("next.verify.errors.a-file-is-outside-the-folders-this-server");
     case "stopping":
       return message("next.verify.errors.the-server-is-stopping-a-new-session-will");
+    case "job_server_restarting":
+      return message("next.verify.errors.wgs-extract-is-applying-your-folder-changes");
     case "job_server_unavailable":
       return message("next.verify.errors.the-desktop-job-server-was-unavailable-and-did");
     case "unknown_op":

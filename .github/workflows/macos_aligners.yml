@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +57,9 @@ jobs:
               echo "$tool links a non-system library" >&2
               exit 1
             fi
+            minos=$(otool -l "out/prefix/bin/$tool" | awk '$1 == "cmd" { bv = ($2 == "LC_BUILD_VERSION") } bv && $1 == "minos" { print $2 }')
+            echo "$tool minos: ${minos:-<missing>}"
+            python3 -c 'import sys; tool, raw = sys.argv[1], sys.argv[2]; vers = raw.split(); assert vers, f"{tool}: missing LC_BUILD_VERSION minos"; bad = [v for v in vers if tuple(int(p) for p in v.split(".")) > (13, 0, 0)]; assert not bad, f"{tool}: minos {bad} exceeds 13.0"' "$tool" "$minos"
             case "$tool" in
               wgse-minimap2) native/minimap2/tests/smoke.sh "$PWD/out/prefix/bin/$tool" "$PWD/out/smoke-$tool" ;;
               *) native/tests/smoke.sh "$PWD/out/prefix/bin/$tool" "$PWD/out/smoke-$tool" metal ;;

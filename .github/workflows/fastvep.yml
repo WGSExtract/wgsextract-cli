@@ -34,7 +34,7 @@ jobs:
           ${{ fromJSON(format('[
             {{"platform":"linux-64","runner":"ubuntu-latest"}},
             {{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm"}},
-            {{"platform":"osx-arm64","runner":"macos-latest"}},
+            {{"platform":"osx-arm64","runner":"macos-26"}},
             {{"platform":"win-64","runner":"windows-latest"}}{0}
           ]', github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
           && ', {"platform":"osx-64","runner":"macos-15-intel"}' || '')) }}
