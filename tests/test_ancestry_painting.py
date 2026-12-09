@@ -24,6 +24,7 @@ from wgsextract_cli.commands.ancestry import _dfasta, _painting
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
 from wgsextract_cli.core.result_card import render_card
+from wgsextract_cli.core.utils import UsageError
 
 TRUTH = [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]
 
@@ -169,17 +170,20 @@ CODES = ("AFR", "EUR", "MID", "CSA", "EAS", "AMR", "OCE", "CSA", "EAS", "OCE")
 
 
 @pytest.fixture(autouse=True)
-def regions(sample, monkeypatch):
-    """Painting's v1 regional view, installed beside the test reference, with
-    a 12-region v2 view over half the sites beside it that painting must not
-    use: the report's view has no chip reference."""
+def groups(sample, monkeypatch):
+    """Painting's file, installed beside the test reference: the continental
+    groups of a 10-region view (``CODES``), kept outside the library, which
+    painting doesn't read. A 12-region v2 view over half the sites sits beside
+    it for the report."""
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
     folder = sample["reflib"] / "ancestry"
-    dest = folder / ancestry_reference.PAINTING_REGIONS_NAME
+    regions = sample["reflib"].parent / "regions-v1.npz"
+    regions_file(sample, regions, codes=CODES)
+    dest = folder / ancestry_reference.PAINTING_NAME
     monkeypatch.setattr(
         ancestry_reference,
-        "PAINTING_REGIONS_SHA256",
-        regions_file(sample, dest, codes=CODES),
+        "PAINTING_SHA256",
+        painting_file(regions, dest, folder / ancestry_reference.NAME),
     )
     with np.load(folder / ancestry_reference.NAME) as data:
         total = len(data["P7"])
@@ -189,7 +193,7 @@ def regions(sample, monkeypatch):
         "REGIONS_SHA256",
         regions_file(sample, v2, extra=5, seed=9, rows=range(0, total, 2)),
     )
-    yield dest
+    yield {"file": dest, "regions": regions}
     dest.unlink(missing_ok=True)
     v2.unlink(missing_ok=True)
 
@@ -308,33 +312,28 @@ def test_paint_writes_segments_metrics_and_a_karyogram(tmp_path, sample):
     assert "isn't phased" in card
 
 
-def test_continental_groups_are_sample_weighted_means_of_their_regions(sample, regions):
-    groups, components = _painting.continental_groups(
-        ancestry_reference.RegionalReference(regions)
-    )
-    p = ancestry_reference.RegionalReference(regions).frequencies()
+def test_painting_groups_are_sample_weighted_means_of_their_regions(groups):
+    reference = ancestry_reference.PaintingReference(groups["file"])
+    with np.load(groups["regions"]) as data:
+        p = data["P"].astype(np.float64) / 65535.0
+    components = reference.components()
     names = [c.name for c in components]
     assert names[:3] == [
         "Sub-Saharan African",
         "European",
         "Middle Eastern and North African",
     ]
-    assert np.allclose(groups[:, 0], p[:, 0])
+    base = reference.base_frequencies()
+    assert np.allclose(base[:, 0], p[:, 0], atol=1e-4)
     csa = names.index("Central and South Asian")
-    assert np.allclose(groups[:, csa], (p[:, 3] + p[:, 7]) / 2)
+    assert np.allclose(base[:, csa], (p[:, 3] + p[:, 7]) / 2, atol=1e-4)
     assert components[csa].top_populations == {"Region 4": 10.0, "Region 8": 10.0}
+    assert np.allclose(reference.frequencies(), base)
 
 
-@needs_htslib
-def test_regions_are_painted_with_the_regions(tmp_path, sample):
-    raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, tmp_path / "out", paint="regions")
-    assert result.exit_code == 0, result.error
-    rows = _segments(tmp_path / "out" / "kit.ancestry.painting.tsv")
-    assert {r["copy_1"] for r in rows} | {r["copy_2"] for r in rows} <= {
-        f"Region {j}" for j in range(1, 11)
-    }
-    assert "Chromosome painting: Regions" in render_card(result)
+def test_regions_are_not_a_painting_choice():
+    with pytest.raises(UsageError, match="continental"):
+        api.AncestryAdmixtureParams(input=Path("kit.txt"), paint="regions")
 
 
 @needs_htslib
@@ -346,13 +345,12 @@ def test_microarray_kit_is_painted(tmp_path, sample):
 
 
 @needs_htslib
-@pytest.mark.parametrize("view", ["continental", "regions"])
-def test_painting_needs_its_regions(tmp_path, sample, regions, view):
-    regions.unlink()
+def test_painting_needs_its_file(tmp_path, sample, groups):
+    groups["file"].unlink()
     raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, tmp_path / "out", paint=view)
+    result = _run(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code != 0
-    assert "regions it paints with" in str(result.error)
+    assert "chromosome painting reference" in str(result.error)
     assert not (tmp_path / "out" / "kit.ancestry.tsv").exists()
 
 
@@ -409,20 +407,10 @@ def _chip_kit(sample: dict, path: Path) -> Path:
 
 
 @needs_htslib
-def test_chip_kit_is_painted_with_the_chip_reference(
-    tmp_path, sample, regions, monkeypatch
-):
+def test_chip_kit_is_painted_at_the_chip_sites(tmp_path, sample, monkeypatch):
     monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
-    dest = sample["reflib"] / "ancestry" / ancestry_reference.PAINTING_NAME
-    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
-    monkeypatch.setattr(
-        ancestry_reference, "PAINTING_SHA256", painting_file(regions, dest, base)
-    )
-    try:
-        raw = _chip_kit(sample, tmp_path / "kit.txt")
-        result = _run(sample, raw, tmp_path / "out", paint="continental")
-    finally:
-        dest.unlink()
+    raw = _chip_kit(sample, tmp_path / "kit.txt")
+    result = _run(sample, raw, tmp_path / "out", paint="continental")
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "chip"
     assert result.metrics["ancestry_painting_sites"] == result.metrics["ancestry_sites"]
@@ -432,29 +420,23 @@ def test_chip_kit_is_painted_with_the_chip_reference(
 
 
 @needs_htslib
-def test_chip_kit_without_the_chip_reference_paints_the_base_sites(
-    tmp_path, sample, monkeypatch
-):
-    monkeypatch.setattr(_painting, "CHIP_DENSITY", 0.9)
-    raw = _chip_kit(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, tmp_path / "out", paint="continental")
+def test_whole_genome_density_paints_the_base_sites(tmp_path, sample):
+    person = dfasta(sample, tmp_path / "person.dfna.gz")
+    result = _run(sample, person, tmp_path / "out", paint="continental")
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_painting_reference"] == "base"
 
 
 @needs_htslib
-def test_whole_genome_density_paints_the_base_sites(
-    tmp_path, sample, regions, monkeypatch
-):
-    dest = sample["reflib"] / "ancestry" / ancestry_reference.PAINTING_NAME
-    base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
-    monkeypatch.setattr(
-        ancestry_reference, "PAINTING_SHA256", painting_file(regions, dest, base)
-    )
-    try:
-        person = dfasta(sample, tmp_path / "person.dfna.gz")
-        result = _run(sample, person, tmp_path / "out", paint="continental")
-    finally:
-        dest.unlink()
-    assert result.exit_code == 0, result.error
-    assert result.metrics["ancestry_painting_reference"] == "base"
+def test_painting_file_for_another_base_is_not_used(tmp_path, sample, groups):
+    base = groups["file"].parent / ancestry_reference.NAME
+    other = tmp_path / "other-base.npz"
+    other.write_bytes(base.read_bytes() + b"x")
+    dest = groups["file"]
+    sha = painting_file(groups["regions"], dest, other)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ancestry_reference, "PAINTING_SHA256", sha)
+        raw = raw_23andme(sample, tmp_path / "kit.txt")
+        result = _run(sample, raw, tmp_path / "out", paint="continental")
+    assert result.exit_code != 0
+    assert "chromosome painting reference" in str(result.error)
