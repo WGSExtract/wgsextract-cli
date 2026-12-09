@@ -210,6 +210,12 @@ BUILD_COMMIT = "c" * 40
             {"macos_aligners.yml", "macos_deepvariant.yml"},
         ),
         (".github/workflows/macos_clair3.yml", "success", {"macos_clair3.yml"}),
+        (
+            "scripts/macos-build/common.sh",
+            "success",
+            {"macos_aligners.yml", "macos_deepvariant.yml"},
+        ),
+        ("scripts/macos-build/clair3.sh", "success", {"macos_clair3.yml"}),
         (None, "failure", set(gate.MACOS_BUILD_GATES)),
         (None, "cancelled", set(gate.MACOS_BUILD_GATES)),
     ],
@@ -497,14 +503,117 @@ def test_build_inputs_cover_the_files_each_macos_build_reads(name: str) -> None:
     for action in re.findall(r"uses: \./\.github/actions/([\w-]+)", build):
         for file in (WORKFLOWS.parent / "actions" / action).iterdir():
             assert inputs.cover(f".github/actions/{action}/{file.name}")
-    for folder in re.findall(r"(?:-S|--recipe-dir) (\S+)", source):
-        assert inputs.cover(f"{folder}/CMakeLists.txt") or inputs.cover(
-            f"{folder}/recipe.yaml"
-        )
     root = WORKFLOWS.parents[1]
+    scripts = re.findall(r"\bbash (scripts/macos-build/[^\s]+\.sh)\b", build)
+    assert scripts, f"{name} must call a shared build script"
+    script_sources = {}
+    while scripts:
+        script = scripts.pop()
+        if script in script_sources:
+            continue
+        assert inputs.cover(script), (name, script)
+        text = (root / script).read_text(encoding="utf-8")
+        script_sources[script] = text
+        for target in re.findall(r"(?m)^[ \t]*(?:source|\.)[ \t]+(.+)$", text):
+            helper = re.fullmatch(r'"\$\(dirname "\$0"\)/([^"\s]+)"', target)
+            assert helper, f"Unreviewed source command in {script}: {target}"
+            scripts.append(
+                ((root / script).parent / helper[1])
+                .resolve()
+                .relative_to(root)
+                .as_posix()
+            )
+    directories = re.findall(
+        r"(?<!\S)(-S|--recipe-dir)[ \t]+(\S+)",
+        "\n".join([build, *script_sources.values()]),
+    )
+    assert directories, f"{name} must name a CMake source or recipe directory"
+    for option, folder in directories:
+        manifest = f"{folder}/{'CMakeLists.txt' if option == '-S' else 'recipe.yaml'}"
+        assert (root / manifest).is_file(), (name, manifest)
+        assert inputs.cover(f"{folder}/") and inputs.cover(manifest), (name, folder)
     recipe = root / "packaging/wgse-clair3/recipe.yaml"
     if name == "macos_clair3.yml":
         for source_path in re.findall(r"\.\./\.\./(\S+)", recipe.read_text()):
             assert inputs.cover(source_path)
     assert not inputs.cover(NATIVE_DOCS)
     assert set(gate.MACOS_BUILD_INPUTS) == set(gate.MACOS_BUILD_GATES)
+
+
+@pytest.mark.parametrize(
+    ("change", "missing"),
+    [
+        ({}, set()),
+        (
+            {"description": f"sha256:{'b' * 64} minos:13.0,13.0,13.0,13.0"},
+            {"macos_aligners.yml"},
+        ),
+        ({"minos": "27.0,13.0,13.0,13.0"}, {"macos_aligners.yml"}),
+        ({"minos": "n/a"}, {"macos_aligners.yml"}),
+        ({"state": "error"}, {"macos_aligners.yml"}),
+        ({"permission": "read"}, {"macos_aligners.yml"}),
+        ({"context": "Local-CI/Macos_Aligners"}, {"macos_aligners.yml"}),
+        (
+            {"url": f"https://api.github.com/repos/{REPO}/statuses/{'b' * 40}"},
+            {"macos_aligners.yml"},
+        ),
+    ],
+)
+def test_release_macos_build_status_requires_exact_hash_and_trusted_minos(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, str], missing: set[str]
+) -> None:
+    api = PreflightAPI("", {})
+    monkeypatch.setattr(gate, "api", api.request)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    hashes = gate.build_input_hashes(REPO, SHA)
+    statuses = [
+        {
+            "context": f"local-ci/{name.removesuffix('.yml')}",
+            "state": "success",
+            "url": f"https://api.github.com/repos/{REPO}/statuses/{SHA}",
+            "creator": {"login": str(index)},
+            "description": f"sha256:{hashes[name]} minos:{minos}",
+        }
+        for index, (name, minos) in enumerate(
+            zip(
+                gate.MACOS_BUILD_GATES,
+                ("13.0,13.0,13.0,13.0", "14.0", "n/a"),
+                strict=True,
+            )
+        )
+    ]
+    aligners = statuses[0].copy()
+    for name in ("description", "context", "state", "url"):
+        if name in change:
+            aligners[name] = change[name]
+    if "minos" in change:
+        aligners["description"] = (
+            f"sha256:{hashes['macos_aligners.yml']} minos:{change['minos']}"
+        )
+    # The newer result masks the previous green aligner certification.
+    statuses.insert(0, aligners)
+
+    def status_api(endpoint: str) -> Any:
+        if endpoint.endswith("/status?per_page=100"):
+            return {"sha": SHA}
+        if endpoint.endswith("/statuses?per_page=100&page=1"):
+            return statuses
+        assert endpoint.endswith("/permission")
+        return {
+            "permission": change.get("permission", "write")
+            if "/0/" in endpoint
+            else "write"
+        }
+
+    monkeypatch.setattr(gate, "gh_api", status_api)
+    result = gate.preflight(REPO, TAG, SHA)
+    certified = set(gate.MACOS_BUILD_GATES) - missing
+    assert api.dispatched.count(gate.CLI_SMOKE) == 1
+    assert not result.local_macos
+    assert set(api.dispatched) & set(gate.MACOS_BUILD_GATES) == missing
+    assert result.local_macos_builds.split(",") == sorted(certified)
+    statuses.clear()
+    with pytest.raises(
+        ValueError, match="Local macOS build certification no longer valid"
+    ):
+        gate.verify_local_build_gates(REPO, SHA, certified)

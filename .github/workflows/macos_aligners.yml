@@ -34,42 +34,10 @@ jobs:
       - uses: ./.github/actions/compiler-cache
         with:
           scope: aligners-metal
-          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml') }}
+          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
 
-      - name: Build and test (development build)
-        run: |
-          cmake -S native -B out/build-test -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_BASE_DIR="$PWD/out/deps"
-          cmake --build out/build-test -j "$(sysctl -n hw.ncpu)"
-          ctest --test-dir out/build-test --output-on-failure
-
-      - name: Build the release packages
-        run: |
-          cmake -S native -B out/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DFETCHCONTENT_BASE_DIR="$PWD/out/deps"
-          cmake --build out/build -j "$(sysctl -n hw.ncpu)"
-          cmake --install out/build --prefix out/prefix
-          mkdir -p out/packages
-          for tool in wgse-bwa wgse-bwa-mem2 wgse-bwa-mem3 wgse-minimap2; do
-            # Each package has its own version: "wgse-bwa 0.7.0; BWA 0.7.19".
-            version=$("out/prefix/bin/$tool" --version | sed -n 's/^[^ ]* \([^;]*\);.*/\1/p')
-            test -n "$version"
-            otool -L "out/prefix/bin/$tool"
-            if otool -L "out/prefix/bin/$tool" | tail -n +2 | grep -Ev '^\s+(/usr/lib/|/System/Library/)'; then
-              echo "$tool links a non-system library" >&2
-              exit 1
-            fi
-            minos=$(otool -l "out/prefix/bin/$tool" | awk '$1 == "cmd" { bv = ($2 == "LC_BUILD_VERSION") } bv && $1 == "minos" { print $2 }')
-            echo "$tool minos: ${minos:-<missing>}"
-            python3 -c 'import sys; tool, raw = sys.argv[1], sys.argv[2]; vers = raw.split(); assert vers, f"{tool}: missing LC_BUILD_VERSION minos"; bad = [v for v in vers if tuple(int(p) for p in v.split(".")) > (13, 0, 0)]; assert not bad, f"{tool}: minos {bad} exceeds 13.0"' "$tool" "$minos"
-            case "$tool" in
-              wgse-minimap2) native/minimap2/tests/smoke.sh "$PWD/out/prefix/bin/$tool" "$PWD/out/smoke-$tool" ;;
-              *) native/tests/smoke.sh "$PWD/out/prefix/bin/$tool" "$PWD/out/smoke-$tool" metal ;;
-            esac
-            package="$tool-$version-macos-arm64"
-            mkdir -p "out/stage/$package/bin" "out/stage/$package/share/licenses"
-            cp "out/prefix/bin/$tool" "out/stage/$package/bin/"
-            cp -R "out/prefix/share/licenses/$tool" "out/stage/$package/share/licenses/"
-            tar -C out/stage -czf "out/packages/$package.tar.gz" "$package"
-          done
+      - name: Build and test
+        run: bash scripts/macos-build/aligners.sh "$PWD/out" "$(sysctl -n hw.ncpu)"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -81,7 +49,7 @@ jobs:
         with:
           phase: save
           scope: aligners-metal
-          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml') }}
+          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
