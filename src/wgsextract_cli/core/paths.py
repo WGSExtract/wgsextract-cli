@@ -87,7 +87,8 @@ def is_cloud_offline(info: os.stat_result) -> bool:
         return False
     if sys.platform == "darwin" and (getattr(info, "st_flags", 0) or 0) & _SF_DATALESS:
         return True
-    return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_OFFLINE_ATTRIBUTES)
+    attributes = getattr(info, "st_file_attributes", 0) or 0
+    return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
 
 
 def is_cloud_offline_path(path: PathInput, *, follow_symlinks: bool = True) -> bool:

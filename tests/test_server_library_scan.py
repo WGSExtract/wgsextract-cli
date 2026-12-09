@@ -249,8 +249,9 @@ def test_quick_scan_path_lookup_stops_after_the_matching_name(
             yield listing()
 
     with _scan_server(tmp_path, intake) as client:
-        monkeypatch.setattr(os, "scandir", stop_at_match)
-        status, result = _scan(client, folder)
+        with monkeypatch.context() as patches:
+            patches.setattr(os, "scandir", stop_at_match)
+            status, result = _scan(client, folder)
         assert status == 200, result
         assert set(_files(result)) == {"AL123_R1.fastq"}
         assert looked_up == [intake.resolve()]

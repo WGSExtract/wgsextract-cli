@@ -18,9 +18,8 @@ listed, so names and sizes from outside the read scope can reach the plan,
 though files there are not opened. It needs a concurrent local writer in the
 scanned folder.
 
-Online-only cloud files are listed from their folder's metadata and never
-opened. Only Windows marks them today (``is_cloud_offline``); macOS
-dataless files are not yet detected (#2443).
+Windows offline and macOS dataless files are detected from metadata
+(``is_cloud_offline``) and never opened.
 
 A quick scan stops at ``QUICK_LIMITS``; a deep one (the CLI's, or the
 desktop's "Scan deeper") at ``DEEP_LIMITS``. Either says which limit it hit.

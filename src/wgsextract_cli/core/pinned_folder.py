@@ -164,7 +164,7 @@ class PinnedFolder:
 
     def lstat(self, name: str) -> os.stat_result:
         if self.fd is None:
-            return os.lstat(self.path / name)
+            return os.stat(self.path / name, follow_symlinks=False)
         return os.stat(name, dir_fd=self.fd, follow_symlinks=False)
 
     def names(self) -> list[str]:

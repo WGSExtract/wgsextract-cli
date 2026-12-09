@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import time
 import zipfile
 from pathlib import Path
@@ -211,8 +212,9 @@ def test_2253_panel_audit_approved_submission_and_guard_do_not_read_online_only_
     assert attempts == []
 
 
+@pytest.mark.parametrize("path_based", [False, True], ids=["native", "path-based"])
 def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path_based: bool
 ) -> None:
     """#2253/#2309: quick and deep scans list online-only BAM/CRAM/VCF/gVCF/FASTQ
     without reading them, unticked so an import can't ask for them."""
@@ -242,6 +244,8 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
         },
     )
     attempts = _forbid_reads(monkeypatch, online_files)
+    if path_based:
+        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd - {os.open})
 
     with _serve(
         tmp_path, [mygenomes], browse_roots=[intake], mygenomes_root=mygenomes
