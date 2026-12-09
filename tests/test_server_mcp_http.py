@@ -176,7 +176,8 @@ def bam(tmp_path_factory: pytest.TempPathFactory) -> Path:
             [
                 "@HD\tVN:1.6\tSO:coordinate",
                 "@SQ\tSN:chr1\tLN:1000",
-                f"read\t0\tchr1\t10\t60\t40M\t*\t0\t0\t{'ACGT' * 10}\t{'I' * 40}",
+                "@RG\tID:1\tSM:sample",
+                f"read\t0\tchr1\t10\t60\t40M\t*\t0\t0\t{'ACGT' * 10}\t{'I' * 40}\tRG:Z:1",
             ],
             tmp_path_factory.mktemp("mcp-bam") / "sample.bam",
         )
