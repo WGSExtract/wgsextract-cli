@@ -6,7 +6,6 @@ import http.client
 import ipaddress
 import json
 import os
-import shutil
 import signal
 import socket
 import subprocess
@@ -25,9 +24,11 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import sam_to_bam
-from tests.server_helpers import interrupt_serve_announcement
+from tests.server_data import fake_data as fake_data
+from tests.server_helpers import FAKE_DIR, interrupt_serve_announcement
 from tests.server_helpers import work as work
+
+# The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.last_run import state_directory
 
@@ -37,6 +38,8 @@ import anyio  # noqa: E402
 import httpx2  # noqa: E402
 from mcp.client.session import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamable_http_client  # noqa: E402
+
+pytestmark = pytest.mark.shared_fake_data
 
 INITIALIZE = {
     "jsonrpc": "2.0",
@@ -165,23 +168,6 @@ def limited_served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]
         transport_limits=(3, 2),
     ) as server:
         yield server
-
-
-@pytest.fixture(scope="module")
-def bam(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    if not shutil.which("samtools") or not shutil.which("bcftools"):
-        pytest.skip("samtools/bcftools not found in PATH")
-    return Path(
-        sam_to_bam(
-            [
-                "@HD\tVN:1.6\tSO:coordinate",
-                "@SQ\tSN:chr1\tLN:1000",
-                "@RG\tID:1\tSM:sample",
-                f"read\t0\tchr1\t10\t60\t40M\t*\t0\t0\t{'ACGT' * 10}\t{'I' * 40}\tRG:Z:1",
-            ],
-            tmp_path_factory.mktemp("mcp-bam") / "sample.bam",
-        )
-    )
 
 
 def test_mcp_http_refuses_requests_without_the_token_or_a_local_host(served: Served):
@@ -562,7 +548,9 @@ main()
     assert not (state_directory() / "server" / "mcp.json").exists()
 
 
-def test_mcp_http_runs_tool_calls(work, bam: Path):
+def test_mcp_http_runs_tool_calls(work, fake_data):
+    bam, _ = fake_data
+
     async def calls(served: Served) -> None:
         async with _session(served) as session:
             tools = {t.name: t for t in (await session.list_tools()).tools}
@@ -589,7 +577,7 @@ def test_mcp_http_runs_tool_calls(work, bam: Path):
             assert result.is_error is True
             assert result.structured_content["error"]["code"] == "path_not_allowed"
 
-    with _serve("--allow", str(work), "--allow", str(bam.parent)) as served:
+    with _serve("--allow", str(work), "--allow", str(FAKE_DIR)) as served:
         anyio.run(calls, served)
 
 
@@ -636,8 +624,9 @@ async def _all_cancelled(session: Any, pids: Path) -> None:
 
 
 def test_cancelling_an_mcp_http_call_stops_its_job(
-    tmp_path, work, bam: Path, monkeypatch
+    tmp_path, work, fake_data, monkeypatch
 ):
+    bam, _ = fake_data
     pids = _hanging_samtools(tmp_path, monkeypatch)
 
     async def cancel(served: Served) -> None:
@@ -662,7 +651,7 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
             "--allow",
             str(work),
             "--allow",
-            str(bam.parent),
+            str(FAKE_DIR),
             cancel_grace_seconds=1.0,
             stderr=stderr,
         ) as served,
