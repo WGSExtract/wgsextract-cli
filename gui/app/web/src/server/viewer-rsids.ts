@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import type { ViewerRsidStatus } from "../../../shared/genome-viewer.js";
+import { isOnlineOnlyPath, type ViewerOnlineOnlyOptions } from "./cloud-offline.js";
 import { guardedViewerPath, isMissingViewerPath } from "./viewer-files.js";
 import { viewerContigAliases, viewerReferenceMetadata } from "./viewer-reference-metadata.js";
 
@@ -49,6 +50,7 @@ function isValidRsidDatabase(file: string, expectedBuild: string): boolean {
 export async function installedViewerRsidIndex(
     fasta: string,
     referenceRoot: string,
+    options?: ViewerOnlineOnlyOptions,
 ): Promise<{ status: ViewerRsidStatus; index?: ViewerRsidIndex }> {
     const metadata = await viewerReferenceMetadata(fasta);
     if (!metadata || !metadata.build) {
@@ -61,6 +63,12 @@ export async function installedViewerRsidIndex(
         const candidate = path.join(referenceRoot, directory, fileName);
         try {
             const canonical = await guardedViewerPath(candidate, [referenceRoot]);
+            if (
+                !options?.allowOnlineOnly &&
+                await isOnlineOnlyPath(canonical, { checkOnlineOnly: options?.checkOnlineOnly })
+            ) {
+                continue;
+            }
             if (!isValidRsidDatabase(canonical, build)) {
                 sawInvalid = true;
                 continue;

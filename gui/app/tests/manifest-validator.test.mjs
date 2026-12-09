@@ -145,3 +145,13 @@ test("manifest validator checks setup step platforms and admin flags", () => {
   // A kind the setup runner can't run (and Settings can't name) fails at load, not mid-setup.
   rejects((manifest) => { manifest.setup.steps[0].kind = "setupScritp"; }, /Invalid setup\.steps\.tool\.kind: expected one of pathTool, /);
 });
+
+test("manifest validator checks control persist flag", () => {
+  const manifest = validManifest();
+  manifest.pages[0].sections[0].controls[0].persist = false;
+  assert.doesNotThrow(() => validateManifest(manifest));
+  rejects(
+    (m) => { m.pages[0].sections[0].controls[0].persist = "false"; },
+    /Invalid pages\.main\.sections\.inputs\.controls\.sample\.persist: expected true or false\./,
+  );
+});

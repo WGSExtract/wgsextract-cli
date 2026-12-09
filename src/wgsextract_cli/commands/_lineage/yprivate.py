@@ -23,7 +23,6 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.raw.diploid_codes import INSERTION_FLAG_LOWER
 from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
@@ -53,6 +52,7 @@ from wgsextract_cli.core.y_lineage_gate import (
 )
 
 from .._extract_poz import poz_intervals, y_build
+from .dfasta_yprivate import resolve_dfasta_y_reference, select_dfasta_y_calls
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".bcf")
 EXCESS_CANDIDATES = 50
@@ -267,89 +267,6 @@ def _select_vcf(vcf: str, bed: Path, out: Path, sample: str) -> None:
     )
 
 
-def _select_dfasta(
-    dfna_path: str,
-    ref_path: str,
-    chr_y: str,
-    intervals: list[tuple[int, int]],
-    out: Path,
-) -> None:
-    """Emit haploid chrY SNVs inside ``intervals`` from a ``.dfna`` against ``ref_path``."""
-    from wgsextract_cli.core.chromosomes import match_chromosome_name
-    from wgsextract_cli.core.fasta_index import build_fasta_indexes
-    from wgsextract_cli.core.raw._io import sanitize_vcf_sample
-
-    ref_p = Path(ref_path)
-    if not Path(f"{ref_p}.fai").is_file() or (
-        ref_p.name.lower().endswith((".gz", ".bgz"))
-        and not Path(f"{ref_p}.gzi").is_file()
-    ):
-        build_fasta_indexes(ref_p)
-
-    with (
-        DiploidFastaReader(dfna_path) as dfna_reader,
-        DiploidFastaReader(ref_p) as ref_reader,
-    ):
-        sample_name = sanitize_vcf_sample(dfna_reader.sample)
-        ref_y = ref_reader.resolve_contig(chr_y)
-        if ref_y is None:
-            raise WGSExtractError(
-                f"The reference FASTA has no contig matching {chr_y}."
-            )
-        ref_entry = ref_reader.main_contigs[ref_y]
-        dfna_seq_full: str | None = None
-        if dfna_reader.indexed:
-            dfna_y = dfna_reader.resolve_contig(chr_y)
-            if dfna_y is None:
-                raise WGSExtractError(f"{dfna_path} has no contig matching {chr_y}.")
-            dfna_entry = dfna_reader.main_contigs[dfna_y]
-            contig_len = dfna_entry.length
-        else:
-            for header, seq, _ins in dfna_reader.iter_contigs():
-                if match_chromosome_name(chr_y, [header.name]):
-                    dfna_seq_full = seq
-                    break
-            if dfna_seq_full is None:
-                raise WGSExtractError(f"{dfna_path} has no contig matching {chr_y}.")
-            dfna_entry = None
-            contig_len = len(dfna_seq_full)
-
-        with out.open("w", encoding="utf-8", newline="\n") as stream:
-            stream.write("##fileformat=VCFv4.2\n")
-            stream.write(f"##contig=<ID={chr_y},length={contig_len}>\n")
-            stream.write(
-                '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-            )
-            stream.write(
-                f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample_name}\n"
-            )
-            limit = min(contig_len, ref_entry.length)
-            for start0, end0 in intervals:
-                lo = max(0, start0)
-                hi = min(limit, end0)
-                if lo >= hi:
-                    continue
-                if dfna_entry is not None:
-                    d_slice = dfna_reader.fetch_raw_slice(dfna_entry, lo, hi)
-                else:
-                    assert dfna_seq_full is not None
-                    d_slice = dfna_seq_full[lo:hi]
-                r_slice = ref_reader.fetch_raw_slice(ref_entry, lo, hi).upper()
-                for offset, (ch, ref_b) in enumerate(
-                    zip(d_slice, r_slice, strict=True)
-                ):
-                    if (
-                        ch in INSERTION_FLAG_LOWER
-                        or ch not in _BASES
-                        or ref_b not in _BASES
-                        or ch == ref_b
-                    ):
-                        continue
-                    stream.write(
-                        f"{chr_y}\t{lo + offset + 1}\t.\t{ref_b}\t{ch}\t.\tPASS\t.\tGT\t1\n"
-                    )
-
-
 def _number(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
@@ -537,7 +454,7 @@ def run_y_private(params: YPrivateParams) -> None:
         "bcftools",
         "bgzip",
         "tabix",
-        *([] if (is_vcf or is_dfasta) else ["samtools"]),
+        *([] if is_vcf else ["samtools"]),
     ]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -599,7 +516,16 @@ def run_y_private(params: YPrivateParams) -> None:
 
         assert lib is not None
         lib.verify_fasta()
-        ref = require_reference(lib.fasta, "Y private-SNP calling", input_file)
+        resolved_ref = (
+            resolve_dfasta_y_reference(lib.fasta, params.ref, input_file)
+            if is_dfasta
+            else lib.fasta
+        )
+        ref = require_reference(
+            resolved_ref,
+            "Y private-SNP calling",
+            None if is_dfasta else input_file,
+        )
         ref_lengths = read_fai_lengths(ref)
         ref_y_len = ref_lengths.get(chr_y) or next(
             (v for k, v in ref_lengths.items() if primary_y([k])), None
@@ -675,7 +601,7 @@ def run_y_private(params: YPrivateParams) -> None:
             _select_vcf(input_file, bed, calls_path, sample)
         elif is_dfasta:
             assert ref is not None
-            _select_dfasta(input_file, ref, chr_y, intervals, calls_path)
+            select_dfasta_y_calls(input_file, ref, chr_y, intervals, calls_path)
         else:
             assert ref is not None
             _call_alignment(params, input_file, ref, bed, calls_path, work)

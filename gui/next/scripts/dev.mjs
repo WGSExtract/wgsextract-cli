@@ -176,9 +176,12 @@ try {
                   request.headers.origin === `http://127.0.0.1:${port}` &&
                   request.headers["content-type"] === "application/json"));
             const mutation =
-              /^\/v1\/library\/(?:register|suggest|people\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?|files\/[a-f0-9]{64}\/visibility)$/.test(
+              /^\/v1\/library\/(?:register|scan|import|folder-scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
                 request.url
               );
+            const removableOutputs = /^\/v1\/library\/people\/[a-f0-9]{32}(?:[a-f0-9]{32})?\/removable-outputs$/.test(
+              request.url
+            );
             const libraryWrite =
               ((request.method === "POST" && mutation && request.headers["content-type"] === "application/json") ||
                 (request.method === "DELETE" && route === "/v1/library/suggest")) &&
@@ -186,7 +189,7 @@ try {
             const editing =
               values["library-edits"] &&
               ((request.method === "GET" &&
-                (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1")) ||
+                (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1" || removableOutputs)) ||
                 libraryWrite);
             if (
               (knownRead || editing || guided || mockEstimate || testJob) &&

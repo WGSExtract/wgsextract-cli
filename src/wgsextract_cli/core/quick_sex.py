@@ -345,6 +345,11 @@ def _dfasta(path: Path) -> SexEvidence:
     """Bounded non-PAR chrX/chrY sex screening on an indexed (or tiny) ``.dfna``."""
     from wgsextract_cli.core.raw.reader import DiploidFastaReader
 
+    for suffix in (".fai", ".gzi"):
+        sidecar = Path(f"{path}{suffix}")
+        if sidecar.exists() and not read_scope.may_follow(sidecar):
+            return SexEvidence(method="the input is unavailable for sex screening")
+
     with DiploidFastaReader(path) as reader:
         if reader.indexed:
             by_chrom = {
@@ -378,7 +383,9 @@ def _dfasta(path: Path) -> SexEvidence:
                 c, _ = _dfasta_window_stats(seg)
                 y_called += c
                 y_total += len(seg)
-        elif path.stat().st_size <= _DFASTA_MAX_UNINDEXED_BYTES:
+        elif (
+            not reader.compressed and path.stat().st_size <= _DFASTA_MAX_UNINDEXED_BYTES
+        ):
             x_seq = y_seq = ""
             for header, seq, _ins in reader.iter_contigs():
                 key = contig_key(header.name)
@@ -386,10 +393,15 @@ def _dfasta(path: Path) -> SexEvidence:
                     x_seq = seq
                 elif key == "Y":
                     y_seq = seq
-            if not x_seq and not y_seq:
+            if not x_seq or not y_seq:
                 return SexEvidence(
                     method="missing recognised chrX/chrY assembly coordinates"
                 )
+            if same_sex_assembly(len(x_seq), len(y_seq)):
+                if xb := nonpar_interval("X", len(x_seq)):
+                    x_seq = x_seq[xb[0] - 1 : xb[1]]
+                if yb := nonpar_interval("Y", len(y_seq)):
+                    y_seq = y_seq[yb[0] - 1 : yb[1]]
             x_called, x_hets = _dfasta_window_stats(x_seq)
             y_called, _ = _dfasta_window_stats(y_seq)
             y_total = len(y_seq)
@@ -401,7 +413,7 @@ def _dfasta(path: Path) -> SexEvidence:
         x_het_rate = x_hets / x_called
         if x_het_rate < 0.0002 and y_called >= 50 and y_frac >= 0.05:
             return SexEvidence("Male", _DFASTA_METHOD, "medium")
-        if x_het_rate >= 0.0002 and y_called < 50 and y_frac < 0.01:
+        if x_het_rate >= 0.0002 and y_total >= 50 and y_frac < 0.01:
             return SexEvidence("Female", _DFASTA_METHOD, "medium")
     return SexEvidence(method="insufficient or conflicting non-PAR consensus calls")
 

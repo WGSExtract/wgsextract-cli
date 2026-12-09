@@ -182,4 +182,100 @@ def test_raw_info_detects_integrity_and_md5_issues(tmp_path: Path) -> None:
     assert any("invalid character" in item for item in issues)
     assert any("M5 mismatch" in item for item in issues)
     assert res.details["totals"]["invalid_chars"] == 1
+    assert res.details["totals"]["called"] == 9
     assert res.details["totals"]["md5_ok"] is False
+
+
+def test_raw_info_review_regressions(tmp_path: Path) -> None:
+    import pytest
+
+    # 1. Empty / non-FASTA / corrupt gzip must fail with CommandFailed / WGSExtractError.
+    empty = tmp_path / "empty.dfna"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(api.CommandFailed, match="No reference sequences"):
+        api.raw.info(RawInfoParams(input=empty, html=False))
+
+    corrupt = tmp_path / "corrupt.dfna.gz"
+    corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff")
+    with pytest.raises(api.CommandFailed):
+        api.raw.info(RawInfoParams(input=corrupt, detailed=True, html=False))
+
+    # 2. Lowercase 'n' is invalid, orphan insertion contig & insertion LN mismatch flagged.
+    orphan_dfna = tmp_path / "orphan.dfna"
+    orphan_dfna.write_text(
+        ">chr1 [LN=6] [name=S1] [format=wgse-diploid-fasta/1]\n"
+        "ACnZNT\n"
+        ">chr99_5 [LN=10] [anchor=chr99:5]\n"
+        "TT\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res = api.raw.info(RawInfoParams(input=orphan_dfna, detailed=True, html=False))
+    assert res.details["totals"]["invalid_chars"] == 2
+    assert res.details["totals"]["unread"] == 1
+    assert res.details["totals"]["called"] == 3
+    assert res.details["totals"]["ln_ok"] is False
+    issues = res.details["integrity_issues"]
+    assert any("Orphan" in msg for msg in issues)
+    assert any("Insertion contig 'chr99_5' length mismatch" in msg for msg in issues)
+
+    # 3. --verify-md5: missing M5 tags or unmatched contig must NOT report md5_verified=True;
+    #    region-sliced contig MUST verify against the exact slice MD5.
+    ref_seq = "A" * 50 + "CGTACGTACG" + "T" * 40
+    slice_md5 = hashlib.md5(ref_seq[50:60].encode("ascii")).hexdigest()
+    ref = tmp_path / "ref.fa"
+    ref.write_text(f">chr1\n{ref_seq}\n", encoding="ascii", newline="\n")
+
+    no_m5 = tmp_path / "nom5.dfna"
+    no_m5.write_text(">chr1 [LN=10]\nACGTACGTAC\n", encoding="utf-8", newline="\n")
+    res_nom5 = api.raw.info(
+        RawInfoParams(input=no_m5, ref=ref, verify_md5=True, html=False)
+    )
+    assert res_nom5.details["md5_verified"] is False
+    assert any("No contigs declared" in m for m in res_nom5.details["integrity_issues"])
+
+    missing_contig = tmp_path / "wrongref.dfna"
+    missing_contig.write_text(
+        f">chr2 [LN=10] [M5={slice_md5}]\nACGTACGTAC\n", encoding="utf-8", newline="\n"
+    )
+    res_wrong = api.raw.info(
+        RawInfoParams(input=missing_contig, ref=ref, verify_md5=True, html=False)
+    )
+    assert res_wrong.details["md5_verified"] is False
+    assert res_wrong.details["totals"]["md5_ok"] is False
+    assert any(
+        "not found in reference" in m for m in res_wrong.details["integrity_issues"]
+    )
+
+    sliced = tmp_path / "sliced.dfna"
+    sliced.write_text(
+        f">chr1:51-60 [LN=10] [M5={slice_md5}] [name=S1]\nCGTACGTACG\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_slice = api.raw.info(
+        RawInfoParams(input=sliced, ref=ref, verify_md5=True, html=False)
+    )
+    assert res_slice.details["md5_verified"] is True
+    assert res_slice.details["totals"]["md5_ok"] is True
+    assert res_slice.details["integrity_issues"] == []
+
+    # 4. Region-sliced chrX outside T2T PAR1 (1..2,394,410) infers Female properly.
+    t2t_x = tmp_path / "t2t_x.dfna"
+    t2t_x.write_text(
+        ">chrX:5000000-5000199 [LN=200] [reference=chm13v2.0]\n"
+        + ("ACGT" * 45 + "RYSW" * 5)
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    res_x = api.raw.info(RawInfoParams(input=t2t_x, detailed=True, html=False))
+    assert res_x.details["inferred_sex"] == "Female (XX)"
+
+    # 5. Default detailed HTML output writes into WGSEv6/ beside --input and declares implied_paths.
+    default_params = RawInfoParams(input=t2t_x, detailed=True, html=True)
+    implied = dict(default_params.implied_paths())
+    assert implied.get("outdir") == tmp_path / "WGSEv6"
+    res_html = api.raw.info(default_params)
+    assert res_html.exit_code == 0
+    assert (tmp_path / "WGSEv6" / "t2t_x_dfasta_info.html").is_file()

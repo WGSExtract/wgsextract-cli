@@ -13,15 +13,20 @@ import gzip
 import io
 import subprocess
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
+from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.roh_regions import bare
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core.variant_files import calculate_bam_md5
 
-from ._io import sanitize_vcf_sample
+from ._io import resolve_ref_for_dfna, sanitize_vcf_sample
 from .diploid_codes import INSERTION_FLAG_LOWER, decode_diploid_base
 from .reader import DiploidFastaReader
 
@@ -31,6 +36,7 @@ if TYPE_CHECKING:
 
 _SNV_CODES = frozenset({"A", "C", "G", "T", "R", "Y", "S", "W", "K", "M"})
 _DEFAULT_SOMALIER_DEPTH = 20
+_ROH_WINDOW = 4_000_000
 
 
 def _decode_biallelic_dosage(ch: str, ref: str, alt: str) -> int | None:
@@ -51,6 +57,7 @@ def extract_dfasta_admixture_dosages(
     reference: ancestry_reference.AncestryReference,
     *,
     build_override: str | None = None,
+    confident: Any | None = None,
 ) -> tuple[list[int], list[int], str, int]:
     """Read ALT allele dosages at HGDP+1KG ancestry sites directly from a ``.dfna``.
 
@@ -123,6 +130,12 @@ def extract_dfasta_admixture_dosages(
             )
 
     order = sorted(called)
+    if confident is not None:
+        order = [
+            i
+            for i in order
+            if confident.contains(str(int(sites.chrom[i])), int(sites.pos[i]))
+        ]
     dosages = [called[i] for i in order]
     return order, dosages, build, available
 
@@ -251,6 +264,79 @@ def prepare_dfasta_somalier_vcf(
     return gz, coverage
 
 
+def dfasta_header_and_sample(path: str) -> tuple[str, list[str]]:
+    """Build synthetic VCF ``##contig`` header and sample name list for ``relate``."""
+    with DiploidFastaReader(path) as reader:
+        sample = reader.sample
+        lengths = (
+            dict(reader.contig_lengths)
+            if reader.indexed
+            else {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+        )
+    header = "".join(f"##contig=<ID={c},length={n}>\n" for c, n in lengths.items())
+    return header, [sample]
+
+
+def resolve_relate_reference(
+    item_path: str,
+    item_kind: str,
+    ref: Path | None,
+    tmp: str,
+    stack: object,
+    prepared: dict[str, str],
+) -> str:
+    """Resolve and index/decompress the reference FASTA for ``ancestry relate``."""
+    import contextlib
+
+    from wgsextract_cli.commands.vcf.basic import plain_reference
+
+    assert isinstance(stack, contextlib.ExitStack)
+    lib = ReferenceLibrary(
+        expand_path(ref) if ref else None,
+        None if item_kind == "dfasta" else calculate_bam_md5(item_path, None),
+        input_path=item_path,
+    )
+    fasta = lib.fasta or (
+        resolve_ref_for_dfna(ref, item_path) if item_kind == "dfasta" else None
+    )
+    if not fasta or not Path(fasta).is_file():
+        raise WGSExtractError(
+            f"--ref is required for {item_path}: the reference FASTA it was aligned or called against."
+        )
+    if fasta in prepared:
+        return prepared[fasta]
+    if fasta.lower().endswith(".gz") and not Path(f"{fasta}.gzi").is_file():
+        prepared[fasta] = stack.enter_context(plain_reference(fasta, tmp))
+        return prepared[fasta]
+    if not Path(f"{fasta}.fai").is_file():
+        build_fasta_indexes(fasta)
+    return fasta
+
+
+def _iter_af_table_for_regions(
+    af_table_path: Path, regions: list[str] | None
+) -> Iterator[str]:
+    """Stream lines from ``af_table_path``, using ``tabix`` when indexed."""
+    indexed = (
+        Path(f"{af_table_path}.tbi").is_file() or Path(f"{af_table_path}.csi").is_file()
+    )
+    if indexed and regions:
+        for reg in regions:
+            with popen(
+                ["tabix", str(af_table_path), reg], stdout=subprocess.PIPE
+            ) as proc:
+                assert proc.stdout is not None
+                yield from io.TextIOWrapper(proc.stdout, encoding="utf-8")
+                rc = proc.wait()
+            if rc != 0:
+                raise WGSExtractError(
+                    f"tabix failed querying {af_table_path} for {reg}."
+                )
+        return
+    with gzip.open(af_table_path, "rt", encoding="utf-8") as handle:
+        yield from handle
+
+
 def extract_dfasta_roh_markers(
     dfna_path: str | Path,
     af_table_path: Path,
@@ -261,79 +347,25 @@ def extract_dfasta_roh_markers(
 ) -> tuple[Path, Counter[str]]:
     """Build ``markers.bcf`` directly from a ``.dfna`` at the prepared ROH AF-table sites.
 
-    ``scope_regions`` holds ``(bare_contig, start1, end1)`` intervals matching the
-    command's assessed scope. Returns ``(markers_bcf_path, marker_counts)``.
+    Streams the AF table into ``bcftools view -Ob`` using a bounded sliding window
+    so whole-genome 1KG/gnomAD panels run in O(4 MB) RAM without loading all sites.
     """
-    # Group scope intervals by bare autosome name.
     scope_by_bare: dict[str, list[tuple[int, int]]] = {}
     for contig_bare, start1, end1 in scope_regions:
         scope_by_bare.setdefault(contig_bare, []).append((start1, end1))
-
-    # Load AF-table markers inside the requested scope.
-    by_bare: dict[str, list[tuple[str, int, str, str]]] = {}
-    with gzip.open(af_table_path, "rt", encoding="utf-8") as handle:
-        for line in handle:
-            if not line or line.startswith("#"):
-                continue
-            parts = line.rstrip("\n").split("\t")
-            if len(parts) < 3:
-                continue
-            chrom = parts[0]
-            contig_bare = bare(chrom)
-            intervals = scope_by_bare.get(contig_bare)
-            if not intervals:
-                continue
-            pos = int(parts[1])
-            if not any(lo <= pos <= hi for lo, hi in intervals):
-                continue
-            ref, _, alt = parts[2].partition(",")
-            ref_u, alt_u = ref.upper(), alt.upper()
-            if len(ref_u) != 1 or len(alt_u) != 1 or ref_u == alt_u:
-                continue
-            by_bare.setdefault(contig_bare, []).append((chrom, pos, ref_u, alt_u))
 
     safe_sample = sanitize_vcf_sample(sample_name)
     counts: Counter[str] = Counter()
     markers_bcf = work / "markers.bcf"
     contig_order = list(dict.fromkeys(c for c, _, _ in scope_regions))
+    af_indexed = (
+        Path(f"{af_table_path}.tbi").is_file() or Path(f"{af_table_path}.csi").is_file()
+    )
 
     with DiploidFastaReader(dfna_path) as reader:
         dfna_lengths = reader.contig_lengths
         dfna_names = list(dfna_lengths)
 
-        # Fetch bases per bare contig.
-        fetched_by_bare: dict[str, dict[int, str]] = {}
-        if reader.indexed:
-            for contig_bare, entries in by_bare.items():
-                resolved = match_chromosome_name(contig_bare, dfna_names)
-                if resolved is None:
-                    continue
-                clen = dfna_lengths[resolved]
-                site_keys = [
-                    (resolved, pos)
-                    for pos in sorted(
-                        {pos for _, pos, _, _ in entries if 1 <= pos <= clen}
-                    )
-                ]
-                if site_keys:
-                    fetched = reader.fetch_sites(site_keys, include_insertions=False)
-                    fetched_by_bare[contig_bare] = {
-                        pos: call.code for (_, pos), call in fetched.items()
-                    }
-        else:
-            for header, seq, _ins in reader.iter_contigs():
-                contig_bare = bare(header.name)
-                contig_entries = by_bare.get(contig_bare)
-                if not contig_entries:
-                    continue
-                seq_len = len(seq)
-                fetched_by_bare[contig_bare] = {
-                    pos: seq[pos - 1]
-                    for _, pos, _, _ in contig_entries
-                    if 1 <= pos <= seq_len
-                }
-
-        # Stream VCF into `bcftools view -Ob -o markers.bcf`.
         err_log = work / "dfasta_roh_markers.stderr"
         with (
             err_log.open("wb") as err_stream,
@@ -365,32 +397,125 @@ def extract_dfasta_roh_markers(
                 writer.write(
                     f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{safe_sample}\n"
                 )
-                for contig_bare in contig_order:
-                    out_entries = by_bare.get(contig_bare)
-                    if not out_entries:
-                        continue
-                    site_bases = fetched_by_bare.get(contig_bare, {})
-                    for chrom, pos, ref_u, alt_u in out_entries:
-                        ch = site_bases.get(pos)
-                        if ch is None:
+
+                def _emit_line(
+                    chrom: str, pos: int, ref_u: str, alt_u: str, ch: str
+                ) -> None:
+                    counts["records"] += 1
+                    dosage = _decode_biallelic_dosage(ch, ref_u, alt_u)
+                    if dosage is None:
+                        counts["missing_genotype"] += 1
+                        return
+                    if dosage == 0:
+                        counts["hom_ref"] += 1
+                        gt = "0/0"
+                    elif dosage == 1:
+                        counts["het"] += 1
+                        gt = "0/1"
+                    else:
+                        counts["hom_alt"] += 1
+                        gt = "1/1"
+                    writer.write(
+                        f"{chrom}\t{pos}\t.\t{ref_u}\t{alt_u}\t.\tPASS\t.\tGT\t{gt}\n"
+                    )
+
+                def _parse_af_line(line: str) -> tuple[str, str, int, str, str] | None:
+                    if not line or line.startswith("#"):
+                        return None
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) < 3:
+                        return None
+                    chrom = parts[0]
+                    c_bare = bare(chrom)
+                    intervals = scope_by_bare.get(c_bare)
+                    if not intervals:
+                        return None
+                    pos = int(parts[1])
+                    if not any(lo <= pos <= hi for lo, hi in intervals):
+                        return None
+                    ref, _, alt = parts[2].partition(",")
+                    ref_u, alt_u = ref.upper(), alt.upper()
+                    if len(ref_u) != 1 or len(alt_u) != 1 or ref_u == alt_u:
+                        return None
+                    return chrom, c_bare, pos, ref_u, alt_u
+
+                if reader.indexed:
+                    cur_entry = None
+                    cur_bare = ""
+                    win_start = 0
+                    win_end = 0
+                    win_seq = ""
+
+                    def _site_base(c_bare: str, pos: int) -> str | None:
+                        nonlocal cur_entry, cur_bare, win_start, win_end, win_seq
+                        if c_bare != cur_bare:
+                            cur_bare = c_bare
+                            resolved = match_chromosome_name(c_bare, dfna_names)
+                            cur_entry = (
+                                reader.main_contigs[resolved] if resolved else None
+                            )
+                            win_start = 0
+                            win_end = 0
+                            win_seq = ""
+                        if cur_entry is None or pos < 1 or pos > cur_entry.length:
+                            return None
+                        if pos < win_start or pos > win_end:
+                            win_start = pos
+                            win_end = min(cur_entry.length, pos + _ROH_WINDOW - 1)
+                            win_seq = reader.fetch_raw_slice(
+                                cur_entry, win_start - 1, win_end
+                            )
+                        return win_seq[pos - win_start]
+
+                    regs = (
+                        [
+                            f"{chromosome_name(c, prefixed=chr_prefix)}:{lo}-{hi}"
+                            for c, lo, hi in scope_regions
+                        ]
+                        if af_indexed
+                        else None
+                    )
+                    for raw_line in _iter_af_table_for_regions(af_table_path, regs):
+                        parsed = _parse_af_line(raw_line)
+                        if parsed is None:
                             continue
-                        counts["records"] += 1
-                        dosage = _decode_biallelic_dosage(ch, ref_u, alt_u)
-                        if dosage is None:
-                            counts["missing_genotype"] += 1
-                            continue
-                        if dosage == 0:
-                            counts["hom_ref"] += 1
-                            gt = "0/0"
-                        elif dosage == 1:
-                            counts["het"] += 1
-                            gt = "0/1"
-                        else:
-                            counts["hom_alt"] += 1
-                            gt = "1/1"
-                        writer.write(
-                            f"{chrom}\t{pos}\t.\t{ref_u}\t{alt_u}\t.\tPASS\t.\tGT\t{gt}\n"
-                        )
+                        chrom, c_bare, pos, ref_u, alt_u = parsed
+                        ch = _site_base(c_bare, pos)
+                        if ch is not None:
+                            _emit_line(chrom, pos, ref_u, alt_u, ch)
+                else:
+                    seq_map: dict[str, str] = {}
+                    for header, seq, _ins in reader.iter_contigs():
+                        c_bare = bare(header.name)
+                        if c_bare in scope_by_bare:
+                            seq_map[c_bare] = seq
+                        if af_indexed and c_bare in scope_by_bare:
+                            regs = [
+                                f"{chromosome_name(c_bare, prefixed=chr_prefix)}:{lo}-{hi}"
+                                for lo, hi in scope_by_bare[c_bare]
+                            ]
+                            for raw_line in _iter_af_table_for_regions(
+                                af_table_path, regs
+                            ):
+                                parsed = _parse_af_line(raw_line)
+                                if parsed is not None:
+                                    chrom, _, pos, ref_u, alt_u = parsed
+                                    if 1 <= pos <= len(seq):
+                                        _emit_line(
+                                            chrom, pos, ref_u, alt_u, seq[pos - 1]
+                                        )
+                            seq_map.pop(c_bare, None)
+                    if not af_indexed and seq_map:
+                        for raw_line in _iter_af_table_for_regions(af_table_path, None):
+                            parsed = _parse_af_line(raw_line)
+                            if parsed is None:
+                                continue
+                            chrom, c_bare, pos, ref_u, alt_u = parsed
+                            contig_seq = seq_map.get(c_bare)
+                            if contig_seq is not None and 1 <= pos <= len(contig_seq):
+                                _emit_line(
+                                    chrom, pos, ref_u, alt_u, contig_seq[pos - 1]
+                                )
             finally:
                 writer.close()
                 rc = proc.wait()

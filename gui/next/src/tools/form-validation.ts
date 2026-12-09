@@ -110,7 +110,28 @@ export interface ToolValidation {
   entered: boolean;
 }
 
-export function activeToolDrafts(ctx: ToolValidationContext): Record<string, Draft> {
+/** The fields of ToolValidationContext that decide which drafts are active. */
+export type ActiveDraftContext = Pick<
+  ToolValidationContext,
+  | "drafts"
+  | "inactive"
+  | "hasMate"
+  | "paired"
+  | "modeOptions"
+  | "modeValue"
+  | "multi"
+  | "multiSelected"
+  | "familyOption"
+  | "useLibraryPed"
+  | "familyRecords"
+  | "regionChooser"
+  | "regionGene"
+  | "hasPanelScope"
+  | "regionMode"
+  | "regionValue"
+>;
+
+export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft> {
   const values = Object.fromEntries(Object.entries(ctx.drafts).filter(([name]) => !ctx.inactive.includes(name)));
   if (ctx.hasMate && !ctx.paired) delete values.r2;
   for (const { value } of ctx.modeOptions ?? []) if (value !== ctx.modeValue) delete values[value];

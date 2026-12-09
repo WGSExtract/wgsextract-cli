@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.paths import PathInput, absolute_path
+from wgsextract_cli.core.paths import PathInput, absolute_path, is_cloud_offline
 from wgsextract_cli.core.step_documents import Digest, DirectoryIdentity, FileIdentity
 
 DIRECTORY_FINGERPRINT_PREFIX = "wgse-dir1:"
@@ -33,6 +33,8 @@ def file_fingerprint(path: PathInput) -> str | None:
     try:
         info = os.stat(path)
     except OSError:
+        return None
+    if is_cloud_offline(info):
         return None
     resolved = str(absolute_path(path))
     if os.name == "nt":

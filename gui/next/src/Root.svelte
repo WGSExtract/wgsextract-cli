@@ -9,9 +9,12 @@
     readClientRemoteAccessStatus,
     type RemoteSessionInfo,
   } from "./settings/remote-access-api.ts";
+  import { applyBrowserLocale } from "./settings/language.svelte.ts";
   import { text } from "./strings.ts";
 
   const remoteClient = isRemoteAccessClient();
+  // The sign-in page renders before App, which applies the saved or browser language; show it in the browser's language.
+  if (remoteClient) applyBrowserLocale();
   let phase = $state<"loading" | "signin" | "disabled" | "ready">(remoteClient ? "loading" : "ready");
   let hostName = $state<string>();
   let session = $state<RemoteSessionInfo>();

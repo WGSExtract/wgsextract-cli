@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import { viewerResultLocus } from "../../../shared/viewer-result.js";
 import { isViewerBuild, resultSampleTrack } from "../../../shared/viewer-rows.js";
+import { isOnlineOnlyPath } from "./cloud-offline.js";
 import { HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { RequestHandlerContext } from "./routes/context.js";
@@ -12,6 +13,11 @@ import { openLibraryViewer, viewerLibraries } from "./viewer-session.js";
 import { isLocalViewerPath, sameViewerOutput, viewerScope } from "./viewer-scope.js";
 
 type LibraryFile = { id: string; location?: string; status: string };
+type LibrarySnapshot = {
+    people: { files: LibraryFile[]; removed?: boolean }[];
+    unassigned: LibraryFile[];
+    unlisted?: LibraryFile[];
+};
 
 /** Re-read provenance from the local CLI. The caller may choose a locus but no paths or reference. */
 export async function openContextViewer(body: LooseRecord, context: RequestHandlerContext, files: ViewerFiles, signal: AbortSignal) {
@@ -49,6 +55,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             const file = [...people.filter((person) => !person.removed).flatMap((person) => person.files), ...unassigned]
                 .find((file) => file.id === fileId);
             if (file?.status === "being_made") return { problem: "trackUnavailable" };
+            if (file?.status === "online_only" && body.confirmOnlineOnly !== true) return { problem: "trackOnlineOnly" };
             input = file?.location;
         } else if (result || jobInput) {
             const snapshot = await read(`/jobs/${jobId}`);
@@ -101,7 +108,27 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         const current = async () => !signal.aborted && !context.setupContextChanging && jobServer === context.jobServer &&
             jobServer.activeAddress() === address && key === (await viewerLibraries(context)).key;
         if (!await current()) return { problem: "libraryUnavailable" };
-        const opened = await openLibraryViewer(requested, position, context, files, [], build, scopedPath);
+        if (!library && body.confirmOnlineOnly !== true) {
+            if (await isOnlineOnlyPath(requested, { signal, checkOnlineOnly: context.isOnlineOnlyPath })) {
+                return { problem: "trackOnlineOnly" };
+            }
+            const snapshot = await read("/library?include_unlisted=1");
+            if (snapshot.ok) {
+                const { people, unassigned, unlisted = [] } = await snapshot.json() as LibrarySnapshot;
+                const known = [...people.flatMap((person) => person.files), ...unassigned, ...unlisted];
+                for (const candidate of known) {
+                    if (candidate.status === "online_only" && candidate.location &&
+                        await sameViewerOutput(candidate.location, requested)) {
+                        return { problem: "trackOnlineOnly" };
+                    }
+                }
+            } else {
+                await snapshot.body?.cancel();
+            }
+        }
+        const opened = await openLibraryViewer(
+            requested, position, context, files, [], build, scopedPath, body.confirmOnlineOnly === true,
+        );
         if ("id" in opened) {
             try {
                 if (await current()) return opened;

@@ -186,10 +186,10 @@ def test_server_library_scan_and_readiness_for_dfasta(tmp_path: Path) -> None:
     fai.write_text("chr1\t8\t120\t8\t9\n", encoding="utf-8")
     stat = plain.stat()
     os.utime(fai, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
-    entry2 = dict(entry)
+    entry2 = entry.copy()
     entry2.pop("readiness", None)
     add_readiness(
-        entry2,  # type: ignore[arg-type]
+        entry2,
         plain,
         scan.stamps[entry["id"]],
         guard,
@@ -331,3 +331,88 @@ def test_reader_unindexed_streaming_and_random_access_error(tmp_path: Path) -> N
         assert hdr.name == "chr1"
         assert seq == "ACgTACGTNN"
         assert 3 in ins and ins[3].seq == "TT"
+
+
+def test_folder_scan_and_stream_facts_handle_dfasta_and_corrupt_gz(
+    tmp_path: Path,
+) -> None:
+    from tests.server_helpers import _serve
+    from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
+    from wgsextract_cli.core.raw._io import peek_dfna_header
+    from wgsextract_cli.server.index_access import index_access_problem
+    from wgsextract_cli.server.operations import PathGuard
+
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    intake = tmp_path / "intake"
+    folder = intake / "Alice"
+    folder.mkdir(parents=True)
+    good = folder / "alice.dfna.gz"
+    good.write_bytes(
+        gzip.compress(
+            b">chr1 [LN=248956422] [name=Alice] [reference=hs38] [format=wgse-diploid-fasta/1]\n"
+            b"ACGTACGT\n"
+        )
+    )
+    # Valid gzip magic followed by corrupt deflate bytes must not raise zlib.error.
+    corrupt = folder / "corrupt.dfna.gz"
+    corrupt.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff")
+    assert peek_dfna_header(corrupt) is None
+
+    with good.open("rb") as stream:
+        facts = file_facts_from_stream(stream, good.name, "fasta")
+    assert facts["build"] == "hg38"
+    assert facts["samples"] == ["Alice"]
+    assert facts["reference"] == "hs38"
+
+    with _serve(tmp_path, [managed], browse_roots=[intake]) as client:
+        status, browse = client.request("GET", "/browse")
+        assert status == 200
+        root = next(
+            item["root"] for item in browse["entries"] if item["name"] == "intake"
+        )
+        status, result = client.request(
+            "POST", "/library/folder-scan", {"root": root, "path": ""}
+        )
+        assert status == 200, result
+        names = {f["name"]: f for p in result["proposals"] for f in p["files"]}
+        assert "alice.dfna.gz" in names
+        assert names["alice.dfna.gz"]["kind"] == "dFASTA"
+        assert names["alice.dfna.gz"].get("build") == "hg38"
+
+    # Unrelated sibling alice.dfna.fai (with_suffix) must not block indexing alice.dfna.gz.
+    guard = PathGuard([intake])
+    unrelated = folder / "alice.dfna.fai"
+    unrelated.mkdir()
+    assert index_access_problem(good, "dfasta", guard) is None
+
+
+def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) -> None:
+    long_ins_a = "A" * 5000
+    long_ins_b = "C" * 5000
+    dfna = tmp_path / "long_ins.dfna"
+    header1 = ">chr1 [LN=10] [name=S1] [reference=hs38] [format=wgse-diploid-fasta/1]\n"
+    seq1 = "ACgTACGTAA\n"
+    header2 = f">chr1_3 [LN=5000] [anchor=chr1:3] [alleles={long_ins_a},{long_ins_b}]\n"
+    seq2 = ("M" * 5000) + "\n"
+    dfna.write_text(header1 + seq1 + header2 + seq2, encoding="utf-8")
+    off1 = len(header1.encode("utf-8"))
+    off2 = off1 + len(seq1.encode("utf-8")) + len(header2.encode("utf-8"))
+    Path(f"{dfna}.fai").write_text(
+        f"chr1\t10\t{off1}\t10\t11\nchr1_3\t5000\t{off2}\t5000\t5001\n",
+        encoding="utf-8",
+    )
+    with DiploidFastaReader(dfna) as reader:
+        ins = reader.fetch_insertion("chr1", 3)
+        assert ins is not None
+        assert ins.alleles == (long_ins_a, long_ins_b)
+
+    # Truncated BGZF block must raise WGSExtractError instead of returning partial bytes.
+    raw_block = gzip.compress(b">chr1\n" + b"ACGT" * 2000)
+    truncated = tmp_path / "trunc.dfna.gz"
+    truncated.write_bytes(raw_block[:-10])
+    Path(f"{truncated}.fai").write_text("chr1\t8000\t6\t8000\t8000\n", encoding="utf-8")
+    Path(f"{truncated}.gzi").write_bytes(b"\x00" * 8)
+    with DiploidFastaReader(truncated) as reader:
+        with pytest.raises(WGSExtractError, match="Truncated BGZF"):
+            reader.fetch_region("chr1", 1, 10)

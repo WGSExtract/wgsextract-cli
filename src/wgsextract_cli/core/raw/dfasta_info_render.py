@@ -3,10 +3,140 @@
 from __future__ import annotations
 
 import html
+from dataclasses import dataclass
+from typing import Any
 
 from wgsextract_cli.core.builds import display_build
 
-from .dfasta_info import DfastaInfoSummary
+
+@dataclass(frozen=True)
+class ContigStats:
+    """Per-contig (or genome-wide total) base and integrity statistics."""
+
+    name: str
+    length: int
+    called: int
+    unread: int
+    hom_base: int
+    het_snv: int
+    het_del: int
+    hom_del: int
+    insertions: int
+    insertion_contigs: int
+    invalid_chars: int
+    ln_declared: int | None
+    ln_ok: bool | None
+    md5_declared: str | None
+    md5_ok: bool | None
+    ploidy: float | None
+
+    @property
+    def called_pct(self) -> float | None:
+        return (100.0 * self.called / self.length) if self.length > 0 else None
+
+    @property
+    def unread_pct(self) -> float | None:
+        return (100.0 * self.unread / self.length) if self.length > 0 else None
+
+    @property
+    def het_pct(self) -> float | None:
+        return (100.0 * self.het_snv / self.called) if self.called > 0 else None
+
+    @property
+    def hom_pct(self) -> float | None:
+        return (100.0 * self.hom_base / self.called) if self.called > 0 else None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "length": self.length,
+            "called": self.called,
+            "called_pct": round(self.called_pct, 4)
+            if self.called_pct is not None
+            else None,
+            "unread": self.unread,
+            "unread_pct": round(self.unread_pct, 4)
+            if self.unread_pct is not None
+            else None,
+            "hom_base": self.hom_base,
+            "het_snv": self.het_snv,
+            "het_pct": round(self.het_pct, 4) if self.het_pct is not None else None,
+            "het_del": self.het_del,
+            "hom_del": self.hom_del,
+            "insertions": self.insertions,
+            "insertion_contigs": self.insertion_contigs,
+            "invalid_chars": self.invalid_chars,
+            "ln_declared": self.ln_declared,
+            "ln_ok": self.ln_ok,
+            "md5_declared": self.md5_declared,
+            "md5_ok": self.md5_ok,
+            "ploidy": self.ploidy,
+        }
+
+
+@dataclass(frozen=True)
+class DfastaInfoSummary:
+    """Summary returned by ``analyze_dfasta_file`` (fast or detailed)."""
+
+    filename: str
+    path: str
+    size_bytes: int
+    compressed: bool
+    is_bgzf_file: bool
+    index_state: str
+    sample: str
+    format_version: str | None
+    assembly_type: str | None
+    assembly_date: str | None
+    reference_code: str | None
+    build: str | None
+    caller: str | None
+    uncalled: str | None
+    min_dp: int | None
+    min_gq: int | None
+    include_filtered: bool | None
+    region: str | None
+    detailed: bool
+    contig_count: int
+    total_bases: int
+    insertion_contig_count: int
+    inferred_sex: str | None
+    md5_verified: bool
+    integrity_issues: tuple[str, ...]
+    totals: ContigStats | None
+    contigs: tuple[ContigStats, ...]
+    code_counts: dict[str, int]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "file": self.filename,
+            "size_bytes": self.size_bytes,
+            "compressed": self.compressed,
+            "bgzf": self.is_bgzf_file,
+            "index_state": self.index_state,
+            "sample": self.sample,
+            "format": self.format_version,
+            "assembly_type": self.assembly_type,
+            "assembly_date": self.assembly_date,
+            "reference_code": self.reference_code,
+            "build": self.build,
+            "caller": self.caller,
+            "uncalled": self.uncalled,
+            "min_dp": self.min_dp,
+            "min_gq": self.min_gq,
+            "include_filtered": self.include_filtered,
+            "region": self.region,
+            "detailed": self.detailed,
+            "contig_count": self.contig_count,
+            "total_bases": self.total_bases,
+            "insertion_contig_count": self.insertion_contig_count,
+            "inferred_sex": self.inferred_sex,
+            "md5_verified": self.md5_verified,
+            "integrity_issues": list(self.integrity_issues),
+            "totals": self.totals.to_dict() if self.totals is not None else None,
+            "contigs": [contig.to_dict() for contig in self.contigs],
+            "code_counts": dict(self.code_counts),
+        }
 
 
 def _fmt_bytes(size: int) -> str:
@@ -99,18 +229,20 @@ def render_dfasta_info_text(summary: DfastaInfoSummary) -> str:
         verified = " (M5 verified)" if summary.md5_verified else ""
         lines.append(f"Integrity:   OK{verified}")
 
+    all_rows = (summary.totals, *summary.contigs)
+    name_w = min(24, max(10, *(len(row.name) for row in all_rows)))
     lines += [
         "",
         f"Contigs ({len(summary.contigs)}):",
         (
-            f"{'Contig':>10} {'Length':>12} {'Called':>12} {'Called%':>9} "
+            f"{'Contig':>{name_w}} {'Length':>12} {'Called':>12} {'Called%':>9} "
             f"{'Het SNV':>10} {'Het%':>8} {'HetDel':>8} {'HomDel':>8} "
             f"{'Ins':>8} {'Ploidy':>6}"
         ),
     ]
-    for row in (summary.totals, *summary.contigs):
+    for row in all_rows:
         lines.append(
-            f"{row.name[:10]:>10} "
+            f"{row.name[:name_w]:>{name_w}} "
             f"{row.length:>12,d} "
             f"{row.called:>12,d} "
             f"{_fmt_pct(row.called_pct):>9} "
@@ -193,8 +325,8 @@ def render_dfasta_info_body_html(summary: DfastaInfoSummary) -> str:
 
     if summary.detailed and summary.totals is not None:
         rows_html = []
-        for row in (summary.totals, *summary.contigs):
-            cls = ' class="total-row"' if row.name == "all" else ""
+        for idx, row in enumerate((summary.totals, *summary.contigs)):
+            cls = ' class="total-row"' if idx == 0 else ""
             rows_html.append(
                 f"<tr{cls}>"
                 f"<td>{esc(row.name)}</td>"

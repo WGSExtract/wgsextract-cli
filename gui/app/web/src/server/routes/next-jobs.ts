@@ -5,10 +5,11 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
-import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
+import { isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
 import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
+import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
@@ -30,7 +31,16 @@ async function oneAtATime(server: JobServer, send: () => Promise<void>) {
     }
 }
 
-async function forwardResponse(upstream: Response, response: ServerResponse, attachment?: string) {
+async function forwardResponse(
+    upstream: Response,
+    response: ServerResponse,
+    attachment?: string,
+    suppressed = false,
+) {
+    if (suppressed) {
+        await upstream.body?.cancel().catch(() => undefined);
+        throw remoteAccessSuppressedError();
+    }
     if (response.destroyed) {
         await upstream.body?.cancel().catch(() => undefined);
         return;
@@ -79,6 +89,7 @@ export async function serveNextJobs(
 
     const jobServer = context.jobServer;
     if (!jobServer) throw new HttpError(503, "Job server unavailable");
+    const isSuppressed = () => !local && isRemoteAccessSuppressed(context);
     const controller = new AbortController();
     const abort = () => controller.abort();
     response.once("close", abort);
@@ -124,7 +135,12 @@ export async function serveNextJobs(
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const serve = async () => {
                     const target = await savedArtifact(address, new URL(`/v1${path}${url.search}`, base), signal);
-                    await forwardResponse(await fetch(`${base.replace(/\/v1$/, "")}${target}`, { headers, signal, redirect: "error" }), response);
+                    await forwardResponse(
+                        await fetch(`${base.replace(/\/v1$/, "")}${target}`, { headers, signal, redirect: "error" }),
+                        response,
+                        undefined,
+                        isSuppressed(),
+                    );
                 };
                 if (address.concurrentJobEvents) await serve();
                 else await oneAtATime(jobServer, serve);
@@ -141,12 +157,12 @@ export async function serveNextJobs(
             };
             if (!address.concurrentJobEvents) {
                 // A server with one socket must finish each snapshot before Stop can use it.
-                await oneAtATime(jobServer, async () => forwardResponse(await send(), response, attachment));
+                await oneAtATime(jobServer, async () => forwardResponse(await send(), response, attachment, isSuppressed()));
                 return undefined;
             }
             return send();
         }, request);
-        if (upstream) await forwardResponse(upstream, response, attachment);
+        if (upstream) await forwardResponse(upstream, response, attachment, isSuppressed());
     } finally {
         response.off("close", abort);
     }

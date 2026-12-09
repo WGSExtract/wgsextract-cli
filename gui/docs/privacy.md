@@ -46,8 +46,21 @@ device you're browsing from. Phone pairing is not available yet.
 Job logs may include full file paths and run details, so read or save them on
 the computer running the app. In the desktop app, **Download** opens a native
 save dialog; choose a new filename rather than overwriting an existing file.
-Do not use a reverse proxy that forwards through loopback and rewrites `Host`
-to a loopback name. Use the app's directly bound address instead.
+
+Never put the app's desktop address behind a reverse proxy. A proxy on this
+computer that removes the `Forwarded` and `X-Forwarded-*` headers and rewrites
+`Host` to `127.0.0.1` makes every browser that reaches it look like this
+computer; nginx's default `proxy_pass` does both. The app can't tell the
+difference. To use the app from another device, turn on **Settings → Remote
+access** and open one of the addresses it lists. They point to a separate
+remote listener that always asks for the password.
+
+The remote listener uses plain HTTP, so connect through Tailscale or a VPN on
+networks you don't control. For HTTPS, run a TLS proxy on this computer in
+front of the remote listener's port, never the desktop port. Keep the
+browser's `Host` header, send `X-Forwarded-Proto: https`, and add the proxy's
+host name to `server.allowed_hosts` in `config.toml`. The sign-in cookie is
+then marked `Secure`.
 
 ## First launch and Network mode
 
