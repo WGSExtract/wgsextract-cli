@@ -1,8 +1,8 @@
-"""Run synthetic microarray CLI cases with a module-local template cache."""
+"""Reuse packaged template IDs within a pytest worker."""
 
 import logging
 from collections.abc import Callable, Iterator
-from contextvars import copy_context
+from contextvars import Context
 
 import pytest
 
@@ -10,20 +10,20 @@ from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.main import main
 
 
-@pytest.fixture(scope="module")
-def packaged_templates() -> Iterator[Callable[[list[str]], None]]:
-    context = copy_context()
+@pytest.fixture(scope="session")
+def packaged_templates() -> Iterator[Context]:
+    context = Context()
     with_cache = template_id_cache()
     context.run(with_cache.__enter__)
     try:
-        yield lambda args: context.run(main, args)
+        yield context
     finally:
         context.run(with_cache.__exit__, None, None, None)
 
 
 @pytest.fixture
 def cached_cli(
-    packaged_templates: Callable[[list[str]], None],
+    packaged_templates: Context,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[list[str]], tuple[int, str, str]]:
@@ -34,7 +34,7 @@ def cached_cli(
             # The CLI replaces root handlers; don't let it close pytest's.
             scoped.setattr(root, "handlers", [])
             try:
-                packaged_templates(args)
+                packaged_templates.copy().run(main, args)
                 code = 0
             except SystemExit as exc:
                 if not isinstance(exc.code, int):
