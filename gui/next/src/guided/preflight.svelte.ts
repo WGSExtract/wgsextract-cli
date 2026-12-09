@@ -26,10 +26,12 @@ type Check =
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
   let result = $state.raw<Check>();
   let revision = $state(0);
+  let downloadInteractions = 0;
   let activeRun: PreflightRetryHandle | undefined;
   $effect(() => {
     const recheck = () => {
-      if (getParams()) revision += 1;
+      // A background refresh would unmount a prompt in use.
+      if (!downloadInteractions && getParams()) revision += 1;
     };
     const refresh = createDebouncedRefresh({ onRefresh: recheck });
     const onVisibility = () => {
@@ -112,6 +114,9 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
     get ready() {
       const current = currentResult();
       return current?.state === "checked" && current.estimate.ready;
+    },
+    downloadInteractionChanged(this: void, active: boolean) {
+      downloadInteractions += active ? 1 : -1;
     },
     recheck() {
       revision += 1;

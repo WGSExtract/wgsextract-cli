@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,7 +18,12 @@ from wgsextract_cli.core.resource_mirrors import (
 )
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .analysis_downloads import analysis_files, can_review
+from .analysis_downloads import (
+    analysis_files,
+    analysis_licences,
+    analysis_transfer_size,
+    can_review,
+)
 from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_record import JobSnapshot
 from .operations import (
@@ -30,6 +36,7 @@ from .operations import (
 from .reference_resources import (
     resource_download_files,
     resource_extra_folders,
+    resource_licences,
     resource_transfer_size,
 )
 from .transport import DownloadRerun, OfflineRerun
@@ -59,13 +66,19 @@ def describe_rerun(
 
 
 @local_reads_only()
-def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
+def public_download_plan(
+    params: Params,
+    guard: PathGuard,
+    *,
+    unavailable: Callable[[], RequestError] | None = None,
+) -> DownloadRerun:
+    on_unavailable = unavailable or _original_tool
     params = guard.check(params)
     try:
         analysis = analysis_files(params)
         files = analysis or catalog_files(params)
         if not files:
-            raise _original_tool()
+            raise on_unavailable()
         for source, destination in files:
             guard.check_path("download destination", destination)
             for suffix in (".partial", ".partial.source", ".partial.segments"):
@@ -90,14 +103,24 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             for url in map(urlsplit, origins)
         )
     except (WGSExtractError, ValueError):
-        raise _original_tool() from None
+        raise on_unavailable() from None
     if github:
         # The release downloader verifies metadata and follows the release CDN.
         origins.update(
             ["https://api.github.com", "https://release-assets.githubusercontent.com"]
         )
     # Use only offline metadata. A reference can fall back to another mirror.
-    size = None if analysis else resource_transfer_size(params, files)
+    if analysis:
+        ref_root = getattr(params, "ref", None)
+        sizes = catalog_sizes(
+            ref_root if isinstance(ref_root, Path) and ref_root.is_dir() else None,
+            guard,
+        )
+        size = analysis_transfer_size(params, files, sizes)
+        licences = analysis_licences(params)
+    else:
+        size = resource_transfer_size(params, files)
+        licences = resource_licences(params, files)
     selection: object = None
     if isinstance(params, RefLibraryParams):
         selection = params.install
@@ -124,7 +147,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             size,
         ]
     )
-    return DownloadRerun(
+    plan_doc = DownloadRerun(
         kind="public-download",
         plan=hashlib.sha256(signature.encode()).hexdigest(),
         origins=sorted(origins),
@@ -132,6 +155,9 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         folders=folders,
         download_bytes=size,
     )
+    if licences:
+        plan_doc["licences"] = licences
+    return plan_doc
 
 
 def _check_mirror_staging(guard: PathGuard, source: str, destination: Path) -> None:

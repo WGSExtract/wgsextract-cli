@@ -57,7 +57,7 @@ from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
-from .preflight_analysis_data import Asset, missing_analysis_data
+from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     cram_source_reference,
@@ -204,6 +204,21 @@ def check_inputs(
                     builds.add(build)
                 if name == "vcf/merge":
                     merge_lengths.update(lengths)
+        if not seen:
+            input_field = next(
+                (
+                    field
+                    for field, paths in checked.items()
+                    if field not in _REFERENCE_FIELDS and paths
+                ),
+                None,
+            )
+            if input_field is not None:
+                result.extend(
+                    check_analysis_data(
+                        name, input_field, params, values, prerequisites, None
+                    )
+                )
     return result
 
 
@@ -503,29 +518,7 @@ def _check_one(
                 rows,
             )
         )
-    missing = missing_analysis_data(params, build)
-    if missing:
-        prerequisites.update(missing)
-        names = ", ".join(asset.describe() for asset in missing)
-        can_download = values.get("download") and (
-            values.get("network") == "full"
-            or (values.get("network") == "low" and values.get("allow_large_download"))
-        )
-        if values.get("download") and not can_download:
-            hint = "The effective network policy blocks bulk downloads."
-        else:
-            hint = (
-                "Install it first, or explicitly allow public data downloads with "
-                f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
-            )
-        rows.append(
-            diagnostic(
-                "analysis_data_missing",
-                field,
-                f"Missing local analysis data: {names}. {hint}",
-                severity="warning" if can_download else "error",
-            )
-        )
+    rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
     return rows, build, lengths
 
 

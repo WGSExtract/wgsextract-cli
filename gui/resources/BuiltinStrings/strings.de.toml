@@ -2372,6 +2372,7 @@
 "next.jobs.downloadFiles" = "Öffentliche Akten (%{count})"  # i18n-source-hash:e5e1cd9b
 "next.jobs.downloadFolders" = "Dateien werden auf diesem Computer in"  # i18n-source-hash:f376e8b8
 "next.jobs.downloadHosts" = "Anfragen gehen an"  # i18n-source-hash:04fe3438
+"next.jobs.downloadLicence" = "Lizenz"  # i18n-source-hash:fef8e889
 "next.jobs.downloadLow" = "Der Netzwerkmodus ist Low. Erlauben Sie diese Übertragung einmal, ohne Ihre Präferenz zu ändern."  # i18n-source-hash:6fdb52bb
 "next.jobs.downloadResumeHelp" = "Öffnen Sie das ursprüngliche Tool, um diesen Job erneut zu überprüfen und zu autorisieren."  # i18n-source-hash:41aaaf7c
 "next.jobs.downloadTitle" = "Setzen Sie diesen öffentlichen Download fort?"  # i18n-source-hash:e1c01acf
@@ -4838,6 +4839,7 @@
 "next.tasks.variants.name" = "Find variants"  # i18n-ignore English until #2301 phase 3
 "next.tasks.yfull.about" = "A Y and mtDNA BAM on T2T CHM13 to upload to YFull."  # i18n-ignore English until #2301 phase 3
 "next.tasks.yfull.name" = "Upload to YFull"  # i18n-ignore English until #2301 phase 3
+"next.tools.allowDownloadAndRun" = "Download erlauben und starten"  # i18n-source-hash:f8ecd1ff
 "next.tools.confirm.alignmentIndexesLead" = "Alle vorhandenen dieser Alignment-Indexdateien neben der ausgewählten Datei werden gelöscht:"  # i18n-source-hash:d8285090
 "next.tools.confirm.alignmentIndexesNote" = "Die Alignment-Datei selbst wird nicht verändert."  # i18n-source-hash:bdc66f21
 "next.tools.confirm.cancel" = "Abbrechen"  # i18n-source-hash:77dfd213
@@ -4856,6 +4858,11 @@
 "next.tools.confirm.variantIndexesLead" = "Alle vorhandenen dieser Varianten-Indexdateien neben der ausgewählten Datei werden gelöscht:"  # i18n-source-hash:504276bc
 "next.tools.confirm.variantIndexesNote" = "Die Variantendatei selbst wird nicht verändert."  # i18n-source-hash:c2c9e278
 "next.tools.confirm.willRemove" = "Was entfernt wird"  # i18n-source-hash:7b64f322
+"next.tools.downloadFailed" = "Der Download wurde nicht abgeschlossen. Prüfen Sie das Auftragsprotokoll oder versuchen Sie es erneut."  # i18n-source-hash:a74945b4
+"next.tools.downloadReviewFailed" = "Der erforderliche öffentliche Download konnte nicht geprüft werden."  # i18n-source-hash:4f376235
+"next.tools.downloadUnavailable" = "Für diese Eingaben konnte kein öffentlicher Download vorbereitet werden. Prüfen Sie die gewählten Optionen und versuchen Sie es erneut."  # i18n-source-hash:4c8800bc
+"next.tools.downloadUncertain" = "Der Download konnte nicht bestätigt werden. Prüfen Sie Aufträge, bevor Sie es erneut versuchen."  # i18n-source-hash:16426339
+"next.tools.downloadingData" = "%{label} wird heruntergeladen…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Wählen Sie ein BED-Panel."  # i18n-source-hash:0bb82308
 "next.tools.errors.chooseBuild" = "Wählen Sie den Ziel-Build."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Wählen Sie eine Microarray-Datei aus."  # i18n-source-hash:54be3bcc
@@ -4893,6 +4900,8 @@
 "next.tools.groups.longReads" = "Lange Lesewerte"  # i18n-source-hash:8f84a4cd
 "next.tools.groups.quality" = "Qualität"  # i18n-source-hash:a60f2c73
 "next.tools.groups.reports" = "Berichte"  # i18n-source-hash:88bc3fe3
+"next.tools.reviewDownloadAndRun" = "Download prüfen und starten…"  # i18n-source-hash:ed34ba71
+"next.tools.reviewDownloadAndRunTitle" = "Download prüfen und starten"  # i18n-source-hash:117962da
 "next.tools.track.indexed" = "Indexiert"  # i18n-source-hash:ec8be482
 "next.tools.track.needsIndex" = "Bedarfsindex"  # i18n-source-hash:640d8259
 "next.tools.track.notListed" = "Vor Ort nicht aufgeführt"  # i18n-source-hash:ab395257

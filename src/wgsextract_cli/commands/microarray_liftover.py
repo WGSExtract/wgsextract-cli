@@ -10,6 +10,7 @@ from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
 from wgsextract_cli.commands.microarray_compare import _template_roots
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.microarray.raw_liftover import (
     DROP_REASONS,
@@ -42,7 +43,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
-def _library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
+def liftover_library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
     """The reference library chains are downloaded into (--ref when it names a
     folder, else the configured library), and the folders searched for them:
     --ref (or its FASTA's folder) first, then the configured library."""
@@ -51,10 +52,14 @@ def _library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
     search: list[str] = []
     if params.ref is not None:
         ref = Path(params.ref).expanduser().absolute()
-        if ref.is_dir():
+        is_dir = read_scope.may_follow(ref) and ref.is_dir()
+        if is_dir:
             reflib = str(ref)
-        search.append(str(ref if ref.is_dir() else ref.parent))
+        search.append(str(ref if is_dir else ref.parent))
     return reflib, list(dict.fromkeys(chain_directories(configured, search)))
+
+
+_library = liftover_library
 
 
 def _parse(params: MicroarrayLiftoverParams, input_path: Path) -> ParsedRawFile:
@@ -64,7 +69,7 @@ def _parse(params: MicroarrayLiftoverParams, input_path: Path) -> ParsedRawFile:
     )
 
 
-def _source_build(
+def resolve_source_build(
     params: MicroarrayLiftoverParams, input_path: Path
 ) -> tuple[str, str, ParsedRawFile | None]:
     """The source build key, where it came from, and the parsed file when this
@@ -80,6 +85,9 @@ def _source_build(
             "no liftOver chain covers; pass --source-build if that is wrong."
         )
     return key, parsed.build_source, parsed
+
+
+_source_build = resolve_source_build
 
 
 def _target_values(statuses: list[TargetStatus], download: bool) -> dict[str, str]:
