@@ -2571,6 +2571,7 @@
 "next.jobs.task.mygenomesSet" = "Atualizar entrada da Biblioteca"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Exibir entrada da Biblioteca"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Gerar genoma de teste"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.rawInfo" = "Inspecionar dFASTA"  # i18n-source-hash:6746f00f
 "next.jobs.task.readsArchive" = "Arquivar leituras FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurar arquivo FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Realinhar %{person}"  # i18n-source-hash:fb431cb3

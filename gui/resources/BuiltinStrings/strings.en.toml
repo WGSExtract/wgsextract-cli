@@ -2571,6 +2571,7 @@
 "next.jobs.task.mygenomesSet" = "Update Library entry"
 "next.jobs.task.mygenomesShow" = "Show Library entry"
 "next.jobs.task.qcFakeData" = "Generate test genome"
+"next.jobs.task.rawInfo" = "Inspect dFASTA"
 "next.jobs.task.readsArchive" = "Archive FASTQ reads"
 "next.jobs.task.readsRestore" = "Restore FASTQ archive"
 "next.jobs.task.realignPerson" = "Realign %{person}"
