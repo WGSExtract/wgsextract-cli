@@ -316,9 +316,14 @@ def apply_plan(
     origins = LibraryOrigins.of(
         library_entries(library, include_removed=True), marked=marked
     )
+    # Verify every selected file before saving anything, so a file that
+    # changed since the scan refuses the whole import instead of leaving the
+    # earlier entries saved (and duplicated on retry).
+    planned = [
+        (item, kind, _plan_files(item, library, origins)) for item, kind in items
+    ]
     done: list[dict[str, Any]] = []
-    for item, kind in items:
-        files = _plan_files(item, library, origins)
+    for item, kind, files in planned:
         if not files:
             continue
         into = str(item.get("merge_into") or item.get("existing") or "")
@@ -335,11 +340,11 @@ def apply_plan(
                 )
             added = add_files(target, files)
             target.save()
-        except GenomeConfigChanged as error:
+        except (GenomeConfigChanged, PlanFileChanged) as error:
             saved = _saved_changes(done, made)
             if not saved:
                 raise
-            raise GenomeConfigChanged(f"{error} Already saved: {saved}.") from error
+            raise type(error)(f"{error} Already saved: {saved}.") from error
         created = made is not None
         done.append(
             {

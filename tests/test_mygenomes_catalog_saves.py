@@ -517,3 +517,30 @@ def test_2335_import_names_what_it_saved_before_a_refused_save(
     assert load_entry(library / "Ann", "Ann").find(ann_bam) is not None
     bob = load_entry(library / "Bob", "Bob")
     assert bob.note == "saved by the app" and bob.find(bob_bam) is None
+
+
+def test_a_later_changed_plan_file_refuses_the_whole_import(
+    library: Path, tmp_path: Path
+) -> None:
+    """A file that changed since the scan refuses the import before anything
+    is saved, so a retry can't duplicate an earlier entry."""
+    from wgsextract_cli.core.mygenomes.plan import PlanFileChanged
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {
+                "name": "Bob",
+                "files": [{"path": str(bob_bam), "role": "", "fingerprint": "stale"}],
+            },
+        ],
+    }
+
+    with pytest.raises(PlanFileChanged):
+        apply_plan(plan, library)
+
+    assert not (library / "Ann").exists()
+    assert not (library / "Bob").exists()
