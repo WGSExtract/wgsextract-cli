@@ -20,7 +20,7 @@ from wgsextract_cli.core.genome_library import (
     VCF_SUFFIXES,
 )
 from wgsextract_cli.core.online_only import local_reads_only, may_read
-from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline_path
 
 Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
 Origin = Literal["lab", "generated"]
@@ -128,7 +128,9 @@ def classify(path: Path) -> tuple[Role, bool]:
     try:
         with path.open("rb") as stream:
             return classify_stream(stream, path.name)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return "other", False
 
 
@@ -153,6 +155,13 @@ def classify_stream(stream: BinaryIO, name: str) -> tuple[Role, bool]:
     return ("microarray" if vendor is not None else "other"), False
 
 
+def _propagate_dataless_zip_read(error: BaseException) -> None:
+    # zipfile may turn an OSError reading the central directory into BadZipFile.
+    original = error.__context__ if isinstance(error, zipfile.BadZipFile) else error
+    if original is not None and dataless_read_refused(original):
+        raise original from None
+
+
 def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
     """The one data file a ZIP holds (an index beside it aside), else None."""
     if not name.lower().endswith(".zip"):
@@ -168,7 +177,8 @@ def _zip_member_stream(stream: BinaryIO, name: str) -> str | None:
                 and "__MACOSX" not in info.filename
                 and not _ends(info.filename, INDEX_SUFFIXES)
             ]
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, zipfile.BadZipFile) as error:
+        _propagate_dataless_zip_read(error)
         return None
     return names[0] if len(names) == 1 else None
 
@@ -190,7 +200,14 @@ def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
                 stream.seek(0)
                 with _gzip_reader(stream, _SNIFF_BYTES) as unzipped:
                     data = unzipped.read(_SNIFF_BYTES)
-    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile, zlib.error):
+    except (
+        OSError,
+        EOFError,
+        zipfile.BadZipFile,
+        gzip.BadGzipFile,
+        zlib.error,
+    ) as error:
+        _propagate_dataless_zip_read(error)
         return ""
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace")
@@ -204,7 +221,9 @@ def _prefix(path: Path) -> str:
     try:
         with path.open("rb") as stream:
             return _prefix_from_stream(stream, path.name)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return ""
 
 

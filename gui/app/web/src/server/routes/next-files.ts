@@ -282,6 +282,7 @@ export async function serveNextFiles(
                 ensureCurrentJobServer();
                 const rechecked = await checkFile(file, roots);
                 if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
+                // The native picker may have been open long enough for another eviction.
                 const recheckSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 if (await isOnlineOnlyArtifact(rechecked.resolved, address, recheckSignal, context, true)) {
                     throw new HttpError(409, `Make ${path.basename(rechecked.resolved)} available on this device first.`);

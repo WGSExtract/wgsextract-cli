@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.mygenomes.catalog import Entry, library_root, path_key
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
@@ -49,6 +50,7 @@ from wgsextract_cli.core.mygenomes.not_genomes import (
     reference_roots,
 )
 from wgsextract_cli.core.mygenomes.walk import DEEP_LIMITS, FolderWalk, WalkedFile
+from wgsextract_cli.core.paths import dataless_read_refused
 
 PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
 
@@ -184,7 +186,9 @@ def _read(walked: WalkedFile) -> tuple[Role, bool, dict[str, Any]] | None:
                 return role, archive, {}
             stream.seek(0)
             return role, archive, file_facts_from_stream(stream, name, role, archive)
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise
         return role or "other", False, {}
 
 
@@ -199,10 +203,17 @@ def _found(
     path = walked.path
     if is_hidden(path) or is_index(path) or path.name in BOOKKEEPING:
         return None
-    read = _read(walked)
-    if read is None:
-        return None
-    role, archive, facts = read
+    online_only = walked.online_only
+    try:
+        read = _read(walked)
+        if read is None:
+            return None
+        role, archive, facts = read
+    except OSError as error:
+        if not dataless_read_refused(error):
+            raise
+        online_only = True
+        role, archive, facts = suffix_role(path.name) or "other", False, {}
     recorded = origins.origin(path)
     return Found(
         path,
@@ -213,7 +224,7 @@ def _found(
         facts,
         walked.info.st_size,
         catalogued.get(path_key(path), ""),
-        online_only=walked.online_only,
+        online_only=online_only,
         recorded=recorded,
     )
 
@@ -511,6 +522,7 @@ def _finish_proposals(proposals: list[Proposal], focus: set[str]) -> list[Propos
     return proposals
 
 
+@without_dataless_materialization()
 def scan(
     paths: list[Path],
     known: list[Entry],

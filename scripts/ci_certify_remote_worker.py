@@ -82,7 +82,7 @@ def execute(
             )
     verify_checkout(sha, platform)
     commands = (
-        generic_commands(head.paths, head.affected, repository=head.repository)
+        generic_commands(head)
         if name == "generic"
         else platform_commands(
             platform,

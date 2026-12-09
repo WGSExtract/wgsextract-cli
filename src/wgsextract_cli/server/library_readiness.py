@@ -17,7 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -465,5 +465,7 @@ def add_readiness(
         if facts.kit is not None:
             file["kit"] = facts.kit
         return facts.variant
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            file["status"] = "online_only"
         return None

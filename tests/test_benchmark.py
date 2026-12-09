@@ -1,6 +1,8 @@
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -12,7 +14,11 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import (
+    HOST_IS_WINDOWS,
+    python_tool,
+    require_bare_name_fakes,
+)
 from tests.htslib_helpers import needs_tools
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api.benchmark import BenchmarkParams
@@ -250,16 +256,53 @@ class BenchmarkRun:
         return {result["slug"]: result for result in self.document["results"]}
 
 
-def _benchmark(outdir: Path, *argv: str) -> BenchmarkRun:
+def _benchmark(
+    outdir: Path, *argv: str, env: dict[str, str] | None = None
+) -> BenchmarkRun:
     """A real smoke benchmark on generated data, as the user runs it."""
     completed = subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.main", "benchmark", "--profile",
          "smoke", "--dataset", "fake", "--outdir", str(outdir), *argv],
-        capture_output=True, text=True, encoding="utf-8", check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False, env=env,
     )  # fmt: skip
     assert completed.returncode == 0, completed.stdout + completed.stderr
     (run_dir,) = (outdir / "runs").iterdir()
     return BenchmarkRun(completed.stdout, run_dir)
+
+
+def _bwa_index_reuse_env(
+    tmp_path_factory: pytest.TempPathFactory, cached_ref: Path
+) -> dict[str, str] | None:
+    """Reuse core_run's verified BWA index when heavy_run indexes identical FASTA."""
+    if HOST_IS_WINDOWS:
+        return None
+    real_bwa = shutil.which("bwa")
+    if not real_bwa:
+        return None
+    ref_sha256 = hashlib.sha256(cached_ref.read_bytes()).hexdigest()
+    bindir = tmp_path_factory.mktemp("bwa-index-reuse")
+    python_tool(
+        bindir,
+        "bwa",
+        f"""\
+import hashlib, os, shutil, sys
+from pathlib import Path
+
+cached_prefix = {str(cached_ref)!r}
+args = sys.argv[1:]
+if len(args) == 4 and args[0] == "index" and args[1] == "-p":
+    prefix, fasta = args[2], Path(args[3])
+    if (
+        fasta.is_file()
+        and hashlib.sha256(fasta.read_bytes()).hexdigest() == {ref_sha256!r}
+    ):
+        for suffix in (".amb", ".ann", ".bwt", ".pac", ".sa"):
+            shutil.copyfile(cached_prefix + suffix, prefix + suffix)
+        sys.exit(0)
+os.execv({real_bwa!r}, [{real_bwa!r}, *args])
+""",
+    )
+    return {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
 
 
 @pytest.fixture(scope="module")
@@ -270,9 +313,19 @@ def core_run(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkRun:
 
 
 @pytest.fixture(scope="module")
-def heavy_run(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkRun:
+def heavy_run(
+    tmp_path_factory: pytest.TempPathFactory, core_run: BenchmarkRun
+) -> BenchmarkRun:
+    env = _bwa_index_reuse_env(
+        tmp_path_factory, core_run.run_dir / "dataset" / "benchmark_ref.fa"
+    )
     return _benchmark(
-        tmp_path_factory.mktemp("heavy"), "--threads", "1", "--region", "chrM:1-9000"
+        tmp_path_factory.mktemp("heavy"),
+        "--threads",
+        "1",
+        "--region",
+        "chrM:1-9000",
+        env=env,
     )
 
 

@@ -75,8 +75,8 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
     ("name", "content", "expected"),
     [
         ("sample.dfna", b">chr1\nACGT\n", "dfasta"),
-        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
-        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n"), "dfasta"),
+        ("sample.dfna.gz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
+        ("sample.dfna.bgz", gzip.compress(b">chr1\nACGT\n", mtime=0), "dfasta"),
         (
             "consensus.txt",
             b">chr1 [LN=4] [format=wgse-diploid-fasta/1]\nACGT\n",
@@ -84,11 +84,13 @@ def _samtools_faidx(fasta: Path, region: str) -> str:
         ),
         (
             "consensus.gz",
-            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n"),
+            gzip.compress(b">chr1 [LN=4] [assembly_type=diploid]\nACGT\n", mtime=0),
             "dfasta",
         ),
         ("ref.fa", b">chr1\nACGT\n", "fasta"),
     ],
+    # Name the cases explicitly: xdist workers must collect identical IDs.
+    ids=lambda value: value if isinstance(value, str) else "bytes",
 )
 def test_input_kind_recognizes_dfasta(
     tmp_path: Path, name: str, content: bytes, expected: str

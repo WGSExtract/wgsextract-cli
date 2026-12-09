@@ -44,6 +44,8 @@ from wgsextract_cli.core.personal_report import SCHEMA_ID as REPORT_SCHEMA
 from wgsextract_cli.core.results import SCHEMA_ID as RESULT_SCHEMA
 from wgsextract_cli.server import job_record, operations, queries
 
+REPOSITORY_GUARD = True
+
 ROOT = Path(__file__).resolve().parents[1]
 
 _SKIP_DIRS = frozenset(

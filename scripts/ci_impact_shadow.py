@@ -40,7 +40,7 @@ from scripts.ci_impact_static import (
 from scripts.ci_impact_symbols import SYMBOL_CONTRACTS, symbol_delta
 from scripts.ci_impact_wide import command_groups, sample_callers
 from scripts.ci_run_tests import test_targets
-from scripts.ci_select_tests import CI_TESTS, ci_path
+from scripts.ci_select_tests import ci_path, ci_policy_tests
 from scripts.ci_test_dependencies import (
     docs_test_targets,
     is_test_filename,
@@ -175,8 +175,8 @@ def compute(
         if path in tests:
             shared.add(path)
             reasons[path].add("changed-test")
-        if ci_path(path):
-            shared.update(CI_TESTS)
+        if ci_path(path, repository=root):
+            shared.update(ci_policy_tests(root))
             reasons[path].add("ci-policy")
         readers = {
             test

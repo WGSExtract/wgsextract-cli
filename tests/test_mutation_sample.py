@@ -19,6 +19,14 @@ from scripts import mutation_sample
 from scripts.mutation_sample import ModuleScore, Mutant, compare
 
 
+def _process_is_alive(pid: int) -> bool:
+    # A dead descendant can retain its PID until its new parent reaps it.
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
 def _score_entry(
     *,
     sha256: str,
@@ -247,7 +255,7 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
             assert pid_file.is_file()
             child_pid = int(pid_file.read_text(encoding="utf-8"))
             observed["child_pid"] = child_pid
-            observed["alive_before"] = psutil.pid_exists(child_pid)
+            observed["alive_before"] = _process_is_alive(child_pid)
             if mode == "interrupt":
                 raise KeyboardInterrupt
             return super().communicate(input=input, timeout=0.05)
@@ -263,7 +271,7 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                 assert not passed
                 # The child must already be dead before `replaced()` restores the module.
                 assert module.read_text(encoding="utf-8") == mutated_source
-                assert not psutil.pid_exists(observed["child_pid"])
+                assert not _process_is_alive(observed["child_pid"])
         else:
             with pytest.raises(KeyboardInterrupt):
                 with mutation_sample.replaced(module, mutated_source):
@@ -276,13 +284,13 @@ def test_2454_timeout_and_interrupt_kill_sleeping_child_before_restore(
                     except KeyboardInterrupt:
                         # The child must already be dead before `replaced()` restores.
                         assert module.read_text(encoding="utf-8") == mutated_source
-                        assert not psutil.pid_exists(observed["child_pid"])
+                        assert not _process_is_alive(observed["child_pid"])
                         raise
         assert observed["alive_before"] is True
         assert module.read_text(encoding="utf-8") == original_source
     finally:
         child_pid = observed.get("child_pid")
-        if isinstance(child_pid, int) and psutil.pid_exists(child_pid):
+        if isinstance(child_pid, int) and _process_is_alive(child_pid):
             if sys.platform == "win32":
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(child_pid)],
@@ -387,7 +395,7 @@ def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
             child_pid = int(pid_file.read_text(encoding="utf-8"))
             observed["child_pid"] = child_pid
             observed["leader_reaped"] = self.returncode is not None
-            observed["alive_before"] = psutil.pid_exists(child_pid)
+            observed["alive_before"] = _process_is_alive(child_pid)
             raise KeyboardInterrupt
 
     monkeypatch.setattr(subprocess, "Popen", InterruptAfterLeaderReaped)
@@ -404,7 +412,7 @@ def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
                 except KeyboardInterrupt:
                     # Descendant must be dead before `replaced()` restores the module.
                     assert module.read_text(encoding="utf-8") == mutated_source
-                    assert not psutil.pid_exists(observed["child_pid"])
+                    assert not _process_is_alive(observed["child_pid"])
                     raise
         assert observed["leader_reaped"] is True
         assert observed["alive_before"] is True
@@ -414,7 +422,7 @@ def test_2454_interrupt_after_leader_reaped_still_kills_posix_descendant(
         if (
             sys.platform != "win32"
             and isinstance(child_pid, int)
-            and psutil.pid_exists(child_pid)
+            and _process_is_alive(child_pid)
         ):
             try:
                 os.kill(child_pid, signal.SIGKILL)

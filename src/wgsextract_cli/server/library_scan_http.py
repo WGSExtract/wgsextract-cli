@@ -13,6 +13,10 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.mygenomes.catalog import Entry
 from wgsextract_cli.core.mygenomes.files import (
@@ -30,6 +34,7 @@ from wgsextract_cli.core.mygenomes.plan import apply_plan
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA, scan
 from wgsextract_cli.core.mygenomes.walk import QUICK_LIMITS, FolderWalk
 from wgsextract_cli.core.paths import (
+    dataless_read_refused,
     is_cloud_offline,
     is_reparse_link,
     online_only_message,
@@ -430,7 +435,10 @@ def _validated_plan_files(
         candidate = _walk_allowed_path(
             raw_path, root_pairs, want_dir=False, listings=listings
         )
-        resolved = canonical_file(candidate)
+        try:
+            resolved = canonical_file(candidate, refuse_dataless=True)
+        except OnlineOnlyError as error:
+            raise RequestError(409, "online_only", str(error)) from error
         if resolved is None:
             raise RequestError(
                 403,
@@ -445,7 +453,14 @@ def _validated_plan_files(
         if is_cloud_offline(info):
             raise RequestError(409, "online_only", online_only_message(canon_path))
         # Never trust client-supplied role; classify server-side.
-        role, _archive = classify(canon_path)
+        try:
+            role, _archive = classify(canon_path)
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise RequestError(
+                    409, "online_only", online_only_message(canon_path)
+                ) from error
+            raise
         if role not in _GENOME_ROLES:
             continue
         origin = listed.get("origin")
@@ -530,6 +545,7 @@ def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]
     return decided
 
 
+@without_dataless_materialization()
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Apply a user-reviewed scan plan to the shared My Genomes library: a
     quick scan's ``plan`` as reviewed, or the plan a deep scan kept
@@ -621,6 +637,8 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
                 mygenomes_root,
                 marked=_registry_origin(marks) if marks else None,
             )
+        except OnlineOnlyError as exc:
+            raise RequestError(409, "online_only", str(exc)) from None
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
         if scan_id is not None:

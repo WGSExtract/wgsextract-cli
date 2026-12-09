@@ -9,6 +9,8 @@ import pytest
 
 from scripts.ci_release_latest import main
 
+CI_POLICY = True
+
 REPO = "owner/repo"
 
 

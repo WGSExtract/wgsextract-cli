@@ -9,6 +9,8 @@ import pytest
 from scripts.build_panel_annotations import fetch as fetch_panel
 from scripts.build_report_exons import fetch as fetch_exons
 
+CI_POLICY = True
+
 
 @pytest.mark.parametrize("fetch", [fetch_panel, fetch_exons])
 def test_1778_pinned_download_checks_new_and_cached_bytes(

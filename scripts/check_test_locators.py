@@ -23,7 +23,8 @@ ENGLISH_CATALOGS = (
     "gui/examples/WGSExtract/strings/strings.en.toml",
 )
 TEST_DIRS = ("gui/next/tests", "gui/app/tests")
-TEST_SUFFIXES = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}
+TYPESCRIPT_SUFFIXES = {".ts", ".mts", ".cts"}
+TEST_SUFFIXES = {".js", ".mjs", ".cjs"} | TYPESCRIPT_SUFFIXES
 RENDER_DIRS = ("gui/next/src", "gui/app/web/src/client")
 RENDER_ENTRYPOINTS = (
     "gui/next/index.html",
@@ -32,22 +33,69 @@ RENDER_ENTRYPOINTS = (
 )
 METHODS = {"getByRole", "getByText", "getByLabel", "getByPlaceholder"}
 
-# Tokenize just enough to keep comments, quotes and regex punctuation out of
-# locator arguments. Regex literals are recognized in expression-start positions
-# but must not consume a comment opener after leading whitespace.
+_LINE_TERMINATOR_CHARS = r"\n\r\u2028\u2029"
+_LINE_TERMINATOR = re.compile(rf"[{_LINE_TERMINATOR_CHARS}]")
 _LITERALS_AND_COMMENTS = (
-    r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+    rf"(?P<comment>//[^{_LINE_TERMINATOR_CHARS}]*|/\*[\s\S]*?\*/)"
     r"|\"(?:\\[\s\S]|[^\"\\\n])*\"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`"
-    r"|(?<=[(:,=\[!&|?;{])\s*/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
 )
-_TOKENS = re.compile(_LITERALS_AND_COMMENTS + r"|[\w$]+|\S")
-_RENDER_LITERALS = re.compile(_LITERALS_AND_COMMENTS)
+_REGEX_SOURCE = r"/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
+# Keep operators intact where their individual characters would change
+# expression or type context. Angle brackets are split for nested generics.
+_PUNCTUATION_AND_WORDS = r"|=>|\.\.\.|\+\+|--|&&|\|\||\?\?|[\w$]+|\S"
+_TOKENS = re.compile(_LITERALS_AND_COMMENTS + _PUNCTUATION_AND_WORDS)
+_EXPRESSION_TOKENS = re.compile(
+    _LITERALS_AND_COMMENTS + rf"|(?P<regex>{_REGEX_SOURCE})" + _PUNCTUATION_AND_WORDS
+)
+_REGEX_PREFIX_PUNCTUATION = set("(:,=[!&|?;{~^<>+*-/%") | {
+    "=>",
+    "...",
+    "&&",
+    "||",
+    "??",
+}
+_REGEX_PREFIX_WORDS = {
+    "await",
+    "case",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "in",
+    "instanceof",
+    "new",
+    "return",
+    "throw",
+    "typeof",
+    "void",
+    "yield",
+}
+# Render fallbacks include mixed HTML and Svelte; don't treat markup such as
+# a closing tag as a JavaScript operator followed by a regex.
+_RENDER_LITERALS = re.compile(
+    _LITERALS_AND_COMMENTS + r"|(?<=[(:,=\[!&|?;{])\s*" + _REGEX_SOURCE
+)
 _ESCAPE = re.compile(r"\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\s\S])")
 _INTERPOLATION = re.compile(r"\\[\s\S]|(\$\{)")
 _ALLOW = re.compile(r"//[ \t]*locator-guard:[ \t]*dynamic[ \t]+.*\w")
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
+_STATEMENT_HEAD_WORDS = {"if", "while", "for", "with"}
+_IDENTIFIER = re.compile(r"[^\W\d][\w$]*|\$[\w$]*")
+_DECLARATION_WORDS = {"const", "let", "var"}
+_TYPE_ASSERTIONS = {"as", "satisfies"}
+_TYPE_INTRODUCERS = _TYPE_ASSERTIONS | {"extends", "implements"}
+_TYPE_OPERAND_PREFIXES = _TYPE_INTRODUCERS | set("(:=[<,?&|") | {"=>", "..."}
+_TYPE_WORD_PREFIXES = _TYPE_INTRODUCERS | {
+    "keyof",
+    "typeof",
+    "readonly",
+    "infer",
+    "asserts",
+    "is",
+}
+_TYPE_CLOSERS = {")", "]", "}", ">"}
 _ESCAPE_CHARS = dict(zip("bfnrtv0", "\b\f\n\r\t\v\0", strict=True)) | {"\n": ""}
-_PLACEHOLDER = re.compile(r"%\{\w+\}|\{\{\w+\}\}")
+_PLACEHOLDER = re.compile(r"%\{\w+\}|\{\{\w+(?:\.\w+)*\}\}")
 _STATIC_WORD = re.compile(r"[^\W\d_]+")
 # Do not swallow a composed label's middle-dot separators. When a single
 # static word bounds an edge slot, infer a short value, not arbitrary prose.
@@ -92,14 +140,177 @@ def _parts(tokens: list[str], start: int) -> Iterator[tuple[int, int]]:
             first = position + 1
 
 
-def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
+@dataclass
+class _TypeContext:
+    closer: str = ""
+    in_type: bool = False
+    type_container: bool = False
+    in_declaration: bool = False
+    in_heritage: bool = False
+    expect_binding: bool = False
+    after_binding: bool = False
+    conditional_types: int = 0
+
+    def consume_binding_token(self, token: str, previous: str) -> bool:
+        """Recognize a colon after a declaration or parameter binding."""
+        annotates_binding = token == ":" and self.after_binding
+        if token in _DECLARATION_WORDS and previous != "." and not self.in_type:
+            self.in_declaration = True
+            self.expect_binding = True
+            self.after_binding = False
+        elif token == ",":
+            self.expect_binding = self.in_declaration or self.closer == ")"
+            self.after_binding = False
+        elif token != "...":
+            self.after_binding = (
+                self.expect_binding and bool(_IDENTIFIER.fullmatch(token))
+            ) or (self.after_binding and token == "?")
+            self.expect_binding = False
+        return annotates_binding
+
+
+def _continues_type(token: str, previous: str) -> bool:
+    if token in {".", "&", "|", "=>", "...", "is"} or token[0] in "\"'`0123456789":
+        return True
+    # Adjacent operands can belong to a new, semicolonless statement.
+    return bool(_IDENTIFIER.fullmatch(token)) and (
+        previous in _TYPE_WORD_PREFIXES
+        or (previous not in _TYPE_CLOSERS and not _IDENTIFIER.fullmatch(previous))
+    )
+
+
+def _advance_type_context(
+    contexts: list[_TypeContext],
+    token: str,
+    previous: str,
+    before_previous: str,
+    *,
+    after_operand: bool,
+) -> bool:
+    """Track local TS type positions and report whether this token closes a generic."""
+    context = contexts[-1]
+    if token == context.closer:
+        contexts.pop()
+        return token == ">"
+
+    if (
+        token == "<"
+        and context.in_type
+        and (_IDENTIFIER.fullmatch(previous) or previous in _TYPE_OPERAND_PREFIXES)
+    ):
+        contexts.append(_TypeContext(">", in_type=True, type_container=True))
+        return False
+
+    if token in _CLOSERS:
+        # A brace after a heritage type starts the class body, not a type literal.
+        in_type = context.in_type and (
+            token != "{" or previous in _TYPE_OPERAND_PREFIXES
+        )
+        context.after_binding = context.expect_binding and token in {"[", "{"}
+        context.expect_binding = False
+        if not in_type:
+            context.in_type = context.in_heritage = False
+            context.conditional_types = 0
+        contexts.append(
+            _TypeContext(_CLOSERS[token], in_type, in_type, expect_binding=token == "(")
+        )
+        return False
+
+    annotates_binding = context.consume_binding_token(token, previous)
+    if token in {"extends", "implements"} and previous != ".":
+        if context.in_type and token == "extends":
+            context.conditional_types += 1
+        context.in_heritage |= not context.in_type
+        context.in_type = True
+    elif (token in _TYPE_ASSERTIONS and after_operand and previous != ".") or (
+        annotates_binding
+        or (
+            token == "="
+            and before_previous == "type"
+            and _IDENTIFIER.fullmatch(previous)
+        )
+    ):
+        context.in_type = True
+    elif token == ",":
+        context.in_type = context.type_container or context.in_heritage
+        context.conditional_types = 0
+    elif token in {"?", ":"}:
+        # Only an `extends` conditional at this depth keeps a type active
+        # across an otherwise expression-level ternary separator.
+        context.in_type = context.type_container or context.conditional_types > 0
+        if token == ":" and context.conditional_types:
+            context.conditional_types -= 1
+    elif token == ";":
+        context.in_type = context.type_container
+        context.in_declaration = context.in_heritage = False
+        context.conditional_types = 0
+    elif context.in_type and not _continues_type(token, previous):
+        context.in_type = context.in_heritage = False
+        context.conditional_types = 0
+    return False
+
+
+def _token_matches(source: str, *, typescript: bool) -> Iterator[re.Match[str]]:
+    """Scan using expression context, emitting one token per source span."""
+    contexts = [_TypeContext()]
+    paren_heads: list[bool] = []
+    statement_head = after_operand = False
+    previous = before_previous = ""
+    pattern = _EXPRESSION_TOKENS
+    position = previous_end = 0
+    while match := pattern.search(source, position):
+        if not match["comment"]:
+            token = match[0]
+            generic_closer = typescript and _advance_type_context(
+                contexts, token, previous, before_previous, after_operand=after_operand
+            )
+            # The gap includes comments and is scanned at most once.
+            postfix = (
+                token in {"!", "++", "--"}
+                and after_operand
+                and not _LINE_TERMINATOR.search(source, previous_end, match.start())
+            )
+            postfix_assertion = typescript and token == "!" and postfix
+            closes_statement_head = (
+                token == ")" and bool(paren_heads) and paren_heads.pop()
+            )
+            if token == "(":
+                paren_heads.append(statement_head)
+            statement_head = (token in _STATEMENT_HEAD_WORDS and previous != ".") or (
+                token == "await" and previous == "for" and statement_head
+            )
+            regex_allowed = not (generic_closer or postfix_assertion) and (
+                token in _REGEX_PREFIX_PUNCTUATION
+                or (previous != "." and token in _REGEX_PREFIX_WORDS)
+            )
+            after_operand = not (
+                regex_allowed or statement_head or closes_statement_head
+            ) and (
+                generic_closer
+                or postfix
+                or token in {")", "]", "}"}
+                or token[0].isalnum()
+                or token[0] in "_$"
+                or (len(token) > 1 and token[0] in "\"'`")
+                or match.lastgroup == "regex"
+            )
+            pattern = _EXPRESSION_TOKENS if regex_allowed else _TOKENS
+            before_previous, previous = previous, token
+            previous_end = match.end()
+        yield match
+        position = match.end()
+
+
+def literal_locators(
+    source: str, *, typescript: bool = True
+) -> Iterator[tuple[int, str, str, bool]]:
     """Yield (line, method, literal, exact) for supported calls in JS/TS source."""
     if not any(method in source for method in METHODS):
         return
     line_breaks = [m.start() for m in re.finditer("\n", source)]
     matches = []
     allowed_lines = set()
-    for match in _TOKENS.finditer(source):
+    for match in _token_matches(source, typescript=typescript):
         if not match["comment"]:
             matches.append(match)
         elif _ALLOW.match(match[0]):
@@ -304,7 +515,9 @@ def find_stale_locators(root: Path) -> list[str]:
             if path.suffix not in TEST_SUFFIXES or not path.is_file():
                 continue
             source = path.read_text(encoding="utf-8")
-            for line, method, literal, exact in literal_locators(source):
+            for line, method, literal, exact in literal_locators(
+                source, typescript=path.suffix in TYPESCRIPT_SUFFIXES
+            ):
                 if not is_current(literal, exact):
                     mode = "exact match" if exact else "substring match"
                     findings.append(
