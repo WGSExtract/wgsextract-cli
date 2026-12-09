@@ -1,10 +1,12 @@
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.installlab import app_source, gui_build, lab
 
@@ -77,6 +79,50 @@ def test_cache_poisoning_rejects_untrusted_app_runs(monkeypatch, changes):
     monkeypatch.setattr(app_source, "github_json", lambda endpoint: run)
     with pytest.raises(ValueError, match="successful first-party"):
         app_source.resolve_revision("WGSExtract/wgsextract-cli", "123", "", revision)
+
+
+def test_app_source_rejects_an_app_run_with_an_app_release(monkeypatch):
+    monkeypatch.setattr(
+        app_source, "github_json", lambda endpoint: pytest.fail("queried app source")
+    )
+    with pytest.raises(ValueError, match="not both"):
+        app_source.resolve_revision(
+            "WGSExtract/wgsextract-cli", "5678", "v1.0", "a" * 40
+        )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in Linux bash")
+def test_install_lab_rejects_app_run_with_app_release_before_resolving(tmp_path):
+    # The run name shows app_release, but app_run would be tested (#2449).
+    workflow = LAB_SCRIPTS.parents[1] / ".github" / "workflows" / "install_lab.yml"
+    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["app-source"][
+        "steps"
+    ]
+    script = next(step["run"] for step in steps if step.get("id") == "resolve")
+    called = tmp_path / "called"
+    for tool in ("gh", "git", "python3"):
+        stub = tmp_path / tool
+        stub.write_text(f"#!/bin/sh\necho {tool} >> '{called}'\nexit 1\n")
+        stub.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "APP_RUN": "5678",
+            "APP_RELEASE": "run 1234 (candidate)",
+            "CANDIDATE": "true",
+            "GITHUB_REPOSITORY": "WGSExtract/wgsextract-cli",
+            "GITHUB_OUTPUT": str(tmp_path / "output"),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert "app_run or app_release, not both" in result.stdout
+    assert not called.exists()
+    assert not (tmp_path / "output").exists()
 
 
 @pytest.mark.parametrize("annotated", [False, True])

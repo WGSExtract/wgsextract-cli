@@ -103,7 +103,9 @@ class Job:
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
-    allow_online_only: bool = field(default=False, repr=False)
+    # The disclosed online-only files the user approved: the worker's
+    # execution_context.approved_online_only.
+    approved_online_only: tuple[str, ...] = field(default=(), repr=False)
     batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
@@ -152,7 +154,7 @@ class Job:
             "params": self.params,
             "conversion_evidence": self.conversion_evidence,
             "approved_download_plan": self.approved_download_plan,
-            "allow_online_only": self.allow_online_only,
+            "approved_online_only": list(self.approved_online_only),
             "config": str(config) if config else None,
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
@@ -176,7 +178,7 @@ class Job:
                 "events",
                 "conversion_evidence",
                 "approved_download_plan",
-                "allow_online_only",
+                "approved_online_only",
                 "batch",
                 "_reference_identity",
             }

@@ -110,6 +110,9 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
     await assertMainFits(page);
     await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
 
@@ -174,7 +177,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   await work.getByRole("link", { name: "Review reference data" }).waitFor();
   assert.equal(await work.getByRole("link", { name: "View result" }).count(), 0);
   await work.getByRole("link", { name: "View job", exact: true }).press("Enter");
-  await page.getByText("No result manifest was recorded for this job.").waitFor();
+  await page.getByText("No result details were recorded for this job.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
   await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
   await page.waitForURL(/\/next\/references\/genomes$/);
@@ -615,7 +618,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   const previous = pgs.getByRole("link", { name: /Run again of the .+ run/ });
   assert.equal(await previous.getAttribute("href"), `/next/jobs/${originalID.slice(0, 8)}`);
   assert.equal(await pgs.getByText(originalID, { exact: false }).count(), 0);
-  assert.equal(await pgs.getByRole("button", { name: "Run again offline" }).count(), 0);
+  assert.equal(await pgs.getByRole("button", { name: "Run again", exact: true }).count(), 0);
   await history.getByText("Failed · Resolved").waitFor();
   await pgs.getByRole("link", { name: "View job" }).click();
   await page.getByRole("heading", { name: /Polygenic scores/ }).waitFor();
@@ -727,7 +730,7 @@ test(
     await timeline.getByText("Extract reads").waitFor();
     await timeline.getByText("Align reads").waitFor();
     assert.equal(await timeline.getByRole("listitem").count(), 2);
-    assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+    assert.equal(await page.getByRole("article", { name: /List installed programs|deps\/list/ }).count(), 0);
     const attention = page.getByRole("region", { name: "Needs you" });
     await attention.getByText("Output disk is full.").waitFor();
     await attention.getByText("Index couldn’t be written.").waitFor();
@@ -822,7 +825,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   assert.equal(await running.getByText("ada.cram", { exact: true }).getAttribute("title"), first);
 
   const rail = page.getByRole("navigation").getByRole("link", { name: /Quick coverage estimate for Ada Lovelace/i });
-  await rail.getByText("ada.cram", { exact: true }).waitFor();
+  assert.equal(await rail.count(), 0);
   const queued = page.getByRole("region", { name: "Queued", exact: true });
   const grace = queued.getByRole("article", { name: /Grace Hopper · genomes\/grace\.cram/ });
   await grace
@@ -835,10 +838,13 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   const failure = page
     .getByRole("region", { name: "Needs you" })
     .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
-  await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
+  await failure.getByText("Missing programs: samtools", { exact: true }).waitFor();
+  await failure
+    .getByText("Install the missing programs in Installed programs, then run again.", { exact: true })
+    .waitFor();
   assert.equal(
-    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
-    "/next/tools/programs"
+    await failure.getByRole("link", { name: "Open Installed programs" }).getAttribute("href"),
+    "/next/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
   assert.equal(await raw.isVisible(), false);
@@ -853,6 +859,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await assertMainFits(page);
   await previous.getByRole("link", { name: "View result" }).click();
   await page.getByRole("heading", { name: /Quick coverage estimate for Grace Hopper/i }).waitFor();
+  await rail.getByText("ada.cram", { exact: true }).waitFor();
   await page.getByText("Input paths", { exact: true }).click();
   await page.getByText(second, { exact: true }).waitFor();
 });
@@ -1092,7 +1099,7 @@ test("#2062: report section disclaimers and advisories precede their findings", 
       json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) },
     });
   });
-  await page.goto(`${url}/next/tools/report?op=report&receipt=health-report`);
+  await page.goto(`${url}/next/task/personal-report?op=report&receipt=health-report`);
   const reader = page.getByRole("region", { name: "Read saved report" });
   for (const [label, section, notices] of [
     [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
@@ -1284,7 +1291,7 @@ test(
     assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
     assert.equal(
       await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"),
-      "/next/dna-test"
+      "/next/task/microarray"
     );
     verified = sourceReceipt;
     personSafe = false;
@@ -1296,9 +1303,9 @@ test(
     await page.reload();
     await page.getByText("Moved or deleted").waitFor();
     const newExport = page.getByRole("link", { name: "Make files for another site" });
-    assert.equal(await newExport.getAttribute("href"), "/next/dna-test");
+    assert.equal(await newExport.getAttribute("href"), "/next/task/microarray");
     await newExport.click();
-    await page.waitForURL(/\/next\/dna-test$/);
+    await page.waitForURL(/\/next\/task\/microarray$/);
     assert.equal(await page.getByRole("textbox", { name: "Made from" }).inputValue(), source);
     assert.equal(reuseRequests, 2);
     assert.deepEqual(outbound, []);
@@ -1504,7 +1511,16 @@ test(
         ? route.fulfill({ json: original })
         : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
     );
+    let blockAlternateResend = false;
     await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+      if (blockAlternateResend) {
+        return route.fulfill({
+          json: {
+            ready: false,
+            diagnostics: [{ code: "reference_missing", message: "Reference FASTA missing." }],
+          },
+        });
+      }
       const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
       return route.fulfill({
         json: {
@@ -1522,31 +1538,41 @@ test(
     await field.fill("/fixtures/still-full");
     await recovery.getByRole("button", { name: "Check folder" }).click();
     await recovery.getByText("The alternate disk is also full.").waitFor();
-    assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+    assert.equal(await recovery.getByRole("button", { name: "Start in this folder" }).count(), 0);
     await field.fill("/fixtures/alternate");
     await recovery.getByRole("button", { name: "Check folder" }).click();
-    await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+    await recovery
+      .getByRole("status")
+      .getByText("Input checks passed. Paths are checked again when the job runs.")
+      .waitFor();
+    await recovery.getByRole("button", { name: "Start in this folder" }).click();
     await recovery.getByText("Starting job…").waitFor();
     await page.getByRole("link", { name: "View job", exact: true }).click();
     await page.getByText(/Check the alternate output attempt/).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Run again", exact: true }).isDisabled(), true);
     await recovery.waitFor({ state: "hidden" });
     release.resolve();
     await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
-    await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
+    await recovery.getByRole("button", { name: "Try again" }).waitFor();
     assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
-    await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
+    blockAlternateResend = true;
+    await recovery.getByRole("button", { name: "Try again" }).click();
+    await recovery.getByText("Reference FASTA missing.").waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(await recovery.getByRole("button", { name: "Find submitted job" }).isDisabled(), false);
+    blockAlternateResend = false;
+    await recovery.getByRole("button", { name: "Try again" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
     await recovery.getByRole("button", { name: "Find submitted job" }).click();
     await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
     await recovery.getByRole("button", { name: "Close" }).click();
     await recovery.waitFor({ state: "hidden" });
-    assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Run again", exact: true }).isDisabled(), true);
     await page.getByRole("button", { name: "Continue output recovery" }).click();
     await field.fill("/fixtures/fresh");
-    assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+    assert.equal(await recovery.getByRole("button", { name: "Start in this folder" }).count(), 0);
     await recovery.getByRole("button", { name: "Check folder" }).click();
-    await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+    await recovery.getByRole("button", { name: "Start in this folder" }).click();
     const history = page.getByRole("region", { name: "History" });
     const result = await history.getByRole("link", { name: "View new job" }).getAttribute("href");
     assert.equal(attempts.length, 3);
@@ -1601,18 +1627,20 @@ test(
     );
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByText("Call SNPs", { exact: true }).waitFor();
+    assert.equal(await card.getByText("vcf/snp", { exact: true }).count(), 0);
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=reads%2Findex/
     );
-    const rerun = card.getByRole("button", { name: "Run again offline" });
+    const rerun = card.getByRole("button", { name: "Run again", exact: true });
     await rerun.click();
     await page
       .getByRole("alert")
-      .getByText(/didn’t receive the request/)
+      .getByText(/can’t run jobs right now/)
       .waitFor();
     await rerun.click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
   }
 );
 
@@ -1660,12 +1688,140 @@ test(
     });
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
-    await card.getByRole("button", { name: "Run again offline" }).click();
+    await card.getByRole("button", { name: "Run again", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
     await dialog.getByText(/cloud\.bam/).waitFor();
     await dialog.getByRole("button", { name: "Download and continue" }).click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true }]);
+  }
+);
+
+test(
+  "#2375: a rerun whose online-only files changed after approval asks again with the new list",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const shown = "a".repeat(64);
+    const current = "b".repeat(64);
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "info",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.onlineOnlyDigest === current) {
+        await route.fulfill({ status: 202, json: { id: "cloud-rerun-2", rerun_of: "cloud-failed" } });
+        return;
+      }
+      // The index went online-only after the person approved the BAM alone.
+      const files = body.onlineOnlyDigest === shown ? ["cloud.bam", "cloud.bam.bai"] : ["cloud.bam"];
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: { code: "file_online_only", message: `Make ${files.join(", ")} available on this device first.` },
+          online_only: { files, digest: body.onlineOnlyDigest === shown ? current : shown },
+        },
+      });
+    });
+    await page.goto(`${url}/next/jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam/).waitFor();
+    const changed = dialog.getByText(
+      "The online-only files or the unconfirmed reference changed since you approved them. Review them again."
+    );
+    assert.equal(await changed.count(), 0);
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    // #2411: the dialog shown again says why.
+    await changed.waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("Queued the new job.").waitFor();
+    assert.deepEqual(bodies, [
+      { resume: false },
+      { resume: false, allowOnlineOnly: true, onlineOnlyDigest: shown },
+      { resume: false, allowOnlineOnly: true, onlineOnlyDigest: current },
+    ]);
+  }
+);
+
+test(
+  "#2411: a rerun's online-only dialog names the unconfirmed reference its approval also covers",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const digest = "c".repeat(64);
+    const bodies = [];
+    await page.route("**/api/next/jobs?*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "cloud-failed",
+              op: "bam/to-cram",
+              status: "failed",
+              created: "2026-01-01",
+              output_count: 0,
+              error: { code: "failed", message: "Stopped." },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/v1/jobs/cloud-failed/rerun", async (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      if (body.onlineOnlyDigest === digest) {
+        await route.fulfill({ status: 202, json: { id: "cloud-rerun", rerun_of: "cloud-failed" } });
+        return;
+      }
+      await route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "file_online_only",
+            message:
+              "Make cloud.bam.bai available on this device first. manifest.json is over 8 MiB, so the reference FASTA this job uses can't be confirmed.",
+          },
+          online_only: { files: ["cloud.bam.bai"], references: ["manifest.json"], digest },
+        },
+      });
+    });
+    await page.goto(`${url}/next/jobs`);
+    const card = page.getByRole("region", { name: "Needs you" });
+    await card.getByRole("button", { name: "Run again", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Download online-only file?" });
+    await dialog.getByText(/cloud\.bam\.bai/).waitFor();
+    await dialog
+      .getByText(
+        "This job's reference FASTA couldn't be confirmed because of manifest.json. Continuing approves it too, and your cloud storage may download it."
+      )
+      .waitFor();
+    await dialog.getByRole("button", { name: "Download and continue" }).click();
+    await page.getByText("Queued the new job.").waitFor();
+    assert.deepEqual(bodies, [{ resume: false }, { resume: false, allowOnlineOnly: true, onlineOnlyDigest: digest }]);
   }
 );
 
@@ -1815,7 +1971,7 @@ test(
       "approval-1",
       "approval-2"
     );
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(bodiesByJob.get("pgs-cloud-jobs"), expectedJobs);
 
     // 2. JobResult
@@ -1896,9 +2052,9 @@ test(
     });
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
-    const resume = card.getByRole("button", { name: "Resume offline" });
+    const resume = card.getByRole("button", { name: "Resume", exact: true });
     const back = page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true });
-    const resultRerun = page.getByRole("button", { name: "Run again offline" });
+    const resultRerun = page.getByRole("button", { name: "Run again", exact: true });
     await resume.click();
     await sent.promise;
     await card.getByRole("link", { name: "View job", exact: true }).click();
@@ -1931,7 +2087,7 @@ test(
       .waitFor();
     const history = page.getByRole("region", { name: "History" });
     await history.getByText("Recovery options").click();
-    await history.getByRole("button", { name: "Resume offline" }).waitFor();
+    await history.getByRole("button", { name: "Resume", exact: true }).waitFor();
   }
 );
 
@@ -1983,7 +2139,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   });
   await page.goto(`${url}/next/jobs`);
   const card = page.getByRole("region", { name: "Needs you" });
-  const resume = card.getByRole("button", { name: "Resume offline" });
+  const resume = card.getByRole("button", { name: "Resume", exact: true });
   const alternate = card.getByRole("button", { name: "Choose another output folder" });
   const allow = card.getByRole("button", { name: "No new job appeared — allow retry" });
   await resume.waitFor();
@@ -2002,7 +2158,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   await allow.waitFor();
   assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
   await card.getByRole("link", { name: "View job", exact: true }).click();
-  const resultRerun = page.getByRole("button", { name: "Run again offline" });
+  const resultRerun = page.getByRole("button", { name: "Run again", exact: true });
   await resultRerun.waitFor();
   assert.equal(await resultRerun.isDisabled(), true);
   await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
@@ -2012,7 +2168,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(await alternate.isEnabled(), true);
   assert.equal(attempts, 1, "Unlocking retry must not send another job");
   await resume.click();
-  await page.getByText("The server accepted the new job.").waitFor();
+  await page.getByText("Queued the new job.").waitFor();
   assert.equal(attempts, 2);
 });
 
@@ -2274,23 +2430,23 @@ test(
     await attention.waitFor();
     const unindexCard = attention.locator("article.job-card").filter({ hasText: "Could not remove index" });
     await unindexCard.waitFor();
-    assert.equal(await unindexCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+    assert.equal(await unindexCard.getByRole("button", { name: "Run again", exact: true }).count(), 0);
 
     const refDeleteCard = attention.locator("article.job-card").filter({ hasText: "Could not remove gene map" });
     await refDeleteCard.waitFor();
-    assert.equal(await refDeleteCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+    assert.equal(await refDeleteCard.getByRole("button", { name: "Run again", exact: true }).count(), 0);
 
     const indexCard = attention.locator("article.job-card").filter({ hasText: "Indexing failed" });
     await indexCard.waitFor();
-    assert.equal(await indexCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 1);
+    assert.equal(await indexCard.getByRole("button", { name: "Run again", exact: true }).count(), 1);
 
-    // JobResult also hides "Run again offline" for destructive jobs while keeping it for non-destructive jobs.
+    // JobResult also hides "Run again" for destructive jobs while keeping it for non-destructive jobs.
     await page.goto(`${url}/next/jobs/done-unset`);
     await page.getByRole("link", { name: "Set up a new run" }).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Run again", exact: true }).count(), 0);
 
     await page.goto(`${url}/next/jobs/failed-index`);
-    await page.getByRole("button", { name: "Run again offline", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Run again", exact: true }).waitFor();
   }
 );
 
@@ -2328,9 +2484,13 @@ async function verifyJobsWorkflow(page, url, mutations) {
   await page.screenshot({ path: `${output}/jobs-light.png`, animations: "disabled" });
 
   await page.route("**/v1/jobs?detail=1", (route) => route.abort(), { times: 1 });
-  await page.getByText("Lost the connection to the server").waitFor();
+  await page.getByText("Lost the connection to WGS Extract").waitFor();
+  const topStatus = page.getByRole("banner").getByRole("status");
+  await topStatus.getByText("Disconnected", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
-  await page.getByText("Lost the connection to the server").waitFor({ state: "hidden" });
+  await page.getByText("Lost the connection to WGS Extract").waitFor({ state: "hidden" });
+  assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+  assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });

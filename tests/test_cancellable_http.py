@@ -69,6 +69,8 @@ def test_1712_download_rejects_non_http_redirect(tmp_path):
         dest = tmp_path / "asset"
         assert not download_file(source.url_for("file.bin"), str(dest), use_cache=False)
         assert not dest.exists()
+        # A refused redirect is permanent: one request, no backoff retries.
+        assert source.get_paths == ["file.bin"]
 
 
 def _read(url: str, cancel: threading.Event) -> bytes:

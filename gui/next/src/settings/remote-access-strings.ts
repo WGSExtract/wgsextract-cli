@@ -78,6 +78,9 @@ export const remoteAccessText = {
   get rollbackTargetChanged() {
     return message("next.settings.remoteAccess.rollbackTargetChanged");
   },
+  get sessionsUnreadable() {
+    return message("next.settings.remoteAccess.sessionsUnreadable");
+  },
   get pendingSignOuts() {
     return message("next.settings.remoteAccess.pendingSignOuts");
   },

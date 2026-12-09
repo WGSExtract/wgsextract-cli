@@ -1,8 +1,12 @@
+import { toolIcon, type WgseIconName } from "../icons/wgse-icons.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
 import { message } from "../locale.ts";
 import { text } from "../strings.ts";
+import { toolTaskHref } from "../tasks/routes.ts";
+import { toolForOp } from "../tasks/task-tools.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
+import { opLabels } from "./op-labels.ts";
 
 const taskNames: Record<string, () => string> = {
   "reads/align": () => text.alignJob,
@@ -17,6 +21,27 @@ const taskNames: Record<string, () => string> = {
 };
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
+export function hasOperationLabel(op: string): boolean {
+  return Object.hasOwn(taskNames, op) || Object.hasOwn(opLabels, op) || toolFor(op) !== undefined;
+}
+
+export function operationLabel(op: string): string {
+  if (Object.hasOwn(taskNames, op)) return taskNames[op]();
+  if (Object.hasOwn(opLabels, op)) return message(opLabels[op]);
+  return toolFor(op)?.label ?? message("next.jobs.task.unknown");
+}
+
+export function jobIcon(op?: string): WgseIconName | undefined {
+  if (!op) return undefined;
+  const matched = toolFor(op);
+  if (matched) return toolIcon(matched.slug);
+  if (op.startsWith("vcf/")) return "vcf";
+  if (op.startsWith("ancestry/")) return "ancestry";
+  if (op.startsWith("lineage/y")) return "y-chromosome";
+  if (op.startsWith("lineage/mt")) return "mtdna";
+  return undefined;
+}
+
 export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
   if (job.op === "reads/realign" && person) return message("next.jobs.task.realignPerson", { person });
   if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
@@ -24,7 +49,7 @@ export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: s
     const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
     return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
-  const task = (Object.hasOwn(taskNames, job.op) ? taskNames[job.op]() : toolFor(job.op)?.label) ?? job.op;
+  const task = operationLabel(job.op);
   return person ? message("next.jobs.task.forPerson", { task, person }) : task;
 }
 
@@ -100,8 +125,8 @@ export function stageLabel(stage: string) {
 }
 
 export function toolHref(op: string) {
-  const tool = toolFor(op);
-  return tool ? `/next/tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
+  const tool = toolForOp(op);
+  return tool ? toolTaskHref(tool.slug, { op }) : undefined;
 }
 
 export function recoveryLink(code?: string, repair?: string) {
@@ -116,8 +141,7 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "vep_cache_missing") {
     return { href: "/next/references/data", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency")
-    return { href: "/next/tools/programs", label: message("next.settings.reviewTools") };
+  if (code === "missing_dependency") return { href: "/next/programs", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: message("next.jobs.failure.indexRepair") };

@@ -793,6 +793,24 @@ test("#2053: the desktop forwards only the authenticated alternate-output route 
   assert.deepEqual(await accepted.json(), { id });
 });
 
+test("#2375: desktop alternate output forwards only a well-formed online-only approval", async (t) => {
+  const seen = [];
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    seen.push(new URL(request.url, "http://localhost").search);
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "alternate" }));
+  });
+  const path = "/v1/jobs/original/alternate-output";
+  const body = { outdir: "/fixtures/alternate" };
+  const headers = { "x-wgse-job-id": "33e44cbf-a797-4cca-9e05-04197e939ee5" };
+  const digest = "c".repeat(64);
+  for (const search of [`?online_only_digest=${digest}`, "?allow_online_only=1&online_only_digest=bad"]) {
+    assert.equal((await apiFetch(baseURL, `${path}${search}`, { body, headers })).status, 400);
+  }
+  const approved = `?allow_online_only=1&online_only_digest=${digest}`;
+  assert.equal((await apiFetch(baseURL, `${path}${approved}`, { body, headers })).status, 202);
+  assert.deepEqual(seen, [approved]);
+});
+
 test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
   const { baseURL, address } = await bridgeServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
@@ -836,6 +854,39 @@ test("#2223: desktop rerun forwards allowOnlineOnly only when confirmed and prop
   assert.equal(confirmed.status, 202);
   assert.deepEqual(await confirmed.json(), { id: "cloud-rerun" });
   assert.deepEqual(seen, ["?offline=1", "?offline=1&allow_online_only=1"]);
+});
+
+test("#2375: desktop rerun forwards the digest of the online-only list the person approved", async (t) => {
+  const shown = "a".repeat(64);
+  const current = "b".repeat(64);
+  const seen = [];
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    seen.push(url.search);
+    if (url.searchParams.get("online_only_digest") !== current) {
+      response.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({
+        error: { code: "file_online_only", message: "Make cloud.bam, cloud.bam.bai available on this device first." },
+        online_only: { files: ["cloud.bam", "cloud.bam.bai"], digest: current },
+      }));
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "cloud-rerun" }));
+  });
+  address.offlineJobRerun = true;
+  const path = "/v1/jobs/cloud-job/rerun";
+  const rerun = (body) => apiFetch(baseURL, path, { body: { resume: false, ...body } });
+  for (const invalid of [{ onlineOnlyDigest: current }, { allowOnlineOnly: true, onlineOnlyDigest: "bad" }]) {
+    assert.equal((await rerun(invalid)).status, 400);
+  }
+  const changed = await rerun({ allowOnlineOnly: true, onlineOnlyDigest: shown });
+  assert.equal(changed.status, 409);
+  assert.deepEqual((await changed.json()).online_only, { files: ["cloud.bam", "cloud.bam.bai"], digest: current });
+  const approved = await rerun({ allowOnlineOnly: true, onlineOnlyDigest: current });
+  assert.equal(approved.status, 202);
+  assert.deepEqual(seen, [
+    `?offline=1&allow_online_only=1&online_only_digest=${shown}`,
+    `?offline=1&allow_online_only=1&online_only_digest=${current}`,
+  ]);
 });
 
 test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {
@@ -1152,6 +1203,147 @@ test("#2191: person photo routes enforce auth, image types, size limits, cache v
   });
   assert.equal(deleted.status, 200);
   assert.deepEqual(await deleted.json(), { removed: true, avatar: null });
+});
+
+test("#2218: person photo bridge enforces 20 MiB size limits and forwards thumbnail sizes", async (t) => {
+  const personId = "d".repeat(32);
+  const photoRoute = `/v1/library/people/${personId}/photo`;
+  const remotePhotoRoute = `/api/next/people/${personId}/photo`;
+  const maxBytes = 20 * 1024 * 1024;
+  const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const seenGets = [];
+  const uploaded = [];
+
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    if (request.method === "GET") {
+      seenGets.push(request.url);
+      const size = new URL(request.url, "http://upstream").searchParams.get("size");
+      const etag = `"${"e".repeat(32)}-t${size}"`;
+      if (request.headers["if-none-match"] === etag) {
+        response.writeHead(304, { etag }).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "image/png", "content-length": String(pngHeader.length), etag });
+      response.end(pngHeader);
+      return;
+    }
+    if (request.method === "POST") {
+      let total = 0;
+      let head = Buffer.alloc(0);
+      for await (const chunk of request) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (head.length < pngHeader.length) {
+          head = Buffer.concat([head, buf]).subarray(0, pngHeader.length);
+        }
+        total += buf.length;
+      }
+      uploaded.push({ type: request.headers["content-type"], size: total, head });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ avatar: { path: "person_photo.png", mtime: 456, media_type: "image/png", etag: "exact-limit", removable: true } }));
+      return;
+    }
+    response.writeHead(404).end();
+  });
+
+  // Allowlisted thumbnail sizes forward on both local and remote photo routes.
+  for (const route of [`${photoRoute}?size=64&v=1`, `${photoRoute}?size=256`, `${remotePhotoRoute}?size=64&v=1`, `${remotePhotoRoute}?size=256`]) {
+    const res = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken } });
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
+  }
+  assert.deepEqual(seenGets, [
+    `${photoRoute}?size=64&v=1`,
+    `${photoRoute}?size=256`,
+    `${photoRoute}?v=1&size=64`,
+    `${photoRoute}?size=256`,
+  ]);
+
+  // Both bridges let the browser cache revalidate thumbnails by ETag instead of re-downloading them.
+  for (const route of [`${photoRoute}?size=64&v=1`, `${remotePhotoRoute}?size=64&v=1`]) {
+    const res = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "private, no-cache");
+    const etag = res.headers.get("etag");
+    assert.equal(etag, `"${"e".repeat(32)}-t64"`);
+    await res.arrayBuffer();
+    const revalidated = await fetch(`${baseURL}${route}`, { headers: { "x-gfc-token": apiToken, "if-none-match": etag } });
+    assert.equal(revalidated.status, 304);
+    assert.equal(revalidated.headers.get("etag"), etag);
+  }
+
+  // Helper for raw HTTP requests with explicit Content-Length or chunked streaming.
+  const sendUpload = (headers, writeBody) => new Promise((resolve, reject) => {
+    const req = httpRequest(`${baseURL}${photoRoute}`, {
+      method: "POST",
+      headers: { "x-gfc-token": apiToken, "content-type": "image/png", ...headers },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : null });
+      });
+    });
+    req.on("error", (err) => {
+      // Server closing early after sending 413 may raise ECONNRESET/EPIPE on the writer.
+      if (err.code !== "ECONNRESET" && err.code !== "EPIPE") reject(err);
+    });
+    writeBody(req);
+  });
+
+  // 1. Oversized Content-Length is rejected immediately with 413/too_large and zero upstream uploads.
+  const overHeader = await sendUpload({ "content-length": String(maxBytes + 1) }, (req) => {
+    req.write(pngHeader);
+  });
+  assert.equal(overHeader.status, 413);
+  assert.equal(overHeader.json?.error?.code, "too_large");
+  assert.equal(uploaded.length, 0);
+
+  // 2. Oversized chunked upload (no Content-Length) is rejected with 413/too_large and zero upstream uploads.
+  const oneMiB = Buffer.alloc(1024 * 1024, 0x41);
+  const overChunked = await sendUpload({ "transfer-encoding": "chunked" }, (req) => {
+    let sent = 0;
+    const pump = () => {
+      while (!req.destroyed && sent <= maxBytes) {
+        const chunk = sent === 0 ? pngHeader : oneMiB;
+        sent += chunk.length;
+        if (!req.write(chunk)) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+      if (!req.destroyed) req.end();
+    };
+    pump();
+  });
+  assert.equal(overChunked.status, 413);
+  assert.equal(overChunked.json?.error?.code, "too_large");
+  assert.equal(uploaded.length, 0);
+
+  // 3. Exactly-at-limit (20 MiB) PNG upload succeeds and reaches upstream intact.
+  const exactRes = await sendUpload({ "content-length": String(maxBytes) }, (req) => {
+    const firstChunk = Buffer.alloc(1024 * 1024, 0);
+    pngHeader.copy(firstChunk);
+    let remaining = maxBytes;
+    const pump = () => {
+      while (!req.destroyed && remaining > 0) {
+        const chunk = remaining === maxBytes ? firstChunk : oneMiB;
+        remaining -= chunk.length;
+        if (!req.write(chunk)) {
+          req.once("drain", pump);
+          return;
+        }
+      }
+      if (!req.destroyed) req.end();
+    };
+    pump();
+  });
+  assert.equal(exactRes.status, 200);
+  assert.equal(exactRes.json?.avatar?.etag, "exact-limit");
+  assert.equal(uploaded.length, 1);
+  assert.equal(uploaded[0].type, "image/png");
+  assert.equal(uploaded[0].size, maxBytes);
+  assert.deepEqual(uploaded[0].head, pngHeader);
 });
 
 test("#2191: remote photo route bounds only response headers by timeout and streams slow bodies completely", async (t) => {
@@ -1873,20 +2065,23 @@ test("#2197: remote/non-loopback requests cannot change allowed roots or invoke 
 });
 
 test("#2197: job admission gate serializes submissions against allowed-roots restarts", async (t) => {
-  const { withJobServerRestart, withJobSubmission } = await import("../dist/web/src/server/job-admission-gate.js");
+  const { withJobSubmission } = await import("../dist/web/src/server/job-admission-gate.js");
   let activeGeneration = 1;
   let listedJobs = [];
-  let holdSubmission = undefined;
-  let submissionEntered = undefined;
-  let holdJobsCheck = undefined;
-  let jobsCheckEntered = undefined;
+  const jobsChecks = [];
   const submittedTo = [];
+  let submissionInFlight = false;
+  let holdSubmission;
+  let submissionEntered;
+  let holdJobsCheck;
+  let jobsCheckEntered;
 
   const startUpstream = async (generation, token) => {
     const srv = createServer((request, response) => {
       if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
       response.setHeader("content-type", "application/json");
       if (request.method === "GET" && request.url === "/v1/jobs") {
+        jobsChecks.push({ generation, submissionHeld: submissionInFlight });
         jobsCheckEntered?.();
         const respond = () => response.end(JSON.stringify({ jobs: listedJobs }));
         if (holdJobsCheck) void holdJobsCheck.promise.then(respond);
@@ -1897,16 +2092,26 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
         submittedTo.push(generation);
         submissionEntered?.();
         const respond = () => {
+          submissionInFlight = false;
           listedJobs.push({ id: `job-gen-${generation}-${submittedTo.length}`, status: "running" });
           response.writeHead(202).end(JSON.stringify({ id: listedJobs.at(-1).id, status: "running" }));
         };
-        if (holdSubmission) void holdSubmission.promise.then(respond);
-        else respond();
+        if (holdSubmission) {
+          submissionInFlight = true;
+          void holdSubmission.promise.then(respond);
+        } else {
+          respond();
+        }
         return;
       }
       response.writeHead(404).end("{}");
     });
-    t.after(() => srv.close());
+    t.after(() => {
+      holdSubmission?.resolve();
+      holdJobsCheck?.resolve();
+      srv.closeAllConnections?.();
+      srv.close();
+    });
     await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
     return { url: `http://127.0.0.1:${srv.address().port}/v1`, token };
   };
@@ -1914,15 +2119,21 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   const gen1 = await startUpstream(1, "tok-gen-1");
   const gen2 = await startUpstream(2, "tok-gen-2");
   let current = gen1;
+  let activeAddressReads = 0;
+  let addressCalls = 0;
   let stopCount = 0;
   const jobServer = {
-    activeAddress: () => current,
+    activeAddress: () => {
+      activeAddressReads += 1;
+      return current;
+    },
     stop: async (onlyAddress) => {
       if (onlyAddress && current !== onlyAddress) return;
       stopCount += 1;
       current = undefined;
     },
     address: async () => {
+      addressCalls += 1;
       if (!current) {
         activeGeneration = 2;
         current = gen2;
@@ -1932,40 +2143,61 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   };
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
-  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const { baseURL, context, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  let onWorkspaceChecked;
+  let workspaceMoveRevision = context.workspaceMoveRevision;
+  Object.defineProperty(context, "workspaceMoveRevision", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      onWorkspaceChecked?.();
+      return workspaceMoveRevision;
+    },
+    set(value) {
+      workspaceMoveRevision = value;
+    },
+  });
   const folder = path.join(tempRoot, "raced-folder");
   await mkdir(folder);
   const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
 
-  // Race A: a submission is already in flight when allowed-roots runs.
-  // The restart waits for the submission to finish, then checks /v1/jobs, sees the new job, and defers.
+  // Race A (submission-first): an allowed-roots restart queues behind an in-flight job submission,
+  // then sees the new running job during its idle check and defers without stopping gen 1.
   holdSubmission = Promise.withResolvers();
   const inFlightEntered = Promise.withResolvers();
   submissionEntered = inFlightEntered.resolve;
-  let jobsCheckedEarly = false;
-  jobsCheckEntered = () => { jobsCheckedEarly = true; };
 
   const submitA = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "a" } });
   await inFlightEntered.promise;
+  const readsBefore = activeAddressReads;
   const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
     body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(jobsCheckedEarly, false, "idle check must not run while a submission is in flight");
-  holdSubmission.resolve();
+  // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait, in
+  // event-loop turns, until the restart is queued or has started its idle check.
+  const restartPending = async () => withJobSubmission(jobServer, async () => false, { waitMs: 0 }).catch(() => true);
+  for (let turns = 0; ; turns += 1) {
+    if (jobsChecks.length > 0 || activeAddressReads > readsBefore || await restartPending()) break;
+    assert.ok(turns < 1_000_000, "the allowed-roots request never reached the admission gate");
+    await new Promise(setImmediate);
+  }
+  assert.equal(activeAddressReads, readsBefore, "the restart must not start while a submission is in flight");
+  assert.deepEqual(jobsChecks, []);
+
+  const releaseA = holdSubmission;
   holdSubmission = undefined;
   submissionEntered = undefined;
-  jobsCheckEntered = undefined;
-
+  releaseA.resolve();
   const [submitARes, rootsARes] = await Promise.all([submitA, rootsA]);
   assert.equal(submitARes.status, 202);
   assert.equal(rootsARes.status, 200);
   assert.equal((await rootsARes.json()).rootsRestartRequired, true);
-  assert.equal(stopCount, 0, "server must not stop after an in-flight submission created a running job");
+  assert.deepEqual(jobsChecks, [{ generation: 1, submissionHeld: false }]);
+  assert.equal(stopCount, 0, "the server must not stop after the in-flight submission created a running job");
   assert.deepEqual(submittedTo, [1]);
 
-  // Race B: restart holds the gate (mid idle-check) when a new submission arrives.
-  // The submission pauses until the restart finishes and then submits to the replacement server (gen 2).
+  // Race B (restart-first): a restart holds the gate mid idle-check when a submission arrives.
+  // The submission must wait for the restart and capture the replacement server (gen 2), not gen 1.
   listedJobs = [];
   holdJobsCheck = Promise.withResolvers();
   const checkEntered = Promise.withResolvers();
@@ -1975,35 +2207,34 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
     body: { action: "apply", path: initial.path, target: initial.target },
   });
   await checkEntered.promise;
+  const addressCallsBefore = addressCalls;
+  // assertCurrentWorkspace reads context.workspaceMoveRevision right before serveJobServerBridge
+  // enters withJobSubmission; waiting for that read plus two event-loop turns puts submitB at the
+  // admission gate (or already past an ungated address capture) without any sleep.
+  const submitAtGate = Promise.withResolvers();
+  onWorkspaceChecked = submitAtGate.resolve;
   const submitB = apiFetch(baseURL, "/v1/ops/quick", { body: { sample: "b" } });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.deepEqual(submittedTo, [1], "submission must wait while restart holds the gate");
-  holdJobsCheck.resolve();
+  await submitAtGate.promise;
+  onWorkspaceChecked = undefined;
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  const addressCallsDuringRestart = addressCalls - addressCallsBefore;
+  const submittedDuringRestart = [...submittedTo];
+
+  const releaseJobsCheck = holdJobsCheck;
   holdJobsCheck = undefined;
   jobsCheckEntered = undefined;
+  releaseJobsCheck.resolve();
 
   const [applyBRes, submitBRes] = await Promise.all([applyB, submitB]);
+  assert.deepEqual(submittedDuringRestart, [1], "submission must wait while restart holds the gate");
   assert.equal(applyBRes.status, 200);
   assert.equal((await applyBRes.json()).rootsRestartRequired, false);
   assert.equal(submitBRes.status, 202);
   assert.equal(stopCount, 1);
   assert.equal(activeGeneration, 2);
-  assert.deepEqual(submittedTo, [1, 2], "waiting submission must land on the replacement server");
-
-  // Race C: if a restart exceeds the submission wait bound, the submission gets a clear 503.
-  const holdGate = Promise.withResolvers();
-  const gateEntered = Promise.withResolvers();
-  const restartHold = withJobServerRestart(jobServer, async () => {
-    gateEntered.resolve();
-    await holdGate.promise;
-  });
-  await gateEntered.promise;
-  await assert.rejects(
-    withJobSubmission(jobServer, async () => "never", { waitMs: 40 }),
-    (error) => error.status === 503 && error.code === "job_server_restarting" && /Applying folder permissions/.test(error.message),
-  );
-  holdGate.resolve();
-  await restartHold;
+  assert.deepEqual(submittedTo, [1, 2], "waiting submission must land on the replacement server (generation 2)");
+  assert.equal(addressCallsDuringRestart, 0, "submission must not capture the server address before the restart gate opens");
 });
 
 test("#2197: failed replacement start or stop timeout reports restart failure and keeps rootsRestartRequired set", async (t) => {
@@ -4148,9 +4379,9 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
     "/next",
     "/next/",
     "/next/people/minoo-bassari-8dsaf2",
-    "/next/ancestry/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
+    "/next/task/haplogroups/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
     "/next/jobs/550e8400",
-    "/next/tools/diploid-consensus?op=vcf%2Fcall",
+    "/next/task/dfasta?tool=diploid-consensus&op=raw%2Fto-fasta",
     "/next/references/genomes",
     "/next/settings/network",
   ]) {
@@ -4201,8 +4432,9 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
   assert.match(await traversalAsset.text(), /next-app/);
 });
 
-test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and appears in /api/next/settings", async (t) => {
-  const manifest = {
+/** A bundle with one settings page, enough for /api/next/settings to answer. */
+function keepAwakeSettingsManifest() {
+  return {
     ...testManifest(),
     id: "wgs-extract",
     pages: [
@@ -4226,7 +4458,10 @@ test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and
       },
     ],
   };
-  const { baseURL, tempRoot } = await withTestServer(t, { manifest });
+}
+
+test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and appears in /api/next/settings", async (t) => {
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest: keepAwakeSettingsManifest() });
   await writeFile(path.join(tempRoot, "config.toml"), "keep_awake = false\n");
 
   const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
@@ -4245,4 +4480,28 @@ test("#2190: useNamesInLinks defaults to true, persists via /api/state/save, and
 
   const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   assert.equal(after.useNamesInLinks, false);
+});
+
+test("#2301: the health task acknowledgement defaults to false, persists once via /api/state/save, and appears in /api/next/settings", async (t) => {
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest: keepAwakeSettingsManifest() });
+  await writeFile(path.join(tempRoot, "config.toml"), "keep_awake = false\n");
+
+  const initial = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(initial.healthTasksAcknowledged, false);
+
+  const badSave = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: "yes" } },
+  });
+  assert.equal(badSave.status, 400);
+
+  const saved = await apiFetch(baseURL, "/api/state/save", {
+    body: { bundleGeneration: 0, state: { healthTasksAcknowledged: true } },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).healthTasksAcknowledged, true);
+
+  // A later save can't withdraw the one-time acknowledgement.
+  await apiFetch(baseURL, "/api/state/save", { body: { bundleGeneration: 0, state: { healthTasksAcknowledged: false } } });
+  const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  assert.equal(after.healthTasksAcknowledged, true);
 });

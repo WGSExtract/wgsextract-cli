@@ -58,6 +58,7 @@ def test_1045_whole_tree_scanners_do_not_disable_real_repository_moves(
     assert "tests/test_subprocess_text.py" in selected.tests
     assert "tests/test_text_newlines.py" in selected.tests
     assert "tests/test_import_layers.py" in selected.tests
+    assert "tests/test_command_renames.py" in selected.tests
     assert len(selected.tests) < len(list((root / "tests").rglob("test_*.py")))
 
 
@@ -337,6 +338,38 @@ def test_1045_autouse_fixture_consumers_run_after_import_rewrites(
     selected = select_moves(base, "HEAD", repository=root)
     assert selected is not None
     assert "tests/test_other.py" in selected.tests
+
+
+def test_2425_ready_move_selection_keeps_repository_guards(tmp_path: Path) -> None:
+    guard = "tests/test_command_renames.py"
+    root, base = moved_repository(
+        tmp_path,
+        extra={guard: "def test_guard():\n    pass\n"},
+    )
+    # A comment containing a retired-command reference passes pure-move AST
+    # equivalence, while cli=true suppresses docs_tests (#2425).
+    (root / "src/wgsextract_cli/core/reader.py").write_text(
+        "from .new import VALUE  # retired command reference\n",
+        encoding="utf-8",
+    )
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "pure move with comment")
+
+    output = run_router(root, base, "--ready")
+    selected = dict(line.split("=", 1) for line in output.splitlines())
+
+    assert selected["cli"] == "true"
+    assert selected["docs_tests"] == "[]"
+    assert json.loads(selected["move_modules"]) == [
+        "wgsextract_cli.core.new",
+        "wgsextract_cli.core.reader",
+    ]
+    assert json.loads(selected["tests"]) == [guard, "tests/test_reader.py"]
+    for os_name in ("ubuntu", "macos", "windows", "arm64"):
+        assert json.loads(selected[f"{os_name}_tests"]) == [
+            guard,
+            "tests/test_reader.py",
+        ]
 
 
 def test_1045_new_code_without_discovered_consumers_still_requires_queue_windows(

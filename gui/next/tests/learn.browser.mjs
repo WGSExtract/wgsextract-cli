@@ -143,11 +143,33 @@ test(
     await page.goto(`${url}/next/learn/sequencing`);
     await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
     await assertMainFits(page);
+    // Hold the job list until the definition shows: a late refresh must not remount the lesson or move focus (#2381).
+    let releaseJobs;
+    const jobsHeld = new Promise((resolve) => {
+      releaseJobs = resolve;
+    });
+    const jobList = /\/v1\/jobs\?detail=1$/;
+    await page.route(jobList, async (request) => {
+      await jobsHeld;
+      await request.continue();
+    });
     await page.goto(`${url}/next/learn`);
+    await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
     const aligned = page.getByRole("link", { name: "aligned", exact: true });
     await aligned.focus();
     const tooltip = page.getByRole("tooltip");
     await tooltip.waitFor();
+    releaseJobs();
+    await page
+      .locator('a[href="/next/jobs"]')
+      .filter({ hasText: /Jobs needing attention/ })
+      .waitFor({ state: "attached" });
+    await page.unroute(jobList);
+    assert.equal(
+      await aligned.evaluate((link) => link === document.activeElement),
+      true,
+      "A job refresh leaves focus on the term"
+    );
     assert.match(await tooltip.innerText(), /raw reads/);
     const bounds = await tooltip.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390, "The definition fits in a narrow viewport");
@@ -194,7 +216,14 @@ test(
     await page.getByText("Compare read patterns", { exact: true }).click();
     await page.getByText("Only one strand", { exact: true }).waitFor();
     await page.getByRole("link", { name: "Variant table", exact: true }).click();
-    await page.getByRole("heading", { name: "Variant table", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Choose what to do" })
+        .getByRole("link", { name: "Variant table", exact: true })
+        .getAttribute("aria-current"),
+      "page"
+    );
     await page.goBack();
     await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
     const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
@@ -205,7 +234,14 @@ test(
 
     await page.goto(`${url}/next/learn/health/try-it`);
     await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
-    await page.getByRole("heading", { name: "ClinVar", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Annotate variants", exact: true }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Choose what to do" })
+        .getByRole("link", { name: "ClinVar", exact: true })
+        .getAttribute("aria-current"),
+      "page"
+    );
 
     await page.goto(`${url}/next/learn`);
     await page.getByRole("button", { name: "H600 Project wiki" }).click();
@@ -241,7 +277,7 @@ test(
     const url = await startPreview(t);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-    await page.goto(`${url}/next/tools/clinvar`);
+    await page.goto(`${url}/next/task/annotate`);
     const help = page.getByText("What is this for?", { exact: true });
     const lesson = page.getByRole("link", { name: "Read the lesson", exact: true });
     await help.waitFor();

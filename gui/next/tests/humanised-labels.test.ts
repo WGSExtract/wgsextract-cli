@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import { hasOperationLabel, jobTitle, operationLabel } from "../src/jobs/details.ts";
+import { opLabels } from "../src/jobs/op-labels.ts";
+import { activeLocale, message, setLocale, type Locale } from "../src/locale.ts";
+import { catalog, operationLabels } from "../src/tools/catalog.ts";
+import { choiceLabel, choiceLabels, hasChoiceLabel } from "../src/tools/choice-labels.ts";
+import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { buildDestructivePlan } from "../src/tools/destructive-confirm.ts";
+import { extraFieldLabels } from "../src/tools/field-labels.ts";
+import { fieldLabel, hasFieldLabel } from "../src/tools/recipe-copy.ts";
+import { recipeFor, scoresOp } from "../src/tools/recipes.ts";
+import { groupedFields, type FieldSchema, type InputSchema } from "../src/tools/schema.ts";
+
+interface MockField {
+  type: string;
+  nullable?: boolean;
+  enum?: string[];
+  items?: string | { type?: string; enum?: string[] };
+  path?: boolean;
+}
+
+interface MockSchema {
+  ops: Record<string, { required?: string[]; fields: Record<string, MockField> }>;
+}
+
+const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
+const LOWERCASE_IDENTIFIER = /^[a-z][a-z0-9-]*$/;
+// Proper noun whose established upstream spelling is lowercase.
+const ALLOWED_LOWERCASE_LABELS = new Set(["vep-rs"]);
+// Standard genetics base-pair notation and consumer chip version strings, not op paths.
+const ALLOWED_SLASH_TOKENS = /\b(?:A\/T|C\/G|v1\/v2)\b/g;
+
+// Retired HTTP op names from core/command_migration.py RENAMED_COMMANDS.
+const RETIRED_OPS = new Set([
+  "qc/ancestry",
+  "qc/relate",
+  "qc/roh",
+  "lineage/y-haplogroup",
+  "lineage/mt-haplogroup",
+  "vcf/acmg",
+  "vcf/pharmcat",
+  "vcf/callability",
+  "typing/cyp2d6",
+  "typing/hla",
+  "typing/smn",
+  "typing/str",
+  "typing/paraphase",
+  "typing/target-cnv",
+  "score/pgs",
+  "panel/bed",
+  "panel/check",
+  "panel/audit",
+  "align",
+  "realign",
+  "basecall",
+  "bam/sort",
+  "bam/unsort",
+  "bam/index",
+  "bam/unindex",
+  "bam/merge",
+  "fastq/split",
+  "extract/bam-subset",
+  "repair/ftdna-bam",
+  "fastq/archive",
+  "fastq/restore",
+]);
+
+function loadApiSpec(): MockSchema {
+  const path = new URL("../dev-mock/shared/data/api-schema.js", import.meta.url);
+  const context: { WGSMSchema?: MockSchema } = {};
+  vm.runInNewContext(readFileSync(path, "utf8"), context);
+  assert.ok(context.WGSMSchema?.ops, "api-schema.js must define WGSMSchema.ops");
+  return context.WGSMSchema;
+}
+
+function toInputSchema(entry: MockSchema["ops"][string]): InputSchema {
+  const properties: Record<string, FieldSchema> = {};
+  for (const [name, field] of Object.entries(entry.fields)) {
+    const itemEnum = typeof field.items === "object" ? field.items.enum : undefined;
+    const itemType = typeof field.items === "string" ? field.items : (field.items?.type ?? "string");
+    properties[name] = {
+      type: field.nullable ? [field.type, "null"] : field.type,
+      enum: field.enum,
+      format: field.path ? "path" : undefined,
+      items: field.type === "array" ? { type: itemType, enum: itemEnum } : undefined,
+    };
+  }
+  return { properties, required: entry.required };
+}
+
+function assertHumanisedLabel(label: string, context: string, { allowSlashNotation = false } = {}) {
+  assert.ok(label.trim().length > 0, `${context}: label must not be empty`);
+  assert.ok(!label.startsWith("next."), `${context}: unresolved catalog key ${JSON.stringify(label)}`);
+  assert.ok(!label.includes("_"), `${context}: label must not contain '_': ${JSON.stringify(label)}`);
+  const slashChecked = allowSlashNotation ? label.replace(ALLOWED_SLASH_TOKENS, "") : label;
+  assert.ok(!slashChecked.includes("/"), `${context}: label must not contain '/': ${JSON.stringify(label)}`);
+  if (!ALLOWED_LOWERCASE_LABELS.has(label)) {
+    assert.ok(
+      !LOWERCASE_IDENTIFIER.test(label),
+      `${context}: label must not be an all-lowercase identifier: ${JSON.stringify(label)}`
+    );
+  }
+}
+
+test("#2282: every API op, catalog op and opLabels entry has a humanised label in all locales and never uses retired names", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const spec = loadApiSpec();
+  const allOps = new Set<string>([
+    ...Object.keys(spec.ops),
+    ...Object.keys(opLabels),
+    ...Object.keys(operationLabels),
+    ...catalog.flatMap(({ ops }) => ops),
+  ]);
+
+  for (const op of allOps) {
+    assert.ok(!RETIRED_OPS.has(op), `Retired op name must not be reintroduced: ${op}`);
+    assert.ok(hasOperationLabel(op), `Missing operation label for ${op}`);
+  }
+
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    const unknown = message("next.jobs.task.unknown");
+    assertHumanisedLabel(unknown, `unknown op fallback (${locale})`);
+    for (const op of allOps) {
+      const label = jobTitle({ op });
+      assertHumanisedLabel(label, `jobTitle(${op}) [${locale}]`);
+      assert.notEqual(label, op, `jobTitle(${op}) [${locale}] leaked raw op`);
+      assert.notEqual(label, unknown, `jobTitle(${op}) [${locale}] fell back to generic label`);
+    }
+    for (const [op, label] of Object.entries(operationLabels)) {
+      assertHumanisedLabel(label, `operationLabels[${op}] [${locale}]`);
+    }
+  }
+
+  setLocale("en");
+  assert.equal(jobTitle({ op: "vcf/snp" }), "Call SNPs");
+  assert.equal(operationLabel("vcf/indel"), "Call indels");
+});
+
+test("#2282: every API schema field has a humanised label in all locales", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const spec = loadApiSpec();
+
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    const unknown = message("next.tools.unknownField");
+    assertHumanisedLabel(unknown, `unknown field fallback (${locale})`);
+    for (const [op, entry] of Object.entries(spec.ops)) {
+      const schema = toInputSchema(entry);
+      const fields = groupedFields(schema, op).flatMap(({ fields }) => fields);
+      for (const field of fields) {
+        assert.ok(hasFieldLabel(field.name, op), `Missing field label for ${op}.${field.name}`);
+        assertHumanisedLabel(field.label, `field ${op}.${field.name} [${locale}]`, { allowSlashNotation: true });
+        assert.notEqual(field.label, unknown, `field ${op}.${field.name} [${locale}] fell back to generic label`);
+      }
+    }
+    for (const name of Object.keys(extraFieldLabels)) {
+      const label = fieldLabel(name);
+      assertHumanisedLabel(label, `extraFieldLabels.${name} [${locale}]`, { allowSlashNotation: true });
+      assert.notEqual(label, unknown, `extraFieldLabels.${name} [${locale}] fell back to generic label`);
+    }
+  }
+});
+
+test("#2282: every API enum value, recipe choice and compatibility value has a humanised label in all locales", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  const spec = loadApiSpec();
+
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    const unknown = message("next.tools.unknownOption");
+    assertHumanisedLabel(unknown, `unknown option fallback (${locale})`);
+
+    for (const [op, entry] of Object.entries(spec.ops)) {
+      const schema = toInputSchema(entry);
+      for (const [name, prop] of Object.entries(schema.properties)) {
+        const values = [...(prop.enum ?? []), ...(prop.items?.enum ?? [])].filter(
+          (value): value is string => typeof value === "string"
+        );
+        for (const value of values) {
+          assert.ok(hasChoiceLabel(value), `Missing enum label for ${op}.${name}=${value}`);
+          const label = choiceLabel(value);
+          assertHumanisedLabel(label, `enum ${op}.${name}=${value} [${locale}]`);
+          assert.notEqual(label, unknown, `enum ${op}.${name}=${value} [${locale}] fell back to generic label`);
+        }
+      }
+      const compat = recipeCompatibility(op, schema);
+      if (compat) {
+        for (const build of compat.builds) assertHumanisedLabel(build, `compat build ${op} [${locale}]`);
+        for (const platform of compat.platforms) assertHumanisedLabel(platform, `compat platform ${op} [${locale}]`);
+      }
+    }
+
+    for (const value of Object.keys(choiceLabels)) {
+      const label = choiceLabel(value);
+      assertHumanisedLabel(label, `choiceLabels[${value}] [${locale}]`);
+      assert.notEqual(label, unknown, `choiceLabels[${value}] [${locale}] fell back to generic label`);
+    }
+
+    for (const { slug, ops } of catalog) {
+      for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
+        const recipe = recipeFor(op, slug);
+        if (!recipe) continue;
+        for (const row of recipe.rows) {
+          if (typeof row === "string") continue;
+          if (row.label)
+            assertHumanisedLabel(row.label, `recipe ${op}.${row.name} label [${locale}]`, { allowSlashNotation: true });
+          for (const item of [...(row.choices ?? []), ...(row.finalExport ? [row.finalExport] : [])]) {
+            assertHumanisedLabel(item.label, `recipe ${op}.${row.name} choice ${item.value} [${locale}]`, {
+              allowSlashNotation: true,
+            });
+          }
+        }
+      }
+    }
+  }
+});
+
+test("#2282: compatibility strip uses established platform and build names without duplicates", () => {
+  setLocale("en");
+  const alignCompat = recipeCompatibility("reads/align", {
+    properties: {
+      r1: { type: "string", format: "path" },
+      platform: {
+        type: "string",
+        enum: ["illumina", "dnbseq", "ultima", "pacbio", "hifi", "clr", "ont", "nanopore"],
+      },
+    },
+  });
+  assert.deepEqual(alignCompat?.platforms, [
+    "Illumina",
+    "DNBSEQ",
+    "Ultima",
+    "PacBio HiFi",
+    "PacBio CLR",
+    "Oxford Nanopore",
+  ]);
+
+  const buildCompat = recipeCompatibility("ancestry/admixture", {
+    properties: {
+      input: { type: "string", format: "path" },
+      build: { type: "string", enum: ["hg19", "hg38", "t2t"] },
+    },
+  });
+  assert.deepEqual(buildCompat?.builds, ["GRCh37", "GRCh38", "T2T-CHM13"]);
+});
+
+test("#2282: unknown ops, schema fields and enum values fail closed to generic labels instead of raw identifiers", (t) => {
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+
+  for (const locale of LOCALES) {
+    setLocale(locale);
+    const unknownOp = message("next.jobs.task.unknown");
+    const unknownField = message("next.tools.unknownField");
+    const unknownOption = message("next.tools.unknownOption");
+
+    for (const rawOp of ["future/op", "vcf/unknown_step", "custom_task", "rawop"]) {
+      assert.equal(jobTitle({ op: rawOp }), unknownOp);
+      assert.equal(operationLabel(rawOp), unknownOp);
+    }
+
+    const [section] = groupedFields({
+      properties: {
+        future_input: {
+          type: "string",
+          "x-ui-label": "Future input",
+          "x-ui-help": "CLI --flag with ``future_input`` and None.",
+          description: "Raw CLI docstring.",
+        },
+      },
+    });
+    assert.equal(section?.fields[0]?.label, unknownField);
+    assert.equal(section?.fields[0]?.help, undefined);
+
+    for (const rawEnum of ["denovo_new", "foo/bar", "rawvalue", "UNKNOWN_TOKEN"]) {
+      assert.equal(choiceLabel(rawEnum), unknownOption);
+    }
+
+    const plan = buildDestructivePlan(
+      {
+        op: "future/delete",
+        kind: "job",
+        summary: "",
+        destructive: true,
+        params: { properties: { unknown_flag: { type: "boolean" } } },
+      },
+      { unknown_flag: true }
+    );
+    assert.deepEqual(plan.items, [unknownField]);
+  }
+});

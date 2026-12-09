@@ -10,8 +10,12 @@ name: Install Lab
 # for published apps, set up the CLI release the app pins.
 
 # A dispatch with app_release is named after it, so app_release_watch.yml can
-# see which releases have had a full run; otherwise the event's default name.
-run-name: "${{ inputs.app_release && format('Install Lab: app {0}', inputs.app_release) || '' }}"
+# see which releases have had a full run. A dispatch with app_run names the GUI
+# run, so a Release rerun can reuse a passed candidate lab
+# (scripts/ci_release_gate.py). Each mode marker starts with a space, so an
+# input with a space can't spell another dispatch's name and gets the default
+# name, as does any other dispatch. app-source rejects both inputs together.
+run-name: "${{ inputs.app_release && inputs.app_run && 'Install Lab: both app_release and app_run (rejected)' || inputs.app_release && !contains(inputs.app_release, ' ') && format('Install Lab: app {0}', inputs.app_release) || inputs.app_run && !contains(inputs.app_run, ' ') && format('Install Lab: app run {0}{1}{2}', inputs.app_run, inputs.candidate && ' (candidate)' || '', inputs.no_apt_cache && ' (no apt cache)' || '') || '' }}"
 
 on:
   workflow_dispatch:
@@ -135,6 +139,10 @@ jobs:
           CANDIDATE: ${{ inputs.candidate }}
           OLD_REPO: WGSExtract/gui-for-cli
         run: |
+          if [ -n "$APP_RUN" ] && [ -n "$APP_RELEASE" ]; then
+            echo "::error::Choose app_run or app_release, not both."
+            exit 1
+          fi
           if [ "$CANDIDATE" = true ] && [ -z "$APP_RUN" ]; then
             echo "::error::Candidate validation requires a GUI distribution run ID."
             exit 1
@@ -287,7 +295,7 @@ jobs:
           retention-days: 14
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -322,7 +330,7 @@ jobs:
   macos-app:
     needs: [app-source, app-build]
     if: ${{ !cancelled() && needs.app-source.result == 'success' }}
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 150
     strategy:
       fail-fast: false

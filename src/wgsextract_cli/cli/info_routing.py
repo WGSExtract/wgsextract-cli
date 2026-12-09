@@ -66,6 +66,13 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
     shown = Path(source).name
     if kind == "alignment":
         return
+    if kind == "dfasta":
+        _usage_error(
+            parser,
+            f"{shown} is a diploid consensus FASTA (.dfna): info currently "
+            "describes BAM/CRAM, FASTQ, VCF and microarray raw-data files. "
+            "Use 'raw from-fasta' to convert it to a gVCF.",
+        )
     if kind == "fasta":
         _usage_error(
             parser,

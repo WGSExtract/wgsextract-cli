@@ -6,8 +6,14 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.photo_thumbnails import (
+    invalidate_person_thumbnails,
+    thumbnail_cache_dir,
+)
+
 from .http_request import read_json_body
 from .library import MAX_FILES
+from .library_browse import require_local_library_edit
 from .library_photo import (
     delete_person_photo,
     person_photo_openapi,
@@ -23,7 +29,7 @@ from .library_scan_http import (
     set_file_origin_route,
 )
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
-from .operations import PathGuard, RequestError
+from .operations import RequestError
 from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:
@@ -98,31 +104,12 @@ def _browse(http: Handler, match: re.Match[str], query: dict[str, list[str]]) ->
 
 
 def _read_mutation(http: Handler, query: dict[str, list[str]]) -> object:
-    from .library_browse import canonical_library_scope
-
-    server = http.server
-    if not server.loopback:
-        raise RequestError(
-            403, "library_read_only", "Library edits require a local server."
-        )
-    if not server.token:
-        raise RequestError(401, "unauthorized", "Library edits require a server token.")
-    state = canonical_library_scope(
-        PathGuard([server.library_registry.path.parent])
-    ).roots[0]
-    if any(
-        canonical_library_scope(guard).allows(state)
-        for guard in (server.guard, server.browse_guard)
-    ):
-        raise RequestError(
-            403,
-            "library_read_only",
-            "Library edits need state outside the genome folders.",
-        )
-    if query:
-        raise RequestError(
-            400, "usage", "Library edits accept a JSON body, not a query."
-        )
+    require_local_library_edit(
+        http,
+        query,
+        subject="Library edits",
+        query_message="Library edits accept a JSON body, not a query.",
+    )
     return read_json_body(http)
 
 
@@ -339,6 +326,9 @@ def _remove_person(
         delete_outputs=delete_outputs,
         delete_file_ids=delete_file_ids,
         results=server.manager.history.library_results,
+    )
+    invalidate_person_thumbnails(
+        thumbnail_cache_dir(server.library_registry.path.parent), match["id"]
     )
     http._send_json(200, result)
 

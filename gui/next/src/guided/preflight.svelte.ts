@@ -1,13 +1,22 @@
 import { untrack } from "svelte";
-import { ApiError, estimate, type Estimate } from "../tools/api.ts";
-import { bytes } from "../jobs/format.ts";
+import { ApiError, estimate } from "../tools/api.ts";
 import type { Parameters } from "./operations.ts";
 import { dependencyRecheck } from "../settings/dependency-route.ts";
+import type { GuidedEstimate } from "./estimate-format.ts";
+import {
+  createDebouncedRefresh,
+  startPreflightRetry,
+  type AttemptOutcome,
+  type PreflightRetryHandle,
+} from "./preflight-retry.ts";
 
-type GuidedEstimate = Estimate & {
-  wall_time_class?: "under_hour" | "one_to_four_hours" | "over_four_hours" | null;
-  disk?: { paths: string[]; estimated_bytes: number | null; available_bytes: number | null }[] | null;
-};
+export {
+  availableBytes,
+  estimatedBytes,
+  estimatedTime,
+  estimateParts,
+  type GuidedEstimate,
+} from "./estimate-format.ts";
 
 type Check =
   | { key: string; state: "checking" | "unavailable" }
@@ -17,76 +26,121 @@ type Check =
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
   let result = $state.raw<Check>();
   let revision = $state(0);
+  let activeRun: PreflightRetryHandle | undefined;
   $effect(() => {
     const recheck = () => {
-      revision += 1;
+      if (getParams()) revision += 1;
+    };
+    const refresh = createDebouncedRefresh({ onRefresh: recheck });
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh.trigger();
+      else refresh.cancel();
+    };
+    const onFocus = () => {
+      refresh.trigger();
     };
     window.addEventListener(dependencyRecheck, recheck);
-    return () => window.removeEventListener(dependencyRecheck, recheck);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      refresh.cancel();
+      window.removeEventListener(dependencyRecheck, recheck);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+    };
   });
   const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
+
+  async function runEstimate(
+    currentKey: string,
+    op: string,
+    params: Parameters,
+    signal: AbortSignal
+  ): Promise<AttemptOutcome> {
+    try {
+      const response = await estimate(
+        op,
+        { ...params, network: "off" },
+        AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      );
+      if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
+        throw new Error("Missing preflight");
+      }
+      if (signal.aborted) return "aborted";
+      result = { key: currentKey, state: "checked", estimate: response };
+      return "checked";
+    } catch (error: unknown) {
+      if (signal.aborted) return "aborted";
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        result = { key: currentKey, state: "rejected", error };
+        return "rejected";
+      }
+      if (result?.key !== currentKey || result.state !== "unavailable") {
+        result = { key: currentKey, state: "unavailable" };
+      }
+      return "unavailable";
+    }
+  }
+
   $effect(() => {
     const currentKey = key;
     const [op, params] = untrack(() => [getOp(), getParams()] as const);
+    activeRun?.cancel();
+    activeRun = undefined;
     if (!params) {
       result = undefined;
       return;
     }
-    const controller = new AbortController();
     result = { key: currentKey, state: "checking" };
-    const timer = setTimeout(() => {
-      void estimate(
-        op,
-        { ...params, network: "off" },
-        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-      )
-        .then((response) => {
-          if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
-            throw new Error("Missing preflight");
-          }
-          if (!controller.signal.aborted) result = { key: currentKey, state: "checked", estimate: response };
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return;
-          result =
-            error instanceof ApiError && error.status >= 400 && error.status < 500
-              ? { key: currentKey, state: "rejected", error }
-              : { key: currentKey, state: "unavailable" };
-        });
-    }, 250);
+    const handle = (activeRun = startPreflightRetry({
+      initialDelayMs: 250,
+      attempt: (signal) => runEstimate(currentKey, op, params, signal),
+    }));
     return () => {
-      clearTimeout(timer);
-      controller.abort();
+      handle.cancel();
+      activeRun?.cancel();
     };
   });
+  function currentResult(): Check | undefined {
+    return result?.key === key ? result : undefined;
+  }
+
   return {
     get current() {
-      return result?.key === key ? result : undefined;
+      return currentResult();
     },
     get ready() {
-      return result?.key === key && result.state === "checked" && result.estimate.ready;
+      const current = currentResult();
+      return current?.state === "checked" && current.estimate.ready;
     },
     recheck() {
       revision += 1;
+    },
+    async verify(): Promise<boolean> {
+      const currentKey = key;
+      const op = getOp();
+      const params = getParams();
+      activeRun?.cancel();
+      activeRun = undefined;
+      if (!params) {
+        result = undefined;
+        return false;
+      }
+      result = { key: currentKey, state: "checking" };
+      const handle = (activeRun = startPreflightRetry({
+        attempt: (signal) => runEstimate(currentKey, op, params, signal),
+      }));
+      const outcome = await handle.first;
+      const current = currentResult();
+      return (
+        outcome === "checked" &&
+        !handle.signal.aborted &&
+        key === currentKey &&
+        current?.state === "checked" &&
+        current.estimate.ready
+      );
     },
   };
 }
 
 export type Preflight = ReturnType<typeof usePreflight>;
-
-export function estimatedBytes(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? bytes(value) : "Unknown";
-}
-
-export function estimatedTime(value: GuidedEstimate["wall_time_class"]) {
-  switch (value) {
-    case "under_hour":
-      return "Under an hour";
-    case "one_to_four_hours":
-      return "1–4 hours";
-    case "over_four_hours":
-      return "Over 4 hours";
-    default:
-      return "Unknown";
-  }
-}

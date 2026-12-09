@@ -1,4 +1,8 @@
 name: CI Ubuntu
+# A dispatch is named after its mode, so a Release rerun reuses only a
+# full-suite run (scripts/ci_release_gate.py). Older tags name every dispatch
+# by default, so a default name never counts.
+run-name: "${{ inputs.optional-tools-only && 'CI Ubuntu: optional tools only' || inputs.balanced-full-suite && 'CI Ubuntu: balanced full suite' || github.event_name == 'workflow_dispatch' && 'CI Ubuntu: full suite' || '' }}"
 
 # pr_ci.yml selects PRs and merge groups; nightly is the full backstop.
 on:
@@ -66,7 +70,6 @@ jobs:
       - name: Lint, workflow validation and strict type check
         run: |
           pixi run -e lint -x ruff check .
-          pixi run -e lint -x python scripts/check_python_size.py
           pixi run -e lint -x python scripts/validate_site_sources.py
           pixi run -e lint -x actionlint
           pixi run -e lint -x python scripts/validate_github_actions.py

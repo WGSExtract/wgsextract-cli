@@ -2,7 +2,8 @@ import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
-import { newJobId, type Diagnostic } from "./api.ts";
+import { describe, newJobId, type Diagnostic } from "./api.ts";
+import { toolTaskHref } from "../tasks/routes.ts";
 import { groupedFields, pathField, type Draft, type InputSchema } from "./schema.ts";
 
 const alignment = ["BAM", "CRAM"];
@@ -54,10 +55,13 @@ const alignmentInputs = new Set([
   "reads/repair",
   "health/cyp2d6",
   "health/hla",
+  "health/paralogs",
   "health/smn",
   "health/repeats",
+  "health/target-cnv",
 ]);
 const variantInputs = new Set([
+  "ancestry/roh",
   "health/acmg",
   "vcf/alphamissense",
   "vcf/annotate",
@@ -84,6 +88,7 @@ const variantInputs = new Set([
   "vcf/trio",
   "vcf/unindex",
   "vcf/variantqc",
+  "lookup",
   "qc/vcf",
   "repair/ftdna-vcf",
   "health/pgs",
@@ -149,7 +154,31 @@ export function compatibleFile(file: GenomeFile, op: string, field: string) {
   );
 }
 
+/** Match the first operation with a declared primary input compatible with any candidate file. */
+export async function opForFiles(ops: readonly string[], files: readonly GenomeFile[], signal: AbortSignal) {
+  const descriptions = await Promise.allSettled(ops.map((op) => describe(op, signal)));
+  if (signal.aborted) return;
+  return ops.find((op, index) => {
+    const result = descriptions[index];
+    const params = result.status === "fulfilled" && result.value.op === op && result.value.params;
+    return params && primaryInputs(op, params).some(({ name }) => files.some((file) => compatibleFile(file, op, name)));
+  });
+}
+
 export const sourcePath = (file: GenomeFile) => file.location ?? file.path;
+
+/** Inference depends on the linked source and its compatibility, not Library object identity. */
+export function fileInferenceKey(file: GenomeFile) {
+  return JSON.stringify([
+    file.id,
+    sourcePath(file),
+    file.tag.toUpperCase(),
+    file.build,
+    file.readiness?.coordinate_sorted,
+    file.readiness?.index,
+    file.status === "being_made",
+  ]);
+}
 
 export function libraryChoices(library: Library | undefined, person: string | null) {
   if (!library) return [];
@@ -194,10 +223,8 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   if (!tool) return;
   const params = repair?.params ?? (diagnostic.path ? { [field]: diagnostic.path } : undefined);
   const marker = params ? newJobId() : "";
-  const query = new URLSearchParams({ op });
-  if (marker) query.set("repair", marker);
   return {
-    href: `/next/tools/${tool.slug}?${query}`,
+    href: toolTaskHref(tool.slug, { op, repair: marker || undefined }),
     label: message(
       op === "reads/sort"
         ? "next.jobs.failure.sortRepair"

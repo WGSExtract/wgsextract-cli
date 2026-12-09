@@ -4,7 +4,7 @@
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j } from "../jobs/text.ts";
   import { message } from "../locale.ts";
-  import type { DownloadSelection, ResourceID } from "./api.ts";
+  import type { DownloadSelection, GnomadRelease, ResourceID } from "./api.ts";
   import type { DataBuildState, DataRow } from "./data-rows.ts";
   import ResourceAction from "./ResourceAction.svelte";
   import type { resourceText } from "./resource-text.ts";
@@ -38,7 +38,7 @@
   } = $props();
 
   let selectedBuild = $state<"hg38" | "hg19">("hg38");
-  let selectedRelease = $state<"2.1.1" | "4.1">(
+  let selectedRelease = $state<GnomadRelease>(
     untrack(() => (row.kind === "annotation" && row.installedRelease === "4.1" ? "4.1" : "2.1.1"))
   );
 
@@ -47,7 +47,7 @@
   const removeLabel = $derived(message("next.references.removeAction"));
 </script>
 
-{#snippet multiVerify(resourceId: ResourceID, name: string, builds: DataBuildState[], release?: "2.1.1" | "4.1")}
+{#snippet multiVerify(resourceId: ResourceID, name: string, builds: DataBuildState[], release?: GnomadRelease)}
   {#each builds as item (item.buildKey)}
     {#if item.state !== "missing"}
       <ResourceAction
@@ -255,6 +255,8 @@
       {/if}
     {:else if row.mode === "release-select"}
       {@const targetLabel = `${row.name} · v${selectedRelease}`}
+      {@const releaseBuilds = row.releases?.[selectedRelease] ?? []}
+      {@const releasePresent = releaseBuilds.some((item) => item.state !== "missing")}
       <select class="inline-select" aria-label={r.releaseFor(row.name)} bind:value={selectedRelease}>
         <option value="2.1.1">{r.gnomad211}</option>
         <option value="4.1">{r.gnomad41}</option>
@@ -263,7 +265,7 @@
         type="button"
         class="utility-button"
         disabled={!canDownload || busy}
-        aria-label={present ? r.update(targetLabel) : r.install(targetLabel)}
+        aria-label={releasePresent ? r.update(targetLabel) : r.install(targetLabel)}
         onclick={() =>
           review({
             kind: "resource",
@@ -273,12 +275,10 @@
             note: selectedRelease === "4.1" ? r.gnomad41Note : row.note,
           })}
       >
-        {present ? r.updateAction : installLabel}
+        {releasePresent ? r.updateAction : installLabel}
       </button>
-      {@const verifyBuilds =
-        selectedRelease === "4.1" ? row.builds.filter((item) => item.buildKey === "hg38") : row.builds}
-      {@render multiVerify(resourceId, row.name, verifyBuilds, selectedRelease)}
-      {#if canRemove && present}
+      {@render multiVerify(resourceId, row.name, releaseBuilds, selectedRelease)}
+      {#if canRemove && releasePresent}
         <ResourceAction
           action="remove"
           copy={r}

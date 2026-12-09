@@ -91,7 +91,7 @@
 
 <article class="job-card" aria-label={jobLabel(title, inputs)}>
   <div class="job-row">
-    <JobIdentity people={subject.people} {download} />
+    <JobIdentity people={subject.people} {download} op={job.op} />
     <div class="job-grow">
       <strong>{title}</strong>
       <JobSubline
@@ -150,7 +150,6 @@
         {#if measuredStep === undefined && value !== undefined && progress?.fraction_scope !== "job"}
           <span>{text.stepPercent(percent(value))}</span>
         {/if}
-        {#if !numberReported(progress?.eta_s) || stale}<span>{text.etaUnknown}</span>{/if}
         {#if job.started}<span>{text.started(time(job.started))}</span>{/if}
       </div>
     </div>

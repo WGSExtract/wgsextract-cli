@@ -146,12 +146,16 @@
     refreshFailed = false;
     importedCount = 0;
     importedPeople = [];
+    // The scan's ownership metadata only matches the library version from
+    // before the request; a refresh that lands meanwhile must not vouch for it.
+    const scanVersion = version;
     try {
       const result = await scanFolderTree({ root: target.root, path: target.path }, requestSignal);
       if (requestSignal.aborted) return;
-      selectionVersion = version;
+      selectionVersion = scanVersion;
       scanResult = result;
       drafts = buildProposalDrafts(result, people);
+      if (version !== scanVersion) requiresReview = message("next.library.scan.changedWhileScanning");
       await tick();
       if (!requestSignal.aborted) proposalsHeading?.focus();
     } catch (reason) {
@@ -377,10 +381,10 @@
         {#each directories as entry (`${entry.root}/${entry.path}`)}
           <li>
             <button type="button" class="folder-open" disabled={busy} onclick={() => openFolder([...trail, entry])}>
-              <Folder size={17} aria-hidden="true" /><span>{entry.name}</span>
+              <Folder size={16} aria-hidden="true" /><span>{entry.name}</span>
             </button>
             <button type="button" class="ui-button" data-size="small" disabled={busy} onclick={() => runScan(entry)}>
-              <FolderSearch size={15} aria-hidden="true" />{message("next.library.scan.scanRoot")}
+              <FolderSearch size={16} aria-hidden="true" />{message("next.library.scan.scanRoot")}
             </button>
           </li>
         {/each}

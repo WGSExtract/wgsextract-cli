@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { exploreSchedules } from "./support/schedule.mjs";
 
-const { withJobServerRestart, withJobSubmission } = await import("../dist/web/src/server/job-admission-gate.js");
+const {
+  acquireJobResultLease,
+  waitForJobResultReaders,
+  withJobServerRestart,
+  withJobSubmission,
+} = await import("../dist/web/src/server/job-admission-gate.js");
 
 function fakeServer() {
   return {
@@ -11,142 +17,163 @@ function fakeServer() {
   };
 }
 
-test("#2197: submission waiting on a restart does not overlap a second consecutive restart", async () => {
-  const server = fakeServer();
-  const events = [];
-  const holdFirst = Promise.withResolvers();
-  const firstEntered = Promise.withResolvers();
-  const holdSecond = Promise.withResolvers();
-  const secondEntered = Promise.withResolvers();
-  let restart2Running = false;
-  let overlapped = false;
-  let restart2;
-
-  const restart1 = withJobServerRestart(server, async () => {
-    events.push("restart1:start");
-    firstEntered.resolve();
-    await holdFirst.promise;
-    // Queue restart #2 ahead of the submission's wake microtask so restart #2 takes
-    // the gate right after restart #1 releases and before the submission resumes.
-    queueMicrotask(() => {
-      restart2 = withJobServerRestart(server, async () => {
-        restart2Running = true;
-        events.push("restart2:start");
-        secondEntered.resolve();
-        await holdSecond.promise;
-        restart2Running = false;
-        events.push("restart2:end");
-      });
-    });
-    events.push("restart1:end");
-  });
-
-  await firstEntered.promise;
-
-  const submission = withJobSubmission(server, async () => {
-    if (restart2Running) overlapped = true;
-    events.push("submission");
-    return "submitted";
-  }, { waitMs: 2_000 });
-
-  holdFirst.resolve();
-  await restart1;
-  await secondEntered.promise;
-
-  // Give the microtask queue and timers a turn to verify the submission stays blocked during restart #2.
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(overlapped, false, "submission must not enter while restart #2 holds the gate");
-  assert.deepEqual(events, ["restart1:start", "restart1:end", "restart2:start"]);
-
-  holdSecond.resolve();
-  await restart2;
-  assert.equal(await submission, "submitted");
-  assert.equal(overlapped, false);
-  assert.deepEqual(events, ["restart1:start", "restart1:end", "restart2:start", "restart2:end", "submission"]);
+test("#2197: every ordering of chained restarts, a late restart and a submission keeps job admission exclusive", async () => {
+  const schedules = await exploreSchedules(({ hold }) => {
+    const server = fakeServer();
+    const inside = new Set();
+    const overlaps = [];
+    const exclusive = (name) => async () => {
+      for (const other of inside) {
+        if (name.startsWith("restart") || other.startsWith("restart")) overlaps.push(`${name} entered during ${other}`);
+      }
+      inside.add(name);
+      await hold(`${name}:inside`);
+      inside.delete(name);
+      return name;
+    };
+    return {
+      operations: {
+        // A second Apply chained on the first resumes in the same microtask turn as the woken submission.
+        restarts: () => withJobServerRestart(server, exclusive("restart1"))
+          .then(() => withJobServerRestart(server, exclusive("restart2"))),
+        lateRestart: () => withJobServerRestart(server, exclusive("restart3")),
+        submit: () => withJobSubmission(server, exclusive("submit"), { waitMs: 60_000 }),
+      },
+      check(outcomes) {
+        assert.deepEqual(overlaps, []);
+        assert.deepEqual(Object.values(outcomes).map(({ status }) => status), ["fulfilled", "fulfilled", "fulfilled"]);
+      },
+    };
+  }, { sameTick: true });
+  assert.ok(schedules > 1);
 });
 
-test("#2197: submission and restart chained on restart1.then never overlap", async () => {
+test("#2197: a submission woken between consecutive restarts keeps its original deadline and then gets a 503", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const server = fakeServer();
-  const holdFirst = Promise.withResolvers();
-  const firstEntered = Promise.withResolvers();
-  const holdSecond = Promise.withResolvers();
-  const holdSubmission = Promise.withResolvers();
-  let activeRestarts = 0;
-  let activeSubmissions = 0;
-  let overlapped = false;
-
-  const restart1 = withJobServerRestart(server, async () => {
-    activeRestarts += 1;
-    firstEntered.resolve();
-    await holdFirst.promise;
-    activeRestarts -= 1;
+  const releaseFirst = Promise.withResolvers();
+  const releaseSecond = Promise.withResolvers();
+  let secondEntered = false;
+  const startSecond = () => withJobServerRestart(server, async () => {
+    secondEntered = true;
+    await releaseSecond.promise;
   });
-
-  await firstEntered.promise;
-
-  const submission = withJobSubmission(server, async () => {
-    activeSubmissions += 1;
-    if (activeRestarts > 0) overlapped = true;
-    await holdSubmission.promise;
-    activeSubmissions -= 1;
-    return "ok";
-  }, { waitMs: 2_000 });
-
-  const restart2 = restart1.then(() => withJobServerRestart(server, async () => {
-    activeRestarts += 1;
-    if (activeSubmissions > 0) overlapped = true;
-    await holdSecond.promise;
-    activeRestarts -= 1;
-  }));
-
-  holdFirst.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(overlapped, false, "chained restart #2 and woken submission must stay mutually exclusive");
-
-  holdSubmission.resolve();
-  holdSecond.resolve();
-  assert.equal(await submission, "ok");
-  await restart2;
-  assert.equal(overlapped, false);
-});
-
-test("#2197: consecutive restarts preserve the submission's original wait deadline", async () => {
-  const server = fakeServer();
-  const holdFirst = Promise.withResolvers();
-  const firstEntered = Promise.withResolvers();
-  const holdSecond = Promise.withResolvers();
-  const secondEntered = Promise.withResolvers();
-  let restart2;
-
-  const restart1 = withJobServerRestart(server, async () => {
-    firstEntered.resolve();
-    await holdFirst.promise;
-    queueMicrotask(() => {
-      restart2 = withJobServerRestart(server, async () => {
-        secondEntered.resolve();
-        await holdSecond.promise;
-      });
-    });
+  let second;
+  const first = withJobServerRestart(server, async () => {
+    await releaseFirst.promise;
+    // Two hops: the first restart's release wakes the submission, then the second restart takes the
+    // gate before the submission's continuation rechecks it.
+    queueMicrotask(() => queueMicrotask(() => { second = startSecond(); }));
   });
+  const submission = withJobSubmission(server, async () => "admitted", { waitMs: 90 });
+  let settled = false;
+  submission.then(() => { settled = true; }, () => { settled = true; });
 
-  await firstEntered.promise;
-  const startedAt = Date.now();
-  const submission = withJobSubmission(server, async () => "never", { waitMs: 90 });
-
-  // Hold restart #1 for 55 ms, then immediately hand off to restart #2.
-  // The original 90 ms deadline must expire ~35 ms into restart #2 rather than resetting to 90 ms.
-  await new Promise((resolve) => setTimeout(resolve, 55));
-  holdFirst.resolve();
-  await restart1;
-  await secondEntered.promise;
-
+  t.mock.timers.tick(55);
+  releaseFirst.resolve();
+  await first;
+  await new Promise(setImmediate);
+  assert.equal(secondEntered, true);
+  t.mock.timers.tick(34);
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(settled, true, "the submission must give up at its original deadline");
   await assert.rejects(
     submission,
-    (error) => error.status === 503 && error.code === "job_server_restarting",
+    (error) => error.status === 503 && error.code === "job_server_restarting" && /Applying folder permissions/.test(error.message),
   );
-  const elapsed = Date.now() - startedAt;
-  assert.ok(elapsed < 160, `expected original 90 ms deadline rather than reset timeout (elapsed ${elapsed} ms)`);
+  releaseSecond.resolve();
+  await second;
+});
 
-  holdSecond.resolve();
-  await restart2;
+test("#2254: every ordering of a library comparison, a result read and an allowed-folder restart stops only an idle server", async (t) => {
+  // Waits outlast the exploration, so every schedule ends with the restart applied.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const schedules = await exploreSchedules(({ hold }) => {
+    const server = fakeServer();
+    let current = { url: "http://127.0.0.1:41001/v1", token: "generation-1" };
+    const stopped = new Set();
+    const comparing = new Set();
+    const violations = [];
+    return {
+      operations: {
+        // The desktop bridge holds the gate for the whole /v1/library/suggest exchange.
+        comparison: () => withJobSubmission(server, async () => {
+          const address = current;
+          comparing.add(address);
+          await hold("comparison:worker");
+          if (stopped.has(address)) violations.push("comparison answered by a stopped server");
+          comparing.delete(address);
+        }, { waitMs: 60_000 }),
+        // runJob, referenceJob and checkNextTools take a reader lease when the CLI accepts their job.
+        reader: async () => {
+          const { address, release } = await withJobSubmission(server, async () => {
+            const address = current;
+            return { address, release: acquireJobResultLease(server, address) };
+          }, { waitMs: 60_000 });
+          try {
+            await hold("reader:final-getJob");
+            if (stopped.has(address)) violations.push("final result read from a stopped server");
+          } finally {
+            release();
+          }
+        },
+        // The allowed-roots apply: idle check, wait for result readers, then stop and replace.
+        restart: () => withJobServerRestart(server, async () => {
+          const active = current;
+          await hold("restart:idle-check");
+          if (!await waitForJobResultReaders(server, active, 60_000)) return "deferred";
+          if (comparing.has(active)) violations.push("server stopped mid-comparison");
+          stopped.add(active);
+          current = { url: "http://127.0.0.1:41002/v1", token: "generation-2" };
+          return "applied";
+        }),
+      },
+      check(outcomes) {
+        assert.deepEqual(violations, []);
+        assert.deepEqual(Object.values(outcomes).map(({ status }) => status), ["fulfilled", "fulfilled", "fulfilled"]);
+        assert.equal(outcomes.restart.value, "applied");
+      },
+    };
+  });
+  assert.ok(schedules > 1);
+});
+
+test("#2254: result reader leases are counted per address, release once, and a stuck reader defers the restart", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const server = fakeServer();
+  const first = { url: "http://127.0.0.1:41001/v1", token: "tok-1" };
+  const second = { url: "http://127.0.0.1:41002/v1", token: "tok-2" };
+
+  const idle = (address) => waitForJobResultReaders(server, address, 0);
+  assert.equal(await idle(first), true);
+
+  const releaseFirstA = acquireJobResultLease(server, first);
+  const releaseFirstB = acquireJobResultLease(server, first);
+  const releaseSecond = acquireJobResultLease(server, second);
+  let drained;
+  const waiting = waitForJobResultReaders(server, first, 500).then((result) => { drained = result; });
+
+  // A repeated release counts once, so one reader on this address still holds the wait.
+  releaseFirstA();
+  releaseFirstA();
+  await new Promise(setImmediate);
+  assert.equal(drained, undefined);
+  assert.equal(await idle(first), false);
+
+  // The last reader on this address ends the wait, whatever other addresses still hold.
+  releaseFirstB();
+  await waiting;
+  assert.equal(drained, true);
+  assert.equal(await idle(first), true);
+  assert.equal(await idle(second), false);
+
+  // A reader that outlasts the wait reports false instead of hanging, so the restart is deferred.
+  const stuck = waitForJobResultReaders(server, second, 40);
+  t.mock.timers.tick(40);
+  assert.equal(await stuck, false);
+  releaseSecond();
+  assert.equal(await idle(second), true);
 });

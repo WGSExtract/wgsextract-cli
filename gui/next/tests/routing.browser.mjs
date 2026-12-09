@@ -128,15 +128,18 @@ test(
     assert.equal(new URL(page.url()).hash, "");
     assert.equal(await page.title(), "Minoo Bassari · WGS Extract");
 
-    const ancestryLink = page.getByRole("link", { name: "Ancestry and lineage", exact: true });
+    const ancestryLink = page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true });
     const ancestryHref = await ancestryLink.getAttribute("href");
-    assert.match(ancestryHref, new RegExp(`^/next/ancestry/minoo-bassari-${suffix}/minoo-30x-cram-[0-9a-z]{6}$`));
+    assert.match(
+      ancestryHref,
+      new RegExp(`^/next/task/haplogroups/minoo-bassari-${suffix}/minoo-30x-cram-[0-9a-z]{6}$`)
+    );
     assert.equal(ancestryHref.includes(fileHash), false);
     await ancestryLink.click();
     await page.getByRole("heading", { level: 1, name: "Ancestry and lineage for Minoo Bassari" }).waitFor();
     assert.equal(new URL(page.url()).pathname, ancestryHref);
 
-    // 2. Reload on a deep path (/next/ancestry/<person>/<file>) and verify it renders cleanly.
+    // 2. Reload on a deep path (/next/task/haplogroups/<person>/<file>) and verify it renders cleanly.
     await page.reload();
     await page.getByRole("heading", { level: 1, name: "Ancestry and lineage for Minoo Bassari" }).waitFor();
     assert.equal(new URL(page.url()).pathname, ancestryHref);
@@ -202,9 +205,9 @@ test(
     assert.equal(await page.title(), "Person · WGS Extract");
 
     const opaqueAncestryHref = await page
-      .getByRole("link", { name: "Ancestry and lineage", exact: true })
+      .getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true })
       .getAttribute("href");
-    assert.match(opaqueAncestryHref, new RegExp(`^/next/ancestry/${suffix}/[0-9a-z]{6}$`));
+    assert.match(opaqueAncestryHref, new RegExp(`^/next/task/haplogroups/${suffix}/[0-9a-z]{6}$`));
     assert.equal(opaqueAncestryHref.toLowerCase().includes("minoo"), false);
 
     // Reloading with privacy mode off still resolves the person and keeps the opaque URL and generic title.
@@ -367,6 +370,108 @@ test(
 );
 
 test(
+  "#2279: listed-vs-cached short job ID collisions fail as ambiguous on Tools receipts and Jobs",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12_000);
+
+    const cachedId = "12345678-abcd-41d4-a716-446655440000";
+    const listedId = "12345678-dead-41d4-a716-446655440000";
+    const cachedOnlyId = "87654321-beef-41d4-a716-446655440000";
+    const requestedJobIds = [];
+
+    await page.addInitScript(
+      (cachedIds) => {
+        globalThis.__GFC_API_TOKEN__ = "routing-union-token";
+        globalThis.sessionStorage.setItem("wgse-next-job-ids", JSON.stringify(cachedIds));
+      },
+      [cachedId, cachedOnlyId]
+    );
+
+    const listedJob = {
+      id: listedId,
+      op: "info/coverage-sample",
+      status: "succeeded",
+      created: "2026-12-06T10:00:00Z",
+      finished: "2026-12-06T10:00:05Z",
+      params: { input: "/data/listed.cram" },
+      result: { status: "succeeded", metrics: { mean_depth: 11.1 }, outputs: [] },
+    };
+    const cachedOnlyJob = {
+      id: cachedOnlyId,
+      op: "info/coverage-sample",
+      status: "succeeded",
+      created: "2026-12-06T09:00:00Z",
+      finished: "2026-12-06T09:00:05Z",
+      params: { input: "/data/cached-only.cram" },
+      result: { status: "succeeded", metrics: { mean_depth: 33.3 }, outputs: [] },
+    };
+    const allJobs = new Map([
+      [listedId, listedJob],
+      [cachedOnlyId, cachedOnlyJob],
+    ]);
+
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          path: "/workspace/config.toml",
+          target: "/workspace/config.toml",
+          values: { keep_awake: false },
+          workspace: "/workspace",
+          bundleWorkspace: "/bundle",
+          bundleGeneration: 1,
+          ui: "next",
+          useNamesInLinks: true,
+          network: { consent: "deferred", mode: "off", detectedCost: "unconstrained", allowUpdateChecks: false },
+        },
+      })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({ json: { tools: [], summary: { found: 0, total: 0 } } })
+    );
+    await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+    await page.route("**/v1/library*", (route) =>
+      route.fulfill({ json: { version: "rev-1", people: [], unassigned: [], unlisted: [] } })
+    );
+    await page.route("**/v1/ops", (route) =>
+      route.fulfill({
+        json: {
+          ops: [{ op: "info/coverage-sample", kind: "job", params: { properties: { input: { type: "string" } } } }],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [listedJob] } }));
+    await page.route("**/api/next/jobs/*", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname.endsWith("/outputs")) return route.fulfill({ json: { files: [] } });
+      if (pathname.endsWith("/coverage")) return route.fulfill({ json: { status: "unavailable" } });
+      const id = pathname.split("/").pop();
+      requestedJobIds.push(id);
+      const found = allJobs.get(id);
+      return found ? route.fulfill({ json: found }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+    });
+
+    // 1. Tools receipt link with a listed-vs-cached 8-char collision rejects lookup without fetching either job.
+    await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=12345678`);
+    await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
+    assert.deepEqual(requestedJobIds, []);
+
+    // 2. Jobs detail link with the same listed-vs-cached collision also fails as ambiguous without fetching either job.
+    await page.goto(`${url}/next/jobs/12345678`);
+    await page.getByText("This link matches more than one job. Open the job from Jobs.").waitFor();
+    assert.deepEqual(requestedJobIds, []);
+
+    // 3. A unique cached-only short receipt link still opens the cached job cleanly.
+    await page.goto(`${url}/next/task/check?tool=coverage-sample&op=info%2Fcoverage-sample&receipt=87654321`);
+    await page.getByRole("region", { name: "Job receipt" }).waitFor();
+    assert.equal(requestedJobIds.includes(cachedOnlyId), true);
+  }
+);
+
+test(
   "#2190: privacy mode canonicalizes tool, add-person, file-assignment, ?source= and ?from= routes",
   { timeout: 60_000 },
   async (t) => {
@@ -447,15 +552,15 @@ test(
     const unassignedSuf = assignHref.split("/").pop();
     await page.goto(`${url}${personHref}`);
     const ancestryHref = await page
-      .getByRole("link", { name: "Ancestry and lineage", exact: true })
+      .getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true })
       .getAttribute("href");
     const fileSuf = ancestryHref.split("/").pop();
 
     // 1. Named tool link with ?op= and ?source= canonicalizes to name-free form while preserving op.
     await page.goto(
-      `${url}/next/tools/call-variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall&source=minoo-30x-cram-${fileSuf}`
+      `${url}/next/task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall&source=minoo-30x-cram-${fileSuf}`
     );
-    const expectedToolPath = `/next/tools/call-variants/${personSuf}/${fileSuf}`;
+    const expectedToolPath = `/next/task/variants/${personSuf}/${fileSuf}`;
     await page.waitForFunction(
       ([path, expectedFileSuf]) => {
         const u = new URL(globalThis.location.href);
@@ -483,9 +588,9 @@ test(
     assert.equal(page.url().toLowerCase().includes("unassigned-reads"), false);
 
     // 4. Named ?from= dependency URL canonicalizes to name-free form and keeps op.
-    const namedFrom = `tools/call-variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall`;
-    const expectedFrom = `tools/call-variants/${personSuf}/${fileSuf}?op=vcf%2Fcall`;
-    await page.goto(`${url}/next/tools/programs?tool=freebayes&from=${encodeURIComponent(namedFrom)}`);
+    const namedFrom = `task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall`;
+    const expectedFrom = `task/variants/${personSuf}/${fileSuf}?op=vcf%2Fcall`;
+    await page.goto(`${url}/next/programs?tool=freebayes&from=${encodeURIComponent(namedFrom)}`);
     await page.waitForFunction((expected) => {
       const u = new URL(globalThis.location.href);
       return u.searchParams.get("tool") === "freebayes" && u.searchParams.get("from") === expected;
@@ -552,7 +657,7 @@ test(
       .pop();
     await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).click();
     const fileSegment = (
-      await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href")
+      await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).getAttribute("href")
     )
       .split("/")
       .pop();
@@ -560,28 +665,26 @@ test(
     // Now block /v1/library and load a deep tool URL with those slugs.
     releaseLibrary = Promise.withResolvers();
     try {
-      await page.goto(`${url}/next/tools/call-variants/${personSegment}/${fileSegment}`);
+      await page.goto(`${url}/next/task/variants/${personSegment}/${fileSegment}`);
       const callersLink = page.getByRole("link", { name: "Run several callers" });
       await callersLink.waitFor();
 
-      // Before /v1/library resolves, catalog links and "Run several callers" MUST keep original segments verbatim.
+      // Before /v1/library resolves, the task's tool links and "Run several callers" MUST keep original segments verbatim.
       const deepVariantHref = await page
-        .getByRole("navigation", { name: "Tool catalog" })
+        .getByRole("navigation", { name: "Choose what to do" })
         .getByRole("link", { name: "DeepVariant" })
         .getAttribute("href");
-      assert.equal(deepVariantHref, `/next/tools/deepvariant/${personSegment}/${fileSegment}`);
+      assert.equal(deepVariantHref, `/next/task/variants/${personSegment}/${fileSegment}?tool=deepvariant`);
 
       const callersHref = await callersLink.getAttribute("href");
       assert.equal(
         callersHref,
-        `/next/tools/call-variants/${personSegment}/${fileSegment}?op=vcf%2Fcall&callers=several`
+        `/next/task/variants/${personSegment}/${fileSegment}?tool=call-variants&op=vcf%2Fcall&callers=several`
       );
 
       // Click "Run several callers" BEFORE /v1/library resolves.
       await callersLink.click();
-      await page.waitForURL(
-        new RegExp(`/next/tools/call-variants/${personSegment}/${fileSegment}\\?.*callers=several`)
-      );
+      await page.waitForURL(new RegExp(`/next/task/variants/${personSegment}/${fileSegment}\\?.*callers=several`));
     } finally {
       releaseLibrary.resolve();
     }

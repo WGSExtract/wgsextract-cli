@@ -184,7 +184,7 @@ test(
 
     // A failed server restart surfaces an explicit alert and does not refresh the picker.
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(browseCount, 1);
 
     // Retrying inline Apply now once the server can restart applies and refreshes the picker listing.
@@ -251,7 +251,7 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     });
   });
 
-  await page.goto(`${url}/next/tools/batch-file`);
+  await page.goto(`${url}/next/task/several-people?tool=batch-file`);
   await page.getByRole("button", { name: "Browse for Sample folder", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "existing", exact: true }).waitFor();
@@ -324,7 +324,7 @@ test(
     jobRunning = false;
     failRestart = true;
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).count(), 0);
 
     // Once idle and restart succeeds, Apply now clears the deferred prompt.

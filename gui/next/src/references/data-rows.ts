@@ -1,7 +1,7 @@
 import { matchesKeywordQuery, sortTableRows, type SortColumn, type TableSort } from "../components/table-sort.ts";
 import { active, type Job } from "../jobs/api.ts";
 import { jobsText as j, statusLabel } from "../jobs/text.ts";
-import type { AnnotationResourceID, Inventory, ResourceID, ResourceState, VepInventory } from "./api.ts";
+import type { AnnotationResourceID, GnomadRelease, Inventory, ResourceID, ResourceState, VepInventory } from "./api.ts";
 import { datasetMetadata } from "./data-metadata.ts";
 import { resourceText } from "./resource-text.ts";
 import { referenceSize, referenceText as t } from "./strings.ts";
@@ -80,7 +80,8 @@ export type DataRow = RowMeta &
         id: string;
         resourceId?: AnnotationResourceID;
         mode?: AnnotationActionMode;
-        installedRelease?: "2.1.1" | "4.1";
+        installedRelease?: GnomadRelease;
+        releases?: Record<GnomadRelease, DataBuildState[]>;
         name: string;
         build: string;
         builds: DataBuildState[];
@@ -128,12 +129,26 @@ function vepCacheState(cache: VepInventory): ResourceState {
   return cache.versions.length > 0 ? "installed" : "missing";
 }
 
-function gnomadInstalledRelease(
-  buildsMap: Record<string, { installed: boolean; file?: string }>
-): "2.1.1" | "4.1" | undefined {
-  const hg38 = buildsMap.hg38;
-  if (hg38?.installed && hg38.file?.endsWith(".tsv.gz")) return "4.1";
-  if (Object.values(buildsMap).some((entry) => entry.installed)) return "2.1.1";
+function annotationBuilds(buildsMap: Record<string, { installed: boolean; file?: string }>): DataBuildState[] {
+  return Object.entries(buildsMap).map(([buildKey, item]) => ({
+    buildKey,
+    buildLabel: t.buildLabel[buildKey] ?? buildKey,
+    state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
+  }));
+}
+
+function gnomadReleases(inventory: Inventory): Record<GnomadRelease, DataBuildState[]> {
+  const reported = inventory.status.gnomadReleases ?? {};
+  return {
+    "2.1.1": annotationBuilds(reported["2.1.1"] ?? {}),
+    "4.1": annotationBuilds(reported["4.1"] ?? {}),
+  };
+}
+
+function gnomadInstalledRelease(releases: Record<GnomadRelease, DataBuildState[]>): GnomadRelease | undefined {
+  const installed = (release: GnomadRelease) => releases[release].some((item) => item.state === "installed");
+  if (installed("4.1")) return "4.1";
+  if (installed("2.1.1")) return "2.1.1";
   return undefined;
 }
 
@@ -295,17 +310,14 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
 
   const viewerAnnotations = new Set(["clinvar", "gnomad", "gerp", "phylop"]);
   for (const [resource, buildsMap] of Object.entries(status.annotations ?? {})) {
-    const builds: DataBuildState[] = Object.entries(buildsMap).map(([buildKey, item]) => ({
-      buildKey,
-      buildLabel: t.buildLabel[buildKey] ?? buildKey,
-      state: item.installed ? "installed" : item.file ? "unindexed" : "missing",
-    }));
+    const builds = annotationBuilds(buildsMap);
     const resourceId = isAnnotationResourceID(resource) ? resource : undefined;
     const mode = resourceId ? ANNOTATION_MODES[resourceId] : undefined;
     const activeJob = resourceId ? activeDataJob(jobs, `ref/${resourceId}`) : undefined;
     const baseState = combinedResourceState(builds.map((item) => item.state));
     const meta = datasetMetadata(resource);
-    const installedRelease = resourceId === "gnomad" ? gnomadInstalledRelease(buildsMap) : undefined;
+    const releases = resourceId === "gnomad" ? gnomadReleases(inventory) : undefined;
+    const installedRelease = releases ? gnomadInstalledRelease(releases) : undefined;
     const version = installedRelease ? r.versionPair(`v${installedRelease}`, meta.version) : meta.version;
     rows.push({
       kind: "annotation",
@@ -313,6 +325,7 @@ export function buildDataRows(inventory: Inventory, jobs: readonly Job[]): DataR
       resourceId,
       mode,
       installedRelease,
+      releases,
       name: t.labels[resource] ?? resource,
       build: builds.map((item) => item.buildLabel).join(" / ") || "—",
       builds,

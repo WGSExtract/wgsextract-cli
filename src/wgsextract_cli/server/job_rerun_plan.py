@@ -8,8 +8,13 @@ from urllib.parse import urlsplit
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
-from wgsextract_cli.core.resource_mirrors import mirror_for
+from wgsextract_cli.core.resource_mirrors import (
+    is_staging_link,
+    mirror_for,
+    mirror_staging_paths,
+)
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .analysis_downloads import analysis_files, can_review
@@ -53,6 +58,7 @@ def describe_rerun(
     return public_download_plan(params_from_json(find(job.op), values), guard)
 
 
+@local_reads_only()
 def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     params = guard.check(params)
     try:
@@ -60,10 +66,11 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         files = analysis or catalog_files(params)
         if not files:
             raise _original_tool()
-        for _, destination in files:
+        for source, destination in files:
             guard.check_path("download destination", destination)
             for suffix in (".partial", ".partial.source", ".partial.segments"):
                 guard.check_path("download staging", Path(f"{destination}{suffix}"))
+            _check_mirror_staging(guard, source, destination)
         extra_folders = [folder.resolve() for folder in resource_extra_folders(params)]
         for folder in extra_folders:
             guard.check_path("download destination", folder)
@@ -125,6 +132,21 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         folders=folders,
         download_bytes=size,
     )
+
+
+def _check_mirror_staging(guard: PathGuard, source: str, destination: Path) -> None:
+    """A mirror resumes by truncating its staged files, so refuse links there."""
+    entry = mirror_for(source)
+    if entry is None:
+        return
+    for path in mirror_staging_paths(entry, Path(f"{destination}.mirror")):
+        guard.check_path("download staging", path)
+        if is_staging_link(path):
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"'download staging': {path} must not be a symbolic link.",
+            )
 
 
 def check_finished(job: JobSnapshot) -> None:

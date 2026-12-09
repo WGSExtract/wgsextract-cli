@@ -53,20 +53,32 @@
     errorCode = "";
   }
 
-  async function check(event: SubmitEvent) {
-    event.preventDefault();
-    if (locked || busy || !canEdit) return;
+  async function validateFolder(parent: string, selected: string): Promise<boolean> {
     resetCheck();
-    const selected = destination;
     checking = true;
     try {
-      plan = await api.checkAlternate(job.id, selected, AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)]));
-      if (plan.ready && !plan.diagnostics.some(({ code }) => diskShortfall(code))) checked = selected;
+      const checkedPlan = await api.checkAlternate(
+        parent,
+        selected,
+        AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)])
+      );
+      if (scope.signal.aborted) return false;
+      plan = checkedPlan;
+      const ok = checkedPlan.ready && !checkedPlan.diagnostics.some(({ code }) => diskShortfall(code));
+      if (ok) checked = selected;
+      return ok;
     } catch (reason) {
-      showError(reason, "Couldn’t check the output folder. Try again.");
+      if (!scope.signal.aborted) showError(reason, "Couldn’t check the output folder. Try again.");
+      return false;
     } finally {
       checking = false;
     }
+  }
+
+  async function check(event: SubmitEvent) {
+    event.preventDefault();
+    if (locked || busy || !canEdit) return;
+    await validateFolder(job.id, destination);
   }
 
   function accepted(parent: string, current: AlternateAttempt) {
@@ -87,7 +99,7 @@
         store.alternateAttempts.set(parent, {
           ...current,
           status: "pending",
-          error: "The server returned a different job. No new request was sent.",
+          error: message("next.ui.jobs.alternateOutput.found-a-different-job-instead"),
         });
     } catch (reason) {
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
@@ -100,7 +112,7 @@
         ...current,
         status: missing ? "resend" : "pending",
         error: missing
-          ? "The server hasn’t recorded this job. You can resend it using the same job ID."
+          ? message("next.ui.jobs.alternateOutput.this-job-wasn-t-recorded")
           : "Couldn’t confirm the request. Find the submitted job before trying again.",
       });
     }
@@ -110,9 +122,14 @@
     const parent = job.id;
     const op = job.op;
     const previous = store.alternateAttempts.get(parent);
-    const destination = previous?.status === "resend" ? previous.folder : canEdit ? checked : "";
-    if (busy || locked || !destination) return;
-    const current: AlternateAttempt = { id: previous?.id ?? newJobId(), folder: destination, status: "sending" };
+    const resending = previous?.status === "resend";
+    const selected = resending ? previous.folder : canEdit ? checked : "";
+    if (busy || locked || !selected) return;
+    if (resending) {
+      if (!(await validateFolder(parent, selected))) return;
+      if (locked || store.alternateAttempts.get(parent) !== previous) return;
+    }
+    const current: AlternateAttempt = { id: previous?.id ?? newJobId(), folder: selected, status: "sending" };
     store.alternateAttempts.set(parent, current);
     error = "";
     try {
@@ -173,7 +190,7 @@
   {#if plan && attempt?.status !== "accepted"}
     <p role="status">
       {checked
-        ? "Preflight passed. The job still validates paths when it runs."
+        ? message("next.ui.jobs.alternateOutput.input-checks-passed-paths-are-checked")
         : "Check the problems below before starting."}
     </p>
     {#if plan.diagnostics.length}

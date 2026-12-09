@@ -17,10 +17,11 @@
     onlineOnlyName,
     type Job,
     type JobsApi,
+    type OnlineOnlyApproval,
     type SavedSource,
   } from "./api.ts";
   import { jobHref, time } from "./format.ts";
-  import { dnaTestHref } from "../routes/library/model.ts";
+  import { taskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
@@ -89,7 +90,7 @@
     job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
-  const newRun = $derived(exportRun ? dnaTestHref(person) : job && toolHref(job.op));
+  const newRun = $derived(exportRun ? taskHref("microarray", { person }) : job && toolHref(job.op));
   const relatedness = $derived(!demo && !__WGSE_REAL_PREVIEW__ && job && resultReader(job.op)?.relatedness);
   const savedReader = $derived(
     !__WGSE_REAL_PREVIEW__ && !relatedness && job?.status === "succeeded" && job.result
@@ -107,8 +108,15 @@
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let reviewButton = $state<HTMLButtonElement>();
-  let download = $state<{ id: string; details: Consent; allowOnlineOnly: boolean }>();
-  let onlineOnly = $state<{ review: boolean; approval?: string; name: string }>();
+  let download = $state<{ id: string; details: Consent; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{
+    review: boolean;
+    approval?: string;
+    name: string;
+    references: string[];
+    digest?: string;
+    changed: boolean;
+  }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let rerunError = $state("");
   let reusePending = $state(false);
@@ -174,7 +182,7 @@
     }
   }
 
-  async function rerun(review = false, approval?: string, allowOnlineOnly = false) {
+  async function rerun(review = false, approval?: string, approvedOnlineOnly?: OnlineOnlyApproval) {
     if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
     const reservation = store.reserveRerun(target);
@@ -184,13 +192,13 @@
     recovery = undefined;
     onlineOnly = undefined;
     try {
-      const next = await api.rerun(target, false, approval, review, allowOnlineOnly);
+      const next = await api.rerun(target, false, approval, review, approvedOnlineOnly);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
       if (!signal?.aborted) navigate(jobHref(next.id));
     } catch (failure) {
       if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
-        download = { id: target, details: failure.consent, allowOnlineOnly };
+        download = { id: target, details: failure.consent, onlineOnly: approvedOnlineOnly };
         return;
       }
       if (
@@ -199,7 +207,14 @@
         failure.status === 409 &&
         failure.code === "file_online_only"
       ) {
-        onlineOnly = { review, approval, name: onlineOnlyName(failure.message, inputs || title) };
+        onlineOnly = {
+          review,
+          approval,
+          name: onlineOnlyName(failure.message, inputs || title, failure.onlineOnly?.files),
+          references: failure.onlineOnly?.references ?? [],
+          digest: failure.onlineOnly?.digest,
+          changed: Boolean(approvedOnlineOnly?.digest),
+        };
         await tick();
         onlineDialog?.showModal();
         return;
@@ -233,7 +248,7 @@
     <div>
       <div class="job-row">
         {#if job && headingPeople.length}
-          <JobIdentity people={headingPeople} download={job.lane === "download"} />
+          <JobIdentity people={headingPeople} download={job.lane === "download"} op={job.op} />
         {/if}
         <h1>{title}</h1>
       </div>
@@ -411,7 +426,7 @@
             title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
             announce="alert"
           >
-            {#snippet actions()}<a class="job-button" href="/next/dna-test">
+            {#snippet actions()}<a class="job-button" href={taskHref("microarray")}>
                 {message("next.ui.jobs.jobResult.choose-an-input")}
               </a>{/snippet}
           </StateNotice>
@@ -455,9 +470,9 @@
       download = undefined;
     }}
     accept={(approval: string) => {
-      const allowOnlineOnly = download?.allowOnlineOnly ?? false;
+      const approvedOnlineOnly = download?.onlineOnly;
       download = undefined;
-      void rerun(true, approval, allowOnlineOnly);
+      void rerun(true, approval, approvedOnlineOnly);
     }}
   />
 {/if}
@@ -465,10 +480,12 @@
 <OnlineOnlyDialog
   bind:dialog={onlineDialog}
   name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
+  changed={onlineOnly?.changed}
   confirm={() => {
     const request = onlineOnly;
     onlineOnly = undefined;
-    if (request) void rerun(request.review, request.approval, true);
+    if (request) void rerun(request.review, request.approval, { digest: request.digest });
   }}
 />
 
