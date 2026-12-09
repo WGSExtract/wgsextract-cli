@@ -157,6 +157,17 @@ def served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
 
 
 @pytest.fixture(scope="module")
+def limited_served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]:
+    """Share one transport-limited listener for connection-limit cases."""
+    with _serve(
+        "--allow",
+        str(tmp_path_factory.mktemp("mcp-http-limited")),
+        transport_limits=(3, 2),
+    ) as server:
+        yield server
+
+
+@pytest.fixture(scope="module")
 def bam(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if not shutil.which("samtools") or not shutil.which("bcftools"):
         pytest.skip("samtools/bcftools not found in PATH")
@@ -379,48 +390,52 @@ def test_1711_mcp_http_refuses_duplicate_security_headers(served: Served, name):
                 assert json.loads(response.read())["error"]["code"] == "bad_headers"
 
 
-def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(work):
-    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
-        url = urlsplit(served.url)
-        with contextlib.ExitStack() as stack:
-            connections = [
-                stack.enter_context(
-                    contextlib.closing(
-                        http.client.HTTPConnection(url.hostname, url.port, timeout=8)
-                    )
+def test_1711_mcp_http_bounds_admission_and_expires_idle_keep_alive(
+    limited_served: Served,
+):
+    url = urlsplit(limited_served.url)
+    with contextlib.ExitStack() as stack:
+        connections = [
+            stack.enter_context(
+                contextlib.closing(
+                    http.client.HTTPConnection(url.hostname, url.port, timeout=8)
                 )
-                for _ in range(3)
-            ]
-            for connection in connections[:2]:
-                connection.request("GET", url.path)
-                with connection.getresponse() as reply:
-                    assert reply.status == 401
-                    reply.read()
-            rejected = connections[2]
-            rejected.connect()
-            assert rejected.sock is not None
-            rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
-            rejected.request("POST", url.path, body=b"x" * (512 * 1024))
-            with rejected.getresponse() as reply:
-                assert reply.status == 503
-                assert reply.read()
-            idle = connections[0].sock
-            assert idle is not None
-            assert idle.recv(1) == b""
-        assert (
-            _post(served.url, INITIALIZE, {"Authorization": f"Bearer {served.token}"})[
-                0
-            ]
-            == 200
-        )
+            )
+            for _ in range(3)
+        ]
+        for connection in connections[:2]:
+            connection.request("GET", url.path)
+            with connection.getresponse() as reply:
+                assert reply.status == 401
+                reply.read()
+        rejected = connections[2]
+        rejected.connect()
+        assert rejected.sock is not None
+        rejected.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
+        rejected.request("POST", url.path, body=b"x" * (512 * 1024))
+        with rejected.getresponse() as reply:
+            assert reply.status == 503
+            assert reply.read()
+        idle = connections[0].sock
+        assert idle is not None
+        assert idle.recv(1) == b""
+    assert (
+        _post(
+            limited_served.url,
+            INITIALIZE,
+            {"Authorization": f"Bearer {limited_served.token}"},
+        )[0]
+        == 200
+    )
 
 
-def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(work):
-    with _serve("--allow", str(work), transport_limits=(3, 2)) as served:
-        url = urlsplit(served.url)
-        with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
-            peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
-            assert peer.recv(1) == b""
+def test_1711_mcp_http_expires_incomplete_request_before_it_gets_a_reply(
+    limited_served: Served,
+):
+    url = urlsplit(limited_served.url)
+    with socket.create_connection((url.hostname, url.port), timeout=8) as peer:
+        peer.sendall(f"GET {url.path} HTTP/1.1\r\n".encode("ascii"))
+        assert peer.recv(1) == b""
 
 
 def _accepts(host: str, port: int) -> bool:

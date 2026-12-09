@@ -1,6 +1,8 @@
 """`qc fastp`, `qc fastqc` and `qc vcf` run their tools on tiny inputs."""
 
+import contextlib
 import gzip
+import io
 import json
 import random
 import shutil
@@ -10,10 +12,17 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract
-from tests.smoke_utils import run_cli
+from tests.tool_version_cache import (
+    _module_tool_versions as _module_tool_versions,
+)
+from tests.tool_version_cache import (
+    reuse_tool_versions as reuse_tool_versions,
+)
 from wgsextract_cli.core import dependency_checks
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 def _fastq(path: Path, names: list[str], seed: int) -> str:
@@ -131,6 +140,11 @@ def test_qc_checks_its_tool_before_running(tmp_path, monkeypatch, argv, tool):
         "check_dependencies",
         lambda tools, *_a: [t for t in tools if t == tool],
     )
+    monkeypatch.setattr(
+        dependency_checks,
+        "pixi_install_command",
+        lambda _tool: "pixi install --locked -e default",
+    )
     reads = _fastq(tmp_path / "s.fq", NAMES, 1)
     with pytest.raises(WGSExtractError, match=f"Missing required .*{tool}"):
         run_wgsextract(*argv, reads, "--outdir", str(tmp_path / "out"))
@@ -169,18 +183,29 @@ def _visible(folder: Path) -> list[str]:
 
 
 @pytest.fixture(scope="module")
+def _paired_fastqc_cache() -> dict[str, tuple[list[str], Path, dict[str, object]]]:
+    return {}
+
+
+@pytest.fixture
 def paired_fastqc(
     tmp_path_factory: pytest.TempPathFactory,
+    _paired_fastqc_cache: dict[str, tuple[list[str], Path, dict[str, object]]],
 ) -> tuple[list[str], Path, dict[str, object]]:
-    root = tmp_path_factory.mktemp("paired-fastqc")
-    r1 = _fastq(root / "sample_R1.fastq", NAMES, 1)
-    r2 = _fastq(root / "sample_R2.fastq", NAMES, 2)
-    reports = root / "reports"
-    args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "1"]
-    code, stdout, stderr = run_cli([*args, "--outdir", str(reports)])
-    assert code == 0, stderr
-    metrics: dict[str, object] = json.loads(stdout)["metrics"]
-    return args, reports, metrics
+    cached = _paired_fastqc_cache.get("run")
+    if cached is None:
+        root = tmp_path_factory.mktemp("paired-fastqc")
+        r1 = _fastq(root / "sample_R1.fastq", NAMES, 1)
+        r2 = _fastq(root / "sample_R2.fastq", NAMES, 2)
+        reports = root / "reports"
+        args = ["--json", "qc", "fastqc", "--input", r1, "--r2", r2, "--threads", "1"]
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            main([*args, "--outdir", str(reports)])
+        metrics: dict[str, object] = json.loads(stdout.getvalue())["metrics"]
+        cached = (args, reports, metrics)
+        _paired_fastqc_cache["run"] = cached
+    return cached
 
 
 @needs_tools("fastqc", "multiqc")
