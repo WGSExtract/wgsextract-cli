@@ -202,6 +202,10 @@ def as_cram(sample, version, name=None):
         Path(sample.bam).read_bytes()
         + b"\0"
         + Path(sample.ref).read_bytes()
+        # The CRAM's @SQ UR embeds the reference path, so samples with equal
+        # contents but different references must not share a cached CRAM.
+        + b"\0"
+        + str(Path(sample.ref).resolve()).encode()
         + f"\0{version}".encode()
     )
 
