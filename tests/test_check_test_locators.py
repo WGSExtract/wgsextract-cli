@@ -263,6 +263,50 @@ def test_literal_locators_finds_locator_after_regex_with_quote(source: str) -> N
     ]
 
 
+@pytest.mark.parametrize(
+    "head",
+    [
+        "if (ready)",
+        "if (check(ready))",
+        "while (ready)",
+        "for (; ready;)",
+        "for await (const value of values)",
+        "with (scope)",
+    ],
+)
+def test_literal_locators_finds_locator_after_unary_not_at_statement_head(
+    head: str,
+) -> None:
+    source = f'{head} !/"/.test(s) && page.getByText("Old label");'
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize("trivia", ["\n", "\r\n", "/*\n comment */", "// comment\n"])
+def test_literal_locators_finds_locator_after_unary_not_on_next_line(
+    trivia: str,
+) -> None:
+    source = (
+        f'const ready = check(){trivia}!/"/.test(s) && page.getByText("Old label");'
+    )
+    assert list(literal_locators(source, typescript=True)) == [
+        (2, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize("operand", ["value", "obj.if(ready)", "(value)"])
+def test_literal_locators_preserves_division_after_non_null_assertion(
+    operand: str,
+) -> None:
+    source = (
+        f'const ratio = {operand} /* comment */ ! / page.getByText("Old label") / 2;'
+    )
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
 @pytest.mark.parametrize("numerator", ["value", "value++", "obj.return"])
 def test_literal_locators_does_not_swallow_division_operands(numerator: str) -> None:
     source = f'const ratio = {numerator} / page.getByText("Run again offline") / 2;'

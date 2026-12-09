@@ -33,8 +33,10 @@ RENDER_ENTRYPOINTS = (
 )
 METHODS = {"getByRole", "getByText", "getByLabel", "getByPlaceholder"}
 
+_LINE_TERMINATOR_CHARS = r"\n\r\u2028\u2029"
+_LINE_TERMINATOR = re.compile(rf"[{_LINE_TERMINATOR_CHARS}]")
 _LITERALS_AND_COMMENTS = (
-    r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+    rf"(?P<comment>//[^{_LINE_TERMINATOR_CHARS}]*|/\*[\s\S]*?\*/)"
     r"|\"(?:\\[\s\S]|[^\"\\\n])*\"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`"
 )
 _REGEX_SOURCE = r"/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
@@ -77,6 +79,7 @@ _ESCAPE = re.compile(r"\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\s\S])
 _INTERPOLATION = re.compile(r"\\[\s\S]|(\$\{)")
 _ALLOW = re.compile(r"//[ \t]*locator-guard:[ \t]*dynamic[ \t]+.*\w")
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
+_STATEMENT_HEAD_WORDS = {"if", "while", "for", "with"}
 _IDENTIFIER = re.compile(r"[^\W\d][\w$]*|\$[\w$]*")
 _DECLARATION_WORDS = {"const", "let", "var"}
 _TYPE_ASSERTIONS = {"as", "satisfies"}
@@ -250,23 +253,50 @@ def _advance_type_context(
 def _token_matches(source: str, *, typescript: bool) -> Iterator[re.Match[str]]:
     """Scan using expression context, emitting one token per source span."""
     contexts = [_TypeContext()]
+    paren_heads: list[bool] = []
+    statement_head = after_operand = False
     previous = before_previous = ""
     pattern = _EXPRESSION_TOKENS
-    position = 0
+    position = previous_end = 0
     while match := pattern.search(source, position):
         if not match["comment"]:
             token = match[0]
-            after_operand = pattern is _TOKENS
             generic_closer = typescript and _advance_type_context(
                 contexts, token, previous, before_previous, after_operand=after_operand
             )
-            postfix_assertion = typescript and token == "!" and after_operand
+            # The gap includes comments and is scanned at most once.
+            postfix = (
+                token in {"!", "++", "--"}
+                and after_operand
+                and not _LINE_TERMINATOR.search(source, previous_end, match.start())
+            )
+            postfix_assertion = typescript and token == "!" and postfix
+            closes_statement_head = (
+                token == ")" and bool(paren_heads) and paren_heads.pop()
+            )
+            if token == "(":
+                paren_heads.append(statement_head)
+            statement_head = (token in _STATEMENT_HEAD_WORDS and previous != ".") or (
+                token == "await" and previous == "for" and statement_head
+            )
             regex_allowed = not (generic_closer or postfix_assertion) and (
                 token in _REGEX_PREFIX_PUNCTUATION
                 or (previous != "." and token in _REGEX_PREFIX_WORDS)
             )
+            after_operand = not (
+                regex_allowed or statement_head or closes_statement_head
+            ) and (
+                generic_closer
+                or postfix
+                or token in {")", "]", "}"}
+                or token[0].isalnum()
+                or token[0] in "_$"
+                or (len(token) > 1 and token[0] in "\"'`")
+                or match.lastgroup == "regex"
+            )
             pattern = _EXPRESSION_TOKENS if regex_allowed else _TOKENS
             before_previous, previous = previous, token
+            previous_end = match.end()
         yield match
         position = match.end()
 
