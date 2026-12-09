@@ -1073,6 +1073,48 @@ def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) 
 
 
 @needs_tools("samtools")
+def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A header the bounded reader gave up on stays unavailable; preflight
+    doesn't fall back to an unbounded samtools read."""
+    from wgsextract_cli.server import preflight_readiness
+
+    bam = Path(
+        sam_to_bam(
+            ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chrY\tLN:20"],
+            tmp_path / "large-header.bam",
+        )
+    )
+    run_command(["samtools", "index", str(bam)])
+    real_read_header = preflight_readiness.read_header
+
+    def over_the_limit(path: Any, kind: str, *args: Any, **options: Any) -> Any:
+        if kind == "bam":
+            return None
+        return real_read_header(path, kind, *args, **options)
+
+    def unbounded(*_args: Any, **_options: Any) -> Any:
+        raise AssertionError("preflight read an oversized header without a bound")
+
+    monkeypatch.setattr(preflight_readiness, "read_header", over_the_limit)
+    monkeypatch.setattr(preflight_readiness, "bam_header_with_sequences", unbounded)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(bam), "outdir": str(tmp_path)},
+            },
+        )
+    assert status == 200, report
+    assert any(
+        d["code"] == "alignment_header_unavailable" for d in report["diagnostics"]
+    ), report
+
+
+@needs_tools("samtools")
 def test_2270_y_mt_worker_logs_build_mismatch(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

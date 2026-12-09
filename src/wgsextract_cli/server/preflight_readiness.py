@@ -298,7 +298,14 @@ def _check_one(
                     path=path,
                 )
             )
-        if name == "extract/y-mt-extract" and kind == "bam" and valid:
+        # Only enrich a header the bounded reader inspected: an oversized one
+        # stays unavailable rather than falling back to an unbounded read.
+        if (
+            name == "extract/y-mt-extract"
+            and kind == "bam"
+            and valid
+            and header is not None
+        ):
             header = bam_header_with_sequences(path, header)
         if header is None:
             rows.append(
