@@ -31,9 +31,11 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_ONLY_SCRIPTS,
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
+    REPOSITORY_GUARD_TESTS,
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
+    repository_guard_targets,
     structural_test_targets,
     target_exists,
     test_inputs,
@@ -117,8 +119,12 @@ def queue_runners(
 
 
 def queue_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
-    tests = set(QUEUE_SMOKE_TESTS) | structural_test_targets(
-        paths, repository=repository
+    # Queued CLI lanes run no targets, so the merged tree's repository-wide scan
+    # must run here (#2425).
+    tests = (
+        set(QUEUE_SMOKE_TESTS)
+        | structural_test_targets(paths, repository=repository)
+        | set(repository_guard_targets(paths, repository=repository))
     )
     if any(
         (path.startswith("src/wgsextract_cli/") and path.endswith(".py"))
@@ -190,7 +196,9 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = readers - DOCS_TEST_MODULES - policy_tests
+        uncovered = (
+            readers - DOCS_TEST_MODULES - policy_tests - set(REPOSITORY_GUARD_TESTS)
+        )
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (
@@ -216,8 +224,10 @@ def routes(
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
+    # Every change selects the repository guards; alone they need no CLI lane.
+    product = set(tests) - set(REPOSITORY_GUARD_TESTS) if tests != "all" else set()
     result["cli"] = (
-        tests == "all" or bool(tests) and (result["cli"] or bool(set(tests) - covered))
+        tests == "all" or bool(product) and (result["cli"] or bool(product - covered))
     )
     if draft:
         result["fast"] = bool(paths) and any(
@@ -279,7 +289,9 @@ def main() -> None:
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
-        tests = moves.tests
+        # Pure-move selection replaces affected tests while cli=true suppresses
+        # docs_tests, so keep repository-wide guards explicitly (#2425).
+        tests = sorted({*moves.tests, *repository_guard_targets(paths)})
     if args.ready:
         tests = ready_test_selection(paths, tests)
     if args.print_tests:

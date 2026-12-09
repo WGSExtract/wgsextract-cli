@@ -318,7 +318,10 @@ test(
     assert.equal(jobs.length, 0);
     await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
     await confirm.waitFor({ state: "hidden" });
-    await page.getByRole("link", { name: /Quick coverage estimate 1 of 3/ }).waitFor();
+    const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
+    await batchBar.waitFor();
+    assert.equal(await batchBar.count(), 1);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
     await page.getByText("Batch results · 0 of 3 finished").click();
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
@@ -783,8 +786,10 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await startBatch.focus();
   await page.keyboard.press("Enter");
   await confirm.waitFor({ state: "hidden" });
-  await page.getByRole("link", { name: "Indexing 1 of 2" }).waitFor();
-  await page.getByRole("progressbar", { name: "Indexing 1 of 2" }).last().waitFor();
+  const batchBar = page.getByRole("progressbar", { name: "Indexing 1 of 2" });
+  await batchBar.waitFor();
+  assert.equal(await batchBar.count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
   await page.getByText("Batch results · 0 of 2 finished").waitFor();
   await page.getByText("Batch results · 0 of 2 finished").click();
   await page.getByRole("link", { name: "View job" }).nth(1).waitFor();
@@ -878,7 +883,7 @@ test(
     await review.getByRole("button", { name: "Review compressed copy…" }).click();
     const confirmation = page.getByRole("dialog", { name: "Make a compressed copy?" });
     await confirmation.getByText(/Estimated disk space for the copy and index/).waitFor();
-    await confirmation.getByText(/original isn’t changed or uploaded/).waitFor();
+    await confirmation.getByText(/original isn’t changed\./).waitFor();
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: `${output}large-vcf-recovery-${browser.browserType().name()}.png` });
     assert.equal(jobs.length, 0);
@@ -3609,16 +3614,23 @@ test(
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
     replay = true;
     await page.reload({ waitUntil: "domcontentloaded" });
-    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
-    await work.waitFor();
-    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
-    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     await page.getByText("A new alignment is being made").waitFor();
     await page.getByText(/original\.bam remains in the Library/).waitFor();
+    const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
+    await bannerLink.waitFor();
+    assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
+    await nav.getByRole("link", { name: /Align reads/ }).waitFor();
+    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
     await unrelated.getByText("existing.cram", { exact: true }).waitFor();
     assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
+    // Off the person page, the sidebar rail prioritizes the person's active_job over unrelated work.
+    await nav.getByRole("link", { name: "Settings", exact: true }).click();
+    const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
+    await work.waitFor();
+    assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
   }
 );
 

@@ -73,7 +73,6 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                 op, offline, server.guard, allow_online_only=allow_online_only
             )
             submission.require_valid()
-            submission.require_confirmed_reference(allow_online_only=allow_online_only)
             if mixed and name in CALLER_OPERATIONS:
                 diagnostics, _, _ = preflight.inspect_submission(
                     name, submission, server.guard, caller_checks=True
@@ -87,13 +86,15 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                 raise
             raise RequestError(error.status, error.code, f"{name}: {error}") from error
         submissions[job_id] = op, submission
-    # One approval covers the online-only files of all members, named together.
-    online_only_approval.require_online_only_approval(
+    # One approval covers the online-only files and unconfirmed references
+    # of all members, named together.
+    # This union check binds the batch; the member checks below can't fail.
+    members = [submission for _, submission in submissions.values()]
+    approved = online_only_approval.require_online_only_approval(
+        tuple(dict.fromkeys(path for member in members for path in member.online_only)),
         tuple(
             dict.fromkeys(
-                path
-                for _, submission in submissions.values()
-                for path in submission.online_only
+                path for member in members for path in member.unconfirmed_references
             )
         ),
         allow_online_only=allow_online_only,
@@ -114,9 +115,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                     "position": position,
                     "total": len(submissions),
                 },
-                allow_online_only=allow_online_only,
-                # The batch approval above covered this member's files.
-                online_only_digest=submission.online_only_digest,
+                approved_online_only=approved,
             )
             admitted.append(job_id)
     except Exception:

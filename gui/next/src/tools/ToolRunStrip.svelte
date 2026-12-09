@@ -2,6 +2,7 @@
   import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { fraction, type Job, type JobsApi } from "../jobs/api.ts";
+  import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
@@ -44,6 +45,8 @@
   let confirm: HTMLDialogElement;
   let timer: ReturnType<typeof setTimeout>;
   const running = $derived(current?.status === "running");
+  const progressClaims = getProgressClaims();
+  $effect(() => (!unavailable && running ? progressClaims.claim(id) : undefined));
   const active = $derived(current?.status === "queued" || running);
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));

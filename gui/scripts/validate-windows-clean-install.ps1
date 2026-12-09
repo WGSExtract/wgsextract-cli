@@ -52,6 +52,17 @@ function Test-RunningElevated {
     return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# An administrator's account in an unelevated shell: UAC gave it a filtered token, which holds the
+# Administrators group only to deny access. The installer asks for the highest rights available, so Windows
+# refuses to start it from such a shell without a prompt (error 740), even for an install for the current user.
+function Test-FilteredAdministrator {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $administrators = [System.Security.Principal.SecurityIdentifier]::new([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)
+    return [bool]($identity.Claims | Where-Object {
+        $_.Type -eq [System.Security.Claims.ClaimTypes]::DenyOnlySid -and $_.Value -eq $administrators.Value
+    })
+}
+
 function Test-AdminBrokerInstalled {
     $task = Get-ScheduledTask -TaskName $AdminTaskName -ErrorAction SilentlyContinue
     return [bool]$task
@@ -118,14 +129,17 @@ if ($PrepareAdminBroker) {
 # to a one-time UAC self-elevation. (Run with -PrepareAdminBroker once to
 # install the broker and remove all UAC prompts thereafter.) Installing for
 # every user always needs this script elevated: the lifecycle runs the installer
-# from it.
+# from it. So does an administrator's account, which can't start the installer
+# unelevated; only a standard user installs for the current user through the broker.
 if (-not (Test-RunningElevated)) {
-    if ($InstallScope -eq "CurrentUser" -and (Test-AdminBrokerInstalled)) {
+    if ($InstallScope -eq "CurrentUser" -and -not (Test-FilteredAdministrator) -and (Test-AdminBrokerInstalled)) {
         Write-Host "[info] Not elevated; admin broker scheduled task '$AdminTaskName' is installed. Cycles will use it for admin work — no UAC."
         $script:UseAdminBroker = $true
     } else {
         if ($InstallScope -eq "AllUsers") {
             Write-Host "[info] Not elevated, and -InstallScope AllUsers installs from this script. Relaunching once via UAC."
+        } elseif (Test-FilteredAdministrator) {
+            Write-Host "[info] Not elevated, and an administrator's account can't start the installer unelevated. Relaunching once via UAC."
         } else {
             Write-Host "[info] Not elevated and admin broker not installed. Relaunching once via UAC."
             Write-Host "[hint] Install the broker once to skip all future UAC prompts: pwsh -File $PSCommandPath -PrepareAdminBroker"
@@ -301,9 +315,10 @@ function Get-CleanupAdminScriptBody {
     $pixiRootGlobLiteral = Format-PowerShellSingleQuotedString -Value "$PixiRoot\*"
     $workspaceDirectoryLiteral = Format-PowerShellSingleQuotedString -Value $WorkspaceDirectory
     $pixiBaseDirLiteral = Format-PowerShellSingleQuotedString -Value $PixiBaseDir
-    # The app installed for every user, for the current user, and for the current user by releases up to 0.14.
+    # The app installed for the current user, and for the current user by releases up to 0.14. An install for
+    # every user stays: the lifecycle runs unelevated here, so it couldn't remove that install's entries in
+    # HKLM, which would then point at a deleted folder.
     $installDirectoryLiterals = @(
-        (Join-Path $env:ProgramFiles "WGSExtract"),
         (Join-Path $script:UserLocalAppData "Programs\WGSExtract"),
         (Join-Path $script:UserLocalAppData "WGSExtract")
     ) | ForEach-Object { Format-PowerShellSingleQuotedString -Value $_ }

@@ -177,9 +177,13 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
   };
 }
 
-/** The online-only files a 409 `file_online_only` named, and the digest that approves exactly them. */
+/**
+ * The online-only files a 409 `file_online_only` named, the folders or manifests that left the job's reference
+ * FASTA unconfirmed (none from older CLIs), and the digest that approves exactly them.
+ */
 export interface OnlineOnlyDisclosure {
   files: string[];
+  references: string[];
   digest: string;
 }
 
@@ -191,13 +195,11 @@ export interface OnlineOnlyApproval {
 export function readOnlineOnlyDisclosure(value: unknown): OnlineOnlyDisclosure | undefined {
   if (!value || typeof value !== "object" || !("files" in value) || !("digest" in value)) return;
   const { files, digest } = value;
-  if (
-    Array.isArray(files) &&
-    files.every((file) => typeof file === "string") &&
-    typeof digest === "string" &&
-    /^[a-f0-9]{64}$/.test(digest)
-  )
-    return { files, digest };
+  const references: unknown = "references" in value ? value.references : [];
+  const names = (list: unknown): list is string[] =>
+    Array.isArray(list) && list.every((name) => typeof name === "string");
+  if (names(files) && names(references) && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
+    return { files, references, digest };
 }
 
 export class JobRequestError extends Error {

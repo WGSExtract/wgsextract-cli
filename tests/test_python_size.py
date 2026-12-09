@@ -14,7 +14,7 @@ import pytest
 from scripts import check_python_size as size_guard
 from scripts.ci_changes import routes
 from scripts.ci_select_tests import ci_test_targets
-from scripts.ci_test_dependencies import docs_test_targets
+from scripts.ci_test_dependencies import REPOSITORY_GUARD_TESTS, docs_test_targets
 
 CHECKER = Path(__file__).resolve().parents[1] / "scripts/check_python_size.py"
 
@@ -255,6 +255,7 @@ def test_826_unreadable_subtrees_fail_without_rewriting_budgets(
         "gui/app/shared/config.ts",
     ],
 )
-def test_826_policy_fixture_paths_do_not_start_gui_only_docs_jobs(path: str) -> None:
-    assert not routes([path])["docs"]
-    assert docs_test_targets([path]) == []
+def test_826_policy_fixture_paths_select_only_repository_guards(path: str) -> None:
+    # Only the repository-wide scans (#2425) run; fixture mentions add nothing.
+    assert not routes([path])["cli"]
+    assert docs_test_targets([path]) == list(REPOSITORY_GUARD_TESTS)

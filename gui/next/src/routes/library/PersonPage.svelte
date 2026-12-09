@@ -403,6 +403,7 @@
           {openViewer}
           {jobs}
           {work}
+          suppressProgressJobId={realign?.id}
           {showCoverage}
           manage={libraryManage}
           preferred={alignment}

@@ -650,8 +650,10 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         snap = manager.submit_prepared(
             op,
             submission,
-            allow_online_only=True,
-            online_only_digest=submission.online_only_digest,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=True,
+                online_only_digest=submission.online_only_digest,
+            ),
         )
         job = manager._jobs[snap.id]
         worker_req = job.worker_request(

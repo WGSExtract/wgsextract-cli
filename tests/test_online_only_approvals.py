@@ -96,8 +96,10 @@ def run_approved_job(
         snapshot = manager.submit_prepared(
             op,
             submission,
-            allow_online_only=True,
-            online_only_digest=submission.online_only_digest,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=True,
+                online_only_digest=submission.online_only_digest,
+            ),
         )
         request = manager._jobs[snapshot.id].worker_request(
             "lease",

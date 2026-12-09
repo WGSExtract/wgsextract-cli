@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast as ast
+import fnmatch as fnmatch
 import json as json
 import os as os
 import subprocess as subprocess
@@ -13,6 +15,8 @@ from typing import Any as Any
 import pytest as pytest
 
 from scripts import pr_checks_ready as pr_checks_ready
+from scripts.ci_changes import queue_test_targets as queue_test_targets
+from scripts.ci_changes import queue_windows_required as queue_windows_required
 from scripts.ci_changes import routes as routes
 from scripts.ci_changes import setup_checks as setup_checks
 from scripts.ci_changes import site_validation as site_validation
@@ -25,9 +29,11 @@ from scripts.ci_select_tests import os_selection
 from scripts.ci_select_tests import select_tests as select_tests
 from scripts.ci_test_dependencies import DOCS_ONLY_SCRIPTS as DOCS_ONLY_SCRIPTS
 from scripts.ci_test_dependencies import DOCS_TEST_TARGETS as DOCS_TEST_TARGETS
-from scripts.ci_test_dependencies import GENERATED_DOCS
+from scripts.ci_test_dependencies import GENERATED_DOCS, REPOSITORY_GUARD_TESTS, ROOT
+from scripts.ci_test_dependencies import TestInputs as RepositoryInputs
 from scripts.ci_test_dependencies import docs_test_targets as docs_test_targets
 from scripts.ci_test_dependencies import test_inputs as referenced_inputs
+from scripts.ci_test_dependencies import test_module_paths as repository_test_modules
 from scripts.pr_checks_ready import checks_ready as checks_ready
 from scripts.pr_checks_ready import latest_ready_run as latest_ready_run
 from tests.ci_routing_helpers import run_router, stage_router
@@ -58,19 +64,21 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
     return root
 
 
+# Every change runs the repository-wide scans (#2425), in the documentation lane
+# unless the CLI lane already collects them.
 @pytest.mark.parametrize(
     ("paths", "enabled"),
     [
         (
             ["AGENTS.md", "native/README.md", ".github/copilot-instructions.md"],
-            set(),
+            {"docs"},
         ),
         (["site_src/api.md", "site_src/commands.md"], {"docs"}),
-        (["native/bwa/bwa.c"], {"native"}),
+        (["native/bwa/bwa.c"], {"native", "docs"}),
         # Mockup changes also feed the cross-platform review-server regressions.
         (["gui/mockups/index.html", "site_src/index.md"], {"site", "cli"}),
         (["gui/scripts/site_layout.py"], {"site", "cli"}),
-        (["gui/app/shared/config.ts"], set()),
+        (["gui/app/shared/config.ts"], {"docs"}),
         (["src/wgsextract_cli/commands/info.py"], {"cli"}),
         (["pixi.lock"], {"cli"}),
         (["scripts/installlab/lab.py"], {"cli"}),
@@ -81,7 +89,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["scripts/bootstrap_windows_prereqs.ps1"], {"cli"}),
         (["scripts/windows_install_layout.ps1"], {"cli"}),
         (["src/wgsextract_cli/main.py"], {"cli"}),
-        (["gui/app/web/packagers/tauri/Cargo.lock"], set()),
+        (["gui/app/web/packagers/tauri/Cargo.lock"], {"docs"}),
         (
             ["native/bwa/bwa.c", "src/wgsextract_cli/main.py"],
             {"native", "cli"},
@@ -209,6 +217,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
     (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests" / "test_command_renames.py").write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -229,6 +238,9 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     assert selected["test_certified"] == "false"
     tests = json.loads(selected["queue_tests"])
     assert ("tests/test_server_paths.py" in tests) is runtime
+    # The merged tree's repository scan runs in the queue suite or the docs job.
+    guard_suite = "queue_tests" if runtime else "docs_tests"
+    assert "tests/test_command_renames.py" in json.loads(selected[guard_suite])
 
 
 @pytest.mark.skipif(
@@ -354,10 +366,8 @@ def test_757_every_test_referenced_input_selects_pytest() -> None:
         selected = routes([path])
         assert selected["cli"] or selected["docs"], path
         if not selected["cli"]:
-            assert readers <= {target.split("::")[0] for target in DOCS_TEST_TARGETS}, (
-                path,
-                readers,
-            )
+            docs_lane = {target.split("::")[0] for target in DOCS_TEST_TARGETS}
+            assert readers <= docs_lane | set(REPOSITORY_GUARD_TESTS), (path, readers)
 
 
 def test_757_new_test_imports_and_reads_are_discovered_without_a_path_allowlist(
@@ -483,15 +493,16 @@ def test_757_diff_routes_both_sides_of_a_cross_area_rename(
         (["native/deepvariant/README.md"], False),
     ],
 )
-def test_913_prose_skips_python_tests_and_only_validates_site_sources(
+def test_913_prose_runs_only_repository_guards_and_validates_site_sources(
     paths: list[str], validate: bool
 ) -> None:
     for draft in (False, True):
         selected = routes(paths, draft=draft)
         assert not any(selected[area] for area in ("cli", "native", "site", "fast"))
-        assert selected["docs"] == validate
+        # Prose can reintroduce retired command names (#2425).
+        assert selected["docs"]
         assert site_validation(paths) == validate
-        assert docs_test_targets(paths) == []
+        assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
 
 
 # Generators that write references also run the regen and LF line-ending checks.
@@ -545,7 +556,7 @@ def test_913_light_checks_run_only_for_their_own_inputs(
     else:
         assert not selected["cli"]
         assert selected["docs"]
-    assert docs_test_targets([path]) == targets
+    assert docs_test_targets([path]) == [*targets, *REPOSITORY_GUARD_TESTS]
 
 
 def test_1531_help_cache_source_runs_product_tests() -> None:
@@ -799,3 +810,143 @@ def test_1373_codeql_pr_analyzes_only_the_languages_it_touches(
 def test_codeql_languages_match_extractor_table() -> None:
     assert set(LANGUAGES) == set(EXTENSIONS)
     assert "rust" not in LANGUAGES
+
+
+def test_2425_gui_test_only_change_runs_retired_command_scan_in_docs_lane() -> None:
+    # #2386 added only a gui/next/tests/*.ts file listing retired op names and
+    # merged red main. The guard's allowlist now names that file, so use one it
+    # never reads.
+    paths = ["gui/next/tests/retired-op-labels.test.ts"]
+    assert not any(
+        "tests/test_command_renames.py" in readers
+        for pattern, readers in referenced_inputs(ROOT).items()
+        if paths[0] == pattern or fnmatch.fnmatchcase(paths[0], pattern)
+    )
+    assert "tests/test_command_renames.py" in select_tests(paths)
+    assert "tests/test_command_renames.py" in docs_test_targets(paths)
+    assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
+
+
+def test_2425_guard_read_does_not_start_cli_lane_for_mixed_docs_diff() -> None:
+    # The allowlist literal links this file to the guard; that read alone
+    # must not start the CLI matrix when paired with a docs-lane input.
+    paths = ["gui/next/tests/humanised-labels.test.ts", "scripts/regen.py"]
+    assert routes(paths)["cli"] is False
+
+
+@pytest.mark.parametrize(
+    ("changed", "cli"),
+    [("src/wgsextract_cli/core/contamination.py", True), (".gitattributes", False)],
+)
+def test_2425_merge_queue_suite_runs_repository_guards(changed: str, cli: bool) -> None:
+    # Queued lanes run no selected targets, so the queue suite checks the merged tree.
+    paths = [changed]
+    assert routes(paths)["cli"] is cli
+    assert queue_windows_required(paths)
+    assert set(REPOSITORY_GUARD_TESTS) <= set(queue_test_targets(paths))
+
+
+def test_2425_markdown_only_change_runs_repository_guards_without_cli_lane() -> None:
+    paths = ["docs/developer_setup.md"]
+    assert select_tests(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert docs_test_targets(paths) == list(REPOSITORY_GUARD_TESTS)
+    assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
+
+
+def _scans_repository(test: Path, source: str) -> bool:
+    """os.walk, rglob, recursive glob or git ls-files over the repository root.
+
+    Known blind spots, none used in tests/ today: argument-less ``ROOT.walk()``,
+    bare ``walk(ROOT)`` after ``from os import walk``, ``os.walk(str(ROOT))``,
+    scans relative to the working directory, a ``ROOT`` imported from a helper,
+    scans inside ``async def`` and scans delegated to helper modules or scripts.
+    """
+    tree = ast.parse(source)
+    top_directories = frozenset(c.name for c in ROOT.iterdir() if c.is_dir())
+    resolver = RepositoryInputs(ROOT, test, tree, top_directories)
+    functions = {
+        node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+    }
+    # Helper parameters that some call in the module binds to the repository root.
+    root_parameters = {
+        (call.func.id, parameter.arg)
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id in functions
+        for parameter, argument in zip(
+            functions[call.func.id].args.args, call.args, strict=False
+        )
+        if resolver.value(argument) == ROOT
+    }
+    scopes: list[tuple[str, ast.AST]] = [("", tree), *functions.items()]
+    for scope, node in scopes:
+
+        def is_root(value: ast.AST | None, scope: str = scope) -> bool:
+            if isinstance(value, ast.Name) and (scope, value.id) in root_parameters:
+                return True
+            return value is not None and resolver.value(value) == ROOT
+
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call):
+                continue
+            function = call.func
+            keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+            name = function.attr if isinstance(function, ast.Attribute) else ""
+            receiver = function.value if isinstance(function, ast.Attribute) else None
+            literals = {
+                item.value
+                for item in ast.walk(call)
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            }
+            pattern = call.args[0] if call.args else None
+            recursive = not (
+                isinstance(pattern, ast.Constant)
+                and isinstance(pattern.value, str)
+                and "**" not in pattern.value
+            )
+            if (
+                (name == "walk" and is_root(pattern))
+                or (name == "rglob" and is_root(receiver))
+                or (name == "glob" and recursive and is_root(receiver))
+                or (name in {"glob", "iglob"} and is_root(keywords.get("root_dir")))
+                or ("ls-files" in literals and is_root(keywords.get("cwd")))
+            ):
+                return True
+    return False
+
+
+_ROOT_SOURCE = "from pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "scans"),
+    [
+        ("os.walk(ROOT)", True),
+        ("def scan(root):\n    os.walk(root)\nscan(ROOT)", True),
+        ("ROOT.rglob('*.ts')", True),
+        ("ROOT.glob('**/*.md')", True),
+        ("glob.iglob(pattern, root_dir=ROOT, recursive=True)", True),
+        ("subprocess.run(['git', 'ls-files'], cwd=ROOT)", True),
+        ("ROOT.glob('*.toml')", False),
+        ("(ROOT / 'src').rglob('*.py')", False),
+        ("def scan(root):\n    os.walk(root)\nscan(ROOT / 'docs')", False),
+    ],
+)
+def test_2425_repository_scan_detector(source: str, scans: bool) -> None:
+    test = ROOT / "tests" / "test_synthetic.py"
+    assert _scans_repository(test, _ROOT_SOURCE + source) is scans
+
+
+def test_2425_repository_wide_scans_are_declared_repository_guards() -> None:
+    """A test scanning the whole checkout must run for changes anywhere."""
+    scans = {
+        test.relative_to(ROOT).as_posix()
+        for test in repository_test_modules(ROOT)
+        if _scans_repository(test, test.read_text(encoding="utf-8"))
+    }
+    assert "tests/test_command_renames.py" in scans
+    assert scans <= set(REPOSITORY_GUARD_TESTS), (
+        "Add repository-wide scans to REPOSITORY_GUARD_TESTS "
+        "(scripts/ci_test_dependencies.py)"
+    )

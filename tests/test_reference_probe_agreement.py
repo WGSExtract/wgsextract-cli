@@ -361,7 +361,7 @@ def _admission_problems(
             operation, params, values, PathGuard([root])
         )
     undisclosed = touched - {path for _, path in admission.entries}
-    if undisclosed and admission.reference_unconfirmed is None:
+    if undisclosed and not admission.unconfirmed_references:
         return [f"admission disclosed none of {sorted(map(str, undisclosed))}"]
     return []
 

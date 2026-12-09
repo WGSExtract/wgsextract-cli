@@ -54,7 +54,6 @@
       {:else if section === "data"}<Database size={18} aria-hidden="true" />{/if}{title}
     </h1>
     <p>{intro}</p>
-    {#if !demo}<p class="utility-caption">{t.offline}</p>{/if}
   </div>
   {#if actions && !demo}
     <div class="ref-actions">{@render actions()}</div>

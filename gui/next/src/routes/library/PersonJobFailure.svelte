@@ -21,7 +21,13 @@
 
   let { job, api, store }: { job: Job; api?: JobsApi; store: JobsStore } = $props();
   let consent = $state<{ details: Consent; onlineOnly?: OnlineOnlyApproval }>();
-  let onlineOnly = $state<{ approval?: string; name: string; digest?: string }>();
+  let onlineOnly = $state<{
+    approval?: string;
+    name: string;
+    references: string[];
+    digest?: string;
+    changed: boolean;
+  }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let failed = $state(false);
   const pending = $derived(store.rerunState(job.id));
@@ -44,7 +50,9 @@
         onlineOnly = {
           approval,
           name: onlineOnlyName(error.message, jobTitle(job), error.onlineOnly?.files),
+          references: error.onlineOnly?.references ?? [],
           digest: error.onlineOnly?.digest,
+          changed: Boolean(approvedOnlineOnly?.digest),
         };
         await tick();
         onlineDialog?.showModal();
@@ -95,6 +103,8 @@
 <OnlineOnlyDialog
   bind:dialog={onlineDialog}
   name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
+  changed={onlineOnly?.changed}
   confirm={() => {
     const request = onlineOnly;
     onlineOnly = undefined;
