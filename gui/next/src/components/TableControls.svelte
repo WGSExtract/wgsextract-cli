@@ -144,7 +144,7 @@
 </div>
 
 {#if emptyFiltered}
-  <div class="sheet sheet-pad table-filter-empty" role="status">
+  <div class="table-filter-empty" role="status">
     <p>{noMatchesMessage}</p>
     <button type="button" class="ui-button" data-size="small" onclick={onClearFilters}>
       {message("next.table.clearFilters")}
@@ -184,6 +184,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-2) var(--sp-4);
+    padding-block: var(--sp-3);
   }
   .table-filter-empty p {
     margin: 0;

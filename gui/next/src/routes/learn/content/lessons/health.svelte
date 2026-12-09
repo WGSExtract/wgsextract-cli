@@ -6,7 +6,7 @@
   import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
-<aside class="v2-sheet v2-sheet__pad v2-section">
+<aside class="v2-section">
   <strong>{message("next.ui.routes.health.before-acting-on-anything-health-related")}</strong>
   <p>
     {message("next.ui.routes.health.wgs-extract-runs-research-tools-on")}

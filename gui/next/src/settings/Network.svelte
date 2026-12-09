@@ -27,26 +27,28 @@
 
 <section class="utility-section" aria-labelledby="network-title">
   <h2 id="network-title" tabindex="-1">{t.network}</h2>
-  <div class="utility-sheet utility-pad">
+  <div class="settings-rows">
     {#if network.consent === "pending"}
-      <p>{t.consent}</p>
-      <div class="utility-actions">
-        <button
-          class="primary"
-          type="button"
-          disabled={busy}
-          onclick={() => save({ consent: "deferred", mode: "off" })}
-        >
-          {t.stayOffline}
-        </button>
-        <button
-          class="utility-button"
-          type="button"
-          disabled={busy}
-          onclick={() => save({ consent: "accepted", mode: "automatic" })}
-        >
-          {t.allowUpdates}
-        </button>
+      <div class="network-consent">
+        <p>{t.consent}</p>
+        <div class="utility-actions">
+          <button
+            class="primary"
+            type="button"
+            disabled={busy}
+            onclick={() => save({ consent: "deferred", mode: "off" })}
+          >
+            {t.stayOffline}
+          </button>
+          <button
+            class="utility-button"
+            type="button"
+            disabled={busy}
+            onclick={() => save({ consent: "accepted", mode: "automatic" })}
+          >
+            {t.allowUpdates}
+          </button>
+        </div>
       </div>
     {:else}
       <label class="utility-field" for="network-mode">
@@ -94,3 +96,9 @@
     {#if error}<p role="alert">{t.networkError}</p>{/if}
   </div>
 </section>
+
+<style>
+  .network-consent p {
+    margin-block: 0 var(--sp-2);
+  }
+</style>

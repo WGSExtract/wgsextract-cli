@@ -37,7 +37,7 @@
 <section class="guided-section" aria-labelledby="guided-lineage">
   <h2 id="guided-lineage">{message("next.ui.guided.ancestryLineage.lineage")}</h2>
   {#if source === "kit"}
-    <div class="sheet sheet-pad">
+    <div>
       <strong>{message("next.ui.guided.ancestryLineage.no-lineage-from-this-kit")}</strong>
       <p class="guided-note">
         {message("next.ui.guided.ancestryLineage.dna-test-files-can-estimate-proportions")}

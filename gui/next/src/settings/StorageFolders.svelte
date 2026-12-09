@@ -106,7 +106,7 @@
 
 <section class="utility-section" aria-labelledby="folders-title">
   <h2 id="folders-title">{t.folders}</h2>
-  <div class="utility-sheet utility-pad">
+  <div class="settings-rows">
     <div class="storage-fields">
       <div class="utility-field">
         <span>{t.workspace}<small>{t.workspaceHelp}</small></span>

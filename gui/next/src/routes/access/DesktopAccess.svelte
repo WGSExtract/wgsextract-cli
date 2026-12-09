@@ -101,7 +101,7 @@
         {:else}<p>{viewer.noTracks}</p>{/if}
       </section>
     {/if}
-    <section class="sheet access-notes" aria-labelledby="viewer-read">
+    <section class="access-notes" aria-labelledby="viewer-read">
       <h2 id="viewer-read">{viewer.readTitle}</h2>
       <p>{viewer.read}</p>
       <p>{viewer.controls}</p>
@@ -142,8 +142,7 @@
     flex: none;
   }
   .access-notes {
-    padding: 16px;
-    margin-block: 24px;
+    margin-block: var(--section-gap);
   }
   h2 {
     margin: 0 0 8px;
