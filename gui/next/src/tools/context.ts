@@ -54,8 +54,10 @@ const alignmentInputs = new Set([
   "reads/repair",
   "health/cyp2d6",
   "health/hla",
+  "health/paralogs",
   "health/smn",
   "health/repeats",
+  "health/target-cnv",
 ]);
 const variantInputs = new Set([
   "ancestry/roh",
@@ -150,14 +152,14 @@ export function compatibleFile(file: GenomeFile, op: string, field: string) {
   );
 }
 
-/** Match the first operation whose declared primary inputs include a source for the linked file. */
-export async function opForFile(ops: readonly string[], file: GenomeFile, signal: AbortSignal) {
+/** Match the first operation with a declared primary input compatible with any candidate file. */
+export async function opForFiles(ops: readonly string[], files: readonly GenomeFile[], signal: AbortSignal) {
   const descriptions = await Promise.allSettled(ops.map((op) => describe(op, signal)));
   if (signal.aborted) return;
   return ops.find((op, index) => {
     const result = descriptions[index];
     const params = result.status === "fulfilled" && result.value.op === op && result.value.params;
-    return params && primaryInputs(op, params).some(({ name }) => compatibleFile(file, op, name));
+    return params && primaryInputs(op, params).some(({ name }) => files.some((file) => compatibleFile(file, op, name)));
   });
 }
 
