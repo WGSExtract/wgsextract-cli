@@ -24,6 +24,7 @@ import pytest
 from tests.fake_tool_launchers import python_tool
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_tools, run_wgsextract, sam_to_bam
+from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands import _analyze_workflows as wf
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
@@ -106,9 +107,6 @@ if argv[0].startswith("--workspace-lease="):
     argv.pop(0)
 with open(home / "calls.jsonl", "a") as log:
     log.write(json.dumps(argv) + "\\n")
-# The real CLI loads only the selected group; a step must accept every option.
-from wgsextract_cli.cli.parser import build_parser
-build_parser(lazy=True)[0].parse_args(argv)
 while argv[0].startswith("--"):
     argv = argv[2:] if argv[0] in ("--config", "--tmp-dir") else argv[1:]
 name = " ".join(argv[:2]) if argv[0] in ("lineage", "vcf") else argv[0]
@@ -168,8 +166,6 @@ class Run:
 
 
 class FakeSteps:
-    """The child `wgsextract` processes of `analyze comprehensive`."""
-
     def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.home = home
         home.mkdir()
@@ -193,11 +189,19 @@ class FakeSteps:
             sys, "executable", str(python_tool(home / "bin", "python",
                                                _FAKE_WGSEXTRACT.format(home=str(home))))
         )  # fmt: skip
-        # Every annotation's data is installed, and VEP with its cache.
+        parser, _ = build_parser(lazy=True)
+
+        def run_step(command: list[str], **kwargs: Any) -> Any:
+            # Check the real CLI schema without importing it in every fake child.
+            if command[:3] == [sys.executable, "-m", "wgsextract_cli.main"]:
+                start = 4 if command[3].startswith("--workspace-lease=") else 3
+                parser.parse_args(command[start:])
+            return run_command(command, **kwargs)
+
+        monkeypatch.setattr(wf, "run_command", run_step)
         data = home / "data"
         data.mkdir()
         self.config = get_config_path().read_text(encoding="utf-8")
-        # The FASTA is installed; annotation availability comes from config.
         (home / "library").mkdir()
         genomes = home / "library" / "genomes"
         genomes.mkdir()
@@ -215,7 +219,6 @@ class FakeSteps:
         clear_tool_caches()
         self.runs = 0
         self.tables = ""
-        """TOML tables, written after the top-level settings."""
 
     def install_only(self, *annotations: str) -> None:
         """Leave just these annotations' data (and VEP's cache) installed."""
@@ -313,11 +316,9 @@ def test_bam_only_runs_metrics_lineage_calling_then_annotates_both_call_sets(
 
     assert run.code == 0
     assert run.ran == _ALL_STEPS
-    # contract: metrics, lineage and calling read the alignment the user gave.
     assert [c[c.index("--input") + 1] for c in fake.calls[:5]] == [bam] * 5
     assert list(fake.annotated()) == [str(out / "snps.vcf.gz"),
                                       str(out / "indels.vcf.gz")]  # fmt: skip
-    # Annotated per call set in its own work dir; rare + pathogenic kept.
     for base in ("snps", "indels"):
         sig = out / f"significant_snp-indel_{base}.vcf.gz"
         assert ids(sig) == ["rare", "patho"]
@@ -653,7 +654,6 @@ def test_changed_inputs_settings_or_outputs_redo_only_the_steps_they_affect(
     assert run.ran == ["discovery:snp-indel_snps", "discovery:snp-indel_indels"]
     assert fake.calls == []
 
-    # A different input file redoes everything that read it.
     _bam(Path(bam), sample="another sample")
     run = fake.run("--input", bam, "--outdir", str(out),
                    "--confidence-depth", "5", "10")  # fmt: skip
