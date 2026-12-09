@@ -62,6 +62,33 @@ def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
     )
 
 
+@pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="os.open needs dir_fd")
+def test_record_consent_access_records_dir_fd_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "inputs"
+    directory.mkdir()
+    placeholder = directory / "sample.txt"
+    placeholder.write_bytes(b"sample")
+    unrelated = tmp_path / placeholder.name
+    unrelated.write_bytes(b"unrelated")
+    _offline(monkeypatch, placeholder, unrelated)
+    monkeypatch.chdir(tmp_path)
+
+    dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with record_consent_access() as access:
+            fd = os.open(os.fsencode(placeholder.name), os.O_RDONLY, dir_fd=dir_fd)
+            with os.fdopen(fd, "rb") as stream:
+                assert stream.read() == b"sample"
+    finally:
+        os.close(dir_fd)
+
+    assert access.opened_paths == {placeholder.resolve()}
+    with pytest.raises(AssertionError, match="Undisclosed job access"):
+        access.assert_disclosed()
+
+
 def _fasta(folder: Path, name: str, chr1: int) -> Path:
     fasta = folder / name
     fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
@@ -88,30 +115,32 @@ def run_approved_job(
     """Admit ``params`` with online-only files allowed, then run ``body`` in
     the worker as that job: the files admission disclosed, and ``body``'s
     result."""
-    guard = PathGuard([tmp_path])
-    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
-    try:
-        op = find(op_name)
-        submission = manager.prepare_submission(op, params, guard)
-        monkeypatch.setattr(manager, "_pump", lambda: None)
-        snapshot = manager.submit_prepared(
-            op,
-            submission,
-            approved_online_only=submission.require_admissible(
-                allow_online_only=True,
-                online_only_digest=submission.online_only_digest,
-            ),
-        )
-        request = manager._jobs[snapshot.id].worker_request(
-            "lease",
-            tmp_path / "config.toml",
-            False,
-            [str(tmp_path)],
-            None,
-            working_copy_overrides={},
-        )
-    finally:
-        manager.shutdown()
+    with record_consent_access() as admission_access:
+        guard = PathGuard([tmp_path])
+        manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+        try:
+            op = find(op_name)
+            submission = manager.prepare_submission(op, params, guard)
+            monkeypatch.setattr(manager, "_pump", lambda: None)
+            snapshot = manager.submit_prepared(
+                op,
+                submission,
+                approved_online_only=submission.require_admissible(
+                    allow_online_only=True,
+                    online_only_digest=submission.online_only_digest,
+                ),
+            )
+            request = manager._jobs[snapshot.id].worker_request(
+                "lease",
+                tmp_path / "config.toml",
+                False,
+                [str(tmp_path)],
+                None,
+                working_copy_overrides={},
+            )
+        finally:
+            manager.shutdown()
+    admission_access.assert_disclosed(paths=submission.online_only)
     observed: list[object] = []
 
     class _Outcome:

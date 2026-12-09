@@ -1,6 +1,7 @@
 """Observe consent-sensitive Python I/O independently of the job's approval checks.
 
 This does not trace native subprocesses, stat calls, or pre-opened descriptors.
+Descriptor-relative opens are resolved on Linux (procfs) and macOS.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ import os
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
@@ -36,12 +38,30 @@ class ConsentAccess:
 
 _active: ConsentAccess | None = None
 _installed = False
+_open_dir_fd: ContextVar[int | None] = ContextVar("_open_dir_fd", default=None)
+
+
+def _directory_path(dir_fd: int) -> Path:
+    if sys.platform == "darwin":
+        import fcntl
+
+        data = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, bytes(1024))
+        return Path(os.fsdecode(data.split(b"\0", 1)[0]))
+    return Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
 
 
 def _audit_open(event: str, args: tuple[Any, ...]) -> None:
     if _active is None or event != "open" or not isinstance(args[0], (str, bytes)):
         return
     path = Path(os.fsdecode(args[0]))
+    dir_fd = _open_dir_fd.get()
+    if dir_fd is not None and not path.is_absolute():
+        try:
+            path = (_directory_path(dir_fd) / path).resolve()
+        except OSError:
+            # Invalid descriptors and unavailable platform lookups cannot be
+            # resolved. Never attribute these opens to the working directory.
+            return
     if is_cloud_offline_path(path):
         _active.opened_paths.add(path.resolve())
 
@@ -61,6 +81,25 @@ def record_consent_access() -> Iterator[ConsentAccess]:
         _installed = True
     recorder = ConsentAccess()
     putrequest = HTTPConnection.putrequest
+    open_file = os.open
+
+    def open_with_dir_fd(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if dir_fd is None:
+            return open_file(path, flags, mode)
+        # The audit event runs before the open but omits dir_fd. Convert any
+        # path-like object first so its own I/O cannot inherit this descriptor.
+        name = os.fspath(path)
+        token = _open_dir_fd.set(dir_fd)
+        try:
+            return open_file(name, flags, mode, dir_fd=dir_fd)
+        finally:
+            _open_dir_fd.reset(token)
 
     def record_request(
         connection: HTTPConnection, method: str, target: str, **kwargs: Any
@@ -82,9 +121,16 @@ def record_consent_access() -> Iterator[ConsentAccess]:
                 f"{'https' if tls else 'http'}://{authority}{target}"
             )
 
+    supports_dir_fd = os.supports_dir_fd
+    if open_file in supports_dir_fd:
+        supports_dir_fd = supports_dir_fd | {open_with_dir_fd}
     _active = recorder
     try:
-        with patch.object(HTTPConnection, "putrequest", record_request):
+        with (
+            patch.object(HTTPConnection, "putrequest", record_request),
+            patch.object(os, "open", open_with_dir_fd),
+            patch.object(os, "supports_dir_fd", supports_dir_fd),
+        ):
             yield recorder
     finally:
         _active = None
