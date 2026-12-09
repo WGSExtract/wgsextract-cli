@@ -115,23 +115,20 @@
     </header>
     <aside class="notice">
       <Smartphone size={18} aria-hidden="true" />
-      <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
+      <div><strong>{phone.signInTitle}</strong><span>{phone.signInBody}</span></div>
     </aside>
-    <section class="sheet access-notes" aria-labelledby="phone-safeguards">
-      <h2 id="phone-safeguards">{phone.safeguards}</h2>
-      <ul>
-        <li>{phone.connection}</li>
-        <li>{phone.approval}</li>
-        <li>{phone.permissions}</li>
-        <li>{phone.log}</li>
-      </ul>
-    </section>
+    <p class="access-action">
+      <a class="ui-button" href="/next/settings">{phone.openSettings}</a>
+    </p>
   {/if}
 </div>
 
 <style>
   .access-page {
     max-width: 860px;
+  }
+  .access-action {
+    margin-block: 16px 0;
   }
   .heading {
     flex-wrap: wrap;

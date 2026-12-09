@@ -43,6 +43,7 @@ CI_TESTS = (
     "tests/test_ci_codeql_scope_policy.py",
     "tests/test_ci_main_dedupe_policy.py",
     "tests/test_workflow_readiness.py",
+    "tests/test_intel_macos_release_only.py",
     "tests/test_workflow_paths.py",
     SITE_SOURCE_TEST,
     "tests/test_python_size.py",

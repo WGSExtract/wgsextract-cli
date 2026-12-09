@@ -265,7 +265,7 @@ def _genomic_header(path: Path, kind: str) -> str:
 
 
 class OnlineOnlyInputs(NamedTuple):
-    """A submission's Windows online-only inputs, sidecars and the reference
+    """A submission's online-only inputs, sidecars and the reference
     files its worker may use, as ``(field, path)`` pairs.
     ``unconfirmed_references`` are the folders or manifests that left a
     worker's FASTA unknown and its online-only files unnamed."""
@@ -280,7 +280,7 @@ def online_only_input_entries(
     values: Mapping[str, Any],
     guard: PathGuard | None,
 ) -> OnlineOnlyInputs:
-    """Find the Windows online-only inputs, sidecars, and metadata-resolved
+    """Find the online-only inputs, sidecars, and metadata-resolved
     reference dependencies of a submission."""
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if op_name == "vcf/annotate" and values.get("ann_vcf"):
@@ -434,7 +434,7 @@ def online_only_input_paths(
     values: Mapping[str, Any],
     guard: PathGuard | None,
 ) -> tuple[Path, ...]:
-    """Return Windows online-only input files or companion sidecars for a submission."""
+    """Return online-only input files or companion sidecars for a submission."""
     return tuple(
         path
         for _, path in online_only_input_entries(op_name, params, values, guard).entries

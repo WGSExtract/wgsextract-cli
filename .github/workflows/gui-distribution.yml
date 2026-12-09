@@ -36,6 +36,10 @@ jobs:
     with:
       ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.sha }}
       tag: ${{ inputs.tag }}
+      targets: >-
+        ${{ inputs.tag != ''
+        && '["tauri-linux", "tauri-macos-arm64", "tauri-macos-x64", "tauri-windows"]'
+        || '["tauri-linux", "tauri-macos-arm64", "tauri-windows"]' }}
     secrets: inherit
 
   assets:

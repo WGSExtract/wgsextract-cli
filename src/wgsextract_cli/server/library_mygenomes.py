@@ -13,6 +13,7 @@ import os
 import stat
 import sys
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -51,6 +52,22 @@ def canonical_dir(path: Path) -> Path:
     return canonical_library_scope(PathGuard([path])).roots[0]
 
 
+def _dataless_basename(parent: Path, name: str, info: os.stat_result) -> str | None:
+    """Recover the on-disk spelling without opening the file or picking another hard link."""
+    folded = unicodedata.normalize("NFC", name).casefold()
+    matching_name = None
+    with os.scandir(parent) as listing:
+        for entry in listing:
+            if entry.name == name:
+                return name
+            entry_folded = unicodedata.normalize("NFC", entry.name).casefold()
+            if entry_folded == folded and os.path.samestat(
+                info, entry.stat(follow_symlinks=False)
+            ):
+                matching_name = entry.name
+    return matching_name
+
+
 def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
     """Canonical non-symlink local regular file path and stat, or None."""
     raw = os.fspath(path)
@@ -62,7 +79,9 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
         return None
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         return None
-    if sys.platform == "darwin":
+    # F_GETPATH needs an open descriptor; use only directory and stat
+    # metadata for a placeholder so inventory and origin lookup don't hydrate it.
+    if sys.platform == "darwin" and not is_cloud_offline(info):
         try:
             fd = os.open(raw, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
@@ -76,8 +95,15 @@ def canonical_file(path: Path) -> tuple[Path, os.stat_result] | None:
         except OSError:
             return None
     parent = canonical_dir(path.parent)
-    resolved = parent / path.name
     try:
+        name = (
+            _dataless_basename(parent, path.name, info)
+            if sys.platform == "darwin"
+            else path.name
+        )
+        if name is None:
+            return None
+        resolved = parent / name
         check = resolved.lstat()
     except OSError:
         return None
