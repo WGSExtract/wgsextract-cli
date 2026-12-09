@@ -197,6 +197,7 @@ def test_1199_optional_caller_and_router_changes_exercise_integrations(
     [
         ("README.md", False),
         ("gui/app/shared/config.ts", False),
+        ("gui/next/tests/jobs.browser.mjs", False),
         ("src/wgsextract_cli/core/contamination.py", True),
     ],
 )
@@ -217,7 +218,8 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
         "from wgsextract_cli.core import contamination\n", encoding="utf-8"
     )
     (tmp_path / "tests" / "test_server_paths.py").write_text("", encoding="utf-8")
-    (tmp_path / "tests" / "test_command_renames.py").write_text("", encoding="utf-8")
+    for guard in REPOSITORY_GUARD_TESTS:
+        (tmp_path / guard).write_text("", encoding="utf-8")
     git("add", "tests")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
@@ -240,7 +242,7 @@ def test_queue_routes_runtime_to_smoke_without_full_or_optional_suites(
     assert ("tests/test_server_paths.py" in tests) is runtime
     # The merged tree's repository scan runs in the queue suite or the docs job.
     guard_suite = "queue_tests" if runtime else "docs_tests"
-    assert "tests/test_command_renames.py" in json.loads(selected[guard_suite])
+    assert set(REPOSITORY_GUARD_TESTS) <= set(json.loads(selected[guard_suite]))
 
 
 @pytest.mark.skipif(
@@ -825,6 +827,24 @@ def test_2425_gui_test_only_change_runs_retired_command_scan_in_docs_lane() -> N
     assert "tests/test_command_renames.py" in select_tests(paths)
     assert "tests/test_command_renames.py" in docs_test_targets(paths)
     assert {area for area, enabled in routes(paths).items() if enabled} == {"docs"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["gui/next/tests/jobs.browser.mjs", "gui/resources/BuiltinStrings/strings.en.toml"],
+)
+def test_2452_gui_locator_guard_runs_in_required_docs_lane(path: str) -> None:
+    guard = "tests/test_check_test_locators.py"
+    assert guard in select_tests([path])
+    assert guard in docs_test_targets([path])
+    assert {area for area, enabled in routes([path]).items() if enabled} == {"docs"}
+
+
+def test_2452_locator_guard_script_change_runs_in_ci_policy() -> None:
+    paths = ["scripts/check_test_locators.py"]
+    guard = "tests/test_check_test_locators.py"
+    assert guard in ci_test_targets(paths)
+    assert not routes(paths)["cli"]
 
 
 def test_2425_guard_read_does_not_start_cli_lane_for_mixed_docs_diff() -> None:

@@ -77,7 +77,7 @@ test(
     await page.getByLabel("Show", { exact: true }).selectOption("clinvar_plp");
     await page.getByText("Showing 1 of 2 variants.").waitFor();
     await page.getByText("Where each annotation comes from").click();
-    await page.getByText("##fixture_clinvar").waitFor();
+    await page.getByText("##fixture_clinvar").waitFor(); // locator-guard: dynamic — fixture result value
     await page.getByRole("button", { name: "Export TSV" }).click();
     await page.getByText(/Saved 1 rows/).waitFor();
     assert.deepEqual(requests, [

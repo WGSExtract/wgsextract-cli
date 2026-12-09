@@ -94,7 +94,7 @@ test(
       await page.goto(`${url}/next/ancestry/${slugFor(person.id)}/${slugFor(file.id)}`);
       await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
       await page.getByText("Continental", { exact: true }).click();
-      const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) });
+      const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) }); // locator-guard: dynamic — fixture result value
       const first = page.getByRole("rowheader").first();
       const dominant = person.id === "alex" ? "european" : "middle eastern";
       assert.equal((await first.textContent()).trim(), dominant);
@@ -107,7 +107,7 @@ test(
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
       await page.getByText("Regional", { exact: true }).click();
-      const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true });
+      const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true }); // locator-guard: dynamic — fixture result value
       assert.equal(await colourOf(northernEuropean.locator(".ancestry-swatch")), swatch);
       await capture(page, `${person.id}-k12`, directory);
       await page.emulateMedia({ colorScheme: "light" });
@@ -161,7 +161,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   assert.equal(submitted.request().postDataJSON().download, false);
   assert.match(submitted.request().postDataJSON().outdir, /^\/data\/WGSEv6\/ancestry-[a-f0-9-]+$/);
   await page.getByRole("link", { name: "View job" }).waitFor();
-  await page.getByRole("cell", { name: "70%–90%" }).waitFor();
+  await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
   await page.getByText("Synthetic sample result").waitFor();
@@ -187,7 +187,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("button", { name: "Estimate Mixture" }).click();
   await page.getByRole("radio", { name: "Continental" }).press("ArrowRight");
   assert.equal(await page.getByRole("radio", { name: "Regional" }).isChecked(), true);
-  await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
+  await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor(); // locator-guard: dynamic — fixture result value
   await capture(page, "ancestry");
 
   const library = await (await fetch(`${url}/v1/library`)).json();
@@ -265,7 +265,7 @@ test(
     await page.goto(`${url}/next/ancestry/${slugFor("alex")}/${slugFor("kit")}`);
     await page
       .getByRole("row", { name: /fixture component/i })
-      .getByRole("cell", { name: "Fixture population" })
+      .getByRole("cell", { name: "Fixture population" }) // locator-guard: dynamic — fixture result value
       .waitFor();
     assert.equal(await page.getByRole("button", { name: "Use BAM for lineage" }).count(), 0);
     await page.getByRole("link", { name: "Fix the genome" }).click();
@@ -318,9 +318,9 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
   const maternal = page.getByRole("heading", { name: /Maternal line/ }).locator("..");
   await maternal.getByText("No saved lineage result matches this source.").waitFor();
   await maternal.getByRole("button", { name: "Find mtDNA haplogroup" }).click();
-  await maternal.getByText("succeeded", { exact: true }).waitFor();
+  await maternal.getByText("succeeded", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await maternal.getByText("No saved lineage result matches this source.").waitFor();
-  assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0);
+  assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
   assert.equal(await maternal.getByRole("link", { name: "View job" }).getAttribute("href"), `/next/jobs/${id}`);
 });
 
@@ -390,10 +390,10 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
   await result.getByText("Marker: ZS241").waitFor();
   await result.getByText("Few supporting markers").waitFor();
   assert.doesNotMatch(await result.innerText(), /Reported quality|Conflicting markers|Supported by|QC1/);
-  assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0);
+  assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0); // locator-guard: dynamic — fixture filename
   assert.equal(await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).count(), 0);
-  await page.locator("main").getByText("alice", { exact: true }).waitFor();
-  assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0);
+  await page.locator("main").getByText("alice", { exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0); // locator-guard: dynamic — fixture path
 });
 
 test("#2102: prefer attributable Y results and keep a forced call visible", { timeout: 90_000 }, async (t) => {
@@ -519,7 +519,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
     });
   });
   await page.goto(`${url}/next/people/${slugFor("alice")}`, { waitUntil: "domcontentloaded" });
-  await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor();
+  await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor(); // locator-guard: dynamic — fixture result value
   const history = page.getByRole("region", { name: "Ancestry and lineage results" });
   await history.getByText(/Not meaningful: no Y chromosome detected/).waitFor();
   assert.equal(await history.getByRole("link", { name: "View anyway" }).getAttribute("href"), "/next/jobs/old-y");
@@ -555,26 +555,26 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await page.getByText("More options", { exact: true }).click();
   await page.getByRole("combobox", { name: /Bypass the female-sample safeguard/ }).selectOption("true");
   assert.equal((await forced.promise).input, "/data/sample.bam");
-  await page.getByText("Continuing because --force was set.", { exact: true }).waitFor();
+  await page.getByText("Continuing because --force was set.", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   assert.equal(submittedForce, false);
   await page.getByRole("button", { name: "Find Y haplogroup", disabled: false }).click();
   const strip = page.getByRole("region", { name: "Tool actions" });
-  await strip.getByText("I-M253", { exact: true }).waitFor();
+  await strip.getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   const forceNote = "Run with Force (sex check overridden)";
   await strip.getByText(forceNote, { exact: true }).waitFor();
   assert.equal(await strip.getByText(/Not meaningful/).count(), 0);
 
   await page.goto(`${url}/next/people/${slugFor("alice")}`);
-  await history.getByText("I-M253", { exact: true }).waitFor();
+  await history.getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await history.getByText(forceNote, { exact: true }).waitFor();
   await page.goto(`${url}/next/people/${slugFor("dad")}`);
-  await history.getByText("R1b-L21", { exact: true }).waitFor();
+  await history.getByText("R1b-L21", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   assert.equal(await history.getByText(/Not attributed/).count(), 0);
   await page.goto(`${url}/next/`);
   const library = page.getByRole("table", { name: "Library", exact: true });
   const libraryRow = (name) => library.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
-  await libraryRow("Dad").getByText("R1b-L21", { exact: true }).waitFor();
-  await libraryRow("Alice").getByText("I-M253", { exact: true }).waitFor();
+  await libraryRow("Dad").getByText("R1b-L21", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+  await libraryRow("Alice").getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await libraryRow("Alice").getByText(forceNote, { exact: true }).waitFor();
   assert.equal(await library.getByText(/Not attributed/).count(), 0);
   await capture(page, "2102-y-dna-forced");
@@ -708,7 +708,7 @@ test(
     // Guided Ancestry view displays long-form Y haplogroup (R1b1) while links prefer
     // the terminal marker (M-leaf), disclose destination + data before click, and fetch nothing until clicked.
     await page.goto(`${url}/next/ancestry/${slugFor("reginald")}/${slugFor("genome")}`);
-    await page.getByText("R1b1", { exact: true }).waitFor();
+    await page.getByText("R1b1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     const yGroup = page.getByRole("group", { name: "External links for M-leaf" });
     const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
     const yYfull = yGroup.getByRole("button", { name: "Open on YFull" });
@@ -756,7 +756,7 @@ test(
     opened.length = 0;
     await page.goto(`${url}/next/jobs/mt-res`);
     const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
-    await mtSaved.getByText("H1a+152", { exact: true }).waitFor();
+    await mtSaved.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     await mtSaved.getByRole("button", { name: "Open on YFull" }).click();
     await mtSaved.getByRole("button", { name: "Where it’s found (HRAS)" }).click();
     assert.deepEqual(opened, [

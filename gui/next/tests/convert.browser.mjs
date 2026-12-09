@@ -80,19 +80,19 @@ test(
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
     await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();
-    assert.equal(await action.getByText("No usable index.").count(), 0);
+    assert.equal(await action.getByText("No usable index.").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     await action.getByText("New folder under /blocked.").waitFor();
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/elsewhere");
     assert.equal(await convert.isDisabled(), true);
-    await page.getByText("Output is outside allowed folders").waitFor();
+    await page.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/invalid");
-    await page.getByText("The selected settings are invalid").waitFor();
+    await page.getByText("The selected settings are invalid").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
     await page.getByText("Offline estimate unavailable.").waitFor();
-    assert.equal(await page.getByText("Internal service detail").count(), 0);
+    assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
       checks.find((body) => body.op === "reads/subset" && body.params.outdir.startsWith("/unavailable/"))?.params
         .network,
@@ -378,9 +378,9 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("link", { name: "Library", exact: true }).click();
-  assert.equal(await page.getByText("new-output.bam").count(), 0);
+  assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await page.getByText("new-output.bam").waitFor();
+  await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
@@ -600,8 +600,8 @@ test(
       await page.getByText(label, { exact: true }).waitFor();
     }
     await moveButton.click();
-    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor();
-    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor();
+    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
+    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await dialog.getByText(/Don’t overwrite an existing file/).waitFor();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);

@@ -207,7 +207,7 @@ test(
     await main
       .getByRole("heading", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
       .waitFor();
-    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 2. gVCF person sees Generate dFASTA (deep-linked) and NOT YFull upload.
     await page.goto(`${url}/next/people/${gvcfPersonSlug}`);
@@ -221,11 +221,11 @@ test(
 
     await gvcfDfasta.click();
     await page.waitForURL(new RegExp(`/next/tools/diploid-consensus/${gvcfPersonSlug}/${gvcfFileSlug}$`));
-    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor();
+    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 3. RAW-kit-only person sees neither Generate dFASTA nor YFull upload.
     await page.goto(`${url}/next/people/${kitPersonSlug}`);
-    await main.getByRole("heading", { name: "Pat Kit", exact: true }).waitFor();
+    await main.getByRole("heading", { name: "Pat Kit", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(await main.getByRole("link", { name: "Generate dFASTA", exact: true }).count(), 0);
     assert.equal(await main.getByRole("link", { name: "YFull upload", exact: true }).count(), 0);
   }

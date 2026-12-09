@@ -1,0 +1,246 @@
+"""Check literal GUI test locators against current English UI text (Python 3.11+)."""
+
+from __future__ import annotations
+
+import re
+import sys
+from bisect import bisect_right
+from collections.abc import Iterator
+from functools import cache
+from html import unescape
+from itertools import chain
+from pathlib import Path
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGLISH_CATALOGS = (
+    "gui/resources/BuiltinStrings/strings.en.toml",
+    "gui/examples/WGSExtract/strings/strings.en.toml",
+)
+TEST_DIRS = ("gui/next/tests", "gui/app/tests")
+TEST_SUFFIXES = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}
+RENDER_DIRS = ("gui/next/src", "gui/app/web/src/client")
+RENDER_ENTRYPOINTS = (
+    "gui/next/index.html",
+    "gui/app/web/index.html",
+    "gui/app/web/viewer.html",
+)
+METHODS = {"getByRole", "getByText", "getByLabel", "getByPlaceholder"}
+
+# Tokenize just enough to keep comments, quotes and regex punctuation out of
+# locator arguments. Regex literals are recognized in expression-start positions.
+_LITERALS_AND_COMMENTS = (
+    r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+    r"|\"(?:\\[\s\S]|[^\"\\\n])*\"|'(?:\\[\s\S]|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`"
+    r"|(?<=[(:,=\[!&|?;{])\s*/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a-z]*"
+)
+_TOKENS = re.compile(_LITERALS_AND_COMMENTS + r"|[\w$]+|\S")
+_RENDER_LITERALS = re.compile(_LITERALS_AND_COMMENTS)
+_ESCAPE = re.compile(r"\\(u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\s\S])")
+_INTERPOLATION = re.compile(r"\\[\s\S]|(\$\{)")
+_ALLOW = re.compile(r"//[ \t]*locator-guard:[ \t]*dynamic[ \t]+.*\w")
+_CLOSERS = {"(": ")", "[": "]", "{": "}"}
+_ESCAPE_CHARS = dict(zip("bfnrtv0", "\b\f\n\r\t\v\0", strict=True)) | {"\n": ""}
+_PLACEHOLDER = re.compile(r"%\{\w+\}")
+_SVELTE_TEXT = re.compile(r">\s*([^<>{}]+?)\s*</[a-zA-Z]")
+_LOCATOR_ATTRIBUTE = re.compile(r"""\s(?:aria-label|placeholder)\s*=\s*(["'])(.*?)\1""")
+
+
+def _literal(token: str) -> str | None:
+    if len(token) < 2 or token[0] not in "\"'`" or token[-1] != token[0]:
+        return None
+    value = token[1:-1]
+    if token[0] == "`" and any(m[1] for m in _INTERPOLATION.finditer(value)):
+        return None
+
+    def unescape(match: re.Match[str]) -> str:
+        escape = match[1]
+        if len(escape) > 1:
+            return chr(int(escape[1:].strip("{}"), 16))
+        return _ESCAPE_CHARS.get(escape, escape)
+
+    return _ESCAPE.sub(unescape, value)
+
+
+def _parts(tokens: list[str], start: int) -> Iterator[tuple[int, int]]:
+    """Yield half-open spans of top-level arguments or object properties."""
+    closers = [_CLOSERS[tokens[start]]]
+    first = start + 1
+    for position in range(first, len(tokens)):
+        token = tokens[position]
+        if token in _CLOSERS:
+            closers.append(_CLOSERS[token])
+        elif token == closers[-1]:
+            closers.pop()
+            if not closers:
+                if first < position:
+                    yield first, position
+                return
+        elif len(closers) == 1 and token == ",":
+            yield first, position
+            first = position + 1
+
+
+def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
+    """Yield (line, method, literal, exact) for supported calls in JS/TS source."""
+    if not any(method in source for method in METHODS):
+        return
+    line_breaks = [m.start() for m in re.finditer("\n", source)]
+    matches = []
+    allowed_lines = set()
+    for match in _TOKENS.finditer(source):
+        if not match["comment"]:
+            matches.append(match)
+        elif _ALLOW.match(match[0]):
+            allowed_lines.add(bisect_right(line_breaks, match.start()) + 1)
+    tokens = [match[0] for match in matches]
+    locators: list[tuple[int, str, str, bool]] = []
+    allowlisted_on_line: dict[int, int] = {}
+    for index in range(1, len(tokens) - 1):
+        method = tokens[index]
+        if (
+            method not in METHODS
+            or tokens[index - 1] != "."
+            or tokens[index + 1] != "("
+        ):
+            continue
+        args = list(_parts(tokens, index + 1))
+        if not args:
+            continue
+        exact = False
+        literal_at = None
+        if len(args) > 1:
+            start, end = args[1]
+            if tokens[start] == "{" and tokens[end - 1] == "}":
+                for first, last in _parts(tokens, start):
+                    if last - first != 3 or tokens[first + 1] != ":":
+                        continue
+                    key = _literal(tokens[first]) or tokens[first]
+                    if key == "exact":
+                        exact = tokens[first + 2] == "true"
+                    elif key == "name" and method == "getByRole":
+                        literal_at = first + 2
+        first, last = args[0]
+        if method != "getByRole" and last - first == 1:
+            literal_at = first
+        if literal_at is None or (value := _literal(tokens[literal_at])) is None:
+            continue
+        line = bisect_right(line_breaks, matches[literal_at].start()) + 1
+        call_line = bisect_right(line_breaks, matches[index].start()) + 1
+        # A trailing directive applies only to the last literal locator on
+        # the line, not to earlier UI locators in the same chain.
+        for marked in {line, call_line} & allowed_lines:
+            allowlisted_on_line[marked] = len(locators)
+        locators.append((line, method, value, exact))
+    allowlisted = set(allowlisted_on_line.values())
+    for index, locator in enumerate(locators):
+        if index not in allowlisted:
+            yield locator
+
+
+def _string_values(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from _string_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _string_values(child)
+
+
+def _normalize(text: str) -> str:
+    return " ".join(text.replace("\u200b", "").replace("\u00ad", "").split())
+
+
+def _english_text(root: Path) -> Iterator[str]:
+    for catalog in ENGLISH_CATALOGS:
+        with (root / catalog).open("rb") as stream:
+            yield from _string_values(tomllib.load(stream))
+    # Legacy hard-coded text and label fallbacks in UI source, not mockups
+    # or test code. Only catalogues and markup supply single-token strings.
+    entrypoints = (root / path for path in RENDER_ENTRYPOINTS)
+    render_sources = ((root / directory).rglob("*") for directory in RENDER_DIRS)
+    for path in chain(entrypoints, *render_sources):
+        if path.suffix not in {".svelte", ".ts", ".html"} or not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        if path.suffix in {".svelte", ".html"}:
+            source = re.sub(r"<!--[\s\S]*?-->", "", source)
+            yield from (unescape(m[1]) for m in _SVELTE_TEXT.finditer(source))
+            yield from (unescape(m[2]) for m in _LOCATOR_ATTRIBUTE.finditer(source))
+        for match in _RENDER_LITERALS.finditer(source):
+            if (literal := _literal(match[0])) and " " in literal:
+                yield literal
+
+
+def _rendered_templates(english: set[str]) -> Iterator[tuple[str, str]]:
+    for text in sorted(english):
+        parts = _PLACEHOLDER.split(text)
+        if len(parts) == 1:
+            continue
+        # A bare placeholder or punctuation-only separator cannot establish
+        # that any of the locator's words come from current UI text.
+        anchor = max(parts, key=len).strip()
+        if not any(char.isalpha() for char in anchor):
+            continue
+        yield anchor, ".+?".join(re.escape(part) for part in parts)
+
+
+def find_stale_locators(root: Path) -> list[str]:
+    english = {_normalize(text) for text in _english_text(root)}
+    lowercased = {text.lower() for text in english}
+    exact_templates = list(_rendered_templates(english))
+    lowercased_templates = list(_rendered_templates(lowercased))
+    # Normalized locators cannot contain newlines, so a single search cannot
+    # accidentally match across catalogue entries.
+    lowercased_text = "\n".join(lowercased)
+
+    @cache
+    def is_current(literal: str, exact: bool) -> bool:
+        text = _normalize(literal)
+        if not exact:
+            text = text.lower()
+            if text in lowercased_text:
+                return True
+            templates = lowercased_templates
+        else:
+            if text in english:
+                return True
+            templates = exact_templates
+        return any(
+            anchor in text and re.fullmatch(pattern, text)
+            for anchor, pattern in templates
+        )
+
+    findings = []
+    for test_dir in TEST_DIRS:
+        for path in sorted((root / test_dir).rglob("*")):
+            if path.suffix not in TEST_SUFFIXES or not path.is_file():
+                continue
+            source = path.read_text(encoding="utf-8")
+            for line, method, literal, exact in literal_locators(source):
+                if not is_current(literal, exact):
+                    mode = "exact match" if exact else "substring match"
+                    findings.append(
+                        f"{path.relative_to(root).as_posix()}:{line}: {method}({literal!r}): no English {mode}"
+                    )
+    return findings
+
+
+def main() -> int:
+    findings = find_stale_locators(ROOT)
+    if findings:
+        print(
+            "Update stale GUI locators or mark test-data locators with // locator-guard: dynamic and a reason:"
+        )
+        print(*findings, sep="\n")
+    return int(bool(findings))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

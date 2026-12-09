@@ -115,7 +115,7 @@ test(
     // 1. Navigate from Library -> Person -> Ancestry -> Tool -> Job with readable slugs (no # or 64-char hashes).
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personLink = nav.getByRole("link", { name: "Minoo Bassari", exact: true });
+    const personLink = nav.getByRole("link", { name: "Minoo Bassari", exact: true }); // locator-guard: dynamic — fixture person name
     await personLink.waitFor();
     const initialHref = await personLink.getAttribute("href");
     assert.match(initialHref, /^\/next\/people\/minoo-bassari-[0-9a-z]{6}$/);
@@ -123,7 +123,7 @@ test(
     assert.equal(initialHref.includes(personHash), false);
 
     await personLink.click();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
     assert.equal(new URL(page.url()).hash, "");
     assert.equal(await page.title(), "Minoo Bassari · WGS Extract");
@@ -143,7 +143,7 @@ test(
 
     // 3. Browser Back and Forward work across History API entries.
     await page.goBack();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
 
     await page.goBack();
@@ -151,7 +151,7 @@ test(
     assert.equal(new URL(page.url()).pathname, "/next/");
 
     await page.goForward();
-    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, initialHref);
 
     // 4. Short job ID routing & reload on /next/jobs/<8-hex>.
@@ -173,13 +173,13 @@ test(
     // 5. Slug rename stability: old slug resolves by suffix after person is renamed and canonicalizes URL.
     personName = "Minoo K. Bassari";
     await page.goto(`${url}${initialHref}`);
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.waitForFunction(
       (expected) => globalThis.location.pathname === expected,
       `/next/people/minoo-k-bassari-${suffix}`
     );
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/minoo-k-bassari-${suffix}`);
 
     // 6. Privacy switch "Use names in links" hides person/file names in links and persists.
@@ -193,10 +193,10 @@ test(
       true
     );
 
-    const opaquePersonLink = nav.getByRole("link", { name: "Minoo K. Bassari", exact: true });
+    const opaquePersonLink = nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }); // locator-guard: dynamic — fixture person name
     assert.equal(await opaquePersonLink.getAttribute("href"), `/next/people/${suffix}`);
     await opaquePersonLink.click();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
     assert.equal(page.url().toLowerCase().includes("minoo"), false);
     assert.equal(await page.title(), "Person · WGS Extract");
@@ -209,7 +209,7 @@ test(
 
     // Reloading with privacy mode off still resolves the person and keeps the opaque URL and generic title.
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Minoo K. Bassari", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/${suffix}`);
     assert.equal(await page.title(), "Person · WGS Extract");
 
@@ -222,7 +222,7 @@ test(
     await nav.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("checkbox", { name: /Use names in links/ }).check();
     assert.equal(
-      await nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Minoo K. Bassari", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       `/next/people/minoo-k-bassari-${suffix}`
     );
   }
@@ -319,29 +319,29 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
 
     // 1. Formerly colliding 06526368... and 06526369... get distinct opaque suffixes and open the exact right person.
-    const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href");
-    const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href");
+    const minooHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
+    const helenHref = await nav.getByRole("link", { name: "Helen McDonald", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
     assert.notEqual(minooHref, helenHref);
     await page.goto(`${url}${helenHref}`);
-    await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Helen McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // 2. Real 6-char collision pair ("5qwz0y") extends to 7-char unique slugs ("5qwz0yp" & "5qwz0y3").
     assert.equal(
-      await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Alice Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       "/next/people/5qwz0yp"
     );
     assert.equal(
-      await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"),
+      await nav.getByRole("link", { name: "Bob Collide", exact: true }).getAttribute("href"), // locator-guard: dynamic — fixture person name
       "/next/people/5qwz0y3"
     );
-    await nav.getByRole("link", { name: "Bob Collide", exact: true }).click();
-    await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "Bob Collide", exact: true }).click(); // locator-guard: dynamic — fixture person name
+    await page.getByRole("heading", { level: 1, name: "Bob Collide", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // 3. Ambiguous 6-char person link shows ambiguous notice and NEVER selects Alice or Bob.
     await page.goto(`${url}/next/people/5qwz0y`);
     await page.getByText("This link matches more than one item in the library.").waitFor();
-    assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0);
-    assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0);
+    assert.equal(await page.getByRole("heading", { level: 1, name: "Alice Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
+    assert.equal(await page.getByRole("heading", { level: 1, name: "Bob Collide" }).count(), 0); // locator-guard: dynamic — fixture person name
 
     // 4. Colliding job UUIDs link to collision-safe full UUIDs and open the right job.
     await nav.getByRole("link", { name: /^Jobs/ }).click();
@@ -543,7 +543,7 @@ test(
     // Discover the real opaque suffixes via Library links.
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href");
+    const personHref = await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"); // locator-guard: dynamic — fixture person name
     const personSuf = personHref.split("/").pop();
     const assignHref = await page.locator('a[href^="/next/add/file/"]').first().getAttribute("href");
     const unassignedSuf = assignHref.split("/").pop();
@@ -649,10 +649,10 @@ test(
     });
     await page.goto(`${url}/next/`);
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    const personSegment = (await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href"))
+    const personSegment = (await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).getAttribute("href")) // locator-guard: dynamic — fixture person name
       .split("/")
       .pop();
-    await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).click();
+    await nav.getByRole("link", { name: "Minoo Bassari", exact: true }).click(); // locator-guard: dynamic — fixture person name
     const fileSegment = (
       await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href")
     )

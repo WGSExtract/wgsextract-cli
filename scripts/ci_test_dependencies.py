@@ -190,12 +190,13 @@ TOOL_CONFIG_READERS: dict[str, tuple[str, ...]] = {
     "justfile": ("tests/test_command_renames.py",),
 }
 
-# Tests that scan every repository text file, Markdown included. #2386's
-# gui/next/tests/*.ts-only change merged red main because no import or literal
-# input selected the retired-command scan (#2425). The selector must not import
-# their skip rules, so every changed path selects them; without a CLI lane
-# they run in the documentation lane.
-REPOSITORY_GUARD_TESTS = ("tests/test_command_renames.py",)
+# Checks of repository contents rather than imported CLI code. A GUI-test-only
+# change skipped the retired-command scan and merged red main (#2425). Every
+# changed path selects these guards; without a CLI lane they run in the docs lane.
+REPOSITORY_GUARD_TESTS = (
+    "tests/test_check_test_locators.py",
+    "tests/test_command_renames.py",
+)
 
 
 def schema_path(path: str) -> bool:

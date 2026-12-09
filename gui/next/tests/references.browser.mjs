@@ -100,7 +100,7 @@ test("Datasets opens offline and still requires download consent", { timeout: 45
   await page.getByLabel("Replace existing files").check();
   await page.getByRole("button", { name: /Review public examples tagged pacbio/i }).click();
   const consent = page.getByRole("dialog", { name: "Download Public examples tagged pacbio?" });
-  await consent.getByText("fasp://fixtures.invalid", { exact: true }).waitFor();
+  await consent.getByText("fasp://fixtures.invalid", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
   assert.match(await consent.innerText(), /9\.5 GB|whole-genome/i);
   assert.match(await consent.innerText(), /Existing copies and partial downloads/);
   assert.equal(approved, false);
@@ -160,9 +160,9 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
   const data = page.getByRole("table", { name: "Reference data" });
   await data.getByText(/Update available: 1\.0/).waitFor();
   await data.getByText("Needs index", { exact: true }).waitFor();
-  await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor();
+  await data.getByRole("rowheader", { name: "VEP cache" }).getByText("116_GRCh38 · Installed").waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await data.getByText("Manage VEP cache", { exact: true }).click();
-  await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor();
+  await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click();
   await data.locator('a[href="/next/jobs/verify-dbsnp"]').waitFor();
   const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" });
@@ -211,7 +211,7 @@ test("reference checks work on an unindexed FASTA and keep the chosen aligner", 
     return route.fulfill({ json: { job: { id: action } } });
   });
   await page.goto(`${url}/next/references/genomes`);
-  await page.getByText("/fixtures/genomes", { exact: true }).waitFor();
+  await page.getByText("/fixtures/genomes", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   await page.getByRole("button", { name: "Verify custom.fa" }).click();
   const result = page.getByRole("link", { name: "View job result" });
   await result.waitFor();
@@ -297,7 +297,7 @@ test(
     const missingGenome = table.getByRole("row").filter({ hasText: "hs38d1" });
     assert.equal(await missingGenome.count(), 1);
     await missingGenome.getByText("Unknown", { exact: true }).waitFor();
-    const filename = missingGenome.getByText("hs38d1.fa.gz", { exact: true });
+    const filename = missingGenome.getByText("hs38d1.fa.gz", { exact: true }); // locator-guard: dynamic — fixture filename
     assert.equal(await filename.isVisible(), false);
     await missingGenome.locator("summary", { hasText: /^Details$/ }).click();
     await filename.waitFor();
@@ -337,8 +337,8 @@ test(
     await page.getByRole("heading", { name: "Reference data" }).waitFor();
     const dataTable = page.getByRole("table", { name: "Reference data" });
     const clinvar = dataTable.getByRole("row", { name: /ClinVar/ });
-    await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor();
-    await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor();
+    await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
+    await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
     await page.getByText("Offline viewer data", { exact: true }).click();
     const viewerData = page.getByRole("region", { name: "Offline viewer data" });
     await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
@@ -412,7 +412,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   await page.getByText("This download source isn’t supported here.").waitFor();
   assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 0);
   await review.click();
-  await dialog.getByText("https://public.example", { exact: true }).waitFor();
+  await dialog.getByText("https://public.example", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
   await dialog.getByText(library, { exact: true }).waitFor();
   await dialog.getByText(/Unknown. No size request/).waitFor();
   assert.equal(await allow.count(), 0);
@@ -522,7 +522,7 @@ test(
     const table = page.getByRole("table", { name: "Reference genomes" });
     const groupedUse = table.getByText("Used by Reginald and Helen", { exact: true });
     await groupedUse.click();
-    await table.getByText("first.bam · Reginald", { exact: true }).waitFor();
+    await table.getByText("first.bam · Reginald", { exact: true }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     await table.getByText("Used by Sam · single.bam", { exact: true }).waitFor();
     await table.getByText("Needed by Alex · Nebula BAM").waitFor();
     const buildOnly = page.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
@@ -666,8 +666,8 @@ test(
       assert.equal(standalone, 0);
       finish.resolve();
       await original.waitFor({ state: "hidden" });
-      await page.getByRole("region", { name: "History" }).getByText("Original reference interruption").waitFor();
-      await needs.getByText("Unrelated reference interruption").waitFor();
+      await page.getByRole("region", { name: "History" }).getByText("Original reference interruption").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+      await needs.getByText("Unrelated reference interruption").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     } finally {
       finish.resolve();
     }
@@ -835,7 +835,7 @@ test(
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/next/tools/programs");
     assert.equal(await nav.getByRole("link", { name: "Tools", exact: true }).getAttribute("aria-current"), "page");
-    await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Check again: samtools", exact: true }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     await assertMainFits(page);
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -975,7 +975,7 @@ test(
     const bootstrapRow = table.getByRole("row", { name: /Bootstrap support files/ });
     await bootstrapRow.getByRole("button", { name: "Update Bootstrap support files…" }).click();
     const bootstrapDialog = page.getByRole("dialog", { name: "Download Bootstrap support files?" });
-    await bootstrapDialog.getByText("https://fixtures.invalid", { exact: true }).waitFor();
+    await bootstrapDialog.getByText("https://fixtures.invalid", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     assert.equal(downloadCalls.length, 1);
     assert.equal(downloadCalls[0].id, "bootstrap");
     assert.equal(downloadCalls[0].approval, undefined);

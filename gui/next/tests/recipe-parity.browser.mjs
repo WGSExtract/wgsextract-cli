@@ -149,13 +149,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select All" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
-  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
   await formats.getByRole("button", { name: "Select Recommended" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
   await formats.getByRole("button", { name: "Select None" }).click();
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 0);
-  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check();
-  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check();
+  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
   const microEstimate = page.waitForRequest(
     (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
   );
@@ -274,9 +274,13 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       },
     })
   );
-  await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).and(page.locator(":enabled")).waitFor({
-    timeout: 12_000,
-  });
+  await formats
+    .getByRole("checkbox", {
+      name: "AADR · 2M", // locator-guard: dynamic — runtime DNA-test format label
+      exact: true,
+    })
+    .and(page.locator(":enabled"))
+    .waitFor({ timeout: 12_000 });
   await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
 
   // Submitting valid formats locks the form while preserving checked state on the matrix.
@@ -293,9 +297,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
     route.fulfill({ json: { id: "tool-microarray-job", op: "microarray", status: "running" } })
   );
   await start.click();
-  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor();
+  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
   assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
-  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false); // locator-guard: dynamic — runtime DNA-test format label
 });
 
 test(
