@@ -17,6 +17,8 @@ from scripts.ci_impact_backstop import verified_omission
 from scripts.ci_impact_observations import SCHEMA
 from scripts.ci_impact_results import file_results
 
+CI_POLICY = True
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -49,6 +51,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_select_tests",
         "ci_test_cache",
         "ci_test_dependencies",
+        "ci_test_markers",
         "ci_test_tiers",
         "maintainer_git",
     )

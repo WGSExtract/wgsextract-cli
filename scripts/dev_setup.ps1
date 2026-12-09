@@ -62,6 +62,8 @@ if (Test-Path -LiteralPath (Join-Path $Root ".git")) {
     Invoke-Checked pixi @("run", "pre-commit", "install")
     Invoke-Checked git @("config", "merge.generated.name", "Keep generated references until regeneration")
     Invoke-Checked git @("config", "merge.generated.driver", "true")
+    Invoke-Checked git @("config", "merge.builtin-strings.name", "Merge BuiltinStrings by key")
+    Invoke-Checked git @("config", "merge.builtin-strings.driver", "pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py %O %A %B")
 }
 
 Step "Checking the CLI and its tools"

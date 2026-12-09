@@ -99,6 +99,7 @@ def test_1046_changed_resource_paths_retain_live_pr_behavior_checks(
     assert '--live-tests-base "$BASE_SHA"' in step
 
 
+CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
@@ -723,7 +724,6 @@ class QueueServer(GitHub):
 
 def test_1373_only_runs_of_deleted_queue_refs_are_cancelled() -> None:
     live, stale = f"{QUEUE}2-b", f"{QUEUE}1-a"
-    # Run 1 is this run; run 4 is not a queue run.
     server = QueueServer(
         [f"{QUEUE}3-c", live], {1: f"{QUEUE}3-c", 2: live, 3: stale, 4: "main"}
     )

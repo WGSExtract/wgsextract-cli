@@ -16,6 +16,8 @@ from scripts.ci_bugfix_policy import (
     parse_no_regression_reason,
 )
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 
 

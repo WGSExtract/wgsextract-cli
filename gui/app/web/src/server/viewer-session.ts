@@ -5,6 +5,7 @@ import type { LibraryViewerSession } from "../../../shared/genome-viewer.js";
 import { localViewerLocus, ViewerFileError } from "../../../shared/genome-viewer.js";
 import { rcrsContig, type ViewerBuild } from "../../../shared/viewer-rows.js";
 import { loadBundleState } from "./bundle-state.js";
+import { requestOnlineOnlyChecker } from "./cloud-offline.js";
 import { parseConfigToml } from "./config-toml.js";
 import { errnoCode, HttpError } from "./errors.js";
 import { findConfigEditorControl } from "./manifest-lookup.js";
@@ -219,7 +220,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     // auto-discovered optional tables, annotation tracks or added tracks.
     const optionalOnlineOnlyOptions = {
         allowOnlineOnly: false,
-        checkOnlineOnly: context.isOnlineOnlyPath,
+        checkOnlineOnly: requestOnlineOnlyChecker(context.isOnlineOnlyPath),
     };
     const genes = await installedViewerGenes(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
     const cytobands = await installedViewerCytobands(fasta, library.referenceRoot, optionalOnlineOnlyOptions);

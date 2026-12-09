@@ -3,6 +3,8 @@ from pathlib import Path
 
 import yaml
 
+CI_POLICY = True
+
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 

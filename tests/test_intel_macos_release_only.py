@@ -8,6 +8,8 @@ import yaml
 from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_condition
 from tests.test_workflow_readiness import render_workflow_expressions
 
+CI_POLICY = True
+
 
 def render_matrix_array(expression: str, context: dict[str, str]) -> list:
     expression = " ".join(expression.splitlines())

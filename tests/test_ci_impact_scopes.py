@@ -12,6 +12,8 @@ from scripts.ci_impact_diff import git_blob, impact_diff
 from scripts.ci_impact_observations import read_observations
 from scripts.ci_impact_scopes import changed_scopes, module_scopes, shadow_candidates
 
+CI_POLICY = True
+
 
 def test_nested_edit_does_not_select_the_enclosing_function() -> None:
     before = b"""\

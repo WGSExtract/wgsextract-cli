@@ -16,11 +16,11 @@ if __package__ in {None, ""}:
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
-from scripts.ci_repository_paths import head_ci_tests, violations  # noqa: E402
+from scripts.ci_repository_paths import git_ci_policy_tests, violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
-    CI_TESTS,
     SMOKE_TESTS,
     ci_path,
+    ci_policy_tests,
     ci_test_targets,
     os_selection,
     package_smoke_required,
@@ -31,7 +31,6 @@ from scripts.ci_test_dependencies import (  # noqa: E402
     DOCS_ONLY_SCRIPTS,
     DOCS_TEST_MODULES,
     GENERATED_DOCS,
-    REPOSITORY_GUARD_TESTS,
     ROOT,
     SITE_SOURCE_VALIDATORS,
     docs_test_targets,
@@ -93,11 +92,13 @@ def setup_checks(paths: list[str]) -> bool:
     )
 
 
-def queue_windows_required(paths: list[str]) -> bool:
+def queue_windows_required(
+    paths: list[str], removed_ci_tests: frozenset[str] = frozenset()
+) -> bool:
     """Code and uncertain runtime inputs require Windows, even without consumers."""
     return any(
         not path.endswith(".md")
-        and not ci_path(path)
+        and not ci_path(path, removed_ci_tests)
         and path not in GENERATED_DOCS
         and path not in DOCS_ONLY_SCRIPTS
         and path not in DOCS_TEST_MODULES
@@ -107,10 +108,14 @@ def queue_windows_required(paths: list[str]) -> bool:
 
 
 def queue_runners(
-    paths: list[str], lanes: dict[str, list[str] | str], *, cli: bool
+    paths: list[str],
+    lanes: dict[str, list[str] | str],
+    *,
+    cli: bool,
+    removed_ci_tests: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Keep the queue's broad merge checks to Linux and relevant Windows code."""
-    runtime = cli or queue_windows_required(paths)
+    runtime = cli or queue_windows_required(paths, removed_ci_tests)
     return [
         runner
         for lane, runner in (("ubuntu", "ubuntu-latest"), ("windows", "windows-latest"))
@@ -136,11 +141,20 @@ def queue_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str
 
 
 def ready_optional_tests(
-    paths: list[str], affected: list[str] | str, *, repository: Path = ROOT
+    paths: list[str],
+    affected: list[str] | str,
+    *,
+    repository: Path = ROOT,
+    removed_ci_tests: frozenset[str] = frozenset(),
 ) -> list[str]:
     return routed_suites(
         paths,
-        select_tests(paths, repository=repository, known_only=True)
+        select_tests(
+            paths,
+            repository=repository,
+            known_only=True,
+            removed_ci_tests=removed_ci_tests,
+        )
         if affected == "all"
         else affected,
         repository=repository,
@@ -173,13 +187,17 @@ def routes(
     *,
     draft: bool = False,
     repository: Path = ROOT,
+    removed_ci_tests: frozenset[str] = frozenset(),
 ) -> dict[str, bool]:
     result = dict.fromkeys(
         ("cli", "docs", "native", "site", "fast", "draft_cli"), False
     )
-    policy_tests = set(ci_test_targets(paths, repository=repository))
+    policy_tests = set(
+        ci_test_targets(paths, repository=repository, removed_ci_tests=removed_ci_tests)
+    )
+    guards = set(repository_guard_targets(paths, repository=repository))
     for path in paths:
-        if ci_path(path):
+        if ci_path(path, removed_ci_tests, repository=repository):
             continue
         if path.endswith(".md") or path in GENERATED_DOCS:
             continue
@@ -196,9 +214,7 @@ def routes(
             )
         )
         # Non-Markdown test inputs still take precedence over area exclusions.
-        uncovered = (
-            readers - DOCS_TEST_MODULES - policy_tests - set(REPOSITORY_GUARD_TESTS)
-        )
+        uncovered = readers - DOCS_TEST_MODULES - policy_tests - guards
         if uncovered or (path.endswith(".py") and not docs_python):
             result["cli"] = True
         if (
@@ -219,13 +235,15 @@ def routes(
             continue
         # Unknown paths deliberately fail open to the full CLI matrix.
         result["cli"] = True
-    tests = select_tests(paths, repository=repository)
+    tests = select_tests(
+        paths, repository=repository, removed_ci_tests=removed_ci_tests
+    )
     covered = policy_tests | {
         target.split("::")[0]
         for target in documentation_targets(paths, tests, repository=repository)
     }
     # Every change selects the repository guards; alone they need no CLI lane.
-    product = set(tests) - set(REPOSITORY_GUARD_TESTS) if tests != "all" else set()
+    product = set(tests) - guards if tests != "all" else set()
     result["cli"] = (
         tests == "all" or bool(product) and (result["cli"] or bool(product - covered))
     )
@@ -242,6 +260,27 @@ def routes(
         else []
     ) or (site_validation(paths) and not result["site"])
     return result
+
+
+def changed_entries(base: str, head: str) -> list[tuple[str, str]]:
+    changed = subprocess.check_output(
+        ["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...{head}", "--"]
+    )
+    fields = changed.decode().rstrip("\0").split("\0") if changed else []
+    return list(zip(fields[::2], fields[1::2], strict=True))
+
+
+def removed_ci_policy_tests(
+    base: str, head: str, entries: list[tuple[str, str]]
+) -> frozenset[str]:
+    # A removal retains its policy lane even though the current tree has no marker.
+    removed_paths = [path for status, path in entries if status == "D"]
+    if not removed_paths:
+        return frozenset()
+    merge_base = subprocess.check_output(
+        ["git", "merge-base", base, head], text=True
+    ).strip()
+    return git_ci_policy_tests(merge_base, removed_paths)
 
 
 def main() -> None:
@@ -262,30 +301,19 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    changed = subprocess.check_output(
-        [
-            "git",
-            "diff",
-            "--name-status",
-            "--no-renames",
-            "-z",
-            f"{args.base}...{args.head}",
-            "--",
-        ]
-    )
-    fields = changed.decode().rstrip("\0").split("\0") if changed else []
-    entries = list(zip(fields[::2], fields[1::2], strict=True))
+    entries = changed_entries(args.base, args.head)
     paths = [path for _, path in entries]
-    # The trusted ready router runs main's code, so read the head's registry as
-    # data; an unparseable registry keeps main's (fail closed).
-    head_registry = head_ci_tests(args.head) if args.ready else None
-    registry = CI_TESTS if head_registry is None else head_registry
-    if problems := violations(
-        [path for status, path in entries if status != "D"], registry
-    ):
+    live_paths = [path for status, path in entries if status != "D"]
+    # Ready routing may execute from a different tree than the PR head. Check
+    # the head's declarations as data, without importing its test modules.
+    registry = (
+        git_ci_policy_tests(args.head, live_paths) if args.ready else ci_policy_tests()
+    )
+    if problems := violations(live_paths, registry):
         parser.exit(1, "\n".join(problems) + "\n")
-    selected = routes(paths, draft=args.draft)
-    affected_tests = select_tests(paths)
+    removed_ci_tests = removed_ci_policy_tests(args.base, args.head, entries)
+    selected = routes(paths, draft=args.draft, removed_ci_tests=removed_ci_tests)
+    affected_tests = select_tests(paths, removed_ci_tests=removed_ci_tests)
     tests = affected_tests
     moves = None if args.queue else select_moves(args.base, args.head)
     if moves is not None:
@@ -293,11 +321,11 @@ def main() -> None:
         # docs_tests, so keep repository-wide guards explicitly (#2425).
         tests = sorted({*moves.tests, *repository_guard_targets(paths)})
     if args.ready:
-        tests = ready_test_selection(paths, tests)
+        tests = ready_test_selection(paths, tests, removed_ci_tests=removed_ci_tests)
     if args.print_tests:
         print(tests if isinstance(tests, str) else json.dumps(tests))
         return
-    ci_tests = ci_test_targets(paths)
+    ci_tests = ci_test_targets(paths, removed_ci_tests=removed_ci_tests)
     output = "".join(f"{key}={str(value).lower()}\n" for key, value in selected.items())
     output += f"setup_checks={str(setup_checks(paths)).lower()}\n"
     package_smoke = False if args.draft else package_smoke_required(paths)
@@ -306,7 +334,9 @@ def main() -> None:
     optional = []
     if not args.draft and not args.queue:
         optional = (
-            ready_optional_tests(paths, affected_tests)
+            ready_optional_tests(
+                paths, affected_tests, removed_ci_tests=removed_ci_tests
+            )
             if args.ready
             else routed_suites(paths, affected_tests)
         )
@@ -327,7 +357,13 @@ def main() -> None:
     )
     output += "tests=" + (tests if isinstance(tests, str) else json.dumps(tests)) + "\n"
     lanes = os_selection(paths, tests, cli=selected["cli"])
-    runners = queue_runners(paths, lanes, cli=selected["cli"]) if args.queue else []
+    runners = (
+        queue_runners(
+            paths, lanes, cli=selected["cli"], removed_ci_tests=removed_ci_tests
+        )
+        if args.queue
+        else []
+    )
     output += f"queue_runners={json.dumps(runners)}\n"
     queue_tests = queue_test_targets(paths) if runners else []
     output += f"queue_tests={json.dumps(queue_tests)}\n"
@@ -347,7 +383,7 @@ def main() -> None:
             + "\n"
         )
         output += f"{os}_smoke={str(not selected['cli'] and bool(targets)).lower()}\n"
-    ci = bool(ci_tests) or any(ci_path(path) for path in paths)
+    ci = bool(ci_tests) or any(ci_path(path, removed_ci_tests) for path in paths)
     output += f"ci={str(ci).lower()}\n"
     output += "ci_tests=" + json.dumps(ci_tests) + "\n"
     output += (

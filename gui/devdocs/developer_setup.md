@@ -247,6 +247,11 @@ The duplication check looks for matching blocks of at least 25 lines and
 To omit the one-time formatting commit from blame locally, run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` from the repository root.
 
+For adjacent additions to `resources/BuiltinStrings`, use the optional local
+[key-aware locale merge driver](../../docs/developer_setup.md#merging-builtinstrings-locale-tables-locally)
+registered by the root `just setup`. This does not change how the app loads
+translations or how CI validates them.
+
 ### Next UI browser tests
 
 Run these from `gui/next/` after `npm ci`:
