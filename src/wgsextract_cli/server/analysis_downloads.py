@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
@@ -420,11 +421,14 @@ def analysis_licences(params: Params) -> list[str]:
     if isinstance(params, MicroarrayLiftoverParams):
         _, chains = _liftover_chains(params)
         chain_terms: list[str] = []
-        if any(
-            "hgdownload.soe.ucsc.edu" in url for chain in chains for url in chain.urls
-        ):
+        hosts = {urlsplit(url).hostname or "" for chain in chains for url in chain.urls}
+        if "hgdownload.soe.ucsc.edu" in hosts:
             chain_terms.append(_UCSC_CHAIN_LICENCE)
-        if any("human-pangenomics" in url for chain in chains for url in chain.urls):
+        if any(
+            urlsplit(url).path.startswith("/human-pangenomics/")
+            for chain in chains
+            for url in chain.urls
+        ):
             chain_terms.append(_T2T_CHAIN_LICENCE)
         return chain_terms
     return []
