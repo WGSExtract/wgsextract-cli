@@ -6,7 +6,7 @@
   import { readOperations, type Operation } from "./api.ts";
   import { operationLabels } from "./catalog.ts";
   import { recipeFor, scoresOp } from "./recipes.ts";
-  import { fileInferenceKey, opForFile } from "./context.ts";
+  import { fileInferenceKey, opForFiles } from "./context.ts";
   import type { Library } from "../library.ts";
   import type { Job, JobsApi } from "../jobs/api.ts";
   import { operationLabel } from "../jobs/details.ts";
@@ -131,7 +131,7 @@
     if (key === undefined || !file) return;
     const ops = offered;
     const inference = new AbortController();
-    void opForFile(ops, file, inference.signal).then((op) => {
+    void opForFiles(ops, [file], inference.signal).then((op) => {
       if (!inference.signal.aborted) inferred = { key, ops, op };
     });
     return () => inference.abort();

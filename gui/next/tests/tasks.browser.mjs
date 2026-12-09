@@ -38,6 +38,10 @@ const ops = [
   job("vcf/clinvar"),
   job("methylation/pileup"),
   job("reads/basecall"),
+  job("reads/realign"),
+  { op: "reads/align", kind: "job", params: { required: ["r1"], properties: { r1: path, r2: path } } },
+  job("health/paralogs"),
+  job("health/target-cnv"),
   {
     op: "reads/merge",
     kind: "job",
@@ -324,6 +328,79 @@ test("#2301: a microarray link uses its file instead of another eligible source"
   );
   await source.getByText("helen.vcf.gz", { exact: true }).waitFor();
 });
+
+test("#2470: changing a file-linked microarray source survives reload", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const vcf = helen.files[0];
+  const page = await openDesktop(browser, {
+    people: [{ ...gordon, files: [gordon.files[0], vcf] }],
+    useNamesInLinks: true,
+  });
+  const taskUrl = `${url}/next/task/microarray/${gordonSlug}`;
+  const source = page.getByRole("region", { name: "Source file" });
+  await page.goto(`${taskUrl}/${cramSlug}`);
+  await source.getByText("gordon.cram", { exact: true }).waitFor();
+  await source.getByText("Change source", { exact: true }).click();
+  await source.getByRole("radio", { name: `VCF · ${vcf.name}`, exact: true }).click();
+  await page.waitForURL(`${taskUrl}/helen-vcf-gz-${slugFor(vcf.id)}`);
+  await page.reload();
+  await source.getByText(vcf.name, { exact: true }).waitFor();
+});
+
+test("#2470: a FASTQ-pair-only person opens Align without a file selected", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const files = [1, 2].map((mate) => ({
+    id: `read-${mate}`,
+    name: `gordon_R${mate}.fastq.gz`,
+    location: `/fixture/gordon_R${mate}.fastq.gz`,
+    kind: "FASTQ",
+    size_bytes: 4096,
+    status: "ready",
+  }));
+  const page = await openDesktop(browser, { people: [{ ...gordon, files }], useNamesInLinks: true });
+  await page.goto(`${url}/next/people/${gordonSlug}`);
+  const task = page.getByRole("link", { name: "Align to a reference", exact: true });
+  await task.click();
+  await page.waitForURL(`${url}/next/task/align/${gordonSlug}`);
+  const parts = page.getByRole("navigation", { name: "Choose what to do" });
+  const align = parts.getByRole("link", { name: "Align FASTQ", exact: true });
+  const source = page.getByRole("region", { name: "Source", exact: true });
+  const libraryFile = source.getByRole("combobox", { name: "Library file", exact: true });
+  await libraryFile.waitFor();
+  assert.equal(await align.getAttribute("aria-current"), "page");
+  assert.equal(await libraryFile.inputValue(), "");
+  for (const file of files) {
+    assert.equal(await libraryFile.getByRole("option", { name: `${gordon.name} · ${file.name} (FASTQ)` }).count(), 1);
+  }
+
+  const realign = parts.getByRole("link", { name: "Realign", exact: true });
+  await realign.click();
+  await page.waitForURL(`${url}/next/task/align/${gordonSlug}?tool=realign`);
+  assert.equal(await realign.getAttribute("aria-current"), "page");
+});
+
+test(
+  "#2470: file-scoped paralog and targeted CNV operations select BAM and CRAM sources",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const cram = gordon.files[0];
+    const bam = { ...cram, id: "file-bam", kind: "BAM", name: "gordon.bam", location: "/fixture/gordon.bam" };
+    const page = await openDesktop(browser, { people: [{ ...gordon, files: [bam, cram] }] });
+    const source = page.getByRole("region", { name: "Source", exact: true });
+    for (const op of ["health/paralogs", "health/target-cnv"]) {
+      for (const file of [bam, cram]) {
+        await page.goto(`${url}/next/task/gene-typing/${gordonSlug}/${slugFor(file.id)}?op=${encodeURIComponent(op)}`);
+        await source.getByText(file.name, { exact: true }).waitFor();
+        await source.getByRole("button", { name: "Change", exact: true }).click();
+        assert.equal(await source.getByRole("combobox", { name: "Library file", exact: true }).inputValue(), file.id);
+      }
+    }
+  }
+);
 
 test(
   "#2301: a file chooses a part by declared inputs but does not override explicit parts",

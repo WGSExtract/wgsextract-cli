@@ -12,7 +12,7 @@
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
   import { defaultTool, geneHref, taskHref, tasksHref } from "./routes.ts";
-  import { partForFile, taskParts, type ToolContext } from "./task-tools.ts";
+  import { partForFiles, taskParts, type ToolContext } from "./task-tools.ts";
   import { taskText as t } from "./text.ts";
 
   let {
@@ -68,21 +68,23 @@
       parts.length > 1 &&
       (!guidedKind || optionsOpen) &&
       (!task?.health || healthTasks.acknowledged)
-      ? preselected
+      ? fileSlug
+        ? preselected && [preselected]
+        : person?.files
       : undefined
   );
-  const inferKey = $derived(infer && fileInferenceKey(infer));
+  const inferKey = $derived(infer?.length ? JSON.stringify(infer.map(fileInferenceKey)) : undefined);
   let inferred = $state.raw<{ key: string; parts: typeof parts; part?: (typeof parts)[number] }>();
   const inferring = $derived(inferKey !== undefined && (inferred?.key !== inferKey || inferred.parts !== parts));
   const active = $derived(explicit ?? (requested ? undefined : (inferKey && inferred?.part) || parts[0]));
 
   $effect(() => {
     const key = inferKey;
-    const file = untrack(() => infer);
-    if (key === undefined || !file) return;
+    const files = untrack(() => infer);
+    if (key === undefined || !files) return;
     const candidates = parts;
     const scope = new AbortController();
-    void partForFile(candidates, file, scope.signal).then((part) => {
+    void partForFiles(candidates, files, scope.signal).then((part) => {
       if (!scope.signal.aborted) inferred = { key, parts: candidates, part };
     });
     return () => scope.abort();
@@ -97,7 +99,7 @@
     if (!task) return tasksHref();
     return taskHref(task.id, {
       ...segments,
-      tool: !fileSlug && slug === defaultTool(task) ? undefined : slug,
+      tool: slug === defaultTool(task, segments) ? undefined : slug,
       op,
       callers: matrix ? "several" : undefined,
     });

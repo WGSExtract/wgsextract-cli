@@ -28,6 +28,7 @@
     type DnaSubmission,
   } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { navigate } from "../router.ts";
   import { taskHref } from "../tasks/routes.ts";
   import "./guided.css";
 
@@ -63,7 +64,7 @@
   );
   const usableFiles = $derived(selectableFiles.filter((file) => !file.compressed_copy_id && !fileIssue(file)));
   const initialInput = untrack(() =>
-    fileId ? (usableFiles.find((file) => file.id === fileId)?.path ?? "") : (sources.get(formKey) ?? "")
+    fileId ? (selectableFiles.find((file) => file.id === fileId)?.path ?? "") : (sources.get(formKey) ?? "")
   );
   let input = $state(initialInput);
   let options = $state<DnaExportOptions>(
@@ -153,6 +154,12 @@
     input = path;
     sources.set(formKey, path);
     options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
+  }
+
+  function chooseInput(path: string) {
+    setInput(path);
+    const file = fileId && selectableFiles.find((item) => item.path === path);
+    if (person && file && file.id !== fileId) navigate(taskHref("microarray", { person, file }));
   }
 
   $effect(() => {
@@ -284,7 +291,7 @@
       </p>{/if}
     <SourceField
       person={sourcePerson}
-      bind:input={() => input, setInput}
+      bind:input={() => input, chooseInput}
       accepts={acceptsDna}
       hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
       manualHref={taskHref("microarray")}
