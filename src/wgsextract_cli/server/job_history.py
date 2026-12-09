@@ -876,6 +876,24 @@ def _wait_condition(
         lock.wait(remaining)
 
 
+def _wait_for_removable(
+    manager: JobManager, job_ids: list[str], deadline: float
+) -> None:
+    retryable = manager._unsaved.keys() & job_ids
+
+    def busy() -> bool:
+        # If a save is in flight when removal starts, give it a chance to
+        # succeed before requesting a retry. Request at most one per job.
+        ready = (retryable & manager._unsaved.keys()) - manager._saving
+        if ready:
+            retryable.difference_update(ready)
+            manager._save_requested = True
+            manager._lock.notify_all()
+        return any(_is_busy(manager, job_id) for job_id in job_ids)
+
+    _wait_condition(manager._lock, busy, deadline)
+
+
 def _prepare_removal_targets(
     manager: JobManager,
     job_ids: list[str] | None,
@@ -943,17 +961,7 @@ def remove_job_history(
             if not reserved:
                 return []
             manager._removing.update(reserved)
-            if any(
-                job_id in manager._unsaved and job_id not in manager._saving
-                for job_id in reserved
-            ):
-                manager._save_requested = True
-                manager._lock.notify_all()
-            _wait_condition(
-                manager._lock,
-                lambda: any(_is_busy(manager, job_id) for job_id in reserved),
-                deadline,
-            )
+            _wait_for_removable(manager, reserved, deadline)
             if all_finished:
                 newly_active = [
                     job_id for job_id in reserved if _is_active(manager, job_id)

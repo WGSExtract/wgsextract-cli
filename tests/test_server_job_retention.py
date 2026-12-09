@@ -7,9 +7,11 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from time import monotonic
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -716,17 +718,11 @@ def test_2203_remove_history_refuses_active_jobs_and_clears_only_finished(
         status, running = client.request(
             "POST", "/ops/qc/fake-data", {"outdir": str(out_running)}
         )
-        assert status == 202
+        assert status == 202 and running["status"] == "running"
         status, queued = client.request(
             "POST", "/ops/qc/fake-data", {"outdir": str(out_queued)}
         )
         assert status == 202 and queued["status"] == "queued"
-
-        # Wait until the first job has entered running state.
-        deadline_job = client.request("GET", f"/jobs/{running['id']}")[1]
-        while deadline_job["status"] == "queued":
-            deadline_job = client.request("GET", f"/jobs/{running['id']}?wait=0.05")[1]
-        assert deadline_job["status"] == "running"
 
         # Single removal refuses running and queued jobs (including case variants).
         for active_id in (running["id"], running["id"].upper(), queued["id"]):
@@ -1039,7 +1035,31 @@ def test_2203_bulk_history_removal_uses_indexed_batch_queries(
 def test_2203_remove_history_waits_for_terminal_save_and_preserves_unsaved_on_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_save_record = save_record
+    def start_waiting_removal(
+        pool: ThreadPoolExecutor, manager: JobManager, job_id: str
+    ) -> Future[list[str]]:
+        waiting = Event()
+        sampled_deadline = False
+
+        def observe_wait() -> float:
+            nonlocal sampled_deadline
+            # After computing the deadline, removal only reads the clock if busy.
+            if sampled_deadline:
+                waiting.set()
+            sampled_deadline = True
+            return monotonic()
+
+        def remove() -> list[str]:
+            with monkeypatch.context() as patches:
+                patches.setattr(
+                    job_history, "time", SimpleNamespace(monotonic=observe_wait)
+                )
+                return manager.remove_history([job_id], strict=True)
+
+        removal = pool.submit(remove)
+        assert waiting.wait(5)
+        assert not removal.done()
+        return removal
 
     # Part 1: removal waits for delayed terminal publication before deleting.
     delayed_dir = tmp_path / "delayed" / "jobs"
@@ -1049,7 +1069,7 @@ def test_2203_remove_history_waits_for_terminal_save_and_preserves_unsaved_on_ti
         if directory == delayed_dir and record.get("status") in FINISHED:
             terminal_started.set()
             assert allow_terminal.wait(10)
-        real_save_record(directory, record)
+        save_record(directory, record)
 
     monkeypatch.setattr(job_history, "save_record", delayed_save)
     manager = JobManager(delayed_dir, config_path=None)
@@ -1061,12 +1081,7 @@ def test_2203_remove_history_waits_for_terminal_save_and_preserves_unsaved_on_ti
             assert terminal_started.wait(10)
             on_disk = read_record(delayed_dir / f"{job.id}.json")
             assert on_disk is not None and not on_disk.done
-            removal = pool.submit(manager.remove_history, [job.id], strict=True)
-            with manager._lock:
-                assert manager._lock.wait_for(
-                    lambda: job.id in manager._removing, timeout=5
-                )
-            assert not removal.done()
+            removal = start_waiting_removal(pool, manager, job.id)
             allow_terminal.set()
             assert removal.result(timeout=5) == [job.id]
             assert not (delayed_dir / f"{job.id}.json").exists()
@@ -1081,57 +1096,67 @@ def test_2203_remove_history_waits_for_terminal_save_and_preserves_unsaved_on_ti
     finally:
         restarted.shutdown()
 
-    # Part 2: persistent save failure returns job_busy and keeps _unsaved;
-    # once saving recovers, a retry publishes and removes cleanly.
+    # Part 2: save failure returns job_busy and keeps the unsaved job. The next
+    # removal starts while the first removal's failed write is still in flight.
     failed_dir = tmp_path / "failed" / "jobs"
-    fail_terminal = True
-    failed_once = Event()
+    failed_once, retry_started, allow_failed_retry, recovered = (
+        Event() for _ in range(4)
+    )
 
-    def flaky_save(directory: Path, record: dict[str, Any]) -> None:
-        if (
-            directory == failed_dir
-            and record.get("status") in FINISHED
-            and fail_terminal
-        ):
-            failed_once.set()
-            raise OSError("simulated disk full")
-        real_save_record(directory, record)
+    def fail_two_saves(directory: Path, record: dict[str, Any]) -> None:
+        terminal = directory == failed_dir and record.get("status") in FINISHED
+        if terminal:
+            if not failed_once.is_set():
+                failed_once.set()
+                raise OSError("simulated disk full")
+            if not retry_started.is_set():
+                retry_started.set()
+                assert allow_failed_retry.wait(10)
+                raise OSError("simulated disk full")
+        save_record(directory, record)
+        if terminal:
+            recovered.set()
 
-    monkeypatch.setattr(job_history, "save_record", flaky_save)
-    monkeypatch.setattr(job_history, "REMOVE_BUSY_TIMEOUT_SECONDS", 0.15)
+    monkeypatch.setattr(job_history, "save_record", fail_two_saves)
     manager = JobManager(failed_dir, config_path=None)
-    try:
-        job = manager.submit(
-            find("example-genome/list"), {"target_root": str(tmp_path)}
-        )
-        done = manager.wait(job.id, 15)
-        assert done is not None and done.status == "succeeded"
-        assert failed_once.wait(10)
-        with manager._lock:
-            assert manager._lock.wait_for(
-                lambda: job.id not in manager._saving, timeout=5
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            job = manager.submit(
+                find("example-genome/list"), {"target_root": str(tmp_path)}
             )
-            assert job.id in manager._unsaved
+            assert failed_once.wait(10)
+            with manager._lock:
+                assert manager._lock.wait_for(
+                    lambda: job.id not in manager._saving, timeout=5
+                )
+                assert job.id in manager._unsaved
 
-        on_disk = read_record(failed_dir / f"{job.id}.json")
-        assert on_disk is not None and not on_disk.done
+            # Expire the first removal after it requests a retry, without sleeping.
+            ticks = iter((0.0, job_history.REMOVE_BUSY_TIMEOUT_SECONDS))
+            with monkeypatch.context() as patches:
+                patches.setattr(
+                    job_history, "time", SimpleNamespace(monotonic=ticks.__next__)
+                )
+                with pytest.raises(RequestError) as busy_err:
+                    manager.remove_history([job.id], strict=True)
+            assert (busy_err.value.status, busy_err.value.code) == (409, "job_busy")
+            with manager._lock:
+                assert job.id in manager._unsaved
+            retained = manager.get(job.id)
+            assert retained is not None and retained.status == "succeeded"
+            on_disk = read_record(failed_dir / f"{job.id}.json")
+            assert on_disk is not None and not on_disk.done
 
-        with pytest.raises(RequestError) as busy_err:
-            manager.remove_history([job.id], strict=True)
-        assert (busy_err.value.status, busy_err.value.code) == (409, "job_busy")
-        with manager._lock:
-            assert job.id in manager._unsaved
-        assert manager.get(job.id) is not None
-
-        fail_terminal = False
-        assert manager.remove_history([job.id], strict=True) == [job.id]
-        with manager._lock:
-            assert job.id not in manager._unsaved
-        assert not (failed_dir / f"{job.id}.json").exists()
-        assert not (failed_dir / f"{job.id}.log").exists()
-    finally:
-        fail_terminal = False
-        manager.shutdown()
+            assert retry_started.wait(10)
+            removal = start_waiting_removal(pool, manager, job.id)
+            allow_failed_retry.set()
+            assert removal.result(timeout=5) == [job.id]
+            assert recovered.is_set()
+            assert not (failed_dir / f"{job.id}.json").exists()
+            assert not (failed_dir / f"{job.id}.log").exists()
+        finally:
+            allow_failed_retry.set()
+            manager.shutdown()
 
     restarted = JobManager(failed_dir, config_path=None)
     try:
