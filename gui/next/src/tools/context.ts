@@ -9,6 +9,7 @@ import { groupedFields, pathField, type Draft, type InputSchema } from "./schema
 const alignment = ["BAM", "CRAM"];
 const variants = ["VCF", "GVCF", "BCF"];
 const kit = ["RAW", "KIT"];
+const dfasta = ["DFASTA", "DFNA"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
@@ -115,13 +116,14 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
   if (op === "reads/align" && field === "r1") return [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
-  if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...reads];
+  if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (alignmentInputs.has(op)) return alignment;
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit];
+  if (op === "raw/from-fasta") return dfasta;
+  if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;

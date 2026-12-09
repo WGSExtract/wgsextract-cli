@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.smoke_utils import run_cli
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
@@ -647,7 +648,7 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(tmp_path):
     assert bad_rc == 2
 
 
-def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path):
+def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_cli):
     from wgsextract_cli.core.utils import run_command
 
     fasta = tmp_path / "mini_hg19.fa"
@@ -666,8 +667,7 @@ def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path):
         "rs_nc\t1\t61\t0\t0\n",
         encoding="utf-8",
     )
-    outdir = tmp_path / "out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -677,7 +677,7 @@ def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path):
             "--ref",
             str(fasta),
             "--outdir",
-            str(outdir),
+            str(tmp_path / "out"),
             "--json",
         ]
     )
@@ -711,7 +711,7 @@ def test_decode_ref_bases_rejects_malformed_payloads():
             decode_ref_bases(bad, "hg19")
 
 
-def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
+def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached_cli):
     # Male sample with AncestryDNA PAR block (chrom 25) after chrom 23 (X):
     # PAR probes must not trigger false out-of-order counts or mask male non-PAR X.
     male_lines = [
@@ -724,7 +724,7 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
     ]
     male_file = tmp_path / "male_ancestry.txt"
     male_file.write_text("\n".join(male_lines) + "\n", encoding="utf-8")
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -759,7 +759,7 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
     female_file = tmp_path / "female_hg38.txt"
     female_file.write_text("\n".join(female_lines) + "\n", encoding="utf-8")
     card_dir = tmp_path / "card_only_out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -786,11 +786,13 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path):
     # Corrupt gzip returns a clean CLI failure (exit 1), not an unhandled crash.
     bad_gz = tmp_path / "corrupt.txt.gz"
     bad_gz.write_bytes(b"\x1f\x8b\x08\x00not_valid_gzip_payload")
-    bad_rc, _, _ = run_cli(["info", "chip", "--input", str(bad_gz), "--detailed"])
+    bad_rc, _, _ = cached_cli(["info", "chip", "--input", str(bad_gz), "--detailed"])
     assert bad_rc == 1
 
 
-def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_path):
+def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
+    tmp_path, cached_cli
+):
     from wgsextract_cli.core.utils import run_command
 
     # Malformed first non-comment line without tabs + invalid genotype symbols (ZZ, AI)
@@ -811,8 +813,7 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_p
         "rs4\t1\t40\tGA\n",
         encoding="utf-8",
     )
-    outdir = tmp_path / "out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -822,7 +823,7 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_p
             "--ref",
             str(ref_dir),
             "--outdir",
-            str(outdir),
+            str(tmp_path / "out"),
             "--json",
         ]
     )
@@ -835,7 +836,7 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(tmp_p
     assert "FASTA ncbi36.fa" in (details["ref_source"] or "")
 
 
-def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
+def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cached_cli):
     from wgsextract_cli.core.utils import run_command
 
     # PR #1822 regression: PAR-only chr25 heterozygous calls must not infer Female (XX).
@@ -845,8 +846,7 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
         + "".join(f"rs_par_{i}\t25\t{100_000 + i * 10}\tAG\n" for i in range(60)),
         encoding="utf-8",
     )
-    outdir = tmp_path / "out_par"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -855,7 +855,7 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
             "--detailed",
             "--no-html",
             "--outdir",
-            str(outdir),
+            str(tmp_path / "out_par"),
             "--json",
         ]
     )
@@ -878,8 +878,7 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
         "rs3\t1\t30\tTT\n",
         encoding="utf-8",
     )
-    chm13_out = tmp_path / "out_chm13"
-    rc2, stdout2, stderr2 = run_cli(
+    rc2, stdout2, stderr2 = cached_cli(
         [
             "info",
             "chip",
@@ -889,7 +888,7 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path):
             "--ref",
             str(chm13_fa),
             "--outdir",
-            str(chm13_out),
+            str(tmp_path / "out_chm13"),
             "--json",
         ]
     )

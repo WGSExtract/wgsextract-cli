@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import gzip
 import json
 import os
 import sys
@@ -339,6 +340,39 @@ def _proposal(plan: dict[str, Any], sample_id: str) -> dict[str, Any]:
 
 def _ids(item: dict[str, Any]) -> list[int]:
     return [f["id"] for f in item["files"]]
+
+
+@pytest.mark.parametrize("suffix", [".dfna", ".dfna.gz"])
+def test_deep_scan_imports_dfasta_by_id(tmp_path: Path, suffix: str) -> None:
+    intake = tmp_path / "intake"
+    intake.mkdir()
+    dfasta = intake / f"AL123{suffix}"
+    payload = (
+        b">chr1 [LN=8] [name=AL123] [reference=hs38] "
+        b"[caller=deepvariant] [format=wgse-diploid-fasta/1]\nACGTACGT\n"
+    )
+    dfasta.write_bytes(gzip.compress(payload) if suffix.endswith(".gz") else payload)
+
+    with _scan_server(tmp_path, intake) as client:
+        scan_id, plan = _deep_plan(client, intake)
+        [proposal] = plan["entries"]
+        [file] = proposal["files"]
+        assert file["name"] == dfasta.name
+        assert file["role"] == "fasta"
+        assert file["include"]
+
+        status, imported = _import_by_id(client, scan_id, _decisions(plan))
+        assert status == 200, imported
+        [person] = _library(client)["people"]
+        [file] = person["files"]
+        assert file["name"] == dfasta.name
+        assert file["kind"] == "dFASTA"
+        assert file["build"] == "hg38"
+        assert file["ref"] == "hs38"
+        assert file["caller"] == "DeepVariant"
+        # Ordinary gzip (unlike BGZF) does not support indexing.
+        expected_index = "missing" if suffix == ".dfna" else None
+        assert file.get("readiness", {}).get("index") == expected_index
 
 
 def test_an_import_by_scan_id_merges_into_a_chosen_person_or_refuses_an_unknown_one(

@@ -154,11 +154,13 @@ export function fileKind(kind: string) {
     ? text.alignmentSource
     : kind === "RAW"
       ? text.chipSource
-      : kind === "FASTQ"
-        ? text.readsSource
-        : kind === "unknown"
-          ? text.unknown
-          : text.callsSource;
+      : kind === "dFASTA"
+        ? "dFASTA"
+        : kind === "FASTQ"
+          ? text.readsSource
+          : kind === "unknown"
+            ? text.unknown
+            : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {
