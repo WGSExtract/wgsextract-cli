@@ -1051,6 +1051,12 @@ never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
 broader PR paths, nightly schedule, lost-runner reporting, and independent
 PR cancellation group. No GUI job is part of the `required` area verdict.
 
+Intel macOS (`macos-15-intel`) builds run only for releases. GUI distribution
+includes the Intel installer when given a release `tag`, both for Release
+preflight and for repairing a published release. Untagged installer builds
+omit it. The fastVEP and vep-rs Conda builds include `osx-64` only for a manual
+run with `release_tag`, the same condition that enables publishing.
+
 Markdown-only main pushes therefore start the secret scan and conflict watch,
 plus Pages for site sources. See the [docs fast path](../AGENTS.md#docs-fast-path)
 for the narrower direct-push permission: policy files and generated references

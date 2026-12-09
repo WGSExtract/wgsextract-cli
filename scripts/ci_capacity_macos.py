@@ -99,7 +99,7 @@ READY_MAC = {
     ),
     **{
         f"{name}.yml": (
-            slots,
+            1,
             (
                 f"packaging/{recipe}/**",
                 f".github/workflows/{name}.yml",
@@ -107,10 +107,10 @@ READY_MAC = {
             ),
             (),
         )
-        for name, recipe, slots in (
-            ("fastvep", "fastvep", 2),
-            ("vep_rs", "vep-rs", 2),
-            ("mimalloc", "mimalloc", 1),
+        for name, recipe in (
+            ("fastvep", "fastvep"),
+            ("vep_rs", "vep-rs"),
+            ("mimalloc", "mimalloc"),
         )
     },
 }
@@ -306,11 +306,19 @@ def pending_glimpse2(state: PendingRun) -> int:
     return int(not state.mac_jobs and not state.completed("build-arm64"))
 
 
+def pending_release_package(state: PendingRun) -> int:
+    if state.mac_jobs:
+        return 0
+    # Run records omit dispatch inputs, so budget for a possible Intel publish job.
+    return 2 if state.run.get("event") == "workflow_dispatch" else 1
+
+
 PENDING_MAC = {
     **{workflow: unexpanded(slots) for workflow, (slots, _, _) in READY_MAC.items()},
     AREA: pending_area,
     "aligner_bench.yml": pending_aligner,
     "cli_smoke.yml": pending_cli_smoke,
+    "fastvep.yml": pending_release_package,
     "glimpse2.yml": pending_glimpse2,
     "gui-distribution.yml": unexpanded(2),
     "install_lab.yml": pending_install_lab,
@@ -318,6 +326,7 @@ PENDING_MAC = {
     "macos_ci.yml": unexpanded(AREA_SHARDS),
     "macos_clair3.yml": unexpanded(1),
     "macos_deepvariant.yml": unexpanded(1),
+    "vep_rs.yml": pending_release_package,
 }
 
 
