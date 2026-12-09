@@ -12,7 +12,6 @@ from wgsextract_cli.core.alignment.read_counts import UNPAIRED_SAMPLE_LIMIT
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
-from wgsextract_cli.core.ref_library.assets import header_sequences
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 from wgsextract_cli.core.yfull_realign import (
     plan_yfull_realign,
@@ -25,6 +24,7 @@ from .reference_probe import (
     cram_source_reference,
     read_bounded_fai_lengths,
     t2t_diagnostics,
+    unconfirmed_message,
 )
 from .repair_hints import repair_hint
 from .transport import Diagnostic
@@ -275,19 +275,11 @@ def yfull_diagnostics(
             selection = select_contigs(header, "associated", mt=True, source=str(path))
 
     source_ref: Path | None = None
-    uninspectable_index: Path | None = None
+    unconfirmed: Path | None = None
     if kind == "cram" and lengths:
-        probe = cram_source_reference(
-            specified,
-            lengths,
-            header_sequences(header),
-            guard,
-        )
-        source_ref, ref_lengths, uninspectable_index = (
-            probe.fasta,
-            probe.lengths,
-            probe.uninspectable_index,
-        )
+        source = cram_source_reference(specified, header, guard)
+        source_ref, ref_lengths = source.fasta, source.lengths
+        unconfirmed = source.unconfirmed
         # Execution's y_selection.check_reference() raises when a CRAM's
         # associated Y contig cannot be confirmed in the local FASTA's .fai/.dict.
         if (
@@ -314,9 +306,8 @@ def yfull_diagnostics(
         # Bounded preflight cannot confirm self-contained CRAM decoding without
         # scanning slices, so a missing source FASTA must block launch.
         message = (
-            f"Reference index {uninspectable_index.name} is too large or "
-            f"unreadable to inspect to decode {path.name}."
-            if uninspectable_index is not None
+            f"{unconfirmed_message(unconfirmed)} to decode {path.name}."
+            if unconfirmed is not None
             else f"No matching local FASTA was confirmed to decode {path.name}."
         )
         _escalate_or_append(

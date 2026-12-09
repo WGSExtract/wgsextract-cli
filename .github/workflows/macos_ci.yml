@@ -41,7 +41,7 @@ jobs:
     uses: ./.github/workflows/os_tests.yml
     with:
       os: macos
-      runner: macos-latest
+      runner: macos-26
       timeout-minutes: 59
       environments: default dev vep-rs fastvep delly
       reference: true

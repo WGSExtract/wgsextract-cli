@@ -106,7 +106,7 @@ def _defaults(expr: ast.AST) -> set[str]:
 def _strings(
     expr: ast.AST,
     func: types.FunctionType,
-    body: ast.AST,
+    assignments: Mapping[str, list[ast.expr]],
     depth: int = 0,
     defaults: set[str] | None = None,
 ) -> set[str]:
@@ -128,12 +128,8 @@ def _strings(
             elif isinstance(value, (list, tuple)):
                 found.update(v for v in value if isinstance(v, str))
             elif depth < 2:
-                for assign in ast.walk(body):
-                    if isinstance(assign, ast.Assign) and any(
-                        isinstance(t, ast.Name) and t.id == node.id
-                        for t in assign.targets
-                    ):
-                        found |= _strings(assign.value, func, body, depth + 1, defaults)
+                for assigned in assignments.get(node.id) or ():
+                    found |= _strings(assigned, func, assignments, depth + 1, defaults)
     return found
 
 
@@ -187,15 +183,21 @@ def _function_scan(func: types.FunctionType) -> tuple[Scan, list[types.FunctionT
     body = _definition(func)
     if body is None:
         return raw, targets
+    nodes = list(ast.walk(body))
+    assignments: dict[str, list[ast.expr]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            for name in {t.id for t in node.targets if isinstance(t, ast.Name)}:
+                assignments.setdefault(name, []).append(node.value)
 
     def check(expr: ast.AST) -> None:
         defaults: set[str] = set()
-        found = _strings(expr, func, body, 0, defaults)
+        found = _strings(expr, func, assignments, 0, defaults)
         raw.checked |= found - defaults
         raw.optional |= defaults
 
     scope = func.__globals__
-    for node in ast.walk(body):
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             raw.mentioned.add(node.value)
         if not isinstance(node, ast.Call):
@@ -205,9 +207,9 @@ def _function_scan(func: types.FunctionType) -> tuple[Scan, list[types.FunctionT
             if name in CHECKS:
                 check(node.args[0])
             elif name in PROBES | RUNNERS:
-                raw.optional |= _strings(node.args[0], func, body)
+                raw.optional |= _strings(node.args[0], func, assignments)
             elif name == "print_warning":
-                raw.warning_keys |= _strings(node.args[0], func, body)
+                raw.warning_keys |= _strings(node.args[0], func, assignments)
         target = _resolve(node.func, scope)
         if isinstance(target, types.FunctionType):
             targets.append(target)

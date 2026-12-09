@@ -20,6 +20,8 @@ from scripts.ci_certify import host_platform
 from scripts.ci_certify_remote import BOOTSTRAP, REPOSITORY, certify_remote
 from scripts.ci_certify_ssh import CANCEL, PROBE, RESULT, SUPERVISOR, program_line
 
+CI_POLICY = True
+
 
 @pytest.fixture
 def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:

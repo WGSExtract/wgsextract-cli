@@ -2,7 +2,6 @@ import { mount } from "svelte";
 import Root from "./Root.svelte";
 import catalogues from "virtual:next-catalogues";
 import { installCatalogues } from "./locale.ts";
-import "./styles/base-tokens.css";
 import "./styles/v2-tokens.css";
 import "./styles/shell.css";
 import "./styles/components.css";

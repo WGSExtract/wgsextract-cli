@@ -289,9 +289,10 @@ test("Next honors the volume's native case rules and denies traversal even withi
     assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
 });
 
-test("#2223: contextual viewer checks online-only availability for result and job-input links and supports confirm-and-retry", async (t) => {
+test("#2223, #2368: contextual viewer names online-only files and reads only the approved paths", async (t) => {
     const f = await fixture(t);
     const fileId = "b".repeat(64);
+    const requested = await realpath(f.input);
     let resolverCalls = 0;
     const defaultRunProcess = f.context.runProcess;
     f.context.runProcess = async (script, args, options) => {
@@ -306,48 +307,126 @@ test("#2223: contextual viewer checks online-only availability for result and jo
         "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
         "/v1/jobs/in-job": { id: "in-job", status: "succeeded", result: { inputs: [{ role: "input", path: f.input, size_bytes: 5 }] } },
     });
-    for (const selection of [
-        { source: "library", fileId },
-        { source: "result", jobId: "res-job", outputIndex: 0 },
-        { source: "job-input", jobId: "in-job" },
-    ]) {
-        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly" });
+    const selections = [
+        [{ source: "library", fileId }, f.input],
+        [{ source: "result", jobId: "res-job", outputIndex: 0 }, requested],
+        [{ source: "job-input", jobId: "in-job" }, requested],
+    ];
+    for (const [selection, named] of selections) {
+        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly", fileName: "sample.bam", onlineOnlyPaths: [named] });
     }
     assert.equal(resolverCalls, 0);
+    for (const approvedOnlineOnly of ["all", ["--mito-origin"], ["relative/hg38.fa.fai"], [""], [`${f.input}\0extra`]]) {
+        assert.equal((await next({ source: "library", fileId, approvedOnlineOnly })).status, 400);
+    }
+    const tooMany = Array.from({ length: 65 }, (_, n) => path.join(f.root, `approved-${n}.fa`));
+    assert.deepEqual(await (await next({ source: "library", fileId, approvedOnlineOnly: tooMany })).json(), { problem: "onlineOnlyTooMany" });
 
-    // Retrying with confirmOnlineOnly opens the viewer and forwards --allow-online-only.
-    const seenFlags = [];
+    // Retrying with the named path opens the viewer and forwards the exact approved files via a private temp file.
+    const seenApprovals = [];
+    const seenFiles = [];
     f.context.runProcess = async (script, args, options) => {
-        seenFlags.push(args.slice(2));
+        const flags = args.slice(2);
+        assert.equal(flags.length, 2);
+        assert.equal(flags[0], "--approved-online-only-file");
+        const approvalsFile = flags[1];
+        seenFiles.push(approvalsFile);
+        if (process.platform !== "win32") {
+            assert.equal((await stat(approvalsFile)).mode & 0o777, 0o600);
+            assert.equal((await stat(path.dirname(approvalsFile))).mode & 0o777, 0o700);
+        }
+        seenApprovals.push(JSON.parse(await readFile(approvalsFile, "utf8")));
         return defaultRunProcess(script, args, options);
     };
-    for (const selection of [
-        { source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true },
-        { source: "job-input", jobId: "in-job", confirmOnlineOnly: true },
-    ]) {
-        const opened = await (await next(selection)).json();
+    for (const [selection, named] of selections) {
+        const opened = await (await next({ ...selection, approvedOnlineOnly: [named] })).json();
         assert.ok(opened.id && opened.files, opened.problem);
         await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
     }
-    assert.deepEqual(seenFlags, [["--allow-online-only"], ["--allow-online-only"]]);
+    assert.deepEqual(seenApprovals, [[...new Set([f.input, requested])], [requested], [requested]]);
+    for (const approvalsFile of seenFiles) {
+        await assert.rejects(() => stat(approvalsFile), { code: "ENOENT" });
+        await assert.rejects(() => stat(path.dirname(approvalsFile)), { code: "ENOENT" });
+    }
 
-    // When a result/job-input file is evicted outside the library snapshot, viewer-reference catches it too.
+    // viewer-reference names a reference file the track's approval doesn't cover; approving it proceeds.
     const outsideNext = await contextViewer(t, f, {
         "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
     });
+    const dictionary = path.join(f.root, "reference", "hs38.dict");
     f.context.runProcess = async (script, args, options) => {
-        if (!args.includes("--allow-online-only")) {
-            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict" }), stderr: "" };
+        const flagIndex = args.indexOf("--approved-online-only-file");
+        const approvals = flagIndex >= 0 ? JSON.parse(await readFile(args[flagIndex + 1], "utf8")) : [];
+        if (!approvals.includes(dictionary)) {
+            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] }), stderr: "" };
         }
         return defaultRunProcess(script, args, options);
     };
-    assert.deepEqual(
-        await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0 })).json(),
-        { problem: "trackOnlineOnly", fileName: "hs38.dict" },
-    );
-    const confirmed = await (await outsideNext({ source: "result", jobId: "res-job", outputIndex: 0, confirmOnlineOnly: true })).json();
+    const selection = { source: "result", jobId: "res-job", outputIndex: 0 };
+    const problem = await (await outsideNext(selection)).json();
+    assert.deepEqual(problem, { problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] });
+    const unrelated = await (await outsideNext({ ...selection, approvedOnlineOnly: [path.join(f.root, "reference", "other.dict")] })).json();
+    assert.deepEqual(unrelated, problem);
+    const confirmed = await (await outsideNext({ ...selection, approvedOnlineOnly: problem.onlineOnlyPaths })).json();
     assert.ok(confirmed.id && confirmed.files, confirmed.problem);
     await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
+});
+
+test("#2404: 32 long FASTA plus index approvals fit within the Windows command-line budget and clean up on failure", async (t) => {
+    const f = await fixture(t);
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    // Build 64 absolute paths (~535 chars each) that exceed Windows's 32,767-char CreateProcess limit if passed in argv.
+    const longBase = path.join(f.root, "reference", "genomes", ...Array.from({ length: 12 }, () => "nested-reference-archive"));
+    const longApprovals = [];
+    for (let index = 0; index < 32; index += 1) {
+        const stem = `hg38-reference-${String(index).padStart(2, "0")}-`;
+        const padLength = Math.max(1, 533 - longBase.length - 1 - stem.length - ".fa".length);
+        const fasta = path.join(longBase, `${stem}${"x".repeat(padLength)}.fa`);
+        longApprovals.push(fasta, `${fasta}.fai`);
+    }
+    assert.equal(longApprovals.length, 64);
+    assert.ok(longApprovals.every((file) => file.length >= 530 && file.length <= 545), `unexpected path length: ${longApprovals[0].length}`);
+    const inlineCmdLength = longApprovals.reduce((sum, file) => sum + "--approved-online-only ".length + file.length + 1, 0);
+    assert.ok(inlineCmdLength > 32_767, `expected inline argv > 32,767 chars, got ${inlineCmdLength}`);
+
+    const defaultRunProcess = f.context.runProcess;
+    let observedApprovalsFile;
+    let observedCommandLineLength = 0;
+    f.context.runProcess = async (script, args, options) => {
+        const flagIndex = args.indexOf("--approved-online-only-file");
+        assert.ok(flagIndex >= 0, "expected approvals to be passed via --approved-online-only-file");
+        observedApprovalsFile = args[flagIndex + 1];
+        const winWrapper = [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            `${script.slice(0, -3)}.ps1`, ...args,
+        ];
+        observedCommandLineLength = winWrapper.map((part) => (/\s/.test(part) ? `"${part}"` : part)).join(" ").length;
+        const parsed = JSON.parse(await readFile(observedApprovalsFile, "utf8"));
+        assert.deepEqual(parsed, longApprovals);
+        return defaultRunProcess(script, args, options);
+    };
+
+    const opened = await (await next({ source: "result", jobId: "res-job", outputIndex: 0, approvedOnlineOnly: longApprovals })).json();
+    assert.ok(opened.id && opened.files, opened.problem);
+    assert.ok(observedCommandLineLength < 32_767, `expected command line < 32,767 chars, got ${observedCommandLineLength}`);
+    assert.ok(observedApprovalsFile);
+    await assert.rejects(() => stat(observedApprovalsFile), { code: "ENOENT" });
+    await assert.rejects(() => stat(path.dirname(observedApprovalsFile)), { code: "ENOENT" });
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
+
+    // Temp file and directory are removed even when the resolver subprocess fails.
+    let failedApprovalsFile;
+    f.context.runProcess = async (_script, args) => {
+        failedApprovalsFile = args[args.indexOf("--approved-online-only-file") + 1];
+        throw new Error("simulated spawn failure");
+    };
+    const failed = await (await next({ source: "result", jobId: "res-job", outputIndex: 0, approvedOnlineOnly: longApprovals })).json();
+    assert.deepEqual(failed, { problem: "libraryUnavailable" });
+    assert.ok(failedApprovalsFile);
+    await assert.rejects(() => stat(failedApprovalsFile), { code: "ENOENT" });
+    await assert.rejects(() => stat(path.dirname(failedApprovalsFile)), { code: "ENOENT" });
 });
 
 function nextPost(body) {
@@ -1184,7 +1263,7 @@ test("#2253: local viewer track omits online-only optional annotation files with
     const next = await contextViewer(t, f, {
         "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }], unassigned: [] },
     });
-    const confirmed = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    const confirmed = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
     assertOptionalOmitted(confirmed);
     await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
 
@@ -1193,7 +1272,7 @@ test("#2253: local viewer track omits online-only optional annotation files with
     if (process.platform !== "win32") {
         for (const file of optionalPaths) await chmod(file, 0o644);
     }
-    const hydrated = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    const hydrated = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
     assert.equal(hydrated.problem, undefined);
     assert.equal(hydrated.files.genes.features.length, 1);
     assert.equal(hydrated.files.cytobands.features.length, 1);

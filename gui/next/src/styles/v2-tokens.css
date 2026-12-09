@@ -1,27 +1,35 @@
-/* v2 tokens. Ink on warm paper with a navy sidebar; the two strands of the
- * logo's helix carry meaning: cyan for the paternal line (Y), magenta for
- * the maternal line (mtDNA), and the two together for work in progress.
- * Status colours are reserved for status. The ancestry colour mapping uses
- * the chart series as theme-specific hue families. */
+/* Design tokens for the New UI. Ink on warm paper with a navy sidebar;
+ * cyan marks the paternal line (Y) and magenta marks the maternal line
+ * (mtDNA). Status colours are reserved for status, and progress bars use a
+ * solid primary fill. Light is the default; [data-theme="dark"] switches to
+ * dark. The ancestry colour mapping uses the --v2-s* series as theme-specific
+ * hue families. */
 :root,
 [data-theme="light"] {
+  color-scheme: light;
+
+  /* Neutrals */
   --c-bg: #f6f5f1;
   --c-surface: #ffffff;
   --c-surface-2: #efede7;
   --c-surface-3: #e4e1d9;
+  --c-overlay: rgb(17 26 46 / 0.45);
   --c-border: #dcd9d0;
   --c-border-strong: #b5b1a4;
   --c-text: #14182a;
   --c-text-2: #434859;
   --c-text-3: #5f6475;
-  --c-text-disabled: #8f93a0;
+
+  /* Action and accent */
   --c-primary: #1f4fc4;
   --c-primary-hover: #173f9f;
   --c-primary-soft: #e6ecfa;
   --c-primary-soft-text: #173f9f;
+  --c-accent: #a3238f;
   --c-focus: #1f4fc4;
+
+  /* Semantic */
   --c-success: #17703f;
-  --c-success-soft: #e3f2e9;
   --c-warn: #875000;
   --c-warn-soft: #fbefd6;
   --c-warn-border: #e6c27a;
@@ -30,6 +38,7 @@
   --c-info: #0a6a82;
   --c-info-soft: #e0f1f6;
 
+  /* Sidebar, primary actions and lineage markers */
   --v2-side: #111a2e;
   --v2-side-text: #c5cde0;
   --v2-side-dim: #8f9ab4;
@@ -44,8 +53,8 @@
   --v2-mt: #9a27a6;
   --v2-cyan: #2ec5e6;
   --v2-magenta: #c13bd4;
-  --v2-helix: linear-gradient(90deg, var(--v2-cyan), var(--v2-magenta));
 
+  /* Ancestry series */
   --v2-s1: #2a78d6;
   --v2-s2: #eb6834;
   --v2-s3: #1baf7a;
@@ -56,6 +65,42 @@
   --v2-ancestry-shade-ink: #000000;
   --v2-ancestry-unknown: #626262;
 
+  /* Typography: system fonts only (offline, private, native per platform) */
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji",
+    "Segoe UI Emoji";
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --lh-tight: 1.2;
+  --fw-regular: 400;
+  --fw-semibold: 600;
+
+  /* Spacing: 4px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Radii and elevation */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+  --shadow-1: 0 1px 2px rgb(17 26 46 / 0.06), 0 1px 1px rgb(17 26 46 / 0.04);
+  --shadow-2: 0 4px 12px rgb(17 26 46 / 0.08), 0 1px 3px rgb(17 26 46 / 0.06);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+
+  /* Layout and scale */
   --v2-r: 8px;
   --v2-r-lg: 12px;
   --v2-h: 34px;
@@ -70,26 +115,89 @@
   --subheading-size: 20px;
   --heading-leading: 1.15;
   --section-heading-size: 15px;
+
+  /* Ancestral Roots regions: generated, see scripts/ancestry-region-colours.mjs */
+  --v2-ar-senegambian: #7e0331;
+  --v2-ar-sierra-leonean: #a12f4d;
+  --v2-ar-nigerian: #c6516b;
+  --v2-ar-east-and-southern-african-bantu-speaking: #d279ca;
+  --v2-ar-central-african-rainforest-forager: #6b1667;
+  --v2-ar-southern-african-khoe-san: #8c3886;
+  --v2-ar-north-african: #885200;
+  --v2-ar-levantine: #b16d00;
+  --v2-ar-arabian-bedouin: #da8a12;
+  --v2-ar-british-and-irish: #00789b;
+  --v2-ar-western-european: #0083aa;
+  --v2-ar-finnish: #008fb9;
+  --v2-ar-eastern-european: #009bc9;
+  --v2-ar-iberian: #00a8d8;
+  --v2-ar-basque: #0073b2;
+  --v2-ar-italian: #007ec3;
+  --v2-ar-sardinian: #0089d4;
+  --v2-ar-north-caucasian: #1a95e1;
+  --v2-ar-gujarati: #009163;
+  --v2-ar-south-indian: #009f6d;
+  --v2-ar-bengali: #00ad77;
+  --v2-ar-punjabi-and-sindhi: #12ba82;
+  --v2-ar-pashtun-and-burusho: #008d88;
+  --v2-ar-kalash: #009a95;
+  --v2-ar-baloch-and-brahui: #00a8a2;
+  --v2-ar-japanese: #37308f;
+  --v2-ar-northern-han-chinese: #4341a0;
+  --v2-ar-southern-han-chinese: #5151b1;
+  --v2-ar-vietnamese-and-cambodian: #5f61c3;
+  --v2-ar-dai: #6e71d5;
+  --v2-ar-southwest-chinese-highland: #7d81e7;
+  --v2-ar-mongolic-and-tungusic: #8c92f9;
+  --v2-ar-siberian-yakut: #4b2888;
+  --v2-ar-indigenous-north-and-central-american: #8d2900;
+  --v2-ar-indigenous-amazonian: #b44722;
+  --v2-ar-papuan: #416800;
+  --v2-ar-melanesian-bougainville: #558608;
+  --v2-ar-horn-of-african: #af59a8;
+  --v2-ar-balkan-and-aegean: #2da1ed;
+  --v2-ar-volga-uralic: #336ac2;
+  --v2-ar-south-caucasian: #3d75ce;
+  --v2-ar-northeast-caucasian: #4881db;
+  --v2-ar-iranian: #6f6000;
+  --v2-ar-iranian-zoroastrian: #927f00;
+  --v2-ar-south-arabian: #b69f00;
+  --v2-ar-mongolian: #593899;
+  --v2-ar-south-siberian-turkic: #6748aa;
+  --v2-ar-yeniseian-ket: #7658bb;
+  --v2-ar-samoyedic-and-ob-ugric: #8668cd;
+  --v2-ar-amur-tungusic: #9679df;
+  --v2-ar-northeast-siberian: #a689f1;
+  --v2-ar-tibetan: #5b207c;
+  --v2-ar-southern-chinese-tai-kadai: #6a318c;
+  --v2-ar-austroasiatic: #7a419d;
+  --v2-ar-tibeto-burman-southeast-asian: #8a51ae;
+  --v2-ar-austronesian-taiwan-and-borneo: #9a61c0;
+  --v2-ar-micronesian: #70a233;
+  --v2-ar-indigenous-oaxacan: #d96944;
+  /* end Ancestral Roots regions */
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
+
   --c-bg: #0b1020;
   --c-surface: #121a30;
   --c-surface-2: #19233f;
   --c-surface-3: #212d4d;
+  --c-overlay: rgb(2 6 15 / 0.66);
   --c-border: #27324f;
   --c-border-strong: #3d4a6c;
   --c-text: #e8ecf6;
   --c-text-2: #b7c0d5;
   --c-text-3: #93a0bb;
-  --c-text-disabled: #64708a;
   --c-primary: #7fb2ff;
   --c-primary-hover: #a5c9ff;
   --c-primary-soft: rgb(127 178 255 / 0.14);
   --c-primary-soft-text: #a5c9ff;
+  --c-accent: #ef7fdc;
   --c-focus: #7fb2ff;
   --c-success: #57d394;
-  --c-success-soft: rgb(87 211 148 / 0.13);
   --c-warn: #f2b84f;
   --c-warn-soft: rgb(242 184 79 / 0.12);
   --c-warn-border: rgb(242 184 79 / 0.4);
@@ -99,9 +207,10 @@
   --c-info-soft: rgb(86 212 238 / 0.12);
 
   --v2-side: #080c18;
-  --v2-act: #2ec5e6;
-  --v2-act-hover: #6ad8f1;
-  --v2-on-act: #06121f;
+  /* Light neutral primary action (16.0:1 with --v2-on-act; hover 13.2:1) */
+  --v2-act: #e8ecf6;
+  --v2-act-hover: #d0d8eb;
+  --v2-on-act: #0b1020;
   --v2-y: #56d4ee;
   --v2-mt: #e792f0;
 
@@ -114,4 +223,74 @@
   --v2-s7: #9085e9;
   --v2-ancestry-shade-ink: #ffffff;
   --v2-ancestry-unknown: #a0a0a0;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
+
+  /* Ancestral Roots regions: generated, see scripts/ancestry-region-colours.mjs */
+  --v2-ar-senegambian: #982646;
+  --v2-ar-sierra-leonean: #c14d68;
+  --v2-ar-nigerian: #eb728b;
+  --v2-ar-east-and-southern-african-bantu-speaking: #fb9ff2;
+  --v2-ar-central-african-rainforest-forager: #84307e;
+  --v2-ar-southern-african-khoe-san: #aa55a3;
+  --v2-ar-north-african: #885200;
+  --v2-ar-levantine: #c97d00;
+  --v2-ar-arabian-bedouin: #ffb257;
+  --v2-ar-british-and-irish: #00789c;
+  --v2-ar-western-european: #0085ad;
+  --v2-ar-finnish: #0092bd;
+  --v2-ar-eastern-european: #00a0ce;
+  --v2-ar-iberian: #00addf;
+  --v2-ar-basque: #00bbf1;
+  --v2-ar-italian: #24c8ff;
+  --v2-ar-sardinian: #336ac3;
+  --v2-ar-north-caucasian: #3f77d0;
+  --v2-ar-gujarati: #009163;
+  --v2-ar-south-indian: #00ad77;
+  --v2-ar-bengali: #2ec78e;
+  --v2-ar-punjabi-and-sindhi: #52e2a7;
+  --v2-ar-pashtun-and-burusho: #008d88;
+  --v2-ar-kalash: #00a8a2;
+  --v2-ar-baloch-and-brahui: #00c4bd;
+  --v2-ar-japanese: #4a49a9;
+  --v2-ar-northern-han-chinese: #595abb;
+  --v2-ar-southern-han-chinese: #686bce;
+  --v2-ar-vietnamese-and-cambodian: #787ce1;
+  --v2-ar-dai: #888ef5;
+  --v2-ar-southwest-chinese-highland: #9ba2ff;
+  --v2-ar-mongolic-and-tungusic: #b0b7ff;
+  --v2-ar-siberian-yakut: #6040a1;
+  --v2-ar-indigenous-north-and-central-american: #ad411b;
+  --v2-ar-indigenous-amazonian: #d66642;
+  --v2-ar-papuan: #4b7800;
+  --v2-ar-melanesian-bougainville: #6c9e2e;
+  --v2-ar-horn-of-african: #d279ca;
+  --v2-ar-balkan-and-aegean: #4b83de;
+  --v2-ar-volga-uralic: #5790ec;
+  --v2-ar-south-caucasian: #639dfa;
+  --v2-ar-northeast-caucasian: #76abff;
+  --v2-ar-iranian: #6f6000;
+  --v2-ar-iranian-zoroastrian: #a69100;
+  --v2-ar-south-arabian: #ddc53e;
+  --v2-ar-mongolian: #7051b4;
+  --v2-ar-south-siberian-turkic: #8062c6;
+  --v2-ar-yeniseian-ket: #9174d9;
+  --v2-ar-samoyedic-and-ob-ugric: #a285ec;
+  --v2-ar-amur-tungusic: #b397ff;
+  --v2-ar-northeast-siberian: #c3afff;
+  --v2-ar-tibetan: #723995;
+  --v2-ar-southern-chinese-tai-kadai: #834aa7;
+  --v2-ar-austroasiatic: #945bb9;
+  --v2-ar-tibeto-burman-southeast-asian: #a56ccc;
+  --v2-ar-austronesian-taiwan-and-borneo: #b77ddf;
+  --v2-ar-micronesian: #90c457;
+  --v2-ar-indigenous-oaxacan: #ff8d69;
+  /* end Ancestral Roots regions */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+  }
 }

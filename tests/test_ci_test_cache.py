@@ -13,11 +13,13 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import ci_run_tests
 from scripts.ci_merge_group_passes import fetch
 from scripts.ci_run_tests import apply_cache, record_passes
 from scripts.ci_select_tests import select_tests
@@ -176,8 +178,10 @@ def test_915_passed_hashes_skip_pytest_and_are_listed_in_the_summary(
 
 
 def test_915_missing_corrupt_or_stale_cache_runs_every_selected_test(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Both runs below hash the same checkout: fingerprint it once.
+    monkeypatch.setattr(ci_run_tests, "fingerprint", cache(fingerprint))
     corrupt = tmp_path / "corrupt.json"
     corrupt.write_text("{not json", encoding="utf-8")
     stale = tmp_path / "stale.json"

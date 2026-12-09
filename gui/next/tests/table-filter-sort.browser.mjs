@@ -156,7 +156,7 @@ function toolsFixture() {
 }
 
 test(
-  "#2200: Library, Reference genomes, Reference data and Tools support keyboard sorting, numeric order, keyword filtering and reset",
+  "#2200: Library, Reference genomes, Reference data and Installed programs support keyboard sorting, numeric order, keyword filtering and reset",
   { timeout: 90_000 },
   async (t) => {
     const { page, url } = await createPage(t);
@@ -303,9 +303,9 @@ test(
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
     assert.deepEqual(await dataNames(), defaultData);
 
-    // 4. Tools table: natural version sort flattens groups and Reset order restores shared environment grouping.
-    await page.goto(`${url}/next/tools/programs`);
-    const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
+    // 4. Installed programs table: natural version sort flattens groups and Reset order restores shared environment grouping.
+    await page.goto(`${url}/next/programs`);
+    const toolsTable = page.getByRole("table", { name: "Required and optional programs" });
     await toolsTable.waitFor();
     const toolNames = () =>
       toolsTable.locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child').allTextContents();
@@ -324,13 +324,13 @@ test(
     assert.equal(await toolsTable.locator("tr.tool-group").count(), 1);
     assert.deepEqual(await toolNames(), defaultTools);
 
-    const toolSearch = page.getByRole("searchbox", { name: "Filter tools", exact: true });
+    const toolSearch = page.getByRole("searchbox", { name: "Filter programs", exact: true });
     await toolSearch.fill("bcftools installed");
     await page.getByRole("status").filter({ hasText: "Showing 1 of 5" }).waitFor();
     assert.deepEqual(await toolNames(), ["bcftools"]);
 
     await toolSearch.fill("no-matching-tool");
-    await page.getByText("No tools match this filter.", { exact: true }).waitFor();
+    await page.getByText("No programs match this filter.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
     assert.deepEqual(await toolNames(), defaultTools);
 
@@ -374,15 +374,15 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/tools/programs?tool=sniffles`);
-    const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
+    await page.goto(`${url}/next/programs?tool=sniffles`);
+    const toolsTable = page.getByRole("table", { name: "Required and optional programs" });
     await toolsTable.waitFor();
     const snifflesRow = toolsTable.getByRole("row", { name: /^sniffles/ });
     await snifflesRow.getByText("Install sniffles", { exact: true }).waitFor();
 
     await toolsTable
-      .getByRole("columnheader", { name: "Tool" })
-      .getByRole("button", { name: "Tool", exact: true })
+      .getByRole("columnheader", { name: "Program" })
+      .getByRole("button", { name: "Program", exact: true })
       .click();
     assert.equal(await toolsTable.locator("tr.tool-group").count(), 0);
 

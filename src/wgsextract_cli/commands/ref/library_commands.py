@@ -153,7 +153,14 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
         return
     path = ancestry_reference.install(reflib, cancel=cancel_event())
     current_result().add_output(path, "reference_resource")
-    logging.info(f"Installed the {name}: {path}")
+    regions = ancestry_reference.install_regions(reflib, cancel=cancel_event())
+    current_result().add_output(regions, "reference_resource")
+    painting = ancestry_reference.install_painting(reflib, cancel=cancel_event())
+    current_result().add_output(
+        ancestry_reference.painting_regions_path(reflib), "reference_resource"
+    )
+    current_result().add_output(painting, "reference_resource")
+    logging.info(f"Installed the {name}: {path}, {regions.name}, {painting.name}")
 
 
 def run_gnomad_sv(params: RefGnomadSvParams) -> None:

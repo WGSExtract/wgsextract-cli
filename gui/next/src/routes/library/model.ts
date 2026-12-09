@@ -3,7 +3,8 @@ import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { formatList, message } from "../../locale.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
-import { fileLinkSlug, jobLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
+import { fileLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
+import { toolTaskHref } from "../../tasks/routes.ts";
 import { text } from "../../strings.ts";
 import { compatibleFile } from "../../tools/context.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
@@ -12,48 +13,11 @@ export type PersonRef = Pick<Person, "id" | "name"> | string;
 export type FileRef = Pick<GenomeFile, "id" | "name"> | string;
 
 export const personHref = (person: PersonRef) => routeHref(`people/${encodeURIComponent(personLinkSlug(person))}`);
-export const guidedFileHref = (task: "convert" | "ancestry", person: PersonRef, file?: FileRef) =>
-  routeHref(
-    `${task}/${encodeURIComponent(personLinkSlug(person))}${file ? `/${encodeURIComponent(fileLinkSlug(file))}` : ""}`
-  );
-export const dnaTestHref = (person?: PersonRef) =>
-  routeHref(person ? `dna-test/${encodeURIComponent(personLinkSlug(person))}` : "dna-test");
 export const addHref = (person: PersonRef) => routeHref(`add/${encodeURIComponent(personLinkSlug(person))}`);
 export const assignHref = (file: FileRef) => routeHref(`add/file/${encodeURIComponent(fileLinkSlug(file))}`);
 export const referenceHref = (code: string) => routeHref("references/genomes", new URLSearchParams({ genome: code }));
-export function toolHrefFor(
-  slug: string,
-  options?: {
-    person?: PersonRef | null;
-    file?: FileRef | null;
-    personSegment?: string | null;
-    fileSegment?: string | null;
-    op?: string | null;
-    callers?: string | null;
-    receipt?: string | null;
-    repair?: string | null;
-  }
-) {
-  const segments = ["tools", slug];
-  const personPart = options?.person
-    ? encodeURIComponent(personLinkSlug(options.person))
-    : options?.personSegment || undefined;
-  const filePart = options?.file ? encodeURIComponent(fileLinkSlug(options.file)) : options?.fileSegment || undefined;
-  if (personPart) {
-    segments.push(personPart);
-    if (filePart) segments.push(filePart);
-  } else if (filePart) {
-    segments.push("unassigned", filePart);
-  }
-  const query = new URLSearchParams();
-  if (options?.op) query.set("op", options.op);
-  if (options?.receipt) query.set("receipt", jobLinkSlug(options.receipt));
-  if (options?.callers) query.set("callers", options.callers);
-  if (options?.repair) query.set("repair", options.repair);
-  return routeHref(segments.join("/"), query);
-}
 export function toolFileHref(slug: string, person: Person, candidates: GenomeFile[]) {
-  return toolHrefFor(slug, { person, file: candidates.length === 1 ? candidates[0] : undefined });
+  return toolTaskHref(slug, { person, file: candidates.length === 1 ? candidates[0] : undefined });
 }
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;

@@ -41,7 +41,7 @@ An older installation is marked **Update available**.
 | **Cytobands (hg38 / hg19)** | UCSC chromosome banding tables | Draws the chromosome ideogram track in the [Genome Viewer](genome-viewer.md). |
 | **Microarray Targets** | Genome-wide GRCh37 & GRCh38 SNP target files | Built locally from Library Bootstrap chip templates. |
 | **AADR 2M** | Allen Ancient DNA Resource (v66.p1) 2M SNP marker panel | Optional research panel for ancient DNA exports; must be installed explicitly. |
-| **Ancestral Roots Reference** | HGDP + 1000 Genomes reference for the admixture calculator: 187,417 SNPs, K=7 and K=12 component frequencies and a reference PCA (about 16 MB, CC0) | Needed by **Ancestral Roots** (`ancestry admixture`); polygenic scores use it for ancestry-adjusted percentiles. |
+| **Ancestral Roots Reference** | HGDP + 1000 Genomes reference for the admixture calculator: 187,417 SNPs, K=7 and K=12 component frequencies and a reference PCA (about 16 MB, CC0), and the frequencies of 37 named regions (about 10 MB) | Needed by **Ancestral Roots** (`ancestry admixture`); polygenic scores use it for ancestry-adjusted percentiles. |
 | **yBrowse** | GRCh38 Y-chromosome SNP names and haplogroup annotations | Optional sites-only Y-SNP annotation resource (updated daily upstream). |
 | **Ensembl VEP cache** | Local transcript cache for offline `vep-rs` / Ensembl VEP annotation | Supports **Download**, **Verify**, and **Delete** row actions. |
 | **SpliceAI** | Precomputed splicing impact scores (GRCh38 MANE Select) | Used for splicing impact annotation and research ACMG workflows. |

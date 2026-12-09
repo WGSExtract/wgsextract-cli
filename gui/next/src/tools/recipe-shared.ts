@@ -18,6 +18,8 @@ export const tableFormat = segments("table_format", "next.data.recipe.table-form
   choice("parquet", "next.data.recipe.parquet"),
 ]);
 export const region = field("region", "next.data.recipe.region", "next.data.recipe.leave-blank-for-the-whole-input");
+// pbsv calls one region at a time; the other structural-variant callers take several or a BED.
+export const svRegion = field("region", "next.data.recipe.region", "next.data.field.sv-region-help");
 export const panelRegion = field(
   "region",
   "next.data.recipe.region",

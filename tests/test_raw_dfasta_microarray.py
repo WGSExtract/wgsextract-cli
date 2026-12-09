@@ -199,17 +199,15 @@ def test_dfasta_aadr_export_matches_gvcf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Pin a small synthetic AADR panel on GRCh37 so the test runs offline in <1s.
-    panel_tsv = tmp_path / "mini_aadr.tsv.gz"
-    panel_tsv.write_bytes(
-        gzip.compress(
-            b"#id\tchrom\tgpos\tpos\tref\talt\tho\n"
-            b"rsA1\t1\t0.001\t10\tA\tG\t1\n"
-            b"rsA2\t1\t0.002\t20\tC\tT\t1\n"
-            b"rsA3\t1\t0.003\t30\tG\tA\t1\n"
-            b"rsA4\t1\t0.004\t40\tT\tC\t1\n"
-        )
+    markers = (
+        aadr.AADRMarker("rsA1", "1", "0.001", 10, "A", "G", True),
+        aadr.AADRMarker("rsA2", "1", "0.002", 20, "C", "T", True),
+        aadr.AADRMarker("rsA3", "1", "0.003", 30, "G", "A", True),
+        aadr.AADRMarker("rsA4", "1", "0.004", 40, "T", "C", True),
     )
-    monkeypatch.setattr(aadr, "_MARKERS", panel_tsv)
+    monkeypatch.setattr(
+        aadr, "aadr_markers", lambda _panel, _reflib=None: iter(markers)
+    )
 
     seq = ["A"] * 100
     seq[9] = "A"

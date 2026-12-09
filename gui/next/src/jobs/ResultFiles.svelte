@@ -105,7 +105,7 @@
         disabled={revealing !== undefined}
         onclick={() => reveal(folderReceipt)}
       >
-        <FolderOpen size={15} aria-hidden="true" />
+        <FolderOpen size={16} aria-hidden="true" />
         {message("next.ui.jobs.resultFiles.show-in-folder")}
       </button>
     {/if}

@@ -9,6 +9,8 @@ import pytest
 from scripts.ci_cache_prune import CacheEntry, prune, superseded
 from scripts.ci_github import GitHub
 
+CI_POLICY = True
+
 TIP = "e" * 40
 LOCK = b"lock-file\n"
 MAIN = "refs/heads/main"

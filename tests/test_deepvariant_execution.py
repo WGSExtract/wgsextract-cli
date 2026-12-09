@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.disk_volumes import GIB
+from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import (
     run_wgsextract,
     vcf_calls,
@@ -52,12 +53,20 @@ from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
 from wgsextract_cli.commands.vcf import deepvariant
+from wgsextract_cli.core import containers
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     run_command,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fast_dv(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "dv" in request.fixturenames:
+        instance = request.getfixturevalue("dv")
+        enable_in_process_dv(monkeypatch, instance.docker, instance.deepvariant)
 
 
 @pytest.mark.parametrize("batch_size", ["0", "-1"])
@@ -140,7 +149,8 @@ def test_num_partitions_is_used_only_when_deepvariant_has_it(
         call(dv, out=dv.tmp / "small")
 
 
-def test_oom_in_call_variants_fails_fast_and_a_rerun_resumes_there(dv):
+def test_oom_in_call_variants_fails_fast_and_a_rerun_resumes_there(dv, monkeypatch):
+    monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0.5)
     dv.deepvariant.fail("call_variants", oom=True)
     with pytest.raises(WGSExtractError, match="ran out of memory.*lower --threads"):
         call(dv)

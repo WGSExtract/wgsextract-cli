@@ -30,6 +30,8 @@ from scripts.ci_impact_gate import plan
 from scripts.ci_impact_observations import SCHEMA
 from scripts.ci_impact_shadow import GateDecision
 
+CI_POLICY = True
+
 
 @pytest.mark.parametrize("full_dispatch", [False, True])
 def test_1464_replay_uses_only_comparable_full_main_passes(

@@ -589,11 +589,8 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
         "child.wait()\n",
         encoding="utf-8",
     )
-    wrapper_cmd = (
-        subprocess.list2cmdline([sys.executable, str(wrapper)])
-        if os.name == "nt"
-        else shlex.join([sys.executable, str(wrapper)])
-    )
+    quote_command = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    wrapper_cmd = quote_command([sys.executable, str(wrapper)])
 
     original_get_tool_path = dependencies.get_tool_path
 
@@ -622,11 +619,14 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
         d["code"] == "read_pairing_inconclusive" and d["severity"] == "warning"
         for d in report["diagnostics"]
     ), report
-    assert pids_file.is_file(), "wrapper script did not launch"
     pids = [int(line) for line in pids_file.read_text(encoding="utf-8").splitlines()]
     assert len(pids) == 2
-    for pid in pids:
-        assert not _pid_alive(pid), f"process {pid} survived /estimate deadline"
+    # Windows can briefly report killed job members as live after the response.
+    exit_deadline = time.monotonic() + 2.0
+    while pids := [pid for pid in pids if _pid_alive(pid)]:
+        remaining = exit_deadline - time.monotonic()
+        assert remaining > 0, f"processes {pids} survived /estimate deadline"
+        time.sleep(min(0.01, remaining))
 
 
 @needs_tools("samtools", "bgzip", "bwa")

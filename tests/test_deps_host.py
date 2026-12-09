@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from wgsextract_cli.core import native_support, windows_arm64
 from wgsextract_cli.core.tool_catalog import (
     HOST_ONLY_TOOLS,

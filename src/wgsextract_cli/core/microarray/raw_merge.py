@@ -496,7 +496,7 @@ def merge_raw_files(
             f"{', '.join(CONFLICT_POLICIES)}."
         )
 
-    with template_id_cache():
+    with template_id_cache(template_roots):
         parsed_files = [parse_raw_file(p, template_roots=template_roots) for p in paths]
 
     # Reject inputs whose genome build was neither declared nor detected so a
