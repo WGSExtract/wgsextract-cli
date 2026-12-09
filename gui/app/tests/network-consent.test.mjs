@@ -197,7 +197,7 @@ test("#2009: Classic switches to Next even with the Classic launch override", br
     await switchUI.click();
     assert.deepEqual((await saved).request().postDataJSON(), { ui: "next" });
     await page.waitForURL(`${origin}/next/`);
-    await page.getByRole("heading", { name: "Next fixture" }).waitFor();
+    await page.getByRole("heading", { name: "Next fixture" }).waitFor(); // locator-guard: dynamic — fixture page or action label
     assert.equal(JSON.parse(await readFile(appSettingsPath(), "utf8")).ui, "next");
 });
 
@@ -243,9 +243,9 @@ test("#2112 scheduled redraws preserve pointer and keyboard activation", browser
     const { page } = fixture;
     await page.getByRole("button", { name: "Not now" }).click();
     const advanced = page.getByRole("radio", { name: "Advanced" });
-    const check = page.getByRole("button", { name: "Check formats", exact: true });
+    const check = page.getByRole("button", { name: "Check formats", exact: true }); // locator-guard: dynamic — fixture page or action label
     await holdFileStateResponse(page, async (finishResponse) => {
-        await page.getByRole("button", { name: "BAM tools", exact: true }).click();
+        await page.getByRole("button", { name: "BAM tools", exact: true }).click(); // locator-guard: dynamic — fixture page or action label
         await check.waitFor();
         await advanced.hover();
         await page.mouse.down();
@@ -254,7 +254,7 @@ test("#2112 scheduled redraws preserve pointer and keyboard activation", browser
     });
     await page.getByRole("radio", { name: "Advanced", checked: true }).waitFor();
 
-    const header = page.getByRole("button", { name: "Microarray formats", exact: true });
+    const header = page.getByRole("button", { name: "Microarray formats", exact: true }); // locator-guard: dynamic — fixture page or action label
     await holdFileStateResponse(page, async (finishResponse) => {
         await header.click();
         await check.waitFor();
@@ -262,7 +262,7 @@ test("#2112 scheduled redraws preserve pointer and keyboard activation", browser
         await finishResponse();
         await page.keyboard.up("Space");
     });
-    await page.getByRole("button", { name: "Microarray formats", exact: true, expanded: false }).waitFor();
+    await page.getByRole("button", { name: "Microarray formats", exact: true, expanded: false }).waitFor(); // locator-guard: dynamic — fixture page or action label
 
     await advanced.focus();
     await page.keyboard.down("Enter");
@@ -300,16 +300,16 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     await bam.click();
     await bam.and(page.locator('[aria-current="page"]')).waitFor();
     assert.equal(await fastq.getAttribute("aria-current"), null);
-    await page.getByRole("checkbox", { name: "MyHeritage v1", exact: true }).waitFor();
+    await page.getByRole("checkbox", { name: "MyHeritage v1", exact: true }).waitFor(); // locator-guard: dynamic — fixture page or action label
 
     await page.getByRole("radio", { name: "Advanced" }).click();
-    const header = page.getByRole("button", { name: "Microarray formats", exact: true });
+    const header = page.getByRole("button", { name: "Microarray formats", exact: true }); // locator-guard: dynamic — fixture page or action label
     await header.and(page.locator('[aria-expanded="false"]')).waitFor();
     const controlled = (await header.getAttribute("aria-controls")).split(" ");
     const refinements = page.locator(`#${controlled[1]}`);
     await refinements.waitFor({ state: "attached" });
     assert.equal(await refinements.isVisible(), false);
-    await header.getByText("Microarray formats", { exact: true }).click();
+    await header.getByText("Microarray formats", { exact: true }).click(); // locator-guard: dynamic — fixture page or action label
     await header.and(page.locator('[aria-expanded="true"]')).waitFor();
     await refinements.getByRole("heading", { name: "Refinements" }).waitFor();
     await page.keyboard.press("Space");
@@ -318,8 +318,8 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     await header.and(page.locator('[aria-expanded="true"]')).waitFor();
 
     const generate = page.getByRole("button", { name: "Generate", exact: true });
-    const check = page.getByRole("button", { name: "Check formats", exact: true });
-    const missing = page.getByRole("button", { name: "Missing input", exact: true });
+    const check = page.getByRole("button", { name: "Check formats", exact: true }); // locator-guard: dynamic — fixture page or action label
+    const missing = page.getByRole("button", { name: "Missing input", exact: true }); // locator-guard: dynamic — fixture page or action label
     const description = (button) => button.evaluate(element =>
         element.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" "));
     assert.match(await description(generate), /Validated.*real data/i);
@@ -334,12 +334,12 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     await evidence.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Enter");
     const directory = page.getByRole("region", { name: "Command certification evidence", exact: true });
-    const firstEvidence = directory.getByRole("button", { name: "Generate: Validated" });
+    const firstEvidence = directory.getByRole("button", { name: "Generate: Validated" }); // locator-guard: dynamic — fixture page or action label
     await firstEvidence.waitFor();
     await page.keyboard.press("Tab");
     await firstEvidence.and(page.locator(":focus")).waitFor();
     await page.keyboard.press("Tab");
-    const disabledActionEvidence = directory.getByRole("button", { name: "Missing input: Tested" });
+    const disabledActionEvidence = directory.getByRole("button", { name: "Missing input: Tested" }); // locator-guard: dynamic — fixture page or action label
     await disabledActionEvidence.and(page.locator(":focus")).waitFor();
     await page.evaluate(() => { delete window.__TAURI__; });
     const openEvidence = page.waitForResponse(response => response.url().endsWith("/api/certification/open") && response.ok());
@@ -602,7 +602,7 @@ test("#1591 Not now opens Settings offline, turns off update checks, and the che
     const allow = page.getByRole("checkbox", { name: "Allow check for updates" });
     assert.equal(await allow.isChecked(), false);
     await page.getByRole("button", { name: "Home" }).click();
-    await page.getByText("Available offline.").waitFor();
+    await page.getByText("Available offline.").waitFor(); // locator-guard: dynamic — fixture page or action label
     resumeRenderedBindings();
     assert.deepEqual({ external, setupCalls, updates: await updates() }, { external: [], setupCalls: [], updates: [] });
     await page.evaluate(() => window.dispatchEvent(new Event("wgsextract-gui-check-for-updates")));

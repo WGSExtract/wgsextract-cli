@@ -7,18 +7,18 @@ test("German Learn renders translated lessons and glossary at 1024px", async (t)
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
   await page.goto(`${url}/next/learn`);
-  await page.getByRole("heading", { name: "Das eigene Genom verstehen" }).waitFor();
+  await page.getByRole("heading", { name: "Das eigene Genom verstehen" }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.getByRole("heading", { name: "Understand your genome" }).count(), 0);
   await assertMainFits(page);
   await page.getByRole("link", { name: /^1\s*DNA und Genome/ }).click();
-  await page.getByRole("heading", { name: "DNA und Genome", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "DNA und Genome", exact: true }).waitFor(); // locator-guard: dynamic — translation under test
   await page.getByText(/Ihre Zellen tragen einen von Ihren Eltern geerbten Text/).waitFor();
   await page.getByText(/Basenpaar \(bp\)\. Meldet ein Labor/).waitFor();
   await page.getByText(/Kern-DNA befindet sich in den Chromosomen\. Die meisten/).waitFor();
   await assertMainFits(page);
   await page.locator("#dna").getByRole("link", { name: "DNA", exact: true }).click();
   const definition = page.locator("#term-dna");
-  await definition.getByText("Desoxyribonukleinsäure", { exact: false }).waitFor();
+  await definition.getByText("Desoxyribonukleinsäure", { exact: false }).waitFor(); // locator-guard: dynamic — translation under test
   await definition.getByText(/Doppelsträngiges Molekül in Zellen/).waitFor();
   assert.equal(await definition.getByText(/Double-stranded molecule inside cells/).count(), 0);
   await assertMainFits(page);
@@ -94,7 +94,7 @@ test(
       .filter({ hasText: /try another search term/i })
       .waitFor();
     await search.fill("Binary Alignment Map");
-    const bam = page.getByRole("heading", { name: "BAM · Binary Alignment Map" });
+    const bam = page.getByRole("heading", { name: "BAM · Binary Alignment Map" }); // locator-guard: dynamic — heading combines glossary abbreviation and expansion
     await bam.waitFor();
     const readLesson = bam.locator("..").getByRole("link", { name: "Read the lesson" });
     const focusedReadLesson = readLesson.and(page.locator(":focus"));

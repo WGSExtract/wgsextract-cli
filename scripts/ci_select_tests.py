@@ -41,6 +41,7 @@ CI_TESTS = (
     "tests/test_ci_scan_cache.py",
     "tests/test_ci_selection.py",
     "tests/test_ci_repository_paths.py",
+    "tests/test_check_test_locators.py",
     "tests/test_ci_pr_metadata.py",
     "tests/test_github_actions_policy.py",
     "tests/test_macos_runner_policy.py",
@@ -131,6 +132,7 @@ def ci_path(path: str) -> bool:
         or path
         in {
             "scripts/check_remote_resources.py",
+            "scripts/check_test_locators.py",
             "scripts/test_smells.py",
             "scripts/ci_test_budget_baseline.json",
         }
