@@ -33,7 +33,7 @@ from wgsextract_cli.core.mygenomes import scan as scan_module
 from wgsextract_cli.core.mygenomes import walk as walk_module
 from wgsextract_cli.core.mygenomes.files import Role
 from wgsextract_cli.core.mygenomes.walk import FolderWalk, ScanCancelled, ScanLimits
-from wgsextract_cli.server import library_scan_http
+from wgsextract_cli.server import library_scan_http, library_scan_jobs
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_request import MAX_BODY_BYTES
 from wgsextract_cli.server.jobs import JobManager
@@ -350,6 +350,68 @@ def _deep_plan(client: Client, folder: Path) -> tuple[str, dict[str, Any]]:
     done = _until_done(client, started["scan_id"])
     assert done["state"] == "done", done
     return started["scan_id"], done["plan"]
+
+
+def _retained_plan(
+    client: Client, folder: Path, depth: str
+) -> tuple[str, dict[str, Any]]:
+    if depth == "deep":
+        return _deep_plan(client, folder)
+    status, plan = _scan(client, folder, depth=depth)
+    assert status == 200, plan
+    return plan["scan_id"], plan
+
+
+@pytest.mark.parametrize("depth", ["quick", "deep"])
+def test_import_by_scan_id_requires_the_scan_start_version(
+    tmp_path: Path, depth: str
+) -> None:
+    intake = tmp_path / "intake"
+    _write_fastq(intake / "AL123_R1.fastq")
+    with _scan_server(tmp_path, intake) as client:
+        version = _library(client)["version"]
+        old_id, old_plan = _retained_plan(client, intake, depth)
+        status, created = client.request(
+            "POST", "/library/people", {"version": version, "name": "Bob"}
+        )
+        assert status == 200, created
+        assert created["version"] != version
+
+        status, refused = _import_by_id(client, old_id, _decisions(old_plan))
+        assert (status, refused["error"]["code"]) == (409, "library_changed")
+
+        fresh_id, fresh_plan = _retained_plan(client, intake, depth)
+        status, imported = _import_by_id(client, fresh_id, _decisions(fresh_plan))
+        assert status == 200, imported
+        [entry] = imported["imported"]
+        assert [Path(path).name for path in entry["added"]] == ["AL123_R1.fastq"]
+
+
+@pytest.mark.parametrize(
+    ("depth", "method"),
+    [
+        ("quick", "POST"),
+        ("quick", "DELETE"),
+        ("deep", "GET"),
+        ("deep", "POST"),
+        ("deep", "DELETE"),
+    ],
+)
+def test_retained_scan_plan_expires_on_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: str, method: str
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(library_scan_jobs, "monotonic", lambda: now)
+    intake = tmp_path / "intake"
+    _write_fastq(intake / "AL123_R1.fastq")
+    with _scan_server(tmp_path, intake) as client:
+        scan_id, plan = _retained_plan(client, intake, depth)
+        now += 30 * 60
+        if method == "POST":
+            status, refused = _import_by_id(client, scan_id, _decisions(plan))
+        else:
+            status, refused = client.request(method, f"/library/scan/{scan_id}")
+        assert (status, refused["error"]["code"]) == (404, "not_found")
 
 
 def _proposal(plan: dict[str, Any], sample_id: str) -> dict[str, Any]:
@@ -682,7 +744,7 @@ def test_a_deep_scan_lets_its_walk_go_once_it_ends(tmp_path: Path) -> None:
                 raise RequestError(409, "conflict", "The folder changed.")
             return {"entries": [], "singlets": []}
 
-        scan_id = slot.start(run)["scan_id"]
+        scan_id = slot.start(run, version="test-version")["scan_id"]
         deadline = time.monotonic() + 30
         while not walks and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -713,7 +775,7 @@ def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(
         raise ScanCancelled
 
     try:
-        started = server.library_scans.start(run)
+        started = server.library_scans.start(run, version="test-version")
         server.server_close()
         deadline = time.monotonic() + 30
         while server.library_scans.status(started["scan_id"])["state"] == "running":
@@ -721,7 +783,7 @@ def test_server_close_cancels_the_deep_scan_and_refuses_new_ones(
             time.sleep(0.01)
         assert server.library_scans.status(started["scan_id"])["state"] == "cancelled"
         with pytest.raises(RequestError) as refused:
-            server.library_scans.start(run)
+            server.library_scans.start(run, version="test-version")
         assert (refused.value.status, refused.value.code) == (503, "stopping")
     finally:
         server.server_close()

@@ -485,7 +485,8 @@ test("#2309: an import refused as stale scans again instead of resending its dec
     await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
     state.importRefusals.push(refusal);
     await page.getByRole("button", { name: "Import selected (2)" }).click();
-    await rescanned.waitFor();
+    await page.getByText("The scan results expired, so the folder was scanned again.").waitFor();
+    assert.equal(await rescanned.count(), 0);
     assert.equal(state.deepStarts, starts + 2, refusal.code);
     assert.equal(await page.getByText("Could not import the selected files.").count(), 0);
   }
@@ -701,7 +702,7 @@ test("#2464: a large non-limited quick plan imports only the selected IDs", asyn
   // Replacing a quick plan elsewhere should request fresh review at the same depth.
   state.quickId = undefined;
   await page.getByRole("button", { name: "Import selected (1)" }).click();
-  await page.getByText("The library changed since this scan, so the folder was scanned again.").waitFor();
+  await page.getByText("The scan results expired, so the folder was scanned again.").waitFor();
   const fresh = state.quickId;
   assert.notEqual(fresh, original);
   await page.getByRole("button", { name: "Import selected (1)" }).click();

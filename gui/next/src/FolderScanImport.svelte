@@ -317,9 +317,8 @@
   }
 
   // An import refused because the library changed, or because the server
-  // no longer holds the plan (another scan replaced it, or it was discarded),
-  // needs a new scan.
-  function stalePlan(reason: unknown) {
+  // no longer has an importable plan, needs a new scan.
+  function stalePlan(reason: unknown): reason is LibraryError {
     return (
       reason instanceof LibraryError &&
       (reason.code === "library_changed" || reason.code === "not_found" || reason.code === "conflict")
@@ -342,16 +341,16 @@
       await refresh();
     } catch (reason) {
       if (own.signal.aborted) return;
-      if (stalePlan(reason)) await replan();
+      if (stalePlan(reason)) await replan(reason.code);
       else error = message("next.scan.importFailed");
     } finally {
       importing = false;
     }
   }
 
-  // The proposals were made against the library before it changed, so they
-  // are scanned again, at the same depth, rather than resent.
-  async function replan() {
+  // Scan again at the same depth so the user can review new proposals.
+  async function replan(reason: LibraryError["code"]) {
+    const libraryChanged = reason === "library_changed";
     const depth = plan?.depth;
     importing = true;
     plan = undefined;
@@ -360,12 +359,14 @@
     importing = false;
     if (own.signal.aborted) return;
     if (!scanned) {
-      error = text.libraryChanged;
+      error = libraryChanged ? text.libraryChanged : message("next.scan.importFailed");
       return;
     }
     await quickScan(scanned, next?.version ?? version);
     if (depth === "deep" && !own.signal.aborted && quick) await scanDeeper(version);
-    if (plan && !error && !notice) notice = message("next.scan.rescanned");
+    if (plan && !error && !notice) {
+      notice = message(libraryChanged ? "next.scan.rescanned" : "next.scan.rescannedExpired");
+    }
   }
 </script>
 
@@ -475,7 +476,7 @@
           type="button"
           disabled={scanning || importing}
           onclick={() => {
-            if (planStale && !scanning && !importing) void replan();
+            if (planStale && !scanning && !importing) void replan("library_changed");
           }}
         >
           {text.refreshLibrary}

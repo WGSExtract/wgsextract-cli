@@ -7,7 +7,8 @@ one before it, and waits for it to stop, so only one walks the disk at a
 time. Scans run in this process and are not kept across restarts.
 
 A finished plan stays here until it is imported (by ``scan_id``, with only
-the user's decisions), discarded, or replaced by a scan of the same depth.
+the user's decisions), discarded, replaced by a scan of the same depth,
+or expired 30 minutes after completion.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import secrets
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
 
 from wgsextract_cli.core.execution_context import context_thread
@@ -38,6 +40,7 @@ if TYPE_CHECKING:
 SCAN_PATH = "/v1/library/scan"
 SCAN_ID = "[a-f0-9]{32}"
 SCAN_STATUS_PATH = rf"{SCAN_PATH}/(?P<id>{SCAN_ID})"
+PLAN_TTL_SECONDS = 30 * 60
 
 DeepScanState = Literal["running", "done", "cancelled", "failed"]
 
@@ -48,10 +51,12 @@ class _DeepScan:
     paths the walk listed, keeping only the walk's last progress."""
 
     id: str
+    version: str
     walk: FolderWalk | None
     cancel: threading.Event
     state: DeepScanState = "running"
     plan: dict[str, Any] | None = None
+    expires_at: float | None = None
     error: dict[str, str] | None = None
     progress: ScanProgress | None = None
 
@@ -77,8 +82,10 @@ def _public_plan(plan: dict[str, Any]) -> dict[str, Any]:
 @dataclass(frozen=True)
 class _QuickScan:
     id: str
+    version: str
     plan: dict[str, Any]
     progress: ScanProgress
+    expires_at: float
 
 
 class LibraryScans:
@@ -91,25 +98,46 @@ class LibraryScans:
         self._worker: threading.Thread | None = None
         self._closing = False
 
+    def _expire_plans_locked(self) -> None:
+        now = monotonic()
+        if self._quick is not None and self._quick.expires_at <= now:
+            self._quick = None
+        if (
+            self._scan is not None
+            and self._scan.expires_at is not None
+            and self._scan.expires_at <= now
+        ):
+            self._scan = None
+
     def retain_quick(
-        self, plan: dict[str, Any], progress: ScanProgress
+        self, plan: dict[str, Any], progress: ScanProgress, *, version: str
     ) -> dict[str, Any]:
-        scan = _QuickScan(secrets.token_hex(16), plan, progress)
         with self._lock:
             if self._closing:
                 raise RequestError(503, "stopping", "The server is stopping.")
+            self._expire_plans_locked()
+            scan = _QuickScan(
+                secrets.token_hex(16),
+                version,
+                plan,
+                progress,
+                monotonic() + PLAN_TTL_SECONDS,
+            )
             self._quick = scan
         return {"scan_id": scan.id, **_public_plan(plan)}
 
-    def start(self, run: Callable[[FolderWalk], dict[str, Any]]) -> dict[str, Any]:
+    def start(
+        self, run: Callable[[FolderWalk], dict[str, Any]], *, version: str
+    ) -> dict[str, Any]:
         """Start ``run`` with a deep walk in a background thread, cancelling
         the deep scan before it."""
         cancel = threading.Event()
         walk = FolderWalk(DEEP_LIMITS, cancel=cancel)
-        scan = _DeepScan(secrets.token_hex(16), walk, cancel)
+        scan = _DeepScan(secrets.token_hex(16), version, walk, cancel)
         with self._lock:
             if self._closing:
                 raise RequestError(503, "stopping", "The server is stopping.")
+            self._expire_plans_locked()
             if self._scan is not None:
                 self._scan.cancel.set()
             self._scan = scan
@@ -153,6 +181,7 @@ class LibraryScans:
             scan.walk = None
             if scan.state == "done":
                 scan.plan = outcome[1]
+                scan.expires_at = monotonic() + PLAN_TTL_SECONDS
             elif scan.state == "failed":
                 scan.error = outcome[1]
 
@@ -165,11 +194,13 @@ class LibraryScans:
 
     def status(self, scan_id: str) -> dict[str, Any]:
         with self._lock:
+            self._expire_plans_locked()
             return self._find(scan_id).view()
 
     def cancel(self, scan_id: str) -> dict[str, Any]:
         """Cancel a running scan, or discard a finished one's plan."""
         with self._lock:
+            self._expire_plans_locked()
             if self._quick is not None and self._quick.id == scan_id:
                 progress = self._quick.progress
                 self._quick = None
@@ -181,21 +212,23 @@ class LibraryScans:
                 scan.plan = None
             return scan.view()
 
-    def plan(self, scan_id: str) -> dict[str, Any]:
-        """The plan of a scan that finished, for an import."""
+    def plan(self, scan_id: str) -> tuple[str, dict[str, Any]]:
+        """A finished scan's starting library version and plan, for an import."""
         with self._lock:
+            self._expire_plans_locked()
             if self._quick is not None and self._quick.id == scan_id:
-                return self._quick.plan
+                return self._quick.version, self._quick.plan
             scan = self._find(scan_id)
             if scan.state != "done" or scan.plan is None:
                 raise RequestError(
                     409, "conflict", "That folder scan has no plan to import."
                 )
-            return scan.plan
+            return scan.version, scan.plan
 
     def release(self, scan_id: str) -> None:
         """Forget a finished scan once its plan is imported."""
         with self._lock:
+            self._expire_plans_locked()
             if self._quick is not None and self._quick.id == scan_id:
                 self._quick = None
             elif self._scan is not None and self._scan.id == scan_id:

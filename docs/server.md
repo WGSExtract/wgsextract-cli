@@ -894,7 +894,8 @@ Both quick and deep plans can exceed the 1 MiB request limit. The server
 retains one completed quick plan independently of the deep scan. A retained
 plan is released on import, discarded with `DELETE /v1/library/scan/{scan_id}`,
 or replaced by the next successful quick scan or, for a deep plan, the next
-started deep scan. Import by `scan_id` sends only the user's `decisions`.
+started deep scan. Completed plans expire after 30 minutes and are dropped
+on the next scan access. Import by `scan_id` sends only the user's `decisions`.
 Each decision names a proposal by `key`, the person by `person_id` (or `name`
 for a new one), and the files it gets by the `id` each file has in the plan,
 listed under `lab` or `generated`. A file moved to another proposal is listed
@@ -905,13 +906,13 @@ clients can still send an inline `plan`, subject to the same request cap.
 
 For **either depth**, take `version` from `GET /v1/library` **before** the
 scan POST and keep that exact version through review. Send it with the import.
-The server compares the submitted version with the current library under its
-lock; it does not record the starting version itself. A library refresh does
-not change the version of a plan already made or in progress. On 409
-`library_changed`, refresh the library, then scan and review again; do not
-retry the old plan with the new version. Also scan again on 404 `not_found`
-(a retained plan was imported, discarded or replaced) or 409 `conflict`
-(the deep scan has no plan to import).
+Under its library lock, the server checks that the submitted version matches
+both the current library and the version recorded when the retained scan
+started. A library refresh does not change the version of a plan already
+made or in progress. On 409 `library_changed`, refresh the library, then scan
+and review again; do not retry the old plan with the new version. Also scan
+again on 404 `not_found` (a retained plan expired or was imported, discarded
+or replaced) or 409 `conflict` (the deep scan has no plan to import).
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
