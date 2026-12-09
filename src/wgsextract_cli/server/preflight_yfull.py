@@ -15,6 +15,7 @@ from wgsextract_cli.core.optional_tools import install_environment
 from wgsextract_cli.core.ref_library.bounded import (
     ProbedReference,
     YMtReferenceSelection,
+    unconfirmed_message,
 )
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 from wgsextract_cli.core.yfull_realign import (
@@ -24,7 +25,7 @@ from wgsextract_cli.core.yfull_realign import (
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset
-from .reference_probe import t2t_diagnostics, unconfirmed_message
+from .reference_probe import t2t_diagnostics
 from .repair_hints import repair_hint
 from .transport import Diagnostic
 

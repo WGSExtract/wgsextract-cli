@@ -25,6 +25,7 @@ from wgsextract_cli.core.alignment.metadata import cram_encoded_with
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library import resolver
 from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
     ReferenceProbe,
     ReferenceProbeLimit,
     fasta_index_build,
@@ -33,7 +34,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.bounded import ProbedReference
+from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     ReferenceSelection,
@@ -49,7 +50,6 @@ from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
     local_reference,
     realign_source_reference,
-    unconfirmed_message,
     y_mt_reference,
 )
 
@@ -188,7 +188,7 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
     )
     dict_path = Path(reference_dict_path(fasta))
     dict_path.write_text("@HD\tVN:1.0\n", encoding="utf-8")
-    os.truncate(dict_path, ReferenceProbe().max_index_bytes + 1)
+    os.truncate(dict_path, MAX_INDEX_BYTES + 1)
     monkeypatch.setitem(config.settings, "reference_library", str(library))
     header = "".join(
         f"@SQ\tSN:{name}\tLN:{length}\tM5:{'a' * 32}\n"
@@ -353,7 +353,7 @@ def _admission_library(
             encoding="utf-8",
         )
         if state == "oversized":
-            os.truncate(fai, ReferenceProbe().max_index_bytes + 1)
+            os.truncate(fai, MAX_INDEX_BYTES + 1)
         elif state == "online":
             offline.add((fasta.stat().st_dev, fasta.stat().st_ino))
     monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
@@ -439,7 +439,7 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
     )
     manifest = tmp_path / "manifest.json"
     manifest.write_text("{}", encoding="utf-8")
-    os.truncate(manifest, ReferenceProbe().max_index_bytes + 1)
+    os.truncate(manifest, MAX_INDEX_BYTES + 1)
 
     # It may name any file, so its online-only files can't be named either.
     submission = _submission(tmp_path, bam)

@@ -20,9 +20,9 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
 
 from .operations import RequestError
-from .reference_probe import unconfirmed_message
 from .transport import Error
 
 QUERY = "online_only_digest"

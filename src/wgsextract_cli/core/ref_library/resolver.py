@@ -228,6 +228,7 @@ def resolve_metadata_reference(
     input_path: PathInput | None = None,
     probe: ReferenceProbe = _PREFLIGHT_PROBE,
     use_online_approvals: bool = False,
+    warn_build_mismatch: bool = False,
 ) -> ReferenceSelection:
     """``ReferenceLibrary``'s FASTA in probe mode: no samtools, sample-fact
     writes or reads beyond ``probe``'s bounds. Only a worker may use the
@@ -247,6 +248,7 @@ def resolve_metadata_reference(
                 verify_download=False,
                 header=header,
                 probe=probe,
+                warn_build_mismatch=warn_build_mismatch,
             )
         except ReferenceProbeLimit as limit:
             return ReferenceSelection(None, limit.path)
@@ -278,6 +280,7 @@ class ReferenceLibrary:
         verify_download: bool = True,
         header: str | None = None,
         probe: ReferenceProbe | None = None,
+        warn_build_mismatch: bool = False,
     ) -> None:
         """``header`` is the input's, when the caller has read it; ``probe``
         bounds every read, for preflight."""
@@ -319,6 +322,7 @@ class ReferenceLibrary:
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
         self._probe = probe
+        self._warn_build_mismatch = probe is None or warn_build_mismatch
         # A probe's input VCF whose header names no build: execution reads
         # its records for one, which may swap a guessed FASTA of a known build.
         self._vcf_needing_records: str | None = None
@@ -447,7 +451,7 @@ class ReferenceLibrary:
             self.fasta,
             self.build,
             explicit=explicit,
-            warn=self._probe is None,
+            warn=self._warn_build_mismatch,
             probe=self._probe,
         )
 
@@ -492,10 +496,11 @@ class ReferenceLibrary:
         )
 
     def _known_build(self, sample: str) -> sample_workspace.Fact | None:
-        if self._probe is None:
+        max_bytes = self._probe.max_index_bytes if self._probe is not None else None
+        if max_bytes is None:
             return sample_workspace.known("build", sample)
         try:
-            return known_within("build", sample, max_bytes=self._probe.max_index_bytes)
+            return known_within("build", sample, max_bytes=max_bytes)
         except WorkspaceBeyondBounds as beyond:
             raise ReferenceProbeLimit(beyond.path) from None
 

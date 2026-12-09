@@ -6,6 +6,7 @@ import builtins
 import gzip
 import os
 import random
+import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,6 +21,7 @@ from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, yfull_realign
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.ref_library.assets import (
@@ -813,11 +815,11 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
             d["code"] == "reference_mismatch" for d in huge_report["diagnostics"]
         )
 
-        with _forbid_open(monkeypatch, wrong_fai):
-            with pytest.raises(WGSExtractError, match=r"wrong\.fa\.fai.*inspect"):
-                run_wgsextract(
-                    "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
-                )
+        # Execution still reads the full .fai and applies the same length check.
+        with pytest.raises(WGSExtractError, match="chr1 is 500 bp there"):
+            run_wgsextract(
+                "extract", "y-mt-extract", "--input", bam, "--ref", str(wrong_fasta)
+            )
 
         # Subset CRAM with a library FASTA whose .fai exceeds 8 MiB (and no .dict) stays unconfirmed.
         rng = random.Random(2230)
@@ -829,12 +831,11 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
         Path(reference_dict_path(hs38_gz)).unlink()
         os.truncate(Path(f"{hs38_gz}.fai"), _METADATA_LIMIT + 1)
 
-        # Configured, directory and explicit FASTA all stop at the same bound.
+        # Preflight stops at the same bound for configured, directory and explicit FASTAs.
         hs38_fai = Path(f"{hs38_gz}.fai")
         monkeypatch.setitem(config.settings, "reference_library", str(ref_lib))
         with _forbid_open(monkeypatch, hs38_fai):
             for ref in (None, ref_lib, hs38_gz):
-                extra = ["--ref", str(ref)] if ref is not None else []
                 assert yfull_realign.yfull_realign_mappers(cram, ref=ref) == ("bwa",)
                 status, cram_report = client.request(
                     "POST",
@@ -856,12 +857,15 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
                     and hs38_fai.name in d["message"]
                     for d in cram_report["diagnostics"]
                 ), cram_report
-                with pytest.raises(
-                    WGSExtractError, match=r"hs38\.fa\.gz\.fai.*inspect"
-                ):
-                    run_wgsextract(
-                        "extract", "y-mt-extract", "--input", str(cram), *extra
-                    )
+        for ref in (None, ref_lib, hs38_gz):
+            assert base_args(
+                cram,
+                ref=ref,
+                outdir=tmp_path,
+                threads=1,
+                memory=None,
+                y_mt_reference=True,
+            ).ref == str(hs38_gz)
 
 
 @pytest.mark.parametrize("signature_record", ["@CO", "@RG"])
@@ -975,10 +979,128 @@ def test_2270_yfull_blocks_truncated_reference_directory(
         and genomes.name in d["message"]
         for d in estimate["diagnostics"]
     )
-    with (
-        _forbid_open(monkeypatch, Path(f"{wrong}.fai")),
-        pytest.raises(WGSExtractError, match=r"genomes.*could not be inspected"),
-    ):
-        run_wgsextract(
-            "extract", "y-mt-extract", "--input", str(cram), "--threads", "1"
+    assert base_args(
+        cram, ref=None, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
+    ).ref == str(wrong)
+
+
+@needs_tools("samtools", "bgzip")
+def test_2270_y_mt_worker_accepts_unreadable_cram_sampling_dictionary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    genomes = tmp_path / "refs" / "genomes"
+    genomes.mkdir(parents=True)
+    seqs = {"chrY": "A" * 3000, "chrM": "C" * 3000}
+    fasta = _write_bgzf_fasta(
+        write_fasta(tmp_path / "source.fa", seqs), genomes / "source.fa.gz"
+    )
+    cram = _subset_y_mt_cram(tmp_path, seqs, fasta)
+    dictionary = Path(reference_dict_path(fasta))
+    real_open = Path.open
+
+    def deny_dictionary(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == dictionary:
+            raise PermissionError(f"Cannot open {path}")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_dictionary)
+    selection = y_mt_reference(
+        genomes.parent, read_cram_header(cram) or "", PathGuard([tmp_path]), cram=True
+    )
+    assert selection.reference.unconfirmed == dictionary
+    assert base_args(
+        cram,
+        ref=genomes.parent,
+        outdir=tmp_path,
+        threads=1,
+        memory=None,
+        y_mt_reference=True,
+    ).ref == str(fasta)
+
+
+@needs_tools("samtools", "bgzip")
+def test_2270_y_mt_uses_binary_bam_sequences_when_text_lacks_sq(tmp_path: Path) -> None:
+    bam = Path(
+        sam_to_bam(
+            ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chrY\tLN:20"],
+            tmp_path / "binary-sq.bam",
         )
+    )
+    # Remove @SQ only from the BAM text, leaving the binary reference list intact.
+    packed = gzip.decompress(bam.read_bytes())
+    (text_length,) = struct.unpack_from("<i", packed, 4)
+    text = b"@HD\tVN:1.6\tSO:coordinate\n"
+    raw = tmp_path / "binary-sq.raw"
+    raw.write_bytes(
+        packed[:4] + struct.pack("<i", len(text)) + text + packed[8 + text_length :]
+    )
+    with bam.open("wb") as out:
+        run_command(["bgzip", "-c", str(raw)], stdout=out)
+    assert read_header(bam, "bam") == text.decode()
+    run_command(["samtools", "index", str(bam)])
+
+    library = tmp_path / "refs"
+    library.mkdir()
+    wrong = write_fasta(library / "a-wrong.fa", {"chrY": "A" * 10})
+    right = write_fasta(library / "z-right.fa", {"chrY": "A" * 20})
+    for fasta in (wrong, right):
+        run_command(["samtools", "faidx", str(fasta)])
+    assert base_args(
+        bam, ref=library, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
+    ).ref == str(right)
+    with pytest.raises(WGSExtractError, match="chrY is 10 bp there and 20 bp") as clash:
+        base_args(
+            bam, ref=wrong, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
+        )
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {
+                    "input": str(bam),
+                    "ref": str(wrong),
+                    "outdir": str(tmp_path),
+                },
+            },
+        )
+    assert status == 200 and not report["ready"], report
+    assert any(
+        d["code"] == "reference_mismatch" and d["message"] == str(clash.value)
+        for d in report["diagnostics"]
+    ), report
+
+
+@needs_tools("samtools")
+def test_2270_y_mt_worker_logs_build_mismatch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    signature = next(
+        md5 for md5, model in REFERENCE_MODELS.items() if model[0] == "hg38"
+    )
+    bam = sam_to_bam(
+        ["@SQ\tSN:chrY\tLN:20", f"@CO\tMD5:{signature}"], tmp_path / "hg38.bam"
+    )
+    library = tmp_path / "refs"
+    library.mkdir()
+    fasta = write_fasta(library / "hg19.fa", {"chrY": "A" * 20})
+    run_command(["samtools", "faidx", str(fasta)])
+    assert (
+        base_args(
+            bam,
+            ref=library,
+            outdir=tmp_path,
+            threads=1,
+            memory=None,
+            y_mt_reference=True,
+        ).ref
+        is None
+    )
+    assert (
+        "The input is hg38, but the reference library has no hg38 genome" in caplog.text
+    )
+    assert base_args(
+        bam, ref=fasta, outdir=tmp_path, threads=1, memory=None, y_mt_reference=True
+    ).ref == str(fasta)
+    assert "looks like hg19, but the input is hg38; using it as given" in caplog.text

@@ -3,6 +3,7 @@ import logging
 import math
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from os import devnull, fspath
@@ -14,17 +15,25 @@ from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
 )
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import (
+    bam_header_with_sequences,
+    get_bam_header,
+)
 from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import parse_memory
 from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import PathInput, absolute_path
-from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    input_stem,
+    read_fai_lengths,
+)
 from wgsextract_cli.core.ref_library.bounded import (
     reference_length_clash,
     select_y_mt_reference,
+    unconfirmed_message,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import verify_reference_fasta
@@ -48,6 +57,11 @@ from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     resolve_reference,
     verify_paths_exist,
+)
+
+# islice() takes one more than the entry bound.
+_Y_MT_EXECUTION_PROBE = ReferenceProbe(
+    max_index_bytes=None, max_entries=sys.maxsize - 1
 )
 
 
@@ -118,18 +132,24 @@ def base_args(
 def _resolve_y_mt_reference(input_path: str, ref_arg: str | None) -> str | None:
     cram = input_path.lower().endswith(".cram")
     path = Path(input_path)
-    header = read_cram_header(path) if cram else read_header(path, "bam")
-    # HTSlib can read headers in formats the bounded native readers don't cover.
-    header = header or get_bam_header(input_path)
+    header = (
+        read_cram_header(path) or get_bam_header(input_path)
+        if cram
+        else bam_header_with_sequences(path, read_header(path, "bam"))
+    )
     try:
         selection = select_y_mt_reference(
-            ref_arg, header, cram=cram, use_online_approvals=True
+            ref_arg,
+            header or "",
+            probe=_Y_MT_EXECUTION_PROBE,
+            use_online_approvals=True,
+            warn_build_mismatch=True,
         )
         reference = selection.reference
         if reference.unconfirmed is not None:
             raise WGSExtractError(
-                f"Reference metadata at {reference.unconfirmed} could not be inspected "
-                "within the limit. Pass --ref <FASTA> with readable indexes."
+                f"{unconfirmed_message(reference.unconfirmed)}. "
+                "Pass --ref <FASTA> with readable indexes."
             )
         if reference.fasta is not None:
             verify_reference_fasta(reference.fasta)

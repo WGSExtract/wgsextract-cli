@@ -12,6 +12,7 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.metadata import bam_header_with_sequences
 from wgsextract_cli.core.artifact_facts import (
     IndexProbeLimit,
     assembly_of,
@@ -36,7 +37,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
     sequence_signature,
 )
-from wgsextract_cli.core.ref_library.bounded import ProbedReference
+from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
 from wgsextract_cli.core.tool_commands import _tool_command_parts
@@ -64,7 +65,6 @@ from .reference_probe import (
     local_reference,
     realign_source_reference,
     reference_incompatible,
-    unconfirmed_message,
     y_mt_reference,
 )
 from .repair_hints import (
@@ -298,6 +298,8 @@ def _check_one(
                     path=path,
                 )
             )
+        if name == "extract/y-mt-extract" and kind == "bam" and valid:
+            header = bam_header_with_sequences(path, header)
         if header is None:
             rows.append(
                 diagnostic(

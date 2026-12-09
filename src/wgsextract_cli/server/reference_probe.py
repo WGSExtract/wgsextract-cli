@@ -6,7 +6,7 @@ from pathlib import Path
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe, reference_dict_path
 from wgsextract_cli.core.ref_library.bounded import (
     ProbedReference,
     YMtReferenceSelection,
@@ -15,10 +15,8 @@ from wgsextract_cli.core.ref_library.bounded import (
     select_y_mt_reference,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
-from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
-    is_vcf_path,
     match_chromosome_name,
 )
 
@@ -139,30 +137,14 @@ def local_reference(
     return ProbedReference(fasta, lengths, dictionary, needs_records=needs_records)
 
 
-def unconfirmed_message(path: Path) -> str:
-    """Why preflight could not confirm the worker's FASTA: ``path`` is beyond
-    the probe's bounds, or is an input VCF whose build only its records tell."""
-    if path.is_dir():
-        return f"Reference folder {path.name} has too many files or can't be listed"
-    if is_vcf_path(path):
-        return (
-            f"The header of {path.name} names no build, and finding it needs "
-            "the VCF's records"
-        )
-    if path.name == WORKSPACE_FILE:
-        return (
-            f"Sample facts file {path.name} is linked, too large or outside the "
-            "allowed folders, so the input's build can't be inspected"
-        )
-    return f"Reference index {path.name} is too large or unreadable to inspect"
-
-
 def y_mt_reference(
     specified: Path | None, header: str, guard: PathGuard, *, cram: bool
 ) -> YMtReferenceSelection:
     """Y/MT extraction's source FASTA within the request's allowed folders."""
     with _guarded(guard):
-        return select_y_mt_reference(specified, header, cram=cram)
+        return select_y_mt_reference(
+            specified, header, probe=ReferenceProbe(), cram_evidence=cram
+        )
 
 
 def realign_source_reference(

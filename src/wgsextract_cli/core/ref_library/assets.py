@@ -74,12 +74,16 @@ GENOME_SIDECARS = (
 )  # fmt: skip
 
 
+MAX_INDEX_BYTES = 8 << 20
+
+
 class ReferenceProbe(NamedTuple):
     """Metadata bounds: open no oversized or nonregular index or manifest,
     and select only from complete listings of up to ``max_entries`` entries.
-    Raise :class:`ReferenceProbeLimit` rather than skipping a candidate."""
+    Raise :class:`ReferenceProbeLimit` rather than skipping a candidate.
+    ``max_index_bytes=None`` keeps execution's streaming metadata reads."""
 
-    max_index_bytes: int = 8 << 20
+    max_index_bytes: int | None = MAX_INDEX_BYTES
     max_entries: int = 256
 
 
@@ -96,19 +100,20 @@ class ReferenceProbeLimit(Exception):
 def _open_reference_metadata(
     path: Path, probe: ReferenceProbe | None
 ) -> Iterator[io.TextIOBase]:
-    if probe is None:
+    max_bytes = probe.max_index_bytes if probe is not None else None
+    if max_bytes is None:
         with path.open(encoding="utf-8") as stream:
             yield stream
         return
     info = path.stat()
     if stat.S_ISDIR(info.st_mode):
         raise IsADirectoryError(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > probe.max_index_bytes:
+    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
         raise ReferenceProbeLimit(path)
     # The file may grow after stat(); bound the actual read too.
     with path.open("rb") as stream:
-        raw = stream.read(probe.max_index_bytes + 1)
-    if len(raw) > probe.max_index_bytes:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         raise ReferenceProbeLimit(path)
     with io.StringIO(raw.decode("utf-8"), newline=None) as text:
         yield text
