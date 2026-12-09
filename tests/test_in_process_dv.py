@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from tests.fakes.in_process_dv import enable_in_process_dv
-from tests.htslib_helpers import snp_sample, vcf_calls
+from tests.htslib_helpers import require_runnable, snp_sample, vcf_calls
 from tests.test_deepvariant import (
     call,
 )
@@ -199,6 +199,7 @@ def test_in_process_dv_discards_devnull_output(
 
 def test_snp_sample_cram_cache_preserves_per_sample_ur(tmp_path: Path) -> None:
     """Cached CRAM headers keep each sample's own reference UR."""
+    require_runnable("samtools")
     samtools = get_tool_path("samtools")
     assert samtools is not None
     first = snp_sample(tmp_path / "first")
