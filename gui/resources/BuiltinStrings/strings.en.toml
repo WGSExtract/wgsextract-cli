@@ -4156,6 +4156,7 @@
 "next.scan.originTopLab" = "Top folder = lab originals, subfolders = generated"
 "next.scan.personName" = "Person name"
 "next.scan.rescanned" = "The library changed since this scan, so the folder was scanned again. Review the results before importing."
+"next.scan.rescannedExpired" = "The scan results expired, so the folder was scanned again. Review the results before importing."
 "next.scan.reviewFiles" = "Review %{count} files (%{lab} lab original, %{generated} generated)"
 "next.scan.scanButton" = "Scan folder"
 "next.scan.scanDeeper" = "Scan deeper"

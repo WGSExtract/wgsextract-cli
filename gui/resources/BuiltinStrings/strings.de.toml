@@ -4156,6 +4156,7 @@
 "next.scan.originTopLab" = "Oberordner = Labororiginale, Unterordner = erzeugt"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Name der Person"  # i18n-source-hash:d7359462
 "next.scan.rescanned" = "Die Bibliothek hat sich seit diesem Scan geändert, daher wurde der Ordner erneut gescannt. Prüfen Sie die Ergebnisse vor dem Import."  # i18n-source-hash:8696f3b8
+"next.scan.rescannedExpired" = "Die Scanergebnisse sind abgelaufen, daher wurde der Ordner erneut gescannt. Prüfen Sie die Ergebnisse vor dem Import."  # i18n-source-hash:e244f8eb
 "next.scan.reviewFiles" = "%{count} Dateien prüfen (%{lab} Labororiginal, %{generated} erzeugt)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Ordner scannen"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Gründlicher scannen"  # i18n-source-hash:f3a8a801

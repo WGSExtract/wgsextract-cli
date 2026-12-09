@@ -278,21 +278,31 @@ export function moveFilePerson(
 }
 
 export function scanFolder(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {
-  return request<ScanPlan>("/v1/library/scan", signal, { path, layout, origin_mode: originMode, depth: "quick" });
+  return request<ScanPlan & { scan_id: string }>("/v1/library/scan", signal, {
+    path,
+    layout,
+    origin_mode: originMode,
+    depth: "quick",
+  });
 }
 
-export function startDeepScan(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {
-  return request<DeepScan>("/v1/library/scan", signal, { path, layout, origin_mode: originMode, depth: "deep" });
+export function startDeepScan(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode) {
+  // Wait for the ID even if the panel closes, so it can cancel the scan.
+  return request<DeepScan>("/v1/library/scan", AbortSignal.timeout(30_000), {
+    path,
+    layout,
+    origin_mode: originMode,
+    depth: "deep",
+  });
 }
 
 export function deepScanStatus(id: string, signal: AbortSignal) {
   return request<DeepScan>(`/v1/library/scan/${encodeURIComponent(id)}`, signal);
 }
 
-// Cancels a running deep scan or discards a finished one's plan, giving the
-// scan as the cancel left it. A scan the server no longer has needs neither
-// (undefined); any other failure throws.
-export async function cancelDeepScan(id: string): Promise<DeepScan | undefined> {
+// Cancels a running deep scan or discards a retained plan. A scan the server
+// no longer has needs neither (undefined); any other failure throws.
+export async function cancelFolderScan(id: string): Promise<DeepScan | undefined> {
   const response = await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
     method: "DELETE",
     signal: AbortSignal.timeout(3_000),
@@ -305,7 +315,7 @@ export async function cancelDeepScan(id: string): Promise<DeepScan | undefined> 
   return (await response.json().catch(() => undefined)) as DeepScan | undefined;
 }
 
-// What the user decided for one proposal of a deep plan the server kept: its
+// What the user decided for one proposal of a retained plan: its
 // person, and the IDs of the files it gets by origin.
 export type ScanDecision = { key: string; lab: number[]; generated: number[] } & (
   { person_id: string } | { name: string }
@@ -313,11 +323,7 @@ export type ScanDecision = { key: string; lab: number[]; generated: number[] } &
 
 type ImportResult = { version: string; imported: ImportItem[] };
 
-export function importFolderPlan(plan: ScanPlan, version: string, signal: AbortSignal) {
-  return request<ImportResult>("/v1/library/import", signal, { plan, version });
-}
-
-// A deep plan can be too large to send back, so it is imported by its scan ID.
+// A scan plan can be too large to send back, so it is imported by its scan ID.
 export function importScannedPlan(scanId: string, decisions: ScanDecision[], version: string, signal: AbortSignal) {
   return request<ImportResult>("/v1/library/import", signal, { scan_id: scanId, decisions, version });
 }

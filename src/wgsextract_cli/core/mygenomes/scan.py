@@ -73,6 +73,7 @@ class Found:
     facts: dict[str, Any]
     size: int
     fingerprint: str
+    resolved_key: str
     catalogued_in: str = ""
     online_only: bool = False
     # The origin the library's entries already give the file, which a scan
@@ -238,6 +239,7 @@ def _found(
         facts,
         walked.info.st_size,
         file_fingerprint(walked.folder.path, walked.info),
+        walked.resolved_key,
         catalogued.get(path_key(path), ""),
         online_only=online_only,
         recorded=recorded,
@@ -530,7 +532,7 @@ def _finish_proposals(proposals: list[Proposal], focus: set[str]) -> list[Propos
     _distinct_names(proposals)
     if focus:
         proposals = [
-            p for p in proposals if focus & {path_key(f.path) for f in p.files}
+            p for p in proposals if any(f.resolved_key in focus for f in p.files)
         ]
     proposals.sort(key=lambda p: (p.kind != "genome", p.folder.lower(), p.name.lower()))
     _keys(proposals)
@@ -559,6 +561,7 @@ def scan(
     walk = walk or FolderWalk(DEEP_LIMITS)
     # The walk skips links, so a file the user named through one is resolved.
     paths = [p.resolve() if p.is_symlink() and p.is_file() else p for p in paths]
+    focus = {path_key(p.parent.resolve() / p.name) for p in paths if p.is_file()}
     catalogued = {path_key(f.path): e.id for e in known for f in e.files}
     origins = LibraryOrigins.of(known, marked=marked)
 
@@ -622,7 +625,6 @@ def scan(
             files, known, library, origin_mode, walk.check_cancel
         )
     walk.check_cancel()
-    focus = {path_key(p) for p in paths if p.is_file()}
     proposals = _finish_proposals(proposals, focus)
     plan: dict[str, Any] = {
         "schema": PLAN_SCHEMA,

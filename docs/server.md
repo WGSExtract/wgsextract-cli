@@ -868,15 +868,17 @@ folder, so a link swapped in mid-scan fails the open. Windows names folders
 by path: a file opened through a junction swapped in mid-scan must still be
 in an allowed folder, but a folder swapped for one after its check is
 listed, so names and sizes from outside can reach the plan. That needs a
-concurrent local writer in the scanned folder. On Windows a scan lists an
-online-only cloud file with `online_only` and unticked, without opening or
-downloading it; macOS online-only files are not detected yet
-([#2443](https://github.com/WGSExtract/wgsextract-cli/issues/2443)). A scan
-skips the My Genomes library, reference libraries and the DNA-test header
-templates.
+concurrent local writer in the scanned folder. The allowlist checks paths,
+not every name for an inode: a hard link inside an allowed folder is a regular
+file there and can be scanned and imported even if another name for it is
+outside the allowlist. Only allow folders whose writers you trust.
+On Windows and macOS, if a file is online-only or its read is refused to
+prevent a download, the scan uses its name to propose it with `online_only`
+and leaves it unticked; other files are still scanned. A scan skips the
+My Genomes library, reference libraries and the DNA-test header templates.
 
 - **`quick`** (the default) stops 8 folders deep, after 10,000 folder entries
-  or after 500 genome files, and answers 200 with the plan. When it stops
+  or after 500 genome files, and answers 200 with the plan and `scan_id`. When it stops
   early, `limited` names the `reason` (`depth`, `entries` or `files`) and the
   `limit`.
 - **`deep`** has no file limit and stops 64 folders deep or after 2,000,000
@@ -888,18 +890,29 @@ templates.
   One deep scan runs at a time; starting another cancels it, and the new one
   waits for the cancelled one to stop. None survives a server restart.
 
-A quick plan goes back to `POST /v1/library/import` whole, as `plan`. A deep
-plan can be larger than a request may be, so the server keeps it until it is
-imported, cancelled with `DELETE` or replaced by the next deep scan, and the
-import sends its `scan_id` with only the user's `decisions`. Each decision
-names a proposal by `key`, the person by `person_id` (or `name` for a new
-one), and the files it gets by the `id` each file has in the plan, listed
-under `lab` or `generated`. A file moved to another proposal is listed under
-that one. One import names at most 50,000 files; more is a 400. Either
-import is refused with 409 `library_changed` once the library changed after
-the scan began, and an import by a `scan_id` whose plan the server no longer
-keeps with 404 `not_found` (imported or replaced) or 409 `conflict`
-(cancelled); scan again rather than resend it.
+Both quick and deep plans can exceed the 1 MiB request limit. The server
+retains one completed quick plan independently of the deep scan. A retained
+plan is released on import, discarded with `DELETE /v1/library/scan/{scan_id}`,
+or replaced by the next successful quick scan or, for a deep plan, the next
+started deep scan. Completed plans expire after 30 minutes and are dropped
+on the next scan access. Import by `scan_id` sends only the user's `decisions`.
+Each decision names a proposal by `key`, the person by `person_id` (or `name`
+for a new one), and the files it gets by the `id` each file has in the plan,
+listed under `lab` or `generated`. A file moved to another proposal is listed
+under that one. One import names at most 50,000 files; more is a 400. The
+server checks that selected files in a retained plan still match the files
+it found at scan time, including those identified by suffix alone. Legacy
+clients can still send an inline `plan`, subject to the same request cap.
+
+For **either depth**, take `version` from `GET /v1/library` **before** the
+scan POST and keep that exact version through review. Send it with the import.
+Under its library lock, the server checks that the submitted version matches
+both the current library and the version recorded when the retained scan
+started. A library refresh does not change the version of a plan already
+made or in progress. On 409 `library_changed`, refresh the library, then scan
+and review again; do not retry the old plan with the new version. Also scan
+again on 404 `not_found` (a retained plan expired or was imported, discarded
+or replaced) or 409 `conflict` (the deep scan has no plan to import).
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The

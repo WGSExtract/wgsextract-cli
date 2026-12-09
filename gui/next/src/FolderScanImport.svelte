@@ -2,9 +2,8 @@
   import { FolderSearch } from "@lucide/svelte";
   import { onDestroy } from "svelte";
   import {
-    cancelDeepScan,
+    cancelFolderScan,
     deepScanStatus,
-    importFolderPlan,
     importScannedPlan,
     LibraryError,
     scanFolder,
@@ -66,8 +65,8 @@
   let following = "";
   let cancelledId = "";
   let deepVersion = "";
-  let quick: ScanPlan | undefined;
-  // A finished deep scan whose plan the server keeps for the import.
+  let quick: { plan: ScanPlan; version: string; id: string } | undefined;
+  // The retained scan whose plan is currently shown.
   let planScanId = "";
   let scanned: ScannedFolder | undefined;
   // Ends this panel's requests when it closes, as well as with the page.
@@ -79,8 +78,7 @@
   });
   onDestroy(() => {
     own.abort();
-    // Stops a running deep scan and discards a kept plan.
-    for (const id of [deepId, planScanId]) if (id) void cancelDeepScan(id).catch(() => undefined);
+    discardScans(deepId, planScanId, quick?.id);
   });
   const limitedKeys = {
     depth: "next.scan.limitedDepth",
@@ -129,9 +127,8 @@
   }
 
   // A plan keeps the library version from before its scan, so an import
-  // after the library changed mid-scan is refused as stale. A deep plan
-  // stays on the server under its scan ID.
-  function showPlan(result: ScanPlan, versionAtStart: string, scanId = "") {
+  // after the library changed mid-scan is refused as stale.
+  function showPlan(result: ScanPlan, versionAtStart: string, scanId: string) {
     const all = [...result.entries, ...result.singlets];
     for (const item of all) {
       item.merge_into_person_id = item.existing_person_id ?? (all.length === 1 ? (initialPerson ?? "") : "");
@@ -141,10 +138,14 @@
     planScanId = scanId;
   }
 
-  // Lets the server forget a kept deep plan this panel no longer shows.
-  function releasePlan() {
-    if (planScanId) void cancelDeepScan(planScanId).catch(() => undefined);
+  function discardScans(...ids: (string | undefined)[]) {
+    for (const id of new Set(ids)) if (id) void cancelFolderScan(id).catch(() => undefined);
+  }
+
+  function releasePlans() {
+    discardScans(planScanId, quick?.id);
     planScanId = "";
+    quick = undefined;
   }
 
   function limitedMessage(limited: ScanLimited) {
@@ -163,12 +164,16 @@
     error = "";
     notice = "";
     imported = undefined;
-    releasePlan();
+    releasePlans();
     try {
-      const result = await scanFolder(folder.path, folder.layout, folder.originMode, own.signal);
-      if (own.signal.aborted) return;
+      const { scan_id, ...result } = await scanFolder(folder.path, folder.layout, folder.originMode, own.signal);
+      if (own.signal.aborted) {
+        discardScans(scan_id);
+        return;
+      }
       scanned = folder;
-      showPlan(result, versionAtStart);
+      showPlan(result, versionAtStart, scan_id);
+      if (plan) quick = { plan, version: versionAtStart, id: scan_id };
     } catch (cause) {
       if (own.signal.aborted) return;
       plan = undefined;
@@ -182,28 +187,27 @@
   }
 
   async function scanDeeper(versionAtStart: string) {
-    if (!scanned || scanning || importing) return;
-    quick = plan;
-    releasePlan();
+    if (!scanned || !quick || scanning || importing) return;
     scanning = true;
     error = "";
     notice = "";
     deep = { folders: 0, entries: 0, files: 0 };
     let view: DeepScan;
     try {
-      view = await startDeepScan(scanned.path, scanned.layout, scanned.originMode, own.signal);
+      view = await startDeepScan(scanned.path, scanned.layout, scanned.originMode);
     } catch {
       if (!own.signal.aborted) endDeep("failed");
       return;
     }
-    deepId = view.scan_id;
-    cancelledId = "";
     if (own.signal.aborted) {
-      void cancelDeepScan(view.scan_id).catch(() => undefined);
+      discardScans(view.scan_id);
       return;
     }
+    deepId = view.scan_id;
+    cancelledId = "";
     deepVersion = versionAtStart;
     plan = undefined;
+    planScanId = "";
     await followDeep(view);
   }
 
@@ -236,7 +240,7 @@
       if (following === id) following = "";
     }
     // A scan being cancelled is ended by its cancel.
-    if (deepId !== id || (view.state === "done" && cancelledId === id)) return;
+    if (own.signal.aborted || deepId !== id || (view.state === "done" && cancelledId === id)) return;
     endDeep(view.state, view.plan);
   }
 
@@ -251,7 +255,11 @@
       showPlan(result, deepVersion, id);
       return;
     }
-    plan = quick;
+    if (quick) {
+      plan = quick.plan;
+      planVersion = quick.version;
+      planScanId = quick.id;
+    }
     if (state === "cancelled") notice = message("next.scan.deepCancelled");
     else error = message("next.scan.failed");
   }
@@ -263,7 +271,7 @@
     cancelledId = id;
     let view: DeepScan | undefined;
     try {
-      view = await cancelDeepScan(id);
+      view = await cancelFolderScan(id);
     } catch {
       cancelledId = "";
       if (!own.signal.aborted && deepId === id) {
@@ -294,7 +302,7 @@
     target.files = [...target.files, file];
   }
 
-  // A deep plan's import sends only what the user decided: each proposal's
+  // An import sends only what the user decided: each proposal's
   // person and the IDs of its ticked files by origin.
   function decisions(selected: ScanProposal[]): ScanDecision[] {
     return selected.map((item) => {
@@ -309,55 +317,56 @@
   }
 
   // An import refused because the library changed, or because the server
-  // no longer holds this deep plan (another scan replaced it, or it was
-  // discarded), needs a new scan.
-  function stalePlan(reason: unknown, scanId: string) {
-    if (!(reason instanceof LibraryError)) return false;
-    if (reason.code === "library_changed") return true;
-    return Boolean(scanId) && (reason.code === "not_found" || reason.code === "conflict");
+  // no longer has an importable plan, needs a new scan.
+  function stalePlan(reason: unknown): reason is LibraryError {
+    return (
+      reason instanceof LibraryError &&
+      (reason.code === "library_changed" || reason.code === "not_found" || reason.code === "conflict")
+    );
   }
 
   async function submitImport() {
-    if (!plan || !canImport) return;
+    if (!plan || !planScanId || !canImport) return;
     const scanId = planScanId;
     importing = true;
     error = "";
     notice = "";
     try {
-      const result = scanId
-        ? await importScannedPlan(scanId, decisions(selectedProposals), planVersion, own.signal)
-        : await importFolderPlan(plan, planVersion, own.signal);
+      const result = await importScannedPlan(scanId, decisions(selectedProposals), planVersion, own.signal);
       if (own.signal.aborted) return;
       planScanId = "";
+      if (quick?.id !== scanId) discardScans(quick?.id);
+      quick = undefined;
       imported = result.imported;
       await refresh();
     } catch (reason) {
       if (own.signal.aborted) return;
-      if (stalePlan(reason, scanId)) await replan();
+      if (stalePlan(reason)) await replan(reason.code);
       else error = message("next.scan.importFailed");
     } finally {
       importing = false;
     }
   }
 
-  // The proposals were made against the library before it changed, so they
-  // are scanned again, at the same depth, rather than resent.
-  async function replan() {
+  // Scan again at the same depth so the user can review new proposals.
+  async function replan(reason: LibraryError["code"]) {
+    const libraryChanged = reason === "library_changed";
     const depth = plan?.depth;
     importing = true;
     plan = undefined;
-    releasePlan();
+    releasePlans();
     const next = await refresh();
     importing = false;
     if (own.signal.aborted) return;
     if (!scanned) {
-      error = text.libraryChanged;
+      error = libraryChanged ? text.libraryChanged : message("next.scan.importFailed");
       return;
     }
-    const versionAtStart = next?.version ?? version;
-    if (depth === "deep") await scanDeeper(versionAtStart);
-    else await quickScan(scanned, versionAtStart);
-    if (plan && !error && !notice) notice = message("next.scan.rescanned");
+    await quickScan(scanned, next?.version ?? version);
+    if (depth === "deep" && !own.signal.aborted && quick) await scanDeeper(version);
+    if (plan && !error && !notice) {
+      notice = message(libraryChanged ? "next.scan.rescanned" : "next.scan.rescannedExpired");
+    }
   }
 </script>
 
@@ -467,7 +476,7 @@
           type="button"
           disabled={scanning || importing}
           onclick={() => {
-            if (planStale && !scanning && !importing) void replan();
+            if (planStale && !scanning && !importing) void replan("library_changed");
           }}
         >
           {text.refreshLibrary}

@@ -132,6 +132,26 @@ def test_a_cancelled_walk_stops_the_scan(tmp_path: Path) -> None:
     assert walk.progress() == {"folders": 1, "entries": 0, "files": 0}
 
 
+def test_cancel_after_parent_listing_does_not_open_an_empty_subfolder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "results"
+    (root / "empty").mkdir(parents=True)
+    cancel = threading.Event()
+    real_lstat = PinnedFolder.lstat
+
+    def cancel_after_lstat(folder: PinnedFolder, name: str) -> os.stat_result:
+        info = real_lstat(folder, name)
+        cancel.set()
+        return info
+
+    monkeypatch.setattr(PinnedFolder, "lstat", cancel_after_lstat)
+    walk = FolderWalk(DEEP_LIMITS, cancel=cancel)
+    with pytest.raises(ScanCancelled):
+        list(walk.walk([root]))
+    assert walk.progress() == {"folders": 1, "entries": 1, "files": 0}
+
+
 class _CancelAfterKeeping(FolderWalk):
     """Cancels once it keeps a file, so the walk ends and grouping begins."""
 
@@ -282,6 +302,25 @@ def test_cli_scan_and_add_follow_a_file_named_through_a_link(tmp_path: Path) -> 
 
     [added] = _mg(library, "add", str(named))["changed"]
     assert added["added"] == [str(target.resolve())]
+
+
+@_symlinks
+def test_cli_scan_and_add_focus_a_real_file_first_found_under_an_alias(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "library"
+    real = tmp_path / "real"
+    selected = _fastq(real / "AL123_R1.fastq")
+    _fastq(real / "BO456_R1.fastq")
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+
+    [proposal] = _mg(library, "scan", str(alias), str(selected))["entries"]
+    assert [Path(f["path"]) for f in proposal["files"]] == [alias / selected.name]
+
+    [added] = _mg(library, "add", str(alias), str(selected))["changed"]
+    [path] = added["added"]
+    assert Path(path).resolve() == selected.resolve()
 
 
 @_symlinks

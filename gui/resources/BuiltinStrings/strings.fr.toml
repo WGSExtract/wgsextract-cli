@@ -4156,6 +4156,7 @@
 "next.scan.originTopLab" = "Dossier racine = originaux, sous-dossiers = générés"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Nom de la personne"  # i18n-source-hash:d7359462
 "next.scan.rescanned" = "La bibliothèque a changé depuis cette analyse : le dossier a donc été analysé à nouveau. Vérifiez les résultats avant d'importer."  # i18n-source-hash:8696f3b8
+"next.scan.rescannedExpired" = "Les résultats de l’analyse ont expiré : le dossier a donc été analysé à nouveau. Vérifiez les résultats avant d’importer."  # i18n-source-hash:e244f8eb
 "next.scan.reviewFiles" = "Vérifier %{count} fichiers (%{lab} originaux du labo, %{generated} générés)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Analyser le dossier"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Analyser plus en profondeur"  # i18n-source-hash:f3a8a801

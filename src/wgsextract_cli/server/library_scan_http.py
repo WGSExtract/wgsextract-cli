@@ -92,7 +92,7 @@ def _current_version_locked(http: Handler) -> str:
     return reg._combine(scanned, registry)["version"]
 
 
-def _check_version_locked(http: Handler, version: object) -> None:
+def _check_version_locked(http: Handler, version: object) -> str:
     if not isinstance(version, str) or not re.fullmatch(
         LIBRARY_VERSION_PATTERN, version
     ):
@@ -101,6 +101,7 @@ def _check_version_locked(http: Handler, version: object) -> None:
         raise RequestError(
             409, "library_changed", "The library changed; refresh and try again."
         )
+    return version
 
 
 def _relative_folder(file_path: str, base_folder: str) -> str:
@@ -297,15 +298,9 @@ def _walk_allowed_path(
     return current
 
 
-def _registry_origin_marks(http: Handler) -> dict[str, Origin]:
-    """The New UI's own origin marks (``library.json``), which a proposal
-    keeps as the library's effective origin does; unreadable fails closed."""
-    with http.server.library_registry.lock:
-        return _registry_origin_marks_locked(http)
-
-
 def _registry_origin_marks_locked(http: Handler) -> dict[str, Origin]:
-    """``_registry_origin_marks`` for a caller holding the registry lock."""
+    """The New UI's own origin marks (``library.json``), read under the
+    registry lock. A proposal keeps these marks; unreadable fails closed."""
     try:
         return dict(http.server.library_registry._read().origins)
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -328,7 +323,7 @@ def _registry_origin(marks: dict[str, Origin]) -> Callable[[Path], Origin | None
 
 def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]:
     """Scan a local folder with My Genomes layout and origin qualifiers: a
-    quick scan answers 200 with its plan, a deep one 202 with its scan ID."""
+    quick scan answers 200 with its ID and plan, a deep one 202 with its ID."""
     mygenomes_root = _require_mygenomes(http)
     if not isinstance(data, dict) or not data.keys() <= _SCAN_KEYS:
         raise RequestError(400, "usage", "Expected a JSON object with a folder path.")
@@ -347,11 +342,13 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
     layout: LayoutMode = layout_raw
     origin_mode: OriginMode = origin_raw
     target = _walk_allowed_path(raw_path, _allowed_root_pairs(http), want_dir=True)
-    try:
-        known = mygenomes_entries(mygenomes_root, include_removed=False)
-    except WGSExtractError as error:
-        raise catalog_error(error) from None
-    marks = _registry_origin_marks(http)
+    with http.server.library_registry.lock:
+        marks = _registry_origin_marks_locked(http)
+        version = _current_version_locked(http)
+        try:
+            known = mygenomes_entries(mygenomes_root, include_removed=False)
+        except WGSExtractError as error:
+            raise catalog_error(error) from None
     person_by_entry_id = {e.id: _id(canonical_dir(e.folder)) for e in known}
     guards = (http.server.guard, http.server.browse_guard)
 
@@ -393,7 +390,7 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
                 for item in plan.get("singlets", [])
             ],
         }
-        # An import of a deep plan names its files by these IDs.
+        # Retained imports name files by ID and verify their scan-time identity.
         listed = (
             f
             for section in ("entries", "singlets")
@@ -404,10 +401,9 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
         for number, file in enumerate(listed):
             file["id"] = number
             fingerprint = file.pop("fingerprint")
-            if depth == "deep" and fingerprint is not None:
+            if fingerprint is not None:
                 fingerprints[number] = fingerprint
-        if depth == "deep":
-            result["fingerprints"] = fingerprints
+        result["fingerprints"] = fingerprints
         if "limited" in plan:
             result["limited"] = plan["limited"]
         if "skipped_links" in plan:
@@ -415,8 +411,12 @@ def scan_folder_route(http: Handler, data: object) -> tuple[int, dict[str, Any]]
         return result
 
     if depth == "deep":
-        return 202, http.server.deep_scans.start(run)
-    return 200, run(FolderWalk(QUICK_LIMITS))
+        return 202, http.server.library_scans.start(run, version=version)
+    walk = FolderWalk(QUICK_LIMITS)
+    plan = run(walk)
+    return 200, http.server.library_scans.retain_quick(
+        plan, walk.progress(), version=version
+    )
 
 
 def _validated_plan_files(
@@ -491,7 +491,7 @@ def _check_plan_catalogs_writable(plan: dict[str, Any], known: list[Entry]) -> N
 
 
 def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]:
-    """The plan a deep scan kept, as the user decided it: each decision names
+    """A retained scan plan as the user decided it: each decision names
     a proposal by ``key``, its person (``person_id``, or ``name`` for a new
     one) and the IDs of the files it gets, ticked as ``lab`` or ``generated``.
     A file moved to another proposal is listed under that one."""
@@ -561,8 +561,8 @@ def _decided_plan(retained: dict[str, Any], decisions: object) -> dict[str, Any]
 @without_dataless_materialization()
 def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
     """Apply a user-reviewed scan plan to the shared My Genomes library: a
-    quick scan's ``plan`` as reviewed, or the plan a deep scan kept
-    (``scan_id``) with the user's ``decisions``."""
+    retained plan (``scan_id``) with the user's ``decisions``, or a legacy
+    inline ``plan``."""
     mygenomes_root = _require_mygenomes(http)
     if not isinstance(data, dict):
         raise RequestError(400, "usage", "Expected a version and scan plan.")
@@ -582,11 +582,14 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
     elif not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise RequestError(400, "usage", f"Expected a valid scan plan ({PLAN_SCHEMA}).")
     with http.server.library_registry.lock:
-        _check_version_locked(http, data.get("version"))
+        version = _check_version_locked(http, data.get("version"))
         if scan_id is not None:
-            plan = _decided_plan(
-                http.server.deep_scans.plan(scan_id), data.get("decisions")
-            )
+            scan_version, retained = http.server.library_scans.plan(scan_id)
+            if scan_version != version:
+                raise RequestError(
+                    409, "library_changed", "The library changed since this scan."
+                )
+            plan = _decided_plan(retained, data.get("decisions"))
         try:
             known = mygenomes_entries(mygenomes_root, include_removed=False)
         except WGSExtractError as error:
@@ -660,7 +663,7 @@ def import_folder_route(http: Handler, data: object) -> dict[str, Any]:
         except (UsageError, WGSExtractError) as exc:
             raise RequestError(400, "usage", str(exc)) from None
         if scan_id is not None:
-            http.server.deep_scans.release(scan_id)
+            http.server.library_scans.release(scan_id)
         return {"version": _current_version_locked(http), "imported": imported}
 
 

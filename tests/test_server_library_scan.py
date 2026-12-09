@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import os
 import struct
 import sys
@@ -37,6 +38,7 @@ from wgsextract_cli.core.mygenomes import scan as scan_module
 from wgsextract_cli.core.mygenomes.walk import ScanLimits
 from wgsextract_cli.server import library_scan_http
 from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server.http_request import MAX_BODY_BYTES
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
 
@@ -223,6 +225,66 @@ def test_quick_scan_scoping_links_and_limits(
         assert status == 200
         assert capped["limited"] == {"reason": "files", "limit": 1}
         assert len(_files(capped)) == 1
+
+
+def test_a_quick_plan_over_the_request_limit_imports_by_scan_id(tmp_path: Path) -> None:
+    intake = tmp_path / "intake"
+    sample = intake / "Alice" / "LAB1234_R1.fastq"
+    _write_fastq(sample)
+    empty = intake / "empty"
+    empty.mkdir()
+    for number in range(9_000):
+        (sample.parent / f"LAB1234_{number:05}_report.log").touch()
+
+    with _scan_server(tmp_path, intake) as client:
+        version = _library(client)["version"]
+        status, replaced = _scan(client, empty)
+        assert status == 200, replaced
+        status, plan = _scan(client, intake)
+        assert status == 200, plan
+        assert "limited" not in plan
+        assert "fingerprints" not in plan
+        assert len(json.dumps(plan).encode()) > MAX_BODY_BYTES
+        [proposal] = plan["entries"]
+        assert len(proposal["files"]) == 9_001
+        [fastq] = [f for f in proposal["files"] if f["role"] == "fastq"]
+        body = {
+            "version": version,
+            "scan_id": plan["scan_id"],
+            "decisions": [
+                {"key": proposal["key"], "name": "Alice", "lab": [fastq["id"]]}
+            ],
+        }
+        assert len(json.dumps(body).encode()) < 512
+        status, gone = client.request(
+            "POST", "/library/import", {**body, "scan_id": replaced["scan_id"]}
+        )
+        assert (status, gone["error"]["code"]) == (404, "not_found")
+        status, imported = client.request("POST", "/library/import", body)
+        assert status == 200, imported
+        [person] = _library(client)["people"]
+        assert [f["name"] for f in person["files"]] == [sample.name]
+        status, gone = client.request(
+            "POST", "/library/import", {**body, "version": imported["version"]}
+        )
+        assert (status, gone["error"]["code"]) == (404, "not_found")
+
+        status, discarded = _scan(client, empty)
+        assert status == 200, discarded
+        status, cancelled = client.request(
+            "DELETE", f"/library/scan/{discarded['scan_id']}"
+        )
+        assert status == 200 and cancelled["state"] == "cancelled"
+        status, gone = client.request(
+            "POST",
+            "/library/import",
+            {
+                "version": imported["version"],
+                "scan_id": discarded["scan_id"],
+                "decisions": [],
+            },
+        )
+        assert (status, gone["error"]["code"]) == (404, "not_found")
 
 
 def test_quick_scan_path_lookup_stops_after_the_matching_name(

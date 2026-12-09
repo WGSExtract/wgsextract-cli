@@ -4156,6 +4156,7 @@
 "next.scan.originTopLab" = "Pasta principal = originais, subpastas = gerados"  # i18n-source-hash:16ea167c
 "next.scan.personName" = "Nome da pessoa"  # i18n-source-hash:d7359462
 "next.scan.rescanned" = "A biblioteca mudou desde esta análise, então a pasta foi analisada novamente. Revise os resultados antes de importar."  # i18n-source-hash:8696f3b8
+"next.scan.rescannedExpired" = "Os resultados da análise expiraram, então a pasta foi analisada novamente. Revise os resultados antes de importar."  # i18n-source-hash:e244f8eb
 "next.scan.reviewFiles" = "Revisar %{count} arquivos (%{lab} originais do lab, %{generated} gerados)"  # i18n-source-hash:737dcaa5
 "next.scan.scanButton" = "Analisar pasta"  # i18n-source-hash:5b8249d1
 "next.scan.scanDeeper" = "Analisar mais a fundo"  # i18n-source-hash:f3a8a801
