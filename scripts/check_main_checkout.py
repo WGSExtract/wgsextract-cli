@@ -32,8 +32,9 @@ def main_checkout_warning(root: Path) -> str | None:
     if head.returncode == 1:
         # The apply backend detaches HEAD before creating rebase-apply.
         reflog = _git(root, "reflog", "-1", "--format=%gs", "HEAD")
-        action, start, _ = reflog.stdout.partition(" (start): checkout ")
-        if start and (action == "rebase" or action.startswith("pull ")):
+        _action, start, _ = reflog.stdout.partition(" (start): checkout ")
+        # Only rebase (including `git pull` with rebase) writes this marker.
+        if start:
             return None
         branch = "detached HEAD"
     else:

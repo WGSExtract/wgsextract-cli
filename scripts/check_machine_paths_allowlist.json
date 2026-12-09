@@ -2,9 +2,6 @@
   ".devcontainer/devcontainer.json": {
     "/home/vscode": 1
   },
-  "docs/server.md": {
-    "/home/me": 5
-  },
   "gui/app/tests/appimage-environment.test.mjs": {
     "/home/user": 5
   },
@@ -58,10 +55,6 @@
   },
   "gui/app/web/packagers/tauri/src/app_trash.rs": {
     "/Users/example": 2
-  },
-  "gui/devdocs/developer_setup.md": {
-    "/home/me": 1,
-    "c:/users/me": 1
   },
   "gui/examples/WGSExtract/scripts/windows/wgsextract-msys2.ps1": {
     "c:/users/lab user": 1
