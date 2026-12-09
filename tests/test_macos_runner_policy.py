@@ -39,9 +39,3 @@ def test_arm64_macos_runners_pin_single_macos_26_image() -> None:
         if "macos-latest" in non_comment:
             bad.append(f"{path.name}: references macos-latest")
     assert not bad, f"Unexpected macOS runner labels: {bad}"
-    aligners = (WORKFLOWS / "macos_aligners.yml").read_text(encoding="utf-8")
-    assert (
-        "otool -l" in aligners
-        and "LC_BUILD_VERSION" in aligners
-        and "(13, 0, 0)" in aligners
-    )

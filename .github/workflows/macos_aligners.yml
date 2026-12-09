@@ -34,7 +34,7 @@ jobs:
       - uses: ./.github/actions/compiler-cache
         with:
           scope: aligners-metal
-          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml') }}
+          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
 
       - name: Build and test
         run: bash scripts/macos-build/aligners.sh "$PWD/out" "$(sysctl -n hw.ncpu)"
@@ -49,7 +49,7 @@ jobs:
         with:
           phase: save
           scope: aligners-metal
-          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml') }}
+          recipe: ${{ hashFiles('native/**/CMakeLists.txt', '.github/workflows/macos_aligners.yml', 'scripts/macos-build/aligners.sh', 'scripts/macos-build/common.sh') }}
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''

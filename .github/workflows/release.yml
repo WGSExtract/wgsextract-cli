@@ -207,6 +207,7 @@ jobs:
       smoke_run: ${{ steps.gates.outputs.smoke_run }}
       smoke_attempt: ${{ steps.gates.outputs.smoke_attempt }}
       local_macos: ${{ steps.gates.outputs.local_macos }}
+      local_macos_builds: ${{ steps.gates.outputs.local_macos_builds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,6 +290,7 @@ jobs:
           SMOKE_RUN: ${{ needs.preflight.outputs.smoke_run }}
           SMOKE_ATTEMPT: ${{ needs.preflight.outputs.smoke_attempt }}
           LOCAL_MACOS: ${{ needs.preflight.outputs.local_macos }}
+          LOCAL_MACOS_BUILDS: ${{ needs.preflight.outputs.local_macos_builds }}
         run: |
           if [ -f "docs/release-notes/$TAG.md" ]; then
             # Never promote an older candidate ahead of a newer release (#1229).
@@ -296,6 +298,7 @@ jobs:
           fi
           flags=()
           if [ "$LOCAL_MACOS" = true ]; then flags+=(--local-macos); fi
+          if [ -n "$LOCAL_MACOS_BUILDS" ]; then flags+=(--local-macos-builds "$LOCAL_MACOS_BUILDS"); fi
           python3 run-helpers/scripts/ci_release_gate.py --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" --sha "$SHA" --verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT" "${flags[@]}"
           if [ ! -f "docs/release-notes/$TAG.md" ]; then

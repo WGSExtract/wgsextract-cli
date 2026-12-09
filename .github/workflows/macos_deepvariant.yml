@@ -70,7 +70,7 @@ jobs:
       - uses: ./.github/actions/compiler-cache
         with:
           scope: deepvariant-metal
-          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml') }}
+          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml', 'scripts/macos-build/deepvariant.sh', 'scripts/macos-build/common.sh') }}
 
       - name: Build and test
         run: bash scripts/macos-build/deepvariant.sh "$PWD/out" "$(sysctl -n hw.ncpu)" "$PWD/out/weights"
@@ -85,7 +85,7 @@ jobs:
         with:
           phase: save
           scope: deepvariant-metal
-          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml') }}
+          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml', 'scripts/macos-build/deepvariant.sh', 'scripts/macos-build/common.sh') }}
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
