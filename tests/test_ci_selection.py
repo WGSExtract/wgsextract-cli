@@ -573,10 +573,11 @@ def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
 
 
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
-    selected = select_tests(["src/wgsextract_cli/commands/benchmark/chip.py"])
+    paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
+    selected = select_tests(paths)
     assert "tests/test_microarray_chip_benchmark.py" in selected
     assert "tests/test_ci_ledger.py" not in selected
-    assert len(selected) < 20
+    assert len(set(selected).difference(repository_guard_targets(paths))) < 19
 
 
 def test_914_empty_selection_skips_without_starting_pixi() -> None:

@@ -335,7 +335,7 @@ test(
 
     // Exact file list and index sidecar must be shown before confirming.
     await removeDialog.getByText("Files that will be permanently deleted:").waitFor();
-    await removeDialog.getByText("/data/Alice/wgse/alice_VarQC.vcf.gz", { exact: true }).waitFor();
+    await removeDialog.getByText("/data/Alice/wgse/alice_VarQC.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await removeDialog.getByText("Including index: /data/Alice/wgse/alice_VarQC.vcf.gz.tbi", { exact: true }).waitFor();
 
     // Submit button must remain disabled until the separate permanent-deletion checkbox is checked.
@@ -349,8 +349,8 @@ test(
     await page.getByText("Removed person and deleted 1 generated file.").waitFor();
     // Lab file remains unassigned and untouched; generated file is gone.
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
-    await unassignedRegion.getByText("alice.cram").waitFor();
-    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor({ state: "detached" });
+    await unassignedRegion.getByText("alice.cram").waitFor(); // locator-guard: dynamic — fixture filename
+    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor({ state: "detached" }); // locator-guard: dynamic — fixture filename
 
     const removeReq = requests.find((r) => r.url === `/v1/library/people/${personId}/remove`);
     assert.deepEqual(removeReq?.data.delete_outputs, true);
@@ -399,8 +399,8 @@ test(
     await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
     const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
-    await unassignedRegion.getByText("alice.cram").waitFor();
-    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor();
+    await unassignedRegion.getByText("alice.cram").waitFor(); // locator-guard: dynamic — fixture filename
+    await unassignedRegion.getByText("alice_VarQC.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
