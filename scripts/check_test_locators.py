@@ -23,7 +23,8 @@ ENGLISH_CATALOGS = (
     "gui/examples/WGSExtract/strings/strings.en.toml",
 )
 TEST_DIRS = ("gui/next/tests", "gui/app/tests")
-TEST_SUFFIXES = {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}
+TYPESCRIPT_SUFFIXES = {".ts", ".mts", ".cts"}
+TEST_SUFFIXES = {".js", ".mjs", ".cjs"} | TYPESCRIPT_SUFFIXES
 RENDER_DIRS = ("gui/next/src", "gui/app/web/src/client")
 RENDER_ENTRYPOINTS = (
     "gui/next/index.html",
@@ -42,7 +43,7 @@ _REGEX_SOURCE = r"/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\[\\\n])+/[a
 _PUNCTUATION_AND_WORDS = r"|=>|\.\.\.|\+\+|--|[\w$]+|\S"
 _TOKENS = re.compile(_LITERALS_AND_COMMENTS + _PUNCTUATION_AND_WORDS)
 _EXPRESSION_TOKENS = re.compile(
-    _LITERALS_AND_COMMENTS + "|" + _REGEX_SOURCE + _PUNCTUATION_AND_WORDS
+    _LITERALS_AND_COMMENTS + rf"|(?P<regex>{_REGEX_SOURCE})" + _PUNCTUATION_AND_WORDS
 )
 _REGEX_PREFIX_PUNCTUATION = set("(:,=[!&|?;{~^<>+*-/%") | {"=>", "..."}
 _REGEX_PREFIX_WORDS = {
@@ -116,37 +117,57 @@ def _parts(tokens: list[str], start: int) -> Iterator[tuple[int, int]]:
             first = position + 1
 
 
-def _token_matches(source: str) -> Iterator[re.Match[str]]:
-    """Scan JS/TS tokens using expression context, not full statement grammar."""
-    previous = ""
-    pattern = _EXPRESSION_TOKENS
-    position = 0
-    while match := pattern.search(source, position):
-        if not match["comment"]:
-            token = match[0]
-            regex_allowed = token in _REGEX_PREFIX_PUNCTUATION or (
-                previous != "." and token in _REGEX_PREFIX_WORDS
-            )
-            pattern = _EXPRESSION_TOKENS if regex_allowed else _TOKENS
-            previous = token
-        yield match
-        position = match.end()
+def _token_streams(source: str, *, typescript: bool) -> Iterator[list[re.Match[str]]]:
+    """Scan using expression context, retaining both readings of ambiguous slashes."""
+    pending: list[tuple[int, list[re.Match[str]]]] = [(0, [])]
+    while pending:
+        position, matches = pending.pop()
+        previous, pattern = (">", _TOKENS) if matches else ("", _EXPRESSION_TOKENS)
+        while match := pattern.search(source, position):
+            if not match["comment"]:
+                token = match[0]
+                # After a TS generic closer this may be division, not a regex.
+                # Keep both paths: either one could hide a stale locator.
+                if typescript and previous == ">" and match.lastgroup == "regex":
+                    pending.append((match.start(), matches.copy()))
+                regex_allowed = token in _REGEX_PREFIX_PUNCTUATION or (
+                    previous != "." and token in _REGEX_PREFIX_WORDS
+                )
+                pattern = _EXPRESSION_TOKENS if regex_allowed else _TOKENS
+                previous = token
+            matches.append(match)
+            position = match.end()
+        yield matches
 
 
-def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
+def literal_locators(
+    source: str, *, typescript: bool = True
+) -> Iterator[tuple[int, str, str, bool]]:
     """Yield (line, method, literal, exact) for supported calls in JS/TS source."""
     if not any(method in source for method in METHODS):
         return
     line_breaks = [m.start() for m in re.finditer("\n", source)]
+    locators = {
+        located
+        for matches in _token_streams(source, typescript=typescript)
+        for located in _locators_in_tokens(matches, line_breaks)
+    }
+    for _, locator in sorted(locators):
+        yield locator
+
+
+def _locators_in_tokens(
+    token_matches: list[re.Match[str]], line_breaks: list[int]
+) -> Iterator[tuple[int, tuple[int, str, str, bool]]]:
     matches = []
     allowed_lines = set()
-    for match in _token_matches(source):
+    for match in token_matches:
         if not match["comment"]:
             matches.append(match)
         elif _ALLOW.match(match[0]):
             allowed_lines.add(bisect_right(line_breaks, match.start()) + 1)
     tokens = [match[0] for match in matches]
-    locators: list[tuple[int, str, str, bool]] = []
+    locators: list[tuple[int, tuple[int, str, str, bool]]] = []
     allowlisted_on_line: dict[int, int] = {}
     for index in range(1, len(tokens) - 1):
         method = tokens[index]
@@ -183,7 +204,7 @@ def literal_locators(source: str) -> Iterator[tuple[int, str, str, bool]]:
         # the line, not to earlier UI locators in the same chain.
         for marked in {line, call_line} & allowed_lines:
             allowlisted_on_line[marked] = len(locators)
-        locators.append((line, method, value, exact))
+        locators.append((matches[index].start(), (line, method, value, exact)))
     allowlisted = set(allowlisted_on_line.values())
     for index, locator in enumerate(locators):
         if index not in allowlisted:
@@ -345,7 +366,9 @@ def find_stale_locators(root: Path) -> list[str]:
             if path.suffix not in TEST_SUFFIXES or not path.is_file():
                 continue
             source = path.read_text(encoding="utf-8")
-            for line, method, literal, exact in literal_locators(source):
+            for line, method, literal, exact in literal_locators(
+                source, typescript=path.suffix in TYPESCRIPT_SUFFIXES
+            ):
                 if not is_current(literal, exact):
                     mode = "exact match" if exact else "substring match"
                     findings.append(

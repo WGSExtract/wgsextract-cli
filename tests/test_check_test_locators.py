@@ -271,6 +271,34 @@ def test_literal_locators_does_not_swallow_division_operands(numerator: str) -> 
 
 
 @pytest.mark.parametrize(
+    "expression",
+    [
+        'width as Pixels<"screen"> / (await page.getByText("Old label").count()) / 2',
+        'width satisfies Outer<Inner<number>> /* divisor */ / page.getByText("Old label").count() / 2',
+        'a > /"/.test(s) && width as Pixels<"screen"> / page.getByText("Old label").count() / 2',
+        'width as Pixels<"screen"> / /"/.test(s) && page.getByText("Old label")',
+    ],
+)
+def test_find_stale_locators_after_typescript_generic_closer(
+    tmp_path: Path, expression: str
+) -> None:
+    _write(tmp_path, "gui/resources/BuiltinStrings/strings.en.toml", "")
+    _write(tmp_path, "gui/examples/WGSExtract/strings/strings.en.toml", "")
+    test_path = "gui/next/tests/width.test.ts"
+    _write(tmp_path, test_path, f"const result = {expression};\n")
+    assert find_stale_locators(tmp_path) == [
+        f"{test_path}:1: getByText('Old label'): no English substring match",
+    ]
+
+
+def test_literal_locators_finds_locator_after_greater_than_comparison() -> None:
+    source = 'const result = a > /x/.test(s) && page.getByText("Old label");'
+    assert list(literal_locators(source, typescript=True)) == [
+        (1, "getByText", "Old label", False),
+    ]
+
+
+@pytest.mark.parametrize(
     "path",
     ["gui/next/tests/jobs.browser.mjs", "gui/resources/BuiltinStrings/strings.en.toml"],
 )
