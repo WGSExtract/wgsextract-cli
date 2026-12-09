@@ -249,10 +249,11 @@ def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str,
 
 def _plan_files(
     item: dict[str, Any], library: Path, origins: LibraryOrigins
-) -> list[CatalogFile]:
-    """The files a plan item adds. A file the plan gives no origin keeps the
-    one the library gives it today, else its own path decides; being in the
-    library alone never makes it generated."""
+) -> list[tuple[CatalogFile, str]]:
+    """The files a plan item adds, each with the fingerprint it was verified
+    against. A file the plan gives no origin keeps the one the library gives
+    it today, else its own path decides; being in the library alone never
+    makes it generated."""
     files = []
     for path, listed in _included_plan_files(item):
         if "fingerprint" in listed:
@@ -262,25 +263,39 @@ def _plan_files(
         else:
             if not os.path.lexists(path):
                 continue
-            fingerprint = ""
+            # A legacy plan has no fingerprint: take the one seen now, so the
+            # file can be checked again just before it is saved.
+            with open_plan_file(path) as (_stream, _info, fingerprint):
+                pass
         origin = str(listed.get("origin", ""))
         if origin not in ("lab", "generated"):
             origin = origins.origin(path) or (
                 "generated" if generated_origin(path) else "lab"
             )
         files.append(
-            catalog_file(
-                path,
-                library,
-                role=str(listed.get("role", "")),
-                origin=origin,
-                fingerprint=fingerprint,
+            (
+                catalog_file(
+                    path,
+                    library,
+                    role=str(listed.get("role", "")),
+                    origin=origin,
+                    fingerprint=fingerprint,
+                ),
+                fingerprint,
             )
         )
     return files
 
 
-@without_dataless_materialization()
+def _recheck(files: list[tuple[CatalogFile, str]]) -> list[CatalogFile]:
+    """Check each file is still the one verified when the plan was read, just
+    before an entry is saved with it."""
+    for checked, fingerprint in files:
+        with open_plan_file(checked.path, fingerprint):
+            pass
+    return [checked for checked, _ in files]
+
+
 def apply_plan(
     plan: dict[str, Any],
     library: Path,
@@ -323,12 +338,13 @@ def apply_plan(
         (item, kind, _plan_files(item, library, origins)) for item, kind in items
     ]
     done: list[dict[str, Any]] = []
-    for item, kind, files in planned:
-        if not files:
+    for item, kind, verified in planned:
+        if not verified:
             continue
         into = str(item.get("merge_into") or item.get("existing") or "")
         made: Entry | None = None
         try:
+            files = _recheck(verified)
             if into:
                 target = entry(into, library)
             else:

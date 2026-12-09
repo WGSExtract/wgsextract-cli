@@ -544,3 +544,37 @@ def test_a_later_changed_plan_file_refuses_the_whole_import(
 
     assert not (library / "Ann").exists()
     assert not (library / "Bob").exists()
+
+
+def test_a_file_replaced_after_the_plan_was_read_is_not_saved(
+    library: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each entry's files are checked again just before it is saved, so a
+    file replaced while later entries were being read is refused."""
+    from wgsextract_cli.core.mygenomes import plan as plan_module
+
+    ann_bam = _data(tmp_path / "lab" / "ann.bam", 100)
+    bob_bam = _data(tmp_path / "lab" / "bob.bam", 100)
+    plan = {
+        "schema": PLAN_SCHEMA,
+        "entries": [
+            {"name": "Ann", "files": [{"path": str(ann_bam), "role": ""}]},
+            {"name": "Bob", "files": [{"path": str(bob_bam), "role": ""}]},
+        ],
+    }
+    real_plan_files = plan_module._plan_files
+
+    def replace_ann_while_bob_is_read(item: dict[str, Any], *args: Any) -> Any:
+        files = real_plan_files(item, *args)
+        if item["name"] == "Bob":
+            ann_bam.unlink()
+            _data(ann_bam, 200)
+        return files
+
+    monkeypatch.setattr(plan_module, "_plan_files", replace_ann_while_bob_is_read)
+
+    with pytest.raises(plan_module.PlanFileChanged):
+        apply_plan(plan, library)
+
+    assert not (library / "Ann").exists()
+    assert not (library / "Bob").exists()
