@@ -6191,6 +6191,7 @@
 "next.verify.errors.this-conversion-receipt-is-no-longer-available-run" = "This conversion record is no longer available. Run a new conversion before verifying."
 "next.verify.errors.this-verification-receipt-is-no-longer-current-verify" = "This verification is no longer current. Verify the conversion again. If WGS Extract restarted, run a new conversion first."
 "next.verify.errors.verification-did-not-finish-keep-the-original" = "Verification did not finish. Keep the original."
+"next.verify.errors.wgs-extract-is-applying-your-folder-changes" = "WGS Extract is applying your folder changes and didn’t start the request. Try again in a moment."
 "next.verify.failedWithRecovery" = "A problem occurred during the move. The file is preserved at the recovery path below. The original path may also have been restored; check both before restoring it yourself."
 "next.verify.heading" = "Check the new file"
 "next.verify.ineligible.bam-sort" = "Sorting rewrites the BAM. Only a verified whole BAM ↔ CRAM conversion can replace its original."

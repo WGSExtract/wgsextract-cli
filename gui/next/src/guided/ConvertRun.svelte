@@ -90,7 +90,8 @@
         !retrying &&
         cause instanceof RequestError &&
         cause.code !== "job_id_in_use" &&
-        (cause.status < 500 || (cause.status === 503 && cause.code === "stopping"));
+        (cause.status < 500 ||
+          (cause.status === 503 && (cause.code === "stopping" || cause.code === "job_server_restarting")));
       submissions.set(
         requestKey,
         rejected ? { state: "rejected", code: cause.code } : { state: "uncertain", id, params: values }
@@ -180,6 +181,8 @@
         <p role="alert">{message("next.ui.guided.convertRun.the-workspace-is-busy-wait-for")}</p>
       {:else if submission.code === "stopping"}
         <p role="alert">{message("next.ui.guided.convertRun.the-server-is-stopping-try-again")}</p>
+      {:else if submission.code === "job_server_restarting"}
+        <p role="alert">{message("next.verify.errors.wgs-extract-is-applying-your-folder-changes")}</p>
       {:else if submission.code === "unknown_op"}
         <p role="alert">{message("next.ui.guided.convertRun.the-server-no-longer-offers-this")}</p>
       {:else}
