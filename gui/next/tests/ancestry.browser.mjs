@@ -212,6 +212,35 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   assert.deepEqual(outbound, []);
 });
 
+test("#2301: guided Y-STR preflight and submission accept only schema fields", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided", "--mock-tool-jobs"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/task/haplogroups`);
+  await page.getByRole("textbox", { name: "Made from" }).fill("/data/fixture.bam");
+
+  await page.getByText("All options", { exact: true }).click();
+  // The preview validates estimate and submission payloads against the generated CLI catalog.
+  const [estimate] = await Promise.all([
+    page.waitForResponse(
+      (response) => response.url() === `${url}/v1/estimate` && response.request().postDataJSON()?.op === "lineage/y-str"
+    ),
+    page.getByLabel("Choose what to do").selectOption("lineage/y-str"),
+  ]);
+  assert.equal(estimate.ok(), true, await estimate.text());
+  const [submitted] = await Promise.all([
+    page.waitForResponse(
+      (response) => response.url() === `${url}/v1/ops/lineage/y-str` && response.request().method() === "POST"
+    ),
+    page.getByRole("button", { name: "Read Y-STR markers" }).click(),
+  ]);
+  assert.equal(submitted.ok(), true, await submitted.text());
+  const params = submitted.request().postDataJSON();
+  assert.deepEqual(params, estimate.request().postDataJSON().params);
+  assert.equal(params.input, "/data/fixture.bam");
+  assert.equal(params.network, "off");
+});
+
 test(
   "#1992: a kit shows recorded component populations and opens scoped index repair for the blocked BAM",
   { timeout: 30_000 },

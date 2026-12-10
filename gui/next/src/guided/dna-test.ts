@@ -1,3 +1,4 @@
+import type { Draft } from "../tools/schema.ts";
 import type { Job } from "../jobs/api.ts";
 import type { GenomeFile, TerminalJobStatus } from "../library.ts";
 import { message } from "../locale.ts";
@@ -82,7 +83,7 @@ export interface DnaOptions {
   aadr2mInstalled?: boolean;
 }
 
-export type DnaExportOptions = Omit<DnaOptions, "input" | "aadr2mInstalled">;
+export type DnaExportOptions = Omit<DnaOptions, "input" | "aadr2mInstalled"> & { advanced?: Record<string, Draft> };
 export const defaultDnaOptions: DnaExportOptions = {
   selected: [...recommendedMicroarrayFormats],
   strand: "",

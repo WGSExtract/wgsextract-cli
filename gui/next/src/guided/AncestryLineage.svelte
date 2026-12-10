@@ -16,18 +16,20 @@
     input,
     installed,
     lookup,
-    params,
+    paramsByOp,
     runs,
     yBlocked,
+    yWarning,
     person,
     file,
   }: {
     input: string;
     installed: boolean;
     lookup: ResultLookup;
-    params?: Parameters;
+    paramsByOp: Record<(typeof lineageOptions)[number]["op"], Parameters | undefined>;
     runs: Map<string, AncestryRun>;
     yBlocked?: string;
+    yWarning?: string;
     person?: Person;
     file?: GenomeFile;
   } = $props();
@@ -46,6 +48,7 @@
   {:else}
     <div class="sheet guided-lines">
       {#each lineageOptions as line (line.key)}
+        {@const params = paramsByOp[line.op]}
         {@const blocked = line.key === "y" ? yBlocked : undefined}
         {@const supported = supportsLineage(input, line.key)}
         {@const candidates =
@@ -113,6 +116,7 @@
               {message("next.ui.guided.ancestryLineage.use-mtdna-instead")}
             </button>
           {/if}
+          {#if line.key === "y" && yWarning}<p class="notice">{yWarning}</p>{/if}
           {#if saved}
             <a href={jobLink(saved.id)}>
               {historic

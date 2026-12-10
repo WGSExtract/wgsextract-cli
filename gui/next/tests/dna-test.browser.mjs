@@ -28,7 +28,7 @@ test(
     assert.equal(await run.isDisabled(), true);
     const customPath = page.getByRole("textbox", { name: "Made from" });
     await customPath.fill("/data/first.vcf");
-    const more = page.getByText("More options", { exact: true });
+    const more = page.getByText("All options", { exact: true });
     await more.click();
     const sample = page.getByLabel("VCF sample");
     const reference = page.getByLabel("Reference FASTA");
@@ -259,7 +259,7 @@ test(
     await aadr1240k.check();
     await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
 
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     const invalidSampleEstimates = [];
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
@@ -814,7 +814,7 @@ test(
       element.scrollTop = 0;
     });
     const before = await run.boundingBox();
-    // Scroll to the end of the guided form; the task's All options section follows it.
+    // Scroll to the end of the guided form; its action remains in reach.
     await main.locator("article.guided").evaluate((element) => element.scrollIntoView({ block: "end" }));
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);

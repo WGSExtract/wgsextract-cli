@@ -5,6 +5,11 @@
   import { watchJob, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
+  import type { Draft } from "../tools/schema.ts";
+  import AllOptions from "./AllOptions.svelte";
+  import GuidedOptionFields from "./GuidedOptionFields.svelte";
+  import { useGuidedOptions } from "./guided-options.svelte.ts";
+  import { microarrayControls } from "./guided-options.ts";
   import SourceField from "./SourceField.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Preflight from "./Preflight.svelte";
@@ -73,6 +78,14 @@
   let options = $state<DnaExportOptions>(
     untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
   );
+  let optionsOpen = $state(false);
+  const advanced = useGuidedOptions({
+    op: "microarray",
+    slug: "microarray",
+    enabled: () => optionsOpen || Boolean(Object.keys(options.advanced ?? {}).length),
+    curated: () => microarrayControls,
+    drafts: () => options.advanced ?? {},
+  });
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
   const activeSelected = $derived(
     filterEnabledFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled })
@@ -95,7 +108,7 @@
   const params = $derived(
     formatsError || (person && !selectableFiles.some((file) => file.path === input))
       ? undefined
-      : dnaRequest({ input, ...options, aadr2mInstalled: resources.aadr2mInstalled })
+      : advanced.extend(dnaRequest({ input, ...options, aadr2mInstalled: resources.aadr2mInstalled }))
   );
   const preflightParams = $derived(
     available !== "ready"
@@ -152,14 +165,14 @@
 
   function savedOptions(path: string) {
     const saved = submissions.get(path.trim())?.options;
-    return saved && { ...saved, selected: [...saved.selected] };
+    return saved && { ...saved, selected: [...saved.selected], advanced: saved.advanced && { ...saved.advanced } };
   }
 
   function setInput(path: string, remember = true) {
     if (path === input) return;
     input = path;
     if (remember) sources.set(formKey, path);
-    options = savedOptions(path) ?? { ...options, sample: "", reference: "" };
+    options = savedOptions(path) ?? { ...options, sample: "", reference: "", advanced: undefined };
   }
 
   function chooseInput(path: string) {
@@ -339,8 +352,7 @@
       </p>
     </fieldset>
 
-    <details class="guided-more">
-      <summary>{message("next.ui.guided.dnaTest.more-options")}</summary>
+    <AllOptions bind:open={optionsOpen}>
       <fieldset class="guided-fields" disabled={locked}>
         <legend class="guided-visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
         <div class="guided-segment">
@@ -433,7 +445,15 @@
           </div>
         {/if}
       </fieldset>
-    </details>
+      <GuidedOptionFields
+        options={advanced}
+        drafts={options.advanced ?? {}}
+        disabled={locked}
+        update={(name: string, value: Draft) => {
+          options.advanced = { ...options.advanced, [name]: value };
+        }}
+      />
+    </AllOptions>
 
     {#if submission?.state === "uncertain"}
       <p role="alert">{message("next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check")}</p>
