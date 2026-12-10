@@ -22,6 +22,7 @@ from wgsextract_cli.core.alignment.publication import (
     retired_alignment_indexes,
 )
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     indexed_output,
     samtools_sort_resources,
@@ -33,7 +34,6 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import (
     WGSExtractError,
-    get_sam_index_cmd,
     get_sam_sort_cmd,
     run_command,
     run_pipeline,
@@ -80,14 +80,13 @@ def _sort_and_mark_stages(
 
 
 def _index_output(path: str, threads: str = "1") -> None:
-    command = get_sam_index_cmd(path, threads=threads)
     index = written_index(path)
     refuse_output_aliases([index], [path], input_indexes=False)
     if atomic_outputs_enabled():
         with atomic_output(index, retire_indexes=False) as staged:
-            run_command([*command, staged])
+            run_sam_index(path, threads=threads, index=staged)
     else:
-        run_command(command)
+        run_sam_index(path, threads=threads)
 
 
 def run_streamed_alignment(
