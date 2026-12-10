@@ -61,6 +61,7 @@ _SKIP_DIRS = frozenset(
         ".mypy_cache",
         ".ruff_cache",
         ".pytest_cache",
+        ".hypothesis",
         ".venv",
         "venv",
         "htmlcov",
