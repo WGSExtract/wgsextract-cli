@@ -22,7 +22,7 @@ from wgsextract_cli.core.artifact_facts import (
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
-from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -293,14 +293,14 @@ def online_only_input_entries(
         elif values.get("vcf_input"):
             skipped.add("input")
     found: list[tuple[str, Path]] = []
-    seen: set[Path] = set()
+    seen: set[str] = set()
     # Each input whose worker's FASTA a probe bound left unknown, and the bound.
     unconfirmed_inputs: dict[Path, Path] = {}
     # Every one is bound to the approval, not just the first.
     unconfirmed_references: dict[Path, None] = {}
 
     def record(field_name: str, candidate: Path) -> None:
-        key = absolute_path(candidate)
+        key = online_only_approval.approval_path_key(candidate)
         if key in seen:
             return
         if guard is not None and not guard.allows(candidate):

@@ -22,7 +22,9 @@ from tests.test_online_only_files import (
     _write_minimal_bam,
 )
 from tests.test_reference_probe_bounds import _admission_library
+from wgsextract_cli.core import execution_context, online_only
 from wgsextract_cli.core import paths as core_paths
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.server.job_paths import prepare_submission
@@ -32,7 +34,7 @@ from wgsextract_cli.server.online_only_approval import (
     online_only_digest,
     require_online_only_approval,
 )
-from wgsextract_cli.server.operations import PathGuard, find, operations
+from wgsextract_cli.server.operations import PathGuard, RequestError, find, operations
 
 _WORKER = """
 import json, sys
@@ -87,8 +89,13 @@ def test_2375_digest_names_the_list_not_its_order_or_spelling(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    for spelling in (tmp_path / "x" / ".." / "a.bam", Path("a.bam"), Path("~/a.bam")):
+    for spelling in (Path("a.bam"), Path("~/a.bam")):
         assert online_only_digest([spelling]) == online_only_digest([a])
+    parent_path = tmp_path / "x" / ".." / "a.bam"
+    with pytest.raises(RequestError, match="parent component"):
+        online_only_digest([parent_path])
+    with pytest.raises(RequestError, match="parent component"):
+        online_only_digest([], [parent_path])
 
 
 def test_2411_digest_encodes_every_name_distinctly_without_raising(
@@ -142,13 +149,80 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
             "POST", "/estimate", {"op": "info", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
-        # Admission recomputes the list, so another spelling of it approves.
+        # A parent component is invalid even when it names the same file.
         (tmp_path / "x").mkdir()
         respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
-        status, job = client.request(
+        status, body = client.request(
             "POST", f"/ops/info?{_approve(current['digest'])}", respelled
         )
+        assert (status, body.get("error", {}).get("code")) == (400, "usage")
+        assert "parent component" in body["error"]["message"]
+        status, job = client.request(
+            "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
+        )
         assert status in (200, 202), job
+
+
+@pytest.fixture
+def online_only_symlink_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path]:
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    subdir = tmp_path / "cloud" / "subdir"
+    subdir.mkdir(parents=True)
+    link = refs / "link"
+    try:
+        link.symlink_to(subdir, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks are unavailable")
+    approved, other = refs / "ref.fa", subdir.parent / "ref.fa"
+    approved.write_text(">chr1\nA\n", encoding="utf-8")
+    other.write_text(">chr1\nC\n", encoding="utf-8")
+    through_link = link / ".." / other.name
+    if os.name != "nt":
+        assert through_link.samefile(other)
+    _Cloud(monkeypatch).evict(approved, other)
+    return approved, through_link
+
+
+def test_2552_submission_rejects_approval_across_symlink_parent(
+    tmp_path: Path, online_only_symlink_parent: tuple[Path, Path]
+) -> None:
+    approved, through_link = online_only_symlink_parent
+    bam, _ = _sample(tmp_path)
+    params = {"input": str(bam), "outdir": str(tmp_path / "out"), "ref": str(approved)}
+    with _serve(
+        tmp_path, [tmp_path], worker_command=[sys.executable, "-c", _WORKER]
+    ) as client:
+        submit = "/ops/bam/to-cram"
+        shown = _refused(*client.request("POST", submit, params))
+        assert shown["files"] == ["ref.fa"]
+        respelled = {**params, "ref": str(through_link)}
+        status, body = client.request(
+            "POST", f"{submit}?{_approve(shown['digest'])}", respelled
+        )
+        assert (status, body.get("error", {}).get("code")) == (400, "usage")
+        assert "parent component" in body["error"]["message"]
+        status, body = client.request(
+            "POST", "/estimate", {"op": "bam/to-cram", "params": respelled}
+        )
+        assert (status, body.get("error", {}).get("code")) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+def test_2552_worker_approval_does_not_cross_symlink_parent(
+    online_only_symlink_parent: tuple[Path, Path],
+) -> None:
+    approved, through_link = online_only_symlink_parent
+    keys = require_online_only_approval(
+        [approved], allow_online_only=True, digest=online_only_digest([approved])
+    )
+    with execution_context.bound(server_job=True, approved_online_only=keys):
+        with online_only.reference_read(approved):
+            pass
+        with pytest.raises(OnlineOnlyError), online_only.reference_read(through_link):
+            pytest.fail("Worker accepted another file under the approved reference key")
 
 
 def test_2375_rerun_and_alternate_output_check_the_approved_list(

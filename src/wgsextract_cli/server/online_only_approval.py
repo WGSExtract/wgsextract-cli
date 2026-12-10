@@ -22,7 +22,7 @@ from pathlib import Path
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
 
-from .operations import RequestError
+from .operations import RequestError, reject_parent_components
 from .transport import Error
 
 QUERY = "online_only_digest"
@@ -41,23 +41,33 @@ def reference_unconfirmed_message(path: Path) -> str:
     )
 
 
+def approval_path_key(path: Path) -> str:
+    """Use the worker's key, but never issue an approval for a parent path."""
+    key = execution_context.online_only_key(path)
+    reject_parent_components(key)
+    return key
+
+
 def approval_keys(
     files: Iterable[Path], unconfirmed_references: Iterable[Path] = ()
 ) -> frozenset[str]:
     """What approving ``files`` and ``unconfirmed_references`` approves:
-    each file's ``online_only_key`` and each reference's marker key."""
-    key = execution_context.online_only_key
+    each file's key and each reference's marker key."""
     return frozenset(
-        {key(path) for path in files}
-        | {UNCONFIRMED_REFERENCE + key(path) for path in unconfirmed_references}
+        {approval_path_key(path) for path in files}
+        | {
+            UNCONFIRMED_REFERENCE + approval_path_key(path)
+            for path in unconfirmed_references
+        }
     )
 
 
 def reference_names(unconfirmed_references: Iterable[Path]) -> list[str]:
     """The names a refusal or estimate shows for ``unconfirmed_references``:
     one per marker key ``approval_keys`` binds."""
-    key = execution_context.online_only_key
-    return list({key(path): path.name for path in unconfirmed_references}.values())
+    return list(
+        {approval_path_key(path): path.name for path in unconfirmed_references}.values()
+    )
 
 
 def online_only_digest(

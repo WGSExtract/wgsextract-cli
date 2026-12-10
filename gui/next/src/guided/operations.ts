@@ -10,7 +10,10 @@ export function guidedRoute(route: string): { personId?: string } | undefined {
 }
 
 export function localPath(value: string) {
-  return /^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(value.trim());
+  const path = value.trim();
+  if (!/^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(path)) return false;
+  // Collapsing a parent component could select a different file through a symlink.
+  return !path.split(path.startsWith("/") ? "/" : /[/\\]/).includes("..");
 }
 
 function headers(): Record<string, string> {

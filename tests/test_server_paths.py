@@ -76,7 +76,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
     ("op", "params", "status", "code"),
     [
         ("info", {"input": "{outside}/a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "{work}/../outside/a.bam"}, 403, "path_not_allowed"),
+        ("info", {"input": "{work}/../outside/a.bam"}, 400, "usage"),
         ("info", {"input": "{work}/escape/a.bam"}, 403, "path_not_allowed"),
         ("info", {"input": "a.bam"}, 400, "usage"),
         # #431: realign reads URLs on the command line; a server would fetch

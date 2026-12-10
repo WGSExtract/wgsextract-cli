@@ -496,16 +496,12 @@ def test_a_library_list_request_checks_the_library_it_falls_back_to(
 
 
 @pytest.mark.parametrize("op", ["ref/clinvar", "ref/status", "ref/library-list"])
-def test_path_guard_checks_the_library_of_a_fasta_named_through_dotdot(tmp_path, op):
-    # PR #499 review: genomes/absent/../x.fa isn't a file as written, so the
-    # guard checked it as a folder inside genomes, while the command
-    # collapsed the `..` and read the library above.
-    genomes = tmp_path / "lib" / "genomes"
-    genomes.mkdir(parents=True)
-    (genomes / "x.fa").write_text(">chr1\nA\n", encoding="utf-8")
-    params = params_from_json(find(op), {"ref": f"{genomes}/absent/../x.fa"})
-    with pytest.raises(RequestError, match="outside the folders"):
-        PathGuard([genomes]).check(params)
+def test_params_from_json_rejects_a_fasta_named_through_dotdot(tmp_path, op):
+    # PR #499 review: a request spelled this way could bypass the guard when
+    # the command collapsed the `..` and read the library above genomes.
+    fasta = tmp_path / "lib" / "genomes" / "absent" / ".." / "x.fa"
+    with pytest.raises(RequestError, match="parent component"):
+        params_from_json(find(op), {"ref": str(fasta)})
 
 
 def test_a_library_list_request_checks_a_configured_fasta_link(

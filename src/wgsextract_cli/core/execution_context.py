@@ -20,12 +20,12 @@ import contextvars
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core._context_state import ConfigState, execution
 from wgsextract_cli.core.paths import (
     PathInput,
-    absolute_path,
     expand_path,
     is_cloud_offline_path,
 )
@@ -78,9 +78,12 @@ def current() -> ExecutionContext:
 
 
 def online_only_key(path: PathInput) -> str:
-    """How ``approved_online_only`` names a file: absolute, case-folded where
-    the platform is, without resolving links (that would open the file)."""
-    return os.path.normcase(os.fspath(absolute_path(expand_path(path))))
+    """Name an approved file without resolving symlinks or collapsing ``..``.
+
+    Admission rejects parent components. Keep them in worker lookups too,
+    so a path discovered during execution cannot match an approved spelling.
+    """
+    return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
 
 
 def is_unapproved_online_only(path: PathInput) -> bool:
