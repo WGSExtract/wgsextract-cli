@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.fakes.gpu import fake_image_torch, set_gpus
+from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import needs_tools, snp_sample
 from tests.test_clair3 import (
     DORADO_RG,
@@ -37,6 +38,7 @@ from tests.test_deepvariant import (
 )
 from tests.test_deps_ready import item, ready
 from tests.test_deps_ready import offline as offline
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.vcf import clair3, clair3_readiness, deepvariant
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.main import main
@@ -58,11 +60,17 @@ def ont(tmp_path, fake_clair3):
     return snp_sample(tmp_path / "ont", DORADO_RG)
 
 
+@pytest.fixture(autouse=True)
+def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
+
+
 @pytest.fixture
 def cuda_readiness(clair3_gpu, monkeypatch):
     """Use x86 Linux CUDA for readiness without changing the OS of local I/O."""
     monkeypatch.setattr(clair3_readiness, "verify_gpu", clair3.verify_cuda)
     monkeypatch.setattr(clair3_readiness, "sys", SimpleNamespace(platform="linux"))
+    enable_in_process_dv(monkeypatch, clair3_gpu.docker, gpus=clair3_gpu.gpus)
     return clair3_gpu
 
 

@@ -22,6 +22,8 @@ import pytest
 from tests.consent_disclosure import record_consent_access
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _CloudStatKey,
     _forbid_reads,
     _patch_cloud_stats,
 )
@@ -112,7 +114,7 @@ class _Setup:
         )
         self.outdir = tmp_path / "out"
         self.outdir.mkdir()
-        self.offline: dict[int, tuple[int, int]] = {}
+        self.offline: dict[_CloudStatKey, tuple[int, int]] = {}
         _patch_cloud_stats(monkeypatch, self.offline)
         self.guard = PathGuard([tmp_path])
         self.manager = JobManager(
@@ -147,7 +149,7 @@ class _Setup:
     def go_online_only(self, *paths: Path) -> list[str]:
         """Mark ``paths`` online-only and record any attempt to read them."""
         for path in paths:
-            self.offline[path.stat().st_ino] = (
+            self.offline[_cloud_stat_key(path.stat())] = (
                 FILE_ATTRIBUTE_OFFLINE,
                 _CLOUD_REPARSE_TAG,
             )

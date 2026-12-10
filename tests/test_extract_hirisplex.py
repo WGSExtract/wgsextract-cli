@@ -187,8 +187,6 @@ def _small_vcf(path: Path, rows: list[str], *meta: str) -> Path:
         ("all-sites-span", "0"),
         ("gvcf-block", "0"),
         ("short-gvcf-block", "NA"),
-        ("low-depth-gvcf-block", "NA"),
-        ("dp-only-gvcf-block", "NA"),
     ],
 )
 def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
@@ -208,13 +206,7 @@ def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
         rows = [(pos, "CAAC", ".", ".", "GT:DP", "0/0:24")]
     else:
         end = pos + (2 if evidence == "short-gvcf-block" else 3)
-        depth = 5 if evidence == "low-depth-gvcf-block" else 15
-        rows = [
-            (pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP:MIN_DP", f"0/0:24:{depth}")
-        ]
-        if evidence == "dp-only-gvcf-block":
-            # A full-span block with a high point DP but no block-wide floor.
-            rows = [(pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP", "0/0:24")]
+        rows = [(pos - 2, "G", "<NON_REF>", f"END={end}", "GT:DP:MIN_DP", "0/0:24:15")]
     source = _small_vcf(
         tmp_path / "source.vcf",
         [
@@ -228,6 +220,40 @@ def test_vcf_insertion_zero_requires_matching_alleles_or_explicit_span(
     if evidence == "gvcf-block":
         source = Path(bgzip_index(source))
     assert _rows(_run(source, tmp_path, sample="selected"))[0] == expected
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("record_filter", "min_depth", "low_coverage"),
+    [("PASS", None, False), ("Fail", None, False), ("PASS", 5, True)],
+    ids=["no-minimum-depth", "filtered", "measured-low-depth"],
+)
+def test_gvcf_block_reports_low_coverage_only_for_measured_depth(
+    tmp_path, record_filter, min_depth, low_coverage
+):
+    marker = "rs312262906"
+    fmt, gt = ("GT:DP", "0/0:24")
+    if min_depth is not None:
+        fmt, gt = "GT:DP:MIN_DP", f"0/0:24:{min_depth}"
+    source = _small_vcf(
+        tmp_path / "source.vcf",
+        [
+            f"chr16\t89919340\t.\tG\t<NON_REF>\t.\t{record_filter}\tEND=89919345\t{fmt}\t./.\t{gt}"
+        ],
+        "##contig=<ID=chr16>",
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">',
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
+        '##FILTER=<ID=Fail,Description="Filtered">',
+    )
+    result = _run(source, tmp_path, sample="selected")
+    assert _rows(result)[0] == "NA"
+    assert result.details["low_coverage_markers"] == ([marker] if low_coverage else [])
+    assert (marker in result.details["missing_markers"]) == (not low_coverage)
+    assert f"Low coverage (<10): {marker if low_coverage else 'none'}" in (
+        result.text.splitlines()
+    )
+    if not low_coverage:
+        assert f"Missing/unusable: {marker}," in result.text
 
 
 @needs_htslib

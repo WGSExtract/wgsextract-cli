@@ -36,6 +36,14 @@ def genome_source_manifest_folder(library: Path, genome_name: str) -> Path:
     return library / "manifests" / "downloads" / genome_name
 
 
+def genome_source_manifest_key(library: Path, genome_name: str, url: str) -> Path:
+    return (
+        genome_source_manifest_folder(library, genome_name)
+        / hashlib.sha256(url.encode()).hexdigest()
+        / genome_name
+    )
+
+
 def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
     path = manifest_path(dest)
     if not read_scope.may_follow(path):

@@ -25,6 +25,7 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import fake_nvidia_smi, set_gpus
+from tests.fakes.in_process_dv import enable_in_process_dv, uses_in_process_dv
 from tests.fakes.pixi import fake_pixi as fake_pixi
 from tests.htslib_helpers import (
     require_runnable,
@@ -81,7 +82,7 @@ def _require_core_tools() -> None:
 
 
 @pytest.fixture
-def dv(tmp_path, monkeypatch, linux_x86, ram):
+def dv(request, tmp_path, monkeypatch, linux_x86, ram):
     """Reads, Google's image in a fake Docker, 64 GiB of free RAM, and no
     run_deepvariant on PATH."""
     ram(64 * GIB)
@@ -99,6 +100,8 @@ def dv(tmp_path, monkeypatch, linux_x86, ram):
     monkeypatch.setattr(alignment_memory, "available_memory", lambda: 64 * GIB)
     # Ordinary fake failures emit no OOM event; the OOM test enables the grace.
     monkeypatch.setattr(containers, "OOM_EVENT_GRACE", 0)
+    if uses_in_process_dv(request.node):
+        enable_in_process_dv(monkeypatch, docker, fake)
     clear_tool_caches()
     return SimpleNamespace(
         sample=snp_sample(tmp_path / "reads"),

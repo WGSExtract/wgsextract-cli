@@ -26,6 +26,7 @@ from wgsextract_cli.core.alignment.publication import (
     retired_alignment_indexes,
     staged_alignment_output,
 )
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -56,7 +57,6 @@ from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_index_cmd,
     run_command,
     run_pipeline,
 )
@@ -200,7 +200,7 @@ def _extract_regions(
             + (["-L", bed] if bed else [])
             + ["-o", staged, input_path, *regions]
         )
-        run_command(get_sam_index_cmd(staged, threads=base.threads))
+        run_sam_index(staged, threads=base.threads)
     if contents:
         warn_if_no_reads(out_bam, contents, empty_hint)
 
@@ -488,7 +488,7 @@ def _wes_subset(params: ReadsSubsetParams, base: BaseArgs, input_path: str) -> N
                         + [*base.cram_opt, "-@", base.threads, "-L", bed]
                         + ["-o", staged, "--", input_path]
                     )
-                    run_command(get_sam_index_cmd(staged, threads=base.threads))
+                    run_sam_index(staged, threads=base.threads)
                 warn_if_no_reads(out_file, "reads in the exome regions")
             else:
                 _extract_regions(
