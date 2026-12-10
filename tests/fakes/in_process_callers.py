@@ -1,0 +1,1408 @@
+"""In-process execution for non-DeepVariant caller fakes and genotyping stand-ins.
+
+Intercepts only test stand-in scripts at ``ProcessRegistry.spawn`` so every
+production ``run_command``/``popen``/``run_captured`` code path (stop
+checkpoints, provenance recording, live status steps, ``ToolExecutionError``
+formatting, and real htslib/bcftools/samtools pipelines) runs unchanged.
+"""
+
+from __future__ import annotations
+
+import ast
+import csv
+import functools
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import traceback
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from wgsextract_cli.core import process_registry, vcf_alleles
+
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
+
+_REAL_SPAWN = process_registry.ProcessRegistry.spawn
+_REAL_POPEN = subprocess.Popen
+_REAL_RUN = subprocess.run
+
+_FILE_SHA256_CACHE: dict[tuple[str, int, int], bytes] = {}
+_MPILEUP_CALL_CACHE: dict[tuple[bytes, bytes, str, str], bytes] = {}
+_DEPTH_CACHE: dict[tuple[bytes, str], str] = {}
+_IDXSTATS_CACHE: dict[bytes, list[str]] = {}
+_BGZIP = shutil.which("bgzip") or "bgzip"
+_TABIX = shutil.which("tabix") or "tabix"
+_BCFTOOLS = shutil.which("bcftools") or "bcftools"
+_SAMTOOLS = shutil.which("samtools") or "samtools"
+
+
+class _ScriptExit(BaseException):
+    def __init__(self, code: object = 0) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class _CompletedProcess:
+    """Minimal Popen-compatible result for synchronous in-process fakes."""
+
+    def __init__(
+        self,
+        args: list[str],
+        returncode: int,
+        stdout: Any,
+        stderr: Any,
+        *,
+        stdout_data: str | bytes | None = None,
+        stderr_data: str | bytes | None = None,
+    ) -> None:
+        self.args = args
+        self.pid = 0
+        self.returncode: int | None = returncode
+        self.stdin: Any = None
+        self.stdout = stdout
+        self.stderr = stderr
+        self._stdout_data = stdout_data
+        self._stderr_data = stderr_data
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        assert self.returncode is not None
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input, timeout
+        return self._stdout_data, self._stderr_data
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+
+def _write_all_fd(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    offset = 0
+    while offset < len(view):
+        offset += os.write(fd, view[offset:])
+
+
+def _deliver_stream(
+    target: Any, content: str, *, text: bool, default_fd: int | None = None
+) -> tuple[Any, str | bytes | None]:
+    if target == subprocess.PIPE:
+        data: str | bytes = content if text else content.encode("utf-8")
+        stream: Any = io.StringIO(content) if text else io.BytesIO(content.encode())
+        return stream, data
+    if target == subprocess.DEVNULL:
+        return None, None
+    if target is None:
+        if content and default_fd is not None:
+            with suppress(OSError):
+                _write_all_fd(default_fd, content.encode("utf-8"))
+        return None, None
+    raw = content.encode("utf-8")
+    if isinstance(target, int):
+        if not raw:
+            return None, None
+        if len(raw) <= 32_768:
+            with suppress(OSError):
+                _write_all_fd(target, raw)
+            return None, None
+        duped = os.dup(target)
+
+        def _drain() -> None:
+            try:
+                _write_all_fd(duped, raw)
+            except OSError:
+                pass
+            finally:
+                with suppress(OSError):
+                    os.close(duped)
+
+        threading.Thread(target=_drain, daemon=True).start()
+        return None, None
+    if hasattr(target, "write"):
+        is_text = isinstance(target, io.TextIOBase) or (
+            text and "b" not in getattr(target, "mode", "")
+        )
+        with suppress(OSError):
+            target.write(content if is_text else raw)
+            if hasattr(target, "flush"):
+                target.flush()
+    return None, None
+
+
+def _build_process(
+    cmd: list[str],
+    returncode: int,
+    stdout_text: str,
+    stderr_text: str,
+    kwargs: Mapping[str, Any],
+) -> _CompletedProcess:
+    text = bool(kwargs.get("text") or kwargs.get("encoding"))
+    stdout_target = kwargs.get("stdout")
+    stderr_target = kwargs.get("stderr")
+    if stderr_target == subprocess.STDOUT:
+        stdout_text += stderr_text
+        stderr_text = ""
+        stderr_target = None
+    out_stream, out_data = _deliver_stream(
+        stdout_target, stdout_text, text=text, default_fd=1
+    )
+    err_stream, err_data = _deliver_stream(
+        stderr_target, stderr_text, text=text, default_fd=2
+    )
+    return _CompletedProcess(
+        cmd,
+        returncode,
+        out_stream,
+        err_stream,
+        stdout_data=out_data,
+        stderr_data=err_data,
+    )
+
+
+def _file_sha256(path: str | Path) -> bytes:
+    resolved = str(Path(path).resolve())
+    st = os.stat(resolved)
+    key = (resolved, st.st_mtime_ns, st.st_size)
+    cached = _FILE_SHA256_CACHE.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256(Path(resolved).read_bytes()).digest()
+    _FILE_SHA256_CACHE[key] = digest
+    return digest
+
+
+def _write_bgzip(text: str, output: str | Path) -> None:
+    if _pysam is not None:
+        with _pysam.BGZFile(str(output), "wb") as sink:
+            sink.write(text.encode("utf-8"))
+        return
+    with open(output, "wb") as sink:
+        _REAL_RUN(
+            [_BGZIP, "-c"],
+            input=text.encode("utf-8"),
+            stdout=sink,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+
+
+def _bgzip_and_index(text: str, output: str | Path) -> None:
+    _write_bgzip(text, output)
+    if _pysam is not None:
+        _pysam.tabix_index(str(output), preset="vcf", force=True)
+        return
+    _REAL_RUN(
+        [_TABIX, "-f", "-p", "vcf", str(output)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+
+
+def _read_fasta_sequences(ref: str) -> dict[str, str]:
+    opener = gzip.open if ref.endswith(".gz") else open
+    sequences: dict[str, list[str]] = {}
+    name: str | None = None
+    with opener(ref, "rt", encoding="utf-8") as source:
+        for line in source:
+            if line.startswith(">"):
+                name = line[1:].split()[0]
+                sequences[name] = []
+            elif name is not None:
+                sequences[name].append(line.strip())
+    return {k: "".join(v) for k, v in sequences.items()}
+
+
+def _cached_mpileup_call(
+    bcftools: str,
+    alignment: str,
+    ref: str,
+    region_args: list[str],
+    regions_key: str,
+    ploidy: str,
+) -> bytes:
+    key = (_file_sha256(alignment), _file_sha256(ref), regions_key, ploidy)
+    cached = _MPILEUP_CALL_CACHE.get(key)
+    if cached is not None:
+        return cached
+    mpileup = _REAL_POPEN(
+        [bcftools, "mpileup", "-f", ref, *region_args, "-Ou", alignment],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    assert mpileup.stdout is not None
+    try:
+        call = _REAL_RUN(
+            [bcftools, "call", "--ploidy", ploidy, "-mv", "-Oz"],
+            stdin=mpileup.stdout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    finally:
+        mpileup.stdout.close()
+    if mpileup.wait() or call.returncode:
+        raise RuntimeError(call.stderr.decode("utf-8", errors="replace"))
+    _MPILEUP_CALL_CACHE[key] = call.stdout
+    return call.stdout
+
+
+def _cached_depth(samtools: str, alignment: str, bed_path: str) -> str:
+    bed_text = Path(bed_path).read_text(encoding="utf-8")
+    key = (_file_sha256(alignment), bed_text)
+    cached = _DEPTH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    out = _REAL_RUN(
+        [samtools, "depth", "-aa", "-b", bed_path, alignment],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    _DEPTH_CACHE[key] = out
+    return out
+
+
+def _cached_idxstats(samtools: str, alignment: str) -> list[str]:
+    key = _file_sha256(alignment)
+    cached = _IDXSTATS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    lines = _REAL_RUN(
+        [samtools, "idxstats", alignment],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    _IDXSTATS_CACHE[key] = lines
+    return lines
+
+
+def _regions_bed(regions: list[str], ref: str, path: str) -> None:
+    lengths = dict(
+        line.split("\t")[:2]
+        for line in Path(ref + ".fai").read_text(encoding="utf-8").splitlines()
+    )
+    with open(path, "w", encoding="utf-8", newline="\n") as bed:
+        for item in regions:
+            if "\t" in item:
+                bed.write(item + "\n")
+                continue
+            contig, _, span = item.rpartition(":") if ":" in item else (item, "", "")
+            first, _, last = span.partition("-")
+            bed.write(
+                f"{contig}\t{int(first) - 1 if first else 0}\t"
+                f"{last or lengths[contig]}\n"
+            )
+
+
+def _pad_bed(bed: str, ref: str, padding: int) -> None:
+    lengths = dict(
+        line.split("\t")[:2]
+        for line in Path(ref + ".fai").read_text(encoding="utf-8").splitlines()
+    )
+    padded: list[str] = []
+    for line in Path(bed).read_text(encoding="utf-8").splitlines():
+        contig, first, last = line.split("\t")[:3]
+        padded.append(
+            f"{contig}\t{max(0, int(first) - padding)}\t"
+            f"{min(int(lengths[contig]), int(last) + padding)}\n"
+        )
+    Path(bed).write_text("".join(padded), encoding="utf-8", newline="\n")
+
+
+def _write_caller_gvcf(
+    vcf_path: str,
+    reads: str,
+    ref: str,
+    out: str,
+    bed: str,
+    bands: list[int],
+    haploid: bool,
+    samtools: str,
+    missed: set[tuple[str, int]] | None = None,
+) -> None:
+    missed = missed or set()
+    sequence = _read_fasta_sequences(ref)
+    contig_order = {name: i for i, name in enumerate(sequence)}
+    depth = _cached_depth(samtools, reads, bed)
+    header: list[str] = []
+    records: list[str] = []
+    with gzip.open(vcf_path, "rt", encoding="utf-8") as source:
+        for raw in source:
+            line = raw.rstrip("\n")
+            if line.startswith("#"):
+                header.append(line)
+            elif line:
+                records.append(line)
+    called = {
+        (parts[0], int(parts[1]) + i)
+        for r in records
+        for parts in [r.split("\t")]
+        for i in range(len(parts[3]))
+    }
+    genotype = "0" if haploid else "0/0"
+    blocks: list[list[Any]] = []
+    for line in depth.splitlines():
+        chrom, pos_s, here_s = line.split("\t")
+        pos, here = int(pos_s), int(here_s)
+        if (chrom, pos) in called:
+            continue
+        gq = 99 if here >= 10 else 15 if here else 0
+        band: int | None = max((b for b in bands if b <= gq), default=0)
+        if (chrom, pos) in missed:
+            gq, band = 0, None
+        last = blocks[-1] if blocks else None
+        if (
+            last
+            and last[0] == chrom
+            and last[2] == pos - 1
+            and last[5] == band
+            and band is not None
+        ):
+            last[2] = pos
+            if here < last[3]:
+                last[3] = here
+            if gq < last[4]:
+                last[4] = gq
+        else:
+            blocks.append([chrom, pos, pos, here, gq, band])
+    rows = [
+        (
+            contig_order.get(c, len(contig_order)),
+            a,
+            1,
+            f"{c}\t{a}\t.\t{sequence[c][a - 1]}\t<NON_REF>\t.\t.\tEND={b}\t"
+            f"GT:DP:GQ:MIN_DP\t{genotype if band is not None else './.'}:{d}:{gq}:{d}",
+        )
+        for c, a, b, d, gq, band in blocks
+    ]
+    variants = []
+    for record in records:
+        fields = record.split("\t")
+        fields[4] += ",<NON_REF>"
+        variants.append(
+            (
+                contig_order.get(fields[0], len(contig_order)),
+                int(fields[1]),
+                0,
+                "\t".join(fields),
+            )
+        )
+    all_rows = [item[3] for item in sorted(variants + rows)]
+    extra = [
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">',
+        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum DP">',
+        '##ALT=<ID=NON_REF,Description="Any other allele">',
+    ]
+    joined_header = "".join(header)
+    extra = [e for e in extra if e.split(",")[0] + "," not in joined_header]
+    text = "\n".join(header[:-1] + extra + header[-1:] + all_rows) + "\n"
+    _bgzip_and_index(text, out)
+
+
+# --- Individual fake stand-in handlers ---------------------------------------
+
+
+def _run_fake_gatk(
+    bindir: Path, args: list[str], *, bcftools: str, samtools: str
+) -> tuple[int, str, str] | None:
+    state_path = bindir / "gatk-state.json"
+    if not state_path.is_file():
+        return None
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if state.get("on_contig") or state.get("windows"):
+        return None
+    if args[:1] == ["--version"]:
+        ver = state.get("version", "4.6.2.0")
+        return 0, f"The Genome Analysis Toolkit (GATK) v{ver}\n", ""
+    parsed = args[2:] if args[:1] == ["--java-options"] else args
+    if not parsed:
+        return None
+    tool, rest = parsed[0], parsed[1:]
+    opts = dict(zip(rest[::2], rest[1::2], strict=False))
+    with open(state["log"], "a", encoding="utf-8") as log:
+        log.write(json.dumps(args) + "\n")
+    if tool == "GenotypeGVCFs":
+        kept: list[str] = []
+        with gzip.open(opts["-V"], "rt", encoding="utf-8") as source:
+            for raw in source:
+                line = raw.rstrip("\n")
+                if not line.startswith("#"):
+                    fields = line.split("\t")
+                    alts = [a for a in fields[4].split(",") if a != "<NON_REF>"]
+                    if not alts:
+                        continue
+                    fields[4] = ",".join(alts)
+                    line = "\t".join(fields)
+                kept.append(line)
+        _write_bgzip("\n".join(kept) + "\n", opts["-O"])
+        return 0, "", ""
+
+    def local(flag: str) -> str:
+        value = opts[flag]
+        return value.replace("\\", "/") if os.sep == "/" else value
+
+    ref, alignment, out, tmp = (local(f) for f in ("-R", "-I", "-O", "--tmp-dir"))
+    stem = ref[: -len(".gz")] if ref.endswith(".gz") else ref
+    if not os.path.isfile(stem.rsplit(".", 1)[0] + ".dict"):
+        return (
+            1,
+            "",
+            f"A USER ERROR has occurred: Fasta dict file for {ref} does not exist\n",
+        )
+    if not os.path.isdir(tmp):
+        return 1, "", f"A USER ERROR has occurred: --tmp-dir {tmp} does not exist\n"
+    if " " in tmp:
+        return (
+            1,
+            "",
+            "htsjdk.tribble.TribbleException: Unable to automatically instantiate codec\n",
+        )
+    if state.get("require_cram") and not alignment.endswith(".cram"):
+        return 1, "", "This qualification requires direct CRAM input, not BAM staging\n"
+    if alignment.endswith(".cram") and not state["reads_cram"]:
+        return (
+            1,
+            "",
+            "htsjdk.samtools.cram.CRAMException: CRAM version 3.1 is not supported\n",
+        )
+    intervals = (
+        Path(local("-L")).read_text(encoding="utf-8").split() if "-L" in opts else []
+    )
+    if state["fail"]:
+        return 1, "", f"A USER ERROR has occurred: {state['fail']}\n"
+    if intervals:
+        l_path = local("-L")
+        if l_path.endswith(".bed"):
+            regions = ["-R", l_path]
+            regions_key = "R:" + Path(l_path).read_text(encoding="utf-8")
+        else:
+            joined = ",".join(intervals)
+            regions = ["-r", joined]
+            regions_key = "r:" + joined
+    else:
+        regions, regions_key = [], ""
+    gvcf = opts.get("-ERC") == "GVCF"
+    calls = out + ".calls.vcf.gz" if gvcf else out
+    try:
+        vcf_bytes = _cached_mpileup_call(
+            bcftools,
+            alignment,
+            ref,
+            regions,
+            regions_key,
+            opts.get("--sample-ploidy", "2"),
+        )
+    except RuntimeError as exc:
+        return 1, "", str(exc)
+    Path(calls).write_bytes(vcf_bytes)
+    if gvcf:
+        bands = [
+            int(v) for k, v in zip(rest[::2], rest[1::2], strict=False) if k == "-GQB"
+        ] or list(range(1, 61))
+        lines = (
+            Path(local("-L")).read_text(encoding="utf-8").splitlines()
+            if "-L" in opts
+            else [
+                line.split("\t")[0]
+                for line in Path(ref + ".fai").read_text(encoding="utf-8").splitlines()
+            ]
+        )
+        bed = out + ".regions.bed"
+        _regions_bed([line for line in lines if line.strip()], ref, bed)
+        if state.get("block_padding", 0):
+            _pad_bed(bed, ref, int(state["block_padding"]))
+        _write_caller_gvcf(
+            calls,
+            alignment,
+            ref,
+            out,
+            bed,
+            bands,
+            opts.get("--sample-ploidy") == "1",
+            samtools,
+        )
+        Path(calls).unlink(missing_ok=True)
+        Path(bed).unlink(missing_ok=True)
+    return 0, "", ""
+
+
+def _parse_clair3_meta(script_text: str) -> dict[str, Any] | None:
+    ver_match = re.search(r'print\("Clair3 v([^"]+)"\)', script_text)
+    if not ver_match:
+        return None
+    version = ver_match.group(1)
+    old_htslib = not version[:1].isdigit() or tuple(map(int, version.split("."))) < (
+        2,
+        0,
+        5,
+    )
+    return {"version": version, "old_htslib": old_htslib}
+
+
+def _run_fake_clair3(
+    bindir: Path,
+    args: list[str],
+    meta: dict[str, Any],
+    env: Mapping[str, str],
+    stdin_spec: Any,
+    *,
+    bcftools: str,
+    samtools: str,
+) -> tuple[int, str, str]:
+    if args in ([], ["-v"], ["--version"], ["-h"], ["--help"]):
+        return 0, f"Clair3 v{meta['version']}\n", ""
+    opts = dict(
+        (arg[2:].split("=", 1) if "=" in arg else (arg[2:], "true")) for arg in args
+    )
+    with open(opts["bam_fn"], "rb") as reads_f:
+        head = reads_f.read(6)
+    stdin_closed = stdin_spec == subprocess.DEVNULL
+    record = {
+        "opts": opts,
+        "cram_version": list(head[4:6]) if head[:4] == b"CRAM" else None,
+        "bed": Path(opts["bed_fn"]).read_text(encoding="utf-8")
+        if "bed_fn" in opts
+        else None,
+        "stdin_closed": stdin_closed,
+        "pythonpath": env.get("PYTHONPATH"),
+        "model": os.path.realpath(opts["model_path"]),
+    }
+    with (bindir / "clair3-runs.jsonl").open("a", encoding="utf-8") as log:
+        log.write(json.dumps(record) + "\n")
+    if not record["stdin_closed"]:
+        return 1, "", "parallel: stdin is still open\n"
+    if opts.get("use_gpu") == "True" and not env.get("FAKE_GPUS"):
+        return (
+            1,
+            "",
+            "[ERROR] No GPU available, Please disabling --use_gpu for variant calling, exiting.\n",
+        )
+    mounts = [m for m in env.get("FAKE_MOUNTS", "").split(os.pathsep) if m]
+
+    def visible(path: str) -> bool:
+        return any(
+            os.path.commonpath([os.path.realpath(path), os.path.realpath(m)])
+            == os.path.realpath(m)
+            for m in mounts
+        )
+
+    if record["pythonpath"]:
+        return 1, "", "ImportError: Clair3's Python loaded modules from PYTHONPATH\n"
+    for name in ("pileup.pt", "full_alignment.pt"):
+        weights = os.path.join(opts["model_path"], name)
+        if not os.path.isfile(weights) or (mounts and not visible(weights)):
+            return 1, "", f"[ERROR] {name} not found in {opts['model_path']}\n"
+    out = opts["output"]
+    os.makedirs(out)
+    stdout_lines: list[str] = []
+    if any(
+        any(c.isspace() for c in opts.get(name, ""))
+        for name in ("bam_fn", "ref_fn", "model_path", "output", "bed_fn")
+    ):
+        return 0, "[WARNING] No contig intersection found, output header only\n", ""
+    failure: dict[str, Any] = {
+        "errors": [],
+        "log": "log/1_call_var_bam_pileup.log",
+        "stderr": "",
+    }
+    failure_path = bindir / "clair3-failure.json"
+    cram_ver = record["cram_version"]
+    if isinstance(cram_ver, list) and cram_ver >= [3, 1] and meta["old_htslib"]:
+        failure["errors"] = [
+            "[E::cram_next_slice] Failure to decode slice",
+            "[ERROR] Failed to read alignment record (BAM/CRAM decode error).",
+        ]
+    elif failure_path.exists():
+        failure = json.loads(failure_path.read_text(encoding="utf-8"))
+
+    def report_failure() -> tuple[int, str, str]:
+        step_log = Path(out) / failure["log"]
+        step_log.parent.mkdir(parents=True, exist_ok=True)
+        step_log.write_text(
+            "Calling variants ...\n" + "\n".join(failure["errors"]) + "\n",
+            encoding="utf-8",
+        )
+        return 8, "\n".join(failure["errors"]) + "\n", str(failure["stderr"])
+
+    if failure["errors"] and not failure.get("after_vcf"):
+        return report_failure()
+    if "bed_fn" in opts:
+        regions = ["-R", opts["bed_fn"]]
+        regions_key = "R:" + Path(opts["bed_fn"]).read_text(encoding="utf-8")
+    else:
+        regions, regions_key = [], ""
+    ploidy = "1" if "haploid_precise" in opts else "2"
+    vcf_bytes = _cached_mpileup_call(
+        bcftools, opts["bam_fn"], opts["ref_fn"], regions, regions_key, ploidy
+    )
+    missed: set[tuple[str, int]] = set()
+    miss_indels = (bindir / "clair3-miss-indels").exists()
+    header_lines: list[str] = []
+    body_lines: list[str] = []
+    with gzip.open(io.BytesIO(vcf_bytes), "rt", encoding="utf-8") as source:
+        for raw in source:
+            line = raw.rstrip("\n")
+            if line.startswith("#"):
+                header_lines.append(line)
+            elif line:
+                fields = line.split("\t")
+                if miss_indels and (
+                    len(fields[3]) != 1
+                    or any(len(a) != 1 for a in fields[4].split(","))
+                ):
+                    missed.add((fields[0], int(fields[1])))
+                    continue
+                body_lines.append(line)
+    # Add ##cmdline / ##reference and rename sample column in memory.
+    extra_headers = [
+        "##cmdline=run_clair3.py " + " ".join(args),
+        "##reference=" + opts["ref_fn"],
+    ]
+    chrom_line = header_lines[-1].split("\t")
+    if len(chrom_line) >= 10:
+        chrom_line[9] = opts["sample_name"]
+    final_header = header_lines[:-1] + extra_headers + ["\t".join(chrom_line)]
+    merge_vcf = os.path.join(out, "merge_output.vcf.gz")
+    _write_bgzip("\n".join(final_header + body_lines) + "\n", merge_vcf)
+    if failure["errors"] and failure.get("after_vcf"):
+        return report_failure()
+    stats = _cached_idxstats(samtools, opts["bam_fn"])
+    with_reads = {row.split("\t")[0] for row in stats if int(row.split("\t")[2])}
+    wanted = (
+        {
+            line.split("\t")[0]
+            for line in Path(opts["bed_fn"]).read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        }
+        if "bed_fn" in opts
+        else with_reads
+    )
+    if "gvcf" in opts and (bindir / "clair3-no-gvcf").exists():
+        pass
+    elif "gvcf" in opts and not (wanted & with_reads):
+        stdout_lines.append(
+            "[WARNING] No contig intersection found, output header only"
+        )
+    elif "gvcf" in opts:
+        bed = os.path.join(out, "gvcf.bed")
+        if "bed_fn" in opts:
+            shutil.copyfile(opts["bed_fn"], bed)
+        else:
+            _regions_bed(
+                [
+                    line.split("\t")[0]
+                    for line in Path(opts["ref_fn"] + ".fai")
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                ],
+                opts["ref_fn"],
+                bed,
+            )
+        pad_file = bindir / "clair3-block-padding"
+        if pad_file.exists():
+            _pad_bed(bed, opts["ref_fn"], int(pad_file.read_text(encoding="utf-8")))
+        _write_caller_gvcf(
+            merge_vcf,
+            opts["bam_fn"],
+            opts["ref_fn"],
+            os.path.join(out, "merge_output.gvcf.gz"),
+            bed,
+            list(range(0, 100, 5)),
+            "haploid_precise" in opts,
+            samtools,
+            missed,
+        )
+    return 0, ("\n".join(stdout_lines) + "\n" if stdout_lines else ""), ""
+
+
+def _parse_header_var(script_text: str, name: str) -> Any:
+    match = re.search(rf"^{name}\s*=\s*(.+)$", script_text, re.MULTILINE)
+    return ast.literal_eval(match.group(1)) if match else None
+
+
+def _run_fake_nvidia_smi(script_text: str, args: list[str]) -> tuple[int, str, str]:
+    gpus_path = _parse_header_var(script_text, "GPUS")
+    if any(a.startswith("--query-gpu=") for a in args):
+        gpus = json.loads(Path(gpus_path).read_text(encoding="utf-8"))
+        if isinstance(gpus, str):
+            return 1, "", gpus + "\n"
+        if "--query-gpu=driver_version" in args:
+            return 0, "\n".join("550.54.14" for _ in gpus) + "\n", ""
+        lines = []
+        for i, g in enumerate(gpus):
+            if g is None:
+                lines.append(f"{i}, NVIDIA GB10, [N/A], [N/A]")
+            else:
+                lines.append(
+                    f"{i}, NVIDIA GeForce RTX 3090, {g['total']}, {g['total'] - g['used']}"
+                )
+        return 0, ("\n".join(lines) + "\n" if lines else ""), ""
+    return 0, "NVIDIA-SMI (fake)\n", ""
+
+
+def _run_fake_pbrun(
+    script_text: str, args: list[str], env: Mapping[str, str]
+) -> tuple[int, str, str] | None:
+    if not args:
+        return None
+    tool, rest = args[0], args[1:]
+    if tool not in ("deepvariant", "haplotypecaller"):
+        return None
+    log_path = _parse_header_var(script_text, "LOG")
+    gpus_path = _parse_header_var(script_text, "GPUS")
+    beds = [rest[i + 1] for i, arg in enumerate(rest) if arg == "--interval-file"]
+    intervals = [
+        line.split()[:3]
+        for bed in beds
+        if os.path.isfile(bed)
+        for line in Path(bed).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    with open(log_path, "a", encoding="utf-8") as out_f:
+        out_f.write(
+            json.dumps({"tool": tool, "args": rest, "intervals": intervals}) + "\n"
+        )
+    if not env.get("FAKE_GPUS"):
+        return 1, "", "pbrun: no CUDA-capable device is detected\n"
+    gpus = [
+        g
+        for g in json.loads(Path(gpus_path).read_text(encoding="utf-8"))
+        if g is not None
+    ]
+    low = {"haplotypecaller": "--htvc-low-memory"}.get(tool)
+    need = (
+        ({"haplotypecaller": 11_001}.get(tool, 13_865))
+        if low in rest
+        else ({"haplotypecaller": 17_563}.get(tool, 13_211))
+    )
+    if any(g["total"] - g["used"] < need for g in gpus):
+        return 1, "", f"pbrun {tool}: cudaErrorMemoryAllocation: out of memory\n"
+
+    def opt(name: str) -> str | None:
+        return rest[rest.index(name) + 1] if name in rest else None
+
+    def every(name: str) -> list[str]:
+        return [rest[i + 1] for i, arg in enumerate(rest) if arg == name]
+
+    ref = opt("--ref")
+    tmp_dir = opt("--tmp-dir")
+    if not tmp_dir or not os.path.isdir(tmp_dir):
+        return 1, "", "pbrun: --tmp-dir isn't a directory\n"
+    assert ref is not None
+    starts: list[tuple[str, int]] = []
+    for interval in every("-L"):
+        if os.path.isabs(interval) or interval.endswith(".bed"):
+            return (
+                1,
+                "",
+                f"pbrun {tool}: invalid interval {interval}; "
+                "pass interval files with --interval-file\n",
+            )
+        chrom, _, span = interval.partition(":")
+        starts.append((chrom, int(span.split("-")[0]) if span else 1))
+    for bed in every("--interval-file"):
+        kinds: tuple[str, ...] = (
+            (".bed",)
+            if tool == "deepvariant"
+            else (".bed", ".interval_list", ".list", ".intervals")
+        )
+        if not bed.endswith(kinds):
+            return 1, "", f"pbrun {tool}: unknown interval file format: {bed}\n"
+        for line in Path(bed).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                chrom, start = line.split()[:2]
+                starts.append((chrom, int(start) + 1))
+    in_bam = opt("--in-bam")
+    if not in_bam or not os.path.exists(in_bam):
+        return 1, "", f"pbrun {tool}: no such input {in_bam}\n"
+    contigs = [
+        line.split("\t")[:2]
+        for line in Path(ref + ".fai").read_text(encoding="utf-8").splitlines()
+    ]
+    order = {name: i for i, (name, _) in enumerate(contigs)}
+    sequences = _read_fasta_sequences(ref)
+    header = ["##fileformat=VCFv4.2"]
+    header += [f"##contig=<ID={name},length={length}>" for name, length in contigs]
+    header += ['##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">']
+    columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS"
+    calls: list[tuple[int, int, str]] = []
+    for chrom, pos in sorted(set(starts), key=lambda s: (order[s[0]], s[1])):
+        base = sequences[chrom][pos - 1]
+        alt = "C" if base.upper() != "C" else "G"
+        if base.islower():
+            alt = alt.lower()
+        calls.append(
+            (
+                order[chrom],
+                pos,
+                f"{chrom}\t{pos}\t.\t{base}\t{alt}\t50\tPASS\t.\tGT\t1/1",
+            )
+        )
+    out = opt("--out-variants")
+    assert out is not None
+    vcf = out
+    if "--gvcf" in rest:
+        if not out.endswith(".g.vcf.gz"):
+            return 1, "", "pbrun deepvariant: --gvcf needs a .g.vcf.gz output\n"
+        vcf = out[: -len(".g.vcf.gz")] + ".vcf.gz"
+        gvcf_header = header + [
+            '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
+            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">',
+            '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Min DP">',
+            columns,
+        ]
+        gvcf_rows: list[tuple[int, int, int, str]] = [
+            (
+                idx,
+                pos,
+                0,
+                line.replace("\tGT\t1/1", "\tGT:GQ:MIN_DP\t1/1:50:20"),
+            )
+            for idx, pos, line in calls
+        ]
+        gvcf_rows += [
+            (
+                order[name],
+                1,
+                1,
+                f"{name}\t1\t.\tN\t<*>\t0\t.\tEND={length}\tGT:GQ:MIN_DP\t0/0:50:20",
+            )
+            for name, length in contigs
+        ]
+        gvcf_text = (
+            "\n".join(gvcf_header + [row[3] for row in sorted(gvcf_rows)]) + "\n"
+        )
+        _write_bgzip(gvcf_text, out)
+    _write_bgzip(
+        "\n".join([*header, columns, *(line for _, _, line in calls)]) + "\n", vcf
+    )
+    return 0, "", ""
+
+
+def _run_fake_docker(
+    script_text: str, args: list[str], *, bcftools: str, samtools: str
+) -> tuple[int, str, str] | None:
+    if not args:
+        return None
+    if args[0] == "events":
+        return None
+    root = Path(_parse_header_var(script_text, "ROOT"))
+    dv_bin = Path(_parse_header_var(script_text, "DV_BIN"))
+    st = json.loads((root / "state.json").read_text(encoding="utf-8"))
+    running = root / "running"
+
+    def log(record: dict[str, Any]) -> None:
+        with (root / "docker.jsonl").open("a", encoding="utf-8") as out:
+            out.write(json.dumps(record) + "\n")
+
+    def flag(name: str) -> str:
+        return args[args.index(name) + 1]
+
+    if args[0] != "run":
+        log({"cmd": args[0], "args": args})
+    if args[0] == "info":
+        if st["info_error"]:
+            return 1, "", str(st["info_error"]) + "\n"
+        answers = {
+            "{{json .ServerVersion}}": '"27.3.1"',
+            "{{.Architecture}}": st["arch"],
+            "{{.MemTotal}}": str(st["mem_total"]),
+            "{{json .Runtimes}}": st["runtimes"],
+        }
+        return 0, answers[flag("--format")] + "\n", ""
+    if args[:2] == ["image", "inspect"]:
+        image = st["images"].get(args[-1])
+        if image is None:
+            return 1, "", f"Error: No such image: {args[-1]}\n"
+        if "--format" in args:
+            val = image["id"] if flag("--format") == "{{.Id}}" else image["platform"]
+            return 0, str(val) + "\n", ""
+        system, _, machine = image["platform"].partition("/")
+        payload = [
+            {
+                "Id": image["id"],
+                "RepoDigests": image["digests"],
+                "Os": system,
+                "Architecture": machine,
+                "Config": {"Labels": image.get("labels") or None},
+            }
+        ]
+        return 0, json.dumps(payload) + "\n", ""
+    if args[0] == "ps":
+        if st["ps_error"]:
+            return 1, "", str(st["ps_error"]) + "\n"
+        label = flag("--filter").removeprefix("label=")
+        matched = [
+            name
+            for name in sorted(os.listdir(running))
+            if json.loads((running / name).read_text(encoding="utf-8"))["label"]
+            == label
+        ]
+        return 0, ("\n".join(matched) + "\n" if matched else ""), ""
+    if args[0] == "kill":
+        record_path = running / args[1]
+        with suppress(OSError, ValueError):
+            pid = json.loads(record_path.read_text(encoding="utf-8"))["pid"]
+            record_path.unlink()
+            if pid > 0 and hasattr(signal, "SIGKILL"):
+                os.kill(pid, signal.SIGKILL)
+        return 0, "", ""
+    if args[0] != "run":
+        return 1, "", f"fake docker: unknown command {args}\n"
+
+    opts: dict[str, Any] = {"-e": [], "-v": [], "--mount": []}
+    i = 1
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "--rm" or args[i].startswith(("--pull=", "--network=")):
+            opts[args[i].split("=")[0]] = args[i]
+            i += 1
+        elif args[i] in ("-e", "-v", "--mount"):
+            opts[args[i]].append(args[i + 1])
+            i += 2
+        else:
+            opts[args[i]] = args[i + 1]
+            i += 2
+    image, command = args[i], list(args[i + 1 :])
+    env = dict(e.split("=", 1) for e in opts["-e"])
+    mounts = [v.split(":")[0] for v in opts["-v"]]
+    for mount in opts["--mount"]:
+        fields = dict(
+            field.split("=", 1) for field in next(csv.reader([mount], strict=True))
+        )
+        if fields["type"] != "bind" or fields["source"] != fields["target"]:
+            return (
+                1,
+                "",
+                "fake docker: expected a bind mount at the same host and container path\n",
+            )
+        mounts.append(fields["target"])
+    name = opts.get("--name", "anonymous")
+    log(
+        {
+            "cmd": "run",
+            "image": image,
+            "name": name,
+            "label": opts.get("--label"),
+            "entrypoint": opts.get("--entrypoint"),
+            "pull": opts.get("--pull"),
+            "network": opts.get("--network"),
+            "gpus": opts.get("--gpus"),
+            "cpus": opts.get("--cpus"),
+            "env": env,
+            "mounts": mounts,
+            "command": command,
+        }
+    )
+    if image not in st["images"]:
+        return 1, "", f"docker: Error response from daemon: No such image: {image}\n"
+    if "--gpus" in opts and not st["gpus"]:
+        return (
+            1,
+            "",
+            "docker: Error response from daemon: could not select device driver with capabilities: [[gpu]]\n",
+        )
+    if (
+        mounts
+        and hasattr(os, "getuid")
+        and opts.get("-u") != f"{os.getuid()}:{os.getgid()}"
+    ):
+        return (
+            1,
+            "",
+            "fake docker: would run as root and leave root-owned outputs\n",
+        )
+    if opts.get("--entrypoint"):
+        command = [opts["--entrypoint"], *command]
+
+    def visible(path: str) -> bool:
+        return any(os.path.commonpath([path, m]) == m for m in mounts) and (
+            not os.path.exists(path)
+            or any(
+                os.path.commonpath([os.path.realpath(path), os.path.realpath(m)])
+                == os.path.realpath(m)
+                for m in mounts
+            )
+        )
+
+    words = shlex.split(command[2]) if command[:2] == ["/bin/bash", "-c"] else command
+    paths: list[str | None] = []
+    for word in words:
+        value = (
+            word.split("=", 1)[-1] if word.startswith("--") and "=" in word else word
+        )
+        if value.startswith("/"):
+            paths.append(value)
+        else:
+            paths.extend(re.findall(r"/[^\s\"']+", value))
+    paths += [env.get("HOME"), env.get("TMPDIR"), opts.get("-w")]
+    for path in paths:
+        if (
+            path
+            and path != "/tmp"
+            and not path.startswith(("/opt/", "/bin/", "/usr/"))
+            and not visible(path)
+        ):
+            return (
+                1,
+                "",
+                f"{path}: No such file or directory (not mounted in the container)\n",
+            )
+    if command[0].startswith(("/opt/deepvariant/bin/", "/opt/bin/")):
+        command[0] = str(dv_bin / os.path.basename(command[0]))
+    container_env = {
+        "PATH": f"{dv_bin}:/usr/bin:/bin",
+        **env,
+        "FAKE_DV_IN_IMAGE": "1",
+        "FAKE_CONTAINER": name,
+        "FAKE_OOM_DIR": str(root / "oom"),
+        "FAKE_GPUS": "1" if "--gpus" in opts else "",
+        "FAKE_MOUNTS": os.pathsep.join(mounts),
+    }
+    tool_name = os.path.basename(command[0])
+    tool_script = _read_tool_script(dv_bin / tool_name)
+    if tool_script is None:
+        return None
+    if tool_name == "pbrun":
+        return _run_fake_pbrun(tool_script, command[1:], container_env)
+    if tool_name == "run_clair3.sh":
+        meta = _parse_clair3_meta(tool_script)
+        if meta is None:
+            return None
+        return _run_fake_clair3(
+            dv_bin,
+            command[1:],
+            meta,
+            container_env,
+            subprocess.DEVNULL,
+            bcftools=bcftools,
+            samtools=samtools,
+        )
+    if tool_name == "python" and "torch.cuda.is_available()" in " ".join(command):
+        cuda_match = re.search(r"print\((True|False) and", tool_script)
+        if cuda_match:
+            has_cuda = cuda_match.group(1) == "True" and bool(
+                container_env["FAKE_GPUS"]
+            )
+            return 0, f"{has_cuda}\n", ""
+    return None
+
+
+def _read_tool_script(path: Path) -> str | None:
+    candidate = path.with_suffix(".py") if path.suffix.lower() == ".cmd" else path
+    if not candidate.is_file():
+        return None
+    try:
+        data = candidate.read_bytes()
+    except OSError:
+        return None
+    if len(data) > 65_536 or b"\x00" in data[:512]:
+        return None
+    return data.decode("utf-8", errors="ignore")
+
+
+def _resolve_executable(cmd0: str, env: Mapping[str, str] | None) -> Path | None:
+    if os.path.sep in cmd0 or (os.path.altsep and os.path.altsep in cmd0):
+        return Path(cmd0)
+    search_path = (env or os.environ).get("PATH")
+    found = shutil.which(cmd0, path=search_path)
+    return Path(found) if found else None
+
+
+class _ThreadedVcfAllelesProcess:
+    """In-process OS-pipe stand-in for `python .../vcf_alleles.py` in pipelines."""
+
+    def __init__(
+        self,
+        cmd: list[str],
+        *,
+        stdin: Any,
+        stdout: Any,
+        stderr: Any,
+    ) -> None:
+        self.args = cmd
+        self.pid = 0
+        self.returncode: int | None = None
+        self.stdin: Any = None
+        self.stderr: Any = None
+        self._done = threading.Event()
+
+        in_fd: int | None = None
+        source_path = cmd[2] if len(cmd) > 2 else None
+        if source_path is None and stdin not in (None, subprocess.DEVNULL):
+            raw_fd = stdin if isinstance(stdin, int) else stdin.fileno()
+            in_fd = os.dup(raw_fd)
+
+        out_w_fd: int | None = None
+        if stdout == subprocess.PIPE:
+            r_fd, out_w_fd = os.pipe()
+            self.stdout: Any = os.fdopen(r_fd, "rb")
+        elif isinstance(stdout, int):
+            out_w_fd = os.dup(stdout)
+            self.stdout = None
+        elif stdout is not None and hasattr(stdout, "fileno"):
+            out_w_fd = os.dup(stdout.fileno())
+            self.stdout = None
+        else:
+            self.stdout = None
+
+        err_fd: int | None = None
+        if isinstance(stderr, int):
+            err_fd = os.dup(stderr)
+        elif stderr not in (None, subprocess.PIPE, subprocess.DEVNULL) and hasattr(
+            stderr, "fileno"
+        ):
+            err_fd = os.dup(stderr.fileno())
+
+        def _worker() -> None:
+            rc = 0
+            try:
+                assert out_w_fd is not None
+                with os.fdopen(out_w_fd, "wb") as sink:
+                    if source_path is not None:
+                        opener = (
+                            gzip.open
+                            if source_path.lower().endswith((".gz", ".bgz"))
+                            else open
+                        )
+                        with opener(source_path, "rb") as src:
+                            vcf_alleles._uppercase_stream(src, sink)
+                    else:
+                        assert in_fd is not None
+                        with os.fdopen(in_fd, "rb") as src:
+                            vcf_alleles._uppercase_stream(src, sink)
+            except BrokenPipeError:
+                rc = 141
+            except Exception:
+                rc = 1
+                if err_fd is not None:
+                    with suppress(OSError):
+                        _write_all_fd(err_fd, traceback.format_exc().encode("utf-8"))
+            finally:
+                if err_fd is not None:
+                    with suppress(OSError):
+                        os.close(err_fd)
+                self.returncode = rc
+                self._done.set()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def _internal_poll(self, *_args: Any, **_kwargs: Any) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        if not self._done.wait(timeout):
+            raise subprocess.TimeoutExpired(self.args, timeout or 0)
+        assert self.returncode is not None
+        return self.returncode
+
+    def communicate(
+        self, input: Any = None, timeout: float | None = None
+    ) -> tuple[Any, Any]:
+        del input
+        self.wait(timeout)
+        out = self.stdout.read() if self.stdout is not None else None
+        return out, None
+
+    def terminate(self) -> None:
+        pass
+
+    def kill(self) -> None:
+        pass
+
+
+_VCF_ALLELES_PATH = str(Path(vcf_alleles.__file__).resolve())
+
+
+def _is_vcf_alleles_cmd(cmd: list[str]) -> bool:
+    if len(cmd) < 2 or cmd[0] != sys.executable:
+        return False
+    try:
+        return str(Path(cmd[1]).resolve()) == _VCF_ALLELES_PATH
+    except OSError:
+        return False
+
+
+def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi
+    and pipeline vcf_alleles.py stages in-process at ``ProcessRegistry.spawn``."""
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if cmd:
+            if (
+                _is_vcf_alleles_cmd(cmd)
+                and kwargs.get("stdout") not in (None, subprocess.DEVNULL)
+                and shutil.which("bcftools") == _BCFTOOLS
+            ):
+                return cast(
+                    subprocess.Popen[Any],
+                    _ThreadedVcfAllelesProcess(
+                        cmd,
+                        stdin=kwargs.get("stdin"),
+                        stdout=kwargs.get("stdout"),
+                        stderr=kwargs.get("stderr"),
+                    ),
+                )
+            env = cast(Mapping[str, str] | None, kwargs.get("env"))
+            resolved = _resolve_executable(cmd[0], env)
+            script = _read_tool_script(resolved) if resolved is not None else None
+            if resolved is not None and script is not None:
+                result: tuple[int, str, str] | None = None
+                name = (
+                    resolved.stem
+                    if resolved.suffix.lower() == ".cmd"
+                    else resolved.name
+                )
+                if name == "gatk" and (resolved.parent / "gatk-state.json").is_file():
+                    result = _run_fake_gatk(
+                        resolved.parent,
+                        cmd[1:],
+                        bcftools=_BCFTOOLS,
+                        samtools=_SAMTOOLS,
+                    )
+                elif name == "run_clair3.sh" and (resolved.parent / "models").is_dir():
+                    meta = _parse_clair3_meta(script)
+                    if meta is not None:
+                        result = _run_fake_clair3(
+                            resolved.parent,
+                            cmd[1:],
+                            meta,
+                            env or os.environ,
+                            kwargs.get("stdin"),
+                            bcftools=_BCFTOOLS,
+                            samtools=_SAMTOOLS,
+                        )
+                elif name == "docker" and "FAKE_DV_IN_IMAGE" in script:
+                    result = _run_fake_docker(
+                        script,
+                        cmd[1:],
+                        bcftools=_BCFTOOLS,
+                        samtools=_SAMTOOLS,
+                    )
+                elif name == "nvidia-smi" and "NVIDIA-SMI (fake)" in script:
+                    result = _run_fake_nvidia_smi(script, cmd[1:])
+                if result is not None:
+                    code, out_s, err_s = result
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, code, out_s, err_s, kwargs),
+                    )
+        return _REAL_SPAWN(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
+
+
+def run_python_script_in_process(source: str, argv: list[str]) -> tuple[int, str, str]:
+    """Execute a small self-contained test stand-in Python script without
+    mutating global ``sys`` streams or ``sys.argv``."""
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+
+    def _fake_exit(code: object = 0) -> None:
+        raise _ScriptExit(code)
+
+    fake_sys = SimpleNamespace(
+        argv=list(argv),
+        stdout=stdout_buf,
+        stderr=stderr_buf,
+        exit=_fake_exit,
+        platform=sys.platform,
+        executable=sys.executable,
+    )
+    namespace: dict[str, Any] = {
+        "__name__": "__main__",
+        "print": functools.partial(print, file=stdout_buf),
+        "_FAKE_SYS": fake_sys,
+    }
+    # Bind `sys` in the script to our isolated namespace without touching
+    # module-level sys for other threads.
+    rewritten = re.sub(
+        r"^import\s+json,\s*pathlib,\s*subprocess,\s*sys\b",
+        "import json, pathlib, subprocess; sys = _FAKE_SYS",
+        source,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    returncode = 0
+    try:
+        exec(compile(rewritten, argv[0], "exec"), namespace)  # noqa: S102
+    except _ScriptExit as exc:
+        if exc.code is None or exc.code == 0:
+            returncode = 0
+        elif isinstance(exc.code, int):
+            returncode = exc.code
+        else:
+            stderr_buf.write(f"{exc.code}\n")
+            returncode = 1
+    except Exception:
+        stderr_buf.write(traceback.format_exc())
+        returncode = 1
+    return returncode, stdout_buf.getvalue(), stderr_buf.getvalue()
+
+
+def install_in_process_scripts(
+    monkeypatch: pytest.MonkeyPatch, scripts: Mapping[str, str]
+) -> None:
+    """Run registered Python script paths in-process at ``ProcessRegistry.spawn``.
+
+    Falls back to real OS subprocesses when stdout is inherited (``stdout=None``)
+    so OS-level file-descriptor tests (``capfd``) observe genuine child output.
+    """
+    current_spawn = process_registry.ProcessRegistry.spawn
+
+    def spawn(
+        self: process_registry.ProcessRegistry,
+        key: str,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.Popen[Any]:
+        cmd = [str(part) for part in command]
+        if len(cmd) >= 2 and cmd[0] == sys.executable and cmd[1] in scripts:
+            code, out_s, err_s = run_python_script_in_process(scripts[cmd[1]], cmd[1:])
+            return cast(
+                subprocess.Popen[Any],
+                _build_process(cmd, code, out_s, err_s, kwargs),
+            )
+        return current_spawn(self, key, command, **kwargs)
+
+    monkeypatch.setattr(process_registry.ProcessRegistry, "spawn", spawn)
