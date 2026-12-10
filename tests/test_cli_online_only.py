@@ -11,7 +11,12 @@ import pytest
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
-from wgsextract_cli.api import BamToCramParams, RefVerifyParams
+from wgsextract_cli.api import (
+    BamToCramParams,
+    RefIndexParams,
+    RefStatusParams,
+    RefVerifyParams,
+)
 from wgsextract_cli.cli import online_only as cli_online_only
 from wgsextract_cli.commands.ref.core_commands import run_verify
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
@@ -22,6 +27,7 @@ from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     sequence_dictionary,
 )
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -250,6 +256,77 @@ def test_ref_verify_discovers_and_guards_sidecars_for_a_library_directory(
         ]
     )
     assert json.loads(capsys.readouterr().out)["status"] == "ok"
+
+
+@needs_tools("samtools", "bgzip", "bwa")
+def test_ref_index_does_not_need_approval_for_indexes_it_replaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plain = tmp_path / "ref.fa"
+    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
+    run_command(["bgzip", str(plain)])
+    fasta = tmp_path / "ref.fa.gz"
+    fai, gzi, dictionary = (
+        tmp_path / n for n in ("ref.fa.gz.fai", "ref.fa.gz.gzi", "ref.dict")
+    )
+    for output in (fai, gzi, dictionary):
+        output.write_text("old index", encoding="utf-8")
+    _offline(monkeypatch, fai, gzi, dictionary)
+
+    main(["ref", "index", "--ref", str(fasta), "--network", "off", "--json"])
+
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert fai.read_text(encoding="utf-8").startswith("chr1\t4\t")
+    assert b"SN:chr1\tLN:4" in dictionary.read_bytes()
+    assert gzi.read_bytes() != b"old index"
+
+
+def test_ref_index_still_requires_approval_for_the_checksum_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    receipt = manifest_path(fasta)
+    receipt.touch()
+    _offline(monkeypatch, receipt)
+    attempts = _forbid_reads(monkeypatch, {receipt})
+
+    with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+        cli_online_only.check_reference_inputs(RefIndexParams(ref=fasta))
+
+    assert f"  {receipt}" in str(denied.value).splitlines()
+    assert not attempts
+
+
+def test_ref_status_inventory_only_lists_online_only_fasta_without_reading_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    fasta = genomes / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+
+    with tool_hook(_forbid_tool_read(fasta)):
+        main(["ref", "status", "--inventory-only", "--ref", str(fasta), "--json"])
+
+    inventory = json.loads(capsys.readouterr().out)["details"]
+    assert [entry["path"] for entry in inventory["genomes"]] == [str(fasta)]
+    assert not attempts
+
+
+def test_ref_status_inventory_only_with_verify_resource_keeps_reference_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    _offline(monkeypatch, fasta)
+
+    with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+        cli_online_only.check_reference_inputs(
+            RefStatusParams(ref=fasta, inventory_only=True, verify_resource="gene-map")
+        )
 
 
 def test_ref_dense_sa_delete_does_not_need_fasta_download_approval(

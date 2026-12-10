@@ -13,6 +13,7 @@ from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.raw.diploid_codes import DIPLOID_FASTA_FORMAT_VERSION
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
 
 pytestmark = needs_htslib
 
@@ -213,6 +214,33 @@ def test_raw_phase_duo_mother_only_and_unphased_n_masking(tmp_path: Path):
     pat_seqs = _read_hfna(tmp_path / "duo_out/kid_paternal.hfna")
     assert mat_seqs["chr1"] == "AANGN"
     assert pat_seqs["chr1"] == "AGNCN"
+
+
+@pytest.mark.parametrize("compress", [True, False])
+def test_raw_phase_indexes_outputs_under_parent_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compress: bool
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    kid = _write_dfna(work / "kid.dfna", {"chr1": "AR"}, sample="KID", compress=False)
+    mom = _write_dfna(work / "mom.dfna", {"chr1": "AA"}, sample="MOM", compress=False)
+
+    main(
+        [
+            "raw", "phase", "--input", str(kid), "--mother", str(mom),
+            "--outdir", "../results", "--no-html", "--threads", "1",
+            "--compress" if compress else "--no-compress",
+        ]
+    )  # fmt: skip
+
+    suffix = ".hfna.gz" if compress else ".hfna"
+    for label, sequence in (("maternal", "AA"), ("paternal", "AG")):
+        fasta = tmp_path / "results" / f"kid_{label}{suffix}"
+        assert _read_hfna(fasta) == {"chr1": sequence}
+        assert Path(f"{fasta}.fai").read_text(encoding="utf-8").startswith("chr1\t2\t")
+        if compress:
+            assert Path(f"{fasta}.gzi").is_file()
 
 
 def test_raw_phase_requires_at_least_one_parent(tmp_path: Path):

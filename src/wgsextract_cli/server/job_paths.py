@@ -38,6 +38,7 @@ from wgsextract_cli.core.ref_library.bounded import (
     realign_library_reference,
     resolve_bounded_realign_source,
 )
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceSelection,
@@ -327,6 +328,14 @@ def online_only_input_entries(
                 reference_argument = field.name in {"ref", "input_ref"}
                 if not references_only or reference_argument:
                     record(field.name, path)
+                if (
+                    references_only
+                    and reference_argument
+                    and isinstance(params, RefIndexParams)
+                ):
+                    # Indexing reads the FASTA and its receipt, not the old indexes.
+                    record(field.name, manifest_path(path))
+                    continue
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:
                     kind = suffix[1:]

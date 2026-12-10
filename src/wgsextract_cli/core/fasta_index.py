@@ -1,6 +1,7 @@
 """Publish FASTA indexes with the same access policy as other sidecars."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,13 +15,15 @@ from .utils import run_command
 
 
 def build_fasta_indexes(
-    source: PathInput, *, run: Callable[[list[str]], bool] | None = None
+    source: PathInput,
+    *,
+    run: Callable[[list[str]], bool] | None = None,
+    generated: bool = False,
 ) -> bool:
+    """Index a reference FASTA or a FASTA just written by the caller."""
     source = Path(source)
-    with (
-        online_only.reference_read(source),
-        TemporaryDirectory(dir=source.parent, prefix=".wgse_faidx_") as folder,
-    ):
+    guard = nullcontext() if generated else online_only.reference_read(source)
+    with guard, TemporaryDirectory(dir=source.parent, prefix=".wgse_faidx_") as folder:
         fai = Path(folder, "genome.fai")
         command = ["samtools", "faidx", "--fai-idx", str(fai)]
         outputs = {fai: append_suffix(source, ".fai")}

@@ -99,6 +99,7 @@ def run_index(params: RefIndexParams) -> None:
 
 
 def _index_reference(ref: str, aligner: str, download: bool) -> None:
+    from wgsextract_cli.core.atomic_output import atomic_output
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     verify_paths_exist({"--ref": ref})
@@ -115,7 +116,8 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
 
         out_dict = reference_dict_path(ref)
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
-        run_command(["samtools", "dict", ref, "-o", out_dict])
+        with atomic_output(out_dict, retire_indexes=False) as staged_dict:
+            run_command(["samtools", "dict", ref, "-o", staged_dict])
 
         if aligner == "bwa-mem2":
             bwa_mem2.ensure_index(ref, download=download)
