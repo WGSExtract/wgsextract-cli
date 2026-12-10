@@ -350,15 +350,23 @@ def get_sam_sort_cmd(
     return cmd
 
 
-def get_sam_index_cmd(file_path: PathInput, threads: str = "1") -> list[str]:
-    """
-    Return a command list for indexing BAM/CRAM.
-    Uses sambamba if available (except on macOS) and file is BAM, else samtools.
-    """
+def get_sam_index_cmd(
+    file_path: PathInput,
+    threads: str = "1",
+    *,
+    index: PathInput | None = None,
+    prefer_sambamba: bool = True,
+) -> list[str]:
+    """Build an index command, preferring sambamba for BAM when allowed."""
     file = fspath(file_path)
-    if file.lower().endswith(".bam") and _use_sambamba():
-        return ["sambamba", "index", "-t", threads, file]
-    return ["samtools", "index", "-@", threads, file]
+    if prefer_sambamba and file.lower().endswith(".bam") and _use_sambamba():
+        return ["sambamba", "index", "-t", threads, file] + (
+            [] if index is None else [fspath(index)]
+        )
+    # After a crash the destination may already exist. Without -o, samtools
+    # can interpret an existing second positional argument as another input.
+    output = [] if index is None else ["-o", fspath(index)]
+    return ["samtools", "index", "-@", threads, *output, file]
 
 
 def get_sam_view_cmd(
@@ -366,12 +374,11 @@ def get_sam_view_cmd(
     fmt: str = "BAM",
     reference: PathInput | None = None,
     is_input_sam: bool = False,
+    *,
+    prefer_sambamba: bool = True,
 ) -> list[str]:
-    """
-    Return a command list for viewing/converting BAM/CRAM.
-    Uses sambamba if available (except on macOS) and fmt is BAM, else samtools.
-    """
-    if fmt == "BAM" and not reference and _use_sambamba():
+    """Build a view command, preferring sambamba for BAM when allowed."""
+    if prefer_sambamba and fmt == "BAM" and not reference and _use_sambamba():
         cmd = ["sambamba", "view", "-t", threads, "-f", "bam"]
         if is_input_sam:
             cmd += ["-S"]

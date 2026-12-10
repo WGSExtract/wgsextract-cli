@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import os
 import secrets
 import subprocess
@@ -17,7 +18,7 @@ from wgsextract_cli.core.alignment.publication import (
     alignment_format,
     alignment_sidecars,
 )
-from wgsextract_cli.core.alignment.samtools_commands import get_sam_index_cmd
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.conversion_evidence import (
     ConversionEvidence,
     FileIdentity,
@@ -195,22 +196,43 @@ def _require_only_index(output: Path, index: Path) -> None:
                 )
 
 
+def _index_matches(index: Path, rebuilt: Path) -> bool:
+    opener = gzip.open if index.suffix == ".crai" else open
+    with opener(index, "rb") as actual, opener(rebuilt, "rb") as expected:
+        while True:
+            a, b = actual.read(1 << 20), expected.read(1 << 20)
+            if a != b:
+                return False
+            if not a:
+                return True
+
+
 def _check_index(output: Path, index: Path) -> None:
     _require_only_index(output, index)
     with scratch_directory(output.parent, ".verify-index-") as work:
         rebuilt = Path(work) / index.name
-        run_command([*get_sam_index_cmd(output), rebuilt])
-        opener = gzip.open if index.suffix == ".crai" else open
-        with opener(index, "rb") as actual, opener(rebuilt, "rb") as expected:
-            while True:
-                a, b = actual.read(1 << 20), expected.read(1 << 20)
-                if a != b:
-                    raise CodedError(
-                        "index_mismatch",
-                        "The converted alignment index differs from a fresh index.",
-                    )
-                if not a:
-                    break
+        tool = run_sam_index(output, index=rebuilt)
+        if _index_matches(index, rebuilt):
+            logging.info(
+                "The converted alignment index matches a fresh %s index.", tool
+            )
+            return
+        checked = tool
+        if tool == "sambamba":
+            # Both tools can write valid BAIs with different bytes (e.g. gaps in
+            # the linear index). Keep byte verification, checking both encodings.
+            checkpoint()
+            tool = run_sam_index(output, index=rebuilt, prefer_sambamba=False)
+            if _index_matches(index, rebuilt):
+                logging.info(
+                    "The converted alignment index matches a fresh %s index.", tool
+                )
+                return
+            checked += f" or {tool}"
+        raise CodedError(
+            "index_mismatch",
+            f"The converted alignment index does not match a fresh {checked} index.",
+        )
 
 
 def remove(verification_job_id: str, *, confirmed: bool) -> None:

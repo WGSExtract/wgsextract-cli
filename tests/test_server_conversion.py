@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -15,7 +16,8 @@ from uuid import uuid4
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.fake_sambamba import fake_sambamba
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
@@ -592,6 +594,66 @@ def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_
         assert status == 200 and saved["result"]["details"]["removal"][
             "recovery_path"
         ] == str(recovery)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Uses sambamba on Linux")
+@needs_tools("sambamba")
+@pytest.mark.parametrize("crash_during", ["conversion", "verification"])
+def test_conversion_verification_requires_a_matching_bai_after_sambamba_crash(
+    tmp_path, monkeypatch, crash_during
+):
+    # A large gap produces different BAI bytes with the two indexers.
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100_000})
+    bam = Path(sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate",
+        "@SQ\tSN:chr1\tLN:100000",
+        "r1\t0\tchr1\t10\t60\t1M\t*\t0\t0\tA\tI",
+        "r2\t0\tchr1\t90000\t60\t1M\t*\t0\t0\tA\tI",
+    ], tmp_path / "reads.bam"))  # fmt: skip
+    sambamba = get_tool_path("sambamba")
+    assert sambamba is not None
+    crash = tmp_path / "crash-sambamba"
+    fake_sambamba(
+        tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n",
+        subcommand="index",
+        before=f"if not Path({str(crash)!r}).exists():\n"
+               f"    os.execv({sambamba!r}, [{sambamba!r}, *sys.argv[1:]])\n",
+    )  # fmt: skip
+    with _serve(tmp_path, [tmp_path]) as client:
+        cram_job = _convert(client, bam, ref)
+        cram = Path(cram_job["result"]["outputs"][0]["path"])
+        if crash_during == "conversion":
+            crash.touch()
+        conversion = _convert(client, cram, ref, "bam/to-bam")
+        if crash_during == "conversion":
+            crash.unlink()
+            assert any(
+                w["code"] == "sambamba_fallback"
+                for w in conversion["result"]["warnings"]
+            )
+        else:
+            crash.touch()
+        verification = _verify(client, conversion)
+
+    details = verification["result"]["details"]["verification"]
+    if crash_during == "conversion":
+        assert verification["status"] == "succeeded", verification
+        assert details["removable"] is True
+        assert not any(
+            w["code"] == "sambamba_fallback"
+            for w in verification["result"].get("warnings", [])
+        )
+    else:
+        assert verification["status"] == "failed", verification
+        assert details["removable"] is False
+        assert verification["error"]["code"] == "index_mismatch"
+        assert (
+            "does not match a fresh samtools index" in verification["error"]["message"]
+        )
+        assert any(
+            w["code"] == "sambamba_fallback" for w in verification["result"]["warnings"]
+        )
+    assert cram.is_file()
 
 
 def test_2005_changed_original_and_failed_verification_never_authorize_removal(
