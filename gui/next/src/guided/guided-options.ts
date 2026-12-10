@@ -33,6 +33,10 @@ export function ancestryControls(op: string, kit: boolean) {
   return ["input", "ref", ...(op === "ancestry/admixture" && kit ? ["build"] : [])];
 }
 
+export function genomeExportControls(op: string) {
+  return op === "extract/y-mt-extract" ? ["input", "t2t"] : ["input"];
+}
+
 export function remainingOptionFields(schema: InputSchema, op: string, slug: string, curated: readonly string[]) {
   return resolveRows(schema, recipeFor(op, slug), op).filter(({ name }) => !curated.includes(name));
 }

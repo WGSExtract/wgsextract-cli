@@ -20,6 +20,8 @@ GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
         "bam/unalign",
         "bam/to-ubam",
         "reads/subset",
+        "extract/y-mt-extract",
+        "raw/to-fasta",
     }
 )
 

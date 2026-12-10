@@ -23,6 +23,7 @@ import {
   conversionControls,
   microarrayControls,
   remainingOptionFields,
+  genomeExportControls,
 } from "../src/guided/guided-options.ts";
 
 const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
@@ -66,9 +67,9 @@ test("#2301: nothing is command-line only; every API operation has a task or its
   assert.ok(entrySlugs.has("call-variants"), "the bcftools callers run from Find variants");
 });
 
-test("#2301: the full forms for the graduated guided tasks keep every task field", () => {
+test("#2301: the full forms for DNA tests, Convert and Ancestry keep every task field", () => {
   const api = apiSchema();
-  const guidedTasks = tasks.filter(({ page }) => page !== "tools");
+  const guidedTasks = tasks.filter(({ page }) => page === "dna-test" || page === "convert" || page === "ancestry");
   const forms = new Map(
     guidedTasks.flatMap(({ parts }) => parts.flatMap((part) => partOps(part).map((op) => [op, part.tool] as const)))
   );
@@ -101,6 +102,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   assert.ok(ancestry);
   const cases = [
     { op: "microarray", curated: microarrayControls },
+    ...["extract/y-mt-extract", "raw/to-fasta"].map((op) => ({ op, curated: genomeExportControls(op) })),
     ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
@@ -241,6 +243,8 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     "dna-test": "microarray",
     ancestry: "haplogroups",
     convert: "convert",
+    dfasta: "dfasta",
+    yfull: "yfull",
   });
   assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
