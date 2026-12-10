@@ -125,6 +125,9 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   with AADR saves CombinedKit v5, including when you enter a path or choose an
   explicit reference. The guided output preview includes the kit when it will
   be saved (#2526).
+- Resuming a public download now asks separately before verifying a staged
+  cloud-only reference file. Approving the file does not approve the public
+  download (#2524).
 
 ## [0.15.0] - 2026-12-07
 
