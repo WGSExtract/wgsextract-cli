@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core import dependency_checks, operation_signals
 from wgsextract_cli.core.dependencies import tool_versions
 from wgsextract_cli.core.pixi_lock import file_stamp
 from wgsextract_cli.core.tool_commands import _tool_command_parts
@@ -99,6 +99,7 @@ def cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
     worker_key = _worker_cache_key(cmd_key, fingerprint, current_platform)
     cached = _CACHE.get(worker_key)
     if cached is not None:
+        operation_signals.checkpoint()
         tool_versions[cmd_key] = fingerprint, cached
         return _REAL_GET_TOOL_VERSION(tool, full_banner=full_banner)
     tool_versions.pop(cmd_key, None)

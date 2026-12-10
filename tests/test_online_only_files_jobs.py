@@ -18,6 +18,8 @@ import pytest
 
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _CloudStatKey,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
@@ -87,7 +89,8 @@ def test_2223_y_lineage_preflight_skips_sex_probe_when_index_is_online_only(
     bai = tmp_path / "local.bam.bai"
     bai.write_bytes(b"BAI\x01offline-index")
     _patch_cloud_stats(
-        monkeypatch, {bai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(bai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {bai})
 
@@ -135,7 +138,8 @@ def test_2223_y_lineage_preflight_skips_sex_probe_for_cram_with_online_only_ref_
     fai = tmp_path / "ref.fa.fai"
     fai.write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
     _patch_cloud_stats(
-        monkeypatch, {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {fai})
 
@@ -184,7 +188,12 @@ def test_2223_preflight_relate_require_pair_does_not_block_with_online_only_vcf(
     )
     _patch_cloud_stats(
         monkeypatch,
-        {cloud_vcf.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        {
+            _cloud_stat_key(cloud_vcf.stat()): (
+                FILE_ATTRIBUTE_OFFLINE,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
     )
     attempts = _forbid_reads(monkeypatch, {cloud_vcf})
 
@@ -222,7 +231,7 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
     outdir = tmp_path / "out"
     outdir.mkdir()
 
-    offline: dict[int, tuple[int, int]] = {}
+    offline: dict[_CloudStatKey, tuple[int, int]] = {}
     _patch_cloud_stats(monkeypatch, offline)
 
     # Use a fast no-op worker so admitted jobs finish immediately without running tools.
@@ -248,7 +257,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
         base = server.bind_url
 
         # 1. Direct submission with an online-only BAM is refused with 409 file_online_only.
-        offline[bam.stat().st_ino] = (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+        offline[_cloud_stat_key(bam.stat())] = (
+            FILE_ATTRIBUTE_OFFLINE,
+            _CLOUD_REPARSE_TAG,
+        )
         status, body = _http_json(
             f"{base}/v1/ops/info",
             token,
@@ -260,7 +272,7 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
 
         # 2. Local BAM with an online-only .bai sidecar is also refused without allow_online_only=1.
         offline.clear()
-        offline[bai.stat().st_ino] = (
+        offline[_cloud_stat_key(bai.stat())] = (
             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
             _CLOUD_REPARSE_TAG,
         )
@@ -287,7 +299,10 @@ def test_2223_server_refuses_online_only_submit_and_rerun_without_explicit_flag(
 
         # 4. Rerun while input is online-only is refused with 409 unless allow_online_only=1.
         offline.clear()
-        offline[bam.stat().st_ino] = (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+        offline[_cloud_stat_key(bam.stat())] = (
+            FILE_ATTRIBUTE_OFFLINE,
+            _CLOUD_REPARSE_TAG,
+        )
         status, rerun_err = _http_json(
             f"{base}/v1/jobs/{job_id}/rerun?offline=1",
             token,
@@ -353,7 +368,13 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
     # Online-only .dict must not be read by dictionary.read_text().
     with monkeypatch.context() as mp:
         _patch_cloud_stats(
-            mp, {dict_file.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+            mp,
+            {
+                _cloud_stat_key(dict_file.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
         )
         dict_attempts = _forbid_reads(mp, {dict_file})
         assert module.resolve_reference(str(bam), str(config)) == {
@@ -368,7 +389,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         _patch_cloud_stats(
             mp,
             {
-                fasta.stat().st_ino: (
+                _cloud_stat_key(fasta.stat()): (
                     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                     _CLOUD_REPARSE_TAG,
                 )
@@ -388,7 +409,7 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
         _patch_cloud_stats(
             mp,
             {
-                p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
                 for p in (fai, dict_file, fasta)
             },
         )
