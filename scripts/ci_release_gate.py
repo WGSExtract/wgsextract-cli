@@ -58,7 +58,8 @@ FULL_SUITE_TITLES = {
     "windows_ci.yml": "CI Windows: full suite",
 }
 # Successful runs on at most this many commits are compared per build gate.
-BUILD_COMMITS_COMPARED = 10
+BUILD_COMMITS_COMPARED = 50
+MAX_UNASSIGNED_MACOS_RETRIES = 3
 
 
 class BuildInputs(NamedTuple):
@@ -622,30 +623,33 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
     gui_id: int | None = None
     gui_attempt: int | None = None
     artifact: int | None = None
-    retried: dict[int, int] = {}
+    retried: dict[int, tuple[int, int]] = {}
     while pending:
         macos_finished = False
         for workflow, run_id in list(pending.items()):
             run = validated_run(repository, tag, sha, workflow, run_id)
             current_attempt = run_attempt(run, workflow, run_id)
             if run_id in retried:
-                previous = retried[run_id]
-                if current_attempt == previous:
+                previous_attempt, retry_count = retried[run_id]
+                if current_attempt == previous_attempt:
                     continue  # The failed-jobs rerun may not be visible yet.
-                if current_attempt != previous + 1:
+                if current_attempt != previous_attempt + 1:
                     raise ValueError(f"{workflow} run {run_id} changed during retry")
+            else:
+                retry_count = 0
             if (
                 workflow in MACOS_WORKFLOWS
                 and run["status"] == "completed"
                 and run.get("conclusion") in ("failure", "cancelled")
-                and run_id not in retried
+                and retry_count < MAX_UNASSIGNED_MACOS_RETRIES
                 and (
                     job_id := unassigned_macos_job(repository, run_id, current_attempt)
                 )
                 is not None
             ):
                 print(
-                    f"{workflow} run {run_id}: retrying unassigned macOS job {job_id}",
+                    f"{workflow} run {run_id}: retrying unassigned macOS job {job_id} "
+                    f"({retry_count + 1}/{MAX_UNASSIGNED_MACOS_RETRIES})",
                     flush=True,
                 )
                 latest = validated_run(repository, tag, sha, workflow, run_id)
@@ -655,7 +659,7 @@ def preflight(repository: str, tag: str, sha: str) -> PreflightResult:
                 ):
                     raise ValueError(f"{workflow} run {run_id} changed before retry")
                 github(f"repos/{repository}/actions/jobs/{job_id}/rerun", {})
-                retried[run_id] = current_attempt
+                retried[run_id] = (current_attempt, retry_count + 1)
                 continue
             attempt = completed_attempt(run, workflow, run_id)
             if attempt is not None:
