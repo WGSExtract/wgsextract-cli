@@ -114,9 +114,10 @@ names in links** is turned off. Query strings stay for real parameters
 `src/tasks/registry.ts` lists every task, its goal group, the file kinds it
 reads and the tool forms it wraps; the Tasks page, task pages, the person
 page's short list and search all read it. Guided pages share the task header
-in `TaskPage.svelte` and the source card in `guided/SourceField.svelte`. The
-full forms still use the existing schema renderer under **All options**;
-closing that section does not reset its form on the current task route.
+in `TaskPage.svelte` and the source card in `guided/SourceField.svelte`.
+**All options** adds schema-backed fields to the guided run, without mounting
+another source picker or submitter. The option drafts stay active when the
+section closes. Explicit tool or operation links still open the full form.
 Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
 `/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's

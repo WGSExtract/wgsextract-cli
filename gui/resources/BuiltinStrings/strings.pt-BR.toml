@@ -4965,10 +4965,8 @@
 "next.ui.guided.ancestry.ancestry-and-lineage" = "Ancestralidade e linhagens"  # i18n-source-hash:fdc33f29
 "next.ui.guided.ancestry.ancestry-and-lineage-for-value1" = "Ascendência e linhagem para %{value1}"  # i18n-source-hash:edb87104
 "next.ui.guided.ancestry.automatic-unless-specified" = "Automático, a menos que especificado"  # i18n-source-hash:0a8fc764
-"next.ui.guided.ancestry.call-repeat-counts-from-aligned-reads" = "Contagens de repetição de chamadas de leituras alinhadas no cromossomo Y."  # i18n-source-hash:5c16103d
 "next.ui.guided.ancestry.check-again" = "Verifique novamente."  # i18n-source-hash:e185048c
 "next.ui.guided.ancestry.compare-this-alignment-with-other-local" = "Compare este alinhamento com outras amostras locais."  # i18n-source-hash:852960c2
-"next.ui.guided.ancestry.each-job-saves-to-a-new" = "Cada trabalho salva em uma nova pasta de resultados ao lado do arquivo de origem. Use Tarefas para escolher outro local."  # i18n-source-hash:8f77118f
 "next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines" = "Encontre linhas paternas e maternas diretas, e veja como o genoma se compara com as populações de referência."  # i18n-source-hash:7adc3bea
 "next.ui.guided.ancestry.fix-the-genome" = "Corrigir o genoma"  # i18n-source-hash:bdc26162
 "next.ui.guided.ancestry.for" = "em vez"  # i18n-source-hash:43eef9a6
@@ -4978,7 +4976,6 @@
 "next.ui.guided.ancestry.lineage" = "linhagem"  # i18n-source-hash:040af243
 "next.ui.guided.ancestry.lineage-ancestry-and-relatives" = "Linhagem, ancestralidade e parentes"  # i18n-source-hash:abd6e015
 "next.ui.guided.ancestry.looking-for-saved-results-for-this" = "À procura de resultados gravados para esta fonte..."  # i18n-source-hash:52e90cfd
-"next.ui.guided.ancestry.more-options" = "Mais opções"  # i18n-source-hash:86c0a35e
 "next.ui.guided.ancestry.more-you-can-run" = "Mais você pode correr"  # i18n-source-hash:5632d0d6
 "next.ui.guided.ancestry.more-you-can-run-for-value1" = "Mais você pode executar para %{value1}"  # i18n-source-hash:f3213e9d
 "next.ui.guided.ancestry.mtdna-lineage" = "Linha mtDNA"  # i18n-source-hash:2c9e3e61
@@ -5058,7 +5055,7 @@
 "next.ui.guided.conversionVerification.try-again" = "Tentar novamente"  # i18n-source-hash:042c862e
 "next.ui.guided.conversionVerification.view-move-job" = "Ver a tarefa de movimento"  # i18n-source-hash:ad10ec13
 "next.ui.guided.conversionVerification.view-verification-job" = "Ver a tarefa de verificação"  # i18n-source-hash:2987f3a9
-"next.ui.guided.convert.absolute-path-to-a-bam-or" = "Escolha um arquivo BAM ou CRAM"  # i18n-source-hash:a20dbb91
+"next.ui.guided.convert.absolute-path-to-a-bam-or" = "Escolha um arquivo BAM, CRAM ou FASTQ"  # i18n-source-hash:e33c915f
 "next.ui.guided.convert.advanced-formats" = "Formatos avançados"  # i18n-source-hash:d21cd75c
 "next.ui.guided.convert.after-conversion" = "Após a conversão"  # i18n-source-hash:d9265faa
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "Depois de salvar, verifique as leituras. Só então você pode optar por mover o original para a pasta de recuperação. Isto não libera espaço."  # i18n-source-hash:d092e351
@@ -5079,7 +5076,6 @@
 "next.ui.guided.convert.instead" = "Em vez disso."  # i18n-source-hash:6568964b
 "next.ui.guided.convert.looking-for-a-saved-conversion" = "À procura de uma conversão salva..."  # i18n-source-hash:cd729767
 "next.ui.guided.convert.make-a-new-file-from-your" = "Faça um novo arquivo a partir de suas leituras em outro formato. Convertendo mantém o original."  # i18n-source-hash:7c6472ac
-"next.ui.guided.convert.more-options" = "Mais opções"  # i18n-source-hash:86c0a35e
 "next.ui.guided.convert.need-a-vcf" = "Precisas de um VCF?"  # i18n-source-hash:b4f4ef58
 "next.ui.guided.convert.no-saved" = "Não gravado"  # i18n-source-hash:22f8e017
 "next.ui.guided.convert.other-saved-formats" = "Outros formatos salvos"  # i18n-source-hash:8cd7c100
@@ -5098,7 +5094,6 @@
 "next.ui.guided.convert.threads" = "Tópicos"  # i18n-source-hash:bb12e8aa
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "O BAM desalinhado mantém grupos lidos, mas remove alinhamentos. A conversão não muda a compilação do genoma. Para se mover para outra compilação, realinha- se."  # i18n-source-hash:ced9e5d5
 "next.ui.guided.convert.use-the-server-s-reference" = "Usar a referência padrão"  # i18n-source-hash:d49a1e72
-"next.ui.guided.convert.value1-selected" = " · %{value1} selecionado"  # i18n-source-hash:bf9744d6
 "next.ui.guided.convert.view-saved-result" = "Ver o resultado salvo"  # i18n-source-hash:e3ccace6
 "next.ui.guided.convert.what-changes-when-you-convert" = "O que muda quando você converte?"  # i18n-source-hash:89d63db9
 "next.ui.guided.convert.you-ll-have-both-files" = "Você terá ambos os arquivos."  # i18n-source-hash:bc5f4808
@@ -5173,7 +5168,6 @@
 "next.ui.guided.dnaTest.microarray-targets-missing" = "Faltam dados de alvos de microarray para pelo menos um build de referência. Gerencie os arquivos locais em"  # i18n-source-hash:cc0f03fc
 "next.ui.guided.dnaTest.minimum-depth" = "Profundidade mínima"  # i18n-source-hash:f7254513
 "next.ui.guided.dnaTest.minimum-genotype-quality" = "Qualidade mínima do genótipo"  # i18n-source-hash:4536933f
-"next.ui.guided.dnaTest.more-options" = "Mais opções"  # i18n-source-hash:86c0a35e
 "next.ui.guided.dnaTest.no-ready-genome-file-is-assigned" = "Nenhum arquivo de genoma pronto é atribuído a esta pessoa."  # i18n-source-hash:267f7e18
 "next.ui.guided.dnaTest.open-jobs" = "Abrir Trabalhos"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Visualização do resultado"  # i18n-source-hash:26e3c9dc
