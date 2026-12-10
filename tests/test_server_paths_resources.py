@@ -500,7 +500,9 @@ def test_params_from_json_rejects_a_fasta_named_through_dotdot(tmp_path, op):
     # PR #499 review: a request spelled this way could bypass the guard when
     # the command collapsed the `..` and read the library above genomes.
     fasta = tmp_path / "lib" / "genomes" / "absent" / ".." / "x.fa"
-    with pytest.raises(RequestError, match="parent component"):
+    with pytest.raises(
+        RequestError, match=r"'ref' must not contain a '\.\.' component"
+    ):
         params_from_json(find(op), {"ref": str(fasta)})
 
 

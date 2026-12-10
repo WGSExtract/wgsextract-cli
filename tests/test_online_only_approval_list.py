@@ -156,7 +156,7 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
             "POST", f"/ops/info?{_approve(current['digest'])}", respelled
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
-        assert "parent component" in body["error"]["message"]
+        assert body["error"]["message"] == "'input' must not contain a '..' component."
         status, job = client.request(
             "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
         )
@@ -203,11 +203,12 @@ def test_2552_submission_rejects_approval_across_symlink_parent(
             "POST", f"{submit}?{_approve(shown['digest'])}", respelled
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
-        assert "parent component" in body["error"]["message"]
+        assert body["error"]["message"] == "'ref' must not contain a '..' component."
         status, body = client.request(
             "POST", "/estimate", {"op": "bam/to-cram", "params": respelled}
         )
         assert (status, body.get("error", {}).get("code")) == (400, "usage")
+        assert body["error"]["message"] == "'ref' must not contain a '..' component."
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 

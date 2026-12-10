@@ -7,7 +7,7 @@ from pathlib import Path as Path
 
 import pytest as pytest
 
-from tests.server_helpers import _serve
+from tests.server_helpers import Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.server_path_cases import _COMPANIONS as _COMPANIONS
@@ -17,6 +17,7 @@ from tests.server_path_cases import _IN, _RecordingFlavour
 from tests.server_path_cases import _base_request as _base_request
 from tests.server_path_cases import _path_value as _path_value
 from wgsextract_cli.api._params import json_schema as json_schema
+from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.server.operations import PathGuard as PathGuard
@@ -70,6 +71,27 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
     assert status == 200 and job.get("status") == "succeeded", job
     assert (outdir / "SHA256SUMS").is_file()
     assert not (tmp_path / "SHA256SUMS").exists()
+
+
+def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    source = work / "test.txt"
+    source.write_text("test", encoding="utf-8")
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"\noutput_directory = {json.dumps(str(work / '..' / 'out'))}\n")
+
+    mcp = Mcp("--allow", str(work), "--allow-jobs")
+    try:
+        started = mcp.call("sign_create", paths=[str(source)])
+        assert not started["isError"], started
+        result = mcp.call(
+            "job_status", job_id=started["structuredContent"]["id"], wait_seconds=30
+        )
+        assert result["structuredContent"]["status"] == "succeeded", result
+        assert (outdir / "SHA256SUMS").is_file()
+    finally:
+        mcp.close()
 
 
 @pytest.mark.parametrize(

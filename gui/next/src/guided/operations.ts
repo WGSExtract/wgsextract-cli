@@ -10,10 +10,14 @@ export function guidedRoute(route: string): { personId?: string } | undefined {
 }
 
 export function localPath(value: string) {
+  return localPathProblem(value) === undefined;
+}
+
+export function localPathProblem(value: string): "notLocal" | "parentComponent" | undefined {
   const path = value.trim();
-  if (!/^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(path)) return false;
+  if (!/^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(path)) return "notLocal";
   // Collapsing a parent component could select a different file through a symlink.
-  return !path.split(path.startsWith("/") ? "/" : /[/\\]/).includes("..");
+  if (path.split(path.startsWith("/") ? "/" : /[/\\]/).includes("..")) return "parentComponent";
 }
 
 function headers(): Record<string, string> {

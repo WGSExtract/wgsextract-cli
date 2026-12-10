@@ -380,11 +380,14 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
     return expanded
 
 
-def reject_parent_components(path: str | Path) -> None:
+def reject_parent_components(path: str | Path, *, field: str | None = None) -> None:
     if ".." in Path(path).parts:
-        raise RequestError(
-            400, "usage", "Paths must not contain a '..' parent component."
+        message = (
+            f"{field!r} must not contain a '..' component."
+            if field is not None
+            else "Paths must not contain a '..' parent component."
         )
+        raise RequestError(400, "usage", message)
 
 
 def _expand(item: ParamField, value: str) -> str:
@@ -393,7 +396,7 @@ def _expand(item: ParamField, value: str) -> str:
     if not item.spec.path:
         return value
     expanded = os.path.expanduser(value)
-    reject_parent_components(expanded)
+    reject_parent_components(expanded, field=item.name)
     return expanded
 
 
