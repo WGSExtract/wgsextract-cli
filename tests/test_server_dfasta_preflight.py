@@ -31,7 +31,8 @@ def _write_plain_dfna(
     make_fai: bool = True,
 ) -> Path:
     header = (
-        f">{chrom} [name={sample}] [reference={reference}] [LN={len(seq)}]\n{seq}\n"
+        f">{chrom} [name={sample}] [reference={reference}] [LN={len(seq)}]"
+        f" [format=wgse-diploid-fasta/1.0]\n{seq}\n"
     )
     path.write_text(header, encoding="utf-8")
     if make_fai:
@@ -224,13 +225,41 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(tmp_path: Path) -> N
         )
 
 
-@needs_tools("bgzip", "samtools")
-def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
+def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
 ) -> None:
-    plain = _write_plain_dfna(tmp_path / "sample.dfna", make_fai=False)
+    source = _write_plain_dfna(tmp_path / "consensus.txt")
+    fai = Path(f"{source}.fai")
+    placeholders = (source, fai) if source_online_only else (fai,)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        _patch_cloud_stats(
+            monkeypatch,
+            {
+                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                for path in placeholders
+            },
+        )
+        route = "/ops/raw/info"
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, {"input": str(source)})
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert status == 409, refused
+        assert refused["error"]["code"] == "file_online_only"
+        assert refused["online_only"]["files"] == [
+            source.name if source_online_only else fai.name
+        ]
+
+
+@needs_tools("bgzip", "samtools")
+@pytest.mark.parametrize("filename", ["sample.dfna.gz", "sample.dfna"])
+def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    plain = _write_plain_dfna(tmp_path / "source.dfna", make_fai=False)
     run_command(["bgzip", str(plain)])
-    bgz = tmp_path / "sample.dfna.gz"
+    bgz = tmp_path / filename
+    Path(f"{plain}.gz").rename(bgz)
     run_command(["samtools", "faidx", str(bgz)])
     fai, gzi = Path(f"{bgz}.fai"), Path(f"{bgz}.gzi")
     indexes = (fai, gzi)
