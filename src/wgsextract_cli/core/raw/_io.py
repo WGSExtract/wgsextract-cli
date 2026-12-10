@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
 
-from wgsextract_cli.core.online_only import may_read, reference_read
+from wgsextract_cli.core.online_only import indexed_fasta_read, may_read, reference_read
 from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -120,11 +120,7 @@ def iter_reference_fasta(ref_path: str) -> Iterator[tuple[str, bytes]]:
 
 def fetch_reference_region(ref_path: str, region: str) -> tuple[str, bytes]:
     """Fetch one contig or interval via ``samtools faidx`` as uppercase ASCII bytes."""
-    with (
-        reference_read(f"{ref_path}.fai"),
-        reference_read(f"{ref_path}.gzi"),
-        reference_read(ref_path),
-    ):
+    with indexed_fasta_read(ref_path):
         proc = run_command(["samtools", "faidx", ref_path, region], capture_output=True)
     lines = proc.stdout.splitlines()
     if not lines or not lines[0].startswith(">"):

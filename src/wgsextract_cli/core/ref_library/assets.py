@@ -478,8 +478,10 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
-        path
+    if (
+        not read_scope.may_follow(path)
+        or not online_only.may_read(path)
+        or execution_context.is_unapproved_online_only(path)
     ):
         return ""
     if probe is not None and not Path(path).is_file():
@@ -573,6 +575,7 @@ def resolve_input_reference_fasta(
     manifest_path = directory / "manifest.json"
     if (
         read_scope.may_follow(manifest_path)
+        and online_only.may_read(manifest_path)
         and manifest_path.is_file()
         and not execution_context.is_unapproved_online_only(manifest_path)
     ):

@@ -60,6 +60,17 @@ def reference_read(path: PathInput) -> Iterator[None]:
             raise
 
 
+@contextmanager
+def indexed_fasta_read(path: PathInput) -> Iterator[None]:
+    """Guard the FASTA and the indexes an external reader may open."""
+    with (
+        reference_read(f"{path}.fai"),
+        reference_read(f"{path}.gzi"),
+        reference_read(path),
+    ):
+        yield
+
+
 def reference_sha256(path: Path) -> str:
     """Hash installed reference bytes only once they are safe to read."""
     digest = hashlib.sha256()
