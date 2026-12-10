@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import execution_context, results
@@ -32,6 +33,17 @@ PARAMS_CLASSES = [
     for name in api.__all__
     if name.endswith("Params") and name != "Params"
 ]
+
+
+@pytest.fixture(autouse=True)
+def _reuse_tool_versions(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if (
+        request.node.name
+        != "test_entering_a_scoped_config_keeps_the_tool_versions_found"
+    ):
+        install_tool_version_cache(monkeypatch)
 
 
 @pytest.fixture
@@ -207,12 +219,37 @@ def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
         (["vcf", "table", "-i", str(vcf), "--outdir", str(tmp_path)], table),
         (["ref", "status", "--ref", str(FAKE_DIR)], status),
     ]
-    for argv, result in cli_runs:
-        rc, stdout, stderr = run_cli(argv)
+    all_argvs = [
+        *[argv for argv, _ in cli_runs],
+        ["ref", "status", "--ref", str(FAKE_DIR), "--json"],
+    ]
+    probe = (
+        "import contextlib, io, json, sys\n"
+        "from wgsextract_cli.main import main\n"
+        "results = []\n"
+        "for argv in json.loads(sys.argv[1]):\n"
+        "    stdout, stderr = io.StringIO(), io.StringIO()\n"
+        "    rc = 0\n"
+        "    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):\n"
+        "        try:\n"
+        "            main(argv)\n"
+        "        except SystemExit as exc:\n"
+        "            rc = exc.code if isinstance(exc.code, int) else 1\n"
+        "    results.append([rc, stdout.getvalue(), stderr.getvalue()])\n"
+        "print(json.dumps(results))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", probe, json.dumps(all_argvs)],
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    captured = json.loads(completed.stdout.splitlines()[-1])
+    for (rc, stdout, stderr), (_, result) in zip(captured[:2], cli_runs, strict=True):
         assert rc == 0, stderr
         assert stdout == result.text
 
-    rc, stdout, stderr = run_cli(["ref", "status", "--ref", str(FAKE_DIR), "--json"])
+    rc, stdout, stderr = captured[2]
     assert rc == 0, stderr
     assert json.loads(stdout)["details"] == json.loads(json.dumps(status.details))
 
@@ -476,6 +513,7 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
         params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
         return api.info.info(params, progress=progress, cancel=cancel, check=False)
 
+    second_calling = threading.Event()
     second_started = threading.Event()
     tokens = [api.CancelToken(), api.CancelToken()]
     waited: list[bool] = []
@@ -485,13 +523,18 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
             second_started.set()
             tokens[1].cancel()
 
-    second = threading.Thread(target=call, args=(second_progress, tokens[1]))
+    def run_second() -> None:
+        second_calling.set()
+        call(second_progress, tokens[1])
+
+    second = threading.Thread(target=run_second)
 
     def first_progress(event: api.ProgressEvent) -> None:
         if event.stage == "start":
             second.start()
+            assert second_calling.wait(timeout=5)
             # A call kept waiting can't start before this one finishes.
-            waited.append(second_started.wait(timeout=5 if overlaps else 2))
+            waited.append(second_started.wait(timeout=5 if overlaps else 0.25))
             tokens[0].cancel()
 
     call(first_progress, tokens[0])
@@ -531,14 +574,19 @@ from wgsextract_cli.core import config
 
 first, second = sys.argv[1:3]
 config.set_config_path(first)
-loading, switched = threading.Event(), threading.Event()
+loading, switcher_calling, switched = (
+    threading.Event(),
+    threading.Event(),
+    threading.Event(),
+)
 
 
 class HoldFirstLoad(logging.Handler):
     def emit(self, record):
         if "zz_first_only" in record.getMessage() and not loading.is_set():
             loading.set()
-            switched.wait(timeout=2)  # use_config waits for this load
+            assert switcher_calling.wait(timeout=60)
+            switched.wait(timeout=0.25)  # use_config waits for this load
 
 
 logging.getLogger().addHandler(HoldFirstLoad())
@@ -547,7 +595,15 @@ reader = threading.Thread(
 )
 reader.start()
 assert loading.wait(timeout=60)
-switcher = threading.Thread(target=lambda: (api.use_config(second), switched.set()))
+
+
+def run_switcher():
+    switcher_calling.set()
+    api.use_config(second)
+    switched.set()
+
+
+switcher = threading.Thread(target=run_switcher)
 switcher.start()
 reader.join()
 switcher.join()
