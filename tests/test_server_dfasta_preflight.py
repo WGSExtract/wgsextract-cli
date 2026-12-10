@@ -6,9 +6,18 @@ import gzip
 import os
 from pathlib import Path
 
+import pytest
+
+from tests.consent_disclosure import record_consent_access
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
+from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
 from tests.test_server_contracts import validate
+from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
+from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.utils import run_command
 
 
@@ -216,20 +225,69 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(tmp_path: Path) -> N
 
 
 @needs_tools("bgzip", "samtools")
-def test_dfasta_preflight_bgzf_indexed_ready(tmp_path: Path) -> None:
+def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plain = _write_plain_dfna(tmp_path / "sample.dfna", make_fai=False)
     run_command(["bgzip", str(plain)])
     bgz = tmp_path / "sample.dfna.gz"
     run_command(["samtools", "faidx", str(bgz)])
+    fai, gzi = Path(f"{bgz}.fai"), Path(f"{bgz}.gzi")
+    indexes = (fai, gzi)
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=indexes)
+    params = {"input": str(bgz)}
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, report = client.request(
-            "POST",
-            "/estimate",
-            {"op": "raw/info", "params": {"input": str(bgz)}},
+            "POST", "/estimate", {"op": "raw/info", "params": params}
         )
         assert status == 200 and report["ready"], report
         assert report["diagnostics"] == []
+
+        _patch_cloud_stats(
+            monkeypatch,
+            {
+                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                for path in indexes
+            },
+        )
+        route = "/ops/raw/info"
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, params)
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert (status, refused["error"]["code"]) == (409, "file_online_only")
+        review = refused["online_only"]
+        disclosed = {bgz.parent / name for name in review["files"]}
+        assert disclosed == set(indexes)
+        assert not trace.exists()
+
+        status, done = client.request(
+            "POST",
+            "/ops/raw/info?wait=15&allow_online_only=1"
+            f"&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        access = read_worker_access(trace)
+        access.assert_disclosed(paths=disclosed)
+        assert access.opened_paths == {path.resolve() for path in indexes}
+
+    # A worker may see an index become online-only after admission.
+    for approved, refused_index in (((), fai), ((fai,), gzi)):
+        with (
+            execution_context.bound(
+                server_job=True,
+                approved_online_only=frozenset(
+                    map(execution_context.online_only_key, approved)
+                ),
+            ),
+            record_consent_access() as access,
+            pytest.raises(OnlineOnlyError) as error,
+        ):
+            DiploidFastaReader(bgz)
+        assert refused_index.name in str(error.value)
+        access.assert_disclosed(paths=approved)
 
 
 def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -> None:

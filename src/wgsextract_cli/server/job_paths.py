@@ -23,6 +23,7 @@ from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -353,6 +354,10 @@ def online_only_input_entries(
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
+                elif is_dfasta_path(path):
+                    record(field.name, Path(f"{path}.fai"))
+                    if suffix in {".gz", ".bgz"}:
+                        record(field.name, Path(f"{path}.gzi"))
                 elif path.name.casefold().endswith(
                     (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
                 ):
