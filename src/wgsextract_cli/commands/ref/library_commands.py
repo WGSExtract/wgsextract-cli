@@ -156,10 +156,9 @@ def run_ancestry_reference(params: RefAncestryParams) -> None:
     regions = ancestry_reference.install_regions(reflib, cancel=cancel_event())
     current_result().add_output(regions, "reference_resource")
     painting = ancestry_reference.install_painting(reflib, cancel=cancel_event())
-    current_result().add_output(
-        ancestry_reference.painting_regions_path(reflib), "reference_resource"
-    )
     current_result().add_output(painting, "reference_resource")
+    # Development builds' painting files; painting now has a file of its own.
+    library_removal.remove(ancestry_reference.obsolete_paths(reflib))
     logging.info(f"Installed the {name}: {path}, {regions.name}, {painting.name}")
 
 

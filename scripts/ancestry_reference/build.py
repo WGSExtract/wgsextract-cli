@@ -44,6 +44,10 @@ Steps:
 - ``dense --phased DIR --sites FILE --regions-file FILE --config FILE``:
   chromosome painting's chip reference (dense.py): each region's frequencies at
   the chip templates' sites, from gnomAD's phased HGDP+1KG genotypes.
+- ``painting-continental --base FILE --regions-file FILE --painting-v1 FILE``:
+  chromosome painting's one file (continental.py): the seven continental
+  groups at the base sites and the chip sites, derived from the published v1
+  regions file and the dense step's file.
 
 The base data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
 released by gnomAD without access restrictions under CC0 1.0. The v2 view also
@@ -319,6 +323,7 @@ def main() -> None:
         choices=(
             "fetch", "export", "prepare", "train", "package", "regions",
             "validate-regions", "regions-v2", "validate-regions-v2", "dense",
+            "painting-continental",
         ),
     )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
@@ -350,6 +355,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--regions-file", type=Path, help="The regions step's .npz, for the dense step"
+    )
+    parser.add_argument(
+        "--painting-v1",
+        type=Path,
+        help="The dense step's .npz, for the painting-continental step",
     )
     args = parser.parse_args()
     if args.step == "fetch":
@@ -426,6 +436,21 @@ def main() -> None:
             reference_fastas(args.config),
             args.threads,
         )
+    elif args.step == "painting-continental":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--regions-file", args.regions_file),
+                ("--painting-v1", args.painting_v1),
+            )
+            if value is None or not value.is_file()
+        ]
+        if missing:
+            parser.error(f"painting-continental requires {', '.join(missing)}")
+        from scripts.ancestry_reference.continental import build_continental
+
+        build_continental(args.work, args.base, args.regions_file, args.painting_v1)
     else:
         if args.config is None:
             parser.error(

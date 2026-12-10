@@ -96,6 +96,7 @@ def _setup(params: _ExtractParams | ReadsSubsetParams, tools: list[str]) -> Base
         memory=params.memory,
         region=getattr(params, "region", None),
         budget_memory=isinstance(params, UnmappedParams) and params.fastq,
+        y_mt_reference=isinstance(params, YMtExtractParams),
     )
     current_result().set_reference(base.ref)
     return base

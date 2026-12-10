@@ -37,6 +37,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
     ReferenceProbe,
     reference_dict_path,
     reference_genomes_dir,
@@ -51,8 +52,8 @@ from wgsextract_cli.core.y_lineage_gate import resolve_y_lineage_reference
 from wgsextract_cli.server.job_paths import online_only_input_entries
 from wgsextract_cli.server.operations import PathGuard, operations, params_from_json
 from wgsextract_cli.server.reference_probe import (
-    cram_source_reference,
     local_reference,
+    y_mt_reference,
 )
 
 # A seed takes about 26 ms on a Linux workstation and 1.7x that on CI Linux.
@@ -156,7 +157,7 @@ def _write_index(path: Path, text: str, state: str, layout: _Layout) -> None:
     path.write_text(text, encoding="utf-8")
     if state == "oversized":
         # Valid lines, then a NUL tail no index parser reads as a contig.
-        os.truncate(path, _BOUNDS.max_index_bytes + 1)
+        os.truncate(path, MAX_INDEX_BYTES + 1)
         layout.forbidden.add(path)
     elif state == "online":
         layout.offline.add((path.stat().st_dev, path.stat().st_ino))
@@ -405,7 +406,8 @@ def _seed_problems(
     with _preflight_bounds(layout.forbidden):
         generic = local_reference(ref, bam, header, guard, operation="vcf/call")
         base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
-        cram = cram_source_reference(ref, header, guard)
+        y_mt = y_mt_reference(ref, header, guard, cram=True)
+        cram = y_mt.cram_source(header)
     # The worker: a command's ReferenceLibrary, and base_args()'s -T FASTA
     # (or the explicit --ref it refuses).
     worker = ReferenceLibrary(
@@ -420,8 +422,22 @@ def _seed_problems(
             memory=None,
             budget_memory=False,
         ).ref
-    except WGSExtractError:
-        source = str(ref)
+        source_error = None
+    except WGSExtractError as error:
+        source, source_error = str(ref), str(error)
+    try:
+        y_mt_source = base_args(
+            bam,
+            ref=ref,
+            outdir=root / "out",
+            threads=1,
+            memory=None,
+            budget_memory=False,
+            y_mt_reference=True,
+        ).ref
+        y_mt_error = None
+    except WGSExtractError as error:
+        y_mt_source, y_mt_error = None, str(error)
     problems = [
         *_shared_problems(layout, generic, worker),
         *_admission_problems(layout, root, bam, ref, "bam/to-cram", (worker, source)),
@@ -440,15 +456,31 @@ def _seed_problems(
         layout.bounded
     ):
         problems.append(f"unconfirmed without a bound: {generic} {base} {cram}")
+    if y_mt.explicit and y_mt.clash and y_mt.reference.fasta:
+        if y_mt_error != y_mt.clash.detail(y_mt.reference.fasta, bam):
+            problems.append(f"Y/MT preflight found {y_mt.clash}, worker: {y_mt_error}")
+    # A probe bound blocks preflight, not extraction. Compare execution with
+    # the legacy worker everywhere, including when preflight is unconfirmed.
+    if y_mt_error != source_error or (source_error is None and y_mt_source != source):
+        problems.append(
+            f"Y/MT worker: {y_mt_error or y_mt_source}; "
+            f"legacy worker: {source_error or source}"
+        )
     if cram.fasta is not None:
+        if str(cram.fasta) != y_mt_source:
+            problems.append(
+                f"CRAM preflight {cram.fasta}, Y/MT worker -T {y_mt_source}"
+            )
         if str(cram.fasta) != (source or ""):
             problems.append(f"CRAM preflight {cram.fasta}, worker -T {source}")
         elif layout.ref_mode != "fasta" and not layout.decodes(cram.fasta):
             problems.append(
                 f"CRAM preflight confirmed {cram.fasta}, which can't decode"
             )
-    elif cram.unconfirmed is None and layout.decodes(source):
-        problems.append(f"CRAM preflight confirmed none; worker -T {source} decodes")
+    elif cram.unconfirmed is None and layout.decodes(y_mt_source):
+        problems.append(
+            f"CRAM preflight confirmed none; Y/MT worker -T {y_mt_source} decodes"
+        )
     return problems
 
 

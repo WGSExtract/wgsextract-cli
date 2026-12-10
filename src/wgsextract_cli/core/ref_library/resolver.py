@@ -3,6 +3,7 @@ import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -228,13 +229,16 @@ def resolve_metadata_reference(
     header: str = "",
     input_path: PathInput | None = None,
     probe: ReferenceProbe = _PREFLIGHT_PROBE,
+    use_online_approvals: bool = False,
+    warn_build_mismatch: bool = False,
 ) -> ReferenceSelection:
-    """``ReferenceLibrary``'s FASTA, selected by the same code in probe mode:
-    from the input's ``header`` instead of samtools, recording no sample facts
-    and never opening online-only files or anything beyond ``probe``'s
-    bounds."""
+    """``ReferenceLibrary``'s FASTA in probe mode: no samtools, sample-fact
+    writes or reads beyond ``probe``'s bounds. Only a worker may use the
+    job's existing approvals to read online-only metadata."""
     with (
-        execution_context.bound(approved_online_only=frozenset()),
+        nullcontext()
+        if use_online_approvals
+        else execution_context.bound(approved_online_only=frozenset()),
         sample_workspace.recording_paused(),
     ):
         try:
@@ -246,6 +250,7 @@ def resolve_metadata_reference(
                 verify_download=False,
                 header=header,
                 probe=probe,
+                warn_build_mismatch=warn_build_mismatch,
             )
         except ReferenceProbeLimit as limit:
             return ReferenceSelection(None, limit.path)
@@ -278,6 +283,7 @@ class ReferenceLibrary:
         verify_download: bool = True,
         header: str | None = None,
         probe: ReferenceProbe | None = None,
+        warn_build_mismatch: bool = False,
     ) -> None:
         """``header`` is the input's, when the caller has read it; ``probe``
         bounds every read, for preflight."""
@@ -319,6 +325,7 @@ class ReferenceLibrary:
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
         self._probe = probe
+        self._warn_build_mismatch = probe is None or warn_build_mismatch
         # A buildless VCF's records may change the dispatch build even when
         # they cannot change the selected FASTA (e.g. an explicit --ref).
         self.build_needs_records: str | None = None
@@ -388,17 +395,8 @@ class ReferenceLibrary:
         download it. Nothing records the FASTA as checked, so a tool that then
         reads an online-only FASTA must still refuse it
         (``refuse_unapproved_online_only_reference``)."""
-        from .download_manifest import manifest_path, verify_if_recorded
-
-        if not self.fasta:
-            return
-        fasta = Path(self.fasta)
-        if execution_context.current().server_job and (
-            execution_context.is_unapproved_online_only(fasta)
-            or execution_context.is_unapproved_online_only(manifest_path(fasta))
-        ):
-            return
-        verify_if_recorded(fasta)
+        if self.fasta:
+            verify_reference_fasta(Path(self.fasta))
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
@@ -456,7 +454,7 @@ class ReferenceLibrary:
             self.fasta,
             self.build,
             explicit=explicit,
-            warn=self._probe is None,
+            warn=self._warn_build_mismatch,
             probe=self._probe,
         )
 
@@ -501,10 +499,11 @@ class ReferenceLibrary:
         )
 
     def _known_build(self, sample: str) -> sample_workspace.Fact | None:
-        if self._probe is None:
+        max_bytes = self._probe.max_index_bytes if self._probe is not None else None
+        if max_bytes is None:
             return sample_workspace.known("build", sample)
         try:
-            return known_within("build", sample, max_bytes=self._probe.max_index_bytes)
+            return known_within("build", sample, max_bytes=max_bytes)
         except WorkspaceBeyondBounds as beyond:
             raise ReferenceProbeLimit(beyond.path) from None
 
@@ -754,6 +753,18 @@ class ReferenceLibrary:
                     if name in files:
                         return str(Path(current_dir, name))
         return None
+
+
+def verify_reference_fasta(fasta: Path) -> None:
+    """Verify a managed FASTA offline without recalling undisclosed files."""
+    from .download_manifest import manifest_path, verify_if_recorded
+
+    if execution_context.current().server_job and (
+        execution_context.is_unapproved_online_only(fasta)
+        or execution_context.is_unapproved_online_only(manifest_path(fasta))
+    ):
+        return
+    verify_if_recorded(fasta)
 
 
 def header_contig_lengths(header: str) -> dict[str, int]:

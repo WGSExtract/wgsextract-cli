@@ -12,6 +12,11 @@ from wgsextract_cli.core.alignment.read_counts import UNPAIRED_SAMPLE_LIMIT
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.native_support import tool_unsupported_reason
 from wgsextract_cli.core.optional_tools import install_environment
+from wgsextract_cli.core.ref_library.bounded import (
+    ProbedReference,
+    YMtReferenceSelection,
+    unconfirmed_message,
+)
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs
 from wgsextract_cli.core.yfull_realign import (
     plan_yfull_realign,
@@ -20,12 +25,7 @@ from wgsextract_cli.core.yfull_realign import (
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset
-from .reference_probe import (
-    cram_source_reference,
-    read_bounded_fai_lengths,
-    t2t_diagnostics,
-    unconfirmed_message,
-)
+from .reference_probe import t2t_diagnostics
 from .repair_hints import repair_hint
 from .transport import Diagnostic
 
@@ -33,53 +33,32 @@ _INDEX_BLOCKERS = frozenset({"index_missing", "index_stale", "index_mismatch"})
 _REF_BLOCKERS = frozenset({"reference_mismatch", "assembly_mismatch"})
 
 
-def _bam_explicit_ref_clash(
-    path: Path,
-    specified: Path | None,
-    lengths: dict[str, int],
-    guard: PathGuard,
+def _source_reference_diagnostic(
+    path: Path, kind: str, source: YMtReferenceSelection
 ) -> Diagnostic | None:
-    """Match ``base_args()`` -> ``_matching_reference()`` for explicit FASTA files."""
-    if (
-        specified is None
-        or not lengths
-        or not guard.allows(specified)
-        or not specified.is_file()
-    ):
-        return None
-    status, ref_lengths = read_bounded_fai_lengths(specified, guard)
-    if status == "uninspectable":
-        fai_name = f"{specified.name}.fai"
+    fasta = source.reference.fasta
+    if source.explicit and source.clash is not None and fasta is not None:
+        repair = repair_hint("ref/library-list", path)
         return {
-            "code": "reference_metadata_unavailable",
+            "code": "reference_mismatch",
             "field": "ref",
             "severity": "error",
-            "message": (
-                f"Reference index {fai_name} is too large or unreadable "
-                f"to inspect against {path.name}."
-            ),
-            "path": str(specified),
+            "message": source.clash.detail(fasta, path),
+            "path": str(fasta),
+            "repair_op": repair["op"],
+            "repair": repair,
         }
-    clash = next(
-        (n for n, ln in lengths.items() if n in ref_lengths and ref_lengths[n] != ln),
-        None,
-    )
-    if not clash:
-        return None
-    repair = repair_hint("ref/library-list", path)
-    return {
-        "code": "reference_mismatch",
-        "field": "ref",
-        "severity": "error",
-        "message": (
-            f"The selected FASTA ({specified.name}) does not match {path.name}: "
-            f"{clash} is {ref_lengths[clash]:,} bp in the FASTA and "
-            f"{lengths[clash]:,} bp in the alignment."
-        ),
-        "path": str(specified),
-        "repair_op": repair["op"],
-        "repair": repair,
-    }
+    if kind == "bam" and (unconfirmed := source.reference.unconfirmed) is not None:
+        return {
+            "code": "reference_metadata_unavailable"
+            if source.explicit
+            else "reference_unconfirmed",
+            "field": "ref",
+            "severity": "error",
+            "message": f"{unconfirmed_message(unconfirmed)} against {path.name}.",
+            "path": str(unconfirmed),
+        }
+    return None
 
 
 def _realign_diagnostics(
@@ -240,6 +219,8 @@ def yfull_diagnostics(
     guard: PathGuard,
     prerequisites: set[Asset],
     existing: list[Diagnostic],
+    source: YMtReferenceSelection,
+    cram_source: ProbedReference | None,
 ) -> list[Diagnostic]:
     """Check YFull / ``extract/y-mt-extract`` runtime branches before launch."""
     rows: list[Diagnostic] = []
@@ -250,10 +231,9 @@ def yfull_diagnostics(
         not use_t2t and values.get("y_scope") == "associated"
     )
 
-    if kind == "bam" and (
-        clash := _bam_explicit_ref_clash(path, specified, lengths, guard)
-    ):
-        rows.append(clash)
+    source_problem = _source_reference_diagnostic(path, kind, source)
+    if source_problem is not None:
+        rows.append(source_problem)
 
     selection = None
     if associated_scope and lengths:
@@ -276,10 +256,9 @@ def yfull_diagnostics(
 
     source_ref: Path | None = None
     unconfirmed: Path | None = None
-    if kind == "cram" and lengths:
-        source = cram_source_reference(specified, header, guard)
-        source_ref, ref_lengths = source.fasta, source.lengths
-        unconfirmed = source.unconfirmed
+    if cram_source is not None:
+        source_ref, ref_lengths = cram_source.fasta, cram_source.lengths
+        unconfirmed = cram_source.unconfirmed
         # Execution's y_selection.check_reference() raises when a CRAM's
         # associated Y contig cannot be confirmed in the local FASTA's .fai/.dict.
         if (
@@ -302,7 +281,7 @@ def yfull_diagnostics(
     if not realigns:
         return rows
 
-    if kind == "cram" and source_ref is None:
+    if kind == "cram" and source_ref is None and source_problem is None:
         # Bounded preflight cannot confirm self-contained CRAM decoding without
         # scanning slices, so a missing source FASTA must block launch.
         message = (

@@ -24,7 +24,7 @@ from tests.test_online_only_files import (
 from tests.test_reference_probe_bounds import _admission_library
 from wgsextract_cli.core import paths as core_paths
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
-from wgsextract_cli.core.ref_library.assets import ReferenceProbe
+from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.server.job_paths import prepare_submission
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import (
@@ -242,7 +242,7 @@ def _hide_reference(tmp_path: Path) -> None:
     job's reference FASTA unconfirmed."""
     manifest = tmp_path / "manifest.json"
     manifest.write_text("{}", encoding="utf-8")
-    os.truncate(manifest, ReferenceProbe().max_index_bytes + 1)
+    os.truncate(manifest, MAX_INDEX_BYTES + 1)
 
 
 @needs_tools("samtools")

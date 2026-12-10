@@ -244,9 +244,13 @@ def regions_file(
 
 
 def painting_file(regions: Path, dest: Path, base: Path, temper: float = 0.25) -> str:
-    """A chip painting reference at ``dest``: the base reference's sites with
-    the regional view ``regions``' frequencies, pinned to it. Returns its
-    SHA-256."""
+    """Chromosome painting's file at ``dest``, as build.py painting-continental
+    makes it: the continental groups of the row-for-row regional view
+    ``regions`` at the base reference's sites (``P_base``) and, standing in for
+    the chip sites, at those same sites again (``P``), pinned to ``base``.
+    Returns its SHA-256."""
+    from scripts.ancestry_reference.continental import groups
+
     with np.load(base) as data:
         sites = {
             k: data[k]
@@ -254,14 +258,19 @@ def painting_file(regions: Path, dest: Path, base: Path, temper: float = 0.25) -
             if k.startswith(("chrom_", "pos_", "ref", "alt"))
         }
     with np.load(regions) as data:
-        p = data["P"]
+        p = data["P"].astype(np.float64) / 65535.0
         regions_info = json.loads(str(data["info"]))
+    weights, records = groups(regions_info["regions"])
+    columns = np.round(np.clip(p @ weights, 0, 1) * 65535).astype(np.uint16)
     info = {
-        "version": 1,
-        "regions_sha256": hashlib.sha256(regions.read_bytes()).hexdigest(),
-        "region_samples": {r["name"]: 10 for r in regions_info["regions"]},
+        "version": 2,
+        "base_sha256": hashlib.sha256(base.read_bytes()).hexdigest(),
+        "groups": records,
         "temper": temper,
     }
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("wb") as f:
-        np.savez_compressed(f, P=p, info=np.array(json.dumps(info)), **sites)
+        np.savez_compressed(
+            f, P=columns, P_base=columns, info=np.array(json.dumps(info)), **sites
+        )
     return hashlib.sha256(dest.read_bytes()).hexdigest()

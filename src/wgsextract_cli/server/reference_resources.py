@@ -133,10 +133,6 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
             (ancestry_reference.URL, ancestry_reference.path(library)),
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
             (
-                ancestry_reference.PAINTING_REGIONS_URL,
-                ancestry_reference.painting_regions_path(library),
-            ),
-            (
                 ancestry_reference.PAINTING_URL,
                 ancestry_reference.painting_path(library),
             ),

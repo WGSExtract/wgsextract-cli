@@ -278,10 +278,6 @@ def _ancestry_reference_files(
     if params.paint:
         files += [
             (
-                ancestry_reference.PAINTING_REGIONS_URL,
-                ancestry_reference.painting_regions_path(library),
-            ),
-            (
                 ancestry_reference.PAINTING_URL,
                 ancestry_reference.painting_path(library),
             ),

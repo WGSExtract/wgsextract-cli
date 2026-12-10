@@ -7,6 +7,7 @@ from wgsextract_cli.api._specs.raw import (
     RawCompareParams,
     RawFromFastaParams,
     RawInfoParams,
+    RawPhaseParams,
     RawToFastaParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
@@ -35,6 +36,11 @@ CERTIFICATION = {
         "test_raw_dfasta_compare.py",
         "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
     ),
+    "raw phase": tested(
+        "2026-12-07",
+        "test_raw_dfasta_phase.py",
+        "Mendelian trio and duo phasing of child .dfna into maternal and paternal .hfna.gz across autosomes, deletions, insertion contigs, chrM, chrY, and male chrX.",
+    ),
 }
 
 NEEDS = {
@@ -49,6 +55,7 @@ NEEDS = {
     "raw from-fasta": _n(MINUTES, "bgzip", "samtools", "tabix"),
     "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
     "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
+    "raw phase": _n(MINUTES, "bgzip", "samtools"),
 }
 
 cmd_to_fasta = command_handler("wgsextract_cli.commands.raw_consensus", "cmd_to_fasta")
@@ -57,6 +64,7 @@ cmd_from_fasta = command_handler(
 )
 cmd_info = command_handler("wgsextract_cli.commands.raw_info", "cmd_info")
 cmd_compare = command_handler("wgsextract_cli.commands.raw_compare", "cmd_compare")
+cmd_phase = command_handler("wgsextract_cli.commands.raw_phase", "cmd_phase")
 
 
 def register(
@@ -101,3 +109,11 @@ def register(
     )
     add_arguments(compare_parser, RawCompareParams)
     compare_parser.set_defaults(func=cmd_compare)
+
+    phase_parser = subs.add_parser(
+        "phase",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw-phase"],
+    )
+    add_arguments(phase_parser, RawPhaseParams)
+    phase_parser.set_defaults(func=cmd_phase)
