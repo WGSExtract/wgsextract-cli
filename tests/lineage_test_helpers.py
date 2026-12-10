@@ -7,12 +7,14 @@ import contextlib
 import hashlib
 import io
 import json
+import logging
+import os
 import random
 import shutil
 import sys
 import tempfile
 from argparse import Namespace
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,99 @@ def _tool_digest(path: str) -> bytes:
     return hashlib.sha256(Path(path).read_bytes()).digest()
 
 
+def _flush_quietly(stream: Any) -> None:
+    if stream is None or getattr(stream, "closed", False):
+        return
+    flush = getattr(stream, "flush", None)
+    if callable(flush):
+        with contextlib.suppress(OSError, ValueError):
+            flush()
+
+
+def _stdio_fds(*streams: Any) -> list[int]:
+    fds: list[int] = [1, 2]
+    for stream in streams:
+        if stream is None or getattr(stream, "closed", False):
+            continue
+        fileno = getattr(stream, "fileno", None)
+        if not callable(fileno):
+            continue
+        try:
+            fd = fileno()
+        except (AttributeError, OSError, ValueError):
+            continue
+        if isinstance(fd, int) and fd >= 0 and fd not in fds:
+            fds.append(fd)
+    return fds
+
+
+@contextlib.contextmanager
+def _isolated_stdio_fds(*streams: Any) -> Iterator[None]:
+    for stream in streams:
+        _flush_quietly(stream)
+    saved: list[tuple[int, int, bool]] = []
+    try:
+        for target_fd in _stdio_fds(*streams):
+            try:
+                inheritable = os.get_inheritable(target_fd)
+                dup_fd = os.dup(target_fd)
+            except OSError:
+                continue
+            saved.append((target_fd, dup_fd, inheritable))
+        yield
+    finally:
+        for target_fd, dup_fd, inheritable in reversed(saved):
+            try:
+                os.dup2(dup_fd, target_fd, inheritable=inheritable)
+            finally:
+                os.close(dup_fd)
+
+
+@contextlib.contextmanager
+def _isolated_environ() -> Iterator[None]:
+    saved = dict(os.environ)
+    try:
+        yield
+    finally:
+        for key in list(os.environ):
+            if key not in saved:
+                os.environ.pop(key, None)
+        for key, value in saved.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
+
+
+@contextlib.contextmanager
+def _isolated_logging() -> Iterator[None]:
+    root = logging.getLogger()
+    saved_handlers = list(root.handlers)
+    saved_level = root.level
+    saved_filters = list(root.filters)
+    saved_disabled = root.disabled
+    saved_propagate = root.propagate
+    saved_manager_disable = root.manager.disable
+    saved_emitted = root.manager.emittedNoHandlerWarning
+    # Detach caller handlers before configure_logging()'s basicConfig(force=True)
+    # can remove and close them.
+    root.handlers.clear()
+    try:
+        yield
+    finally:
+        for handler in list(root.handlers):
+            if handler not in saved_handlers:
+                root.removeHandler(handler)
+                with contextlib.suppress(OSError, ValueError):
+                    handler.flush()
+                handler.close()
+        root.handlers[:] = saved_handlers
+        root.filters[:] = saved_filters
+        root.disabled = saved_disabled
+        root.propagate = saved_propagate
+        root.manager.emittedNoHandlerWarning = saved_emitted
+        logging.disable(saved_manager_disable)
+        root.setLevel(saved_level)
+
+
 def run_cli_in_process(
     args: Sequence[str],
     *,
@@ -56,22 +151,29 @@ def run_cli_in_process(
 ) -> tuple[int, str, str]:
     """Run ``wgsextract_cli.main.main`` in-process like ``run_cli``.
 
-    Preserves ``--config`` isolation via ``scoped_config(None)``, captures
-    stdout/stderr, optionally supplies empty or synthetic stdin, and translates
+    Preserves ``--config`` isolation via ``scoped_config(None)``, isolates
+    environment variables, root logging state, and stdio objects/fds around
+    each call, optionally supplies empty or synthetic stdin, and translates
     ``SystemExit`` into the same integer exit code as the CLI entry point.
     """
     stdout = io.StringIO()
     stderr = io.StringIO()
+    synthetic_stdin = io.StringIO(stdin_str) if stdin_str is not None else None
     saved_stdin = sys.stdin
+    saved_stdout = sys.stdout
+    saved_stderr = sys.stderr
     rc = 0
     try:
-        if stdin_str is not None:
-            sys.stdin = io.StringIO(stdin_str)
         with (
-            scoped_config(None),
+            _isolated_environ(),
+            _isolated_stdio_fds(saved_stdout, saved_stderr),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
+            _isolated_logging(),
+            scoped_config(None),
         ):
+            if synthetic_stdin is not None:
+                sys.stdin = synthetic_stdin
             try:
                 main(list(args))
             except SystemExit as exc:
@@ -82,9 +184,17 @@ def run_cli_in_process(
                 else:
                     stderr.write(f"{exc.code}\n")
                     rc = 1
+        out_text = stdout.getvalue()
+        err_text = stderr.getvalue()
     finally:
         sys.stdin = saved_stdin
-    return rc, stdout.getvalue(), stderr.getvalue()
+        sys.stdout = saved_stdout
+        sys.stderr = saved_stderr
+        stdout.close()
+        stderr.close()
+        if synthetic_stdin is not None:
+            synthetic_stdin.close()
+    return rc, out_text, err_text
 
 
 def snp_bam_sample(
