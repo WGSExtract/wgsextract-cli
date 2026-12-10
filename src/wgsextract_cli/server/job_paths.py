@@ -292,7 +292,7 @@ class OnlineOnlyInputs(NamedTuple):
     """A submission's online-only inputs, sidecars and the reference
     files its worker may use, as ``(field, path)`` pairs.
     ``unconfirmed_references`` are the folders or manifests that left a
-    worker's FASTA unknown and its online-only files unnamed."""
+    worker's reference data unknown and its online-only files unnamed."""
 
     entries: tuple[tuple[str, Path], ...]
     unconfirmed_references: tuple[Path, ...] = ()
@@ -412,7 +412,9 @@ def online_only_input_entries(
             record("ref", candidate)
 
         with online_only.local_reads_only():
-            for field_name, candidate in reference_checksum_paths(params):
+            for field_name, candidate in reference_checksum_paths(
+                params, report_unconfirmed=unconfirmed_references.setdefault
+            ):
                 record(field_name, candidate)
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"

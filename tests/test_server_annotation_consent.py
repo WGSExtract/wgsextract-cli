@@ -10,7 +10,11 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_build_vcf, write_fasta
 from tests.server_helpers import _serve
-from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _patch_cloud_stats,
+)
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
@@ -56,7 +60,7 @@ def test_vcf_annotate_discloses_inferred_table_and_index(
     _patch_cloud_stats(
         monkeypatch,
         {
-            path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for path in (table, index)
         },
     )
@@ -128,22 +132,37 @@ def test_vcf_annotate_bounds_the_recursive_table_probe(
             (nested / f"unrelated-{number}").touch()
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[hidden])
-    _patch_cloud_stats(
-        monkeypatch,
-        {hidden.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
-    )
+    if not large_folder:
+        _patch_cloud_stats(
+            monkeypatch,
+            {
+                _cloud_stat_key(hidden.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
+        )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        status, response = client.request("POST", "/ops/vcf/annotate?wait=30", params)
+        route = "/ops/vcf/annotate?wait=30"
+        status, response = client.request("POST", route, params)
+        assert status == 409, response
+        assert not trace.exists()
+        review = response["online_only"]
         if large_folder:
-            # Admission didn't complete its bounded search. The worker can
-            # locate the table, but must still refuse before reading it.
-            assert status == 200 and response["status"] == "failed", response
-            assert hidden.name in response["result"]["error"]["message"]
+            assert response["error"]["code"] == "reference_unconfirmed"
+            assert review["references"] == [nested.name]
+            assert not review["files"]
+            status, done = client.request(
+                "POST",
+                f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+                params,
+            )
+            # A folder approval is not permission to read its unnamed files.
+            assert status == 200 and done["status"] == "failed", done
+            assert hidden.name in done["result"]["error"]["message"]
             read_worker_access(trace).assert_disclosed()
         else:
-            assert status == 409, response
-            assert response["online_only"]["files"] == [hidden.name]
-            assert not trace.exists()
+            assert review["files"] == [hidden.name]
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
@@ -188,7 +207,8 @@ def test_vcf_sv_freq_discloses_inferred_gnomad_sv_index(
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[index])
     _patch_cloud_stats(
-        monkeypatch, {index.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(index.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         route = "/ops/vcf/sv-freq?wait=30"
@@ -226,3 +246,92 @@ def test_annotation_workers_refuse_new_online_only_library_tracks(
         assert status == 200 and done["status"] == "failed", done
         assert revel.name in done["result"]["error"]["message"]
     read_worker_access(trace).assert_disclosed()
+
+
+@needs_tools("samtools", "bcftools", "bgzip", "tabix")
+def test_vcf_annotate_discloses_the_table_selected_from_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    annotation_job: tuple[Path, dict[str, str]],
+) -> None:
+    hg38, params = annotation_job
+    params["ref"] = str(hg38.parent / "genomes" / "hg38.fa")
+    Path(params["vcf_input"]).write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t249000000\t.\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    source = hg38.with_name("All_SNPs_hg19_ref.tab")
+    source.write_text("#CHROM\tPOS\tID\nchr1\t249000000\trsHG19\n", encoding="utf-8")
+    run_command(["bgzip", str(source)])
+    hg19 = source.with_suffix(".tab.gz")
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(hg19)])
+    dependencies = (hg19, Path(f"{hg19}.tbi"))
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=dependencies)
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            _cloud_stat_key(path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            for path in dependencies
+        },
+    )
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        route = "/ops/vcf/annotate?wait=30"
+        status, refused = client.request("POST", route, params)
+        assert status == 409, refused
+        assert not trace.exists()
+        review = refused["online_only"]
+        assert set(review["files"]) == {path.name for path in dependencies}
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        read_worker_access(trace).assert_disclosed(paths=dependencies)
+        out_vcf = Path(params["outdir"], "annotated.vcf.gz")
+        assert (
+            run_command(
+                ["bcftools", "query", "-f", "%ID\n", str(out_vcf)], capture_output=True
+            ).stdout
+            == "rsHG19\n"
+        )
+
+
+@needs_tools("samtools", "bcftools", "bgzip", "tabix")
+def test_vcf_chain_annotate_discloses_both_parent_path_spellings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    annotation_job: tuple[Path, dict[str, str]],
+) -> None:
+    table, params = annotation_job
+    library = table.parent
+    track = table.rename(library / "revel_hg38.tsv.gz")
+    index = Path(f"{table}.tbi").rename(Path(f"{track}.tbi"))
+    params.update(
+        annotations="revel", ref=str(library / "genomes" / ".."), dry_run=True
+    )
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[track, index])
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            _cloud_stat_key(path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            for path in (track, index)
+        },
+    )
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        route = "/ops/vcf/chain-annotate?wait=30"
+        status, refused = client.request("POST", route, params)
+        assert status == 409, refused
+        review = refused["online_only"]
+        assert sorted(review["files"]) == sorted([track.name, index.name] * 2)
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        read_worker_access(trace).assert_disclosed(paths=[track, index])

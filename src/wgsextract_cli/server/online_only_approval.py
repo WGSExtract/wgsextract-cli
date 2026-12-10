@@ -26,7 +26,7 @@ from .operations import RequestError
 from .transport import Error
 
 QUERY = "online_only_digest"
-# Marks the folder or manifest that left a job's reference FASTA unconfirmed,
+# Marks the folder or manifest that left a job's reference data unconfirmed,
 # so approving the files never approves an unconfirmed reference unseen.
 UNCONFIRMED_REFERENCE = "reference-unconfirmed:"
 
@@ -35,9 +35,9 @@ def reference_unconfirmed_message(path: Path) -> str:
     """Why admission can't name the online-only reference files a job may
     use: ``path``, a folder it can't list or a manifest it can't read."""
     return (
-        f"{unconfirmed_message(path)}, so the reference FASTA this job uses, "
+        f"{unconfirmed_message(path)}, so the reference data this job uses, "
         "and whether it is online-only, can't be confirmed. Choose the "
-        "reference FASTA, or allow online-only files."
+        "reference explicitly, or allow online-only files."
     )
 
 
@@ -99,7 +99,7 @@ class OnlineOnlyRefused(RequestError):
             409, "file_online_only" if files else "reference_unconfirmed", message
         )
         self.files = [path.name for path in files]
-        # The folders or manifests that left a FASTA unconfirmed, so a client
+        # The folders or manifests that left reference data unconfirmed, so a client
         # shows what approving the digest also approves.
         self.references = reference_names(references)
         self.digest = online_only_digest(files, unconfirmed_references)
