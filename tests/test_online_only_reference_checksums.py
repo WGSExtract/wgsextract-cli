@@ -80,8 +80,8 @@ def _verify_with_consent(
     verify: Callable[[], object],
     expected: object,
 ) -> None:
-    _offline(monkeypatch, path)
     with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        _offline(patch, path)
         attempts = _forbid_reads(patch, {path})
         with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
             verify()
@@ -95,11 +95,19 @@ def _verify_with_consent(
         ):
             verify()
         assert attempts == []
-    assert verify() == expected  # The same bytes still verify at the CLI.
-    with execution_context.bound(
-        server_job=True,
-        approved_online_only=frozenset({execution_context.online_only_key(path)}),
+    # Some verifiers recreate the retained input. Drop the inode-based cloud
+    # metadata between attempts so a new output cannot inherit a stale flag.
+    with monkeypatch.context() as patch:
+        _offline(patch, path)
+        assert verify() == expected  # The same bytes still verify at the CLI.
+    with (
+        monkeypatch.context() as patch,
+        execution_context.bound(
+            server_job=True,
+            approved_online_only=frozenset({execution_context.online_only_key(path)}),
+        ),
     ):
+        _offline(patch, path)
         assert verify() == expected
 
 
@@ -383,7 +391,6 @@ def test_ensure_pharmcat_reference_requires_exact_approval(
         for name in pharmcat_resources.REFERENCE_FILES:
             (tmp_path / name).unlink()
         archive.write_bytes(data)
-        _offline(monkeypatch, archive)
         return installed
 
     _verify_with_consent(monkeypatch, archive, verify, b"reference")
@@ -520,7 +527,6 @@ def test_gnomad_sv_install_requires_exact_approval_of_retained_parts(
         part.parent.mkdir()
         part.write_bytes(staged)
         stamp.write_text(source.sha256, encoding="ascii")
-        _offline(monkeypatch, part if cloud_file == "part" else stamp)
         return last_row
 
     _verify_with_consent(
@@ -645,7 +651,6 @@ def test_download_mirror_requires_approval_before_opening_assembled_prefix(
         installed = target.read_bytes()
         staged.parent.mkdir()
         target.replace(staged)
-        _offline(monkeypatch, staged)
         return installed
 
     _verify_with_consent(monkeypatch, staged, verify, data)
