@@ -111,6 +111,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
+  if (op === "raw/phase" && ["mother", "father"].includes(field)) return dfasta;
   if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
     return [...variants, ...dfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
@@ -131,7 +132,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
+  if (["raw/from-fasta", "raw/info", "raw/phase"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit, ...dfasta];
