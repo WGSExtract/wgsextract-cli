@@ -235,8 +235,13 @@ never used in training) in #620:
   The largest error of any share at 2x was 1.1 points, against 4.7 before.
   These reads show the wrong allele about 0.01% of the time. Assuming 1%
   discounted real rare alleles at low depth, which raised the largest or the
-  European share by 2–4 points at 2x. Other sequencers, such as Ultima, weren't
-  measured.
+  European share by 2–4 points at 2x.
+- **Low coverage, Ultima reads** (#2257): four MyHeritage CRAMs of three people,
+  1.3–3.1x at the panel sites, against each person's 33–36x genome. The RMSE is
+  0.16–1.24 points at K=7 (0.95–2.49 before) and 0.24–0.95 at K=12 (0.74–2.22
+  before), and the 95% intervals held 74 of 76 shares. The largest error, 2.5
+  points, was at 1.3x. The fitted error rate was 0.08–0.15%. These reads also
+  slightly favour the reference allele, which the fit doesn't model.
 - **Why not genotype calls or a depth cutoff:** calls from few reads miss
   alleles, so they are biased at low depth. Keeping only deeper sites discards
   most of the data instead: at 2x, 5% of the sites have five reads or more.
