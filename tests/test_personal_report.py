@@ -16,6 +16,7 @@ import sys as sys
 from contextlib import redirect_stdout as redirect_stdout
 from dataclasses import dataclass as dataclass
 from dataclasses import field as field
+from functools import cache as cache
 from html.parser import HTMLParser as HTMLParser
 from pathlib import Path as Path
 from typing import Any as Any
@@ -424,8 +425,26 @@ def _bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
 MUTYH_CALLS = ((45329439, "T", "A"), (45330515, "C", "A"))
 
 
+@cache
+def _report_validator() -> Any:
+    schema = pr.load_schema()
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
+
+
+def _validate_report(document: Any) -> None:
+    _report_validator().validate(document)
+
+
 def _phased_mutyh_report(
-    tmp_path: Path, calls: list[str], calls_from: str = "table"
+    tmp_path: Path,
+    calls: list[str],
+    calls_from: str = "table",
+    *,
+    reference: Path | None = None,
+    clinvar_file: str | None = None,
+    cached_run: tuple[str, Path] | None = None,
 ) -> tuple[dict, str]:
     """Run annotate clinvar and report (CLI) on a one-sample GRCh38 VCF of MUTYH
     calls, each "POS REF ALT FORMAT VALUES" (DP30, GQ99, AD15,15 added),
@@ -433,40 +452,64 @@ def _phased_mutyh_report(
     the HTML page's text. With ``calls_from`` "manifest" the report reads the
     run's manifest findings (its confidence table gone), "truncated" too but
     as if the manifest listed only some."""
-    header = "".join(
-        f"##FORMAT=<ID={tag},Number={number},Type={kind},Description=\"{tag}\">\n"
-        for tag, number, kind in (("GT", 1, "String"), ("PS", 1, "Integer"),
-                                  ("DP", 1, "Integer"), ("GQ", 1, "Integer"),
-                                  ("AD", "R", "Integer"))
-    )  # fmt: skip
-    rows = []
-    for call in calls:
-        pos, ref, alt, keys, values = call.split()
-        ad = ",".join(["15"] * (alt.count(",") + 2))
-        rows.append(
-            f"{pos} . {ref} {alt} 50 PASS . {keys}:DP:GQ:AD {values}:30:99:{ad}"
-        )
-    vcf = _vcf_on_1(tmp_path / "HG002.vcf.gz", header, rows)
-    info = "".join(
-        f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
-        for tag in ("CLNSIG", "CLNDN", "GENEINFO")
-    )
-    known = {
-        (c.split()[0], c.split()[1], a) for c in calls for a in c.split()[2].split(",")
-    }
-    clinvar = _vcf_on_1(
-        tmp_path / "clinvar.vcf.gz",
-        info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
-        [f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-         for i, (pos, ref, alt) in enumerate(sorted(known))],
-    )  # fmt: skip
     results, out = tmp_path / "clinvar", tmp_path / "report"
-    from tests.htslib_helpers import reference_for_vcf
+    if cached_run is not None:
+        src_vcf, src_results = cached_run
+        dest_vcf = tmp_path / Path(src_vcf).name
+        shutil.copyfile(src_vcf, dest_vcf)
+        shutil.copyfile(f"{src_vcf}.tbi", f"{dest_vcf}.tbi")
+        vcf = str(dest_vcf)
+        shutil.copytree(src_results, results)
+        for manifest in results.glob("manifests/*.manifest.json"):
+            text = manifest.read_text(encoding="utf-8")
+            text = text.replace(
+                json.dumps(str(src_results))[1:-1],
+                json.dumps(str(results))[1:-1],
+            ).replace(
+                json.dumps(str(src_vcf))[1:-1],
+                json.dumps(str(dest_vcf))[1:-1],
+            )
+            manifest.write_text(text, encoding="utf-8")
+    else:
+        header = "".join(
+            f"##FORMAT=<ID={tag},Number={number},Type={kind},Description=\"{tag}\">\n"
+            for tag, number, kind in (("GT", 1, "String"), ("PS", 1, "Integer"),
+                                      ("DP", 1, "Integer"), ("GQ", 1, "Integer"),
+                                      ("AD", "R", "Integer"))
+        )  # fmt: skip
+        rows = []
+        for call in calls:
+            pos, ref, alt, keys, values = call.split()
+            ad = ",".join(["15"] * (alt.count(",") + 2))
+            rows.append(
+                f"{pos} . {ref} {alt} 50 PASS . {keys}:DP:GQ:AD {values}:30:99:{ad}"
+            )
+        vcf = _vcf_on_1(tmp_path / "HG002.vcf.gz", header, rows)
+        if clinvar_file is None:
+            info = "".join(
+                f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
+                for tag in ("CLNSIG", "CLNDN", "GENEINFO")
+            )
+            known = {
+                (c.split()[0], c.split()[1], a)
+                for c in calls
+                for a in c.split()[2].split(",")
+            }
+            clinvar = _vcf_on_1(
+                tmp_path / "clinvar.vcf.gz",
+                info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
+                [f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                 for i, (pos, ref, alt) in enumerate(sorted(known))],
+            )  # fmt: skip
+        else:
+            clinvar = clinvar_file
+        if reference is None:
+            from tests.htslib_helpers import reference_for_vcf
 
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
-    code, log = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
-                     "--outdir", str(results), "--ref", str(reference))  # fmt: skip
-    assert code == 0, log
+            reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
+        code, log = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                         "--outdir", str(results), "--ref", str(reference))  # fmt: skip
+        assert code == 0, log
     if calls_from != "table":
         (manifest,) = results.glob("manifests/clinvar_pathogenic*.manifest.json")
         document = json.loads(manifest.read_text(encoding="utf-8"))
@@ -482,7 +525,7 @@ def _phased_mutyh_report(
     assert code == 0, log
     (document,) = out.glob("*_personal_report.json")
     report = json.loads(document.read_text(encoding="utf-8"))
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
     (mutyh,) = report["sections"]["clinvar"]["genes"]
     page = _Page()
     page.feed(next(out.glob("*_personal_report.html")).read_text(encoding="utf-8"))
