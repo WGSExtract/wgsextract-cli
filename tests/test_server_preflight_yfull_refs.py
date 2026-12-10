@@ -1142,6 +1142,15 @@ def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable
     monkeypatch.setattr(
         preflight_readiness, "read_header", partial(read_header, limit=limit)
     )
+    real_run = preflight_readiness.subprocess.run
+
+    def no_quickcheck(command: Any, *args: Any, **options: Any) -> Any:
+        # Quickcheck reads the whole dictionary too, so preflight must not
+        # reach it once the bounded reader has given up.
+        assert "quickcheck" not in command, "quickcheck ran past the header budget"
+        return real_run(command, *args, **options)
+
+    monkeypatch.setattr(preflight_readiness.subprocess, "run", no_quickcheck)
     with _serve(tmp_path, [tmp_path], network="off") as client:
         status, report = client.request(
             "POST",
