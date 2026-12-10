@@ -2,8 +2,10 @@
 
 All helpers preserve exact production semantics:
 - In-process CLI execution isolates settings, config path, logging handlers,
-  ContextVars, and stop state, captures complete stdout/stderr without fd-level
-  hiding, and never dispatches by executable basename.
+  ContextVars, and complete stop state, captures OS file descriptors 1/2
+  (Python writes, direct fd writes, and inherited native subprocess output)
+  while preserving real fds for ``stdout_reserved()``, and never dispatches by
+  executable basename.
 - Multi-tool prepared caches delegate to ``tests.prepared_data.prepared_files``
   (atomic staging, ``build_lock``, interrupted-build recovery, ``pixi.lock``
   keying) while folding in this module's source and every tool binary digest.
@@ -24,8 +26,9 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -454,6 +457,91 @@ def _split_lease_arg(argv: Sequence[str]) -> tuple[list[str], str | None]:
     return tokens, None
 
 
+@contextlib.contextmanager
+def _capture_stdio_fds() -> Iterator[list[str]]:
+    """Redirect OS fds 1/2 and ``sys.stdout``/``sys.stderr`` to temp files.
+
+    Captures Python writes, direct fd 1/2 writes, and output from native child
+    processes inheriting stdout/stderr, while keeping real file descriptors on
+    ``sys.stdout`` and ``sys.stderr`` so ``stdout_reserved()`` exercises its
+    production fd-redirection path.
+    """
+    captured = ["", ""]
+    saved_py_stdout = sys.stdout
+    saved_py_stderr = sys.stderr
+    for stream in (saved_py_stdout, saved_py_stderr, sys.__stdout__, sys.__stderr__):
+        if stream is not None:
+            with contextlib.suppress(OSError, ValueError):
+                stream.flush()
+
+    with (
+        tempfile.TemporaryFile(mode="w+b") as out_tmp,
+        tempfile.TemporaryFile(mode="w+b") as err_tmp,
+    ):
+        saved_fd1 = os.dup(1)
+        try:
+            saved_fd2 = os.dup(2)
+        except BaseException:
+            os.close(saved_fd1)
+            raise
+        py_out: Any = None
+        py_err: Any = None
+        try:
+            os.dup2(out_tmp.fileno(), 1)
+            os.dup2(err_tmp.fileno(), 2)
+            py_out = open(  # noqa: SIM115
+                1, "w", encoding="utf-8", errors="replace", closefd=False
+            )
+            py_err = open(  # noqa: SIM115
+                2, "w", encoding="utf-8", errors="replace", closefd=False
+            )
+            sys.stdout = py_out
+            sys.stderr = py_err
+            yield captured
+        finally:
+            for stream in (
+                sys.stdout,
+                sys.stderr,
+                py_out,
+                py_err,
+                sys.__stdout__,
+                sys.__stderr__,
+            ):
+                if stream is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        stream.flush()
+            sys.stdout = saved_py_stdout
+            sys.stderr = saved_py_stderr
+            for stream in (py_out, py_err):
+                if stream is not None:
+                    with contextlib.suppress(OSError, ValueError):
+                        stream.close()
+            try:
+                os.dup2(saved_fd1, 1)
+            finally:
+                try:
+                    os.dup2(saved_fd2, 2)
+                finally:
+                    os.close(saved_fd1)
+                    os.close(saved_fd2)
+            out_tmp.seek(0)
+            err_tmp.seek(0)
+            out_reader = io.TextIOWrapper(
+                out_tmp, encoding="utf-8", errors="replace", newline=None
+            )
+            try:
+                captured[0] = out_reader.read()
+            finally:
+                out_reader.detach()
+            err_reader = io.TextIOWrapper(
+                err_tmp, encoding="utf-8", errors="replace", newline=None
+            )
+            try:
+                captured[1] = err_reader.read()
+            finally:
+                err_reader.detach()
+
+
 def run_cli_in_process(
     args: Sequence[str],
     *,
@@ -463,8 +551,9 @@ def run_cli_in_process(
     """Run ``wgsextract_cli.main.main`` in-process, returning ``(code, stdout, stderr)``.
 
     Isolates config path, settings, root logging handlers, stop state, and
-    ContextVars identically to a fresh subprocess while capturing complete
-    stdout and stderr without fd-level hiding.
+    ContextVars identically to a fresh subprocess while capturing OS file
+    descriptors 1 and 2 (including direct fd writes and inherited native
+    subprocess output) and keeping real fds on ``sys.stdout``/``sys.stderr``.
     """
     global _REAL_BUILD_PARSER
     from wgsextract_cli.cli import parser as cli_parser
@@ -476,7 +565,7 @@ def run_cli_in_process(
     saved_config_path = config_module._PROCESS_CONFIG.path
     saved_config_values = copy.deepcopy(config_module._PROCESS_CONFIG.values)
     saved_config_loaded = config_module._PROCESS_CONFIG.loaded
-    saved_signum = stop.signum
+    saved_stop_state = (stop.signum, stop._delivered, stop._installed)
     root_logger = logging.getLogger()
     saved_handlers = root_logger.handlers[:]
     saved_level = root_logger.level
@@ -504,8 +593,7 @@ def run_cli_in_process(
         assert _REAL_BUILD_PARSER is not None
         return _REAL_BUILD_PARSER(*p_args, **p_kwargs)
 
-    stdout_buf = io.StringIO()
-    stderr_buf = io.StringIO()
+    captured = ["", ""]
     code = 0
     # Detach existing handlers before basicConfig(force=True) so pytest's caplog
     # handler is never closed by configure_logging().
@@ -513,10 +601,7 @@ def run_cli_in_process(
     cli_parser.build_parser = _cached_build_parser  # type: ignore[assignment]
     try:
         ctx = contextvars.Context()
-        with (
-            contextlib.redirect_stdout(stdout_buf),
-            contextlib.redirect_stderr(stderr_buf),
-        ):
+        with _capture_stdio_fds() as captured:
             try:
                 ctx.run(main, tokens, admitted_by=lease)
             except SystemExit as exc:
@@ -525,7 +610,8 @@ def run_cli_in_process(
                 elif isinstance(exc.code, int):
                     code = exc.code
                 else:
-                    stderr_buf.write(f"{exc.code}\n")
+                    if sys.stderr is not None:
+                        sys.stderr.write(f"{exc.code}\n")
                     code = 1
     finally:
         cli_parser.build_parser = prev_build_parser
@@ -544,9 +630,9 @@ def run_cli_in_process(
         config_module._PROCESS_CONFIG.path = saved_config_path
         config_module._PROCESS_CONFIG.values = saved_config_values
         config_module._PROCESS_CONFIG.loaded = saved_config_loaded
-        stop.signum = saved_signum
+        stop.signum, stop._delivered, stop._installed = saved_stop_state
 
-    return code, stdout_buf.getvalue(), stderr_buf.getvalue()
+    return code, captured[0], captured[1]
 
 
 def install_in_process_cli_children(monkeypatch: pytest.MonkeyPatch) -> None:
