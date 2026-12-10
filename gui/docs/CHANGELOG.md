@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.16.1] - 2026-12-10
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.16.1` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.16.1)).
+- Microarray files, Convert and Ancestry and lineage now share a task layout with
+  a consistent source-file card and a shortcut to a person's Tasks list when
+  working with their files. The full forms stay under **All options**, and
+  closing the section no longer clears the settings entered there. Convert shows
+  its main action without opening **All options**, and the full forms scroll
+  with the page while keeping their actions within reach.
+
 ## [0.16.0] - 2026-12-10
 
 ### Added
