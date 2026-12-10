@@ -346,7 +346,10 @@ test("#2301: guided actions and expanded All options fit the task viewport", { t
         const [bar] = await settledBoundingBoxes(page, [guidedAction]);
         assert.equal(bar.y + bar.height, viewport.height);
         assert.equal(await guidedAction.getByRole("button", { name: "Make CRAM", exact: true }).isDisabled(), true);
-        assert.equal(await main.getByRole("link", { name: "All conversion options", exact: true }).count(), 0);
+        assert.equal(
+          await main.getByRole("link", { name: "All conversion options", exact: true }).count(), // locator-guard: dynamic — assert that the removed shortcut stays absent
+          0
+        );
       }
       await options.getByText("All options", { exact: true }).click();
       if (task === "convert") {
