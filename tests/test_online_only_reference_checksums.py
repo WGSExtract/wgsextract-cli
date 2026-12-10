@@ -115,8 +115,8 @@ def _verify_with_consent(
         ):
             verify()
         assert attempts == []
-    # Some verifiers recreate the retained input. Drop the inode-based cloud
-    # metadata between attempts so a new output cannot inherit a stale flag.
+    # Some verifiers recreate the retained input. Mark its current generation
+    # separately for each attempt.
     with monkeypatch.context() as patch:
         _offline(patch, path)
         assert verify() == expected  # The same bytes still verify at the CLI.
