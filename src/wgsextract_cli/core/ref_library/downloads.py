@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import logging
 import os
@@ -29,6 +28,7 @@ from wgsextract_cli.core.cancellable_http import (
     http_response,
 )
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
     store_download_in_dev_cache,
@@ -43,6 +43,7 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.pinned_folder import (
     StagedPathError,
     open_staged,
@@ -255,6 +256,8 @@ def _download_with_policy(
                 f"The pinned SHA-256 differs from the first-use digest for {dest}. "
                 "Use a new destination for different bytes."
             )
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as exc:
         logging.error("%s", exc)
         return False
@@ -327,11 +330,7 @@ def _download_with_policy(
         and (entry := mirror_for(url))
         and entry.get("upstream_mutable", False)
     ):
-        digest = hashlib.sha256()
-        with open(dest, "rb") as source:
-            for chunk in iter(lambda: source.read(1 << 20), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != entry["sha256"]:
+        if reference_sha256(Path(dest)) != entry["sha256"]:
             logging.warning(
                 "UPSTREAM_VERSION_DRIFT: %s upstream differs from the mirrored "
                 "snapshot; accepting current upstream bytes from %s.",
@@ -412,8 +411,9 @@ def _download_file(
     dest_path = Path(dest)
     partial_path = Path(partial_dest)
     segments_path = Path(partial_dest + ".segments")
-    if partial_path.exists() and not segments_path.exists():
-        bind_single_partial(url, partial_path)
+    with reference_read(partial_path):
+        if partial_path.exists() and not segments_path.exists():
+            bind_single_partial(url, partial_path)
     use_cache = use_cache and expected_sha256 is not None and verify_checksum is None
     if (
         use_cache
@@ -432,6 +432,7 @@ def _download_file(
         # caller can remove a temporary destination folder on Windows.
         with (
             output_publication_scope(),
+            reference_read(path),
             open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged,
         ):
             held = os.fstat(staged.fileno())
@@ -450,6 +451,8 @@ def _download_file(
             if verify_checksum is not None:
                 try:
                     verify_checksum(Path(path))
+                except OnlineOnlyError:
+                    raise
                 except WGSExtractError as exc:
                     # Closed first: Windows can't remove a file open without
                     # delete sharing.
@@ -548,6 +551,8 @@ def _download_file(
                 return False
             except DownloadChecksumError:
                 Path(partial_dest + ".segments").unlink(missing_ok=True)
+                raise
+            except OnlineOnlyError:
                 raise
             except (OSError, HTTPException, WGSExtractError) as e:
                 logging.error(
@@ -695,12 +700,15 @@ def _urllib_download(
                     )
                     initial_size = 0
                 start = os.O_TRUNC if whole else os.O_APPEND
-                with open_staged(
-                    partial_dest,
-                    os.O_WRONLY | os.O_CREAT | start,
-                    "wb" if whole else "ab",
-                    label=PARTIAL_LABEL,
-                ) as f:
+                with (
+                    reference_read(partial_path),
+                    open_staged(
+                        partial_dest,
+                        os.O_WRONLY | os.O_CREAT | start,
+                        "wb" if whole else "ab",
+                        label=PARTIAL_LABEL,
+                    ) as f,
+                ):
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
                         write_source(url, partial_path, served)
@@ -750,6 +758,8 @@ def _urllib_download(
         if not permanent:
             raise ConnectionError(str(e)) from e
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
+    except OnlineOnlyError:
+        raise
     except (OSError, HTTPException, WGSExtractError) as e:
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
     return False

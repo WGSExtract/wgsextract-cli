@@ -13,6 +13,7 @@ from wgsextract_cli.core.utils import UsageError
 _IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES = 3
 _IOPOL_SCOPE_THREAD = 1
 _IOPOL_MATERIALIZE_DATALESS_FILES_OFF = 1
+_IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2
 
 
 class OnlineOnlyError(UsageError):
@@ -22,10 +23,21 @@ class OnlineOnlyError(UsageError):
 
 @contextmanager
 def without_dataless_materialization() -> Iterator[None]:
-    """Set policy only for the calling thread and restore it even on failure.
+    """Prevent Darwin from materializing cloud files on this thread (EDEADLK)."""
+    with _dataless_materialization(_IOPOL_MATERIALIZE_DATALESS_FILES_OFF):
+        yield
 
-    Darwin may refuse a read with EDEADLK even when opening the file succeeded.
-    """
+
+@contextmanager
+def with_dataless_materialization() -> Iterator[None]:
+    """Allow an approved read even inside a scope that prevents materialization."""
+    with _dataless_materialization(_IOPOL_MATERIALIZE_DATALESS_FILES_ON):
+        yield
+
+
+@contextmanager
+def _dataless_materialization(policy: int) -> Iterator[None]:
+    """Set only the calling thread's policy and restore it even on failure."""
     if sys.platform != "darwin":
         yield
         return
@@ -39,7 +51,7 @@ def without_dataless_materialization() -> Iterator[None]:
     if previous == -1:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error))
-    if previous == _IOPOL_MATERIALIZE_DATALESS_FILES_OFF:
+    if previous == policy:
         yield
         return
 
@@ -48,7 +60,7 @@ def without_dataless_materialization() -> Iterator[None]:
             error = ctypes.get_errno()
             raise OSError(error, os.strerror(error))
 
-    change(_IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+    change(policy)
     try:
         yield
     finally:

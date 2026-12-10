@@ -15,6 +15,7 @@ from wgsextract_cli.commands.info.metrics import contig_key
 from wgsextract_cli.commands.info.targets import BedTarget, read_bed
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.read_scope import may_follow
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
@@ -61,7 +62,7 @@ class IntervalMask:
 
 
 def mask_rows(path: Path) -> Iterator[BedRow]:
-    with gzip_open(path, "rt", encoding="utf-8") as handle:
+    with reference_read(path), gzip_open(path, "rt", encoding="utf-8") as handle:
         for line in handle:
             if line.startswith("#") or not line.strip():
                 continue

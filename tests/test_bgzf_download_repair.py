@@ -15,6 +15,8 @@ import pytest
 
 from tests.htslib_helpers import needs_tools
 from tests.http_server import RangeServer, serving
+from tests.test_online_only_reference_checksums import _verify_with_consent
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import downloads, segmented
@@ -119,9 +121,10 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
 
     server.transform_get = corrupt
     dest = tmp_path / "panel.vcf.gz"
-    assert downloads.download_file(
-        server.url, str(dest), expected_sha256=hashlib.sha256(data).hexdigest()
-    )
+    with execution_context.bound(server_job=True):
+        assert downloads.download_file(
+            server.url, str(dest), expected_sha256=hashlib.sha256(data).hexdigest()
+        )
     assert dest.read_bytes() == data
     gets = server.gets()
     if kind == "segmented":
@@ -138,6 +141,29 @@ def test_1619_repairs_only_damaged_bgzf_blocks(
         f"bytes={second}-{second + 17}",
         f"bytes={second}-{second_end - 1}",
     ]
+
+
+def test_repair_bgzf_requires_exact_partial_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server: RangeServer,
+    bgzf_panel: Panel,
+) -> None:
+    data, (_, (_, end), *_) = bgzf_panel
+    damaged = _flip_bytes(0, data, end - 8)
+    partial = tmp_path / "asset.partial"
+    partial.write_bytes(damaged)
+    revision = ranged_revision(server.url)
+    assert revision is not None
+    digest = hashlib.sha256(data).hexdigest()
+
+    def repair() -> bytes:
+        assert repair_bgzf(str(partial), server.url, revision, digest, None)
+        repaired = partial.read_bytes()
+        partial.write_bytes(damaged)
+        return repaired
+
+    _verify_with_consent(monkeypatch, partial, repair, data)
 
 
 def test_1712_pinned_bgzf_repair_rejects_https_downgrade(

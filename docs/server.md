@@ -353,11 +353,17 @@ use. `reads align` and `reads realign` stop with an error rather than align to
 an online-only FASTA from a library folder, which admission can't name; choose
 that FASTA as `ref` instead.
 
-The approval also names installed ancestry and PGS calibration assets that the
-job may use. Their verification and parsing, and verification of some other
-pinned library assets such as Haplogrep trees, refuse unapproved online-only
-files. Other library reads, such as those for annotation files or a VEP cache,
-aren't covered and may still download the file.
+The approval also names installed ancestry and PGS calibration assets and
+reference files the job can select without downloading them, such as PhyloP
+and GERP tracks, detailed GIAB masks, PharmCAT references, staged VEP assets,
+and Clair3 model weights. Review also names online-only files that may be
+read when resuming these reference downloads, including partial files and
+checkpoints. If an online-only BAM header or VEP checksum manifest prevents
+review from identifying the exact assets, it lists the online-only candidates
+it can find without opening those files. These checksum checks refuse
+unapproved online-only files even if they were local at admission. This does
+not cover all library reads; for example, an annotation tool's reads of its
+VEP cache may still download files.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
@@ -1059,9 +1065,12 @@ curl -H "Authorization: ******" \
 - **Guarded download plan.** HTTP discovery and `--ready-json` advertise
   `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
   public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
-  For an offline ancestry or PGS retry, GET can instead return 409
-  `file_online_only` or `reference_unconfirmed`, with the same approval
-  disclosure as an unapproved offline POST.
+  For an offline retry or a download resume that would verify an online-only
+  reference file, GET can instead return 409 `file_online_only` or
+  `reference_unconfirmed` with the file approval disclosure. Send
+  `allow_online_only=1` and the disclosed `online_only_digest` to recheck the
+  review. This is separate from consent for the public download plan; a
+  subsequent POST must confirm both when both apply.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
   transfers. After disclosing the plan and obtaining fresh consent, add its

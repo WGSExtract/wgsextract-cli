@@ -17,6 +17,7 @@ from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
@@ -118,7 +119,8 @@ def snapshot(table: Path, workdir: Path) -> Iterator[tuple[Path, dict[str, str]]
                 (index(table), index(local)),
                 (marker(table), marker(local)),
             ):
-                shutil.copyfile(src, dst)
+                with reference_read(src):
+                    shutil.copyfile(src, dst)
         except FileNotFoundError as exc:
             raise WGSExtractError(missing(table)) from exc
         except OSError as exc:
@@ -131,7 +133,7 @@ def snapshot(table: Path, workdir: Path) -> Iterator[tuple[Path, dict[str, str]]
 
 def _sha256(file: Path) -> str:
     digest = hashlib.sha256()
-    with file.open("rb") as stream:
+    with reference_read(file), file.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -142,7 +144,9 @@ def provenance(table: Path, *, verify: bool = False) -> dict[str, str] | None:
     if not _allowed(table):
         return None
     try:
-        raw = json.loads(marker(table).read_text(encoding="utf-8"))
+        receipt = marker(table)
+        with reference_read(receipt):
+            raw = json.loads(receipt.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return None
         data = {

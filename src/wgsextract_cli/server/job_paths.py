@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefIndexParams
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
     index_paths,
@@ -63,6 +63,7 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
+from .reference_checksum_paths import reference_checksum_paths
 from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
@@ -360,6 +361,10 @@ def online_only_input_entries(
 
         for _, candidate in analysis_reference_files(params):
             record("ref", candidate)
+
+        with online_only.local_reads_only():
+            for field_name, candidate in reference_checksum_paths(params):
+                record(field_name, candidate)
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (
