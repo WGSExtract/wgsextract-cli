@@ -1,10 +1,12 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
 import gzip
+import importlib.util
 import json
 import os
 import shlex
 import shutil
+import sys
 from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
@@ -14,6 +16,7 @@ from urllib.parse import quote
 import pytest
 from jsonschema import Draft202012Validator
 
+from scripts import server_transport_typescript
 from scripts.gen_server_openapi import build_openapi, render_typescript
 from scripts.server_transport_typescript import (
     report_typescript,
@@ -498,10 +501,17 @@ def test_929_checked_in_response_and_writer_schemas_do_not_drift(
         assert (ROOT / f"gui/app/shared/generated/{name}.ts").read_text(
             encoding="utf-8"
         ) == generate()
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    import importlib
-
-    gen_server_contracts = importlib.import_module("gen_server_contracts")
+    script = ROOT / "scripts/gen_server_contracts.py"
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(
+        sys.modules,
+        "server_transport_typescript",
+        server_transport_typescript,
+    )
+    spec = importlib.util.spec_from_file_location("gen_server_contracts", script)
+    assert spec is not None and spec.loader is not None
+    gen_server_contracts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_server_contracts)
     for path, expected in gen_server_contracts.artifacts().items():
         assert path.read_text(encoding="utf-8") == expected, path
 
