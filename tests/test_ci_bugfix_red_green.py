@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from scripts.ci_bugfix_red_green import (
     verify_red_green,
 )
 from scripts.ci_test_dependencies import ROOT
+from tests.test_ci_required import LINUX_BASH, workflow_shell
 
 CI_POLICY = True
 
@@ -235,7 +237,7 @@ def test_2290_fixture_repo_rejects_green_to_green_test(tmp_path: Path) -> None:
     assert _worktree_count(repo) == 1
 
 
-def test_2290_fixture_repo_fails_without_tests_and_fails_broken_head(
+def test_2290_fixture_repo_fails_without_tests(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -256,6 +258,9 @@ def test_2290_fixture_repo_fails_without_tests_and_fails_broken_head(
     assert (no_test.outcome, no_test.classification) == ("fail", "no-tests")
     assert not no_test.passed
 
+
+def test_2290_fixture_repo_fails_broken_head(tmp_path: Path) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
         {
@@ -302,6 +307,44 @@ def test_2290_fixture_repo_test_only_diff_does_not_bypass_red_green(
         "fail",
         "green-green",
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "def test_mul():\n    from demo.calc import mul\n    assert mul(3, 4) == 12\n",
+            id="test-body-import-error",
+        ),
+        pytest.param(
+            "import pytest\n\n"
+            "@pytest.fixture\ndef mul():\n    from demo.new import mul\n    return mul\n\n"
+            "def test_mul(mul):\n    assert mul(3, 4) == 12\n",
+            id="fixture-setup-module-not-found",
+        ),
+    ],
+)
+def test_2290_fixture_repo_rejects_parent_import_errors_after_collection(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    repo, base = _make_fixture_repo(tmp_path)
+    mul = "def mul(a, b):\n    return a * b\n"
+    _write_files(
+        repo,
+        {
+            "src/demo/calc.py": (repo / "src/demo/calc.py").read_text(encoding="utf-8")
+            + "\n"
+            + mul,
+            "src/demo/new.py": mul,
+            "tests/test_mul.py": source,
+        },
+    )
+    head = _commit(repo, "add symbols needed by the new test")
+    verdict = verify_red_green(
+        repo=repo, base=base, head=head, python_executable=sys.executable
+    )
+    assert (verdict.outcome, verdict.classification) == ("fail", "red-green-collection")
 
 
 def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_overlay(
@@ -610,6 +653,9 @@ def test_2290_cli_verify_and_classify_outputs(
         },
     }
     monkeypatch.setattr(
+        "scripts.ci_bugfix_policy._linked_closing_issues", lambda *_: []
+    )
+    monkeypatch.setattr(
         "scripts.ci_bugfix_policy.gh_api_json",
         lambda path, **_kwargs: responses.get(path),
     )
@@ -679,6 +725,9 @@ def test_2290_final_classify_rejects_stale_bugfix_routing(
     if initial_body == "Fixes #99":
         pr["body"] += "\nNo-regression-test: GUI-only fix"
     monkeypatch.setattr(
+        "scripts.ci_bugfix_policy._linked_closing_issues", lambda *_: []
+    )
+    monkeypatch.setattr(
         "scripts.ci_bugfix_policy.gh_api_json", lambda path, **_kwargs: responses[path]
     )
     output = tmp_path / "outputs"
@@ -692,6 +741,36 @@ def test_2290_final_classify_rejects_stale_bugfix_routing(
     assert bugfix_main(gate) == 0
     pr.update(body="Fixes #99", labels=[])
     assert bugfix_main(gate) == 1
+
+
+@LINUX_BASH
+def test_2290_select_trusted_bugfix_policy_archives_parent_scripts(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    script = "scripts/ci_bugfix_red_green.py"
+    base_script = (ROOT / script).read_text(encoding="utf-8")
+    _write_files(repo, {script: base_script})
+    _commit(repo, "enable required base policy")
+    _write_files(repo, {script: "# PR copy, not trusted\n"})
+    _commit(repo, "change PR policy copy")
+    runner_temp = tmp_path / "runner-temp"
+    output = tmp_path / "outputs"
+    subprocess.run(
+        ["bash", "-c", workflow_shell("Select the trusted bugfix policy code")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "QUEUE_BASE": "",
+            "GITHUB_WORKSPACE": str(repo),
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=True,
+    )
+    root = Path(output.read_text(encoding="utf-8").strip().removeprefix("root="))
+    assert root.is_relative_to(runner_temp)
+    assert (root / script).read_text(encoding="utf-8") == base_script
 
 
 def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:

@@ -17,6 +17,7 @@ from scripts.ci_bugfix_policy import (
     exemption_label_approved,
     find_bug_issues,
     gh_api_json,
+    live_decision,
     parse_closing_issues,
     parse_no_regression_reason,
 )
@@ -210,22 +211,79 @@ def test_2290_gh_api_json_fails_closed_on_issue_lookup_error(
         gh_api_json("repos/o/r/issues/1")
 
 
+def test_2290_gh_api_json_retries_transient_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response = {"labels": [{"name": "bug"}]}
+    attempts = iter([502, 200])
+    delays: list[int] = []
+
+    def request(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if next(attempts) == 502:
+            raise subprocess.CalledProcessError(
+                1, args, stderr="gh: Bad Gateway (HTTP 502)"
+            )
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(response))
+
+    monkeypatch.setattr(ci_bugfix_policy.subprocess, "run", request)
+    monkeypatch.setattr(ci_bugfix_policy, "sleep", delays.append)
+    assert gh_api_json("repos/o/r/issues/1") == response
+    assert delays == [1]
+
+
+def _closing_issue_pages(*nodes: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "data": {
+                "repository": {
+                    "pullRequest": {"closingIssuesReferences": {"nodes": list(nodes)}}
+                }
+            }
+        }
+    ]
+
+
+def test_2290_live_decision_checks_sidebar_closing_issue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps({"pull_request": {"number": 42, "draft": False}}), encoding="utf-8"
+    )
+    responses = {
+        "graphql": _closing_issue_pages(
+            {"number": 99, "repository": {"nameWithOwner": REPO}},
+            {"number": 123, "repository": {"nameWithOwner": "other/repo"}},
+        ),
+        f"repos/{REPO}/pulls/42": {"body": "Part of #99", "labels": []},
+        f"repos/{REPO}/issues/99": {"labels": [{"name": "bug"}]},
+    }
+    monkeypatch.setattr(
+        ci_bugfix_policy, "gh_api_json", lambda path, *_, **_kwargs: responses[path]
+    )
+    decision = live_decision(event, REPO)
+    assert (decision.status, decision.bug_issues) == ("run", (99,))
+
+
 @pytest.mark.parametrize(
-    ("live_body", "queued_body", "proof", "status"),
+    ("live_body", "queued_message", "proof", "status"),
     [
-        ("Part of #99", "", "none", "not-applicable"),
-        ("Fixes #99", "", "none", "blocked"),
-        ("Part of #99", "Fixes #99", "advisory", "blocked"),
-        ("Part of #99", "Fixes #99", "skipped", "blocked"),
-        ("Part of #99", "Fixes #99", "required", "run"),
-        ("Fixes #99\nNo-regression-test: GUI-only fix", "", "exempt", "exempt"),
+        ("Part of #99", "Title", "none", "not-applicable"),
+        ("Fixes #99", "Title", "none", "blocked"),
+        ("Part of #99", "Title\n\nFixes #99", "advisory", "blocked"),
+        ("Part of #99", "Title\n\nFixes #99", "skipped", "blocked"),
+        ("Part of #99", "Title\n\nFixes #99", "failed-required", "blocked"),
+        ("Part of #99", "Title\n\nFixes #99", "required", "run"),
+        ("Part of #99", "Fixes #99", "required-after-502", "run"),
+        ("Fixes #99\nNo-regression-test: GUI-only fix", "Title", "exempt", "exempt"),
     ],
 )
 def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     live_body: str,
-    queued_body: str,
+    queued_message: str,
     proof: str,
     status: str,
 ) -> None:
@@ -240,17 +298,51 @@ def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        ci_bugfix_policy, "queue_message", lambda *_: f"Title\n\n{queued_body}"
-    )
+    monkeypatch.setattr(ci_bugfix_policy, "queue_message", lambda *_: queued_message)
 
-    def ready_run(number: int, repository: str) -> tuple[int | None, list[object]]:
-        assert (number, repository) == (42, REPO)
+    head_sha = "a" * 40
+    current_pr = {
+        "headRefOid": head_sha,
+        "headRefName": "fix",
+        "headRepository": {"nameWithOwner": REPO},
+        "isDraft": False,
+        "createdAt": "2026-12-08T10:00:00Z",
+        "timelineItems": {"nodes": [{"createdAt": "2026-12-08T11:00:00Z"}]},
+    }
+    run = {
+        "id": 100,
+        "path": ".github/workflows/pr_ci.yml",
+        "event": "pull_request",
+        "head_sha": head_sha,
+        "display_title": "PR area checks / ready_for_review / ready",
+        "created_at": "2026-12-08T11:00:01Z",
+        "pull_requests": [{"number": 42}],
+        "status": "completed",
+        "conclusion": "success",
+    }
+    delays: list[int] = []
+
+    def request(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         assert status not in {"not-applicable", "exempt"}
-        return (None if proof == "none" else 100), []
+        if args[2] == "graphql":
+            assert "number=42" in args
+            result: object = {"data": {"repository": {"pullRequest": current_pr}}}
+        else:
+            assert (
+                args[-1]
+                == f"repos/{REPO}/actions/runs?head_sha={head_sha}&per_page=100"
+            )
+            if proof == "required-after-502" and not delays:
+                raise subprocess.CalledProcessError(
+                    1, args, stderr="gh: Bad Gateway (HTTP 502)"
+                )
+            result = [{"workflow_runs": [] if proof == "none" else [run]}]
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(result))
 
-    monkeypatch.setattr(ci_bugfix_policy, "current_ready_run", ready_run)
+    monkeypatch.setattr(ci_bugfix_policy.subprocess, "run", request)
+    monkeypatch.setattr(ci_bugfix_policy, "sleep", delays.append)
     responses = {
+        "graphql": _closing_issue_pages(),
         f"repos/{REPO}/pulls/42": {
             "body": live_body,
             "labels": [{"name": "no-regression-test"}] if proof == "exempt" else [],
@@ -268,7 +360,12 @@ def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
         f"repos/{REPO}/actions/runs/100/jobs?filter=latest&per_page=100": [
             {
                 "jobs": [
-                    {"name": "required", "conclusion": "success"},
+                    {
+                        "name": "required",
+                        "conclusion": "failure"
+                        if proof == "failed-required"
+                        else "success",
+                    },
                     {
                         "name": "Bugfix red-green",
                         "conclusion": "success",
@@ -292,7 +389,7 @@ def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
         ],
     }
     monkeypatch.setattr(
-        ci_bugfix_policy, "gh_api_json", lambda path, **_: responses[path]
+        ci_bugfix_policy, "gh_api_json", lambda path, *_, **_kwargs: responses[path]
     )
     if status == "blocked":
         with pytest.raises(
@@ -301,3 +398,4 @@ def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
             check_queued_bugfix(event, REPO)
     else:
         assert check_queued_bugfix(event, REPO).status == status
+    assert delays == ([1] if proof == "required-after-502" else [])

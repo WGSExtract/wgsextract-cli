@@ -12,7 +12,7 @@ from pathlib import Path
 from time import sleep
 from typing import Any, Literal
 
-from scripts.ci_pr_metadata import pr_number, queue_message
+from scripts.ci_pr_metadata import field, pr_number, queue_message, string
 from scripts.pr_checks_ready import current_ready_run
 
 BUG_LABEL = "bug"
@@ -112,7 +112,7 @@ def strip_markdown(text: str, *, strip_inline_code: bool) -> str:
 
 
 def parse_closing_issues(body: str, repository: str) -> list[int]:
-    """Return sorted issue numbers closed by the PR body in this repository."""
+    """Return sorted same-repository closing references from a body or commit message."""
     if not body:
         return []
     cleaned = strip_markdown(body, strip_inline_code=True)
@@ -219,25 +219,29 @@ def evaluate_policy(
     return PolicyDecision(status="run", bug_issues=bugs)
 
 
-def gh_api_json(path: str, *, paginate: bool = False) -> Any:
-    """Read REST JSON with bounded transient retries; lookup failures are fatal."""
-    args = ["gh", "api", path]
+def gh_api_json(path: str, *fields: str, paginate: bool = False) -> Any:
+    args = ["api", path, *fields]
     if paginate:
         args.extend(("--paginate", "--slurp"))
+    data: object = gh_json(*args)
+    if not isinstance(data, list if paginate else dict):
+        raise ValueError(f"Unexpected JSON response from gh api {path}")
+    return data
+
+
+def gh_json(*args: str) -> Any:
+    """Read GitHub JSON with bounded transient retries; lookup failures are fatal."""
     for delay in (1, 2, 0):
         try:
             result = subprocess.run(
-                args,
+                ["gh", *args],
                 check=True,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 timeout=30,
             )
-            data: object = json.loads(result.stdout)
-            if not isinstance(data, list if paginate else dict):
-                raise ValueError(f"Unexpected JSON response from gh api {path}")
-            return data
+            return json.loads(result.stdout)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             stderr = (
                 exc.stderr.decode("utf-8", errors="replace")
@@ -249,7 +253,7 @@ def gh_api_json(path: str, *, paginate: bool = False) -> Any:
                 sleep(delay)
                 continue
             detail = f": {stderr}" if stderr else ""
-            raise RuntimeError(f"gh api {path} failed{detail}") from None
+            raise RuntimeError(f"gh {' '.join(args[:2])} failed{detail}") from None
     raise AssertionError("unreachable")
 
 
@@ -299,15 +303,18 @@ def classify_pull_request(
     fetch_pr: Callable[[int], dict[str, Any]],
     fetch_issue: Callable[[int], dict[str, Any]],
     exemption_approved: Callable[[], bool],
-    queued_body: str = "",
+    linked_issues: Sequence[int] = (),
+    queued_message: str = "",
 ) -> PolicyDecision:
     pr = fetch_pr(pr_number)
     if "body" not in pr or not (pr["body"] is None or isinstance(pr["body"], str)):
         raise ValueError(f"Missing or invalid body for PR #{pr_number}")
     body = pr["body"] or ""
-    closing = parse_closing_issues(body, repository) + parse_closing_issues(
-        queued_body, repository
-    )
+    closing = [
+        *linked_issues,
+        *parse_closing_issues(body, repository),
+        *parse_closing_issues(queued_message, repository),
+    ]
     if not closing:
         return PolicyDecision(status="not-applicable")
     bug_issues = find_bug_issues(closing, fetch_issue)
@@ -327,8 +334,62 @@ def live_decision(event_path: Path, repository: str) -> PolicyDecision:
     return _classify_live(repository, number)
 
 
+def _linked_closing_issues(repository: str, number: int) -> list[int]:
+    """Read manually linked issues; body keywords are parsed separately."""
+    owner, name = repository.split("/")
+    query = """
+    query($owner:String!, $name:String!, $number:Int!, $endCursor:String) {
+      repository(owner:$owner, name:$name) {
+        pullRequest(number:$number) {
+          closingIssuesReferences(first:100, after:$endCursor, userLinkedOnly:true) {
+            nodes { number repository { nameWithOwner } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    }
+    """
+    pages = gh_api_json(
+        "graphql",
+        "-f",
+        f"query={query}",
+        "-F",
+        f"owner={owner}",
+        "-F",
+        f"name={name}",
+        "-F",
+        f"number={number}",
+        paginate=True,
+    )
+    if not pages:
+        raise ValueError(f"No closing issue reference pages for PR #{number}")
+    issues: list[int] = []
+    for page in pages:
+        nodes = field(
+            page,
+            "data",
+            "repository",
+            "pullRequest",
+            "closingIssuesReferences",
+            "nodes",
+        )
+        if not isinstance(nodes, list):
+            raise ValueError(f"Invalid closing issue references for PR #{number}")
+        for issue in nodes:
+            if (
+                string(issue, "repository", "nameWithOwner").casefold()
+                != repository.casefold()
+            ):
+                continue
+            issue_number = field(issue, "number")
+            if type(issue_number) is not int or issue_number < 1:
+                raise ValueError(f"Invalid closing issue number for PR #{number}")
+            issues.append(issue_number)
+    return issues
+
+
 def _classify_live(
-    repository: str, number: int, *, queued_body: str = ""
+    repository: str, number: int, *, queued_message: str = ""
 ) -> PolicyDecision:
     return classify_pull_request(
         pr_number=number,
@@ -338,7 +399,8 @@ def _classify_live(
         exemption_approved=lambda: exemption_label_approved(
             gh_api_json(f"repos/{repository}/issues/{number}/events", paginate=True)
         ),
-        queued_body=queued_body,
+        linked_issues=_linked_closing_issues(repository, number),
+        queued_message=queued_message,
     )
 
 
@@ -370,12 +432,13 @@ def check_queued_bugfix(event_path: Path, repository: str) -> PolicyDecision:
     """Revalidate a queue entry without replaying on the stacked merge tree."""
     event = json.loads(event_path.read_text(encoding="utf-8"))
     number = pr_number(event)
-    _, _, queued_body = queue_message(event, number).partition("\n")
-    decision = _classify_live(repository, number, queued_body=queued_body)
+    decision = _classify_live(
+        repository, number, queued_message=queue_message(event, number)
+    )
     if decision.error:
         raise ValueError(decision.error)
     if decision.required:
-        run_id, _ = current_ready_run(number, repository)
+        run_id, _ = current_ready_run(number, repository, read_json=gh_json)
         if run_id is None or not has_required_replay(
             gh_api_json(
                 f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",

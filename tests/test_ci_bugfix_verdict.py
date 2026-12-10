@@ -3,12 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Set
+from pathlib import Path
 
-from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green
+from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, parse_junit
 
 CI_POLICY = True
 
 PARENT_SHA = "a" * 40
+
+
+def test_2290_parse_junit_keeps_fixture_errors_that_mention_collection(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        '<testsuite><testcase classname="tests.test_pool" name="test_pool">'
+        '<error message="failed on setup with &quot;RuntimeError: empty collection&quot;"/>'
+        "</testcase></testsuite>",
+        encoding="utf-8",
+    )
+    _, failed, _, collection_errors = parse_junit(report)
+    assert failed == {("tests.test_pool", "test_pool")}
+    assert not collection_errors
 
 
 def _run(

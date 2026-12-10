@@ -119,6 +119,7 @@ For collaborator PRs, the limits above override the steps below.
 
 - Fix review comments that are legitimate, then resolve their threads. Reply `(AI): Reason: ...` to the ones you decline, then resolve those too.
 - Fix real issues that CI finds, or fix CI itself when the failure is in CI rather than in the code.
+- Agents never apply or remove `no-regression-test`; post the reason on the PR and wait for the owner.
 - Collect all open review threads, fix or decline them together, run local checks, then push **one batch per review round**, not one push per thread. Resolve handled threads only after the fixes are pushed or the refusal is posted.
 - Notify the owning agent when new threads appear; handle them within one hour or hand off explicitly. Transfer CI waits to the supervisor/watcher, not an implementer's polling loop.
 - Before enqueueing, `gh pr checks "$PR" --json bucket,name,workflow,link | python scripts/pr_checks_ready.py --pr "$PR"` must pass on the current head after its latest ready transition; drafts have no CI result. Verify reviews and mergeability separately.

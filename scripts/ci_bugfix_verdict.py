@@ -7,6 +7,7 @@ current tip of the PR's base branch.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -20,6 +21,10 @@ from scripts.ci_bugfix_policy import EXEMPT_LABEL, issues_phrase
 TEST_DIR_NAMES = frozenset({"tests", "test", "__tests__"})
 TEST_FILE_SUFFIXES = (".test.mjs", ".test.js", ".test.ts", ".spec.ts", ".spec.js")
 STDERR_TAIL_LINES = 5
+PYTEST_IMPORT_ERROR_RE = re.compile(
+    r'^(?:failed on (?:setup|teardown) with ")?'
+    r'(?:ImportError|ModuleNotFoundError)(?=:|"$|$)'
+)
 
 VerdictClass = Literal[
     "red-green",
@@ -36,9 +41,9 @@ VerdictClass = Literal[
 VerdictOutcome = Literal["pass", "fail"]
 RECOVERY_HINT = (
     "Add or strengthen a test that reproduces the bug on the parent. "
-    "For an unsupported or untestable fix, ask the owner to apply "
-    f"the '{EXEMPT_LABEL}' label with a 'No-regression-test: <reason>' line in "
-    "the PR body, then re-run all checks."
+    "For an unsupported or untestable fix, put a 'No-regression-test: <reason>' "
+    f"line in the PR body and wait for the owner to apply '{EXEMPT_LABEL}' before "
+    "re-running all checks. Agents must never apply or remove that label."
 )
 
 
@@ -123,18 +128,20 @@ def parse_junit(
         classname = case.attrib.get("classname", "")
         name = case.attrib.get("name", "")
         key = (classname, name)
-        error = case.find("error")
-        failure = case.find("failure")
-        skip = case.find("skipped")
-        if error is not None:
-            message = error.attrib.get("message", "") or (error.text or "")
-            if classname == "" or "collection" in message.casefold():
+        problem = case.find("error")
+        if problem is None:
+            problem = case.find("failure")
+        if problem is not None:
+            message = problem.attrib.get("message", "") or (problem.text or "")
+            # Pytest reports test-body exceptions as failures and fixture
+            # exceptions as errors; neither may turn a missing import into red.
+            if (
+                problem.tag == "error" and message == "collection failure"
+            ) or PYTEST_IMPORT_ERROR_RE.match(message):
                 collection_errors.append((classname, name, message.strip()))
             else:
                 failed.add(key)
-        elif failure is not None:
-            failed.add(key)
-        elif skip is not None:
+        elif case.find("skipped") is not None:
             skipped.add(key)
         else:
             passed.add(key)

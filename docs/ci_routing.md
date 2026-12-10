@@ -282,13 +282,14 @@ pytest test that **fails** on the parent and **passes** on the PR head, or have
 an owner-approved exemption. This hosted check contributes to both `ready-gate`
 and `required`. A head-only writer certificate cannot substitute for it.
 
-- **Detection:** `changes` reads the current PR body via the read-only GitHub
-  API, not the event snapshot. It looks up closing references (`Fixes`,
-  `Closes`, `Resolves`, etc. followed by `#N`, same-repo `owner/repo#N`, or a
-  same-repo issue URL). Non-closing references such as `Part of #N` and
-  `Refs #N`, cross-repository references, fenced/inline code and HTML comments
-  do not trigger replay. There are no issue requests if the body closes
-  nothing. A PR reference or a confirmed issue without the `bug` label is not
+- **Detection:** `changes` reads the current PR body and manually linked
+  closing issues from the read-only GitHub API, not the event snapshot. It
+  also looks up closing references in the body (`Fixes`, `Closes`, `Resolves`,
+  etc. followed by `#N`, same-repo `owner/repo#N`, or a same-repo issue URL).
+  Non-closing references such as `Part of #N` and `Refs #N`, cross-repository
+  references, fenced/inline code and HTML comments do not trigger replay.
+  There are no issue requests if neither source closes an issue in this
+  repository. A PR reference or a confirmed issue without the `bug` label is not
   a bug. Failed lookups (including 404/410, which cannot prove that a target
   is not a bug), malformed metadata and missing routing evidence block
   `required` rather than letting the job skip silently.
@@ -324,8 +325,9 @@ and `required`. A head-only writer certificate cannot substitute for it.
   issue's `bug` label, re-run **all checks** before enqueueing, even on the
   same head.
 - **Merge queue:** the all-green queue checks each entry; `changes` reads both
-  that entry's queued squash body and the live PR policy, so a closing-reference
-  edit, issue label change or revoked exemption after PR readiness cannot turn
+  that entry's queued squash message (title and body) and the live PR policy,
+  so a closing-reference edit, issue label change or revoked exemption after
+  PR readiness cannot turn
   a skipped PR replay into a valid result. A queued bug fix needs a current
   owner exemption or a successful strict replay in its exact-head ready PR
   run. Missing, skipped, advisory and failed replay evidence block the queue.

@@ -289,10 +289,11 @@ jobs:
         run: &bugfix-policy-root |
           set -euo pipefail
           root="$GITHUB_WORKSPACE"
-          # Bootstrap only when the base predates the required policy interface.
+          # The base must contain at least the advisory script. Bootstrap only
+          # until it carries the permanent required-policy marker, not by CLI flag.
           base="${QUEUE_BASE:-HEAD^1}"
           base_policy=$(git show "$base:scripts/ci_bugfix_red_green.py")
-          if [[ "$base_policy" == *--expect-policy* ]]; then
+          if [[ "$base_policy" == *BUGFIX_REQUIRED_POLICY_V1* ]]; then
             root="$RUNNER_TEMP/bugfix-policy-base"
             mkdir -p "$root"
             git archive "$base" scripts | tar -x -C "$root"

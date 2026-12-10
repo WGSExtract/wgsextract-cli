@@ -43,6 +43,8 @@ from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import is_test_filename  # noqa: E402
 from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 
+# BUGFIX_REQUIRED_POLICY_V1: pr_ci.yml uses this marker to select trusted base
+# policy code after rollout. Keep it even if the policy's CLI changes.
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
 DEFAULT_TIMEOUT_SECONDS = 120.0
