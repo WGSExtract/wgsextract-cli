@@ -715,27 +715,58 @@ def _while_renaming(
     monkeypatch, other_run: Callable[[], None]
 ) -> tuple[list[BaseException], list[threading.Thread]]:
     """Start ``other_run`` in another thread just before the next rename()
-    into place and give it time to finish before renaming; returns the
-    errors it raised once that rename is done."""
+    into place and wait until it either contends on the publication lock or
+    finishes without contention, then complete the rename; returns the
+    errors it raised and the thread to join."""
     from wgsextract_cli.core import temp_directory
 
-    real = os.rename
+    real_rename = os.rename
     errors: list[BaseException] = []
     threads: list[threading.Thread] = []
+    contended_or_done = threading.Event()
+    other: threading.Thread | None = None
 
-    def run():
+    def observe_lock(real_lock: Callable[..., object]) -> Callable[..., object]:
+        def wrapped(*args: object, **kwargs: object) -> object:
+            try:
+                return real_lock(*args, **kwargs)
+            except OSError as error:
+                if threading.current_thread() is other and error.errno in {
+                    errno.EAGAIN,
+                    errno.EACCES,
+                }:
+                    contended_or_done.set()
+                raise
+
+        return wrapped
+
+    if sys.platform == "win32":
+        import msvcrt
+
+        monkeypatch.setattr(msvcrt, "locking", observe_lock(msvcrt.locking))
+    else:
+        import fcntl
+
+        monkeypatch.setattr(fcntl, "flock", observe_lock(fcntl.flock))
+
+    def run() -> None:
         try:
             other_run()
         except BaseException as error:
             errors.append(error)
+        finally:
+            contended_or_done.set()
 
-    def rename(source, destination):
-        monkeypatch.setattr(temp_directory.os, "rename", real)
+    def rename(source, destination) -> None:
+        nonlocal other
+        monkeypatch.setattr(temp_directory.os, "rename", real_rename)
         other = threading.Thread(target=run)
-        other.start()
-        other.join(timeout=0.15)  # a run waiting on the publication lock stays alive
-        real(source, destination)
         threads.append(other)
+        other.start()
+        assert contended_or_done.wait(timeout=10), (
+            "competing publication thread did not reach lock acquisition or finish"
+        )
+        real_rename(source, destination)
 
     monkeypatch.setattr(temp_directory.os, "rename", rename)
     return errors, threads
@@ -765,7 +796,8 @@ def test_1241_link_new_file_fallback_does_not_overwrite_a_concurrent_link(
         monkeypatch, lambda: temp_directory.link_new_file(theirs, report)
     )
     temp_directory.link_new_file(ours, report)
-    threads[0].join()
+    threads[0].join(timeout=10)
+    assert not threads[0].is_alive()
     assert report.read_text(encoding="utf-8") == "ours"
     assert [type(e) for e in errors] == [FileExistsError]
 
@@ -791,7 +823,8 @@ def test_1241_force_replacement_is_not_lost_to_a_concurrent_fallback(
         lambda: temp_directory.move_file(theirs, report, locked=True),
     )
     temp_directory.link_new_file(ours, report)
-    threads[0].join()
+    threads[0].join(timeout=10)
+    assert not threads[0].is_alive()
     assert errors == []
     assert report.read_text(encoding="utf-8") == "forced"
 
