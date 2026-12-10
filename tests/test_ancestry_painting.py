@@ -20,7 +20,7 @@ from tests.ancestry_helpers import (
 )
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.commands.ancestry import _dfasta, _painting
+from wgsextract_cli.commands.ancestry import _dfasta, _painting, admixture
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
 from wgsextract_cli.core.result_card import render_card
@@ -402,6 +402,40 @@ def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(tmp_path, 
     assert painted.metrics["ancestry_painting_sites"] > 0
     shares = {k: v for k, v in plain.metrics.items() if k.startswith("ancestry_k7_")}
     assert shares == {k: painted.metrics[k] for k in shares}
+
+
+@needs_htslib
+def test_2257_very_shallow_bam_is_painted_at_the_chip_sites(
+    tmp_path, sample, monkeypatch
+):
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 1.1)
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    result = _run(sample, bam, tmp_path / "out", paint="continental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "chip"
+    assert result.metrics["ancestry_painting_sites"] > 0
+
+
+@needs_htslib
+@pytest.mark.parametrize("folder", [False, True])
+def test_2257_depth_is_read_with_the_resolved_fasta(
+    tmp_path, sample, monkeypatch, folder
+):
+    """Counting a long-read CRAM's depth decodes it, which needs the FASTA even
+    when --ref is omitted or a library folder."""
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    fasta = str(sample["fasta"])
+    monkeypatch.setattr(admixture, "resolve_reference", lambda *_: fasta)
+    used = []
+
+    def depths(_path, _outdir, ref):
+        used.append(ref)
+        return {"autosomes": 2.0}, "test"
+
+    monkeypatch.setattr(admixture.genotype_qc, "target_depths", depths)
+    ref = tmp_path if folder else None
+    assert admixture._too_shallow_to_call(str(bam), tmp_path, ref)
+    assert used == [fasta]
 
 
 @needs_htslib

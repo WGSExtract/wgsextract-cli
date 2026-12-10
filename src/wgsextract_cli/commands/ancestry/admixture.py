@@ -81,7 +81,9 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import (
+    calculate_bam_md5,
     is_vcf_path,
+    resolve_reference,
     vcf_header_chromosomes,
     verify_paths_exist,
 )
@@ -283,14 +285,12 @@ def _alignment_genotypes(
     covered = sites.index[order]
     if read_error is None:
         assert isinstance(reference, ancestry_reference.AncestryReference)
-        read_error = (
-            ancestry.fit_read_error(
+        read_error = ancestry.READ_ERROR_RANGE[1]  # too few sites: refused later
+        if len(covered) >= MIN_SITES:
+            read_error = ancestry.fit_read_error(
                 reference.frequencies(7)[covered], ref_reads, alt_reads
             )
-            if len(covered) >= MIN_SITES
-            else ancestry.READ_ERROR_RANGE[1]  # refused below
-        )
-        logging.info(f"Fitted read error rate: {read_error:.3%}")
+            logging.info(f"Fitted read error rate: {read_error:.3%}")
     genotypes = Genotypes(
         rows=covered,
         likelihoods=ancestry.genotype_likelihoods(ref_reads, alt_reads, read_error),
@@ -572,9 +572,11 @@ def pca_projection(
 def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
-    found = genotype_qc.target_depths(
-        path, str(outdir), expand_path(ref) if ref else None
+    # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
+    fasta = resolve_reference(
+        expand_path(ref) if ref else None, calculate_bam_md5(path), path
     )
+    found = genotype_qc.target_depths(path, str(outdir), fasta or None)
     return bool(
         found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
     )

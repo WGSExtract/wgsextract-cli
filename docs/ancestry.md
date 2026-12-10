@@ -341,7 +341,8 @@ ordinary VCF or a microarray file is read directly. So is a BAM/CRAM whose
 autosomes are below the depth diploid calls need (`qc_min_diploid_depth`, 15x;
 see [genotype-qc.md](genotype-qc.md)): its calls would miss alleles, so both
 the shares and the painting use its reads' genotype likelihoods, and no dFASTA
-is made. Painting from shallow reads hasn't been benchmarked.
+is made. Setting it to 0 turns this off as well as the low-depth warnings.
+Painting from shallow reads hasn't been benchmarked.
 
 **Chips paint at the chip sites.** An input with data at fewer than half of
 the base sites has chip density: whole genomes cover over 90% of them, and

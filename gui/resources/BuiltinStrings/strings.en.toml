@@ -1295,7 +1295,7 @@
 "next.data.field.output-r2" = "Read 2 output FASTQ"
 "next.data.field.pacbio" = "PacBio HiFi reads"
 "next.data.field.paint" = "Chromosome painting"
-"next.data.field.paint-help" = "Also colour each stretch of every chromosome by its likely ancestry, by continent. A BAM/CRAM or gVCF is read through its diploid FASTA, made first when missing."
+"next.data.field.paint-help" = "Also colour each stretch of every chromosome by its likely ancestry, by continent. A BAM/CRAM or gVCF is read through its diploid FASTA, made first when missing. A BAM/CRAM too shallow for diploid calls is read directly."
 "next.data.field.pairs" = "GTEx tissue for pairs"
 "next.data.field.pairs-help" = "Use this tissue’s GTEx significant pairs instead of the fine-mapped SuSiE data."
 "next.data.field.panel-audit-vcf-help" = "A local annotated VCF, gVCF or BCF."
