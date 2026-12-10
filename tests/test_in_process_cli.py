@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,8 @@ from tests.fakes.in_process_cli import (
     install_spawn_hooks,
 )
 from tests.htslib_helpers import needs_tools
+from tests.prepared_data import cacheable_tool
+from wgsextract_cli import api
 from wgsextract_cli.core import config
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.process_registry import proc_registry
@@ -93,10 +96,71 @@ def test_in_process_cli_isolates_config_and_captures_output(
     assert config.settings.get("cpu_threads") == before_threads
 
 
+def test_in_process_cli_inside_scoped_config_preserves_global_config_and_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scoped_cfg = tmp_path / "scoped.toml"
+    scoped_cfg.write_text("cpu_threads = 5\n", encoding="utf-8")
+    child_cfg = tmp_path / "child.toml"
+    child_cfg.write_text("cpu_threads = 9\n", encoding="utf-8")
+
+    before_proc_path = config.get_config_path()
+    before_proc_args = config.config_args()
+    before_proc_threads = config.settings.get("cpu_threads")
+    before_stdout, before_stderr = sys.stdout, sys.stderr
+    root_logger = logging.getLogger()
+    sentinel_handler = logging.NullHandler()
+    orig_level = root_logger.level
+    root_logger.addHandler(sentinel_handler)
+    root_logger.setLevel(logging.WARNING)
+    before_handlers = list(root_logger.handlers)
+
+    install_spawn_hooks(monkeypatch, in_process_cli=True)
+    try:
+        with api.scoped_config(scoped_cfg):
+            proc = proc_registry.spawn(
+                "test-scoped-child",
+                [
+                    sys.executable,
+                    "-m",
+                    "wgsextract_cli.main",
+                    "--config",
+                    str(child_cfg),
+                    "--debug",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert proc.wait() == 0
+                out, _err = proc.communicate()
+            finally:
+                proc_registry.unregister_process("test-scoped-child", proc)
+
+            assert "usage:" in out.lower()
+            assert config.get_config_path() == scoped_cfg.resolve()
+            assert config.settings.get("cpu_threads") == 5
+            assert sys.stdout is before_stdout
+            assert sys.stderr is before_stderr
+            assert root_logger.handlers == before_handlers
+            assert root_logger.level == logging.WARNING
+    finally:
+        root_logger.removeHandler(sentinel_handler)
+        root_logger.setLevel(orig_level)
+
+    assert config.get_config_path() == before_proc_path
+    assert config.config_args() == before_proc_args
+    assert config.settings.get("cpu_threads") == before_proc_threads
+
+
 @needs_tools("bwa")
 def test_cached_bwa_index_produces_real_index_and_ignores_fake_bwa(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    bwa = shutil.which("bwa")
+    if bwa is None or not cacheable_tool(bwa):
+        pytest.skip("bwa is not a direct executable on PATH")
     ref1 = tmp_path / "a" / "ref.fa"
     ref2 = tmp_path / "b" / "ref.fa"
     ref1.parent.mkdir()
@@ -128,7 +192,9 @@ def test_cached_bwa_index_produces_real_index_and_ignores_fake_bwa(
 def test_cached_minimap2_index_produces_identical_mmi(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert shutil.which("minimap2") is not None
+    minimap2 = shutil.which("minimap2")
+    if minimap2 is None or not cacheable_tool(minimap2):
+        pytest.skip("minimap2 is not a direct executable on PATH")
     ref = tmp_path / "ref.fa"
     ref.write_text(">chr1\n" + ("ACGTACGT" * 200) + "\n", encoding="utf-8")
     mmi1, mmi2 = tmp_path / "a.mmi", tmp_path / "b.mmi"

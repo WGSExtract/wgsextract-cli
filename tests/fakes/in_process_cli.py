@@ -25,6 +25,7 @@ import pytest
 
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from wgsextract_cli.core import config, execution_context, process_registry
+from wgsextract_cli.core._context_state import ConfigState
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
 
@@ -239,9 +240,12 @@ def run_cli_in_process(
         cleaned_argv, admitted_by = _strip_parent_pid(argv)
 
         # Save and restore process-global state touched by CLI entry point.
-        has_explicit_config = "--config" in config.config_args()
-        saved_config_path = config.get_config_path() if has_explicit_config else None
-        saved_settings = dict(config.settings)
+        with config._load_lock:
+            saved_process_config = (
+                config._PROCESS_CONFIG.path,
+                dict(config._PROCESS_CONFIG.values),
+                config._PROCESS_CONFIG.loaded,
+            )
         saved_stdin, saved_stdout, saved_stderr = sys.stdin, sys.stdout, sys.stderr
         saved_signals: dict[signal.Signals, Any] = {
             sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)
@@ -272,9 +276,11 @@ def run_cli_in_process(
             if saved_env is not None:
                 os.environ.clear()
                 os.environ.update(saved_env)
-            config.set_config_path(saved_config_path)
-            config.settings.clear()
-            config.settings.update(saved_settings)
+            with config._load_lock:
+                config._PROCESS_CONFIG.path = saved_process_config[0]
+                config._PROCESS_CONFIG.values.clear()
+                config._PROCESS_CONFIG.values.update(saved_process_config[1])
+                config._PROCESS_CONFIG.loaded = saved_process_config[2]
 
         stack.callback(_restore)
 
@@ -289,7 +295,8 @@ def run_cli_in_process(
         root_logger.handlers.clear()
 
         returncode = 0
-        # Fresh ExecutionContext while keeping other ContextVars (e.g. packaged_templates).
+        # Fresh ExecutionContext and isolated ConfigState (like a real subprocess),
+        # while keeping other ContextVars (e.g. packaged_templates).
         with execution_context.bound(
             result=None,
             json_mode=False,
@@ -297,7 +304,7 @@ def run_cli_in_process(
             cancel=None,
             child_stdout_to_stderr=False,
             tool_hook=None,
-            config=None,
+            config=ConfigState(),
             process_scope=None,
             allow_downloads=None,
             network_mode=None,
