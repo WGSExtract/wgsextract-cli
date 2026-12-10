@@ -14,7 +14,9 @@ import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
-import { conversions } from "../src/guided/convert.ts";
+import { conversionJobParams } from "../src/guided/convert-jobs.ts";
+import { conversions, convertRequest } from "../src/guided/convert.ts";
+import { dnaRequest } from "../src/guided/dna-test.ts";
 import {
   ancestryControls,
   collectGuidedOptions,
@@ -122,6 +124,52 @@ test("#2301: inline guided options cover the schema without duplicating a curate
       op
     );
   }
+});
+
+test("guided Convert and Microarray payloads use only fields in the CLI catalog", () => {
+  const api = apiSchema();
+  for (const { op, for: source } of conversions) {
+    const inputs = [];
+    if (source !== "CRAM") inputs.push("/fixture/source.bam");
+    if (source !== "BAM") inputs.push("/fixture/source.cram");
+    if (op === "bam/to-ubam") inputs.push("/fixture/source.fq.gz");
+    for (const input of inputs) {
+      const request = convertRequest({
+        input,
+        op,
+        reference: "/fixture/ref.fa",
+        outdir: "/fixture/results",
+        version: "3.1",
+        threads: 4,
+        percent: 10,
+      });
+      assert.ok(request, `${op}: ${input}`);
+      const params = conversionJobParams(op, request, "one");
+      assert.deepEqual(
+        Object.keys(params).filter((key) => !Object.hasOwn(api[op].fields, key)),
+        [],
+        op
+      );
+    }
+  }
+
+  const params = dnaRequest({
+    input: "/fixture/source.vcf.gz",
+    selected: ["all", "aadr_ho"],
+    strand: "keep",
+    quality: 20,
+    depth: 10,
+    reasons: true,
+    sample: "sample",
+    reference: "/fixture/ref.fa",
+    aadrSampleId: "sample",
+    aadrSex: "M",
+  });
+  assert.ok(params);
+  assert.deepEqual(
+    Object.keys(params).filter((key) => !Object.hasOwn(api.microarray.fields, key)),
+    []
+  );
 });
 
 test("guided option drafts use schema types and do not accept a nonlocal path", () => {

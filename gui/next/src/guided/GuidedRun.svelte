@@ -10,13 +10,14 @@
   import { untrack } from "svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { PublicDownloadTarget } from "../tools/api.ts";
+  import type { InputSchema } from "../tools/schema.ts";
   import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
   import { selectionFor, selectionKey, unresolvedDownload } from "../tools/public-data.ts";
   import { childPath } from "./convert.ts";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
-  import { jobLink, offersOperation, RequestError, startOperation, type Parameters } from "./operations.ts";
+  import { jobLink, operationSchema, RequestError, startOperation, type Parameters } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
   import { usePreflight } from "./preflight.svelte.ts";
 
@@ -32,6 +33,7 @@
     runs: Map<string, AncestryRun>;
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
+  let schema = $state.raw<InputSchema>();
   let check = $state(0);
   let watchError = $state(false);
   let refreshJob = $state(0);
@@ -45,18 +47,19 @@
     const requestKey = key;
     return untrack(() => approvedPlanIds.get(requestKey)) ?? makeJobId();
   });
-  const planned = $derived(
-    typeof params?.input === "string"
-      ? {
-          ...params,
-          outdir:
-            typeof params.outdir === "string"
-              ? childPath(params.outdir, `ancestry-${nextId}`)
-              : runFolder(params.input, nextId),
-          network: "off",
-        }
-      : undefined
-  );
+  const planned = $derived.by<Parameters | undefined>(() => {
+    const properties = schema?.properties;
+    if (!properties || typeof params?.input !== "string") return;
+    const values = {
+      ...params,
+      outdir:
+        typeof params.outdir === "string"
+          ? childPath(params.outdir, `ancestry-${nextId}`)
+          : runFolder(params.input, nextId),
+      network: "off",
+    };
+    return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));
+  });
   const downloadTarget = $derived<PublicDownloadTarget>({ kind: "analysis", id: op, label });
   // A returning run must recover independently of whether preflight still needs the download.
   const recovering = $derived(
@@ -72,9 +75,13 @@
     if (check < 0) return;
     const controller = new AbortController();
     operation = "checking";
-    void offersOperation(name, controller.signal)
-      .then((offered) => {
-        if (!controller.signal.aborted) operation = offered ? "ready" : "missing";
+    schema = undefined;
+    void operationSchema(name, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) {
+          schema = value;
+          operation = value ? "ready" : "missing";
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) operation = "error";
