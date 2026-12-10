@@ -108,9 +108,9 @@
             onclick={toggleSortDirection}
           >
             {#if sort.direction === "descending"}
-              <ArrowDown size={14} aria-hidden="true" />
+              <ArrowDown size={16} aria-hidden="true" />
             {:else}
-              <ArrowUp size={14} aria-hidden="true" />
+              <ArrowUp size={16} aria-hidden="true" />
             {/if}
           </button>
         {/if}
@@ -122,7 +122,7 @@
         disabled={disabled || !sort}
         onclick={() => onSortChange?.(null)}
       >
-        <RotateCcw size={13} aria-hidden="true" />
+        <RotateCcw size={16} aria-hidden="true" />
         <span>{message("next.table.resetOrder")}</span>
       </button>
     {/if}
@@ -144,7 +144,7 @@
 </div>
 
 {#if emptyFiltered}
-  <div class="sheet sheet-pad table-filter-empty" role="status">
+  <div class="table-filter-empty" role="status">
     <p>{noMatchesMessage}</p>
     <button type="button" class="ui-button" data-size="small" onclick={onClearFilters}>
       {message("next.table.clearFilters")}
@@ -184,6 +184,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--sp-2) var(--sp-4);
+    padding-block: var(--sp-3);
   }
   .table-filter-empty p {
     margin: 0;

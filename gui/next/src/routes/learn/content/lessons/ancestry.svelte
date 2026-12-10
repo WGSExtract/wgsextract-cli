@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { taskHref, toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
@@ -209,10 +210,10 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.ancestry.try-it")} />
   <p>
     {message("next.ui.routes.ancestry.choose-your-file-in")}
-    <a class="v2-link" href="/next/ancestry">{message("next.ui.routes.ancestry.ancestry-lineage")}</a>{message(
+    <a class="v2-link" href={taskHref("haplogroups")}>{message("next.ui.routes.ancestry.ancestry-lineage")}</a>{message(
       "next.ui.routes.ancestry.or-open"
     )}
-    <a class="v2-link" href="/next/tools/relatedness">{message("next.ui.routes.ancestry.relatedness")}</a>
+    <a class="v2-link" href={toolTaskHref("relatedness")}>{message("next.ui.routes.ancestry.relatedness")}</a>
     {message("next.ui.routes.ancestry.to-compare-local-files")}
   </p>
   <h2>{message("next.ui.routes.ancestry.key-terms")}</h2>

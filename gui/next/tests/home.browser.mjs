@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser as openBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
@@ -18,77 +19,75 @@ const fileId = "b".repeat(64);
 const personPage = `/next/people/${slugFor(personId)}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-test(
-  "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
-  { timeout: 90_000 },
-  async (t) => {
-    const url = await startPreview(t);
-    const browser = await openBrowser(t);
-    const alignment = {
-      id: fileId,
-      name: "fixture.cram",
-      location: fixtureLocation,
-      kind: "CRAM",
-      size_bytes: 4096,
-      status: "ready",
-      build: "GRCh38",
-      coverage: {
-        job_id: "mobile-coverage",
-        scope: "whole_file",
-        sampled: true,
-        mean_depth: 32,
-        chromosomes: [
-          ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
-          { name: "chrM", depth: 1150 },
-        ],
-      },
-    };
-    const job = {
-      id: "mobile-running",
-      op: "info/coverage-sample",
-      status: "running",
-      created: "2026-12-05T15:00:00Z",
-      started: "2026-12-05T15:02:00Z",
-    };
-    const coverageJob = {
-      ...job,
-      id: alignment.coverage.job_id,
-      status: "succeeded",
-      result: { metrics: {}, outputs: [] },
-    };
-    const routes = [
-      ["", "Library"],
-      [`people/${slugFor(personId)}`, "Ada Lovelace"],
-      ["add", "Add files"],
-      ["jobs", "Jobs"],
-      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
-      ["tools", "All tools"],
-      [`tools/coverage/${slugFor(personId)}/${slugFor(fileId)}`, "All tools"],
-      [`ancestry/${slugFor(personId)}`, /^Ancestry and lineage/],
-      [`dna-test/${slugFor(personId)}`, /^Microarray files/],
-      [`convert/${slugFor(personId)}`, /^Convert/],
-      ["references/genomes", "Reference genomes"],
-      ["references/data", "Reference data"],
-      ["references/examples", /datasets/i],
-      ["settings", "Settings"],
-      ["tools/programs", "Tools"],
-      ["setup", "Welcome to WGS Extract"],
-      ["learn", "Understand your genome"],
-      ["learn/glossary", "Glossary", 2],
-      ["viewer", "Genome viewer"],
-      ["phone", "Phone access"],
-    ];
+test("#2009: the New UI fits touch viewports and keeps navigation keyboard accessible", async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const alignment = {
+    id: fileId,
+    name: "fixture.cram",
+    location: fixtureLocation,
+    kind: "CRAM",
+    size_bytes: 4096,
+    status: "ready",
+    build: "GRCh38",
+    coverage: {
+      job_id: "mobile-coverage",
+      scope: "whole_file",
+      sampled: true,
+      mean_depth: 32,
+      chromosomes: [
+        ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
+        { name: "chrM", depth: 1150 },
+      ],
+    },
+  };
+  const job = {
+    id: "mobile-running",
+    op: "info/coverage-sample",
+    status: "running",
+    created: "2026-12-05T15:00:00Z",
+    started: "2026-12-05T15:02:00Z",
+  };
+  const coverageJob = {
+    ...job,
+    id: alignment.coverage.job_id,
+    status: "succeeded",
+    result: { metrics: {}, outputs: [] },
+  };
+  const routes = [
+    ["", "Library"],
+    [`people/${slugFor(personId)}`, "Ada Lovelace"],
+    ["add", "Add files"],
+    ["jobs", "Jobs"],
+    [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+    ["tasks", "Tasks"],
+    [`task/check/${slugFor(personId)}/${slugFor(fileId)}?tool=coverage`, "Check a genome file"],
+    [`task/haplogroups/${slugFor(personId)}`, /^Ancestry and lineage/],
+    [`task/microarray/${slugFor(personId)}`, /^Microarray files/],
+    [`task/convert/${slugFor(personId)}`, /^Convert/],
+    ["references/genomes", "Reference genomes"],
+    ["references/data", "Reference data"],
+    ["references/examples", /datasets/i],
+    ["settings", "Settings"],
+    ["programs", "Installed programs"],
+    ["setup", "Welcome to WGS Extract"],
+    ["learn", "Understand your genome"],
+    ["learn/glossary", "Glossary", 2],
+    ["viewer", "Genome viewer"],
+    ["phone", "Phone access"],
+  ];
 
-    async function assertTapTarget(locator) {
-      await locator.waitFor();
-      assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
-    }
+  async function assertTapTarget(locator) {
+    await locator.waitFor();
+    assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+  }
 
-    for (const [width, height] of [
-      [375, 812],
-      [414, 896],
-      [768, 1024],
-    ]) {
+  for (const [width, height] of [
+    [375, 812],
+    [414, 896],
+    [768, 1024],
+  ]) {
+    await t.test(`${width} × ${height}`, { timeout: 60_000 }, async () => {
       const page = await browser.newPage({
         viewport: { width, height },
         isMobile: true,
@@ -177,7 +176,7 @@ test(
             await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
             await page.keyboard.press("Escape");
           }
-          if (hash.startsWith("tools/coverage/")) {
+          if (hash.startsWith("task/check/")) {
             await main.getByRole("heading", { name: "Before you run" }).waitFor();
             await main
               .getByRole("region", { name: "Source" })
@@ -200,9 +199,9 @@ test(
       } finally {
         await page.close();
       }
-    }
+    });
   }
-);
+});
 
 test(
   "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
@@ -311,18 +310,22 @@ test(
     for (const name of ["Alex", "Gordon", "Reginald"]) await page.getByRole("checkbox", { name }).check();
     await page.getByRole("button", { name: "Review batch" }).click();
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
-    await confirm.getByText("gordon.cram").waitFor();
-    await confirm.getByText("30 bytes").waitFor();
-    await confirm.getByText("3 unknown").first().waitFor();
+    await confirm.getByText("gordon.cram").waitFor(); // locator-guard: dynamic — fixture filename
+    await confirm.getByText("30 bytes").waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+    await confirm.getByText("Up to 3 hr").waitFor();
+    assert.equal(await confirm.getByText(/unknown/i).count(), 0);
     assert.equal(jobs.length, 0);
-    await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+    await confirm.getByRole("button", { name: "Start 3 jobs" }).click(); // locator-guard: dynamic — fixture batch count
     await confirm.waitFor({ state: "hidden" });
-    await page.getByRole("link", { name: /Quick coverage estimate 1 of 3/ }).waitFor();
-    await page.getByText("Batch results · 0 of 3 finished").click();
+    const batchBar = page.getByRole("progressbar", { name: /Quick coverage estimate 1 of 3/ });
+    await batchBar.waitFor();
+    assert.equal(await batchBar.count(), 1);
+    assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
+    await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
     await page.clock.fastForward(5_000);
-    await page.getByText("Batch results · 3 of 3 finished").waitFor();
+    await page.getByText("Batch results · 3 of 3 finished").waitFor(); // locator-guard: dynamic — fixture batch count
     await page.getByText("27.1× mean depth", { exact: true }).first().waitFor();
     const links = await page
       .getByRole("link", { name: "View result", exact: true })
@@ -336,11 +339,11 @@ test(
     assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
     await page.getByRole("button", { name: "Review batch" }).click();
     await confirm.getByText("Skipped · 3 with current results").waitFor();
-    assert.equal(await confirm.getByRole("button", { name: "Start 0 jobs" }).isDisabled(), true);
+    assert.equal(await confirm.getByRole("button", { name: "Start 0 jobs" }).isDisabled(), true); // locator-guard: dynamic — fixture batch count
     await page.keyboard.press("Escape");
     await page.getByRole("checkbox", { name: "Run again anyway" }).check();
     await page.getByRole("button", { name: "Review batch" }).click();
-    await confirm.getByRole("button", { name: "Start 3 jobs" }).waitFor();
+    await confirm.getByRole("button", { name: "Start 3 jobs" }).waitFor(); // locator-guard: dynamic — fixture batch count
     await assertMainFits(page);
   }
 );
@@ -450,7 +453,7 @@ for (const cancel of [false, true])
       const disclosure = await confirm.getByText(/Allow this batch/).innerText();
       assert.match(disclosure, new RegExp(`${panel} from ${origin}`));
       assert.match(disclosure, /\/fixture\/reference.*120 bytes.*Network mode is Low/);
-      const start = confirm.getByRole("button", { name: "Start 2 jobs" });
+      const start = confirm.getByRole("button", { name: "Start 2 jobs" }); // locator-guard: dynamic — fixture batch count
       assert.equal(await start.isDisabled(), true);
       assert.equal(downloads + jobs.length, 0);
       await approval.check();
@@ -461,11 +464,11 @@ for (const cancel of [false, true])
         await page.getByRole("button", { name: "Cancel remaining" }).click();
         transferAccepted.resolve();
         await transferStopped.promise;
-        await page.getByText("Batch results · 0 of 2 finished").click();
-        await page.getByText("Gordon · Cancelled").waitFor();
+        await page.getByText("Batch results · 0 of 2 finished").click(); // locator-guard: dynamic — fixture batch count
+        await page.getByText("Gordon · Cancelled").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
         assert.equal(jobs.length, 0);
       } else {
-        await page.getByText("Batch results · 2 of 2 finished").waitFor();
+        await page.getByText("Batch results · 2 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
       }
       assert.equal(downloads, 1);
     }
@@ -541,11 +544,11 @@ test(
     await page.getByLabel("Analysis", { exact: true }).selectOption(op);
     await page.getByRole("button", { name: "Select all", exact: true }).click();
     await page.getByRole("button", { name: "Review batch" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Start 3 jobs" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Start 3 jobs" }).click(); // locator-guard: dynamic — fixture batch count
     await thirdCheck.promise;
     await page.getByRole("button", { name: "Cancel remaining" }).click();
     finishCheck.resolve();
-    await page.getByText("Batch results · 0 of 3 finished").click();
+    await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
     for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Cancelled`, { exact: true }).waitFor();
     assert.equal(jobs.length, 2);
   }
@@ -647,17 +650,17 @@ for (const reload of [false, true])
       const review = page.getByRole("button", { name: "Review batch" });
       const confirm = page.getByRole("dialog");
       await review.click();
-      await confirm.getByText("Missing local analysis data: Yleaf prediction tables.").waitFor();
-      await confirm.getByRole("button", { name: "Start 2 jobs" }).waitFor();
+      await confirm.getByText("Missing local analysis data: Yleaf prediction tables.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+      await confirm.getByRole("button", { name: "Start 2 jobs" }).waitFor(); // locator-guard: dynamic — fixture batch count
       await confirm.getByRole("button", { name: "Cancel" }).click();
       preflightMissing = false;
       await review.click();
       const queuedSnapshot = page.waitForResponse(
         (response) => response.url() === `${url}/api/next/jobs?detail=1` && jobs.length === 3
       );
-      await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+      await confirm.getByRole("button", { name: "Start 3 jobs" }).click(); // locator-guard: dynamic — fixture batch count
       await queuedSnapshot;
-      await page.getByText("Batch results · 0 of 3 finished").click();
+      await page.getByText("Batch results · 0 of 3 finished").click(); // locator-guard: dynamic — fixture batch count
       await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
       for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
       if (reload) {
@@ -677,7 +680,7 @@ for (const reload of [false, true])
         const updatedSnapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
         await page.clock.fastForward(5_000);
         await updatedSnapshot;
-        await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor();
+        await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
       }
       assert.equal(jobs.length, 3);
     }
@@ -759,48 +762,50 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await quick.waitFor();
   const scoped = page
     .getByRole("row")
-    .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
+    .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }) // locator-guard: dynamic — fixture person name
     .getByRole("button", { name: "Fix 1 quick one" });
   await scoped.focus();
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("dialog", { name: "Make Library indexes" });
-  await confirm.getByRole("button", { name: "Start 1 job" }).waitFor();
-  assert.equal(await confirm.getByText("failed.vcf.gz").count(), 0);
+  await confirm.getByRole("button", { name: "Start 1 job" }).waitFor(); // locator-guard: dynamic — fixture batch count
+  assert.equal(await confirm.getByText("failed.vcf.gz").count(), 0); // locator-guard: dynamic — fixture filename
   await page.keyboard.press("Escape");
   await scoped.and(page.locator(":focus")).waitFor();
 
   await quick.focus();
   await page.keyboard.press("Enter");
-  const startBatch = confirm.getByRole("button", { name: "Start 2 jobs" });
+  const startBatch = confirm.getByRole("button", { name: "Start 2 jobs" }); // locator-guard: dynamic — fixture batch count
   await startBatch.waitFor();
-  await confirm.getByText("Nothing to fix · 1 with ready source files").waitFor();
-  await confirm.getByText("2 need a decision").click();
-  await confirm.getByText("The file's folder isn't writable.").waitFor();
-  await confirm.getByText("The BGZF end marker is missing.").waitFor();
+  await confirm.getByText("Nothing to fix · 1 with ready source files").waitFor(); // locator-guard: dynamic — composed fixture counts
+  await confirm.getByText("2 need a decision").click(); // locator-guard: dynamic — fixture-derived count
+  await confirm.getByText("The file's folder isn't writable.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+  await confirm.getByText("The BGZF end marker is missing.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   assert.equal(diagnoses, 0);
   assert.equal(jobs.length, 0);
   await startBatch.focus();
   await page.keyboard.press("Enter");
   await confirm.waitFor({ state: "hidden" });
-  await page.getByRole("link", { name: "Indexing 1 of 2" }).waitFor();
-  await page.getByRole("progressbar", { name: "Indexing 1 of 2" }).last().waitFor();
-  await page.getByText("Batch results · 0 of 2 finished").waitFor();
-  await page.getByText("Batch results · 0 of 2 finished").click();
+  const batchBar = page.getByRole("progressbar", { name: "Indexing 1 of 2" }); // locator-guard: dynamic — fixture-derived count
+  await batchBar.waitFor();
+  assert.equal(await batchBar.count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "WGS Extract" }).locator("a.batch-live").count(), 0);
+  await page.getByText("Batch results · 0 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
+  await page.getByText("Batch results · 0 of 2 finished").click(); // locator-guard: dynamic — fixture batch count
   await page.getByRole("link", { name: "View job" }).nth(1).waitFor();
   finished = true;
   jobs[0].status = "succeeded";
   jobs[1].status = "failed";
   jobs[1].error = { message: "Positions are out of order." };
-  await page.getByText("Batch results · 1 of 2 finished").waitFor();
+  await page.getByText("Batch results · 1 of 2 finished").waitFor(); // locator-guard: dynamic — fixture batch count
   const failure = page.getByRole("listitem").filter({ hasText: "Positions are out of order." });
   await failure.getByRole("button", { name: "Review fix" }).click();
   const review = page.getByRole("dialog", { name: "Review fix" });
-  await review.getByText("Positions are out of order.").waitFor();
+  await review.getByText("Positions are out of order.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   await review.getByRole("button", { name: "Review missing index…" }).waitFor();
   await review.getByRole("button", { name: "Close" }).click();
   await page
     .getByRole("row")
-    .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
+    .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }) // locator-guard: dynamic — fixture person name
     .getByText("2 files need a fix", { exact: true })
     .waitFor();
   await page.getByText("All files", { exact: true }).click();
@@ -810,7 +815,7 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
   await review.getByText("This variant file may be incomplete or damaged", { exact: true }).waitFor();
   await review.getByText("Technical details", { exact: true }).click();
-  await review.getByText("The last record is at 5:20.", { exact: false }).waitFor();
+  await review.getByText("The last record is at 5:20.", { exact: false }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   assert.equal(diagnoses, 1);
   await review.getByRole("button", { name: "Close" }).click();
   await assertMainFits(page);
@@ -877,7 +882,7 @@ test(
     await review.getByRole("button", { name: "Review compressed copy…" }).click();
     const confirmation = page.getByRole("dialog", { name: "Make a compressed copy?" });
     await confirmation.getByText(/Estimated disk space for the copy and index/).waitFor();
-    await confirmation.getByText(/original isn’t changed or uploaded/).waitFor();
+    await confirmation.getByText(/original isn’t changed\./).waitFor();
     await mkdir(output, { recursive: true });
     await page.screenshot({ path: `${output}large-vcf-recovery-${browser.browserType().name()}.png` });
     assert.equal(jobs.length, 0);
@@ -954,8 +959,8 @@ test(
     const quick = page.locator(".library-notice").getByRole("button", { name: "Fix 1 quick one" });
     const sheet = page.getByRole("dialog", { name: "Make Library indexes" });
     await quick.click();
-    await sheet.getByRole("button", { name: "Start 1 job" }).click();
-    const batchResults = page.getByText("Batch results · 0 of 1 finished");
+    await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
+    const batchResults = page.getByText("Batch results · 0 of 1 finished"); // locator-guard: dynamic — fixture batch count
     await batchResults.click();
     await page.getByText("Submission unconfirmed", { exact: false }).waitFor();
     await quick.waitFor({ state: "hidden" });
@@ -969,8 +974,8 @@ test(
       finished: "2099-01-01",
     });
     await quick.click();
-    await sheet.getByText("second.vcf.gz").waitFor();
-    await sheet.getByRole("button", { name: "Start 1 job" }).click();
+    await sheet.getByText("second.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
+    await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
     await page
       .getByRole("listitem")
       .filter({ hasText: "second.vcf.gz" })
@@ -978,7 +983,7 @@ test(
       .waitFor();
     const retry = page.getByRole("button", { name: "Retry submission" });
     await retry.click();
-    await page.getByRole("listitem").filter({ hasText: "original.vcf.gz" }).getByText("Ada · Running").waitFor();
+    await page.getByRole("listitem").filter({ hasText: "original.vcf.gz" }).getByText("Ada · Running").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
     assert.deepEqual(
       attempts.map(({ input }) => input),
       ["/fixture/a.vcf.gz", "/fixture/b.vcf.gz", "/fixture/a.vcf.gz"]
@@ -993,7 +998,7 @@ test(
     const original = jobs.find(({ id }) => id === attempts[0].id);
     original.status = "failed";
     original.error = { message: "The old copy had unsorted positions." };
-    await page.getByText("The old copy had unsorted positions.").waitFor();
+    await page.getByText("The old copy had unsorted positions.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     await quick.waitFor();
     assert.equal(streams, 0);
   }
@@ -1065,10 +1070,10 @@ test(
     const sheet = page.getByRole("dialog", { name: "Fix Library files" });
     await sheet.getByText("calls.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
     await sheet.getByText("other.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
-    await sheet.getByRole("button", { name: "Start 2 jobs" }).click();
+    await sheet.getByRole("button", { name: "Start 2 jobs" }).click(); // locator-guard: dynamic — fixture batch count
     const library = page.getByRole("table", { name: "Library", exact: true });
-    const adaRow = library.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) });
-    await adaRow.getByText("4 VCF", { exact: true }).waitFor();
+    const adaRow = library.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }); // locator-guard: dynamic — fixture person name
+    await adaRow.getByText("4 VCF", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await page.getByText("2 files can’t be used yet", { exact: true }).waitFor();
     await page.getByText("All files", { exact: true }).click();
     for (const original of ["calls.vcf", "other.vcf"]) {
@@ -1079,14 +1084,14 @@ test(
     }
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
-    await review.getByText("This file is empty (0 bytes).").waitFor();
+    await review.getByText("This file is empty (0 bytes).").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     await review.getByRole("button", { name: "Hide from Library" }).waitFor();
     await review.getByRole("button", { name: "Close" }).click();
     await review.waitFor({ state: "detached" });
-    const grouped = page.getByRole("row").filter({ has: page.getByText("already.vcf", { exact: true }) });
+    const grouped = page.getByRole("row").filter({ has: page.getByText("already.vcf", { exact: true }) }); // locator-guard: dynamic — fixture filename
     await grouped.getByLabel("Actions for already.vcf").click();
     await grouped.getByRole("button", { name: "Review fix" }).click();
-    await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor();
+    await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await review.getByRole("button", { name: "Review missing index…" }).waitFor();
   }
 );
@@ -1196,15 +1201,15 @@ test(
     await page.locator(".library-notice").getByRole("button", { name: "Fix 1 quick one" }).click();
     const sheet = page.getByRole("dialog", { name: "Fix Library files" });
     await sheet.getByText("unsorted_sorted.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
-    await sheet.getByRole("button", { name: "Start 1 job" }).click();
+    await sheet.getByRole("button", { name: "Start 1 job" }).click(); // locator-guard: dynamic — fixture batch count
     const library = page.getByRole("table", { name: "Library", exact: true });
     await library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
-      .getByText("2 VCF", { exact: true })
+      .filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }) // locator-guard: dynamic — fixture person name
+      .getByText("2 VCF", { exact: true }) // locator-guard: dynamic — formatted fixture measurement or count
       .waitFor();
-    await library.getByRole("link", { name: "Ada", exact: true }).click();
-    await page.getByRole("listitem").getByText("unsorted_sorted.vcf.gz", { exact: true }).waitFor();
+    await library.getByRole("link", { name: "Ada", exact: true }).click(); // locator-guard: dynamic — fixture person name
+    await page.getByRole("listitem").getByText("unsorted_sorted.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].op, "vcf/sort");
   }
@@ -1229,16 +1234,16 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/tools/realign`, { waitUntil: "domcontentloaded" });
-    await page.getByText("Aligner and resources", { exact: true }).click();
+    await page.goto(`${url}/next/task/align`, { waitUntil: "domcontentloaded" });
+    await page.getByText("All options", { exact: true }).click();
     const folder = page.getByRole("textbox", { name: "Output folder" });
     await folder.fill("/fixtures/output");
-    await page.getByText("Realigned BAM or CRAM · /fixtures/output", { exact: true }).waitFor();
+    await page.getByText("Realigned BAM or CRAM · /fixtures/output", { exact: true }).waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
 
-    await page.goto(`${url}/next/tools/realign?receipt=fixture-middot`);
+    await page.goto(`${url}/next/task/align?receipt=fixture-middot`);
     const receipt = page.getByRole("region", { name: "Job receipt" });
     await receipt.getByRole("status").getByText("Failed", { exact: true }).waitFor();
-    await receipt.getByText("Output folder unavailable", { exact: true }).waitFor();
+    await receipt.getByText("Output folder unavailable", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   }
 );
 
@@ -1251,7 +1256,7 @@ test(
     const page = await browser.newPage();
     await page.goto(`${url}/next/`);
     const main = page.getByRole("main");
-    await page.getByRole("link", { name: "All tools", exact: true }).click();
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await main.and(page.locator(":focus")).waitFor();
     assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
 
@@ -1291,8 +1296,8 @@ test("#1993: compact desktop Library keeps filenames and actions on screen", asy
   );
   await page.goto(`${url}/next/`);
   const library = page.getByRole("table", { name: "Library", exact: true });
-  await library.getByRole("link", { name: "Sample A", exact: true }).waitFor();
-  await library.getByText("1 BAM", { exact: true }).waitFor();
+  await library.getByRole("link", { name: "Sample A", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  await library.getByText("1 BAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   assert.equal(await library.getByText(name, { exact: true }).count(), 0);
   await assertMainFits(page);
   await page.getByText("All files", { exact: true }).click();
@@ -1356,12 +1361,13 @@ test(
         }),
       { times: 1 }
     );
-    await page.goto(`${url}/next/tools`);
-    const catalog = page.getByRole("navigation", { name: "Tool catalog" });
-    await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
-    await page.getByLabel("Find a tool").fill("bwa");
-    assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
-    await page.getByLabel("Find a tool").clear();
+    await page.goto(`${url}/next/tasks`);
+    const tasks = page.getByRole("main");
+    await tasks.getByRole("link", { name: /^Unsort, unindex or compress/ }).waitFor();
+    await page.getByLabel("Find a task").fill("bwa");
+    assert.equal(await tasks.getByRole("link", { name: /^Unsort, unindex or compress/ }).count(), 0);
+    await tasks.getByRole("link", { name: /^Align to a reference/ }).click();
+    await page.waitForURL(/\/next\/task\/align$/);
     const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
     await mkdir(toolOutput, { recursive: true });
     const input = page.getByRole("textbox", { name: /^Input(?: file)?$/i });
@@ -1370,12 +1376,12 @@ test(
     } catch (error) {
       throw new Error(await page.locator("article").ariaSnapshot(), { cause: error });
     }
-    await page.getByText("Reference unavailable.").waitFor();
+    await page.getByText("Reference unavailable.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
     assert.equal(submissions.length, 0);
     await page.getByRole("button", { name: "Recheck" }).click();
-    await page.getByText(/Preflight checks passed/).waitFor();
-    await page.getByText("Preflight details", { exact: true }).click();
+    await page.getByText(/Input checks passed/).waitFor();
+    await page.getByText("Check details", { exact: true }).click();
     await page.getByText(/GPU: Metal/).waitFor();
     await page.getByRole("main").evaluate((main) => {
       main.scrollTop = 0;
@@ -1447,13 +1453,13 @@ test(
           },
         })
       );
-      await page.goto(`${url}/next/tools/${slug}`);
+      await page.goto(`${url}${toolTaskHref(slug)}`);
       await page.getByRole("button", { name: `Browse for ${label}`, exact: true }).click();
       const picker = page.getByRole("dialog");
       assert.equal(await picker.getByRole("button", { name: "Installed references" }).count(), 0);
-      await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+      await picker.getByRole("button", { name: "Allowed", exact: true }).click(); // locator-guard: dynamic — fixture directory name
       await picker.getByRole("button", { name: "Use this folder" }).waitFor();
-      assert.equal(await picker.getByRole("button", { name: "reads.bam" }).count(), 0);
+      assert.equal(await picker.getByRole("button", { name: "reads.bam" }).count(), 0); // locator-guard: dynamic — fixture filename
       await picker.getByRole("button", { name: "Use this folder" }).click();
       assert.equal(await page.getByRole("textbox", { name: label, exact: true }).inputValue(), "/fixture/allowed");
     }
@@ -1511,13 +1517,13 @@ test(
           },
         })
       );
-      await page.goto(`${url}/next/tools/${slug}`);
+      await page.goto(`${url}${toolTaskHref(slug)}`);
       const picker = page.getByRole("dialog");
       await page
         .getByRole("button", { name: `${field === "ref" ? "Choose" : "Browse for"} ${label}`, exact: true })
         .click();
       if (field === "ref") await picker.getByRole("button", { name: "Allowed folders" }).click();
-      await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+      await picker.getByRole("button", { name: "Allowed", exact: true }).click(); // locator-guard: dynamic — fixture directory name
       const filename = picker.getByRole("textbox", { name: "File name" });
       await filename.fill("../outside");
       const useName = picker.getByRole("button", { name: "Use this file name" });
@@ -1532,10 +1538,10 @@ test(
     }
     await page.getByRole("button", { name: "Browse for Read 1" }).click();
     const picker = page.getByRole("dialog");
-    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
-    await picker.getByRole("button", { name: "reads.fq" }).waitFor();
-    assert.equal(await picker.getByRole("button", { name: "calls.vcf" }).count(), 0);
-    await picker.getByRole("button", { name: "reads.bam" }).click();
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click(); // locator-guard: dynamic — fixture directory name
+    await picker.getByRole("button", { name: "reads.fq" }).waitFor(); // locator-guard: dynamic — fixture filename
+    assert.equal(await picker.getByRole("button", { name: "calls.vcf" }).count(), 0); // locator-guard: dynamic — fixture filename
+    await picker.getByRole("button", { name: "reads.bam" }).click(); // locator-guard: dynamic — fixture filename
     assert.equal(
       await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(),
       `${folder.absolute}/reads.bam`
@@ -1586,7 +1592,7 @@ test(
       const ready = Boolean(params.input) !== Boolean(params.vcf_input);
       return route.fulfill({ json: { ready, diagnostics: [], steps: [], uncertainty: [] } });
     });
-    await page.goto(`${url}/next/tools/impute`);
+    await page.goto(`${url}/next/task/impute?tool=impute`);
     const readsInput = page.getByRole("textbox", { name: "Aligned reads" });
     const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
     await readsInput.fill("/fixture/manual.bam");
@@ -1595,7 +1601,7 @@ test(
     assert.equal(await readsInput.inputValue(), "");
     assert.equal(await vcfInput.inputValue(), calls);
     await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
 
     const sample = page.getByRole("textbox", { name: "Sample name" });
     await sample.fill("Sample");
@@ -1629,7 +1635,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
       },
     })
   );
-  await page.goto(`${url}/next/tools/y-haplogroup`);
+  await page.goto(`${url}/next/task/haplogroups?tool=y-haplogroup`);
   const named = page.getByRole("textbox", { name: "Reference tree" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
@@ -1646,7 +1652,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
 });
 
 test(
-  "#2089: choosing a coverage mode clears the other and limits schema help to More options",
+  "#2089/#2282: choosing a coverage mode clears the other and uses catalog help instead of raw schema descriptions",
   { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -1676,11 +1682,12 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/coverage`);
+    await page.goto(`${url}/next/task/check?tool=coverage`);
     await page.getByText(/Choose the format of the depth bands or target table/).waitFor();
     assert.equal(await page.getByText("File format for saved coverage summaries.").count(), 0);
-    await page.getByText("More options", { exact: true }).click();
-    await page.getByText("Report whether the existing coverage reports are current.").waitFor();
+    await page.getByText("All options", { exact: true }).click();
+    await page.getByText("Check whether saved depth-band reports are newer than the input.").waitFor();
+    assert.equal(await page.getByText("Report whether the existing coverage reports are current.").count(), 0); // locator-guard: dynamic — assert fixture schema help stays hidden
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
     const bands = page.getByRole("checkbox", { name: "Depth bands" });
     const targets = page.getByRole("textbox", { name: "Target regions (BED)" });
@@ -1725,7 +1732,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/region`);
+    await page.goto(`${url}/next/task/extract`);
     const radio = (name) => page.getByRole("radio", { name, exact: true });
     const input = (name) => page.getByRole("textbox", { name, exact: true });
     await input("Input file").fill("/fixture/reads.bam");
@@ -1777,7 +1784,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByText("BED panel", { exact: true }).click();
     const bed = page.getByRole("textbox", { name: "BED panel", exact: true });
@@ -1787,7 +1794,7 @@ test(
       );
       await edit();
       const { params } = (await request).postDataJSON();
-      await page.getByText(/Preflight checks passed/).waitFor();
+      await page.getByText(/Input checks passed/).waitFor();
       return params;
     };
     assert.equal((await check(() => bed.fill("/fixture/targets.bed"))).bed, "/fixture/targets.bed");
@@ -1843,10 +1850,10 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
       },
     })
   );
-  await page.goto(`${url}/next/tools/vep`);
+  await page.goto(`${url}/next/task/annotate?tool=vep`);
   await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
   const readiness = page.getByRole("region", { name: "Local reference data" });
-  await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor();
+  await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   assert.equal(await readiness.getByText(/No matching cache|116_GRCh38/).count(), 0);
 });
 
@@ -1879,9 +1886,9 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/deepvariant`);
+    await page.goto(`${url}/next/task/variants?tool=deepvariant`);
     await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     assert.equal(await button("Start DeepVariant").isEnabled(), true);
     await page.getByRole("radio", { name: "Whole genome" }).focus();
     await page.keyboard.press("ArrowRight");
@@ -1889,11 +1896,11 @@ test(
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
     await page.getByText("Enter at least one chromosome.").waitFor();
     await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     await page.getByText("Type it", { exact: true }).click();
     assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
-    await page.goto(`${url}/next/tools/region`);
+    await page.goto(`${url}/next/task/extract`);
     await page.getByText("A gene", { exact: true }).click();
     assert.equal(await page.getByRole("radio", { name: "Whole genome" }).count(), 0);
     await button("Check inputs").click();
@@ -1937,12 +1944,12 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/annotation-chain`);
+    await page.goto(`${url}/next/task/annotation-chain`);
     await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
     await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
     await button("Move REVEL earlier").click();
     assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
-    await page.getByText(/Preflight checks passed/).waitFor();
+    await page.getByText(/Input checks passed/).waitFor();
     const submission = () =>
       page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
     const dryRun = submission();
@@ -2006,7 +2013,7 @@ test(
     await page.route("**/v1/estimate", (route) =>
       route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } })
     );
-    await page.goto(`${url}/next/tools/trio`);
+    await page.goto(`${url}/next/task/trio`);
     await page.getByRole("combobox", { name: "Child", exact: true }).selectOption("joint");
     await page.getByRole("button", { name: "Use child’s VCF for all three" }).click();
     assert.equal(await page.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "joint");
@@ -2310,18 +2317,18 @@ test(
     });
     const document = await page.goto(`${url}/next/`);
     assert.ok(!(await document.text()).includes(token));
-    await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor();
-    await page.getByText("2 GB of genome files", { exact: true }).waitFor();
-    await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor();
+    await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+    await page.getByText("2 GB of genome files", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture total
+    await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture disk measurements
     disk.free_bytes = 2e9;
     disk.reserved_bytes = null;
     await page
-      .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true })
+      .getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }) // locator-guard: dynamic — composed fixture disk measurements
       .waitFor();
     await page.goto(`${url}${personPage}`);
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-    await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor();
-    await page.getByRole("listitem").getByText("2 GB", { exact: true }).waitFor();
+    await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("2 GB", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(await page.getByRole("button", { name: "Rename, notes, remove" }).count(), 0);
     people.length = 0;
     await page.goto(`${url}/next/`);
@@ -2360,8 +2367,8 @@ test(
     await page.getByRole("button", { name: "Choose files", exact: true }).click();
     await page.getByRole("alert").waitFor();
     await page.getByRole("button", { name: "Try again" }).click();
-    await page.getByRole("button", { name: "Fixture folder" }).click();
-    await page.getByRole("button", { name: "new.vcf" }).click();
+    await page.getByRole("button", { name: "Fixture folder" }).click(); // locator-guard: dynamic — fixture directory name
+    await page.getByRole("button", { name: "new.vcf" }).click(); // locator-guard: dynamic — fixture filename
     await page.getByRole("button", { name: "Review files" }).click();
     await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
     assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
@@ -2403,7 +2410,7 @@ test(
     hold.resolve();
     await routeFinished.promise;
     await page.getByRole("button", { name: "Compare locally" }).click();
-    await page.getByText("875 shared sites", { exact: false }).waitFor();
+    await page.getByText("875 shared sites", { exact: false }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
     const choice = page.getByRole("button", { name: "Choose Example Sample" });
     await choice.click();
@@ -2422,7 +2429,7 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     await page.getByRole("link", { name: "Open Example Sample" }).click();
     await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
+    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -2434,7 +2441,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   await page.goto(`${url}/next/`);
   await page.locator("main").getByRole("link", { name: "Add files" }).click();
   await page.getByRole("button", { name: "Choose a folder", exact: true }).click();
-  await page.getByRole("button", { name: "Fixture folder" }).click();
+  await page.getByRole("button", { name: "Fixture folder" }).click(); // locator-guard: dynamic — fixture directory name
   await page.getByRole("button", { name: "Select files in this folder" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
   const row = (name) => page.getByRole("listitem").filter({ hasText: name });
@@ -2456,7 +2463,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   assert.equal(await row("more.vcf").getByLabel("Name of the new person").inputValue(), "Example New");
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await row("more.vcf").getByRole("link", { name: "Open Example New" }).click();
-  await page.getByRole("heading", { name: "Example New" }).waitFor();
+  await page.getByRole("heading", { name: "Example New" }).waitFor(); // locator-guard: dynamic — fixture person name
   assert.equal(await page.getByRole("row").filter({ hasText: "skip.fq" }).count(), 0);
 });
 
@@ -2505,10 +2512,10 @@ test(
     await page.getByRole("button", { name: "Add file", exact: true }).click();
     assert.deepEqual((await (await inventory).json()).unassigned, []);
     await page.getByRole("link", { name: "Open Bob", exact: true }).click();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
+    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.reload();
-    await page.getByRole("heading", { name: "Bob", exact: true }).waitFor();
-    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    await page.locator("main").getByText("new.vcf", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -2536,7 +2543,7 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   await review.getByText(pairName, { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
   await review.getByLabel("Whose is it?").selectOption({ label: "Bob" });
-  await page.getByRole("status").getByText("Add 1 item for Bob", { exact: true }).waitFor();
+  await page.getByRole("status").getByText("Add 1 item for Bob", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture count and person name
   await page
     .getByRole("status")
     .getByText(/Files still to add: 2/)
@@ -2554,8 +2561,8 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   assert.deepEqual(inventory.unassigned, []);
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Open Bob");
   await page.keyboard.press("Enter");
-  await page.getByRole("heading", { name: "Bob" }).waitFor();
-  await page.getByRole("link", { name: "Align reads" }).waitFor();
+  await page.getByRole("heading", { name: "Bob" }).waitFor(); // locator-guard: dynamic — fixture person name
+  await page.getByRole("link", { name: "Align to a reference" }).waitFor();
 });
 
 test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
@@ -2569,7 +2576,7 @@ test("#2091: Add gives a later FASTQ mate the person from the first mate’s rec
   await page.getByRole("button", { name: /reads_R1_001/ }).click();
   await button("Review files").click();
   const review = page.getByRole("region", { name: "Review files" });
-  await review.getByText("Fixture folder", { exact: false }).waitFor();
+  await review.getByText("Fixture folder", { exact: false }).waitFor(); // locator-guard: dynamic — fixture directory name
   await review.getByText("Not aligned yet", { exact: true }).waitFor();
   await review.getByLabel("Name of the new person").fill("Dana");
   await page.getByRole("status").getByText("Add 1 file for a new person", { exact: true }).waitFor();
@@ -2663,29 +2670,40 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const readsCard = page.getByRole("listitem").filter({ hasText: "reads.fq.gz" });
   await readsCard.getByText("Raw reads", { exact: true }).waitFor();
   await readsCard.getByText(/Analyses use fixture\.cram/).waitFor();
-  assert.equal(await page.getByText("Needs aligning").count(), 0);
-  const coverage = page.getByRole("link", { name: "Estimate coverage" });
+  assert.equal(await page.getByText("Needs aligning").count(), 0); // locator-guard: dynamic — assert obsolete copy stays absent
+  const coverage = page.getByRole("link", { name: "Check a genome file" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
-  assert.match(
-    await coverage.getAttribute("href"),
-    /^\/next\/tools\/coverage-sample\/example-sample-[0-9a-z]{6}\/fixture-cram-[0-9a-z]{6}$/
-  );
+  assert.match(await coverage.getAttribute("href"), /^\/next\/task\/check\/example-sample-[0-9a-z]{6}$/);
   await coverage.click();
+  await page
+    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("link", { name: "Quick coverage estimate", exact: true })
+    .click();
+  await page.waitForURL(/\/next\/task\/check\/example-sample-[0-9a-z]{6}\?tool=coverage-sample$/);
   await changeSource.click();
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
-  await page.goto(`${url}/next/tools/coverage-sample/${slugFor(personId)}/${slugFor(foreignId)}`);
+  await page.goto(`${url}/next/task/check/${slugFor(personId)}/${slugFor(foreignId)}?tool=coverage-sample`);
   await page.getByText("The linked file is not available for this operation.").waitFor();
   assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
-  await page.getByRole("link", { name: "Align reads" }).click();
+  await page.getByRole("link", { name: "More tasks for Example Sample", exact: true }).click();
+  await page.getByRole("link", { name: /^Align to a reference/ }).click();
+  await page.waitForURL(/\/next\/task\/align\/example-sample-[0-9a-z]{6}$/);
+  await page
+    .getByRole("navigation", { name: "Choose what to do" })
+    .getByRole("link", { name: "Align FASTQ", exact: true })
+    .click();
+  const read1 = page.getByRole("textbox", { name: "Read 1", exact: true });
+  assert.equal(await read1.inputValue(), "");
+  await page.goto(`${url}/next/task/align/${slugFor(personId)}/${slugFor(readsId)}?tool=align`);
   await changeSource.click();
-  assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
-  await page.goto(`${url}/next/ancestry/${slugFor(personId)}/${slugFor(fileId)}`);
+  assert.equal(await read1.inputValue(), readsPath);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
   await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
-  await page.goto(`${url}/next/ancestry/${slugFor(personId)}/${slugFor(fileId)}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
   const sample = page.getByRole("checkbox", { name: "Example Sample" });
   const other = page.getByRole("checkbox", { name: "Another person" });
@@ -2697,12 +2715,12 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const sourceParams = new URL(page.url()).searchParams.getAll("source");
   assert.equal(sourceParams.length, 1);
   assert.match(sourceParams[0], /^calls-vcf-gz-[0-9a-z]{6}$/);
-  await page.goto(`${url}/next/tools/relatedness/${slugFor(personId)}/${slugFor(foreignId)}`);
+  await page.goto(`${url}/next/task/relatives/${slugFor(personId)}/${slugFor(foreignId)}`);
   await page.getByText("A linked file is not available for this operation. Review the selection.").waitFor();
   await page.getByText("0 files selected", { exact: true }).waitFor();
   assert.equal(await other.isChecked(), false);
 
-  await page.goto(`${url}/next/tools/relatedness/${slugFor(personId)}/${slugFor(fileId)}`);
+  await page.goto(`${url}/next/task/relatives/${slugFor(personId)}/${slugFor(fileId)}`);
   const releaseLibrary = Promise.withResolvers();
   await page.unroute("**/v1/library");
   await page.route("**/v1/library", async (route) => {
@@ -2731,8 +2749,8 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   try {
     await page.getByRole("button", { name: "Add a file…" }).click();
     const picker = page.getByRole("dialog", { name: "Choose input file" });
-    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
-    await picker.getByRole("button", { name: "edited-before-library.bam" }).click();
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click(); // locator-guard: dynamic — fixture directory name
+    await picker.getByRole("button", { name: "edited-before-library.bam" }).click(); // locator-guard: dynamic — fixture filename
   } finally {
     releaseLibrary.resolve();
   }
@@ -2756,9 +2774,9 @@ test("#1992: library exposes readiness and person pages show only known results"
   );
   await page.goto(`${url}/next/`);
   const source = page.getByRole("row").filter({ hasText: "Example Sample" });
-  await source.getByText("1 CRAM", { exact: true }).waitFor();
+  await source.getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await source.getByText("GRCh38", { exact: true }).waitFor();
-  await source.getByText("≈ 30×", { exact: true }).waitFor();
+  await source.getByText("≈ 30×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
   await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
   await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
@@ -2771,7 +2789,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
-  await coverage.getByText("fixture.cram", { exact: true }).waitFor();
+  await coverage.getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   const filesHeading = await page.getByRole("heading", { name: "Files", exact: true }).elementHandle();
   assert.equal(
     await coverage.evaluate(
@@ -2782,13 +2800,13 @@ test("#1992: library exposes readiness and person pages show only known results"
     "Coverage sits above Files, like the other person sections"
   );
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
-  await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor();
+  await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
   await page
     .getByRole("row")
     .filter({ hasText: "dna-test.txt" })
     .getByText("Derived from: fixture.cram", { exact: true })
     .waitFor();
-  assert.equal(await page.getByRole("listitem").getByText("calls.vcf.gz", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("listitem").getByText("calls.vcf.gz", { exact: true }).count(), 0); // locator-guard: dynamic — fixture filename
   const result = page.getByRole("link", { name: "View result" });
   assert.equal(await result.getAttribute("href"), "/next/jobs/export-fixture");
   assert.equal(
@@ -2860,8 +2878,8 @@ test(
       })
     );
     await page.goto(`${url}/next/`);
-    const alice = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Alice", exact: true }) });
-    await alice.getByText("1 VCF · 1 microarray", { exact: true }).waitFor();
+    const alice = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Alice", exact: true }) }); // locator-guard: dynamic — fixture person name
+    await alice.getByText("1 VCF · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
     const navigation = page.getByRole("navigation", { name: "WGS Extract" });
     for (const name of ["Alice", "Bob"]) {
       await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
@@ -2942,14 +2960,14 @@ test(
     );
 
     await page.goto(`${url}/next/`);
-    const adaSummary = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) });
-    await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor();
-    await adaSummary.getByText("GRCh38 · GRCh37", { exact: true }).waitFor();
-    await adaSummary.getByText("33.6×", { exact: true }).waitFor();
+    const adaSummary = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) }); // locator-guard: dynamic — fixture person name
+    await adaSummary.getByText("2 CRAM · 1 BAM · 2 VCF · 1 gVCF · 2 FASTQ · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
+    await adaSummary.getByText("GRCh38 · GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
+    await adaSummary.getByText("33.6×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await adaSummary.getByText("1 file needs a fix", { exact: true }).waitFor();
     await page
       .getByRole("region", { name: "Not assigned", exact: true })
-      .getByText("other.bcf", { exact: true })
+      .getByText("other.bcf", { exact: true }) // locator-guard: dynamic — fixture filename
       .waitFor();
 
     for (const [hash, role] of [
@@ -2975,12 +2993,12 @@ test(
       ]) {
         const row = fileRow(name);
         await row.getByText(status, { exact: true }).waitFor();
-        await row.getByText("sample/input", { exact: true }).waitFor();
+        await row.getByText("sample/input", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
         assert.match((await row.locator(".file-metadata").textContent()).replace(/\s+/g, " "), facts);
         await row.getByLabel(`Actions for ${name}`, { exact: true }).waitFor();
       }
-      assert.equal(await page.getByText("reads.2.fq.gz", { exact: true }).count(), 0, "FASTQ mates share one row");
-      assert.equal(await page.getByText("original.vcf.gz", { exact: true }).count(), 0, "Copy stays with its source");
+      assert.equal(await page.getByText("reads.2.fq.gz", { exact: true }).count(), 0, "FASTQ mates share one row"); // locator-guard: dynamic — fixture filename
+      assert.equal(await page.getByText("original.vcf.gz", { exact: true }).count(), 0, "Copy stays with its source"); // locator-guard: dynamic — fixture filename
       assert.equal(await page.getByText(/not sequencing reads/i).count(), 0);
       await fileRow("original.vcf").getByRole("button", { name: "Open original.vcf.gz in genome viewer" }).waitFor();
 
@@ -2998,14 +3016,17 @@ test(
       assert.equal(await menu.evaluate((element) => element === document.activeElement), true);
       await menu.click();
       await merged.getByRole("button", { name: "Review fix" }).waitFor();
-      await merged.getByText("merged.vcf.gz", { exact: true }).click();
+      await merged.getByText("merged.vcf.gz", { exact: true }).click(); // locator-guard: dynamic — fixture filename
       await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
       await assertMainFits(page);
 
       if (role === "listitem") {
         const kit = fileRow("genotyping.txt").getByRole("link", { name: "Estimate Mixture", exact: true });
         await kit.focus();
-        assert.match(await kit.getAttribute("href"), /^\/next\/ancestry\/ada-[0-9a-z]{6}\/genotyping-txt-[0-9a-z]{6}$/);
+        assert.match(
+          await kit.getAttribute("href"),
+          /^\/next\/task\/haplogroups\/ada-[0-9a-z]{6}\/genotyping-txt-[0-9a-z]{6}$/
+        );
         assert.equal(
           await kit.evaluate(
             (element) => element.ownerDocument.defaultView.getComputedStyle(element).textDecorationLine
@@ -3083,14 +3104,14 @@ test(
       },
       "bob"
     );
-    await page.getByRole("listitem").getByText("shared-kit.txt", { exact: true }).waitFor();
-    await page.getByRole("listitem").getByText("shared-reads.fastq.gz", { exact: true }).waitFor();
+    await page.getByRole("listitem").getByText("shared-kit.txt", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await page.getByRole("listitem").getByText("shared-reads.fastq.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByText("No results linked to these files yet.").waitFor();
     await page
       .getByRole("navigation", { name: "WGS Extract" })
       .getByRole("link", { name: /^Alice\b/ })
       .click();
-    await page.getByRole("row").getByText("shared-kit.txt", { exact: true }).waitFor();
+    await page.getByRole("row").getByText("shared-kit.txt", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -3121,7 +3142,7 @@ test("#2091: a reads-only person page links to an alignment saved elsewhere", { 
     },
     "alice"
   );
-  await page.getByRole("listitem").getByText("reads.fastq.gz", { exact: true }).waitFor();
+  await page.getByRole("listitem").getByText("reads.fastq.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   const alignment = page.getByRole("row").filter({ hasText: "aligned.cram" });
   assert.equal(
     await alignment.getByRole("link", { name: "View result" }).getAttribute("href"),
@@ -3191,12 +3212,12 @@ test(
     await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
     await page.getByText(/The original remains in the Library/).waitFor();
     assert.match(
-      await page.getByRole("link", { name: "Estimate coverage" }).getAttribute("href"),
-      /^\/next\/tools\/coverage-sample\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
+      await page.getByRole("link", { name: "Check a genome file" }).getAttribute("href"),
+      /^\/next\/task\/check\/alice-[0-9a-z]{6}$/
     );
     assert.match(
-      await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href"),
-      /^\/next\/ancestry\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
+      await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).getAttribute("href"),
+      /^\/next\/task\/haplogroups\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
     );
     const coverage = page.getByRole("region", { name: "Coverage", exact: true });
     const file = coverage.getByLabel("Sequencing file");
@@ -3205,14 +3226,14 @@ test(
     assert.equal(await file.inputValue(), "aligned");
     assert.match(
       await action.getAttribute("href"),
-      /^\/next\/tools\/coverage\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}$/
+      /^\/next\/task\/check\/alice-[0-9a-z]{6}\/aligned-cram-[0-9a-z]{6}\?tool=coverage$/
     );
 
-    await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter"); // locator-guard: dynamic — composed fixture alignment measurements
     assert.equal(await file.inputValue(), "original");
     assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
-    await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor();
+    await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     const assertFactsFit = async () => {
       for (const value of ["Paired · 2 × 148.8 bp", "GRCh38 · hs38DH"]) {
         const fact = coverage.getByText(value, { exact: true });
@@ -3231,7 +3252,7 @@ test(
     await assertFactsFit();
     assert.match(
       await action.getAttribute("href"),
-      /^\/next\/tools\/coverage\/alice-[0-9a-z]{6}\/original-bam-[0-9a-z]{6}$/
+      /^\/next\/task\/check\/alice-[0-9a-z]{6}\/original-bam-[0-9a-z]{6}\?tool=coverage$/
     );
     assert.equal(
       await coverage.getByRole("link", { name: "View saved result" }).getAttribute("href"),
@@ -3247,8 +3268,8 @@ test(
     const disclosure = coverage.locator("summary").filter({ hasText: "Chromosome coverage" });
     await disclosure.click();
     const table = coverage.getByRole("table", { name: "Chromosome coverage" });
-    await table.getByRole("row", { name: "chrUn ≈ 1,000×" }).waitFor();
-    await table.getByRole("row", { name: "chrM ≈ 2,140×" }).waitFor();
+    await table.getByRole("row", { name: "chrUn ≈ 1,000×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+    await table.getByRole("row", { name: "chrM ≈ 2,140×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await disclosure.click();
 
     await page.setViewportSize({ width: 900, height: 900 });
@@ -3258,7 +3279,7 @@ test(
     assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
     await file.selectOption("aligned");
     await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
-    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0);
+    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0); // locator-guard: dynamic — formatted fixture measurement or count
   }
 );
 
@@ -3279,13 +3300,13 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await second.getByRole("dialog").getByLabel("Note").fill("Synthetic note");
   await second.getByRole("dialog").getByLabel("Relationship (optional)").fill("cousin");
   await second.getByRole("button", { name: "Done" }).click();
-  await second.getByRole("heading", { name: "Current name" }).waitFor();
+  await second.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
 
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.getByRole("alert").waitFor();
   assert.match(await dialog.getByRole("alert").textContent(), /library changed/i);
   await dialog.getByRole("button", { name: "Refresh library" }).click();
-  await page.getByRole("heading", { name: "Current name" }).waitFor();
+  await page.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
   await edit(page);
   assert.equal(await dialog.getByLabel("Note").inputValue(), "Synthetic note");
   assert.equal(await dialog.getByLabel("Relationship (optional)").inputValue(), "cousin");
@@ -3295,8 +3316,8 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await dialog.getByRole("button", { name: "Remove from library…" }).click();
   await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
   await page.keyboard.press("Escape");
-  await page.getByRole("heading", { name: "Current name" }).waitFor();
-  await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Current name" }).waitFor(); // locator-guard: dynamic — fixture person name
+  await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await edit(page);
@@ -3305,8 +3326,8 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
   const unassignedRegion = page.getByRole("region", { name: "Not assigned", exact: true });
-  await unassignedRegion.getByText("fixture.cram").waitFor();
-  assert.equal(await page.getByRole("navigation").getByRole("link", { name: "Current name" }).count(), 0);
+  await unassignedRegion.getByText("fixture.cram").waitFor(); // locator-guard: dynamic — fixture filename
+  assert.equal(await page.getByRole("navigation").getByRole("link", { name: "Current name" }).count(), 0); // locator-guard: dynamic — fixture person name
 });
 
 test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994)", { timeout: 45_000 }, async (t) => {
@@ -3315,7 +3336,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`${url}${personPage}`);
-  const row = page.getByRole("listitem").getByText("fixture.cram");
+  const row = page.getByRole("listitem").getByText("fixture.cram"); // locator-guard: dynamic — fixture filename
   const openUnlist = async () => {
     await page.getByLabel("Actions for fixture.cram").click();
     await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
@@ -3345,11 +3366,11 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await page.getByRole("alert").waitFor();
   await row.waitFor({ state: "hidden" });
   await page.goto(`${url}/next/`);
-  await page.getByText("Unlisted files (1)").click();
+  await page.getByText("Unlisted files (1)").click(); // locator-guard: dynamic — fixture-derived count
   await page.getByRole("button", { name: `Restore fixture.cram (${fixtureLocation})` }).click();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
-  await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor();
+  await page.getByRole("table", { name: "Library", exact: true }).getByText("1 CRAM", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
 });
 
 test("#2061: Review fix does not offer a download fix for missing references", { timeout: 45_000 }, async (t) => {
@@ -3595,24 +3616,35 @@ test(
     );
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
-    await nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ }).waitFor();
+    const jobsLink = nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ });
+    await jobsLink.waitFor();
+    assert.equal(await jobsLink.locator(".job-count").count(), 1);
+    assert.equal(await jobsLink.locator('.rail-pip[data-status="needs_fix"]').count(), 1);
+    assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     await page.getByRole("link", { name: "Review jobs" }).waitFor();
-    await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter");
+    await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter"); // locator-guard: dynamic — composed fixture person name and count
     await page.getByText("Why make a GRCh38 copy?", { exact: true }).press("Enter");
     await page.getByRole("link", { name: "Review realignment inputs" }).waitFor();
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
     replay = true;
     await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByText("A new alignment is being made").waitFor();
+    await page.getByText(/original\.bam remains in the Library/).waitFor();
+    const bannerLink = page.getByRole("main").getByRole("link", { name: /Realign genome.*47%/ });
+    await bannerLink.waitFor();
+    assert.equal(await bannerLink.getAttribute("href"), "/next/jobs/known-job");
+    assert.equal(await nav.getByRole("link", { name: /Realign Example person/ }).count(), 0);
+    await nav.getByRole("link", { name: /Align reads/ }).waitFor();
+    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
+    const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
+    await unrelated.getByText("existing.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
+    // Off the person page, the sidebar rail prioritizes the person's active_job over unrelated work.
+    await nav.getByRole("link", { name: "Settings", exact: true }).click();
     const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
     await work.waitFor();
     assert.equal(await work.getAttribute("href"), "/next/jobs/known-job");
-    await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
-    await page.getByText("A new alignment is being made").waitFor();
-    await page.getByText(/original\.bam remains in the Library/).waitFor();
-    const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
-    await unrelated.getByText("existing.cram", { exact: true }).waitFor();
-    assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
-    assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
   }
 );
 
@@ -3631,8 +3663,15 @@ test(
     await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
     await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
     await page.goto(`${url}/next/`);
+    const topStatus = page.getByRole("banner").getByRole("status");
+    await topStatus.getByText("Disconnected", { exact: true }).waitFor();
     await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
     await page.getByRole("region", { name: "Not assigned", exact: true }).waitFor();
+    assert.equal(await topStatus.getByText("Disconnected", { exact: true }).count(), 0);
+    assert.equal(await topStatus.getByText("Demo library", { exact: true }).count(), 0); // locator-guard: dynamic — assert obsolete copy stays absent
+    assert.equal(await topStatus.getByText("This computer", { exact: true }).count(), 0);
+    assert.equal((await topStatus.textContent())?.trim(), "WGS Extract is ready");
+    assert.equal(await page.getByRole("banner").locator(".computer-status.visually-hidden").count(), 1);
     const library = page.getByRole("table", { name: "Library", exact: true });
     assert.match(await library.textContent(), /GRCh38/);
     const { people } = await (await fetch(`${url}/v1/library`)).json();
@@ -3682,12 +3721,12 @@ test(
     await search.fill(fixture.name);
     await search.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await page.waitForURL(/\/next\/tools\/file-info\//);
+    await page.waitForURL(/\/next\/task\/check\//);
     await palette.waitFor({ state: "hidden" });
     await page.keyboard.press("Control+k");
     await search.fill("DeepVariant");
     await palette.getByRole("link", { name: /DeepVariant.*Call variants/i }).click();
-    await page.waitForURL(/\/next\/tools\/deepvariant$/);
+    await page.waitForURL(/\/next\/task\/variants\?tool=deepvariant$/);
     assert.deepEqual(outbound, []);
     assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
     assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
@@ -3695,7 +3734,9 @@ test(
     await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
     await page.goto(`${url}/next/`);
     await page.reload();
-    await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
+    await page
+      .getByText("This version of WGS Extract doesn’t include a library yet. Update WGS Extract in Setup.")
+      .waitFor();
     assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
   }
 );
@@ -3838,26 +3879,26 @@ test(
 
     await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const library = page.getByRole("table", { name: "Library", exact: true });
-    await library.getByRole("link", { name: "Ada Lovelace", exact: true }).waitFor();
+    await library.getByRole("link", { name: "Ada Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // One row per person; individual person filenames are not listed in the summary table.
     assert.equal(await library.locator("tbody tr").count(), 6);
-    assert.equal(await library.getByText("ada_wgs.cram", { exact: true }).count(), 0);
-    assert.equal(await library.getByText("helen_rare.vcf.gz", { exact: true }).count(), 0);
+    assert.equal(await library.getByText("ada_wgs.cram", { exact: true }).count(), 0); // locator-guard: dynamic — fixture filename
+    assert.equal(await library.getByText("helen_rare.vcf.gz", { exact: true }).count(), 0); // locator-guard: dynamic — fixture filename
 
     const adaRow = library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Ada Lovelace", exact: true }) });
-    await adaRow.getByText("2 CRAM · 1 VCF · 3 FASTQ · 1 microarray", { exact: true }).waitFor();
-    await adaRow.getByText("GRCh38 · GRCh37", { exact: true }).waitFor();
-    await adaRow.getByText("34.2×", { exact: true }).waitFor();
+      .filter({ has: page.getByRole("link", { name: "Ada Lovelace", exact: true }) }); // locator-guard: dynamic — fixture person name
+    await adaRow.getByText("2 CRAM · 1 VCF · 3 FASTQ · 1 microarray", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
+    await adaRow.getByText("GRCh38 · GRCh37", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived reference label
+    await adaRow.getByText("34.2×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await adaRow.getByText("Ready", { exact: true }).waitFor();
 
     const gordonRow = library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
+      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) }); // locator-guard: dynamic — fixture person name
     await gordonRow.getByRole("progressbar", { name: "Job progress" }).waitFor();
-    await gordonRow.getByText("29.4×", { exact: true }).waitFor();
+    await gordonRow.getByText("29.4×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     const gordonJobStyle = await gordonRow.locator("a.job-mini").evaluate((element) => {
       const style = globalThis.getComputedStyle(element);
       return { minWidth: style.minWidth, flexGrow: style.flexGrow };
@@ -3866,22 +3907,22 @@ test(
 
     const helenRow = library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Helen McDonald", exact: true }) });
+      .filter({ has: page.getByRole("link", { name: "Helen McDonald", exact: true }) }); // locator-guard: dynamic — fixture person name
     await helenRow.getByText("2 files need a fix", { exact: true }).waitFor();
     await helenRow.getByRole("button", { name: "Fix 2 quick ones", exact: true }).waitFor();
 
     const alexRow = library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Alex Moreno", exact: true }) });
-    await alexRow.getByText("1 gVCF", { exact: true }).waitFor();
+      .filter({ has: page.getByRole("link", { name: "Alex Moreno", exact: true }) }); // locator-guard: dynamic — fixture person name
+    await alexRow.getByText("1 gVCF", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await alexRow.getByText("T2T CHM13", { exact: true }).waitFor();
 
     // Unassigned, unlisted, batch analysis, quick fix, and Add files stay reachable.
     await page
       .getByRole("region", { name: "Not assigned", exact: true })
-      .getByText("incoming_mystery.vcf.gz", { exact: true })
+      .getByText("incoming_mystery.vcf.gz", { exact: true }) // locator-guard: dynamic — fixture filename
       .waitFor();
-    await page.getByText("Unlisted files (1)", { exact: true }).waitFor();
+    await page.getByText("Unlisted files (1)", { exact: true }).waitFor(); // locator-guard: dynamic — fixture-derived count
     await page.getByRole("button", { name: "Run for several people…" }).waitFor();
     await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).waitFor();
     await assertMainFits(page);
@@ -3901,13 +3942,13 @@ test(
     assert.equal(await library.locator("tbody tr").count(), 2);
     await statusSelect.selectOption("running");
     assert.equal(await library.locator("tbody tr").count(), 1);
-    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await statusSelect.selectOption("all");
 
     const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
     await filterInput.fill("helen_rare");
     assert.equal(await library.locator("tbody tr").count(), 1);
-    await library.getByRole("link", { name: "Helen McDonald", exact: true }).waitFor();
+    await library.getByRole("link", { name: "Helen McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await filterInput.fill("no-such-person");
     await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
@@ -3915,14 +3956,14 @@ test(
 
     // Secondary All files view shows full file rows; switching back restores one row per person.
     await page.getByText("All files", { exact: true }).click();
-    await library.getByText("ada_wgs.cram", { exact: true }).waitFor();
+    await library.getByText("ada_wgs.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     await page.getByText("People", { exact: true }).click();
     assert.equal(await library.locator("tbody tr").count(), 6);
 
     // Narrow viewport (390px): person cards fit without horizontal overflow and keep 44px tap targets.
     await page.setViewportSize({ width: 390, height: 844 });
     await assertMainFits(page);
-    const adaCardLink = library.getByRole("link", { name: "Ada Lovelace", exact: true });
+    const adaCardLink = library.getByRole("link", { name: "Ada Lovelace", exact: true }); // locator-guard: dynamic — fixture person name
     assert.ok((await adaCardLink.boundingBox()).height >= 44, "Person card link needs a 44px tap target");
     await page.locator(".library-toolbar").scrollIntoViewIfNeeded();
     await page.getByRole("main").evaluate((main) => {
@@ -3936,9 +3977,9 @@ test(
 
     // Clicking a person row opens their page with the full file list.
     await page.setViewportSize({ width: 1440, height: 900 });
-    await adaRow.getByText("34.2×", { exact: true }).click();
-    await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor();
-    await page.getByRole("listitem").getByText("ada_wgs.cram", { exact: true }).waitFor();
+    await adaRow.getByText("34.2×", { exact: true }).click(); // locator-guard: dynamic — formatted fixture measurement or count
+    await page.getByRole("heading", { name: "Ada Lovelace", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    await page.getByRole("listitem").getByText("ada_wgs.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
   }
 );
 
@@ -4064,16 +4105,16 @@ test(
     const library = page.getByRole("table", { name: "Library", exact: true });
     const gordonRow = library
       .getByRole("row")
-      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) });
+      .filter({ has: page.getByRole("link", { name: "Gordon McDonald", exact: true }) }); // locator-guard: dynamic — fixture person name
     await gordonRow.waitFor();
 
     // Depth 0 on an alignment renders as 0×, not unknown.
-    await gordonRow.getByText("0×", { exact: true }).waitFor();
+    await gordonRow.getByText("0×", { exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
 
     // Gordon keeps both the running progress link and the failed-job attention badge/link.
     await gordonRow.getByText("Job needs attention", { exact: true }).waitFor();
     await gordonRow.getByRole("link", { name: /Realign Gordon McDonald/ }).waitFor();
-    await gordonRow.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await gordonRow.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
 
     // Step-scoped 90% SSE event replaces the job-scoped snapshot atomically: indeterminate bar, no 90% or stale ETA.
     const progressBar = gordonRow.getByRole("progressbar", { name: "Job progress" });
@@ -4089,17 +4130,17 @@ test(
     const statusSelect = page.getByLabel("Show", { exact: true });
     await statusSelect.selectOption("attention");
     assert.equal(await library.locator("tbody tr").count(), 1);
-    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
 
     // Needs attention in All files keeps Gordon's group and failed-job link, and still applies search.
     await page.getByText("All files", { exact: true }).click();
-    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor();
-    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await library.getByRole("link", { name: "Gordon McDonald", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+    await library.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
     const filterInput = page.getByRole("searchbox", { name: "Filter people or files", exact: true });
     await filterInput.fill("Ada");
     await page.getByText("No people or files match this filter.", { exact: true }).waitFor();
     await filterInput.fill("Gordon");
-    await library.getByRole("link", { name: /vcf\/snp for Gordon McDonald/ }).waitFor();
+    await library.getByRole("link", { name: /Call SNPs for Gordon McDonald/ }).waitFor();
     await filterInput.fill("");
 
     // Running filter in All files keeps ready inputs (coverage) and unassigned running inputs.
@@ -4215,7 +4256,21 @@ test(
     const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
     await nav.waitFor();
 
-    // Sidebar icons: WGSE reference-genome, Lucide Database, Lucide Smartphone (never Server), Lucide Jobs/Tools.
+    // Sidebar icons: WGSE reference-genome, Lucide Database, ListTodo (Jobs), Package (Installed programs), Smartphone (Phone).
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Jobs", exact: true })
+        .locator('svg.lucide-list-todo[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Installed programs", exact: true })
+        .locator('svg.lucide-package[aria-hidden="true"]')
+        .count(),
+      1
+    );
     assert.equal(
       await nav
         .getByRole("link", { name: "Reference genomes", exact: true })
@@ -4238,6 +4293,13 @@ test(
       1
     );
     assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-terminal").count(), 0);
+    assert.equal(await nav.locator("svg.lucide-wrench").count(), 0);
+    const navIconWidths = await nav
+      .locator("a.nav svg, button.nav svg")
+      .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("width")));
+    assert.ok(navIconWidths.length > 0);
+    assert.deepEqual([...new Set(navIconWidths)], ["18"]);
 
     // Person avatars stay initials rather than person-genome icons.
     assert.equal(await nav.locator(".avatar svg").count(), 0);
@@ -4258,11 +4320,11 @@ test(
       .waitFor();
     assert.equal(await page.locator("svg.lucide-user").count(), 0);
 
-    // Person page task list (alignment + female sex -> microarray, vcf, coverage, reference-genome, ancestry, y-chromosome, mtdna).
+    // Person page short task list (alignment + female sex -> microarray, vcf, coverage, ancestry, y-chromosome, mtdna).
     await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
     const tasks = page.locator(".person-options");
     await tasks.waitFor();
-    for (const icon of ["microarray", "vcf", "coverage", "reference-genome", "ancestry", "y-chromosome", "mtdna"]) {
+    for (const icon of ["microarray", "vcf", "coverage", "ancestry", "y-chromosome", "mtdna"]) {
       assert.ok(
         (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
         `Person tasks should render ${icon}`
@@ -4273,9 +4335,9 @@ test(
       1
     );
 
-    // VCF-only person renders relatives icon for "Compare with family".
+    // VCF-only person renders the dfasta icon for "Generate dFASTA".
     await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
-    await page.locator('.person-options svg[data-wgse-icon="relatives"][aria-hidden="true"]').waitFor();
+    await page.locator('.person-options svg[data-wgse-icon="dfasta"][aria-hidden="true"]').waitFor();
 
     // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
     await page.evaluate(() => {

@@ -18,6 +18,7 @@
     type HistoryRemovalRequest,
     type Job,
     type JobsApi,
+    type OnlineOnlyApproval,
   } from "./api.ts";
   import { recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
@@ -78,8 +79,17 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent; review: boolean; allowOnlineOnly: boolean }>();
-  let onlineOnly = $state<{ job: Job; resume: boolean; approval?: string; review: boolean; name: string }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean; onlineOnly?: OnlineOnlyApproval }>();
+  let onlineOnly = $state<{
+    job: Job;
+    resume: boolean;
+    approval?: string;
+    review: boolean;
+    name: string;
+    references: string[];
+    digest?: string;
+    changed: boolean;
+  }>();
   let onlineDialog = $state<HTMLDialogElement>();
   let historyRemoval = $state<HistoryRemovalRequest>();
   let confirmation: HTMLDialogElement;
@@ -99,7 +109,7 @@
     run: () => Promise<unknown>,
     success = "",
     job?: Job,
-    options?: { resume: boolean; approval?: string; review: boolean; allowOnlineOnly?: boolean }
+    options?: { resume: boolean; approval?: string; review: boolean; onlineOnly?: OnlineOnlyApproval }
   ) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
@@ -134,7 +144,7 @@
           job,
           details: error.consent,
           review: options?.review ?? false,
-          allowOnlineOnly: options?.allowOnlineOnly ?? false,
+          onlineOnly: options?.onlineOnly,
         };
         return;
       }
@@ -150,7 +160,10 @@
           resume: options.resume,
           approval: options.approval,
           review: options.review,
-          name: onlineOnlyName(error.message, titleFor(job)),
+          name: onlineOnlyName(error.message, titleFor(job), error.onlineOnly?.files),
+          references: error.onlineOnly?.references ?? [],
+          digest: error.onlineOnly?.digest,
+          changed: Boolean(options.onlineOnly?.digest),
         };
         await tick();
         onlineDialog?.showModal();
@@ -184,13 +197,13 @@
     const request = download;
     download = undefined;
     if (request) {
-      const { job, review, allowOnlineOnly } = request;
+      const { job, review, onlineOnly } = request;
       const resume = !review;
-      void act(() => api.rerun(job.id, resume, approval, review, allowOnlineOnly), text.queuedNew, job, {
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
         resume,
         approval,
         review,
-        allowOnlineOnly,
+        onlineOnly,
       });
     }
   }
@@ -199,12 +212,14 @@
     const request = onlineOnly;
     onlineOnly = undefined;
     if (request) {
-      const { job, resume, approval, review } = request;
-      void act(() => api.rerun(job.id, resume, approval, review, true), text.queuedNew, job, {
+      const { job, resume, approval, review, digest } = request;
+      // Approves only the files the dialog listed; a changed list is refused and shown again.
+      const onlineOnly = { digest };
+      void act(() => api.rerun(job.id, resume, approval, review, onlineOnly), text.queuedNew, job, {
         resume,
         approval,
         review,
-        allowOnlineOnly: true,
+        onlineOnly,
       });
     }
   }
@@ -480,7 +495,7 @@
                       onchange={(event) => toggleHistorySelection(job.id, event.currentTarget.checked)}
                     />
                   {/if}
-                  <JobIdentity people={subject.people} download={job.lane === "download"} />
+                  <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
                   <div class="sheet-row-main">
                     <strong>{titleFor(job)}</strong>
                     <JobSubline
@@ -527,7 +542,7 @@
                     aria-label={`${action}: ${titleFor(job)}`}
                     title={action}
                   >
-                    <ChevronRight size={17} aria-hidden="true" />
+                    <ChevronRight size={16} aria-hidden="true" />
                   </a>
                   {#if job.status === "failed" || job.status === "interrupted" || canResumeDownload(job)}
                     <details
@@ -606,7 +621,13 @@
   />
 {/if}
 
-<OnlineOnlyDialog bind:dialog={onlineDialog} name={onlineOnly?.name ?? ""} confirm={confirmOnlineOnly} />
+<OnlineOnlyDialog
+  bind:dialog={onlineDialog}
+  name={onlineOnly?.name ?? ""}
+  references={onlineOnly?.references}
+  changed={onlineOnly?.changed}
+  confirm={confirmOnlineOnly}
+/>
 
 <style>
   .history-toolbar {

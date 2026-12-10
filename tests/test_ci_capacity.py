@@ -14,6 +14,8 @@ import yaml
 
 from scripts import ci_capacity, ci_capacity_macos
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 PR_HEAD = "a" * 40
 PR_BASE = "b" * 40
@@ -370,15 +372,17 @@ def test_1373_api_failure_is_an_error_not_an_admission(capsys: Any) -> None:
 
 
 def mac_jobs(*states: str) -> list[dict[str, Any]]:
-    return [{**job, "labels": ["macos-latest"]} for job in jobs(*states)]
+    return [{**job, "labels": ["macos-26"]} for job in jobs(*states)]
 
 
-def mac_route(certificate: str) -> dict[str, Any]:
+def mac_route(
+    certificate: str, *, path: str = "tests/test_table_writer.py"
+) -> dict[str, Any]:
     repo = f"repos/{REPO}"
     verifier = f"{repo}/contents/scripts/ci_certifications.py"
     return {
         f"{repo}/compare/{PR_BASE}...{PR_HEAD}?per_page=1": {
-            "files": [{"filename": "tests/test_table_writer.py", "status": "modified"}]
+            "files": [{"filename": path, "status": "modified"}]
         },
         f"{verifier}?ref={PR_BASE}": {"sha": "trusted"},
         f"{verifier}?ref={PR_HEAD}": {"sha": "trusted"},
@@ -477,11 +481,11 @@ def test_1929_aligner_bench_reserves_more_than_two_slots_until_expansion(
     bench_listed: bool, capsys: Any
 ) -> None:
     workflow = run(3, "workflow_dispatch", path=".github/workflows/aligner_bench.yml")
-    labels = ["macos-15"]
+    labels = ["macos-26"]
     workflow_jobs = (
         [
             {"name": "build main", "status": "completed", "labels": labels},
-            {"name": "bench macos-15 small", "status": "in_progress", "labels": labels},
+            {"name": "bench macos-26 small", "status": "in_progress", "labels": labels},
         ]
         if bench_listed
         else [{"name": "build main", "status": "in_progress", "labels": labels}]
@@ -503,7 +507,7 @@ def test_1929_install_lab_budgets_the_installer_and_two_app_jobs(
 ) -> None:
     workflow = run(3, "workflow_dispatch", path=".github/workflows/install_lab.yml")
     workflow_jobs: list[dict[str, Any]] = [
-        {"name": "macos", "status": "in_progress", "labels": ["macos-latest"]},
+        {"name": "macos", "status": "in_progress", "labels": ["macos-26"]},
         {"name": "app-source", "status": "in_progress"},
     ]
     if build_skipped:
@@ -583,6 +587,33 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
         }, workflow
 
 
+@pytest.mark.parametrize(
+    ("workflow", "recipe"), [("fastvep.yml", "fastvep"), ("vep_rs.yml", "vep-rs")]
+)
+def test_release_package_pr_forecasts_one_mac_slot(
+    workflow: str, recipe: str, capsys: Any
+) -> None:
+    fake = FakeActions(
+        snapshot(endpoints=mac_route("success", path=f"packaging/{recipe}/recipe.yaml"))
+    )
+    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["candidate"][workflow] == 1
+
+
+@pytest.mark.parametrize("workflow", ["fastvep.yml", "vep_rs.yml"])
+@pytest.mark.parametrize(
+    ("event", "slots"), [("pull_request", 1), ("workflow_dispatch", 2)]
+)
+def test_release_package_pending_mac_slots(
+    workflow: str, event: str, slots: int, capsys: Any
+) -> None:
+    package = run(3, event, path=f".github/workflows/{workflow}")
+    fake = FakeActions(snapshot((package, "queued", [])))
+    _, report, _ = invoke(fake, "--dispatch-macos", capsys=capsys)
+    assert report["macos"]["fan_out_pending"] == slots
+
+
 def test_1929_every_macos_workflow_has_a_pending_fan_out_rule() -> None:
     directory = Path(".github/workflows")
     calls: dict[str, set[str]] = {}
@@ -634,7 +665,7 @@ def test_1929_mac_workflow_inventory_follows_nested_reusable_calls(
     for name, body in {
         "root.yml": "uses: './.github/workflows/intermediate.yml'",
         "intermediate.yml": "uses: ./.github/workflows/native.yml",
-        "native.yml": "runs-on: macos-latest",
+        "native.yml": "runs-on: macos-26",
         "linux.yml": "runs-on: ubuntu-latest",
     }.items():
         (tmp_path / name).write_text(f"jobs:\n  check:\n    {body}\n", encoding="utf-8")

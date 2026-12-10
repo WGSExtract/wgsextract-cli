@@ -52,7 +52,7 @@
   cursor: not-allowed;
 }
 
-:is(.sheet, .utility-sheet, .job-sheet, .job-empty) {
+:is(.sheet, .job-sheet) {
   border: 1px solid var(--c-border);
   border-radius: var(--v2-r-lg);
   background: var(--c-surface);

@@ -1,0 +1,126 @@
+"""Repository scan cache regressions across synthetic checkouts."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from scripts import ci_scan_cache
+from scripts.ci_select_tests import select_tests
+from scripts.ci_test_dependencies import test_inputs as referenced_inputs
+
+CI_POLICY = True
+
+
+@pytest.fixture(autouse=True)
+def scan_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci_scan_cache, "DIRECTORY", tmp_path / "scan-cache")
+
+
+def test_2297_test_inputs_cache_revalidates_import_existence(tmp_path: Path) -> None:
+    original = tmp_path / "original"
+    (original / "tests").mkdir(parents=True)
+    (original / "tests/test_reader.py").write_text(
+        "from gui.scripts import future\n", encoding="utf-8"
+    )
+    module = "gui/scripts/future.py"
+    (original / module).parent.mkdir(parents=True)
+    (original / module).write_text("", encoding="utf-8")
+    assert module in referenced_inputs(original)
+
+    copy = tmp_path / "copy"
+    shutil.copytree(original, copy)
+    (copy / module).unlink()
+    assert module not in referenced_inputs(copy)
+
+
+def test_2454_test_inputs_cache_revalidates_containment_across_checkouts(
+    tmp_path: Path,
+) -> None:
+    # Identical test text naming an absolute path inside checkout `a`:
+    # scanning `b` first must not suppress `config.toml` in `a`, and scanning
+    # `a` first (or an ancestor checkout) must not leak its relative path.
+    checkout_a = (tmp_path / "a").resolve()
+    checkout_b = (tmp_path / "b").resolve()
+    target_a = checkout_a / "config.toml"
+    source_a = (
+        "from pathlib import Path\n"
+        f"CONFIG = Path({str(target_a)!r})\n"
+        "def test_reads():\n"
+        "    assert CONFIG.name == 'config.toml'\n"
+    )
+    for root in (checkout_a, checkout_b, tmp_path.resolve()):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_abs.py").write_text(source_a, encoding="utf-8")
+    target_a.write_text("", encoding="utf-8")
+
+    assert "config.toml" not in referenced_inputs(checkout_b)
+    assert "config.toml" in referenced_inputs(checkout_a)
+    assert "a/config.toml" in referenced_inputs(tmp_path)
+    assert "config.toml" not in referenced_inputs(tmp_path)
+
+    # Reverse order: scanning the containing checkout first must not leak into
+    # a sibling checkout that does not contain the absolute path.
+    checkout_c = (tmp_path / "c").resolve()
+    checkout_d = (tmp_path / "d").resolve()
+    target_c = checkout_c / "config.toml"
+    source_c = (
+        "from pathlib import Path\n"
+        f"CONFIG = Path({str(target_c)!r})\n"
+        "def test_reads():\n"
+        "    assert CONFIG.name == 'config.toml'\n"
+    )
+    for root in (checkout_c, checkout_d):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_abs.py").write_text(source_c, encoding="utf-8")
+    target_c.write_text("", encoding="utf-8")
+
+    assert "config.toml" in referenced_inputs(checkout_c)
+    assert "config.toml" not in referenced_inputs(checkout_d)
+
+    # Escaping the checkout root via `.parents` or `..` also depends on the
+    # checkout path and must not reuse another checkout's containment decision.
+    checkout_e = (tmp_path / "e").resolve()
+    checkout_f = (tmp_path / "f").resolve()
+    escape_source = (
+        "from pathlib import Path\n"
+        "ROOT = Path(__file__).resolve().parents[1]\n"
+        "SIBLING = Path(__file__).resolve().parents[2] / 'e' / 'other.toml'\n"
+        "DOTDOT = ROOT / '..' / 'e' / 'dotdot.toml'\n"
+        "def test_reads():\n"
+        "    assert SIBLING.name and DOTDOT.name\n"
+    )
+    for root in (checkout_e, checkout_f):
+        (root / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "tests" / "test_escape.py").write_text(escape_source, encoding="utf-8")
+    (checkout_e / "other.toml").write_text("", encoding="utf-8")
+    (checkout_e / "dotdot.toml").write_text("", encoding="utf-8")
+
+    inputs_f = referenced_inputs(checkout_f)
+    assert "other.toml" not in inputs_f
+    assert "dotdot.toml" not in inputs_f
+    inputs_e = referenced_inputs(checkout_e)
+    assert "other.toml" in inputs_e
+    assert "dotdot.toml" in inputs_e
+
+
+def test_2297_import_graph_cache_tracks_edited_imports(tmp_path: Path) -> None:
+    original = tmp_path / "original"
+    changed = "src/wgsextract_cli/core/changed.py"
+    reader = "src/wgsextract_cli/core/reader.py"
+    test = "tests/test_reader.py"
+    for name, text in (
+        (changed, "VALUE = 1"),
+        (reader, "from . import changed"),
+        (test, "from wgsextract_cli.core import reader"),
+        ("tests/test_unrelated.py", "import json"),
+    ):
+        path = original / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    assert select_tests([changed], repository=original) == [test]
+
+    edited = tmp_path / "edited"
+    shutil.copytree(original, edited)
+    (edited / reader).write_text("", encoding="utf-8")
+    assert select_tests([changed], repository=edited) == []

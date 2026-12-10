@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, TypedDict
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
+from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
@@ -113,12 +115,13 @@ def _resolve_path(
     )
 
 
-def _assignment_selection(
+def _attach_assignment_selection(
+    file: LibraryFile,
     path: Path,
     stamp: tuple[int, ...],
     scope: PathGuard,
     roots: list[tuple[Path, Path]],
-) -> LibrarySelection | None:
+) -> None:
     for root, actual in roots:
         if not path.is_relative_to(actual):
             continue
@@ -126,13 +129,16 @@ def _assignment_selection(
         relative = path.relative_to(actual).as_posix()
         try:
             chosen = genome_selection(scope, root_id, relative)
-        except RequestError:
+        except RequestError as error:
+            if error.code == "file_online_only":
+                file["status"] = "online_only"
+                return
             continue
         if chosen.path == path and file_stamp(chosen.info) == stamp:
-            return LibrarySelection(
+            file["selection"] = LibrarySelection(
                 root=root_id, path=relative, file_version=chosen.file_version
             )
-    return None
+            return
 
 
 def _attach_person_folders(
@@ -154,6 +160,7 @@ def _attach_person_folders(
                 person["avatar"] = photo.to_wire()
 
 
+@without_dataless_materialization()
 def resolve_scan(
     scanned: LibraryScan,
     registry: Registry,
@@ -218,7 +225,9 @@ def resolve_scan(
             previous = files.get(file_id)
             file = (
                 previous[0]
-                if previous and stamps[file_id] == stamp
+                if previous
+                and stamps[file_id] == stamp
+                and (not chosen.online_only or previous[0]["status"] == "online_only")
                 else selection_file(file_id, chosen)
             )
             person_id = assignment["person"]
@@ -401,6 +410,7 @@ def combine_library(
     return library
 
 
+@without_dataless_materialization()
 def enrich_snapshot(
     library: Library,
     scanned: LibraryScan,
@@ -443,11 +453,11 @@ def enrich_snapshot(
         if include_unlisted:
             file["location"] = str(path)
         listed = file["id"] not in hidden
+        if include_unlisted and listed:
+            file["generation"] = hashlib.sha256(
+                encoded_json([file["id"], stamp])
+            ).hexdigest()
         if file["status"] == "online_only":
-            if include_unlisted and listed:
-                file["generation"] = hashlib.sha256(
-                    encoded_json([file["id"], stamp])
-                ).hexdigest()
             continue
         if not listed and file["kind"] in {"VCF", "gVCF"}:
             continue
@@ -462,24 +472,30 @@ def enrich_snapshot(
             sizes=sizes,
         )
         if listed:
-            sex.add(
-                file,
-                path,
-                stamp,
-                guard,
-                browse_scope,
-                snapshot=sex_snapshot,
-                scanned_workspace=scanned.workspaces.get(file["id"]),
-            )
+            try:
+                sex.add(
+                    file,
+                    path,
+                    stamp,
+                    guard,
+                    browse_scope,
+                    snapshot=sex_snapshot,
+                    scanned_workspace=scanned.workspaces.get(file["id"]),
+                )
+            except OSError as error:
+                if not dataless_read_refused(error):
+                    raise
+                file["status"] = "online_only"
+        if file.get("status") == "online_only":
+            continue
         if variant and include_unlisted:
             variant_headers[file["id"]] = variant
-        if include_unlisted:
-            if listed:
-                file["generation"] = hashlib.sha256(
-                    encoded_json([file["id"], stamp])
-                ).hexdigest()
-            if active_sources and (job := active_sources.get((path, stamp))):
-                file["active_job"] = job
+        if (
+            include_unlisted
+            and active_sources
+            and (job := active_sources.get((path, stamp)))
+        ):
+            file["active_job"] = job
     sex.finish(sex_snapshot)
     if coverage is not None:
         alignments = {
@@ -513,10 +529,9 @@ def enrich_snapshot(
             if file["status"] == "online_only":
                 continue
             path = resolved.locations[file["id"]]
-            if selection := _assignment_selection(
-                path, resolved.stamps[file["id"]], browse_guard, roots
-            ):
-                file["selection"] = selection
+            _attach_assignment_selection(
+                file, path, resolved.stamps[file["id"]], browse_guard, roots
+            )
     for person in library["people"]:
         summarize_person_sex(person)
     exact_copies = relate_library(identities, results(identities.keys()))

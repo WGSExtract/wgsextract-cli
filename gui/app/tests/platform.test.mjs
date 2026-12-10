@@ -364,6 +364,34 @@ test("Tauri NSIS installs for every user or for one, and an install for every us
   assert.match(migration, /SetShellVarContext current[\s\S]*Delete "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"[\s\S]*SetShellVarContext all/);
 });
 
+test("Windows installer lifecycle runs installed for every user, for the current user, and over a per-user copy", async () => {
+  const lifecycle = await readFile(new URL("../../scripts/validate-windows-tauri-lifecycle.ps1", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../../../.github/workflows/gui-tauri-installer.yml", import.meta.url), "utf8");
+
+  // installMode "both": the installer takes MultiUser.nsh's scope flags, and its folder depends on the scope.
+  // The AllUsers runs pass none, so an elevated administrator's default must be an install for every user,
+  // over a 0.14 copy too.
+  assert.match(lifecycle, /\$arguments = if \(\$DefaultScope\) \{ "\/S" \} else \{ "\/S \/\$Scope" \}/);
+  assert.match(lifecycle, /\$InstallWithDefaultScope = \$InstallScope -eq "AllUsers"\r?\n/);
+  // The upgrade starts from the last published 0.14 installer, and keeps the user's app data and runtime.
+  assert.match(lifecycle, /\$LegacyReleaseLine = "0\.14"/);
+  assert.match(lifecycle, /& gh release download \$tags\[0\]/);
+  // The 0.14 copy's setup runs first, so its uninstall would remove the runtime if the upgrade didn't pass /UPDATE.
+  assert.match(lifecycle, /Invoke-Stage -Name "install-legacy-release"[\s\S]*Invoke-Stage -Name "legacy-setup"[\s\S]*Invoke-Stage -Name "write-user-data-markers"[\s\S]*Invoke-Stage -Name "install"[\s\S]*Invoke-Stage -Name "current-user-copy-replaced"/);
+  assert.match(lifecycle, /function Assert-CurrentUserCopyReplaced \{[\s\S]*Assert-RuntimeInstalled[\s\S]*\n\}/);
+  assert.match(lifecycle, /\(Join-Path \$AppDataDirectory "lifecycle-marker\.txt"\),\s*\(Join-Path \$Runtime "lifecycle-marker\.txt"\)/);
+  assert.match(lifecycle, /Install-App -Scope \$InstallScope -Directory \$InstallDirectory -DefaultScope:\$InstallWithDefaultScope/);
+  // Run in place of the self-copying uninstaller, so the lifecycle waits for the uninstall to finish.
+  assert.match(lifecycle, /-ArgumentString "\/S \/\$Scope _\?=\$Directory"/);
+  assert.match(lifecycle, /\$AllUsersInstallDirectory = Join-Path \$env:ProgramFiles \$ProductName/);
+  assert.match(lifecycle, /\$CurrentUserInstallDirectory = Join-Path \$env:LOCALAPPDATA "Programs\\\$ProductName"/);
+  const runs = [...workflow.matchAll(/validate-windows-tauri-lifecycle\.ps1 (.*)/g)].map((match) => match[1]);
+  // An administrator's default first, as the release preflight's runner is one.
+  assert.match(runs[0], /-InstallScope AllUsers(?! -ReplaceCurrentUserInstall)/);
+  assert.ok(runs.some((args) => /-InstallScope CurrentUser/.test(args)));
+  assert.ok(runs.some((args) => /-InstallScope AllUsers -ReplaceCurrentUserInstall/.test(args)));
+});
+
 test("Tauri NSIS asks before turning on long paths, only on a new install for every user", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
   const postInstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL"), hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"));

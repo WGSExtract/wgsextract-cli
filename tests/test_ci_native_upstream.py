@@ -5,6 +5,8 @@ import pytest
 from scripts.ci_native_upstream import check
 from scripts.ci_select_tests import ci_test_targets
 
+CI_POLICY = True
+
 
 def test_1931_native_fork_pins_agree_with_checkout() -> None:
     assert check() == []

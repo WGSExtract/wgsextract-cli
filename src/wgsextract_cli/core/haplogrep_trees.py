@@ -6,7 +6,6 @@ the reference library, and each run points Haplogrep at one through a private
 configuration file, so the Pixi environment is never modified.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -17,8 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -44,14 +45,6 @@ class HaplogrepTree:
         return f"{self.id}@{self.version}"
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _verified(root: Path, files: dict[str, Any]) -> bool:
     for name, meta in files.items():
         path = root / name
@@ -59,7 +52,7 @@ def _verified(root: Path, files: dict[str, Any]) -> bool:
             not path.is_file()
             or path.is_symlink()
             or path.stat().st_size != meta["size"]
-            or _sha256(path) != meta["sha256"]
+            or reference_sha256(path) != meta["sha256"]
         ):
             return False
     return True
@@ -115,6 +108,18 @@ def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepT
     return HaplogrepTree(tree_id, version, str(meta["name"]), root / "tree.yaml")
 
 
+def reference_library_for(ref: Path | None) -> str:
+    """Reference library for ``lineage mt``: an explicit folder, else config."""
+    return resolve_reference_library(
+        ref if ref is not None and read_scope.may_follow(ref) and ref.is_dir() else None
+    )
+
+
+def tree_archive_path(tree: HaplogrepTree) -> Path:
+    """Staging archive path ``ensure_tree`` writes while downloading."""
+    return tree.path.parent.parent / f"{tree.id}-{tree.version}.zip"
+
+
 def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
     """The pinned tree, downloaded into the reference library if missing."""
     tree = tree_location(tree_id, library)
@@ -132,7 +137,7 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
         if _verified(root, files):
             return tree
         logging.info(f"Downloading Haplogrep tree {tree.spec} ({tree.name})...")
-        archive = root.parent / f"{tree_id}-{version}.zip"
+        archive = tree_archive_path(tree)
         try:
             if not download_file(
                 meta["url"],

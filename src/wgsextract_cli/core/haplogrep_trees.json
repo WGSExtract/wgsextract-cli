@@ -4,6 +4,7 @@
     "phylotree-fu-rcrs": {
       "version": "1.3",
       "name": "PhyloTree 17 - Forensic Update",
+      "license": "MIT (module); see source for bundled PhyloTree, MitImpact, rCRS, and gnomAD annotation terms (https://github.com/genepi/phylotree-fu-rcrs/blob/master/LICENSE)",
       "url": "https://github.com/genepi/phylotree-fu-rcrs/releases/download/1.3/phylotree-fu-rcrs-1.3.zip",
       "sha256": "ffb1d30c57b2d72d4451785f6a1c7c9ecce273971d2fafaa01f0ca94c566ced1",
       "size": 11898841,
@@ -105,6 +106,7 @@
     "phylotree-rcrs": {
       "version": "17.3",
       "name": "PhyloTree",
+      "license": "Licence: see source — PhyloTree 17 and bundled MitImpact, rCRS, and gnomAD annotations carry separate upstream terms (https://github.com/genepi/phylotree-rcrs-17)",
       "url": "https://github.com/genepi/phylotree-rcrs-17/releases/download/17.3/phylotree-rcrs-17.3.zip",
       "sha256": "5278133257f519fb94572eb9e6266ea24b34546cab32f26587700291e0103736",
       "size": 11867242,
@@ -206,6 +208,7 @@
     "mitotree-rcrs": {
       "version": "2026.05.06",
       "name": "FamilyTreeDNA Mitotree (non-commercial use only)",
+      "license": "CC-BY-NC-ND-4.0 — non-commercial use only, attribution required, no sharing of adapted material (https://github.com/genebygene/mitotree/blob/main/LICENSE)",
       "url": "https://github.com/genebygene/mitotree/releases/download/2026.05.06/mitotree-rcrs-2026.05.06.zip",
       "sha256": "4b2abaa1e32b47af380916063fd193f1f389b9c2bf803974cc855e9fb908d829",
       "size": 774618,

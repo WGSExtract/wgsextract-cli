@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 from argparse import Namespace
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.paths import (
     absolute_path,
@@ -31,6 +33,7 @@ from .download_jobs import is_download
 from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
+from .online_only_approval import reference_names, reference_unconfirmed_message
 from .operations import PathGuard, RequestError, find
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
@@ -134,6 +137,15 @@ def _gpu() -> str | None:
     return None
 
 
+@dataclass
+class SubmissionInspection:
+    diagnostics: list[Diagnostic]
+    checked: dict[str, list[Path]]
+    prerequisites: set[Asset]
+    retains_combined_kit: bool | None
+
+
+@local_reads_only()
 def inspect_submission(
     name: str,
     submission: Submission,
@@ -142,7 +154,7 @@ def inspect_submission(
     variant_verdicts: VariantVerdicts | None = None,
     check_dependencies: bool = False,
     caller_checks: bool = False,
-) -> tuple[list[Diagnostic], dict[str, list[Path]], set[Asset]]:
+) -> SubmissionInspection:
     params, values = submission.params, submission.values
     diagnostics = [submission.diagnostic] if submission.diagnostic else []
     checked: dict[str, list[Path]] = {}
@@ -214,11 +226,10 @@ def inspect_submission(
                     )
                 )
     prerequisites: set[Asset] = set()
-    diagnostics.extend(
-        check_inputs(
-            name, params, values, checked, guard, prerequisites, variant_verdicts
-        )
+    readiness = check_inputs(
+        name, params, values, checked, guard, prerequisites, variant_verdicts
     )
+    diagnostics.extend(readiness.diagnostics)
     deduped: list[Diagnostic] = []
     seen_online_only: set[Path] = set()
     for item in diagnostics:
@@ -260,6 +271,17 @@ def inspect_submission(
                 online_only_message(path),
                 severity="warning",
                 path=path,
+            )
+        )
+    for unlisted in submission.unconfirmed_references:
+        # Admission refuses this job until it is approved with the digest.
+        diagnostics.append(
+            diagnostic(
+                "reference_unconfirmed",
+                "input_ref" if name == "reads/realign" else "ref",
+                reference_unconfirmed_message(unlisted),
+                severity="warning",
+                path=unlisted,
             )
         )
     has_online_only_inputs = any(
@@ -305,9 +327,12 @@ def inspect_submission(
             if environment := install_environment(tool):
                 issue["environment"] = environment
             diagnostics.append(issue)
-    return diagnostics, checked, prerequisites
+    return SubmissionInspection(
+        diagnostics, checked, prerequisites, readiness.retains_combined_kit
+    )
 
 
+@local_reads_only()
 def estimate(
     payload: object,
     guard: PathGuard,
@@ -326,7 +351,7 @@ def estimate(
     submission = manager.prepare_submission(
         find(name), payload["params"], guard, rerun=rerun
     )
-    diagnostics, checked, prerequisites = inspect_submission(
+    inspection = inspect_submission(
         name,
         submission,
         guard,
@@ -334,6 +359,8 @@ def estimate(
         check_dependencies=check_dependencies,
         caller_checks=caller_checks,
     )
+    diagnostics = inspection.diagnostics
+    checked, prerequisites = inspection.checked, inspection.prerequisites
     params, values = submission.params, submission.values
     installer = is_download(name, values)
     with working_copy_options(**manager.working_copy_overrides):
@@ -356,6 +383,13 @@ def estimate(
             "Unreported values are unknown. This check does not run the operation."
         ],
     }
+    if inspection.retains_combined_kit is not None:
+        result["retains_combined_kit"] = inspection.retains_combined_kit
+    if digest := submission.online_only_digest:
+        result["online_only_digest"] = digest
+        result["online_only_references"] = reference_names(
+            submission.unconfirmed_references
+        )
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets

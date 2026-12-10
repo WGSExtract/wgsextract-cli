@@ -7,7 +7,6 @@ the verified zip stays in the library's ``.downloads`` folder."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import shutil
@@ -19,6 +18,7 @@ from typing import Any
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, write_genome_config
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -134,7 +134,7 @@ def _verified_archive(datasets: Path) -> Path:
         claim_users_workspace(datasets.parent)
     zip_path = archive(datasets)
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    if zip_path.is_file() and _sha256(zip_path) == SHA256:
+    if zip_path.is_file() and reference_sha256(zip_path) == SHA256:
         logging.info(f"Using the downloaded {zip_path}.")
         return zip_path
     zip_path.unlink(missing_ok=True)
@@ -146,14 +146,6 @@ def _verified_archive(datasets: Path) -> Path:
             "or a SHA-256 mismatch); run again to resume."
         )
     return zip_path
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def extract_zip_safely(zip_path: Path, extract_dir: Path) -> None:

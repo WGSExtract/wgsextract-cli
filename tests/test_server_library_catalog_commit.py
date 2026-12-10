@@ -2,7 +2,8 @@
 in the folder the save opened, an error after the catalog is replaced never
 undoes what depends on it, a library.json change counts only once written
 while a person whose catalogs all saved counts as applied, and an import
-keeps library.json's origin marks."""
+keeps library.json's origin marks. A file one saved catalog changed counts
+as applied even when another of its catalogs failed to save (#2333)."""
 
 from __future__ import annotations
 
@@ -28,7 +29,8 @@ from tests.test_server_library_deletion_safety_edges import (
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
 from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
-from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
+from wgsextract_cli.core.mygenomes.files import Origin
+from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file, set_origin
 from wgsextract_cli.server import library_catalog_io
 from wgsextract_cli.server import library_registry as server_registry
 from wgsextract_cli.server.library_catalog_io import save_catalog
@@ -343,3 +345,91 @@ def test_2275_import_keeps_a_registry_lab_mark_for_a_file_sent_without_origin(
     [entry_id] = [item["id"] for item in imported["imported"]]
     record = load_entry(mg_root / entry_id, entry_id).find(varqc)
     assert record is not None and record.origin == "lab"
+
+
+@pytest.mark.parametrize(
+    ("alice_before", "origin"),
+    [("lab", "generated"), ("generated", "lab")],
+    ids=["to-generated", "to-lab"],
+)
+def test_2333_origin_change_reports_a_shared_file_a_saved_catalog_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    alice_before: Origin,
+    origin: Origin,
+) -> None:
+    mg_root = tmp_path / "mygenomes"
+    mg_root.mkdir()
+    monkeypatch.setitem(settings, "mygenomes_library", str(mg_root))
+    alice, varqc = _lab_entry("Alice", "sample_VarQC.vcf.gz", mg_root)
+    set_origin(alice, varqc, alice_before, mg_root)
+    alice.save()
+    bob, _ = _lab_entry("Bob", "bob.bam", mg_root)
+    # Bob's catalog calls Alice's file generated.
+    add_files(bob, [catalog_file(varqc, mg_root, origin="generated")])
+    bob.save()
+    real_replace = os.replace
+
+    def catalog_save_fails(failing: int) -> Any:
+        saves = 0
+
+        def replace(src: Any, dst: Any, **kwargs: Any) -> None:
+            nonlocal saves
+            if Path(dst).name == GENOME_CONFIG_NAME:
+                saves += 1
+                if saves == failing:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+            real_replace(src, dst, **kwargs)
+
+        return replace
+
+    def change_origin(client: Any, file_ids: list[str], failing: int) -> str:
+        with monkeypatch.context() as mp:
+            mp.setattr(os, "replace", catalog_save_fails(failing))
+            status, failed = client.request(
+                "POST",
+                "/library/files/origin",
+                {
+                    "version": _inventory(client)["version"],
+                    "file_ids": file_ids,
+                    "origin": origin,
+                },
+            )
+        assert (status, failed["error"]["code"]) == (500, "catalog_save_failed")
+        return str(failed["error"]["message"])
+
+    def origins(client: Any) -> dict[str, str]:
+        people = _people_by_name(_inventory(client, including_unlisted=True))
+        alice_files = _by_name(people["Alice"])
+        return {
+            "sample_VarQC.vcf.gz": alice_files["sample_VarQC.vcf.gz"]["origin"],
+            "bob.bam": _by_name(people["Bob"])["bob.bam"]["origin"],
+        }
+
+    with _serve(
+        tmp_path / "state", [mg_root], browse_roots=[mg_root], allow_destructive=True
+    ) as client:
+        people = _people_by_name(_inventory(client, including_unlisted=True))
+        file_ids = [
+            _by_name(people["Alice"])["sample_VarQC.vcf.gz"]["id"],
+            _by_name(people["Bob"])["bob.bam"]["id"],
+        ]
+        assert origins(client) == {
+            "sample_VarQC.vcf.gz": alice_before,
+            "bob.bam": "lab",
+        }
+
+        # Nothing saved, so nothing is reported as applied.
+        message = change_origin(client, file_ids, failing=1)
+        assert "Applied: none. Not applied: Alice, Bob." in message
+        assert origins(client)["sample_VarQC.vcf.gz"] == alice_before
+
+        # Alice's catalog saves and Bob's fails: Alice's record now decides
+        # the shared file, so its origin changed.
+        message = change_origin(client, file_ids, failing=2)
+        assert "Applied: Alice. Not applied: Bob." in message
+        assert origins(client) == {"sample_VarQC.vcf.gz": origin, "bob.bam": "lab"}
+    alice_record = load_entry(alice.folder, alice.id).find(varqc)
+    assert alice_record is not None and alice_record.origin == origin
+    bob_record = load_entry(bob.folder, bob.id).find(varqc)
+    assert bob_record is not None and bob_record.origin == "generated"

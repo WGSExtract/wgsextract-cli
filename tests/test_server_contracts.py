@@ -27,12 +27,14 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
-from tests.server_helpers import Mcp, _serve
+from tests.server_helpers import Client, Mcp, _serve
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
+from wgsextract_cli.server.job_failure import advice_line
+from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.operations import operations
 
@@ -157,6 +159,31 @@ def test_2009_saved_job_failures_have_guidance_and_preserve_details(
         if reason == "missing_tool":
             assert listed["failure"]["tools"] == ["somalier"]
         assert listed["error"]["message"] == message
+
+
+def test_2444_server_fallback_messages_use_new_page_names() -> None:
+    assert advice_line({"reason": "missing_tool", "tools": ["somalier"]}) == (
+        "Missing programs: somalier. Install the missing programs in Installed programs, then run again."
+    )
+    assert advice_line({"reason": "missing_tool"}) == (
+        "A required program is missing. Install the missing programs in Installed programs, then run again."
+    )
+    tools_job = Job(
+        id="from-tasks",
+        op="lineage/y",
+        kind="job",
+        params={},
+        origin={"surface": "tools"},
+    )
+    assert origin_label(tools_job) == "From Tasks → Y haplogroup"
+    deps_job = Job(
+        id="deps-check",
+        op="deps/list",
+        kind="query",
+        params={},
+        origin={"surface": "automatic"},
+    )
+    assert origin_label(deps_job) == "Automatic: Installed programs check"
 
 
 def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
@@ -551,6 +578,7 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         status, estimate = client.request("POST", "/estimate", body)
         assert status == 200
         validate(estimate, "Estimate")
+        assert "retains_combined_kit" not in estimate
         assert estimate["ready"] and estimate["steps"]
         assert estimate["output_bytes"] > 0 and estimate["temp_bytes"] > 0
         assert estimate["memory_bytes"] > 0
@@ -570,6 +598,143 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "destructive"
         )
+
+
+def _microarray_estimate(
+    client: Client, source: Path | str, **params: object
+) -> dict[str, Any]:
+    status, estimate = client.request(
+        "POST",
+        "/estimate",
+        {"op": "microarray", "params": {"input": str(source), **params}},
+    )
+    assert status == 200 and isinstance(estimate, dict), estimate
+    validate(estimate, "Estimate")
+    return estimate
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize(
+    ("assembly", "expected"),
+    [("CHM13v2.0", True), ("GRCh37", False), ("GRCh38", False)],
+)
+def test_2526_microarray_estimates_saved_combinedkit_with_aadr(
+    tmp_path: Path, assembly: str, expected: bool
+) -> None:
+    # The contents, not file names, identify the reference. A genotype table
+    # creates a reusable combined unit without keeping the kit beside AADR.
+    ref = write_fasta(
+        tmp_path / "reference.fa", {"chr1": "A" * 1000}, assembly=assembly
+    )
+    vcf = tmp_path / "manual.vcf"
+    vcf.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000,assembly={assembly}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "not-created"
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for formats, keep in (
+            ("all,23andme_v5,AADR-HO", expected),
+            ("23andme_v5", True),
+        ):
+            estimate = _microarray_estimate(
+                client,
+                vcf,
+                ref=str(ref),
+                outdir=str(out),
+                formats=formats,
+                table_format="tsv",
+            )
+            assert estimate["retains_combined_kit"] is keep
+        if expected:
+            estimate = _microarray_estimate(
+                client, vcf, ref=str(ref), formats="aadr_2m"
+            )
+            assert "retains_combined_kit" not in estimate
+        assert not out.exists()
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_tools("samtools")
+def test_2526_library_source_and_explicit_ref_use_the_workers_dispatch_build(
+    tmp_path: Path,
+) -> None:
+    from tests.test_server_library import _choice, _inventory
+
+    allowed = tmp_path / "allowed"
+    references = allowed / "references"
+    references.mkdir(parents=True)
+    write_fasta(references / "reference.fa", {"chr1": "A" * 1000}, assembly="GRCh37")
+    config = get_config_path()
+    config.write_text(
+        f"reference_library = {json.dumps(str(references))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    alternate = write_fasta(
+        allowed / "other.fa", {"chr1": "A" * 1000}, assembly="CHM13v2.0"
+    )
+    source = allowed / "library-source.bam"
+    sam_to_bam(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:1000"], source)
+    with _serve(tmp_path, [allowed], browse_roots=[allowed], network="off") as client:
+        _, listing = client.request("GET", "/browse")
+        status, registered = client.request(
+            "POST",
+            "/library/register",
+            {
+                **_choice(client, listing["entries"][0]["root"], source.name),
+                "name": "Library sample",
+                "version": _inventory(client)["version"],
+            },
+        )
+        assert status == 200, registered
+        file = next(
+            file
+            for person in _inventory(client, including_unlisted=True)["people"]
+            for file in person["files"]
+            if file["id"] == registered["file_id"]
+        )
+        for overrides, keep in (({}, False), ({"ref": str(alternate)}, True)):
+            estimate = _microarray_estimate(
+                client, file["location"], formats="aadr_1240k", **overrides
+            )
+            assert estimate["retains_combined_kit"] is keep
+
+
+@needs_tools("samtools")
+def test_2526_buildless_vcf_does_not_predict_retention_from_the_explicit_fasta(
+    tmp_path: Path,
+) -> None:
+    ref = write_fasta(
+        tmp_path / "reference.fa", {"chr1": "A" * 1000}, assembly="CHM13v2.0"
+    )
+    vcf = tmp_path / "unknown.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        estimate = _microarray_estimate(client, vcf, ref=str(ref), formats="aadr_ho")
+        assert "retains_combined_kit" not in estimate
+
+
+@needs_tools("samtools")
+def test_2526_dfasta_retention_follows_its_reference_header(tmp_path: Path) -> None:
+    write_fasta(tmp_path / "first.fa", {"chr1": "A" * 1000}, assembly="GRCh37")
+    write_fasta(tmp_path / "second.fa", {"chr1": "A" * 1000}, assembly="CHM13v2.0")
+    source = tmp_path / "sample.dfna"
+    source.write_text(
+        ">chr1 [format=wgse-diploid-fasta/1] [reference=second]\nAAAA\n",
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        estimate = _microarray_estimate(
+            client, source, ref=str(tmp_path), formats="aadr_ho"
+        )
+        assert estimate["retains_combined_kit"] is True
 
 
 @needs_htslib

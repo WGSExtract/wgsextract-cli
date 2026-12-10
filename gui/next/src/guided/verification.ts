@@ -162,8 +162,20 @@ const refusals = new Map([
   [403, ["destructive", "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
   [409, ["conversion_required", "verification_required", "in_use", "workspace_busy"]],
-  [503, ["busy", "stopping", "job_server_unavailable"]],
+  [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],
 ]);
+
+const retryableMoveRefusals = new Set([
+  "busy",
+  "in_use",
+  "workspace_busy",
+  "job_server_unavailable",
+  "job_server_restarting",
+]);
+
+export function canRetryMove(move: FollowUp | undefined): boolean {
+  return move?.state === "refused" && retryableMoveRefusals.has(move.code);
+}
 
 export async function submitFollowUp(op: FollowUpOp, parent: string, id: string): Promise<FollowUp> {
   try {

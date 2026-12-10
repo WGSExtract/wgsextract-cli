@@ -60,7 +60,6 @@ from wgsextract_cli.core.microarray.targets import (
 )
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
-    _resolve_templates_roots,
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
@@ -73,6 +72,7 @@ from wgsextract_cli.core.raw.dfasta_targets import (
 )
 from wgsextract_cli.core.raw.reader import is_dfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import FileRecord, current_result
@@ -105,6 +105,7 @@ from ._microarray.outputs import (
 )
 from ._microarray.outputs import _export_genotypes as _export_genotypes
 from ._microarray.outputs import _template_search_roots as _template_search_roots
+from ._microarray.outputs import target_root as _microarray_target_root
 from ._microarray.vcf import (
     _alignment_chromosomes,
     _prepare_microarray_vcf,
@@ -118,14 +119,31 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     """Where the genome-wide target is built: beside a FASTA kept outside the
     library when chip templates are found from there (the target is built from
     those), else in the library."""
-    if lib.beside_fasta and lib.root:
-        library = absolute_path(lib.root)
-        if any(
-            not absolute_path(t).is_relative_to(library)
-            for t in _resolve_templates_roots(lib.beside_fasta)
-        ):
-            return lib.beside_fasta
-    return lib.root
+    return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
+
+
+def _aadr_panels(formats: str) -> list[str]:
+    return [panel for key in formats.split(",") if (panel := aadr_panel(key))]
+
+
+def _legacy_calls_in_scratch(aadr_panels: list[str]) -> bool:
+    return bool(aadr_panels)
+
+
+def _supports_aadr_2m(build: str) -> bool:
+    return is_hg37_build(build) or is_hg38_build(build)
+
+
+def retains_combined_kit(build: str | None, formats: str) -> bool | None:
+    """Whether a successful run registers its CombinedKit as a saved output."""
+    if not build:
+        return None
+    panels = _aadr_panels(formats)
+    if "2m" in panels and not _supports_aadr_2m(build):
+        return None
+    # run_chm13 registers its kit explicitly; legacy calling with AADR works
+    # in scratch, whose kit record_kept excludes even with a genotype table.
+    return is_t2t_build(build) or not _legacy_calls_in_scratch(panels)
 
 
 def run_microarray(params: MicroarrayParams) -> None:
@@ -195,14 +213,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         raise WGSExtractError(f"--ref-vcf-tab not found: {params.ref_vcf_tab}")
     ploidy_file = str(params.ploidy_file) if params.ploidy_file else lib.ploidy_file
     requested = params.formats.split(",")
-    aadr_panels = [panel for key in requested if (panel := aadr_panel(key))]
+    aadr_panels = _aadr_panels(params.formats)
     legacy_requested = any(aadr_panel(key) is None for key in requested)
     lifter = None
     aadr_chain_file = None
     if aadr_panels:
         validate_aadr_sample_id(params.aadr_sample_id)
         if "2m" in aadr_panels:
-            if not (is_hg37_build(lib.build or "") or is_hg38_build(lib.build or "")):
+            if not _supports_aadr_2m(lib.build or ""):
                 raise WGSExtractError(
                     "AADR 2M requires GRCh37 or GRCh38; its CHM13/T2T "
                     "projection is not supported."
@@ -466,7 +484,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         return
     check_depth()
 
-    if aadr_panels:
+    if _legacy_calls_in_scratch(aadr_panels):
         calling_outdir, ref_vcf_tab, legacy_target, legacy_workdir = _aadr_targets(
             aadr_panels,
             outdir,

@@ -181,6 +181,65 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
     assert current.excuse_leftovers(added) == (added, [])
 
 
+def test_windows_app_is_expected_in_the_per_user_folder_the_installer_uses(tmp_path):
+    # Since #2154 a standard user's install goes to %LOCALAPPDATA%\Programs, not
+    # %LOCALAPPDATA%; the lifecycle check in CI asserts the installer's folder.
+    lifecycle = (
+        LAB_SCRIPTS.parents[1]
+        / "gui"
+        / "scripts"
+        / "validate-windows-tauri-lifecycle.ps1"
+    ).read_text(encoding="utf-8")
+    assert (
+        '$CurrentUserInstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\\$ProductName"'
+        in lifecycle
+    )
+    app = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
+    assert f"file\t{app}/wgsextract-gui.exe" in gui_oracle.WINDOWS.installed
+
+    inventory = tmp_path / "inventory-after_uninstall.txt"
+    inventory.write_text("", encoding="utf-8")
+    evidence_mutations.WINDOWS_GUI_MUTATIONS["app-still-running"](tmp_path)
+    assert inventory.read_text(encoding="utf-8").splitlines() == [
+        f"proc\t{app}/node/node.exe"
+    ]
+
+
+PROGRAMS = "C:/Users/lab user/AppData/Local/Programs"
+
+
+def _windows_leftovers(results: Path, lines: list[str]) -> list[str]:
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "windows-host"}), encoding="utf-8"
+    )
+    (results / "inventory-after_uninstall.txt").write_text(
+        "".join(f"{line}\n" for line in lines), encoding="utf-8"
+    )
+    return lines
+
+
+def test_the_empty_shared_per_user_programs_folder_is_excused(tmp_path):
+    # The per-user installer creates %LOCALAPPDATA%\Programs; other apps share
+    # it, so no uninstaller removes it.
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}"])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    left, excused = oracle.excuse_leftovers(added)
+    assert left == []
+    assert excused == [
+        f"excused, empty (a shared folder other apps install in): {PROGRAMS}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "beneath",
+    [f"dir\t{PROGRAMS}/WGSExtract", f"file\t{PROGRAMS}/WGSExtract/uninstall.exe"],
+)
+def test_the_programs_folder_with_anything_beneath_it_is_left_behind(tmp_path, beneath):
+    added = _windows_leftovers(tmp_path, [f"dir\t{PROGRAMS}", beneath])
+    oracle = gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=False)
+    assert oracle.excuse_leftovers(added) == (added, [])
+
+
 @pytest.mark.parametrize(
     ("meta", "home"),
     [
@@ -632,3 +691,75 @@ def test_801_action_failed_mutation_corrupts_a_required_selected_plan_step(
 def test_801_missing_tag_contract_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="lacks its plan/oracle"):
         load_contract(tmp_path)
+
+
+# Where v0.14 installed for the current user; since #2154 that is under PROGRAMS.
+V0_14_WIN_APP = "C:/Users/lab user/AppData/Local/WGSExtract"
+
+
+def _windows_contract(tag: Path, oracle_source: str) -> type[gui_oracle.GuiOracle]:
+    scripts = tag / "scripts" / "installlab"
+    (scripts / "gui").mkdir(parents=True)
+    shutil.copy2(
+        LAB_SCRIPTS / "gui" / "wgsextract-plan.json",
+        scripts / "gui" / "wgsextract-plan.json",
+    )
+    (scripts / "gui_oracle.py").write_text(oracle_source, encoding="utf-8")
+    _, oracle_type = load_contract(tag)
+    return oracle_type
+
+
+def _windows_installed(results: Path, app: str) -> None:
+    results.mkdir()
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "windows-host"}), encoding="utf-8"
+    )
+    (results / "inventory-after_install.txt").write_text(
+        f"file\t{app}/wgsextract-gui.exe\n"
+        "regkey\tHKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Uninstall/WGSExtract\n"
+        "file\tC:/Users/lab user/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/WGSExtract.lnk\n",
+        encoding="utf-8",
+    )
+
+
+def _app_installed(oracle: gui_oracle.GuiOracle) -> bool:
+    oracle.check_app_installed()
+    return next(c.ok for c in oracle.checks if c.name == "state.app_installed")
+
+
+@pytest.mark.parametrize(
+    ("installed_in", "pinned_ok", "tree_ok"),
+    [(V0_14_WIN_APP, True, False), (f"{PROGRAMS}/WGSExtract", False, True)],
+)
+def test_2409_pinned_windows_app_is_expected_where_its_release_installed_it(
+    tmp_path: Path, installed_in: str, pinned_ok: bool, tree_ok: bool
+) -> None:
+    # The pinned lane installs a v0.14 release, whose contract names its folder.
+    tree_source = (LAB_SCRIPTS / "gui_oracle.py").read_text(encoding="utf-8")
+    tree_folder = f'_WIN_APP = "{PROGRAMS}/WGSExtract"'
+    assert tree_folder in tree_source
+    pinned_type = _windows_contract(
+        tmp_path / "tag",
+        tree_source.replace(tree_folder, f'_WIN_APP = "{V0_14_WIN_APP}"'),
+    )
+    results = tmp_path / "evidence"
+    _windows_installed(results, installed_in)
+    pinned = pinned_type(results, "nonce", {}, signed=True)
+    tree_platform = pinned.app
+    assert _app_installed(pinned) is pinned_ok
+    assert pinned.app is tree_platform
+    tree = gui_oracle.GuiOracle(results, "nonce", {}, signed=True)
+    assert _app_installed(tree) is tree_ok
+
+
+def test_2409_a_contract_naming_no_installed_files_fails_closed(tmp_path: Path) -> None:
+    oracle_type = _windows_contract(
+        tmp_path / "tag",
+        (LAB_SCRIPTS / "gui_oracle.py").read_text(encoding="utf-8")
+        + "\ntree_app_platform = app_platform\n"
+        "def app_platform(meta):\n"
+        "    return replace(tree_app_platform(meta), installed=[])\n",
+    )
+    results = tmp_path / "evidence"
+    _windows_installed(results, f"{PROGRAMS}/WGSExtract")
+    assert _app_installed(oracle_type(results, "nonce", {}, signed=True)) is False

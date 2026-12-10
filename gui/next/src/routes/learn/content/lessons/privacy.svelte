@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -154,7 +155,7 @@
     <a class="v2-link" href="/next/settings">{message("next.ui.routes.privacy.settings")}</a>{message(
       "next.ui.routes.privacy.use"
     )}
-    <a class="v2-link" href="/next/tools/region">{message("next.ui.routes.privacy.region-or-gene")}</a>
+    <a class="v2-link" href={toolTaskHref("region")}>{message("next.ui.routes.privacy.region-or-gene")}</a>
     {message("next.ui.routes.privacy.to-make-a-smaller-local-file")}
     <a class="v2-link" href="/next/phone">{message("next.ui.routes.privacy.phone-access")}</a>
     {message("next.ui.routes.privacy.page-explains-the-planned-safeguards-pairing")}

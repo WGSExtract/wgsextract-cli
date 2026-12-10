@@ -87,8 +87,8 @@ export const text = {
   get skip() {
     return message("next.shell.skip");
   },
-  get preview() {
-    return message("next.shell.preview");
+  get disconnected() {
+    return message("next.shell.disconnected");
   },
   get local() {
     return message("next.shell.local");
@@ -116,6 +116,7 @@ export const text = {
     return message("next.shell.onlineOnlyDownloadTitle");
   },
   onlineOnlyDownloadBody: (name: string) => message("next.shell.onlineOnlyDownloadBody", { name }),
+  onlineOnlyUnconfirmedReference: (name: string) => message("next.shell.onlineOnlyUnconfirmedReference", { name }),
   get downloadAndContinue() {
     return message("next.shell.downloadAndContinue");
   },

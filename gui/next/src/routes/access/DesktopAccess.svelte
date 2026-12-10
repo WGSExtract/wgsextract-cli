@@ -6,7 +6,13 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
-  import { libraryViewerEntry, viewerFormat, type OpenViewer, type ViewerEntry } from "./viewer.ts";
+  import {
+    approveOnlineOnlyTrack,
+    libraryViewerEntry,
+    viewerFormat,
+    type OpenViewer,
+    type ViewerEntry,
+  } from "./viewer.ts";
   import ManualViewer from "./ManualViewer.svelte";
   import RemoteViewer from "./RemoteViewer.svelte";
 
@@ -89,13 +95,13 @@
             confirm={() => {
               const target = pendingTrack;
               pendingTrack = undefined;
-              if (target) open?.({ ...target.entry, confirmOnlineOnly: true }, target.opener);
+              if (target) open?.(approveOnlineOnlyTrack(target.entry), target.opener);
             }}
           />
         {:else}<p>{viewer.noTracks}</p>{/if}
       </section>
     {/if}
-    <section class="sheet access-notes" aria-labelledby="viewer-read">
+    <section class="access-notes" aria-labelledby="viewer-read">
       <h2 id="viewer-read">{viewer.readTitle}</h2>
       <p>{viewer.read}</p>
       <p>{viewer.controls}</p>
@@ -103,29 +109,26 @@
   {:else}
     <header class="heading">
       <div>
-        <h1 class="heading-title"><Smartphone size={20} aria-hidden="true" />{phone.title}</h1>
+        <h1 class="heading-title"><Smartphone size={18} aria-hidden="true" />{phone.title}</h1>
         <p>{phone.intro}</p>
       </div>
     </header>
     <aside class="notice">
-      <Smartphone size={17} aria-hidden="true" />
-      <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
+      <Smartphone size={18} aria-hidden="true" />
+      <div><strong>{phone.signInTitle}</strong><span>{phone.signInBody}</span></div>
     </aside>
-    <section class="sheet access-notes" aria-labelledby="phone-safeguards">
-      <h2 id="phone-safeguards">{phone.safeguards}</h2>
-      <ul>
-        <li>{phone.connection}</li>
-        <li>{phone.approval}</li>
-        <li>{phone.permissions}</li>
-        <li>{phone.log}</li>
-      </ul>
-    </section>
+    <p class="access-action">
+      <a class="ui-button" href="/next/settings">{phone.openSettings}</a>
+    </p>
   {/if}
 </div>
 
 <style>
   .access-page {
     max-width: 860px;
+  }
+  .access-action {
+    margin-block: 16px 0;
   }
   .heading {
     flex-wrap: wrap;
@@ -139,8 +142,7 @@
     flex: none;
   }
   .access-notes {
-    padding: 16px;
-    margin-block: 24px;
+    margin-block: var(--section-gap);
   }
   h2 {
     margin: 0 0 8px;

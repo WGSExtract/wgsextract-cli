@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import json
 import logging
 import os
 import random
@@ -17,6 +18,7 @@ from tests.http_server import RangeServer, serving
 from wgsextract_cli.core.bgzf import ensure_bgzf, is_bgzf
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library import downloads, segmented
+from wgsextract_cli.core.ref_library.bgzf_repair import repair_bgzf
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 from wgsextract_cli.core.utils import run_command
 
@@ -312,3 +314,115 @@ def test_1619_crc_valid_bgzf_uses_agreement_only_when_pinned(
     assert dest.read_bytes() == (data if pinned else changed)
     whole_range = f"bytes=0-{len(data) - 1}"
     assert server.gets() == ([None, whole_range, whole_range] if pinned else [None])
+
+
+def _link_or_skip(link: Path, target: Path, kind: str) -> None:
+    try:
+        if kind == "symlink":
+            link.symlink_to(target)
+        else:
+            os.link(target, link)
+    except OSError:
+        pytest.skip(f"{kind}s are unavailable")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_2364_bgzf_repair_never_writes_through_a_linked_partial(
+    server: RangeServer,
+    bgzf_panel: Panel,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    kind: str,
+) -> None:
+    data, (_, (_, first_end), *_) = bgzf_panel
+    damaged = _flip_bytes(0, data, first_end - 8)
+    outside = tmp_path_factory.mktemp("outside") / "panel.vcf.gz"
+    outside.write_bytes(damaged)
+    partial = tmp_path / "panel.vcf.gz.partial"
+    _link_or_skip(partial, outside, kind)
+    revision = ranged_revision(server.url)
+    assert revision is not None
+
+    expected = hashlib.sha256(data).hexdigest()
+    assert not repair_bgzf(str(partial), server.url, revision, expected, None)
+
+    assert outside.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+@pytest.mark.parametrize("pin", ["mismatched", "matching"])
+@pytest.mark.parametrize("finish", ["single-stream 416", "segmented all received"])
+def test_2364_a_complete_linked_partial_is_neither_repaired_nor_published(
+    server: RangeServer,
+    bgzf_panel: Panel,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    pin: str,
+    finish: str,
+) -> None:
+    data, (_, (_, first_end), *_) = bgzf_panel
+    # Another copy of the file, damaged where BGZF repair would rewrite it.
+    elsewhere = data if pin == "matching" else _flip_bytes(0, data, first_end - 8)
+    outside = tmp_path_factory.mktemp("outside") / "panel.vcf.gz"
+    outside.write_bytes(elsewhere)
+    dest = tmp_path / "panel.vcf.gz"
+    partial = Path(f"{dest}.partial")
+    if finish == "segmented all received":
+        monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
+        monkeypatch.setattr(segmented, "SEGMENTED_MIN_SIZE", 1)
+        remote = ranged_revision(server.url)
+        assert remote is not None
+        # A segment record saying every piece arrived skips straight to commit.
+        Path(f"{partial}.segments").write_text(
+            json.dumps(
+                {
+                    "url_sha256": hashlib.sha256(server.url.encode()).hexdigest(),
+                    **remote.to_json(),
+                    "received": {"0": len(data)},
+                }
+            ),
+            encoding="utf-8",
+        )
+    else:
+        # The source record makes the next run resume, and the server answer 416.
+        server.leave_partial(server.url, dest, b"")
+        partial.unlink()
+    _link_or_skip(partial, outside, kind)
+    server.requests.clear()
+
+    assert not downloads.download_file(
+        server.url,
+        str(dest),
+        expected_sha256=hashlib.sha256(data).hexdigest(),
+        use_cache=False,
+    )
+
+    assert outside.read_bytes() == elsewhere
+    assert not dest.exists() and not dest.is_symlink()
+    if finish == "single-stream 416":
+        assert server.gets() == [f"bytes={len(data)}-"]
+    else:
+        assert server.gets() == []
+
+
+def test_2424_bgzf_repair_refuses_a_partial_other_than_the_held_one(
+    server: RangeServer, bgzf_panel: Panel, tmp_path: Path
+) -> None:
+    data, (_, (_, first_end), *_) = bgzf_panel
+    damaged = _flip_bytes(0, data, first_end - 8)
+    partial = tmp_path / "panel.vcf.gz.partial"
+    partial.write_bytes(damaged)
+    held = tmp_path / "held"
+    held.write_bytes(damaged)
+    revision = ranged_revision(server.url)
+    assert revision is not None
+
+    expected = hashlib.sha256(data).hexdigest()
+    assert not repair_bgzf(
+        str(partial), server.url, revision, expected, None, held=os.stat(held)
+    )
+
+    assert partial.read_bytes() == damaged
+    assert server.gets() == []

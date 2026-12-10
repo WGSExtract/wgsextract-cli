@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import gzip
 import hashlib
 import logging
@@ -38,6 +37,7 @@ from wgsextract_cli.core.execution_context import (
 from wgsextract_cli.core.gnomad_fields import GNOMAD_JOINT_FAF95
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.resource_mirrors import mirror_chunks, mirror_for
@@ -196,16 +196,12 @@ def _start_stages(
 def _open_part_nofollow(path: Path, *, write: bool) -> IO[bytes]:
     _require_allowed_path(path, allow_symlink=False)
     flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC) if write else os.O_RDONLY
-    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(path, flags, 0o666)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise WGSExtractError(
-                f"gnomAD v4.1 path ({path}) must not be a symbolic link."
-            ) from exc
-        raise
-    return os.fdopen(fd, "wb" if write else "rb")
+        return open_staged(
+            path, flags, "wb" if write else "rb", label="gnomAD v4.1 path"
+        )
+    except StagedPathError as exc:
+        raise WGSExtractError(str(exc)) from exc
 
 
 def _stream_gnomad_contig(

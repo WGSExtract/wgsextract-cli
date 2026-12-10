@@ -278,13 +278,14 @@ def get_sam_sort_cmd(
     sam_input: bool = False,
     write_index: bool = False,
     *,
+    prefer_sambamba: bool = True,
     input_bytes: int | None = None,
     decoded_bytes: int | None = None,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
-    Uses sambamba for BAM output when available, else samtools. sambamba sort
-    cannot read SAM, so pass sam_input=True for aligner output streams.
+    Uses sambamba for BAM output when available, unless prefer_sambamba is False.
+    sambamba sort cannot read SAM, so pass sam_input=True for aligner output streams.
     write_index has samtools index the BAM/CRAM as it writes it (written_index).
     """
     from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -294,7 +295,13 @@ def get_sam_sort_cmd(
     threads_val = int(threads)
     mem_val, mem_unit = parse_memory(memory)
 
-    if fmt == "BAM" and not sam_input and not write_index and _use_sambamba():
+    if (
+        prefer_sambamba
+        and fmt == "BAM"
+        and not sam_input
+        and not write_index
+        and _use_sambamba()
+    ):
         total_mem = mem_val * threads_val
         total_mem_str = _format_memory(total_mem, mem_unit)
         cmd = [

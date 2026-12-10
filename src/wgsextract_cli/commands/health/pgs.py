@@ -13,13 +13,16 @@ from wgsextract_cli.api._runtime import cancel_event, report
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.core import (
     ancestry_reference,
+    online_only,
     pgs,
     pgs_plink,
     pgs_reference,
+    read_scope,
     variant_confidence,
 )
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.raw.reader import is_dfasta_path
@@ -137,15 +140,89 @@ def run_pgs(params: HealthPgsParams) -> None:
         )
 
 
-def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+def selected_pgs_ids(
+    params: HealthPgsParams, *, strict: bool = True
+) -> tuple[str, ...]:
+    """Resolve Catalog PGS IDs from ``--trait``, ``--pgs-id``, or ``--pgs-ids``."""
     selected = params.pgs_id
     if params.trait:
         if params.trait not in pgs.CURATED:
-            raise UsageError(
-                f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
-            )
+            if strict:
+                raise UsageError(
+                    f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
+                )
+            return ()
         selected = pgs.CURATED[params.trait]
-    ids = params.pgs_ids or ((selected,) if selected else ())
+    return (
+        tuple(params.pgs_ids) if params.pgs_ids else ((selected,) if selected else ())
+    )
+
+
+@online_only.local_reads_only()
+def needs_calibration_reference(
+    params: HealthPgsParams, *, will_refresh: bool = False
+) -> bool | None:
+    """Whether ``health pgs`` will load the HGDP+1KG calibration and ancestry references.
+
+    Matches ``_calibration()``: calibration requires ``pgs_reference.BUILD`` and a
+    scoring file whose SHA-256 appears in ``pgs_reference.SCORES`` (or a Catalog
+    score whose ID is in ``pgs_reference.CALIBRATED_IDS`` when weights are absent
+    or will be refreshed by an approved download run). An online-only custom
+    scoring file returns None (unknown), so review can disclose the references
+    without treating them as required in estimates. A cached online-only
+    Catalog file falls back to its ID.
+    """
+    if params.build != pgs_reference.BUILD:
+        return False
+    if params.scoring_file:
+        try:
+            if not (
+                read_scope.may_follow(params.scoring_file)
+                and params.scoring_file.is_file()
+            ):
+                return False
+            if not online_only.may_read(params.scoring_file):
+                return None
+            return (
+                pgs_reference.calibrated_score_id(
+                    pgs_reference.file_sha256(params.scoring_file), params.build
+                )
+                is not None
+            )
+        except OSError:
+            return False
+    ids = selected_pgs_ids(params, strict=False)
+    if not ids:
+        return False
+    folder = (params.outdir or params.input.parent) / "pgs_catalog"
+    for pgs_id in ids:
+        if will_refresh and pgs_id in pgs_reference.CALIBRATED_IDS:
+            return True
+        scoring_path = folder / f"{pgs_id}_{params.build}.txt.gz"
+        try:
+            # A cached online-only file falls back to the calibrated IDs.
+            if (
+                read_scope.may_follow(scoring_path)
+                and scoring_path.is_file()
+                and online_only.may_read(scoring_path)
+            ):
+                if (
+                    pgs_reference.calibrated_score_id(
+                        pgs_reference.file_sha256(scoring_path), params.build
+                    )
+                    is not None
+                ):
+                    return True
+                continue
+        except OSError:
+            continue
+        if pgs_id in pgs_reference.CALIBRATED_IDS:
+            return True
+    return False
+
+
+def _scoring_files(params: HealthPgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+    ids = selected_pgs_ids(params, strict=True)
     if not params.scoring_file and not ids:
         raise UsageError("Choose --trait, --pgs-id, --pgs-ids or --scoring-file.")
     warn("pgs_research_only", pgs.DISCLAIMER)
@@ -415,7 +492,7 @@ class _Projection:
             self.training_regions = reference.training_regions(
                 ancestry.pca()["region"].astype(str)
             )
-        except DownloadRequired:
+        except (DownloadRequired, OnlineOnlyError):
             raise
         except WGSExtractError as exc:
             self.problem = f"No ancestry projection of this input: {exc}"
@@ -426,15 +503,17 @@ def _calibration(
 ) -> tuple[_Calibration | None, str | None]:
     """The calibration of this exact scoring file, when the reference has one,
     or why the reference couldn't be loaded."""
-    pgs_id = pgs_reference.SCORES.get(scoring.provenance()["sha256"])
-    if pgs_id is None or params.build != pgs_reference.BUILD:
+    pgs_id = pgs_reference.calibrated_score_id(
+        scoring.provenance()["sha256"], params.build
+    )
+    if pgs_id is None:
         return None, None
     try:
         reference = pgs_reference.load(
             pgs_reference.library_for(str(params.ref) if params.ref else None),
             cancel=cancel_event(),
         )
-    except DownloadRequired:
+    except (DownloadRequired, OnlineOnlyError):
         raise
     except WGSExtractError as exc:
         return None, str(exc)

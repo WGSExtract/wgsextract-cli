@@ -40,6 +40,7 @@ interface ServerRun {
     exited: Promise<void>;
     stopping: boolean;
     address?: JobServerAddress | undefined;
+    retryStop?: (() => Promise<void>) | undefined;
 }
 
 /**
@@ -181,6 +182,7 @@ export function createJobServer(
                     resolve(undefined);
                 },
             });
+            run.retryStop = proc.terminate;
             const settled = proc
                 .then((result) => fail("exited", `exited with code ${result.exitCode ?? result.signal}: ${result.stderr.trim().slice(-500)}`))
                 .catch((error: unknown) => fail("failed", errorMessage(error)));
@@ -246,6 +248,8 @@ export function createJobServer(
             if (!alreadyStopping) {
                 run.stopping = true;
                 run.controller.abort();
+            } else {
+                void run.retryStop?.().catch(() => undefined);
             }
             const message = alreadyStopping
                 ? `Job server is still stopping; timed out after ${stopTimeoutMs} ms.`

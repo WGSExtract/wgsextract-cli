@@ -56,10 +56,6 @@ def _install_t2t_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
     monkeypatch.setattr(
-        "wgsextract_cli.server.reference_probe.resolve_reference_library",
-        lambda _ref=None: str(ref_lib),
-    )
-    monkeypatch.setattr(
         _extract_yfull,
         "resolve_reference_library",
         lambda _ref=None: str(ref_lib),
@@ -246,10 +242,6 @@ def test_2188_yfull_non_realign_paths_do_not_require_t2t_or_mappers(
     """Already-T2T (t2t=True) and non-T2T (t2t=False) only need samtools, not T2T FASTA or mappers."""
     empty_lib = tmp_path / "empty_refs"
     (empty_lib / "genomes").mkdir(parents=True)
-    monkeypatch.setattr(
-        "wgsextract_cli.server.reference_probe.resolve_reference_library",
-        lambda _ref=None: str(empty_lib),
-    )
     monkeypatch.setattr(
         _extract_yfull,
         "resolve_reference_library",
@@ -514,10 +506,6 @@ def test_2188_yfull_t2t_female_sample_ready_in_preflight_and_extracts_mtdna(
         run_command(["bgzip", "-c", str(plain)], stdout=out_fh)
     run_command(["samtools", "faidx", str(t2t_gz)])
     run_command(["samtools", "dict", str(t2t_gz), "-o", reference_dict_path(t2t_gz)])
-    monkeypatch.setattr(
-        "wgsextract_cli.server.reference_probe.resolve_reference_library",
-        lambda _ref=None: str(ref_lib),
-    )
     monkeypatch.setattr(
         _extract_yfull,
         "resolve_reference_library",

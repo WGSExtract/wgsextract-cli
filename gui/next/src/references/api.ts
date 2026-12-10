@@ -1,4 +1,5 @@
 import { readDownloadConsent } from "../jobs/consent.ts";
+import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import { desktopToken } from "../settings/api.ts";
 
 export type CatalogGenome = {
@@ -31,6 +32,7 @@ export type LocalGenome = {
 
 type Annotation = { installed: boolean; file?: string };
 export type ResourceState = "installed" | "unindexed" | "missing";
+export type GnomadRelease = "2.1.1" | "4.1";
 export type AnnotationResourceID =
   "clinvar" | "revel" | "gnomad" | "cadd" | "gerp" | "phylop" | "spliceai" | "alphamissense" | "pharmgkb";
 export type ResourceID =
@@ -60,6 +62,7 @@ export type Inventory = {
     referenceGenomeLibrary: { available: boolean; exists?: boolean; path?: string };
     genomes: LocalGenome[];
     annotations: Record<string, Record<string, Annotation>>;
+    gnomadReleases?: Partial<Record<GnomadRelease, Record<string, Annotation>>>;
     managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
     resourceSizes?: Record<string, number>;
     bootstrap?: {
@@ -94,10 +97,10 @@ export type DatasetInventory = {
   testGenome?: TestGenome;
 };
 export type DownloadSelection = {
-  kind: "reference" | "example" | "example-tag" | "example-all" | "resource" | "ancestry";
+  kind: "reference" | "example" | "example-tag" | "example-all" | "resource" | "ancestry" | "analysis";
   id: string;
   label: string;
-  options?: Choices;
+  options?: Record<string, unknown>;
   note?: string;
 };
 
@@ -108,25 +111,33 @@ export type ResourceSelection = {
 };
 
 export class ReferenceRequestError extends Error {
-  constructor(
-    readonly status: number,
-    message?: string
-  ) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message?: string, code?: string) {
     super(message ?? `HTTP ${status}`);
+    this.status = status;
+    this.code = code;
   }
 }
 
-async function request(path: string, body: object, signal: AbortSignal) {
+async function request(path: string, body: Record<string, unknown>, signal?: AbortSignal, origin?: SubmissionOrigin) {
+  const headers: Record<string, string> = { "content-type": "application/json", "x-gfc-token": desktopToken() };
+  if (origin) headers["X-WGSE-Origin"] = originHeader(origin);
   const response = await fetch(`/api/next/references${path}`, {
     method: "POST",
     redirect: "error",
     signal,
-    headers: { "content-type": "application/json", "x-gfc-token": desktopToken() },
+    headers,
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    const data = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
-    throw new ReferenceRequestError(response.status, typeof data?.error === "string" ? data.error : undefined);
+    const data = (await response.json().catch(() => undefined)) as { error?: unknown; code?: unknown } | undefined;
+    throw new ReferenceRequestError(
+      response.status,
+      typeof data?.error === "string" ? data.error : undefined,
+      typeof data?.code === "string" ? data.code : undefined
+    );
   }
   return response;
 }
@@ -180,9 +191,10 @@ export async function createReferenceFolders(expected: string[], signal: AbortSi
 export async function downloadReference(
   { kind, id, options }: DownloadSelection,
   approval: string | undefined,
-  signal: AbortSignal
+  signal: AbortSignal | undefined,
+  origin?: SubmissionOrigin
 ) {
-  const result = (await (await request("/download", { kind, id, approval, options }, signal)).json()) as {
+  const result = (await (await request("/download", { kind, id, approval, options }, signal, origin)).json()) as {
     consent?: unknown;
     job?: { id: string };
     uncertain?: boolean;

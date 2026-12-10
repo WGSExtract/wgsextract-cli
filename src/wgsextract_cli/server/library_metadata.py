@@ -91,8 +91,7 @@ class RemovedPrimaryRecord(RemovedPrimaryRecordRequired, total=False):
 
 def file_primary_slot(kind: GenomeKind, path: Path) -> str | None:
     """Map a server ``LibraryFile`` kind and path to a MyGenomes primary slot."""
-    role = _KIND_TO_ROLE.get(kind, "other")
-    return primary_slot(role, path)
+    return primary_slot(_KIND_TO_ROLE.get(kind, "other"), path)
 
 
 def refresh_mygenomes_overlays(

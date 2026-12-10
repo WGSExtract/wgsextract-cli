@@ -1,4 +1,4 @@
-import { message } from "../locale.ts";
+import { formatList, message } from "../locale.ts";
 
 export type MicroarrayCategoryId = "combined" | "consumer" | "reich";
 export type MicroarrayFootnote = "build36" | "build38";
@@ -429,7 +429,6 @@ const specById = new Map<string, MicroarrayFormatSpec>(microarrayFormatSpecs.map
 const groupById = new Map<string, MicroarrayGroupSpec>(microarrayGroups.map((group) => [group.id, group]));
 const combinedV5Aliases = new Set(["all", "combined_all", "combined_v5", "combinedkit_v5"]);
 const extraAadrAliases = new Set(["aadr_1240k+ho", "aadr_1240k_ho"]);
-
 export function normalizeFormatKey(id: string): string {
   return id.trim().toLowerCase().replaceAll("-", "_");
 }
@@ -454,6 +453,12 @@ export function formatDisplayName(id: string): string {
   const group = groupById.get(spec.groupId);
   const vendor = group ? groupLabel(group) : spec.vendorLabel;
   return `${vendor} · ${spec.version}`;
+}
+
+export function recommendedMicroarraySummary(): string {
+  return message("next.ui.guided.dnaTest.recommended-summary", {
+    formats: formatList(recommendedMicroarrayFormats.map(formatDisplayName)),
+  });
 }
 
 export function isFormatEnabled(id: string, opts: { aadr2mInstalled: boolean }): boolean {
@@ -494,11 +499,37 @@ export function unavailableFormats(selected: readonly string[], opts: { aadr2mIn
   return selected.map((id) => id.trim()).filter((id) => Boolean(id) && !isFormatEnabled(id, opts));
 }
 
+export function microarrayResourceError(
+  formats: unknown,
+  opts: { aadr2mInstalled: boolean; checkFailed?: boolean }
+): string | undefined {
+  const list = Array.isArray(formats)
+    ? formats.filter((item): item is string => typeof item === "string")
+    : typeof formats === "string"
+      ? formats.split(",")
+      : [];
+  if (!unavailableFormats(list, { aadr2mInstalled: false }).length) return undefined;
+  if (opts.checkFailed) return message("next.data.dna-test.aadr-2m-check-failed");
+  return opts.aadr2mInstalled ? undefined : message("next.data.dna-test.aadr-2m-needs-panel");
+}
+
 export function hasAadrFormat(selected: readonly string[]): boolean {
   return selected.some((id) => {
     const norm = normalizeFormatKey(id);
     return specById.get(norm)?.outputKind === "aadr_panel" || extraAadrAliases.has(norm);
   });
+}
+
+export function combinedKitOmission(selected: readonly string[], retainsCombinedKit?: boolean): string | undefined {
+  if (
+    retainsCombinedKit === true ||
+    !selected.some((id) => combinedV5Aliases.has(normalizeFormatKey(id))) ||
+    !hasAadrFormat(selected)
+  )
+    return undefined;
+  return retainsCombinedKit === false
+    ? message("next.ui.guided.dnaTest.combined-kit-omitted-confirmed")
+    : message("next.ui.guided.dnaTest.combined-kit-omitted");
 }
 
 function classifyFormatOutput(id: string): { kind: MicroarrayOutputKind; key: string; files: number } {
@@ -510,19 +541,10 @@ function classifyFormatOutput(id: string): { kind: MicroarrayOutputKind; key: st
   return { kind: "kit", key: id, files: 1 };
 }
 
-/**
- * Derive the retained output preview from the same rule as
- * `src/wgsextract_cli/commands/microarray.py:_output_units`:
- * - CombinedKit v5 is retained only when no AADR panel is requested (or a genotype table is requested).
- * - Each consumer kit (including CombinedKit v3) writes 1 kit file.
- * - Each AADR research panel writes 6 PLINK/EIGENSTRAT files (.bed/.bim/.fam/.geno/.snp/.ind).
- */
-export function microarrayOutputPreview(
-  selected: readonly string[],
-  opts?: { tableFormat?: boolean }
-): MicroarrayOutputPreview {
+/** With no retention estimate, preview the kits common to both AADR run paths. */
+export function microarrayOutputPreview(selected: readonly string[], retention?: boolean): MicroarrayOutputPreview {
   const formats = canonicalizeFormats(selected);
-  const retainsCombinedKit = formats.length > 0 && (!hasAadrFormat(formats) || opts?.tableFormat === true);
+  const retainsCombinedKit = formats.length > 0 && (retention ?? !hasAadrFormat(formats));
   const kitFiles: string[] = [];
   const researchPanels: string[] = [];
   const seenPanels = new Set<string>();
