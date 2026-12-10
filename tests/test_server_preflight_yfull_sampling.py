@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from argparse import Namespace
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ import psutil
 import pytest
 
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.server_fast_runtime import install_pixi_lock_cache
 from tests.server_helpers import _serve
 from tests.test_server_preflight_yfull import (
     _HG38_HEADER,
@@ -22,6 +24,7 @@ from tests.test_server_preflight_yfull import (
     _install_t2t_library,
     _tool_hider,
 )
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import (
@@ -39,6 +42,14 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
+from wgsextract_cli.server import preflight_yfull
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_pixi_lock_cache(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 def _pid_alive(pid: int) -> bool:
@@ -600,6 +611,14 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
         return original_get_tool_path(name, fresh=fresh)
 
     monkeypatch.setattr(dependencies, "get_tool_path", fake_get_tool_path)
+    real_plan = preflight_yfull.plan_yfull_realign
+
+    def bounded_plan(*args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("sample_timeout") is None:
+            kwargs["sample_timeout"] = 0.5
+        return real_plan(*args, **kwargs)
+
+    monkeypatch.setattr(preflight_yfull, "plan_yfull_realign", bounded_plan)
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
         start = time.monotonic()
