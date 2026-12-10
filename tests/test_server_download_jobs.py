@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import Client, _serve
 from tests.smoke_utils import get_cli_command
@@ -518,7 +519,14 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
                 f'reference_fasta = "{fasta.as_posix()}"\n'
             )
         reload_settings()
-        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+        trace = tmp_path / "consent-access.json"
+        first_url = source.url_for("first/first.fa.gz")
+        worker = recorded_download_worker(
+            trace,
+            "from wgsextract_cli.commands.ref import library_commands\n"
+            f"library_commands.get_available_genomes = lambda: {catalog!r}",
+        )
+        with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
             selector = {"kind": "reference", "id": "first"}
             status, plan = client.request("POST", "/downloads", selector)
             assert status == 200
@@ -527,6 +535,15 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert plan["folders"] == [str(genomes)]
             assert plan["files"] == ["first.fa.gz"]
             assert plan["download_bytes"] is None
+            # A same-origin URL change must invalidate approval even when
+            # everything displayed in the review is unchanged.
+            with monkeypatch.context() as changed_url:
+                changed_url.setitem(
+                    catalog[0], "url", source.url_for("alternate/first.fa.gz")
+                )
+                status, changed_plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and changed_plan["plan"] != plan["plan"]
+            assert {**changed_plan, "plan": plan["plan"]} == plan
             request = {
                 "op": "ref/library",
                 "params": {"install": "first", "ref": str(tmp_path)},
@@ -584,6 +601,9 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert (status, duplicate["error"]["code"]) == (409, "job_id_in_use")
             _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
             assert done["status"] == "succeeded", done
+            assert_reviewed_download(
+                trace, origins=plan["origins"], fixture_urls=[first_url]
+            )
             assert (genomes / "first.fa.gz.fai").is_file()
             assert not (genomes / "second.fa.gz").exists()
             assert not (input_library / "first.fa.gz").exists()

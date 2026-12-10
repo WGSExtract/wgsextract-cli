@@ -9,7 +9,10 @@ from uuid import uuid4
 
 import pytest
 
+from tests.ancestry_helpers import build, raw_23andme, regions_file
+from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf
+from tests.http_server import serving
 from tests.server_helpers import _serve
 from wgsextract_cli.core import (
     ancestry_reference,
@@ -485,27 +488,51 @@ def test_2224_analysis_download_empty_plan_uses_analysis_message(
 def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    sample = build(
+        tmp_path / "fixture", [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0], sites_per_contig=1100
+    )
+    base = ancestry_reference.path(str(sample["reflib"]))
+    regions = tmp_path / "regions.npz"
+    regional_pin = regions_file(sample, regions)
     library = tmp_path / "reference"
     library.mkdir()
     get_config_path().write_text(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     reload_settings()
-    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+    calls = raw_23andme(sample, tmp_path / "calls.txt")
     selector = {
         "kind": "analysis",
         "id": "ancestry/admixture",
-        "options": {"input": str(calls)},
+        "options": {"input": str(calls), "bootstrap": 0, "threads": 1},
     }
-    worker = [
-        sys.executable,
-        "-c",
-        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
-    ]
-
-    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+    trace = tmp_path / "consent-access.json"
+    files = {base.name: base.read_bytes(), regions.name: regions.read_bytes()}
+    with contextlib.ExitStack() as stack:
+        source = stack.enter_context(serving(data=None, files=files))
+        base_url, regions_url = source.url_for(base.name), source.url_for(regions.name)
+        monkeypatch.setattr(ancestry_reference, "URL", base_url)
+        monkeypatch.setattr(ancestry_reference, "REGIONS_URL", regions_url)
+        worker = recorded_download_worker(
+            trace,
+            "from wgsextract_cli.core import ancestry_reference\n"
+            f"ancestry_reference.URL = {base_url!r}\n"
+            f"ancestry_reference.REGIONS_URL = {regions_url!r}\n"
+            f"ancestry_reference.SHA256 = {sample['sha256']!r}\n"
+            f"ancestry_reference.REGIONS_SHA256 = {regional_pin!r}",
+        )
+        client = stack.enter_context(
+            _serve(tmp_path, [tmp_path], worker_command=worker)
+        )
         status, plan = client.request("POST", "/downloads", selector)
         assert status == 200 and plan["kind"] == "public-download"
+        with monkeypatch.context() as changed_url:
+            changed_url.setattr(
+                ancestry_reference, "URL", source.url_for(f"other/{base.name}")
+            )
+            status, changed_plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and changed_plan["plan"] != plan["plan"]
+        assert {**changed_plan, "plan": plan["plan"]} == plan
 
         entered = threading.Event()
         release = threading.Event()
@@ -527,7 +554,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
                     "/downloads",
                     {
                         **selector,
-                        "plan": "0" * 64,
+                        "plan": changed_plan["plan"],
                         "network": "full",
                         "allow_large_download": False,
                     },
@@ -571,6 +598,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
         missing_status, missing_body = client.request("GET", f"/jobs/{job_id}")
         assert (missing_status, missing_body["error"]["code"]) == (404, "unknown_job")
 
+        assert not source.raw_requests
         ok_status, launched = client.request(
             "POST",
             "/downloads",
@@ -583,8 +611,11 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
             headers={"X-WGSE-Job-ID": job_id},
         )
         assert ok_status == 202 and launched["id"] == job_id
-        _, done = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
-        assert done["status"] == "succeeded"
+        _, done = client.request("GET", f"/jobs/{job_id}?wait=15&full=1")
+        assert done["status"] == "succeeded", done
+        assert_reviewed_download(
+            trace, origins=plan["origins"], fixture_urls=[base_url, regions_url]
+        )
 
 
 def test_2224_job_lookup_during_admission_never_reports_unknown_job(

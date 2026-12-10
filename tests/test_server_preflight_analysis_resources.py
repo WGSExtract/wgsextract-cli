@@ -1,16 +1,20 @@
 """Preflight and review of installable analysis reference resources."""
 
+import contextlib
+import gzip
 import json
-import sys
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
+from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
+from tests.http_server import serving
 from tests.server_helpers import _serve
 from wgsextract_cli.core import (
     aadr_resources,
+    annotation_resources,
     gnomad_af,
     pharmgkb,
     resource_mirrors,
@@ -130,7 +134,7 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
 
 @needs_htslib
 def test_2224_resource_download_carries_guarded_explicit_library_destination(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     allowed = tmp_path / "allowed"
     default_lib = allowed / "default-lib"
@@ -143,13 +147,26 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
     )
     reload_settings()
     calls = write_build_vcf(allowed / "calls.vcf", "GRCh38")
-    worker = [
-        sys.executable,
-        "-c",
-        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
-    ]
-
-    with _serve(tmp_path, [allowed], worker_command=worker) as client:
+    calls37 = write_build_vcf(allowed / "calls37.vcf", "GRCh37")
+    files = {
+        "clinvar38.vcf.gz": gzip.compress(calls.read_bytes()),
+        "clinvar19.vcf.gz": gzip.compress(calls37.read_bytes()),
+    }
+    trace = tmp_path / "consent-access.json"
+    with contextlib.ExitStack() as stack:
+        source = stack.enter_context(serving(data=None, files=files))
+        urls = {
+            "hg38": source.url_for("clinvar38.vcf.gz"),
+            "hg19": source.url_for("clinvar19.vcf.gz"),
+        }
+        for build_id, url in urls.items():
+            monkeypatch.setitem(annotation_resources.CLINVAR_URLS, build_id, url)
+        worker = recorded_download_worker(
+            trace,
+            "from wgsextract_cli.core.annotation_resources import CLINVAR_URLS\n"
+            f"CLINVAR_URLS.update({urls!r})",
+        )
+        client = stack.enter_context(_serve(tmp_path, [allowed], worker_command=worker))
         status, body = client.request(
             "POST",
             "/estimate",
@@ -176,6 +193,15 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         }
         status, plan = client.request("POST", "/downloads", selector)
         assert status == 200 and plan["folders"] == [str(custom_lib / "downloads")]
+        with monkeypatch.context() as changed_url:
+            changed_url.setitem(
+                annotation_resources.CLINVAR_URLS,
+                "hg38",
+                source.url_for("other/clinvar38.vcf.gz"),
+            )
+            status, changed_plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and changed_plan["plan"] != plan["plan"]
+        assert {**changed_plan, "plan": plan["plan"]} == plan
 
         # Unguarded destination is refused with 403.
         status, refused = client.request(
@@ -201,7 +227,8 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         )
         assert (status, changed["error"]["code"]) == (409, "download_plan_changed")
 
-        # Approved launch targets custom_lib.
+        # Approved launch targets custom_lib; review and the refused launch were offline.
+        assert not source.raw_requests
         job_id = str(uuid4())
         status, launched = client.request(
             "POST",
@@ -216,8 +243,12 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         )
         assert status == 202
         _, full = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
-        assert full["status"] == "succeeded"
+        assert full["status"] == "succeeded", full
+        assert_reviewed_download(
+            trace, origins=plan["origins"], fixture_urls=urls.values()
+        )
         assert full["params"]["ref"] == str(custom_lib)
+        assert (custom_lib / "downloads" / "clinvar_hg38.vcf.gz.tbi").is_file()
 
 
 @needs_htslib
