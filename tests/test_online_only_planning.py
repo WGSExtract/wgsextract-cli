@@ -13,6 +13,7 @@ from tests.server_helpers import _serve
 from tests.test_library_online_only_macos import _SF_DATALESS, _patch_macos_stat_flags
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
@@ -31,7 +32,10 @@ def _online_only(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> list[str]:
     _patch_cloud_stats(
         monkeypatch,
         {
-            path.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_OPEN, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(path.stat()): (
+                FILE_ATTRIBUTE_RECALL_ON_OPEN,
+                _CLOUD_REPARSE_TAG,
+            )
             for path in paths
         },
     )

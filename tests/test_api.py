@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api._params import from_namespace
 from wgsextract_cli.core import execution_context, results
@@ -32,6 +33,17 @@ PARAMS_CLASSES = [
     for name in api.__all__
     if name.endswith("Params") and name != "Params"
 ]
+
+
+@pytest.fixture(autouse=True)
+def _reuse_tool_versions(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if (
+        request.node.name
+        != "test_entering_a_scoped_config_keeps_the_tool_versions_found"
+    ):
+        install_tool_version_cache(monkeypatch)
 
 
 @pytest.fixture
@@ -189,6 +201,67 @@ def test_info_matches_the_cli(fake_data, tmp_path, capsys):
     assert [o["role"] for o in cli["outputs"]] == [o.role for o in result.outputs]
 
 
+def _run_cli_batch(
+    argvs: list[list[str]], *, env: dict[str, str] | None = None
+) -> list[tuple[int, str, str]]:
+    """Run several CLI invocations in one subprocess while capturing OS fd 1/2
+    per invocation and validating the entire subprocess stdout."""
+    probe = (
+        "import json, os, sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from wgsextract_cli.main import main\n"
+        "results = []\n"
+        "with tempfile.TemporaryDirectory() as tmp:\n"
+        "    out_path = Path(tmp) / 'stdout.txt'\n"
+        "    err_path = Path(tmp) / 'stderr.txt'\n"
+        "    for argv in json.loads(sys.argv[1]):\n"
+        "        sys.stdout.flush()\n"
+        "        sys.stderr.flush()\n"
+        "        saved_out = os.dup(1)\n"
+        "        saved_err = os.dup(2)\n"
+        "        rc = 0\n"
+        "        try:\n"
+        "            with out_path.open('wb') as out_f, err_path.open('wb') as err_f:\n"
+        "                try:\n"
+        "                    os.dup2(out_f.fileno(), 1)\n"
+        "                    os.dup2(err_f.fileno(), 2)\n"
+        "                    try:\n"
+        "                        main(argv)\n"
+        "                    except SystemExit as exc:\n"
+        "                        rc = exc.code if isinstance(exc.code, int) else 1\n"
+        "                finally:\n"
+        "                    sys.stdout.flush()\n"
+        "                    sys.stderr.flush()\n"
+        "                    os.dup2(saved_out, 1)\n"
+        "                    os.dup2(saved_err, 2)\n"
+        "        finally:\n"
+        "            os.close(saved_out)\n"
+        "            os.close(saved_err)\n"
+        "        results.append([\n"
+        "            rc,\n"
+        "            out_path.read_text(encoding='utf-8', errors='replace'),\n"
+        "            err_path.read_text(encoding='utf-8', errors='replace'),\n"
+        "        ])\n"
+        "sys.stdout.write(json.dumps(results))\n"
+        "sys.stdout.flush()\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", probe, json.dumps(argvs)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, **env} if env else None,
+        check=True,
+    )
+    assert completed.stdout.startswith("[") and completed.stdout.endswith("]"), (
+        f"Unexpected output on batch subprocess stdout: {completed.stdout!r}"
+    )
+    return [
+        (int(rc), str(stdout), str(stderr))
+        for rc, stdout, stderr in json.loads(completed.stdout)
+    ]
+
+
 @needs_tools("bcftools", "tabix")
 def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
     fake_data, tmp_path, capsys
@@ -207,14 +280,85 @@ def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
         (["vcf", "export", "-i", str(vcf), "--outdir", str(tmp_path)], table),
         (["ref", "status", "--ref", str(FAKE_DIR)], status),
     ]
-    for argv, result in cli_runs:
-        rc, stdout, stderr = run_cli(argv)
+    all_argvs = [
+        *[argv for argv, _ in cli_runs],
+        ["ref", "status", "--ref", str(FAKE_DIR), "--json"],
+    ]
+    captured = _run_cli_batch(all_argvs)
+    for (rc, stdout, stderr), (_, result) in zip(captured[:2], cli_runs, strict=True):
         assert rc == 0, stderr
         assert stdout == result.text
 
-    rc, stdout, stderr = run_cli(["ref", "status", "--ref", str(FAKE_DIR), "--json"])
+    rc, stdout, stderr = captured[2]
     assert rc == 0, stderr
     assert json.loads(stdout)["details"] == json.loads(json.dumps(status.details))
+
+
+def test_cli_batch_fails_on_fd1_output_from_fake_tool(tmp_path):
+    """A fake tool writing directly to OS fd 1 must surface in captured stdout
+    and break both human-report equality and JSON parsing, and startup fd-1
+    noise outside per-command capture must fail the batch helper itself."""
+    ref_dir = tmp_path / "refs"
+    ref_dir.mkdir()
+    status = api.ref.status(api.RefStatusParams(ref=ref_dir))
+
+    fake_tool = tmp_path / "fake_tool.py"
+    fake_tool.write_text(
+        "import os\nos.write(1, b'fake tool fd1 leak\\n')\n", encoding="utf-8"
+    )
+
+    def _pythonpath_env(site_dir: Path) -> dict[str, str]:
+        existing = os.environ.get("PYTHONPATH")
+        return {
+            "PYTHONPATH": (
+                f"{site_dir}{os.pathsep}{existing}" if existing else str(site_dir)
+            )
+        }
+
+    # 1. Fake tool writes to fd 1 during a CLI command: must pollute that
+    # command's captured stdout so both report equality and JSON parsing fail.
+    cmd_site = tmp_path / "cmd_leak"
+    cmd_site.mkdir()
+    (cmd_site / "sitecustomize.py").write_text(
+        "import subprocess, sys\n"
+        "import wgsextract_cli.main as _main_mod\n"
+        "_orig_main = _main_mod.main\n"
+        "def _leaking_main(argv=None, *, admitted_by=None):\n"
+        f"    subprocess.run([sys.executable, '-S', {str(fake_tool)!r}], check=True)\n"
+        "    return _orig_main(argv, admitted_by=admitted_by)\n"
+        "_main_mod.main = _leaking_main\n",
+        encoding="utf-8",
+    )
+    captured = _run_cli_batch(
+        [
+            ["ref", "status", "--ref", str(ref_dir)],
+            ["ref", "status", "--ref", str(ref_dir), "--json"],
+        ],
+        env=_pythonpath_env(cmd_site),
+    )
+    human_rc, human_out, human_err = captured[0]
+    assert human_rc == 0, human_err
+    assert "fake tool fd1 leak\n" in human_out
+    assert human_out != status.text
+
+    json_rc, json_out, json_err = captured[1]
+    assert json_rc == 0, json_err
+    assert "fake tool fd1 leak\n" in json_out
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(json_out)
+
+    # 2. Fake tool writes to fd 1 outside per-command capture (at startup):
+    # parsing the entire subprocess stdout must fail rather than discarding
+    # earlier lines via splitlines()[-1].
+    startup_site = tmp_path / "startup_leak"
+    startup_site.mkdir()
+    (startup_site / "sitecustomize.py").write_text(
+        "import subprocess, sys\n"
+        f"subprocess.run([sys.executable, '-S', {str(fake_tool)!r}], check=True)\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="fake tool fd1 leak"):
+        _run_cli_batch([], env=_pythonpath_env(startup_site))
 
 
 def test_cancel_while_tools_run(fake_data, tmp_path):
@@ -476,6 +620,7 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
         params = api.InfoParams(input=bam, ref=ref, outdir=tmp_path, **info[variant])
         return api.info.info(params, progress=progress, cancel=cancel, check=False)
 
+    second_calling = threading.Event()
     second_started = threading.Event()
     tokens = [api.CancelToken(), api.CancelToken()]
     waited: list[bool] = []
@@ -485,13 +630,18 @@ def test_read_only_calls_asked_to_save_files_run_one_at_a_time(
             second_started.set()
             tokens[1].cancel()
 
-    second = threading.Thread(target=call, args=(second_progress, tokens[1]))
+    def run_second() -> None:
+        second_calling.set()
+        call(second_progress, tokens[1])
+
+    second = threading.Thread(target=run_second)
 
     def first_progress(event: api.ProgressEvent) -> None:
         if event.stage == "start":
             second.start()
+            assert second_calling.wait(timeout=5)
             # A call kept waiting can't start before this one finishes.
-            waited.append(second_started.wait(timeout=5 if overlaps else 2))
+            waited.append(second_started.wait(timeout=5 if overlaps else 0.25))
             tokens[0].cancel()
 
     call(first_progress, tokens[0])
@@ -531,14 +681,19 @@ from wgsextract_cli.core import config
 
 first, second = sys.argv[1:3]
 config.set_config_path(first)
-loading, switched = threading.Event(), threading.Event()
+loading, switcher_calling, switched = (
+    threading.Event(),
+    threading.Event(),
+    threading.Event(),
+)
 
 
 class HoldFirstLoad(logging.Handler):
     def emit(self, record):
         if "zz_first_only" in record.getMessage() and not loading.is_set():
             loading.set()
-            switched.wait(timeout=2)  # use_config waits for this load
+            assert switcher_calling.wait(timeout=60)
+            switched.wait(timeout=0.25)  # use_config waits for this load
 
 
 logging.getLogger().addHandler(HoldFirstLoad())
@@ -547,7 +702,15 @@ reader = threading.Thread(
 )
 reader.start()
 assert loading.wait(timeout=60)
-switcher = threading.Thread(target=lambda: (api.use_config(second), switched.set()))
+
+
+def run_switcher():
+    switcher_calling.set()
+    api.use_config(second)
+    switched.set()
+
+
+switcher = threading.Thread(target=run_switcher)
 switcher.start()
 reader.join()
 switcher.join()

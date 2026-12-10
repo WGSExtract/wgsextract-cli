@@ -58,7 +58,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
   build: {
-    ...forOps(["ancestry/admixture", "ancestry/roh", "lookup"], inputBuild),
+    ...forOps(["ancestry/admixture", "ancestry/roh", "extract/hirisplex-s", "lookup"], inputBuild),
     ...forOps(
       ["health/panel/audit", "health/panel/check"],
       ["next.data.recipe.reference-build", "next.data.field.panel-build-help"]
@@ -137,6 +137,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "vcf/trio": ["next.data.recipe.minimum-depth", "next.data.recipe.when-using-bam-or-cram-require"],
   },
   min_dp: {
+    "extract/hirisplex-s": ["next.guided.hirisplex.minReads", "next.guided.hirisplex.minReadsHelp"],
     microarray: ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
     "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
   },
@@ -200,6 +201,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "analyze/comprehensive",
         "ancestry/admixture",
         "ancestry/roh",
+        "extract/hirisplex-s",
         "health/callability",
         "health/panel/audit",
         "health/pgs",

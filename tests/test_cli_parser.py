@@ -32,7 +32,7 @@ def _config(text: str) -> Path:
 
 
 def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
-    return parser.parse_args(*parser.build_parser(), argv)
+    return parser.parse_args(*parser.build_parser(lazy=True), argv)
 
 
 def test_2082_child_cli_inherits_explicit_working_copy_options(tmp_path, monkeypatch):
@@ -434,10 +434,24 @@ def _required_args(command: argparse.ArgumentParser) -> list[str]:
 COMMAND_PATHS = [path for path, _ in _commands(parser.build_parser()[0])]
 
 
+@pytest.fixture(scope="module")
+def _shared_parser() -> tuple[
+    tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+    dict[tuple[str, ...], argparse.ArgumentParser],
+]:
+    from wgsextract_cli.core.config import settings_suspended
+
+    with settings_suspended():
+        built = parser.build_parser()
+    return built, dict(_commands(built[0]))
+
+
 @pytest.mark.parametrize("path", COMMAND_PATHS, ids=" ".join)
-def test_global_options_parse_the_same_before_or_after_the_command(path):
-    built = parser.build_parser()
-    required = _required_args(dict(_commands(built[0]))[path])
+def test_global_options_parse_the_same_before_or_after_the_command(
+    path, _shared_parser
+):
+    built, commands_by_path = _shared_parser
+    required = _required_args(commands_by_path[path])
     before, explicit = parser.parse_args(*built, [*GLOBALS, *path, *required])
     assert before.input == "in.bam" and before.parent_pid == 7
     for split in range(1, len(path) + 1):

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
+import functools
 import glob
 import json
 import logging
 import os
 import re
 import shlex
-from collections.abc import Iterator
+import string
+from collections import defaultdict
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -148,8 +150,18 @@ def _job_doc(
     return doc
 
 
-def test_rename_table_targets_exist_and_sources_are_retired() -> None:
-    root, _ = cli_parser.build_parser()
+@pytest.fixture(scope="module")
+def _cli_parser_pair() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
+    from wgsextract_cli.core.config import settings_suspended
+
+    with settings_suspended():
+        return cli_parser.build_parser()
+
+
+def test_rename_table_targets_exist_and_sources_are_retired(
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+) -> None:
+    root, _ = _cli_parser_pair
     from wgsextract_cli.cli.help import command_index
 
     current = {entry.path for entry in command_index(root)}
@@ -190,9 +202,11 @@ def test_rename_table_targets_exist_and_sources_are_retired() -> None:
     ],
 )
 def test_retired_cli_commands_are_rejected_without_aliases(
-    argv: list[str], capsys: pytest.CaptureFixture[str]
+    argv: list[str],
+    capsys: pytest.CaptureFixture[str],
+    _cli_parser_pair: tuple[argparse.ArgumentParser, argparse.ArgumentParser],
 ) -> None:
-    root, base = cli_parser.build_parser()
+    root, base = _cli_parser_pair
     with pytest.raises(SystemExit) as exc:
         cli_parser.parse_args(root, base, argv)
     assert exc.value.code == 2
@@ -787,111 +801,114 @@ def test_v4_migrates_variant_commands_and_saved_repair_hints_from_v3(
     assert ensure_migrated(state_dir=state_dir) is None
 
 
-class _AnchoredPattern(NamedTuple):
-    """A pattern each of whose matches contains one of ``anchors``: text
-    without them is skipped instead of scanned."""
-
-    rx: re.Pattern[str]
-    anchors: tuple[str, ...]
-
-    def finditer(self, text: str) -> Iterator[re.Match[str]]:
-        if any(anchor in text for anchor in self.anchors):
-            yield from self.rx.finditer(text)
+_LEFT_CMD = frozenset(string.ascii_letters + string.digits + "_-")
+_RIGHT_CMD = frozenset(string.ascii_letters + string.digits + "_/-")
+_IDENT_CHARS = frozenset(string.ascii_letters + string.digits + "_")
+_QUOTE_CHARS = frozenset("\"'`")
+_OP_SEPARATORS = ("/", "%2F", "%2f")
+_IDENT_ANCHORS = ("api.align", "AlignParams", "RealignParams", "BasecallParams")
 
 
-def _retired_patterns() -> tuple[
-    _AnchoredPattern,
-    _AnchoredPattern,
-    _AnchoredPattern,
-    list[tuple[str, re.Pattern[str]]],
+def _find_literal_bounded(
+    text: str,
+    token: str,
+    left: frozenset[str],
+    right: frozenset[str],
+    guard_prefix: str | None = None,
+) -> bool:
+    n = len(text)
+    tlen = len(token)
+    pos = text.find(token)
+    while pos != -1:
+        end = pos + tlen
+        if (pos == 0 or text[pos - 1] not in left) and (
+            end == n or text[end] not in right
+        ):
+            if (
+                guard_prefix is None
+                or text[max(0, pos - len(guard_prefix)) : pos] != guard_prefix
+            ):
+                return True
+        pos = text.find(token, pos + 1)
+    return False
+
+
+@functools.cache
+def _retired_scanner_tables() -> tuple[
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[tuple[str, tuple[str, ...]], ...],
+    tuple[str, ...],
+    re.Pattern[str],
+    re.Pattern[str],
+    tuple[
+        tuple[tuple[str, str], tuple[tuple[str, str, str, re.Pattern[str]], ...]], ...
+    ],
 ]:
-    unambiguous = [
-        k
-        for k in RENAMED_COMMANDS
-        if k not in _ENGLISH_PHRASE_COMMANDS and k not in _SINGLE_WORD_COMMANDS
-    ]
-    unambiguous_ops = [k for k in RENAMED_OPS if k not in _SINGLE_WORD_COMMANDS]
-
-    def _guard_new_prefix(token: str, sep: str) -> str:
-        # e.g. "health panel bed" contains "panel bed" — don't flag the new command.
-        if token.startswith(f"panel{sep}"):
-            return rf"(?<!health{re.escape(sep)}){re.escape(token)}"
-        # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
-        if token.startswith("vcf "):
-            return rf"(?<!tabix -p ){re.escape(token)}"
-        return re.escape(token)
-
-    cmd_rx = _AnchoredPattern(
-        re.compile(
-            r"(?<![A-Za-z0-9_-])("
-            + "|".join(
-                _guard_new_prefix(k, " ")
-                for k in sorted(unambiguous, key=len, reverse=True)
-            )
-            + r")(?![A-Za-z0-9_/-])"
-        ),
-        tuple(unambiguous),
-    )
-    op_spellings = sorted(
+    unambiguous = sorted(
         (
-            (op.replace("/", sep), sep)
-            for op in unambiguous_ops
-            for sep in ("/", "%2F", "%2f")
+            k
+            for k in RENAMED_COMMANDS
+            if k not in _ENGLISH_PHRASE_COMMANDS and k not in _SINGLE_WORD_COMMANDS
         ),
-        key=lambda item: len(item[0]),
+        key=len,
         reverse=True,
     )
-    op_rx = _AnchoredPattern(
-        re.compile(
-            r"(?<![A-Za-z0-9_-])("
-            + "|".join(_guard_new_prefix(op, sep) for op, sep in op_spellings)
-            + r")(?![A-Za-z0-9_/-])"
-        ),
-        tuple(op for op, _ in op_spellings),
+    unambiguous_ops = sorted(
+        (k for k in RENAMED_OPS if k not in _SINGLE_WORD_COMMANDS),
+        key=len,
+        reverse=True,
     )
-    phrase_parts = []
-    for phrase in sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True):
-        guarded = _guard_new_prefix(phrase, " ")
-        phrase_parts.append(rf'(?<=["\'`]){guarded}(?=["\'`])')
-        phrase_parts.append(rf"(?<=wgsextract ){guarded}(?![A-Za-z0-9_/-])")
-    single_alt = "|".join(
-        re.escape(w) for w in sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True)
-    )
-    phrase_parts.extend(
-        [
-            rf"(?<=wgsextract )(?:{single_alt})(?![A-Za-z0-9_/-])",
-            rf"(?<=/ops/)(?:{single_alt})(?![A-Za-z0-9_/-])",
-            r"(?<![A-Za-z0-9_])api\.align(?![A-Za-z0-9_])",
-            r"(?<![A-Za-z0-9_])(?:AlignParams|RealignParams|BasecallParams)(?![A-Za-z0-9_])",
-        ]
-    )
-    # A literal that each part above contains.
-    phrase_anchors = (
-        *_ENGLISH_PHRASE_COMMANDS,
-        "wgsextract ",
-        "/ops/",
-        "api.align",
-        "AlignParams",
-        "RealignParams",
-        "BasecallParams",
-    )
-    phrase_rx = _AnchoredPattern(re.compile("|".join(phrase_parts)), phrase_anchors)
+    cmd_groups: dict[str, list[str]] = defaultdict(list)
+    for k in unambiguous:
+        cmd_groups[k.split()[0] + " "].append(k)
+    op_groups: dict[str, list[str]] = defaultdict(list)
+    for k in unambiguous_ops:
+        group = k.split("/", 1)[0]
+        for sep in _OP_SEPARATORS:
+            op_groups[group + sep].append(k.replace("/", sep))
 
-    pair_rxs: list[tuple[str, re.Pattern[str]]] = []
+    english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
+    single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
+    wgse_rx = re.compile(
+        r"wgsextract ("
+        + "|".join(
+            re.escape(w)
+            for w in sorted((*english_phrases, *single_words), key=len, reverse=True)
+        )
+        + r")(?![A-Za-z0-9_/-])"
+    )
+    ops_rx = re.compile(
+        r"/ops/("
+        + "|".join(re.escape(w) for w in single_words)
+        + r")(?![A-Za-z0-9_/-])"
+    )
+
+    pair_groups: dict[str, list[tuple[str, str, str, re.Pattern[str]]]] = defaultdict(
+        list
+    )
     for old in sorted(RENAMED_COMMANDS):
         parts = old.split()
         if len(parts) == 2:
             a, b = parts
-            pair_rxs.append(
+            pair_groups[a].append(
                 (
                     old,
+                    f'"{b}"',
+                    f"'{b}'",
                     re.compile(
                         # A Literal type is a set of values, not CLI arguments.
                         rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
                     ),
                 )
             )
-    return cmd_rx, op_rx, phrase_rx, pair_rxs
+    return (
+        tuple((pfx, tuple(toks)) for pfx, toks in cmd_groups.items()),
+        tuple((pfx, tuple(toks)) for pfx, toks in op_groups.items()),
+        english_phrases,
+        wgse_rx,
+        ops_rx,
+        tuple(((f'"{a}"', f"'{a}'"), tuple(items)) for a, items in pair_groups.items()),
+    )
 
 
 _CLI_ENTRY_RX = re.compile(
@@ -909,8 +926,12 @@ _SHELL_STOP_TOKENS = frozenset(
 )
 
 
+@functools.cache
 def _cli_caller_metadata() -> tuple[frozenset[str], frozenset[str]]:
-    root_parser, base_parser = cli_parser.build_parser()
+    from wgsextract_cli.core.config import settings_suspended
+
+    with settings_suspended():
+        root_parser, base_parser = cli_parser.build_parser()
     current_top = {
         entry.path.split()[0] for entry in cli_help.command_index(root_parser)
     }
@@ -1034,7 +1055,14 @@ def _scan_cli_caller_text(
 
 
 def _find_retired_command_references(root: Path) -> list[str]:
-    cmd_rx, op_rx, phrase_rx, pair_rxs = _retired_patterns()
+    (
+        cmd_groups,
+        op_groups,
+        english_phrases,
+        wgse_rx,
+        ops_rx,
+        pair_groups,
+    ) = _retired_scanner_tables()
     retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
 
@@ -1056,29 +1084,73 @@ def _find_retired_command_references(root: Path) -> list[str]:
         except (OSError, UnicodeDecodeError):
             continue
         hits: set[str] = set()
-        for m in cmd_rx.finditer(text):
-            hits.add(m.group(1))
-        for m in op_rx.finditer(text):
-            hits.add(m.group(1))
-        for m in phrase_rx.finditer(text):
-            hits.add(m.group(0))
-        for label, rx in pair_rxs:
-            # Both quoted words must appear for the pattern to match.
-            if not all(
-                f'"{word}"' in text or f"'{word}'" in text for word in label.split()
+        n = len(text)
+        for pfx, toks in cmd_groups:
+            if pfx in text:
+                # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
+                guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
+                for tok in toks:
+                    if tok in text and _find_literal_bounded(
+                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                    ):
+                        hits.add(tok)
+        for pfx, toks in op_groups:
+            if pfx in text:
+                sep = pfx.removeprefix("panel")
+                guard = "health" + sep if sep in _OP_SEPARATORS else None
+                for tok in toks:
+                    if tok in text and _find_literal_bounded(
+                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                    ):
+                        hits.add(tok)
+        if "wgsextract " in text:
+            for m in wgse_rx.finditer(text):
+                hits.add(m.group(1))
+        if "/ops/" in text:
+            for m in ops_rx.finditer(text):
+                hits.add(m.group(1))
+        for tok in english_phrases:
+            if tok in text:
+                guard = "health " if tok.startswith("panel ") else None
+                pos = text.find(tok)
+                tlen = len(tok)
+                while pos != -1:
+                    end = pos + tlen
+                    if (
+                        pos > 0
+                        and end < n
+                        and text[pos - 1] in _QUOTE_CHARS
+                        and text[end] in _QUOTE_CHARS
+                    ):
+                        if (
+                            guard is None
+                            or text[max(0, pos - len(guard)) : pos] != guard
+                        ):
+                            hits.add(tok)
+                            break
+                    pos = text.find(tok, pos + 1)
+        for tok in _IDENT_ANCHORS:
+            if tok in text and _find_literal_bounded(
+                text, tok, _IDENT_CHARS, _IDENT_CHARS
             ):
+                hits.add(tok)
+        for (dq_a, sq_a), items in pair_groups:
+            if dq_a not in text and sq_a not in text:
                 continue
-            for m in rx.finditer(text):
-                before = text[max(0, m.start() - 40) : m.start()]
-                if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
+            for label, dq_b, sq_b, rx in items:
+                if dq_b not in text and sq_b not in text:
                     continue
-                # JSON Schema enums, like Literal types, are not argv lists.
-                if path.name.endswith(".schema.json") and re.search(
-                    r'"enum"\s*:\s*\[\s*$', before
-                ):
-                    continue
-                hits.add(f"argv:{label}")
-                break
+                for m in rx.finditer(text):
+                    before = text[max(0, m.start() - 40) : m.start()]
+                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
+                        continue
+                    # JSON Schema enums, like Literal types, are not argv lists.
+                    if path.name.endswith(".schema.json") and re.search(
+                        r'"enum"\s*:\s*\[\s*$', before
+                    ):
+                        continue
+                    hits.add(f"argv:{label}")
+                    break
         if _is_cli_caller_file(rel):
             hits.update(_scan_cli_caller_text(rel, text, retired_top, global_val_opts))
         if hits:
@@ -1217,13 +1289,16 @@ def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
     assert _find_retired_command_references(tmp_path) == ["roh.md: vcf gnomad"]
 
 
-def test_retired_name_scan_catches_encoded_operation_in_task_route(
-    tmp_path: Path,
+@pytest.mark.parametrize("sep", _OP_SEPARATORS)
+def test_retired_name_scan_catches_operation_in_task_route(
+    tmp_path: Path, sep: str
 ) -> None:
     route = tmp_path / "route.ts"
     route.write_text(
-        'const path = "/next/task/indexes?op=vcf%2Fbgzf";', encoding="utf-8"
+        f'const current = "/next/task/panel?op=health{sep}panel{sep}bed";\n'
+        f'const retired = "/next/task/indexes?op=vcf{sep}bgzf";',
+        encoding="utf-8",
     )
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
-    assert _find_retired_command_references(tmp_path) == ["route.ts: vcf%2Fbgzf"]
+    assert _find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]

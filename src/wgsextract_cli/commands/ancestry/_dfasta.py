@@ -11,7 +11,8 @@ from unread at every reference site.
 Painting reads its genotypes from the sample's dFASTA: a BAM/CRAM goes BAM ->
 gVCF -> dFASTA and a gVCF goes gVCF -> dFASTA, by ``consensus dfasta``, and a
 dFASTA already in the output folder or beside the input is reused, so the
-slow gVCF call happens once per sample.
+slow gVCF call happens once per sample. A BAM/CRAM too shallow for diploid
+calls doesn't take this route (admixture.py).
 """
 
 from __future__ import annotations

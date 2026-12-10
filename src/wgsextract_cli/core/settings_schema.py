@@ -536,8 +536,8 @@ class Settings:
     )
     qc_min_diploid_depth: float = setting(
         15.0,
-        "Warn before microarray/VCF genotypes below this mean autosomal depth "
-        "(0 disables)",
+        "Warn before microarray/VCF genotypes, and paint ancestry directly from "
+        "the reads, below this mean autosomal depth (0 disables both)",
         minimum=0,
     )
     qc_min_haploid_depth: float = setting(

@@ -12,6 +12,8 @@ import pytest
 
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _CloudStatKey,
     _forbid_reads,
     _patch_cloud_stats,
 )
@@ -68,7 +70,10 @@ def test_2368_approving_the_track_does_not_let_discovery_read_another_online_onl
     bam.write_bytes(b"placeholder-bam")
     _patch_cloud_stats(
         monkeypatch,
-        {bam.stat().st_ino: _ONLINE_ONLY, other_fai.stat().st_ino: _ONLINE_ONLY},
+        {
+            _cloud_stat_key(bam.stat()): _ONLINE_ONLY,
+            _cloud_stat_key(other_fai.stat()): _ONLINE_ONLY,
+        },
     )
     attempts = _forbid_reads(monkeypatch, {other_fai})
     _alignment_tools(monkeypatch)
@@ -101,7 +106,8 @@ def test_2368_unapproved_selected_reference_is_named_and_approving_it_proceeds(
     bam = tmp_path / "sample.bam"
     bam.write_bytes(b"placeholder-bam")
     _patch_cloud_stats(
-        monkeypatch, {fasta.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(fasta.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     _alignment_tools(monkeypatch)
 
@@ -138,7 +144,10 @@ def test_2368_approving_a_vcf_does_not_let_body_sampling_read_other_references(
     )
     _patch_cloud_stats(
         monkeypatch,
-        {vcf.stat().st_ino: _ONLINE_ONLY, online.stat().st_ino: _ONLINE_ONLY},
+        {
+            _cloud_stat_key(vcf.stat()): _ONLINE_ONLY,
+            _cloud_stat_key(online.stat()): _ONLINE_ONLY,
+        },
     )
     sampled: list[str] = []
 
@@ -195,7 +204,7 @@ def test_2368_unapproved_sequence_dictionary_is_named_and_approving_it_proceeds(
     )
     bam = tmp_path / "sample.bam"
     bam.write_bytes(b"placeholder-bam")
-    _patch_cloud_stats(monkeypatch, {dictionary.stat().st_ino: _ONLINE_ONLY})
+    _patch_cloud_stats(monkeypatch, {_cloud_stat_key(dictionary.stat()): _ONLINE_ONLY})
     _alignment_tools(monkeypatch)
     # An M5 in the header makes the viewer check the reference's .dict.
     monkeypatch.setattr(
@@ -245,7 +254,10 @@ def test_2368_vcf_detection_may_read_only_approved_files_when_the_folder_is_too_
     vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
     _patch_cloud_stats(
         monkeypatch,
-        {online.stat().st_ino: _ONLINE_ONLY, online_fai.stat().st_ino: _ONLINE_ONLY},
+        {
+            _cloud_stat_key(online.stat()): _ONLINE_ONLY,
+            _cloud_stat_key(online_fai.stat()): _ONLINE_ONLY,
+        },
     )
     _vcf_header_tools(monkeypatch, _VCF_HEADER)
     permissions: list[Any] = []
@@ -285,7 +297,7 @@ def test_2368_vcf_detection_rechecks_a_reference_that_turns_online_only_after_li
         + "".join(f"chr1\t{pos}\t.\tA\tG\t.\tPASS\t.\n" for pos in range(1, 13)),
         encoding="utf-8",
     )
-    online_only: dict[int, tuple[int, int]] = {}
+    online_only: dict[_CloudStatKey, tuple[int, int]] = {}
     _patch_cloud_stats(monkeypatch, online_only)
     sampled: list[str] = []
 
@@ -313,7 +325,10 @@ def test_2368_vcf_detection_rechecks_a_reference_that_turns_online_only_after_li
         blockers = list_folder(*args)
         assert blockers == []
         online_only.update(
-            {fasta.stat().st_ino: _ONLINE_ONLY, fai.stat().st_ino: _ONLINE_ONLY}
+            {
+                _cloud_stat_key(fasta.stat()): _ONLINE_ONLY,
+                _cloud_stat_key(fai.stat()): _ONLINE_ONLY,
+            }
         )
         read_attempts.append(_forbid_reads(monkeypatch, {fasta, fai}))
         # The library lookup sampled the then-local reference; count only after.
@@ -336,7 +351,7 @@ def test_2368_a_problem_never_names_more_files_than_one_request_may_approve(
     fasta, _fai = _reference(genomes, "hg38.fa")
     bam = tmp_path / "sample.bam"
     bam.write_bytes(b"placeholder-bam")
-    _patch_cloud_stats(monkeypatch, {fasta.stat().st_ino: _ONLINE_ONLY})
+    _patch_cloud_stats(monkeypatch, {_cloud_stat_key(fasta.stat()): _ONLINE_ONLY})
     _alignment_tools(monkeypatch)
     earlier = [str(tmp_path / f"approved-{n}.fa") for n in range(64)]
 
@@ -368,7 +383,7 @@ def test_2368_naming_files_past_the_viewers_output_limit_reports_too_many(
         "identify_vcf_reference",
         lambda *_args, **_kw: SimpleNamespace(build=None, naming=None),
     )
-    online_only: dict[int, tuple[int, int]] = {}
+    online_only: dict[_CloudStatKey, tuple[int, int]] = {}
     _patch_cloud_stats(monkeypatch, online_only)
 
     def problem_for(folder: str, prefix: str) -> tuple[dict[str, Any], int]:
@@ -377,7 +392,7 @@ def test_2368_naming_files_past_the_viewers_output_limit_reports_too_many(
         genomes, config = _library(tmp_path / folder)
         for number in range(32):
             for file in _reference(genomes, f"{prefix}-{number:02d}.fa"):
-                online_only[file.stat().st_ino] = _ONLINE_ONLY
+                online_only[_cloud_stat_key(file.stat())] = _ONLINE_ONLY
         vcf = genomes.parent / "sample.vcf"
         vcf.write_text(_VCF_HEADER, encoding="utf-8")
         module.main([str(vcf), str(config)])
@@ -404,7 +419,7 @@ def test_2368_approving_a_case_different_path_does_not_approve_the_file(
     other_case = tmp_path / "HG38.fa.fai"
     if other_case.exists():
         pytest.skip("Needs a case-sensitive filesystem, where HG38 is another file.")
-    _patch_cloud_stats(monkeypatch, {fai.stat().st_ino: _ONLINE_ONLY})
+    _patch_cloud_stats(monkeypatch, {_cloud_stat_key(fai.stat()): _ONLINE_ONLY})
 
     approvals = module.OnlineOnlyApprovals([str(other_case)])
     assert approvals.unapproved([fai]) == [fai]
@@ -550,7 +565,7 @@ def test_2404_approval_file_proceeds_and_keeps_64_path_cap(
 
     module = _load_viewer_reference_module("viewer_reference_2404_caps")
     genomes, config = _library(tmp_path)
-    online_only: dict[int, tuple[int, int]] = {}
+    online_only: dict[_CloudStatKey, tuple[int, int]] = {}
     _patch_cloud_stats(monkeypatch, online_only)
     _vcf_header_tools(monkeypatch, _VCF_HEADER)
     monkeypatch.setattr(
@@ -560,7 +575,7 @@ def test_2404_approval_file_proceeds_and_keeps_64_path_cap(
     )
     for number in range(32):
         for file in _reference(genomes, f"hg38-{number:02d}.fa"):
-            online_only[file.stat().st_ino] = _ONLINE_ONLY
+            online_only[_cloud_stat_key(file.stat())] = _ONLINE_ONLY
     vcf = genomes.parent / "sample.vcf"
     vcf.write_text(_VCF_HEADER, encoding="utf-8")
 
@@ -580,7 +595,7 @@ def test_2404_approval_file_proceeds_and_keeps_64_path_cap(
 
     # One more unapproved online-only file still hits the 64-path cap.
     extra_fasta, _extra_fai = _reference(genomes, "hg38-extra.fa")
-    online_only[extra_fasta.stat().st_ino] = _ONLINE_ONLY
+    online_only[_cloud_stat_key(extra_fasta.stat())] = _ONLINE_ONLY
     module.main(
         [str(vcf), str(config), "--approved-online-only-file", str(approvals_file)]
     )

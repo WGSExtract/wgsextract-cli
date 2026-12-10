@@ -7,6 +7,7 @@ import csv
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,9 +21,10 @@ from tests.ancestry_helpers import (
 )
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.commands.ancestry import _dfasta, _painting
+from wgsextract_cli.commands.ancestry import _dfasta, _painting, admixture
 from wgsextract_cli.core import ancestry, ancestry_reference, painting
 from wgsextract_cli.core.raw.diploid_codes import encode_diploid_pair
+from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.result_card import render_card
 from wgsextract_cli.core.utils import UsageError
 
@@ -93,7 +95,7 @@ def test_painting_from_genotype_likelihoods_matches_hard_calls():
     p, chrom, pos, g, truth = _admixed(seed=5)
     rng = np.random.default_rng(1)
     alt = rng.binomial(20, g / 2)
-    likelihoods = ancestry.genotype_likelihoods(20 - alt, alt)
+    likelihoods = ancestry.genotype_likelihoods(20 - alt, alt, 0.01)
     q = np.array([0.5, 0.5, 0.0])
     result = painting.paint(p, likelihoods, chrom, pos, q)
     assert (_called(result, chrom, pos) == truth).all(axis=1).mean() > 0.95
@@ -370,7 +372,9 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
         ],
         check=True,
     )
-    bam = reads_bam(sample, tmp_path / "person.bam", depth=20)
+    # Reads sit only around the sites: 60 at each is over 15x genome-wide, the
+    # depth below which painting reads the alignment directly.
+    bam = reads_bam(sample, tmp_path / "person.bam", depth=60)
     out = tmp_path / "out"
     first = _run(sample, bam, out, paint="continental")
     assert first.exit_code == 0, first.error
@@ -388,6 +392,70 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
     assert made.stat().st_mtime_ns == stamp, "the existing dFASTA is reused"
     assert any(i.role == _dfasta.ROLE for i in again.inputs)
     assert set(again.metrics) == set(first.metrics)
+
+
+@needs_htslib
+def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(tmp_path, sample):
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    plain = _run(sample, bam, tmp_path / "plain")
+    painted = _run(sample, bam, tmp_path / "painted", paint="continental")
+    assert plain.exit_code == painted.exit_code == 0, painted.error
+    assert not (tmp_path / "painted" / "shallow.dfna.gz").exists()
+    assert painted.metrics["ancestry_painting_sites"] > 0
+    shares = {k: v for k, v in plain.metrics.items() if k.startswith("ancestry_k7_")}
+    assert shares == {k: painted.metrics[k] for k in shares}
+
+
+@needs_htslib
+def test_2257_very_shallow_bam_is_painted_at_the_chip_sites(
+    tmp_path, sample, monkeypatch
+):
+    monkeypatch.setattr(_painting, "CHIP_DENSITY", 1.1)
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    result = _run(sample, bam, tmp_path / "out", paint="continental")
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_reference"] == "chip"
+    assert result.metrics["ancestry_painting_sites"] > 0
+
+
+@needs_htslib
+@pytest.mark.parametrize("folder", [False, True])
+def test_2257_depth_is_read_with_the_resolved_fasta(
+    tmp_path, sample, monkeypatch, folder
+):
+    """Counting a long-read CRAM's depth decodes it, which needs the FASTA even
+    when --ref is omitted or a library folder."""
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    fasta = str(sample["fasta"])
+    monkeypatch.setattr(
+        admixture, "ReferenceLibrary", lambda *_, **__: SimpleNamespace(fasta=fasta)
+    )
+    used = []
+
+    def depths(_path, _outdir, ref):
+        used.append(ref)
+        return {"autosomes": 2.0}, "test"
+
+    monkeypatch.setattr(admixture.genotype_qc, "target_depths", depths)
+    ref = tmp_path if folder else None
+    assert admixture._too_shallow_to_call(str(bam), tmp_path, ref)
+    assert used == [fasta]
+
+
+@needs_htslib
+def test_2257_reused_dfasta_does_not_need_a_verified_fasta(tmp_path, sample):
+    bam = reads_bam(sample, tmp_path / "person.bam", depth=60)
+    out = tmp_path / "out"
+    out.mkdir()
+    dfasta(sample, out / "person.dfna.gz")
+    receipt = manifest_path(sample["fasta"])
+    receipt.write_text("not a receipt", encoding="utf-8")
+    try:
+        result = _run(sample, bam, out, paint="continental")
+    finally:
+        receipt.unlink()
+    assert result.exit_code == 0, result.error
+    assert result.metrics["ancestry_painting_sites"] > 0
 
 
 @needs_htslib

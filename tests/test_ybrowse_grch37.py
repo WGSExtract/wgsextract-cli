@@ -2,10 +2,12 @@
 
 import gzip
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
+from tests.fake_sambamba import fake_sambamba
 from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
 from tests.test_ybrowse import mini_snapshot
 from wgsextract_cli.core import ybrowse, ybrowse_grch37
@@ -158,9 +160,23 @@ def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path
 
 
 @needs_htslib
-@pytest.mark.parametrize("name", ["Y", "chrY"])
+@pytest.mark.parametrize(
+    ("name", "index_crash"),
+    [
+        pytest.param("Y", False, id="Y"),
+        pytest.param("chrY", False, id="chrY"),
+        pytest.param(
+            "chrY",
+            True,
+            id="chrY-index-crash",
+            marks=pytest.mark.skipif(
+                sys.platform != "linux", reason="Uses sambamba on Linux"
+            ),
+        ),
+    ],
+)
 def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
-    tmp_path, monkeypatch, name
+    tmp_path, monkeypatch, caplog, name, index_crash
 ):
     library, reference = library_with_grch37(tmp_path, name)
     monkeypatch.setitem(settings, "reference_library", str(library))
@@ -170,11 +186,23 @@ def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
         for i in range(30)
     ]
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    if index_crash:
+        fake_sambamba(
+            tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n",
+            subcommand="index",
+        )  # fmt: skip
     out = tmp_path / "output"
     run_wgsextract(
         "call", "y", "--ybrowse", "--input", bam, "--ref", str(reference),
         "--outdir", str(out), "--threads", "2",
     )  # fmt: skip
+    if index_crash:
+        assert (
+            caplog.text.count(
+                "sambamba index crashed (SIGSEGV); retrying once with samtools index"
+            )
+            == 1
+        )
     output = out / "sample_Y_ybrowse.vcf.gz"
     records = run_command(
         ["bcftools", "query", "-f",

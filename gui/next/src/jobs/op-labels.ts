@@ -6,6 +6,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "deps/check": "next.jobs.task.depsCheck",
   "deps/list": "next.jobs.task.depsList",
   "example-genome/list": "next.jobs.task.exampleGenomeList",
+  "extract/hirisplex-s": "next.tasks.hirisplex.name",
   "health/panel/check": "next.jobs.task.healthPanelCheck",
   "health/paralogs": "next.jobs.task.healthParalogs",
   "health/target-cnv": "next.jobs.task.healthTargetCnv",

@@ -12,7 +12,11 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
-from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _patch_cloud_stats,
+)
 from tests.test_server_contracts import validate
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
@@ -239,7 +243,10 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         _patch_cloud_stats(
             monkeypatch,
             {
-                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(path.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in placeholders
             },
         )
@@ -290,7 +297,10 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
         _patch_cloud_stats(
             monkeypatch,
             {
-                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(path.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in indexes
             },
         )
