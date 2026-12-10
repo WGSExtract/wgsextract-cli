@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import ci_bugfix_policy
 from scripts.ci_bugfix_policy import (
+    check_queued_bugfix,
     classify_pull_request,
     evaluate_policy,
+    exemption_label_approved,
     find_bug_issues,
     gh_api_json,
     parse_closing_issues,
@@ -75,161 +80,224 @@ def test_2290_parse_no_regression_reason(body: str, expected: str | None) -> Non
     assert parse_no_regression_reason(body) == expected
 
 
-def test_2290_find_bug_issues_filters_non_bugs_prs_and_missing() -> None:
-    issues: dict[int, dict[str, Any] | None] = {
+def test_2290_find_bug_issues_filters_non_bugs_and_prs() -> None:
+    issues: dict[int, dict[str, Any]] = {
         10: {"labels": [{"name": "enhancement"}]},
         20: {"labels": [{"name": "Bug"}, {"name": "cli"}]},
         30: {
             "labels": [{"name": "bug"}],
             "pull_request": {"url": "https://example/30"},
         },
-        40: None,
         50: {"labels": [{"name": "bug"}]},
     }
-    assert find_bug_issues([50, 10, 20, 30, 40, 20], issues.__getitem__) == (20, 50)
+    assert find_bug_issues([50, 10, 20, 30, 20], issues.__getitem__) == (20, 50)
 
 
-def test_2290_evaluate_policy_covers_draft_exempt_error_and_run() -> None:
-    draft = evaluate_policy(
-        is_draft=True,
-        pr_body="Fixes #10",
-        pr_labels=[],
-        bug_issues=[10],
+@pytest.mark.parametrize(
+    ("draft", "bugs", "labels", "reason", "approved", "status"),
+    [
+        (True, [10], [], "", False, "skip-draft"),
+        (False, [], [], "", False, "not-applicable"),
+        (False, [10], [], "GUI-only fix", False, "run"),
+        (False, [10], ["no-regression-test"], "", True, "error-missing-reason"),
+        (
+            False,
+            [10],
+            ["no-regression-test"],
+            "GUI-only fix",
+            False,
+            "error-unapproved-exemption",
+        ),
+        (False, [10], ["NO-REGRESSION-TEST"], "GUI-only fix", True, "exempt"),
+    ],
+)
+def test_2290_evaluate_policy(
+    draft: bool,
+    bugs: list[int],
+    labels: list[str],
+    reason: str,
+    approved: bool,
+    status: str,
+) -> None:
+    decision = evaluate_policy(
+        is_draft=draft,
+        pr_body=f"Fixes #10\nNo-regression-test: {reason}",
+        pr_labels=labels,
+        bug_issues=bugs,
+        exemption_approved=lambda: approved,
     )
-    assert draft.status == "skip-draft"
-    assert not draft.required
+    assert decision.status == status
+    assert decision.required is (status == "run")
+    assert decision.reason == (reason if status == "exempt" else None)
+    assert bool(decision.error) is status.startswith("error-")
 
-    non_bug = evaluate_policy(
-        is_draft=False,
-        pr_body="Closes #10",
-        pr_labels=[],
-        bug_issues=[],
-    )
-    assert non_bug.status == "not-applicable"
-    assert not non_bug.required
 
-    exempt = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10\nNo-regression-test: Windows batch installer only",
-        pr_labels=["no-regression-test"],
-        bug_issues=[10],
-    )
-    assert exempt.status == "exempt"
-    assert not exempt.required
-    assert exempt.reason == "Windows batch installer only"
-
-    missing_reason = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10",
-        pr_labels=["NO-REGRESSION-TEST"],
-        bug_issues=[10],
-    )
-    assert missing_reason.status == "error-missing-reason"
-    assert missing_reason.required
-    assert (
-        missing_reason.error and "No-regression-test: <reason>" in missing_reason.error
-    )
-
-    reason_without_label = evaluate_policy(
-        is_draft=False,
-        pr_body="Fixes #10\nNo-regression-test: trying to skip without label",
-        pr_labels=[],
-        bug_issues=[10],
-    )
-    assert reason_without_label.status == "run"
-    assert reason_without_label.required
-    assert reason_without_label.should_run_tests
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ([], False),
+        ([("labeled", "theontho")], True),
+        ([("labeled", "theontho"), ("unlabeled", "theontho")], False),
+        (
+            [("labeled", "theontho"), ("unlabeled", "editor"), ("labeled", "editor")],
+            False,
+        ),
+    ],
+)
+def test_2290_exemption_requires_latest_application_by_owner(
+    events: list[tuple[str, str]], expected: bool
+) -> None:
+    pages = [
+        [
+            {
+                "event": event,
+                "label": {"name": "no-regression-test"},
+                "actor": {"login": actor},
+            }
+        ]
+        for event, actor in events
+    ]
+    assert exemption_label_approved(pages) is expected
 
 
 def test_2290_classify_pull_request_skips_issue_api_when_no_closing_refs() -> None:
-    issue_calls: list[int] = []
-
-    def fetch_issue(number: int) -> dict[str, Any] | None:
-        issue_calls.append(number)
-        return {"labels": [{"name": "bug"}]}
+    def unexpected_call(*_args: object) -> Any:
+        pytest.fail("Unexpected lookup for non-closing PR")
 
     decision = classify_pull_request(
         pr_number=99,
-        event_draft=False,
         repository=REPO,
-        fetch_pr=lambda _n: {
-            "draft": False,
-            "body": "(AI): Part of #2290 (not closing)",
-            "labels": [],
-        },
-        fetch_issue=fetch_issue,
+        fetch_pr=lambda _n: {"body": "(AI): Part of #2290 (not closing)"},
+        fetch_issue=unexpected_call,
+        exemption_approved=unexpected_call,
     )
     assert decision.status == "not-applicable"
-    assert issue_calls == []
 
 
-def test_2290_classify_pull_request_honors_live_draft_status() -> None:
-    pr_calls: list[int] = []
-
-    def fetch_pr(number: int) -> dict[str, Any]:
-        pr_calls.append(number)
-        return {}
-
-    decision = classify_pull_request(
-        pr_number=101,
-        event_draft=True,
-        repository=REPO,
-        fetch_pr=fetch_pr,
-        fetch_issue=lambda _n: None,
-    )
-    assert decision.status == "skip-draft"
-    assert pr_calls == []
-
-    live_draft = classify_pull_request(
-        pr_number=102,
-        event_draft=False,
-        repository=REPO,
-        fetch_pr=lambda _n: {"draft": True, "body": "Fixes #1", "labels": []},
-        fetch_issue=lambda _n: {"labels": [{"name": "bug"}]},
-    )
-    assert live_draft.status == "skip-draft"
+@pytest.mark.parametrize("pr", [{}, {"body": []}])
+def test_2290_classify_rejects_missing_or_malformed_live_body(
+    pr: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="Missing or invalid body"):
+        classify_pull_request(
+            pr_number=99,
+            repository=REPO,
+            fetch_pr=lambda _n: pr,
+            fetch_issue=lambda _n: {},
+            exemption_approved=lambda: False,
+        )
 
 
-def test_2290_classify_pull_request_skips_api_when_event_body_closes_nothing() -> None:
-    pr_calls: list[int] = []
-
-    def fetch_pr(number: int) -> dict[str, Any]:
-        pr_calls.append(number)
-        return {"draft": False, "body": "Fixes #1", "labels": []}
-
-    decision = classify_pull_request(
-        pr_number=103,
-        event_draft=False,
-        repository=REPO,
-        fetch_pr=fetch_pr,
-        fetch_issue=lambda _n: {"labels": [{"name": "bug"}]},
-        event_body="(AI): Part of #2290",
-    )
-    assert decision.status == "not-applicable"
-    assert pr_calls == []
-
-    closing = classify_pull_request(
-        pr_number=104,
-        event_draft=False,
-        repository=REPO,
-        fetch_pr=fetch_pr,
-        fetch_issue=lambda _n: {"labels": [{"name": "bug"}]},
-        event_body="Fixes #1",
-    )
-    assert closing.status == "run"
-    assert pr_calls == [104]
+@pytest.mark.parametrize("issue", [{}, {"labels": ["bug"]}, {"labels": [{}]}])
+def test_2290_find_bug_issues_fails_closed_without_valid_labels(
+    issue: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="GitHub label"):
+        find_bug_issues([10], lambda _n: issue)
 
 
-@pytest.mark.parametrize("status", ["404 Not Found", "410 Gone"])
-def test_2290_gh_api_json_treats_missing_and_deleted_issues_alike(
+@pytest.mark.parametrize("status", ["403 Forbidden", "404 Not Found", "410 Gone"])
+def test_2290_gh_api_json_fails_closed_on_issue_lookup_error(
     monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
-    def gone(*_args: object, **_kwargs: object) -> None:
+    def failed(*_args: object, **_kwargs: object) -> None:
         raise subprocess.CalledProcessError(
             1, ["gh", "api"], stderr=f"gh: {status} (HTTP {status[:3]})"
         )
 
-    monkeypatch.setattr("scripts.ci_bugfix_policy.subprocess.run", gone)
-    assert gh_api_json("repos/o/r/issues/1", allow_missing=True) is None
+    monkeypatch.setattr("scripts.ci_bugfix_policy.subprocess.run", failed)
     with pytest.raises(RuntimeError, match=status[:3]):
         gh_api_json("repos/o/r/issues/1")
+
+
+@pytest.mark.parametrize(
+    ("live_body", "queued_body", "proof", "status"),
+    [
+        ("Part of #99", "", "none", "not-applicable"),
+        ("Fixes #99", "", "none", "blocked"),
+        ("Part of #99", "Fixes #99", "advisory", "blocked"),
+        ("Part of #99", "Fixes #99", "skipped", "blocked"),
+        ("Part of #99", "Fixes #99", "required", "run"),
+        ("Fixes #99\nNo-regression-test: GUI-only fix", "", "exempt", "exempt"),
+    ],
+)
+def test_2290_check_queued_bugfix_requires_exact_head_replay_or_exemption(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    live_body: str,
+    queued_body: str,
+    proof: str,
+    status: str,
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "merge_group": {
+                    "head_ref": "refs/heads/gh-readonly-queue/main/pr-42-test"
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        ci_bugfix_policy, "queue_message", lambda *_: f"Title\n\n{queued_body}"
+    )
+
+    def ready_run(number: int, repository: str) -> tuple[int | None, list[object]]:
+        assert (number, repository) == (42, REPO)
+        assert status not in {"not-applicable", "exempt"}
+        return (None if proof == "none" else 100), []
+
+    monkeypatch.setattr(ci_bugfix_policy, "current_ready_run", ready_run)
+    responses = {
+        f"repos/{REPO}/pulls/42": {
+            "body": live_body,
+            "labels": [{"name": "no-regression-test"}] if proof == "exempt" else [],
+        },
+        f"repos/{REPO}/issues/99": {"labels": [{"name": "bug"}]},
+        f"repos/{REPO}/issues/42/events": [
+            [
+                {
+                    "event": "labeled",
+                    "label": {"name": "no-regression-test"},
+                    "actor": {"login": "theontho"},
+                }
+            ]
+        ],
+        f"repos/{REPO}/actions/runs/100/jobs?filter=latest&per_page=100": [
+            {
+                "jobs": [
+                    {"name": "required", "conclusion": "success"},
+                    {
+                        "name": "Bugfix red-green",
+                        "conclusion": "success",
+                        "steps": [
+                            {
+                                "name": "Check bugfix red-green policy and changed tests"
+                                if proof == "advisory"
+                                else "Require changed test targets",
+                                "conclusion": "success",
+                            },
+                            {
+                                "name": "Verify changed tests fail on the parent and pass on head",
+                                "conclusion": "skipped"
+                                if proof == "skipped"
+                                else "success",
+                            },
+                        ],
+                    },
+                ]
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        ci_bugfix_policy, "gh_api_json", lambda path, **_: responses[path]
+    )
+    if status == "blocked":
+        with pytest.raises(
+            ValueError, match="current head has no successful required bugfix replay"
+        ):
+            check_queued_bugfix(event, REPO)
+    else:
+        assert check_queued_bugfix(event, REPO).status == status

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from time import sleep
 from typing import Any, Literal
 
+from scripts.ci_pr_metadata import pr_number, queue_message
+from scripts.pr_checks_ready import current_ready_run
+
 BUG_LABEL = "bug"
 EXEMPT_LABEL = "no-regression-test"
+EXEMPT_LABEL_OWNER = "theontho"
 MIN_REASON_LENGTH = 5
 PLACEHOLDER_REASONS = frozenset({"tbd", "todo", "none", "n/a", "na", "wip"})
 
@@ -34,8 +38,6 @@ REASON_LINE_RE = re.compile(
     r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?no-regression-test(?:\*\*)?[ \t]*:[ \t]*(.+?)[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
-# A deleted issue answers 410 Gone; treat it like a missing one.
-MISSING_API_RE = re.compile(r"\bHTTP (?:404|410)\b")
 TRANSIENT_API_RE = re.compile(
     r"\bHTTP (?:408|429|5\d\d)\b|rate limit exceeded|"
     r"connection (?:reset|refused)|timed? out|timeout|unexpected EOF|"
@@ -48,6 +50,7 @@ PolicyStatus = Literal[
     "not-applicable",
     "exempt",
     "error-missing-reason",
+    "error-unapproved-exemption",
     "run",
 ]
 
@@ -61,11 +64,12 @@ class PolicyDecision:
 
     @property
     def required(self) -> bool:
-        return self.status in {"run", "error-missing-reason"}
-
-    @property
-    def should_run_tests(self) -> bool:
         return self.status == "run"
+
+    def fingerprint(self) -> str:
+        """Bind the final PR verdict to the live policy that routed its jobs."""
+        data = json.dumps((self.status, self.bug_issues, self.reason))
+        return hashlib.sha256(data.encode()).hexdigest()
 
 
 def _strip_fenced_blocks(text: str) -> str:
@@ -143,15 +147,14 @@ def parse_no_regression_reason(body: str) -> str | None:
     return None
 
 
-def _issue_label_names(labels: object) -> list[str]:
+def _label_names(labels: object) -> list[str]:
     if not isinstance(labels, list):
-        return []
+        raise ValueError("Expected a GitHub labels list")
     names: list[str] = []
     for item in labels:
-        if isinstance(item, dict) and isinstance(item.get("name"), str):
-            names.append(item["name"])
-        elif isinstance(item, str):
-            names.append(item)
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ValueError("Expected a GitHub label object with a name")
+        names.append(item["name"])
     return names
 
 
@@ -163,21 +166,15 @@ def issues_phrase(bug_issues: Sequence[int]) -> str:
 
 def find_bug_issues(
     issue_numbers: Sequence[int],
-    fetch_issue: Callable[[int], dict[str, Any] | None],
+    fetch_issue: Callable[[int], dict[str, Any]],
 ) -> tuple[int, ...]:
     """Return the subset of referenced issue numbers carrying the `bug` label."""
     bugs: list[int] = []
     for number in sorted(set(issue_numbers)):
         issue = fetch_issue(number)
-        if issue is None:
-            print(
-                f"Warning: referenced issue #{number} not found; ignoring.",
-                file=sys.stderr,
-            )
-            continue
         if "pull_request" in issue:
             continue
-        labels = _issue_label_names(issue.get("labels"))
+        labels = _label_names(issue.get("labels"))
         if any(label.casefold() == BUG_LABEL for label in labels):
             bugs.append(number)
     return tuple(bugs)
@@ -189,6 +186,7 @@ def evaluate_policy(
     pr_body: str,
     pr_labels: Sequence[str],
     bug_issues: Sequence[int],
+    exemption_approved: Callable[[], bool],
 ) -> PolicyDecision:
     """Decide whether bugfix red->green verification applies to this PR."""
     bugs = tuple(sorted(set(bug_issues)))
@@ -200,7 +198,14 @@ def evaluate_policy(
     if has_exempt_label:
         reason = parse_no_regression_reason(pr_body)
         if reason is not None:
-            return PolicyDecision(status="exempt", bug_issues=bugs, reason=reason)
+            if exemption_approved():
+                return PolicyDecision(status="exempt", bug_issues=bugs, reason=reason)
+            return PolicyDecision(
+                status="error-unapproved-exemption",
+                bug_issues=bugs,
+                error=f"Only the repository owner ({EXEMPT_LABEL_OWNER}) may apply "
+                f"'{EXEMPT_LABEL}'. Ask the owner to review the reason and apply the label.",
+            )
         return PolicyDecision(
             status="error-missing-reason",
             bug_issues=bugs,
@@ -214,26 +219,24 @@ def evaluate_policy(
     return PolicyDecision(status="run", bug_issues=bugs)
 
 
-def gh_api_json(
-    path: str,
-    *,
-    allow_missing: bool = False,
-    timeout: float = 30.0,
-) -> dict[str, Any] | None:
-    """Read a JSON object from the GitHub REST API with bounded transient retries."""
+def gh_api_json(path: str, *, paginate: bool = False) -> Any:
+    """Read REST JSON with bounded transient retries; lookup failures are fatal."""
+    args = ["gh", "api", path]
+    if paginate:
+        args.extend(("--paginate", "--slurp"))
     for delay in (1, 2, 0):
         try:
             result = subprocess.run(
-                ["gh", "api", path],
+                args,
                 check=True,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                timeout=timeout,
+                timeout=30,
             )
             data: object = json.loads(result.stdout)
-            if not isinstance(data, dict):
-                raise RuntimeError(f"Expected JSON object from gh api {path}")
+            if not isinstance(data, list if paginate else dict):
+                raise ValueError(f"Unexpected JSON response from gh api {path}")
             return data
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             stderr = (
@@ -241,8 +244,6 @@ def gh_api_json(
                 if isinstance(exc.stderr, bytes)
                 else (exc.stderr or "")
             ).strip()
-            if allow_missing and MISSING_API_RE.search(stderr):
-                return None
             timed_out = isinstance(exc, subprocess.TimeoutExpired)
             if delay and (timed_out or TRANSIENT_API_RE.search(stderr)):
                 sleep(delay)
@@ -252,71 +253,138 @@ def gh_api_json(
     raise AssertionError("unreachable")
 
 
-def load_pr_event(event_path: Path) -> tuple[int, bool, str | None]:
-    """Return the PR number, draft flag and body (None when the payload omits it)."""
+def load_pr_event(event_path: Path) -> tuple[int, bool]:
     data: object = json.loads(event_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("pull_request"), dict):
         raise ValueError("Event payload does not contain pull_request metadata")
     pr = data["pull_request"]
-    number = pr.get("number")
+    number, draft = pr.get("number"), pr.get("draft")
     if not isinstance(number, int) or isinstance(number, bool) or number < 1:
         raise ValueError("Invalid pull_request.number in event payload")
-    body: str | None = None
-    if "body" in pr:
-        body = pr["body"] if isinstance(pr["body"], str) else ""
-    return number, bool(pr.get("draft", False)), body
+    if not isinstance(draft, bool):
+        raise ValueError("Invalid pull_request.draft in event payload")
+    return number, draft
+
+
+def exemption_label_approved(pages: Sequence[object]) -> bool:
+    """Require the latest label event to be the owner applying the exemption."""
+    approved = False
+    for page in pages:
+        if not isinstance(page, list):
+            raise ValueError("Expected a page of GitHub issue events")
+        for event in page:
+            if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+                raise ValueError("Expected a GitHub issue event")
+            kind = event["event"]
+            if kind not in {"labeled", "unlabeled"}:
+                continue
+            if EXEMPT_LABEL not in (
+                name.casefold() for name in _label_names([event.get("label")])
+            ):
+                continue
+            actor = event.get("actor")
+            approved = (
+                kind == "labeled"
+                and isinstance(actor, dict)
+                and isinstance(actor.get("login"), str)
+                and actor["login"].casefold() == EXEMPT_LABEL_OWNER
+            )
+    return approved
 
 
 def classify_pull_request(
     *,
     pr_number: int,
-    event_draft: bool,
     repository: str,
     fetch_pr: Callable[[int], dict[str, Any]],
-    fetch_issue: Callable[[int], dict[str, Any] | None],
-    event_body: str | None = None,
+    fetch_issue: Callable[[int], dict[str, Any]],
+    exemption_approved: Callable[[], bool],
+    queued_body: str = "",
 ) -> PolicyDecision:
-    if event_draft:
-        return PolicyDecision(status="skip-draft")
-    # Most PRs close no issue; skip the API calls when the event body says so.
-    if event_body is not None and not parse_closing_issues(event_body, repository):
-        return PolicyDecision(status="not-applicable")
     pr = fetch_pr(pr_number)
-    is_draft = bool(pr.get("draft", False))
-    raw_body = pr.get("body")
-    body = raw_body if isinstance(raw_body, str) else ""
-    labels = _issue_label_names(pr.get("labels"))
-    if is_draft:
-        return PolicyDecision(status="skip-draft")
-    closing = parse_closing_issues(body, repository)
+    if "body" not in pr or not (pr["body"] is None or isinstance(pr["body"], str)):
+        raise ValueError(f"Missing or invalid body for PR #{pr_number}")
+    body = pr["body"] or ""
+    closing = parse_closing_issues(body, repository) + parse_closing_issues(
+        queued_body, repository
+    )
     if not closing:
         return PolicyDecision(status="not-applicable")
     bug_issues = find_bug_issues(closing, fetch_issue)
     return evaluate_policy(
-        is_draft=is_draft,
+        is_draft=False,
         pr_body=body,
-        pr_labels=labels,
+        pr_labels=_label_names(pr.get("labels")),
         bug_issues=bug_issues,
+        exemption_approved=exemption_approved,
     )
 
 
 def live_decision(event_path: Path, repository: str) -> PolicyDecision:
-    pr_number, event_draft, event_body = load_pr_event(event_path)
+    number, event_draft = load_pr_event(event_path)
+    if event_draft:
+        return PolicyDecision(status="skip-draft")
+    return _classify_live(repository, number)
 
-    def fetch_pr(number: int) -> dict[str, Any]:
-        pr = gh_api_json(f"repos/{repository}/pulls/{number}")
-        if pr is None:
-            raise RuntimeError(f"Pull request #{number} not found")
-        return pr
 
-    def fetch_issue(number: int) -> dict[str, Any] | None:
-        return gh_api_json(f"repos/{repository}/issues/{number}", allow_missing=True)
-
+def _classify_live(
+    repository: str, number: int, *, queued_body: str = ""
+) -> PolicyDecision:
     return classify_pull_request(
-        pr_number=pr_number,
-        event_draft=event_draft,
+        pr_number=number,
         repository=repository,
-        fetch_pr=fetch_pr,
-        fetch_issue=fetch_issue,
-        event_body=event_body,
+        fetch_pr=lambda pr: gh_api_json(f"repos/{repository}/pulls/{pr}"),
+        fetch_issue=lambda issue: gh_api_json(f"repos/{repository}/issues/{issue}"),
+        exemption_approved=lambda: exemption_label_approved(
+            gh_api_json(f"repos/{repository}/issues/{number}/events", paginate=True)
+        ),
+        queued_body=queued_body,
     )
+
+
+def has_required_replay(job_pages: Sequence[dict[str, Any]]) -> bool:
+    """Reject a skipped replay and old advisory jobs that hid step failures."""
+    succeeded = {
+        job["name"]: job
+        for page in job_pages
+        for job in page["jobs"]
+        if job["conclusion"] == "success"
+    }
+    steps = {
+        step["name"]
+        for step in succeeded.get("Bugfix red-green", {}).get("steps", [])
+        if step["conclusion"] == "success"
+    }
+    # The advisory job had no 'Require changed test targets' step.
+    return (
+        "required" in succeeded
+        and {
+            "Require changed test targets",
+            "Verify changed tests fail on the parent and pass on head",
+        }
+        <= steps
+    )
+
+
+def check_queued_bugfix(event_path: Path, repository: str) -> PolicyDecision:
+    """Revalidate a queue entry without replaying on the stacked merge tree."""
+    event = json.loads(event_path.read_text(encoding="utf-8"))
+    number = pr_number(event)
+    _, _, queued_body = queue_message(event, number).partition("\n")
+    decision = _classify_live(repository, number, queued_body=queued_body)
+    if decision.error:
+        raise ValueError(decision.error)
+    if decision.required:
+        run_id, _ = current_ready_run(number, repository)
+        if run_id is None or not has_required_replay(
+            gh_api_json(
+                f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+                paginate=True,
+            )
+        ):
+            raise ValueError(
+                f"Queued PR #{number} closes {issues_phrase(decision.bug_issues)}, "
+                "but its current head has no successful required bugfix replay. "
+                "Re-run all PR checks before re-enqueueing."
+            )
+    return decision

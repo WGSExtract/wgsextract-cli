@@ -16,7 +16,6 @@ from scripts.ci_bugfix_red_green import (
 )
 from scripts.ci_bugfix_red_green import (
     run_pytest,
-    targets_widened,
     touched_nodes_in_module,
     verify_red_green,
 )
@@ -94,15 +93,9 @@ def test_2290_touched_nodes_in_module_selects_module_for_module_level_changes() 
     assert touched_nodes_in_module(path, source, {10, 13}) == [path]
     # Imports, docstrings, comments and blank lines don't widen the selection.
     first = [f"{path}::test_first"]
+    assert touched_nodes_in_module(path, source, {1, 2, 8, 9}) == []
     assert touched_nodes_in_module(path, source, {1, 2, 13}) == first
     assert touched_nodes_in_module(path, source, {8, 9, 11, 12, 13}) == first
-
-
-def test_2290_targets_widened_ignores_added_modules_and_named_tests() -> None:
-    entries = [("A", "tests/test_new.py"), ("M", "tests/test_old.py")]
-    assert not targets_widened(entries, ["tests/test_new.py", "tests/test_old.py::t"])
-    assert targets_widened(entries, ["tests/test_new.py", "tests/test_old.py"])
-    assert targets_widened([("M", "tests/helpers.py")], ["tests/test_user.py"])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="requires directory symlinks")
@@ -242,7 +235,7 @@ def test_2290_fixture_repo_rejects_green_to_green_test(tmp_path: Path) -> None:
     assert _worktree_count(repo) == 1
 
 
-def test_2290_fixture_repo_neutral_without_tests_and_fails_broken_head(
+def test_2290_fixture_repo_fails_without_tests_and_fails_broken_head(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -260,8 +253,8 @@ def test_2290_fixture_repo_neutral_without_tests_and_fails_broken_head(
         python_executable=sys.executable,
         bug_issues=[125],
     )
-    assert (no_test.outcome, no_test.classification) == ("neutral", "no-tests")
-    assert no_test.passed is True
+    assert (no_test.outcome, no_test.classification) == ("fail", "no-tests")
+    assert not no_test.passed
 
     _write_files(
         repo,
@@ -281,7 +274,7 @@ def test_2290_fixture_repo_neutral_without_tests_and_fails_broken_head(
     assert broken.classification == "head-failed"
 
 
-def test_2290_fixture_repo_test_only_diff_is_neutral_without_running(
+def test_2290_fixture_repo_test_only_diff_does_not_bypass_red_green(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -306,13 +299,12 @@ def test_2290_fixture_repo_test_only_diff_is_neutral_without_running(
         bug_issues=[129],
     )
     assert (verdict.outcome, verdict.classification) == (
-        "neutral",
-        "no-product-change",
+        "fail",
+        "green-green",
     )
-    assert verdict.targets == ()
 
 
-def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
+def test_2290_fixture_repo_rejects_import_error_on_parent_and_accepts_helper_overlay(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -342,9 +334,9 @@ def test_2290_fixture_repo_accepts_import_error_on_parent_and_helper_overlay(
         python_executable=sys.executable,
         bug_issues=[126],
     )
-    assert import_verdict.outcome == "pass"
+    assert not import_verdict.passed
     assert import_verdict.classification == "red-green-collection"
-    assert "weak" in import_verdict.summary
+    assert "no assertion ran" in import_verdict.summary
 
     repo2, base2 = _make_fixture_repo(tmp_path / "overlay")
     _write_files(
@@ -507,12 +499,12 @@ def test_2290_fixture_repo_parent_conftest_crash_is_parent_error(
         python_executable=sys.executable,
         bug_issues=[131],
     )
-    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-error")
+    assert (verdict.outcome, verdict.classification) == ("fail", "parent-error")
     assert "also passed" not in verdict.summary
     assert "ImportError" in verdict.summary or "mul" in verdict.summary
 
 
-def test_2290_fixture_repo_skipped_tests_on_runner_are_neutral(
+def test_2290_fixture_repo_skipped_tests_on_runner_fail(
     tmp_path: Path,
 ) -> None:
     repo, base = _make_fixture_repo(tmp_path)
@@ -537,7 +529,7 @@ def test_2290_fixture_repo_skipped_tests_on_runner_are_neutral(
         python_executable=sys.executable,
         bug_issues=[128],
     )
-    assert (verdict.outcome, verdict.classification) == ("neutral", "no-head-passes")
+    assert (verdict.outcome, verdict.classification) == ("fail", "no-head-passes")
 
     _write_files(
         repo,
@@ -561,7 +553,7 @@ def test_2290_fixture_repo_skipped_tests_on_runner_are_neutral(
         bug_issues=[128],
     )
     assert (partly.outcome, partly.classification) == (
-        "neutral",
+        "fail",
         "green-green-skipped",
     )
 
@@ -642,139 +634,95 @@ def test_2290_cli_verify_and_classify_outputs(
     assert parsed["status"] == "run"
     assert parsed["bug_issues"] == "[99]"
 
-    # Preflight succeeds and sets run_tests=true when tests changed.
-    preflight_out = tmp_path / "preflight-out.txt"
-    assert (
-        bugfix_main(
-            [
-                "preflight",
-                "--event",
-                str(event),
-                "--repository",
-                REPO,
-                "--repo",
-                str(repo),
-                "--base",
-                base,
-                "--head",
-                head,
-                "--output",
-                str(preflight_out),
-            ]
-        )
-        == 0
-    )
-    pf = dict(
-        line.split("=", 1)
-        for line in preflight_out.read_text(encoding="utf-8").splitlines()
-    )
-    assert pf["run_tests"] == "true"
-    assert pf["bug_issues"] == "[99]"
+    preflight = [
+        "preflight",
+        "--repo",
+        str(repo),
+        "--base",
+        base,
+        "--head",
+        head,
+        "--bug-issues",
+        parsed["bug_issues"],
+    ]
+    assert bugfix_main(preflight) == 0
+    preflight[preflight.index("--head") + 1] = base
+    assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
+    assert "no test under tests/ changed" in summary.read_text(encoding="utf-8")
 
-    # Adding no-regression-test label without reason fails preflight fast.
-    responses[f"repos/{REPO}/pulls/42"] = {
-        "draft": False,
-        "body": "Fixes #99",
-        "labels": [{"name": "no-regression-test"}],
+
+@pytest.mark.parametrize("initial_body", ["Part of #99", "Fixes #99"])
+def test_2290_final_classify_rejects_stale_bugfix_routing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial_body: str
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {"pull_request": {"number": 42, "draft": False, "body": "Part of #99"}}
+        ),
+        encoding="utf-8",
+    )
+    pr = {"body": initial_body, "labels": [{"name": "no-regression-test"}]}
+    responses = {
+        f"repos/{REPO}/pulls/42": pr,
+        f"repos/{REPO}/issues/99": {"labels": [{"name": "bug"}]},
+        f"repos/{REPO}/issues/42/events": [
+            [
+                {
+                    "event": "labeled",
+                    "label": {"name": "no-regression-test"},
+                    "actor": {"login": "theontho"},
+                }
+            ]
+        ],
     }
-    assert (
-        bugfix_main(
-            [
-                "preflight",
-                "--event",
-                str(event),
-                "--repository",
-                REPO,
-                "--repo",
-                str(repo),
-                "--base",
-                base,
-                "--head",
-                head,
-            ]
-        )
-        == 1
+    if initial_body == "Fixes #99":
+        pr["body"] += "\nNo-regression-test: GUI-only fix"
+    monkeypatch.setattr(
+        "scripts.ci_bugfix_policy.gh_api_json", lambda path, **_kwargs: responses[path]
     )
-
-    # Adding a valid reason line lets a failed-job rerun pass without pytest.
-    responses[f"repos/{REPO}/pulls/42"] = {
-        "draft": False,
-        "body": "Fixes #99\nNo-regression-test: Windows installer script only",
-        "labels": [{"name": "no-regression-test"}],
-    }
-    exempt_out = tmp_path / "exempt-out.txt"
-    assert (
-        bugfix_main(
-            [
-                "preflight",
-                "--event",
-                str(event),
-                "--repository",
-                REPO,
-                "--repo",
-                str(repo),
-                "--base",
-                base,
-                "--head",
-                head,
-                "--output",
-                str(exempt_out),
-            ]
-        )
-        == 0
+    output = tmp_path / "outputs"
+    classify = ["classify", "--event", str(event), "--repository", REPO]
+    assert bugfix_main(classify + ["--output", str(output)]) == 0
+    parsed = dict(
+        line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines()
     )
-    ex = dict(
-        line.split("=", 1)
-        for line in exempt_out.read_text(encoding="utf-8").splitlines()
-    )
-    assert ex["run_tests"] == "false"
+    assert parsed["required"] == "false"
+    gate = classify + ["--expect-policy", parsed["fingerprint"]]
+    assert bugfix_main(gate) == 0
+    pr.update(body="Fixes #99", labels=[])
+    assert bugfix_main(gate) == 1
 
 
-def test_2290_pr_ci_wires_advisory_bugfix_red_green_read_only() -> None:
-    workflow_text = (ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
-    parsed = yaml.safe_load(workflow_text)
+def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
+    parsed = yaml.safe_load(
+        (ROOT / ".github/workflows/pr_ci.yml").read_text(encoding="utf-8")
+    )
     jobs = parsed["jobs"]
-
-    assert jobs["changes"]["permissions"]["issues"] == "read"
-    assert jobs["changes"]["permissions"]["pull-requests"] == "read"
-    assert all(perm == "read" for perm in jobs["changes"]["permissions"].values())
-    assert (
-        jobs["changes"]["outputs"]["bugfix_red_green"]
-        == "${{ steps.bugfix-check.outputs.required || 'false' }}"
+    changes = jobs["changes"]
+    assert changes["permissions"]["issues"] == "read"
+    assert changes["permissions"]["pull-requests"] == "read"
+    classify = next(
+        step for step in changes["steps"] if step.get("id") == "bugfix-check"
     )
+    assert "continue-on-error" not in classify
+    assert "flags+=(--queue)" in classify["run"]
+    assert "if" not in classify
 
-    bugfix_job = jobs["bugfix-red-green"]
-    assert all(perm == "read" for perm in bugfix_job["permissions"].values())
-    assert {"contents", "issues", "pull-requests"} <= set(bugfix_job["permissions"])
-
-    job_text = workflow_text.split("\n  bugfix-red-green:\n", 1)[1].split(
-        "\n  ready-gate:\n", 1
-    )[0]
-    assert "github.event_name == 'pull_request'" in job_text
-    assert "github.event.pull_request.draft != true" in job_text
-    assert "needs.changes.outputs.bugfix_red_green == 'true'" in job_text
-    assert "persist-credentials: false" in job_text
-    assert "uses: ./.github/actions/setup-pixi" in job_text
-    assert bugfix_job["timeout-minutes"] == 15
-
-    # Base policy code decides when the base has it, so a PR can't loosen it.
-    steps = {step.get("id"): step for step in bugfix_job["steps"]}
-    assert "git archive HEAD^1 scripts" in steps["policy-root"]["run"]
-    classify_run = next(
-        step["run"]
-        for step in jobs["changes"]["steps"]
-        if step.get("id") == "bugfix-check"
-    )
-    assert "git archive HEAD^1 scripts" in classify_run
-    for step_id, command in (("policy", "preflight"), ("verify", "verify")):
-        assert (
-            f'"$POLICY_ROOT/scripts/ci_bugfix_red_green.py" {command}'
-            in (steps[step_id]["run"])
+    replay = jobs["bugfix-red-green"]
+    assert all(perm == "read" for perm in replay["permissions"].values())
+    assert "github.event_name == 'pull_request'" in replay["if"]
+    assert "github.event.pull_request.draft != true" in replay["if"]
+    assert "needs.changes.outputs.bugfix_red_green == 'true'" in replay["if"]
+    assert all("continue-on-error" not in step for step in replay["steps"])
+    assert all("GH_TOKEN" not in step.get("env", {}) for step in replay["steps"])
+    for name in ("changes", "bugfix-red-green", "required"):
+        root = next(
+            step for step in jobs[name]["steps"] if step.get("id") == "bugfix-root"
         )
-
-    # Advisory period: failures are reported, not gating.
-    assert steps["policy"]["continue-on-error"] is True
-    assert steps["verify"]["continue-on-error"] is True
+        assert 'git archive "$base" scripts' in root["run"]
     for gate in ("ready-gate", "required"):
-        assert "bugfix-red-green" not in jobs[gate]["needs"]
-    assert "needs.bugfix-red-green" not in workflow_text
+        assert "bugfix-red-green" in jobs[gate]["needs"]
+    recheck = jobs["required"]["steps"][-1]
+    assert recheck["if"] == "github.event_name == 'pull_request'"
+    assert '--expect-policy "$INITIAL_POLICY"' in recheck["run"]

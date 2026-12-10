@@ -27,14 +27,15 @@ if __package__ in {None, ""}:
 
 from scripts.ci_bugfix_policy import (  # noqa: E402
     EXEMPT_LABEL,
+    check_queued_bugfix,
     issues_phrase,
     live_decision,
 )
 from scripts.ci_bugfix_verdict import (  # noqa: E402
+    RECOVERY_HINT,
     PytestRunResult,
     RedGreenVerdict,
     evaluate_red_green,
-    no_product_change_verdict,
     no_python_tests_verdict,
     parse_junit,
 )
@@ -148,6 +149,7 @@ def touched_nodes_in_module(
         code_lines = _code_lines(source, tree)
     except (SyntaxError, tokenize.TokenError):
         return [rel_path]
+    changed_lines = changed_lines & code_lines
     selected: list[str] = []
     for node in tree.body:
         if isinstance(
@@ -175,13 +177,11 @@ def touched_nodes_in_module(
                 selected.extend(touched_methods)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
-        elif _node_span(node) & changed_lines & code_lines:
+        elif _node_span(node) & changed_lines:
             # A changed helper, fixture, parameter list or other module-level
             # statement can strengthen any test in the module.
             return [rel_path]
-    if selected:
-        return list(dict.fromkeys(selected))
-    return [rel_path]
+    return list(dict.fromkeys(selected))
 
 
 def _code_lines(source: str, tree: ast.Module) -> set[int]:
@@ -206,12 +206,6 @@ def _code_lines(source: str, tree: ast.Module) -> set[int]:
         ):
             lines.difference_update(_node_span(node))
     return lines
-
-
-def targets_widened(entries: Sequence[tuple[str, str]], targets: Sequence[str]) -> bool:
-    """Return whether a modified test module or a helper consumer runs whole."""
-    added = {rel_path for status, rel_path in entries if status == "A"}
-    return any("::" not in target and target not in added for target in targets)
 
 
 def select_changed_test_targets(
@@ -383,18 +377,15 @@ def _is_clean_head(repo: Path, head_sha: str) -> bool:
     )
 
 
-def neutral_before_tests(
+def plan_changed_tests(
     repo: Path,
     parent_sha: str,
     head_sha: str,
     head_tree: Path,
     bug_issues: Sequence[int],
 ) -> tuple[list[tuple[str, str]], list[str], RedGreenVerdict | None]:
-    """Return changed `tests/` entries, pytest targets and any neutral verdict."""
+    """Return changed `tests/` entries, pytest targets and any early failure verdict."""
     paths = changed_paths(repo, parent_sha, head_sha)
-    neutral = no_product_change_verdict(paths)
-    if neutral is not None:
-        return [], [], neutral
     entries = changed_tests_entries(repo, parent_sha, head_sha)
     targets = select_changed_test_targets(
         repo, parent_sha, head_sha, head_tree, entries
@@ -453,12 +444,11 @@ def _run_verification_with_head(
     timeout: float,
     bug_issues: Sequence[int],
 ) -> RedGreenVerdict:
-    entries, targets, neutral = neutral_before_tests(
+    entries, targets, failure = plan_changed_tests(
         repo, parent_sha, head_sha, head_tree, bug_issues
     )
-    if neutral is not None:
-        return neutral
-    widened = targets_widened(entries, targets)
+    if failure is not None:
+        return failure
     head_run = run_pytest(
         head_tree,
         targets,
@@ -480,7 +470,6 @@ def _run_verification_with_head(
             targets=targets,
             parent_sha=parent_sha,
             bug_issues=bug_issues,
-            widened=widened,
         )
     with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
         overlay_test_changes(repo, parent_tree, head_sha, entries)
@@ -528,6 +517,15 @@ def _parse_bug_issues_arg(raw: str) -> list[int]:
     return list(parsed)
 
 
+def _report_verdict(verdict: RedGreenVerdict, summary: Path | None) -> int:
+    line = f"Bugfix red->green ({verdict.classification}): {verdict.summary}"
+    if not verdict.passed:
+        line = f"{line} {RECOVERY_HINT}"
+    print(line if verdict.passed else f"::error::{line}")
+    _append_summary(summary, line)
+    return 0 if verdict.passed else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -537,14 +535,14 @@ def main(argv: list[str] | None = None) -> int:
     classify_cmd.add_argument("--repository", required=True)
     classify_cmd.add_argument("--output", type=Path)
     classify_cmd.add_argument("--summary", type=Path)
+    classify_cmd.add_argument("--expect-policy")
+    classify_cmd.add_argument("--queue", action="store_true")
 
     preflight_cmd = subparsers.add_parser("preflight")
-    preflight_cmd.add_argument("--event", type=Path, required=True)
-    preflight_cmd.add_argument("--repository", required=True)
+    preflight_cmd.add_argument("--bug-issues", required=True)
     preflight_cmd.add_argument("--base", required=True)
     preflight_cmd.add_argument("--head", required=True)
     preflight_cmd.add_argument("--repo", type=Path, default=Path.cwd())
-    preflight_cmd.add_argument("--output", type=Path)
     preflight_cmd.add_argument("--summary", type=Path)
 
     verify_cmd = subparsers.add_parser("verify")
@@ -558,10 +556,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "classify":
-            decision = live_decision(args.event, args.repository)
+            decision = (
+                check_queued_bugfix(args.event, args.repository)
+                if args.queue
+                else live_decision(args.event, args.repository)
+            )
+            if decision.error:
+                raise ValueError(decision.error)
+            fingerprint = decision.fingerprint()
+            if args.expect_policy is not None and args.expect_policy != fingerprint:
+                raise ValueError(
+                    "Live bugfix policy changed during this run. Re-run all checks."
+                )
             _write_outputs(
                 args.output,
                 {
+                    "fingerprint": fingerprint,
                     "required": str(decision.required).lower(),
                     "status": decision.status,
                     "bug_issues": json.dumps(list(decision.bug_issues)),
@@ -586,55 +596,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "preflight":
-            decision = live_decision(args.event, args.repository)
-            if decision.status in {"skip-draft", "not-applicable", "exempt"}:
-                _write_outputs(
-                    args.output,
-                    {
-                        "run_tests": "false",
-                        "bug_issues": json.dumps(list(decision.bug_issues)),
-                    },
+            bug_issues = _parse_bug_issues_arg(args.bug_issues)
+            if not bug_issues:
+                raise ValueError(
+                    "Bugfix preflight requires the bug issue(s) from routing"
                 )
-                note = (
-                    f"Bugfix red->green: exempt ({decision.reason})"
-                    if decision.status == "exempt"
-                    else f"Bugfix red->green: skipped ({decision.status})"
-                )
-                print(note)
-                _append_summary(args.summary, note)
-                return 0
-            if decision.status == "error-missing-reason":
-                message = decision.error or "Missing no-regression-test reason."
-                print(f"::error::{message}")
-                _append_summary(args.summary, f"Bugfix red->green failed: {message}")
-                return 1
             repo = args.repo.resolve()
             head_sha = resolve_commit(repo, args.head)
             parent_sha = resolve_merge_base(repo, args.base, head_sha)
-            _entries, targets, neutral = neutral_before_tests(
-                repo, parent_sha, head_sha, repo, decision.bug_issues
+            _entries, targets, failure = plan_changed_tests(
+                repo, parent_sha, head_sha, repo, bug_issues
             )
-            if neutral is not None:
-                _write_outputs(
-                    args.output,
-                    {
-                        "run_tests": "false",
-                        "bug_issues": json.dumps(list(decision.bug_issues)),
-                    },
-                )
-                note = (
-                    f"Bugfix red->green ({neutral.classification}): {neutral.summary}"
-                )
-                print(note)
-                _append_summary(args.summary, note)
-                return 0
-            _write_outputs(
-                args.output,
-                {
-                    "run_tests": "true",
-                    "bug_issues": json.dumps(list(decision.bug_issues)),
-                },
-            )
+            if failure is not None:
+                return _report_verdict(failure, args.summary)
             print(f"Selected {len(targets)} changed test target(s):")
             for target in targets:
                 print(f"  - {target}")
@@ -648,12 +622,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout=args.timeout,
             bug_issues=bug_issues,
         )
-        prefix = "" if verdict.passed else "::error::"
-        line = f"Bugfix red->green ({verdict.classification}): {verdict.summary}"
-        print(f"{prefix}{line}")
-        _append_summary(args.summary, line)
-        return 0 if verdict.passed else 1
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        return _report_verdict(verdict, args.summary)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"::error::Bugfix red->green check error: {exc}", file=sys.stderr)
         return 1
 
