@@ -7,10 +7,13 @@ import gzip
 import random
 import struct
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.server_helpers import _serve
+from tests.server_helpers import work as work
 from wgsextract_cli import api
 from wgsextract_cli.commands import _extract_hirisplex as export
 from wgsextract_cli.core.hirisplex_panel import PANEL, Marker
@@ -43,7 +46,7 @@ def _run(source, outdir, **kwargs):
     )
 
 
-def _vcf(source: Path, build: str, *, missing: bool = False):
+def _vcf(source: Path, build: str, *, missing: bool = False, joint: bool = True):
     header = [
         "##fileformat=VCFv4.2",
         f"##contig=<ID=chr1,length={CHR1_LENGTHS[build]}>",
@@ -54,7 +57,9 @@ def _vcf(source: Path, build: str, *, missing: bool = False):
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
         '##FILTER=<ID=Fail,Description="Filtered">',
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tother\tpersonal-name",
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT"
+        + ("\tother" if joint else "")
+        + "\tpersonal-name",
     ]
     rows = []
     for i, (m, dosage) in enumerate(zip(PANEL, DOSAGES, strict=True)):
@@ -81,7 +86,9 @@ def _vcf(source: Path, build: str, *, missing: bool = False):
             (
                 m.chrom,
                 pos,
-                f"chr{m.chrom}\t{pos}\t.\t{ref}\t{alt}\t50\t{record_filter}\t.\tGT:DP\t./.:.\t{gt}:{depth}",
+                f"chr{m.chrom}\t{pos}\t.\t{ref}\t{alt}\t50\t{record_filter}\t.\tGT:DP"
+                + ("\t./.:." if joint else "")
+                + f"\t{gt}:{depth}",
             )
         )
     source.write_text(
@@ -102,6 +109,36 @@ def test_vcf_exports_all_41_on_each_assembly(tmp_path, build):
         else plain
     )
     assert _rows(_run(source, tmp_path, sample="personal-name")) == DOSAGES
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "joint,selected", [(False, False), (True, True), (False, True)]
+)
+def test_hirisplex_guided_history_keeps_only_unambiguous_source_results(
+    tmp_path: Path, work: Path, joint: bool, selected: bool
+) -> None:
+    source = _vcf(work / "fixture.vcf", "hg38", joint=joint)
+    lookup = f"/jobs?{urlencode({'source': str(source)})}"
+    with _serve(tmp_path, [work], network="off") as http:
+        status, queued = http.request(
+            "POST",
+            "/ops/extract/hirisplex-s",
+            {"input": str(source), **({"sample": "personal-name"} if selected else {})},
+        )
+        assert status == 202, queued
+        job_id = queued["id"]
+        status, result = http.request("GET", f"/jobs/{job_id}?wait=30")
+        assert status == 200 and result["status"] == "succeeded", result
+        assert result["result"]["metrics"]["vcf_multisample"] is joint
+        assert "vcf_sample" not in result["result"]["metrics"]
+
+    with _serve(tmp_path, [work], network="off") as http:
+        status, results = http.request("GET", lookup)
+        assert status == 200
+        assert [job["id"] for job in results["jobs"]] == ([] if selected else [job_id])
+        status, result = http.request("GET", f"/jobs/{job_id}")
+        assert status == 200 and result["status"] == "succeeded"
 
 
 def _remove_tabix_record_counts(index: Path) -> None:

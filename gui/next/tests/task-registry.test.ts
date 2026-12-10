@@ -143,6 +143,7 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     "dna-test": "microarray",
     ancestry: "haplogroups",
     convert: "convert",
+    "hirisplex-s": "hirisplex-s",
   });
   assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),

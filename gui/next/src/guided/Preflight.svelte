@@ -19,6 +19,7 @@
     origin,
     api,
     disabled = false,
+    allowDownloads = true,
     onApproving,
     onStarted,
     onDownloaded,
@@ -31,6 +32,7 @@
     origin?: SubmissionOrigin;
     api?: JobsApi;
     disabled?: boolean;
+    allowDownloads?: boolean;
     onApproving?: () => void;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
@@ -71,7 +73,7 @@
     {#if checked.diagnostics.length}
       <ul aria-label={message("next.context.checkResults")}>
         {#each checked.diagnostics as item (item)}
-          {@const target = downloadTarget(item)}
+          {@const target = allowDownloads ? downloadTarget(item) : undefined}
           <li>
             <FailureNotice
               diagnostic={item}

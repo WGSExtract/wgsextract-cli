@@ -437,6 +437,7 @@ def _vcf_calls(
     build = _choose_build(params, evidence.build)
     names = header_samples(header)
     sample = names[vcf_sample_index(names, params.sample, path=path)]
+    current_result().add_metrics(vcf_multisample=len(names) > 1)
     indexed_contigs = _indexed_contigs(path)
     targets = work / "targets.tsv"
     # An unindexed header can be partial. Probe both spellings rather than

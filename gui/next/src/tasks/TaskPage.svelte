@@ -44,7 +44,7 @@
     forcedTool?: string;
     tools: ToolContext;
     /** The guided page that leads a task, rendered with the app's guided state. */
-    guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading, Snippet]>;
+    guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading, Snippet<[Snippet?]>]>;
   } = $props();
   const headingId = $props.id();
   const task = $derived(taskById(id));
@@ -200,7 +200,7 @@
   {@render toolArea()}
 {/if}
 
-{#snippet allOptions()}
+{#snippet allOptions(fields?: Snippet)}
   {#key route}
     <details
       class="task-options"
@@ -211,7 +211,11 @@
       }}
     >
       <summary class="sheet"><ChevronRight size={16} aria-hidden="true" />{t.allOptions}</summary>
-      {#if loadOptions}<div class="task-options-body">{@render toolArea()}</div>{/if}
+      {#if fields || loadOptions}
+        <div class="task-options-body">
+          {#if fields}{@render fields()}{:else}{@render toolArea()}{/if}
+        </div>
+      {/if}
     </details>
   {/key}
 {/snippet}
