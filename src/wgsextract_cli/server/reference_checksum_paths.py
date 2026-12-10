@@ -292,6 +292,56 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
         yield path
 
 
+# Distinct aliases can multiply the scan even without a directory cycle.
+_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+
+
+def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:
+    if not _metadata_directory(root):
+        return
+    with without_dataless_materialization():
+        try:
+            resolved_root = root.resolve()
+        except (OSError, RuntimeError):
+            return
+        pending: list[tuple[Path, frozenset[Path]]] = [(root, frozenset())]
+        remaining = _BOOTSTRAP_FALLBACK_ENTRY_LIMIT
+        while pending and remaining:
+            base, ancestors = pending.pop()
+            if not _metadata_directory(base):
+                continue
+            try:
+                resolved = base.resolve()
+                if resolved in ancestors:
+                    continue
+                # Approval uses the recorded spelling, so only prune cycles
+                # on this branch, not other aliases of the same directory.
+                trail = ancestors | {resolved}
+                with os.scandir(base) as entries:
+                    for entry in entries:
+                        if not remaining:
+                            return
+                        remaining -= 1
+                        path = base / entry.name
+                        if not read_scope.may_follow(path):
+                            continue
+                        try:
+                            is_directory = entry.is_dir()
+                        except OSError:
+                            continue
+                        if is_directory:
+                            pending.append((path, trail))
+                        else:
+                            yield path
+                            # Verification accepts either spelling of the root.
+                            if resolved_root != root:
+                                alternate = resolved_root / path.relative_to(root)
+                                if read_scope.may_follow(alternate):
+                                    yield alternate
+            except (OSError, RuntimeError):
+                continue  # A directory may become unavailable or unresolvable.
+
+
 def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.commands.ref.managed_resources import (
         bootstrap_manifest_path,
@@ -331,19 +381,7 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
     except OnlineOnlyError:
         # An unreadable manifest can list files from anywhere under the
         # library. Disclose individual candidates using metadata only.
-        if _metadata_directory(root):
-            with without_dataless_materialization():
-                resolved_root = root.resolve()
-                for folder, dirs, files in os.walk(root):
-                    base = Path(folder)
-                    dirs[:] = [
-                        name for name in dirs if _metadata_directory(base / name)
-                    ]
-                    yield from (base / name for name in files)
-                    # Verification accepts records under either root spelling.
-                    if resolved_root != root:
-                        resolved_base = resolved_root / base.relative_to(root)
-                        yield from (resolved_base / name for name in files)
+        yield from _bootstrap_manifest_asset_candidates(root)
     except (WGSExtractError, OSError, ValueError):
         return  # Verification reports malformed or out-of-scope records.
 

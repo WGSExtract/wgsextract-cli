@@ -1131,7 +1131,11 @@ def test_ref_gene_map_approves_raw_receipts_and_resume_files(
 
 
 def _status_bootstrap_files(
-    library: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+    library: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variant: str,
+    *,
+    asset_folder: Path | None = None,
 ) -> Path:
     for name in (
         "microarray/raw_file_templates/head/MyHeritage_V2.csv",
@@ -1158,7 +1162,7 @@ def _status_bootstrap_files(
             replace(chain, sha256=hashlib.sha256(path.read_bytes()).hexdigest()),
         )
     _retained_receipt(library / "ploidy_hg19.txt")
-    asset = library / "bootstrap-asset.txt"
+    asset = (asset_folder or library) / "bootstrap-asset.txt"
     asset.write_text("recorded fingerprint\n", encoding="ascii")
     manifest = manifest_path_for(library / "bootstrap")
     if variant == "legacy-cloud-manifest":
@@ -1446,6 +1450,40 @@ def test_ref_status_bootstrap_discloses_resolved_paths_through_a_symlink(
         lambda: api.ref.status(RefStatusParams(ref=alias, verify_resource="bootstrap")),
         clouds=clouds,
         check_refusal={alias_manifest, asset},
+    )
+    assert result.details["resource"] == "bootstrap"
+
+
+def test_ref_status_bootstrap_discloses_assets_through_symlinked_child_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    downloads = library / "downloads"
+    alias = library / "other-downloads"
+    try:
+        downloads.symlink_to(shared, target_is_directory=True)
+        alias.symlink_to(shared, target_is_directory=True)
+        (shared / "back-to-library").symlink_to(library, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    asset = _status_bootstrap_files(
+        library, monkeypatch, "default", asset_folder=downloads
+    )
+    manifest = manifest_path_for(library / "bootstrap")
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(library), "verify_resource": "bootstrap"},
+        asset,
+        lambda: api.ref.status(
+            RefStatusParams(ref=library, verify_resource="bootstrap")
+        ),
+        clouds={manifest, asset, alias / asset.name},
+        check_refusal={manifest, asset},
     )
     assert result.details["resource"] == "bootstrap"
 
