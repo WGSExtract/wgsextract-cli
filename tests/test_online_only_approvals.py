@@ -694,22 +694,25 @@ def test_2351_chip_reference_lookup_lists_a_bounded_folder(
 
 
 @pytest.mark.parametrize("command", ["align", "realign"])
+@pytest.mark.parametrize("cli_run", [False, True], ids=["server", "cli"])
 def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, cli_run: bool
 ) -> None:
-    """reads align/realign with a library folder as --ref: admission can't
-    name the FASTA the worker picks, so a server job stops before aligning
-    to an online-only one instead of downloading it, and doesn't download it
-    to check a managed FASTA's SHA-256 either."""
+    """Admission doesn't disclose aligner indexes for a library-selected FASTA."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
     fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
     _write_download_manifest(fasta)
+    # The CLI's FASTA guard would already refuse an online-only FASTA. Use
+    # an aligner index to exercise the later guard; keep the server FASTA case.
+    cloud = Path(f"{fasta}.ann") if cli_run else fasta
+    if cli_run:
+        cloud.touch()
     reads = tmp_path / "reads.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
-    _offline(monkeypatch, fasta)
-    attempts = _forbid_reads(monkeypatch, {fasta})
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
     options: dict[str, Any] = {
         "r1": reads,
         "ref": tmp_path / "reflib",
@@ -718,7 +721,7 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
         "native_aligners": "off",
     }
 
-    with execution_context.bound(server_job=True):
+    with execution_context.bound(server_job=not cli_run, cli_run=cli_run):
         result = (
             api.reads.align(api.ReadsAlignParams(**options), check=False)
             if command == "align"
@@ -728,10 +731,14 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
         )
 
     assert result.error is not None
-    assert "hg38.fa is online-only" in result.error.message
-    # A job's fields, not the CLI's flags.
-    assert "choose hg38.fa as ref so the job" in result.error.message
-    assert "--ref" not in result.error.message
+    if cli_run:
+        assert "--allow-online-only PATH" in result.error.message
+        assert str(cloud) in result.error.message
+    else:
+        # A job's fields, not the CLI's flags.
+        assert "hg38.fa is online-only" in result.error.message
+        assert "choose hg38.fa as ref so the job" in result.error.message
+        assert "--ref" not in result.error.message
     assert attempts == []
 
 

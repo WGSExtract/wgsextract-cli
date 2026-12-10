@@ -40,6 +40,7 @@ from wgsextract_cli.core.ref_library.assets import (
     find_reference_target_tab,
     is_fasta_path,
     library_of_genomes_dir,
+    online_only_fasta_candidates,
     read_fai_lengths,
     reference_dict_path,
     reference_fasta_candidates,
@@ -759,12 +760,11 @@ def verify_reference_fasta(fasta: Path) -> None:
     """Verify a managed FASTA without recalling unapproved files."""
     from .download_manifest import manifest_path, verify_if_recorded
 
-    files = (fasta, manifest_path(fasta))
     context = execution_context.current()
     if context.cli_run:
-        online_only.refuse_cli_reference_reads(files)
+        online_only.refuse_cli_reference_reads(online_only_fasta_candidates(fasta))
     elif context.server_job and any(
-        map(execution_context.is_unapproved_online_only, files)
+        map(execution_context.is_unapproved_online_only, (fasta, manifest_path(fasta)))
     ):
         # Admission can leave a library FASTA undisclosed. This check is only
         # verification; a tool that needs it still has its own read guard.

@@ -376,6 +376,21 @@ def read_fai_lengths(
     return lengths
 
 
+def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+    """Files admission discloses and FASTA readers check, excluding aligner indexes."""
+    from .download_manifest import manifest_path
+
+    candidates = [
+        fasta,
+        Path(f"{fasta}.fai"),
+        Path(reference_dict_path(fasta)),
+        manifest_path(fasta),
+    ]
+    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+        candidates.append(Path(f"{fasta}.gzi"))
+    return tuple(candidates)
+
+
 def reference_files(fasta: PathInput) -> tuple[Path, ...]:
     """``fasta`` and the files made from it beside it that tools read: its
     indexes, sequence dictionary, aligner indexes and wgse-bwa's dense

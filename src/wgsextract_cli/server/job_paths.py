@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
-from wgsextract_cli.api._ref_genomes import RefIndexParams
+from wgsextract_cli.api._ref_genomes import RefIndexParams, RefVerifyParams
 from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
@@ -27,7 +27,7 @@ from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
     is_fasta_path,
-    reference_dict_path,
+    online_only_fasta_candidates,
     reference_fasta_candidates,
     reference_files,
     reference_genomes_dir,
@@ -38,7 +38,6 @@ from wgsextract_cli.core.ref_library.bounded import (
     realign_library_reference,
     resolve_bounded_realign_source,
 )
-from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceSelection,
@@ -116,18 +115,6 @@ _NO_VCF_REFERENCE_OPERATIONS = frozenset(
 )
 
 
-def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
-    candidates = [
-        fasta,
-        Path(f"{fasta}.fai"),
-        Path(reference_dict_path(fasta)),
-        manifest_path(fasta),
-    ]
-    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
-        candidates.append(Path(f"{fasta}.gzi"))
-    return tuple(candidates)
-
-
 def _t2t_reference_files(
     specified: Path | None, guard: PathGuard | None
 ) -> tuple[Path, ...]:
@@ -141,7 +128,7 @@ def _t2t_reference_files(
     )
     if fasta is None:
         return ()
-    return (*_online_only_fasta_candidates(fasta), *reference_files(fasta)[1:])
+    return (*online_only_fasta_candidates(fasta), *reference_files(fasta)[1:])
 
 
 # Operations that align to their --ref FASTA, reading its aligner indexes.
@@ -197,7 +184,7 @@ def _online_only_reference_files(
         path
         for fasta in fastas
         if fasta
-        for path in _online_only_fasta_candidates(Path(fasta))
+        for path in online_only_fasta_candidates(Path(fasta))
     )
     return tuple(path for path in files if is_cloud_offline_path(path)), None
 
@@ -362,7 +349,7 @@ def online_only_input_entries(
                 elif (not references_only or reference_argument) and is_fasta_path(
                     path
                 ):
-                    sidecars = _online_only_fasta_candidates(path)[1:]
+                    sidecars = online_only_fasta_candidates(path)[1:]
                     if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
@@ -372,6 +359,16 @@ def online_only_input_entries(
                 ):
                     for ext in (".tbi", ".csi"):
                         record(field.name, Path(f"{path}{ext}"))
+
+        if references_only and isinstance(params, RefVerifyParams) and params.ref:
+            folder = Path(expand_path(params.ref))
+            if read_scope.may_follow(folder) and folder.is_dir():
+                selection = _disclosed_reference(folder, "", "", None)
+                if selection.fasta is not None:
+                    for candidate in online_only_fasta_candidates(selection.fasta):
+                        record("ref", candidate)
+                if selection.unconfirmed is not None:
+                    unconfirmed_references.setdefault(selection.unconfirmed)
 
         for _, candidate in analysis_reference_files(params):
             record("ref", candidate)
@@ -421,7 +418,7 @@ def online_only_input_entries(
                         alignment=alignment,
                     ):
                         if selection.fasta is not None:
-                            for candidate in _online_only_fasta_candidates(
+                            for candidate in online_only_fasta_candidates(
                                 selection.fasta
                             ):
                                 record(ref_field, candidate)
