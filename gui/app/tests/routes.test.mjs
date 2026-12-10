@@ -3834,8 +3834,48 @@ test("#1591 setup over a metered connection requires confirmation even if the br
   assert.equal((await readNDJSON(confirmed)).at(-1).type, "complete");
 });
 
+async function startPartialStateSave(t, server, payload) {
+  const requestID = randomUUID();
+  const observed = Promise.withResolvers();
+  const observe = (request) => {
+    if (request.headers["x-test-request-id"] === requestID) observed.resolve(request);
+  };
+  server.on("request", observe);
+  const body = JSON.stringify(payload);
+  const request = httpRequest({
+    hostname: "127.0.0.1",
+    port: server.address().port,
+    path: "/api/state/save",
+    method: "POST",
+    headers: {
+      "x-gfc-token": apiToken,
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(body),
+      "x-test-request-id": requestID,
+    },
+  });
+  t.after(() => request.destroy());
+  const response = once(request, "response").then(async ([incoming]) => {
+    const chunks = [];
+    for await (const chunk of incoming) chunks.push(chunk);
+    return { status: incoming.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
+  });
+  request.write(body.slice(0, 12));
+  try {
+    const incoming = await Promise.race([
+      observed.promise,
+      response.then(() => assert.fail("State save answered before its partial request was observed")),
+    ]);
+    assert.equal(incoming.url, "/api/state/save");
+    assert.equal(incoming.complete, false);
+  } finally {
+    server.off("request", observe);
+  }
+  return { response, finishBody: () => request.end(body.slice(12)) };
+}
+
 test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale delayed requests without patching the new bundle", async (t) => {
-  const { baseURL, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const { baseURL, server, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
   const bundleA = path.join(tempRoot, "bundle-a");
   const bundleB = path.join(tempRoot, "bundle-b");
   await mkdir(bundleA, { recursive: true });
@@ -3863,57 +3903,28 @@ test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale 
   assert.deepEqual(JSON.parse(await readFile(path.join(bundleA, "state.json"), "utf8")).fieldValues, { sample: "from-a" });
 
   // Start a save for bundle A whose request body is delayed until after the server switches to bundle B.
-  const delayedPayload = JSON.stringify({
+  const delayed = await startPartialStateSave(t, server, {
     bundleGeneration: 0,
     state: { fieldValues: { sample: "stale-from-a" }, uiMode: "advanced" },
   });
-  let delayedResponseFinish;
-  const delayedResponse = new Promise((resolve, reject) => {
-    const req = httpRequest({
-      hostname: "127.0.0.1",
-      port,
-      path: "/api/state/save",
-      method: "POST",
-      headers: {
-        "x-gfc-token": apiToken,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(delayedPayload),
-      },
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+  try {
+    await replaceBundleContext(context, async () => bundleB, (root) => { context.bundleRoot = root; });
+    const afterSwitchManifest = await (await apiFetch(baseURL, "/api/manifest")).json();
+    assert.equal(afterSwitchManifest.bundleGeneration, 1);
+    const saveB = await apiFetch(baseURL, "/api/state/save", {
+      body: { bundleGeneration: 1, state: { fieldValues: { sample: "from-b" }, uiMode: "basic" } },
     });
-    req.on("error", reject);
-    req.write(delayedPayload.slice(0, 12));
-    req.flushHeaders();
-    t.after(() => req.destroy());
-    delayedResponseFinish = () => req.end(delayedPayload.slice(12));
-  });
-  await new Promise((resolve) => setTimeout(resolve, 25));
-
-  // Switch the server to bundle B and advance bundleGeneration.
-  context.bundleRoot = bundleB;
-  context.bundleGeneration = 1;
-
-  const afterSwitchManifest = await (await apiFetch(baseURL, "/api/manifest")).json();
-  assert.equal(afterSwitchManifest.bundleGeneration, 1);
-
-  const saveB = await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 1, state: { fieldValues: { sample: "from-b" }, uiMode: "basic" } },
-  });
-  assert.equal(saveB.status, 200);
-
-  // Release the delayed bundle A request after bundle B is active.
-  delayedResponseFinish();
-  const stale = await delayedResponse;
-  assert.equal(stale.status, 412);
-  assert.equal(stale.body.code, "stale_bundle_generation");
-
+    assert.equal(saveB.status, 200);
+  } finally {
+    delayed.finishBody();
+  }
+  const stale = await delayed.response;
   // Bundle B's saved state must be completely untouched by the stale bundle A request.
   const stateB = JSON.parse(await readFile(path.join(bundleB, "state.json"), "utf8"));
   assert.deepEqual(stateB.fieldValues, { sample: "from-b" });
   assert.equal(stateB.uiMode, "basic");
+  assert.equal(stale.status, 412);
+  assert.equal(stale.body.code, "stale_bundle_generation");
 
   // Saves arriving while setupContextChanging is true are also rejected as stale.
   context.setupContextChanging = true;
@@ -3927,7 +3938,7 @@ test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale 
 });
 
 test("#2187: bundle replacement drains admitted state-file writes without waiting for unfinished HTTP bodies", async (t) => {
-  const { baseURL, server, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const { baseURL, server, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
   const bundleA = path.join(tempRoot, "bundle-a");
   await mkdir(bundleA, { recursive: true });
   context.bundleRoot = bundleA;
@@ -3957,48 +3968,10 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
   await writeStarted.promise;
 
   // Also open a second save whose HTTP body has not finished arriving yet.
-  const unfinishedPayload = JSON.stringify({
+  const unfinished = await startPartialStateSave(t, server, {
     bundleGeneration: 0,
     state: { fieldValues: { sample: "unfinished-body" } },
   });
-  const unfinishedRequestId = randomUUID();
-  const unfinishedRequestStarted = Promise.withResolvers();
-  const observeUnfinishedRequest = (request) => {
-    if (request.headers["x-test-request-id"] !== unfinishedRequestId) return;
-    server.off("request", observeUnfinishedRequest);
-    unfinishedRequestStarted.resolve(request);
-  };
-  server.on("request", observeUnfinishedRequest);
-  t.after(() => server.off("request", observeUnfinishedRequest));
-  // An unrelated request on the same port must not advance the schedule.
-  assert.equal((await fetch(`${baseURL}/api/state/save`, { method: "POST", signal: t.signal })).status, 401);
-  let finishUnfinishedBody;
-  const unfinishedResponse = new Promise((resolve, reject) => {
-    const req = httpRequest({
-      hostname: "127.0.0.1",
-      port,
-      path: "/api/state/save",
-      method: "POST",
-      headers: {
-        "x-gfc-token": apiToken,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(unfinishedPayload),
-        "x-test-request-id": unfinishedRequestId,
-      },
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
-    });
-    req.on("error", reject);
-    req.write(unfinishedPayload.slice(0, 12));
-    req.flushHeaders();
-    t.after(() => req.destroy());
-    finishUnfinishedBody = () => req.end(unfinishedPayload.slice(12));
-  });
-  const unfinishedRequest = await unfinishedRequestStarted.promise;
-  assert.equal(unfinishedRequest.url, "/api/state/save");
-  assert.equal(unfinishedRequest.complete, false);
 
   // Reload the same bundle via replaceBundleContext(): it must wait for the admitted write, not the unfinished HTTP body.
   let switchSettled = false;
@@ -4012,6 +3985,8 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
 
   let staleUnfinished;
   try {
+    // Unrelated traffic is unauthorized while the partial save and replacement are still pending.
+    assert.equal((await fetch(`${baseURL}/api/state/save`, { method: "POST", signal: t.signal })).status, 401);
     // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
     const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
       body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
@@ -4032,8 +4007,8 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
   } finally {
     releaseWrite.resolve();
-    finishUnfinishedBody();
-    [staleUnfinished] = await Promise.all([unfinishedResponse, admittedSave, switching]);
+    unfinished.finishBody();
+    [staleUnfinished] = await Promise.all([unfinished.response, admittedSave, switching]);
   }
 
   // Finishing the stale unfinished HTTP body afterwards rejects with 412 and leaves state.json untouched.
