@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from tests.ancestry_helpers import build, raw_23andme, regions_file
-from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
+from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf
 from tests.http_server import serving
 from tests.server_helpers import _serve

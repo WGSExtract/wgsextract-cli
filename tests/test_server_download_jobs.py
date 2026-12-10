@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
+from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import Client, _serve
 from tests.smoke_utils import get_cli_command

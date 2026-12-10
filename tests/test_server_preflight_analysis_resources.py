@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.consent_disclosure import assert_reviewed_download, recorded_download_worker
+from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
