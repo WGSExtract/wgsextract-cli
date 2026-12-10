@@ -5,10 +5,10 @@ The original format table is ported from WGS Extract v4 ``program/aconv.py``
 later), extended by WGS Extract CLI contributors from 2026-03-02; see NOTICE.
 """
 
-import hashlib
 from pathlib import Path
 from typing import TypedDict
 
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.utils import UsageError
 
 
@@ -227,7 +227,7 @@ def is_superseded_classic_body(format_name: str, path: str) -> bool:
         size = candidate.stat().st_size
         if all(size != known_size for known_size, _ in known):
             return False
-        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        digest = reference_sha256(candidate)
         return (size, digest) in known
     except OSError:
         return False

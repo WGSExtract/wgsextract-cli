@@ -26,7 +26,7 @@ from typing import TextIO
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core import online_only
+from wgsextract_cli.core import execution_context, online_only
 from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.chromosomes import vendor_chrom as vendor_chrom
 from wgsextract_cli.core.microarray.coordinates import (
@@ -218,13 +218,20 @@ def _delta_base_path(
     return Path(packaged)
 
 
+def _may_read_template_body(path: str) -> bool:
+    return online_only.may_read(path) and not (
+        execution_context.current().server_job
+        and execution_context.is_unapproved_online_only(path)
+    )
+
+
 def delta_bases(path: str | Path) -> list[Path]:
     """The base bodies a delta body is decoded from, nearest first, so a
     change to any of them makes what was built from it stale."""
     bases: list[Path] = []
     current = str(path)
     while current.endswith(DELTA_SUFFIX) and len(bases) < _MAX_DELTA_DEPTH:
-        if not online_only.may_read(current):
+        if not _may_read_template_body(current):
             break
         try:
             with gzip.open(current, "rt", encoding="utf-8") as f:
@@ -321,7 +328,7 @@ def _valid_delta_chain(path: str) -> bool:
     """Whether a delta body's #base chain resolves to an installed base."""
     current = path
     for _ in range(_MAX_DELTA_DEPTH):
-        if not online_only.may_read(current):
+        if not _may_read_template_body(current):
             return False
         if not current.endswith(DELTA_SUFFIX):
             return Path(current).exists()
@@ -336,7 +343,7 @@ def _valid_delta_chain(path: str) -> bool:
         current = str(_delta_base_path(current, header[1], info))
     return (
         not current.endswith(DELTA_SUFFIX)
-        and online_only.may_read(current)
+        and _may_read_template_body(current)
         and Path(current).exists()
     )
 

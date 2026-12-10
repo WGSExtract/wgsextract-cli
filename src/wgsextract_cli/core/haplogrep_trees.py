@@ -6,7 +6,6 @@ the reference library, and each run points Haplogrep at one through a private
 configuration file, so the Pixi environment is never modified.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -20,6 +19,7 @@ from typing import Any
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.dev_download_cache import process_umask
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -45,14 +45,6 @@ class HaplogrepTree:
         return f"{self.id}@{self.version}"
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _verified(root: Path, files: dict[str, Any]) -> bool:
     for name, meta in files.items():
         path = root / name
@@ -60,7 +52,7 @@ def _verified(root: Path, files: dict[str, Any]) -> bool:
             not path.is_file()
             or path.is_symlink()
             or path.stat().st_size != meta["size"]
-            or _sha256(path) != meta["sha256"]
+            or reference_sha256(path) != meta["sha256"]
         ):
             return False
     return True

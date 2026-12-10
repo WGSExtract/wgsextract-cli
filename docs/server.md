@@ -353,9 +353,11 @@ use. `reads align` and `reads realign` stop with an error rather than align to
 an online-only FASTA from a library folder, which admission can't name; choose
 that FASTA as `ref` instead.
 
-The approval doesn't yet cover other files a job reads from the reference
-library, such as annotation files or a VEP cache: an online-only one is
-downloaded when the job reads it.
+The approval also names installed ancestry and PGS calibration assets that the
+job may use. Their verification and parsing, and verification of some other
+pinned library assets such as Haplogrep trees, refuse unapproved online-only
+files. Other library reads, such as those for annotation files or a VEP cache,
+aren't covered and may still download the file.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
@@ -1057,6 +1059,9 @@ curl -H "Authorization: ******" \
 - **Guarded download plan.** HTTP discovery and `--ready-json` advertise
   `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
   public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  For an offline ancestry or PGS retry, GET can instead return 409
+  `file_online_only` or `reference_unconfirmed`, with the same approval
+  disclosure as an unapproved offline POST.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
   transfers. After disclosing the plan and obtaining fresh consent, add its

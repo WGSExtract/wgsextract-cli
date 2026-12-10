@@ -18,7 +18,6 @@ them from ``panel.vcf.gz`` without downloading again.
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import logging
 import shlex
@@ -31,6 +30,7 @@ from typing import Any
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import (
@@ -363,21 +363,13 @@ def require(chrom: str, reflib: str | None, version: str | None) -> ChromosomePa
     )
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _fetch(
     item: Download,
     dest: Path,
     progress: ProgressCallback | None,
     cancel: CancelEvent | None,
 ) -> None:
-    if dest.is_file() and _sha256(dest) == item.sha256:
+    if dest.is_file() and reference_sha256(dest) == item.sha256:
         return
     if not download_file(
         item.url,
