@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from multiprocessing.connection import Connection
 from pathlib import Path
 from tempfile import mkstemp
 from threading import Event, Thread
@@ -41,12 +42,32 @@ def fake_runner(root: Path, generation: int) -> None:
     print('{"event":"result","result":{"status":"cancelled"}}', flush=True)
 
 
-def serve(root: Path, generation: int) -> None:
+def serve(root: Path, env: dict[str, str], control: Connection) -> None:
     from tests.server_helpers import _serve
     from wgsextract_cli.core.config import scoped_config
     from wgsextract_cli.server.job_history import JobHistoryPolicy
 
+    os.environ.update(env)
     unlink = Path.unlink
+    replace = os.replace
+
+    jobs = root / "state" / "jobs"
+
+    def pause_at_cut(cut: str, job_id: str) -> None:
+        if (root / f"crash-{cut}-{job_id}").exists():
+            (root / "crash-ready").touch()
+            Event().wait()  # The parent now kills this process.
+
+    def replace_at_crash_cut(source: Path, target: Path) -> None:
+        target = Path(target)
+        saving_record = target.parent == jobs and target.suffix == ".json"
+        if saving_record:
+            pause_at_cut("before-save", target.stem)
+        replace(source, target)
+        if saving_record:
+            pause_at_cut("after-save", target.stem)
+        elif target.parent == jobs and target.suffix == ".retired":
+            pause_at_cut("retire", Path(source).stem)
 
     def unlink_with_locked_log(path: Path, missing_ok: bool = False) -> None:
         if path.suffix == ".log" and (root / f"locked-{path.stem}").exists():
@@ -54,10 +75,12 @@ def serve(root: Path, generation: int) -> None:
         unlink(path, missing_ok=missing_ok)
 
     with (
+        control,
         patch.object(Path, "unlink", unlink_with_locked_log),
+        patch.object(os, "replace", replace_at_crash_cut),
         scoped_config(root / "config.toml"),
     ):
-        prune = False
+        generation, prune = control.recv()
         while True:
             with _serve(
                 root,
@@ -66,27 +89,17 @@ def serve(root: Path, generation: int) -> None:
                 worker_command=[
                     sys.executable,
                     __file__,
-                    "runner",
                     str(root),
                     str(generation),
                 ],
                 history_policy=JobHistoryPolicy(0, 0) if prune else None,
             ) as client:
-                ready = root / f"ready-{generation}"
-                temporary = ready.with_suffix(".tmp")
-                temporary.write_text(client.url.removesuffix("/v1"), encoding="utf-8")
-                temporary.replace(ready)
-                command = sys.stdin.readline()
-            if not command:
+                control.send(client.url.removesuffix("/v1"))
+                command = control.recv()
+            if command is None:
                 return
-            generation += 1
-            prune = command.strip() == "prune"
+            generation, prune = command
 
 
 if __name__ == "__main__":
-    root = Path(sys.argv[2])
-    generation = int(sys.argv[3])
-    if sys.argv[1] == "runner":
-        fake_runner(root, generation)
-    else:
-        serve(root, generation)
+    fake_runner(Path(sys.argv[1]), int(sys.argv[2]))

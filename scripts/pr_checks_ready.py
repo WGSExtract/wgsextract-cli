@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -224,8 +225,10 @@ def app_check_runs(
 
 
 def current_ready_run(
-    pr_number: int, repository: str
+    pr_number: int, repository: str, *, read_json: Callable[..., Any] | None = None
 ) -> tuple[int | None, list[dict[str, Any]]]:
+    if read_json is None:
+        read_json = github_json
     owner, name = repository.split("/")
     query = """
     query($owner:String!, $name:String!, $number:Int!) {
@@ -251,12 +254,12 @@ def current_ready_run(
         "-F",
         f"number={pr_number}",
     )
-    pr = github_json(*arguments)["data"]["repository"]["pullRequest"]
+    pr = read_json(*arguments)["data"]["repository"]["pullRequest"]
     if not pr or pr["isDraft"]:
         return None, []
     events = pr["timelineItems"]["nodes"]
     ready_since = events[-1]["createdAt"] if events else pr["createdAt"]
-    pages = github_json(
+    pages = read_json(
         "api",
         "--paginate",
         "--slurp",
@@ -289,7 +292,7 @@ def current_ready_run(
         head_branch=pr.get("headRefName"),
         head_repository=(pr.get("headRepository") or {}).get("nameWithOwner"),
     )
-    if github_json(*arguments)["data"]["repository"]["pullRequest"] != pr:
+    if read_json(*arguments)["data"]["repository"]["pullRequest"] != pr:
         return None, []
     return run_id, runs
 
