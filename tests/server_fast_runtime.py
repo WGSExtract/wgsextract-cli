@@ -30,10 +30,11 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import pytest
 
@@ -166,12 +167,7 @@ def _run_zygote_child(payload: dict[str, Any]) -> int:
             library_mod = library_commands
             library_mod.get_available_genomes = lambda: catalog
         return int(_run_recorded_worker(payload["trace"], payload["online_only"]))
-    if mode in {"cli", "mcp_unread"}:
-        if mode == "mcp_unread":
-            from wgsextract_cli.server import jobs
-
-            jobs.CANCEL_GRACE_SECONDS = 0.1
-            jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+    if mode == "cli":
         from wgsextract_cli.main import main as cli_main
 
         sys.argv = ["wgsextract", *payload["argv"]]
@@ -442,10 +438,8 @@ class _ZygoteProcess:
 
     def __exit__(self, *exc: object) -> None:
         for stream in (self.stdin, self.stdout, self.stderr):
-            if stream is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    stream.close()
-        with contextlib.suppress(OSError):
+            _close_stream(stream)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
             self.wait(timeout=30)
 
 
@@ -676,6 +670,18 @@ def install_fast_server_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server_jobs, "spawn_worker", _fast_spawn_worker)
 
 
+def _close_stream(stream: Any) -> None:
+    if stream is not None:
+        with contextlib.suppress(OSError, ValueError):
+            stream.close()
+
+
+def _decode_stream_bytes(data: bytes, *, text: bool) -> Any:
+    if not text:
+        return data
+    return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
+
+
 def spawn_cli_process(
     argv: Sequence[str],
     *,
@@ -684,13 +690,17 @@ def spawn_cli_process(
     stderr: Any = subprocess.PIPE,
     text: bool = True,
     encoding: str | None = "utf-8",
-    mode: str = "cli",
 ) -> Any:
-    """Launch a real ``wgsextract`` CLI process via the warm zygote on POSIX."""
+    """Launch a ``wgsextract`` CLI process via the warm zygote on POSIX.
+
+    Shutdown and interpreter-finalization regressions must use real
+    ``subprocess.Popen`` rather than this helper because zygote children
+    exit via ``os._exit``.
+    """
     if _ZYGOTE is not None:
         return _ZYGOTE.spawn(
             ["wgsextract", *argv],
-            mode,
+            "cli",
             {"argv": list(argv)},
             stdin=stdin,
             stdout=stdout,
@@ -699,25 +709,152 @@ def spawn_cli_process(
             encoding=encoding,
             start_new_session=False,
         )
-    if mode == "mcp_unread":
-        code = (
-            "from wgsextract_cli.main import main\n"
-            "from wgsextract_cli.server import jobs\n"
-            "jobs.CANCEL_GRACE_SECONDS = 0.1\n"
-            "jobs.SHUTDOWN_FLUSH_SECONDS = 0.1\n"
-            "main()\n"
-        )
-        cmd = [sys.executable, "-c", code, *argv]
-    else:
-        cmd = [*get_cli_command(), *argv]
     return subprocess.Popen(
-        cmd,
+        [*get_cli_command(), *argv],
         stdin=stdin,
         stdout=stdout,
         stderr=stderr,
         text=text,
         encoding=encoding if text else None,
     )
+
+
+def _communicate_zygote_process(
+    proc: _ZygoteProcess,
+    argv: Sequence[str],
+    *,
+    input_data: bytes | str | None,
+    text: bool,
+    timeout: float,
+) -> subprocess.CompletedProcess[Any]:
+    """Transfer input, drain output, and wait under one shared deadline.
+
+    On timeout or interruption, kills and reaps the child with a bounded wait
+    before closing streams and propagating.
+    """
+    if sys.platform == "win32":
+        raise RuntimeError("POSIX zygote is unsupported on Windows")
+    deadline = time.monotonic() + timeout
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    cmd = ["wgsextract", *argv]
+
+    stdin_stream = proc.stdin
+    stdout_stream = proc.stdout
+    stderr_stream = proc.stderr
+
+    input_view = (
+        memoryview(
+            input_data.encode("utf-8")
+            if isinstance(input_data, str)
+            else bytes(input_data)
+        )
+        if input_data is not None
+        else None
+    )
+    input_offset = 0
+
+    read_streams: dict[int, tuple[Any, list[bytes]]] = {}
+    write_fds: list[int] = []
+
+    try:
+        if stdout_stream is not None:
+            out_fd = stdout_stream.fileno()
+            os.set_blocking(out_fd, False)
+            read_streams[out_fd] = (stdout_stream, out_chunks)
+        if stderr_stream is not None:
+            err_fd = stderr_stream.fileno()
+            os.set_blocking(err_fd, False)
+            read_streams[err_fd] = (stderr_stream, err_chunks)
+        if stdin_stream is not None:
+            if input_view is None or len(input_view) == 0:
+                _close_stream(stdin_stream)
+                stdin_stream = None
+            else:
+                in_fd = stdin_stream.fileno()
+                os.set_blocking(in_fd, False)
+                write_fds.append(in_fd)
+
+        while read_streams or write_fds:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(
+                    cmd,
+                    timeout,
+                    output=b"".join(out_chunks),
+                    stderr=b"".join(err_chunks),
+                )
+            try:
+                ready_r, ready_w, _ = select.select(
+                    list(read_streams), write_fds, [], remaining
+                )
+            except InterruptedError:
+                continue
+            if not ready_r and not ready_w:
+                raise subprocess.TimeoutExpired(
+                    cmd,
+                    timeout,
+                    output=b"".join(out_chunks),
+                    stderr=b"".join(err_chunks),
+                )
+
+            for fd in ready_w:
+                assert input_view is not None
+                chunk = input_view[input_offset : input_offset + 32768]
+                try:
+                    written = os.write(fd, chunk)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    write_fds.remove(fd)
+                    _close_stream(stdin_stream)
+                    stdin_stream = None
+                    continue
+                input_offset += written
+                if input_offset >= len(input_view):
+                    write_fds.remove(fd)
+                    _close_stream(stdin_stream)
+                    stdin_stream = None
+
+            for fd in ready_r:
+                stream, target = read_streams[fd]
+                try:
+                    data = os.read(fd, 32768)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    read_streams.pop(fd, None)
+                    _close_stream(stream)
+                    continue
+                if not data:
+                    read_streams.pop(fd, None)
+                    _close_stream(stream)
+                else:
+                    target.append(data)
+
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            code = proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(
+                cmd,
+                timeout,
+                output=b"".join(out_chunks),
+                stderr=b"".join(err_chunks),
+            ) from None
+        return subprocess.CompletedProcess(
+            cmd,
+            code,
+            _decode_stream_bytes(b"".join(out_chunks), text=text),
+            _decode_stream_bytes(b"".join(err_chunks), text=text),
+        )
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                proc.wait(timeout=5.0)
+        for stream in (stdin_stream, stdout_stream, stderr_stream):
+            _close_stream(stream)
 
 
 def run_cli_process(
@@ -728,7 +865,7 @@ def run_cli_process(
     timeout: float = 30.0,
 ) -> subprocess.CompletedProcess[Any]:
     """Run a ``wgsextract`` CLI invocation via the warm zygote on POSIX."""
-    if _ZYGOTE is None:
+    if _ZYGOTE is None or sys.platform == "win32":
         return subprocess.run(
             [*get_cli_command(), *argv],
             input=input_data,
@@ -738,45 +875,20 @@ def run_cli_process(
             timeout=timeout,
             check=False,
         )
-    with spawn_cli_process(
-        argv,
+    proc = _ZYGOTE.spawn(
+        ["wgsextract", *argv],
+        "cli",
+        {"argv": list(argv)},
         stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=text,
-        encoding="utf-8" if text else None,
-    ) as proc:
-        out_chunks: list[Any] = []
-        err_chunks: list[Any] = []
-
-        def _drain(stream: Any, target: list[Any]) -> None:
-            if stream is not None:
-                target.append(stream.read())
-
-        t_out = threading.Thread(
-            target=_drain, args=(proc.stdout, out_chunks), daemon=True
-        )
-        t_err = threading.Thread(
-            target=_drain, args=(proc.stderr, err_chunks), daemon=True
-        )
-        t_out.start()
-        t_err.start()
-        if input_data is not None and proc.stdin is not None:
-            with contextlib.suppress(BrokenPipeError, OSError):
-                proc.stdin.write(input_data)
-                proc.stdin.flush()
-            with contextlib.suppress(OSError):
-                proc.stdin.close()
-        code = proc.wait(timeout=timeout)
-        t_out.join(timeout=timeout)
-        t_err.join(timeout=timeout)
-        empty: Any = "" if text else b""
-        return subprocess.CompletedProcess(
-            ["wgsextract", *argv],
-            code,
-            out_chunks[0] if out_chunks else empty,
-            err_chunks[0] if err_chunks else empty,
-        )
+        text=False,
+        encoding=None,
+        start_new_session=False,
+    )
+    return _communicate_zygote_process(
+        proc, argv, input_data=input_data, text=text, timeout=timeout
+    )
 
 
 class _ByteLineStream(io.RawIOBase):
@@ -822,6 +934,11 @@ class _JsonLineWriter(io.StringIO):
         pass
 
 
+def _cleanup_mcp_state_dir(state_dir: Path, thread: threading.Thread) -> None:
+    if not thread.is_alive():
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
 class InProcessMcp:
     """Drop-in replacement for ``tests.server_helpers.Mcp`` driving ``McpServer``
     directly in-process (cross-platform, zero MCP subprocess startup)."""
@@ -841,9 +958,10 @@ class InProcessMcp:
             else:
                 raise ValueError(f"Unsupported InProcessMcp argument: {arg!r}")
 
-        self._state_dir = tempfile.TemporaryDirectory(prefix="wgse-mcp-")
+        self._state_dir = Path(tempfile.mkdtemp(prefix="wgse-mcp-"))
+        self._serve_error: BaseException | None = None
         self._manager = JobManager(
-            Path(self._state_dir.name) / "jobs",
+            self._state_dir / "jobs",
             config_path=get_config_path(),
             ephemeral=True,
             allowed=roots,
@@ -857,8 +975,9 @@ class InProcessMcp:
             allow_jobs=allow_jobs,
             stdout=self._out_stream,
         )
-        self._thread = threading.Thread(
-            target=self._server.serve, args=(self._in_stream,), daemon=True
+        self._thread = threading.Thread(target=self._run_server, daemon=True)
+        self._finalizer = weakref.finalize(
+            self, _cleanup_mcp_state_dir, self._state_dir, self._thread
         )
         self._thread.start()
         self.next_id = 0
@@ -867,6 +986,16 @@ class InProcessMcp:
         )
         assert reply["result"]["protocolVersion"] == "2025-06-18"
         self.send({"method": "notifications/initialized"})
+
+    @property
+    def state_dir(self) -> Path:
+        return self._state_dir
+
+    def _run_server(self) -> None:
+        try:
+            self._server.serve(cast(BinaryIO, self._in_stream))
+        except BaseException as exc:
+            self._serve_error = exc
 
     def send(self, message: dict[str, Any]) -> None:
         self._in_stream.put_line(json.dumps({"jsonrpc": "2.0", **message}))
@@ -886,10 +1015,17 @@ class InProcessMcp:
         reply = self.request("tools/call", {"name": name, "arguments": arguments})
         return reply.get("result") or reply
 
-    def close(self) -> int:
+    def close(self, timeout: float = 60.0) -> int:
         self._in_stream.finish()
-        self._thread.join(timeout=60)
-        self._state_dir.cleanup()
+        self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            raise TimeoutError(
+                f"InProcessMcp server thread did not stop within {timeout}s"
+            )
+        self._finalizer.detach()
+        shutil.rmtree(self._state_dir, ignore_errors=True)
+        if self._serve_error is not None:
+            raise self._serve_error
         return 0
 
 

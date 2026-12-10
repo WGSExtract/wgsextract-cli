@@ -21,7 +21,6 @@ from tests.server_fast_runtime import (
     hold_worker_command,
     install_fast_server_workers,
     run_cli_process,
-    spawn_cli_process,
 )
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import client as client
@@ -160,6 +159,13 @@ def test_1735_stdio_exits_cleanly_with_an_unread_reply(
         json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}}),
         encoding="utf-8",
     )
+    code = """
+from wgsextract_cli.main import main
+from wgsextract_cli.server import jobs
+jobs.CANCEL_GRACE_SECONDS = 0.1
+jobs.SHUTDOWN_FLUSH_SECONDS = 0.1
+main()
+"""
     request = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -168,13 +174,11 @@ def test_1735_stdio_exits_cleanly_with_an_unread_reply(
     }
     with (
         ThreadPoolExecutor(max_workers=1) as threads,
-        spawn_cli_process(
-            ["serve", "--mcp", "--allow", str(work)],
+        subprocess.Popen(
+            [sys.executable, "-c", code, "serve", "--mcp", "--allow", str(work)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=False,
-            mode="mcp_unread",
         ) as proc,
     ):
         try:
