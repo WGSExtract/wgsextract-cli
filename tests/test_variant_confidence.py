@@ -16,7 +16,7 @@ from jsonschema import Draft202012Validator
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from tests.vcf_pipeline_helpers import (
-    cached_lazy_parser,
+    cached_eager_parser,
     fast_bgzip_bytes,
     fast_bgzip_index_text,
     read_vcf_info,
@@ -257,7 +257,7 @@ def _run(tmp_path: Path, *argv: str) -> dict:
             sample = argv[argv.index("--vcf-input") + 1]
             reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample, clinvar_arg)
         argv = (*argv, "--ref", str(reference))
-    args, _ = parse_args(*cached_lazy_parser(), list(argv))
+    args, _ = parse_args(*cached_eager_parser(), list(argv))
     try:
         dispatch_command(args, set())
     except SystemExit as error:

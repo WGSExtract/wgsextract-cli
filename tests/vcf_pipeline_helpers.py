@@ -60,19 +60,25 @@ def _settings_snapshot() -> tuple[tuple[str, str], ...]:
 
 
 @functools.lru_cache(maxsize=32)
-def _cached_lazy_parser_for(
+def _cached_parser_for(
     snapshot: tuple[tuple[str, str], ...],
+    lazy: bool,
 ) -> tuple[Any, Any]:
     del snapshot
     from wgsextract_cli.cli import parser as cli_parser
 
     builder = _REAL_BUILD_PARSER or cli_parser.build_parser
-    return builder(lazy=True)
+    return builder(lazy=lazy)
 
 
 def cached_lazy_parser() -> tuple[Any, Any]:
     """Return a cached lazy CLI parser matching the live ``settings`` dict."""
-    return _cached_lazy_parser_for(_settings_snapshot())
+    return _cached_parser_for(_settings_snapshot(), True)
+
+
+def cached_eager_parser() -> tuple[Any, Any]:
+    """Return a cached full CLI parser matching the live ``settings`` dict."""
+    return _cached_parser_for(_settings_snapshot(), False)
 
 
 def fast_run_wgsextract(*argv: str) -> None:
