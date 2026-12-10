@@ -1,0 +1,113 @@
+{
+  "src/wgsextract_cli/cli/help.py": {
+    "environ.get() 'NO_COLOR'": 1,
+    "environ.get() 'TERM'": 1
+  },
+  "src/wgsextract_cli/commands/_sign_keygen.py": {
+    "environ.get() 'SystemRoot'": 1,
+    "environ.get() variable": 1
+  },
+  "src/wgsextract_cli/commands/_vep_run.py": {
+    "environ.items()": 1
+  },
+  "src/wgsextract_cli/commands/ancestry/relate.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/benchmark/execution.py": {
+    "environ.copy()": 1
+  },
+  "src/wgsextract_cli/commands/benchmark/reports.py": {
+    "environ.get() 'GITHUB_STEP_SUMMARY'": 1
+  },
+  "src/wgsextract_cli/commands/health/acmg.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/sign.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/vcf/clair3_runtime.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/vcf/contig_calling.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/models.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/vcf/phasing.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/commands/vcf/reference_evidence.py": {
+    "environ": 1
+  },
+  "src/wgsextract_cli/core/_posix_process_run.py": {
+    "environ": 1,
+    "environ.get() '_WGSEXTRACT_PROCESS_OWNER'": 1
+  },
+  "src/wgsextract_cli/core/containers.py": {
+    "environ.get() RUN_TAG": 1
+  },
+  "src/wgsextract_cli/core/dev_download_cache.py": {
+    "environ.get() 'XDG_CACHE_HOME'": 1
+  },
+  "src/wgsextract_cli/core/install_record.py": {
+    "environ.get() 'ALLUSERSPROFILE'": 1,
+    "environ.get() 'ProgramData'": 1,
+    "environ.get() 'SystemDrive'": 1
+  },
+  "src/wgsextract_cli/core/live_status.py": {
+    "environ.get() 'TERM'": 1
+  },
+  "src/wgsextract_cli/core/mimalloc.py": {
+    "environ": 1,
+    "environ.get() 'DYLD_INSERT_LIBRARIES'": 1
+  },
+  "src/wgsextract_cli/core/optional_tools.py": {
+    "environ.get() 'PIXI_ENVIRONMENT_NAME'": 1
+  },
+  "src/wgsextract_cli/core/paths.py": {
+    "environ.get() 'LOCALAPPDATA'": 1
+  },
+  "src/wgsextract_cli/core/pixi_lock.py": {
+    "environ.get() 'PIXI_PROJECT_MANIFEST'": 1
+  },
+  "src/wgsextract_cli/core/pixi_tools.py": {
+    "environ.get() 'CONDA_PREFIX'": 1,
+    "environ.get() 'PATHEXT'": 1,
+    "environ.get() 'PIXI_CONFIG_FILE'": 1,
+    "environ.get() 'PIXI_ENVIRONMENT_NAME'": 1,
+    "environ.get() 'PIXI_EXE'": 1,
+    "environ.get() 'PIXI_HOME'": 2,
+    "environ.get() 'PIXI_PREFIX'": 1,
+    "environ.get() 'PIXI_PROJECT_MANIFEST'": 1,
+    "environ.get() 'PROGRAMDATA'": 1,
+    "environ.get() 'XDG_CONFIG_HOME'": 1,
+    "environ.get() env_var": 1,
+    "environ.items()": 1
+  },
+  "src/wgsextract_cli/core/ref_library/downloads.py": {
+    "environ.get() 'GITHUB_TOKEN'": 1
+  },
+  "src/wgsextract_cli/core/ref_library/lookup.py": {
+    "environ": 1,
+    "environ Store['REF_PATH']": 2,
+    "environ.get() 'REF_PATH'": 1,
+    "environ.get() 'XDG_CACHE_HOME'": 1,
+    "environ.pop() 'REF_PATH'": 1
+  },
+  "src/wgsextract_cli/core/steps.py": {
+    "environ Store[RUN_TAG]": 2,
+    "environ.get() RUN_TAG": 1,
+    "environ.pop() RUN_TAG": 1
+  },
+  "src/wgsextract_cli/core/users_workspace.py": {
+    "environ.get() 'LOCALAPPDATA'": 1
+  },
+  "src/wgsextract_cli/core/workspace_activity.py": {
+    "environ.get() 'LOCALAPPDATA'": 1,
+    "environ.get() 'WGSEXTRACT_GUI_APP_DATA'": 1
+  },
+  "src/wgsextract_cli/main.py": {
+    "getenv() 'WGSEXTRACT_GUI_APP_DATA'": 1
+  }
+}
