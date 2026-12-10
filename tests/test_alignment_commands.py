@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_tool_launchers import only_tools, python_tool, require_bare_name_fakes
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import (
     needs_htslib,
     needs_tools,
@@ -23,16 +23,27 @@ from tests.htslib_helpers import (
     write_fasta,
     write_read_pairs,
 )
-from tests.prepared_data import sparse_truncate
+from tests.prepared_data import copy_prepared, sparse_truncate
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands._extract_helpers import alignments_to_fastq
 from wgsextract_cli.commands.align import AlignJob
 from wgsextract_cli.core import runtime
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment.cram_staging import cram_version, needs_cram30
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _cached_short_reads(work, *, index_bwa=False):
+    from tests.test_native_aligners import _prepared_short_reads
+
+    return _prepared_short_reads(work, index_bwa=index_bwa)
 
 
 def _align_args(**overrides):
@@ -87,7 +98,7 @@ def _programs(bam):
 
 @needs_tools("bwa", "samtools")
 def test_968_auto_and_explicit_stage_threads_preserve_records(tmp_path, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path, index_bwa=True)
     _m1_core_levels(monkeypatch)
     records = []
     for label, threads, configured, expected in (
@@ -164,7 +175,7 @@ def _m1_core_levels(monkeypatch):
 def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
     tmp_path, paired
 ):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path, index_bwa=True)
     records = []
     calls = []
     for profile in ("default", "archive", "calling", "fast"):
@@ -235,7 +246,7 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
 def test_691_config_profile_selects_cram_and_explicit_default_preserves_bam(
     tmp_path, monkeypatch, caplog
 ):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path, index_bwa=True)
     monkeypatch.setitem(settings, "output_profile", "calling")
     caplog.set_level("INFO")
     for profile, output_format, suffix in (
@@ -270,7 +281,7 @@ def test_691_config_profile_selects_cram_and_explicit_default_preserves_bam(
 
 @needs_tools("bwa", "samtools")
 def test_691_desktop_style_explicit_bam_overrides_config_profile(tmp_path, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path, index_bwa=True)
     monkeypatch.setitem(settings, "output_profile", "archive")
     out = tmp_path / "out"
     run_wgsextract(
@@ -289,7 +300,7 @@ def test_691_unsupported_encoder_fails_before_writing_an_alignment(
     tmp_path, monkeypatch
 ):
     require_bare_name_fakes()
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path)
     bindir = tmp_path / "bin"
     python_tool(
         bindir,
@@ -399,7 +410,7 @@ def test_691_config_cram_profile_uses_minimap2_instead_of_auto_pbmm2(
     tmp_path, monkeypatch
 ):
     require_bare_name_fakes()
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path)
     bindir = tmp_path / "bin"
     python_tool(bindir, "pbmm2", "raise RuntimeError('pbmm2 cannot write CRAM')\n")
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
@@ -479,7 +490,7 @@ def test_reads_stem_keeps_inner_dots():
 def test_bwa_always_marks_duplicates(
     tmp_path, request, paired, samblaster, marker, duplicates
 ):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path, index_bwa=True)
     if not samblaster:
         only_tools(request, "bwa", "samtools")
 
@@ -492,7 +503,8 @@ def test_bwa_always_marks_duplicates(
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("threads", ["1", "3"])
 def test_bwa_batch_size_does_not_depend_on_threads(tmp_path, threads):
-    bam = _align(_short_reads(tmp_path), tmp_path / "out", "--threads", threads)
+    reads = _cached_short_reads(tmp_path, index_bwa=(threads != "1"))
+    bam = _align(reads, tmp_path / "out", "--threads", threads)
     (bwa,) = [line for line in _programs(bam) if "\tID:bwa\t" in line]
     # contract: a fixed -K batch makes the alignments independent of -t
     assert f" -K 100000000 -t {threads} " in bwa
@@ -547,7 +559,7 @@ def test_aligned_bam_comes_with_the_index_samtools_index_writes(
         only_tools(request, "bwa", "samtools")
     out = tmp_path / "out"
     with atomic_output_mode(atomic):
-        bam = _align(_short_reads(tmp_path), out)
+        bam = _align(_cached_short_reads(tmp_path, index_bwa=True), out)
 
     reindexed = tmp_path / "reindexed.bai"
     _samtools("index", "-b", "-o", str(reindexed), bam)
@@ -570,7 +582,7 @@ def test_aligned_bam_comes_with_the_index_samtools_index_writes(
 def test_minimap2_preset_follows_platform_and_marks_only_short_reads(
     tmp_path, options, preset
 ):
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path)
     bam = _align(
         reads, tmp_path / "out", "--aligner", "minimap2", *options, paired=False
     )
@@ -594,7 +606,7 @@ shutil.copyfile({aligned!r}, sys.argv[4])
 @needs_tools("samtools")
 def test_pbmm2_aligns_hifi_reads_with_the_ccs_preset_and_sample(tmp_path, monkeypatch):
     require_bare_name_fakes()
-    reads = _short_reads(tmp_path)
+    reads = _cached_short_reads(tmp_path)
     ccs = sam_to_bam(
         ["@HD\tVN:1.6\tSO:unknown", "m1/1/ccs\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII"],
         tmp_path / "HG00733.ccs.bam",
@@ -670,17 +682,24 @@ def _names(fastq):
     return Path(fastq).read_text(encoding="utf-8").splitlines()[::4]
 
 
-@needs_tools("samtools")
-def test_fastq_extraction_shuffles_pairs_out_of_coordinate_order(tmp_path):
-    bam = _coordinate_sorted_pairs(tmp_path)
-    temp_parent = tmp_path / "work"
+@pytest.fixture(scope="module")
+def _extracted_coordinate_pairs(tmp_path_factory):
+    root = tmp_path_factory.mktemp("extracted-pairs")
+    bam = _coordinate_sorted_pairs(root)
+    temp_parent = root / "work"
     temp_parent.mkdir()
-    r1, r2 = tmp_path / "r1.fq", tmp_path / "r2.fq"
-
+    r1, r2 = root / "r1.fq", root / "r2.fq"
     alignments_to_fastq(
-        bam, r1, r2, threads="3", memory="100M", temp_parent=temp_parent
+        bam, r1, r2, threads="2", memory="100M", temp_parent=temp_parent
     )
+    return bam, r1, r2, temp_parent
 
+
+@needs_tools("samtools")
+def test_fastq_extraction_shuffles_pairs_out_of_coordinate_order(
+    _extracted_coordinate_pairs,
+):
+    _, r1, r2, temp_parent = _extracted_coordinate_pairs
     names = _names(r1)
     assert names == _names(r2)
     assert sorted(names) == [f"@p{i:03d}" for i in range(200)]
@@ -732,20 +751,21 @@ def test_paired_extraction_warns_about_reads_it_leaves_out(tmp_path, caplog, mod
 
 
 @needs_tools("samtools")
-def test_streamed_extraction_orders_pairs_like_file_extraction(tmp_path):
+def test_streamed_extraction_orders_pairs_like_file_extraction(
+    tmp_path, _extracted_coordinate_pairs
+):
     from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
     from wgsextract_cli.core.utils import run_pipeline
 
-    bam = _coordinate_sorted_pairs(tmp_path)
+    bam, r1, _, _ = _extracted_coordinate_pairs
     common = {"threads": "2", "memory": "100M", "temp_parent": tmp_path}
-    alignments_to_fastq(bam, tmp_path / "r1.fq", tmp_path / "r2.fq", **common)
     with (
         paired_fastq_stream(bam, **common) as stream,
         (tmp_path / "pairs.fq").open("wb") as pairs,
     ):
         run_pipeline(stream.stages, stdout=pairs)
 
-    assert _names(tmp_path / "pairs.fq")[::2] == _names(tmp_path / "r1.fq")
+    assert _names(tmp_path / "pairs.fq")[::2] == _names(r1)
 
 
 def test_collate_buckets_fit_the_memory_budget(tmp_path):
@@ -953,30 +973,62 @@ def _paired_cram(work, genome):
     return cram, reads.ref
 
 
+@pytest.fixture(scope="module")
+def _paired_cram_fixture(tmp_path_factory):
+    root = tmp_path_factory.mktemp("paired-cram")
+    rng = random.Random(5)
+    genome = "".join(rng.choice("ACGT") for _ in range(20_000))
+    unrelated = "".join(rng.choice("ACGT") for _ in range(20_000))
+    with pytest.MonkeyPatch.context() as mp:
+        install_tool_version_cache(mp)
+        cram, encoded = _paired_cram(root, genome)
+    # Move the encoding FASTA away from the path recorded in the CRAM header
+    # so decoding can only succeed via each test's library or target copy.
+    backup_ref = root / "backup" / "ref.fa"
+    copy_prepared(Path(encoded), backup_ref)
+    copy_prepared(Path(encoded + ".fai"), Path(f"{backup_ref}.fai"))
+    Path(encoded).unlink()
+    inputs = sorted(
+        line
+        for f in root.glob("in_R?.fq")
+        for line in f.read_text(encoding="utf-8").splitlines()[1::4]
+    )
+    return Namespace(
+        genome=genome,
+        unrelated=unrelated,
+        cram=cram,
+        encoded=str(backup_ref),
+        inputs=inputs,
+    )
+
+
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("decoder", ["library", "target"])
 def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
-    tmp_path, monkeypatch, decoder
+    tmp_path, monkeypatch, _paired_cram_fixture, decoder
 ):
-    rng = random.Random(5)
-    genome = "".join(rng.choice("ACGT") for _ in range(20_000))
-    cram, encoded = _paired_cram(tmp_path, genome)
+    from tests.test_native_aligners import _copy_reference_index
+
+    fx = _paired_cram_fixture
+    cram = str(tmp_path / "in.cram")
+    copy_prepared(Path(fx.cram), Path(cram))
     library = tmp_path / "library"
-    write_fasta(library / "genomes" / "other.fa", {"chr1": genome[:5000]})
+    write_fasta(library / "genomes" / "other.fa", {"chr1": fx.genome[:5000]})
     if decoder == "library":
-        shutil.copy(encoded, library / "genomes" / "match.fa")
-        shutil.copy(encoded + ".fai", library / "genomes" / "match.fa.fai")
+        copy_prepared(Path(fx.encoded), library / "genomes" / "match.fa")
+        copy_prepared(Path(fx.encoded + ".fai"), library / "genomes" / "match.fa.fai")
         # Realign onto another build whose chr1 can't decode the CRAM: the
         # reads' sequence is chr2 there.
-        unrelated = "".join(rng.choice("ACGT") for _ in range(20_000))
         target = write_fasta(
-            tmp_path / "target" / "ref.fa", {"chr1": unrelated, "chr2": genome}
+            tmp_path / "target" / "ref.fa",
+            {"chr1": fx.unrelated, "chr2": fx.genome},
         )
     else:
-        target = Path(encoded)
-    Path(encoded).unlink()  # decoding can only use a copy
-    if decoder == "target":
-        write_fasta(target, {"chr1": genome})
+        target = write_fasta(tmp_path / "encoded" / "ref.fa", {"chr1": fx.genome})
+    if decoder == "library":
+        _copy_reference_index(
+            target, target.read_bytes(), "bwa", bwa_index.INDEX_SUFFIXES
+        )
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "out"
 
@@ -987,10 +1039,8 @@ def test_realign_decodes_a_cram_input_with_the_fasta_it_was_encoded_with(
     assert len(mapped) == 200
     contig = "chr2" if decoder == "library" else "chr1"
     assert {r.split("\t")[2] for r in mapped} == {contig}
-    fastq = tmp_path.glob("in_R?.fq")
-    inputs = sorted(line for f in fastq for line in f.read_text(encoding="utf-8").splitlines()[1::4])  # fmt: skip
     recovered = _samtools("fastq", "-F", "0x900", str(bam)).splitlines()[1::4]
-    assert sorted(recovered) == inputs
+    assert sorted(recovered) == fx.inputs
 
 
 @needs_tools("samtools")
