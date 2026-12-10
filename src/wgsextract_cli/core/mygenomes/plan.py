@@ -4,14 +4,23 @@ here writes beside them, moves or deletes them."""
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
 from wgsextract_cli.core.genome_library import (
     GENOME_CONFIG_NAME,
+    GenomeConfigChanged,
     fastq_mate,
     fastq_pairs,
 )
@@ -23,12 +32,13 @@ from wgsextract_cli.core.mygenomes.catalog import (
     now,
     path_key,
 )
-from wgsextract_cli.core.mygenomes.facts import file_facts
+from wgsextract_cli.core.mygenomes.facts import file_facts, file_facts_from_stream
 from wgsextract_cli.core.mygenomes.files import (
     ROLES,
     Origin,
     Role,
     classify,
+    classify_stream,
     generated_origin,
     is_index,
 )
@@ -36,7 +46,14 @@ from wgsextract_cli.core.mygenomes.library import LibraryOrigins
 from wgsextract_cli.core.mygenomes.library import entries as library_entries
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.mygenomes.walk import WalkedFile, file_fingerprint
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    is_cloud_offline_path,
+    is_reparse_link,
+)
+from wgsextract_cli.core.pinned_folder import pin_folder
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -44,6 +61,59 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 _PARTIAL_VCF = ("cnv", "sv", "indel", "chry", "chrm", "mtdna", "_y.", "_x.", "str")
 
 
+class PlanFileChanged(UsageError):
+    """A selected plan file is no longer the regular file that was checked."""
+
+
+def _changed(path: Path) -> PlanFileChanged:
+    return PlanFileChanged(
+        f"Cannot import {path}: the file changed or is unsafe. Scan again."
+    )
+
+
+@contextmanager
+def open_plan_file(
+    path: Path, fingerprint: str = "", *, resolve_parent: bool = True
+) -> Iterator[tuple[BinaryIO, os.stat_result, str]]:
+    """Open a plan file once, without following a link or reading a replacement.
+    A legacy or client-supplied plan without a fingerprint still gets a
+    verified open; the server can also require its known canonical parent."""
+    with ExitStack() as opened:
+        try:
+            folder = opened.enter_context(
+                pin_folder(path.parent, resolve=resolve_parent)
+            )
+            if not read_scope.may_follow(folder.path / path.name):
+                raise _changed(path)
+            info = folder.lstat(path.name)
+            if is_reparse_link(info) or not stat.S_ISREG(info.st_mode):
+                raise _changed(path)
+            if is_cloud_offline(info):
+                raise OnlineOnlyError(path)
+            checked = file_fingerprint(folder.path, info)
+            if fingerprint and fingerprint != checked:
+                raise _changed(path)
+            stream = opened.enter_context(WalkedFile(path, info, folder).open())
+        except OSError as error:
+            if dataless_read_refused(error):
+                raise OnlineOnlyError(path) from error
+            raise _changed(path) from error
+        yield stream, info, checked
+        # Don't persist a path that changed while its descriptor was read.
+        try:
+            named = path.lstat()
+            parent = Path(os.path.realpath(path.parent))
+        except OSError as error:
+            raise _changed(path) from error
+        if (
+            is_reparse_link(named)
+            or not stat.S_ISREG(named.st_mode)
+            or checked != file_fingerprint(parent, named)
+        ):
+            raise _changed(path)
+
+
+@without_dataless_materialization()
 def catalog_file(
     path: Path,
     library: Path,
@@ -51,32 +121,49 @@ def catalog_file(
     role: str = "",
     origin: str = "",
     user: bool = False,
+    fingerprint: str | None = None,
 ) -> CatalogFile:
-    """A file as catalogued now: its role, origin, size and quick facts."""
-    if not path.is_file():
-        raise WGSExtractError(f"Not a file: {path}")
-    if is_cloud_offline_path(path):
-        raise UsageError(online_only_message(path))
+    """Role, origin, size and quick facts. A plan passes its fingerprint
+    (empty for legacy plans) and all reads use the verified descriptor."""
+    if fingerprint is None:
+        if not path.is_file():
+            raise WGSExtractError(f"Not a file: {path}")
+        if is_cloud_offline_path(path):
+            raise OnlineOnlyError(path)
     if is_index(path):
         raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
-    found, archive = classify(path)
-    chosen: Role = next((r for r in ROLES if r == role), found)
+    chosen: Role
+    try:
+        if fingerprint is None:
+            found, archive = classify(path)
+            chosen = next((r for r in ROLES if r == role), found)
+            facts = file_facts(path, chosen, archive)
+            info = path.stat()
+        else:
+            with open_plan_file(path, fingerprint) as (stream, info, _checked):
+                found, archive = classify_stream(stream, path.name)
+                chosen = next((r for r in ROLES if r == role), found)
+                stream.seek(0)
+                facts = file_facts_from_stream(stream, path.name, chosen, archive)
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise OnlineOnlyError(path) from error
+        raise
     resolved_origin = (
         origin
         if origin in ("lab", "generated")
         else ("generated" if generated_origin(path, library) else "lab")
     )
-    stat = path.stat()
     return CatalogFile(
         path=path.absolute(),
         role=chosen,
         origin=resolved_origin,  # type: ignore[arg-type]
-        size=stat.st_size,
-        mtime=int(stat.st_mtime),
+        size=info.st_size,
+        mtime=int(info.st_mtime),
         added=now(),
         user=user,
         archive=archive,
-        stats=file_facts(path, chosen, archive),
+        stats=facts,
     )
 
 
@@ -155,29 +242,59 @@ def choose_primary(target: Entry) -> None:
         target.set_primary("fastq_r2", r2)
 
 
+def _included_plan_files(item: dict[str, Any]) -> Iterator[tuple[Path, dict[str, Any]]]:
+    for listed in item.get("files", []):
+        if isinstance(listed, dict) and listed.get("include") is not False:
+            yield Path(str(listed.get("path", ""))).expanduser(), listed
+
+
 def _plan_files(
     item: dict[str, Any], library: Path, origins: LibraryOrigins
-) -> list[CatalogFile]:
-    """The files a plan item adds. A file the plan gives no origin keeps the
-    one the library gives it today, else its own path decides; being in the
-    library alone never makes it generated."""
+) -> list[tuple[CatalogFile, str]]:
+    """The files a plan item adds, each with the fingerprint it was verified
+    against. A file the plan gives no origin keeps the one the library gives
+    it today, else its own path decides; being in the library alone never
+    makes it generated."""
     files = []
-    for listed in item.get("files", []):
-        if not isinstance(listed, dict) or listed.get("include") is False:
-            continue
-        path = Path(str(listed.get("path", ""))).expanduser()
-        if path.is_file():
-            origin = str(listed.get("origin", ""))
-            if origin not in ("lab", "generated"):
-                origin = origins.origin(path) or (
-                    "generated" if generated_origin(path) else "lab"
-                )
-            files.append(
-                catalog_file(
-                    path, library, role=str(listed.get("role", "")), origin=origin
-                )
+    for path, listed in _included_plan_files(item):
+        if "fingerprint" in listed:
+            fingerprint = listed["fingerprint"]
+            if not isinstance(fingerprint, str) or not fingerprint:
+                raise _changed(path)
+        else:
+            if not os.path.lexists(path):
+                continue
+            # A legacy plan has no fingerprint: take the one seen now, so the
+            # file can be checked again just before it is saved.
+            with open_plan_file(path) as (_stream, _info, fingerprint):
+                pass
+        origin = str(listed.get("origin", ""))
+        if origin not in ("lab", "generated"):
+            origin = origins.origin(path) or (
+                "generated" if generated_origin(path) else "lab"
             )
+        files.append(
+            (
+                catalog_file(
+                    path,
+                    library,
+                    role=str(listed.get("role", "")),
+                    origin=origin,
+                    fingerprint=fingerprint,
+                ),
+                fingerprint,
+            )
+        )
     return files
+
+
+def _recheck(files: list[tuple[CatalogFile, str]]) -> list[CatalogFile]:
+    """Check each file is still the one verified when the plan was read, just
+    before an entry is saved with it."""
+    for checked, fingerprint in files:
+        with open_plan_file(checked.path, fingerprint):
+            pass
+    return [checked for checked, _ in files]
 
 
 def apply_plan(
@@ -192,40 +309,88 @@ def apply_plan(
     ``LibraryOrigins``: a file the plan gives no origin keeps such a mark."""
     if plan.get("schema") != PLAN_SCHEMA:
         raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
+    items = [
+        (item, kind)
+        for section, kind in (("entries", "genome"), ("singlets", "microarray"))
+        for item in plan.get(section, [])
+        if isinstance(item, dict) and item.get("include") is not False
+    ]
+    online_only = sorted(
+        {
+            str(path)
+            for item, _ in items
+            for path, _ in _included_plan_files(item)
+            if is_cloud_offline_path(path, follow_symlinks=False)
+        }
+    )
+    if online_only:
+        listed = "\n  ".join(online_only)
+        raise UsageError(
+            "Nothing imported. Make these online-only files available on this device "
+            f"first, or unselect them in the plan:\n  {listed}"
+        )
     origins = LibraryOrigins.of(
         library_entries(library, include_removed=True), marked=marked
     )
-    done = []
-    for section, kind in (("entries", "genome"), ("singlets", "microarray")):
-        for item in plan.get(section, []):
-            if not isinstance(item, dict) or item.get("include") is False:
-                continue
-            files = _plan_files(item, library, origins)
-            if not files:
-                continue
-            into = str(item.get("merge_into") or item.get("existing") or "")
+    # Verify every selected file before saving anything, so a file that
+    # changed since the scan refuses the whole import instead of leaving the
+    # earlier entries saved (and duplicated on retry).
+    planned = [
+        (item, kind, _plan_files(item, library, origins)) for item, kind in items
+    ]
+    done: list[dict[str, Any]] = []
+    for item, kind, verified in planned:
+        if not verified:
+            continue
+        into = str(item.get("merge_into") or item.get("existing") or "")
+        made: Entry | None = None
+        try:
+            files = _recheck(verified)
             if into:
                 target = entry(into, library)
-                created = False
             else:
-                target = create_entry(
+                target = made = create_entry(
                     str(item.get("name") or item.get("sample_id") or "Genome"),
                     kind,  # type: ignore[arg-type]
                     library,
                     sample_id=str(item.get("sample_id") or ""),
                 )
-                created = True
             added = add_files(target, files)
             target.save()
-            done.append(
-                {
-                    "id": target.id,
-                    "name": target.name,
-                    "created": created,
-                    "added": [str(f.path) for f in added],
-                }
-            )
+        except (GenomeConfigChanged, PlanFileChanged, OnlineOnlyError) as error:
+            saved = _saved_changes(done, made)
+            if not saved:
+                raise
+            # Keep the error's class (online-only, changed or config) and add
+            # what was already saved, so a retry doesn't repeat it blindly.
+            reported = copy.copy(error)
+            reported.args = (f"{error} Already saved: {saved}.",)
+            raise reported from error
+        created = made is not None
+        done.append(
+            {
+                "id": target.id,
+                "name": target.name,
+                "created": created,
+                "added": [str(f.path) for f in added],
+            }
+        )
     return done
+
+
+def _saved_changes(done: list[dict[str, Any]], made: Entry | None) -> str:
+    """What ``apply_plan`` saved before a save was refused: the items in
+    ``done`` that changed, and ``made``, an entry it made but couldn't add
+    files to."""
+    saved = [
+        f"{'made' if item['created'] else 'updated'} {item['id']} "
+        f"({len(item['added'])} file{'' if len(item['added']) == 1 else 's'} added)"
+        for item in done
+        if item["created"] or item["added"]
+    ]
+    if made is not None:
+        saved.append(f"made {made.id}, with no files yet")
+    return "; ".join(saved)
 
 
 def primary_slot(role: str, path: Path) -> str | None:

@@ -6,18 +6,24 @@ import logging
 import os
 import re
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core.aadr_resources import require_aadr_2m
+from wgsextract_cli.core import online_only
+from wgsextract_cli.core.aadr_resources import aadr_2m_path, require_aadr_2m
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import aadr_chrom as _chrom_name
 from wgsextract_cli.core.chromosomes import chromosome_name
-from wgsextract_cli.core.microarray.targets import _write_target, hg19_to_hg38_chain
+from wgsextract_cli.core.microarray.targets import (
+    HG19_TO_HG38_CHAIN,
+    _write_target,
+    hg19_to_hg38_chain,
+    installed_chain_copy,
+)
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -75,6 +81,45 @@ def validate_aadr_sample_id(sample_id: str) -> None:
         )
 
 
+def find_installed_aadr_2m(
+    roots: Sequence[str | None],
+    *,
+    exists: Callable[[Path], bool] = Path.is_file,
+) -> Path | None:
+    """First installed AADR 2M metadata file across ``roots`` in runtime order."""
+    for folder in roots:
+        if not folder:
+            continue
+        candidate = aadr_2m_path(folder)
+        if exists(candidate):
+            return candidate
+    return None
+
+
+def find_installed_aadr_chain(
+    build: str | None,
+    roots: Sequence[str | None],
+    *,
+    outdir: str | Path | None = None,
+    allow_outdir: bool = False,
+    exists: Callable[[Path], bool] = Path.is_file,
+) -> Path | None:
+    """First installed hg19->hg38 chain for GRCh38 AADR projection across ``roots``."""
+    if canonical_build(build or "") != "hg38":
+        return None
+    for folder in roots:
+        if not folder:
+            continue
+        candidate = Path(folder, HG19_TO_HG38_CHAIN.name)
+        if exists(candidate) and online_only.may_read(candidate):
+            return candidate
+    if allow_outdir and outdir:
+        found = installed_chain_copy(HG19_TO_HG38_CHAIN, (outdir,))
+        if found is not None and exists(found):
+            return found
+    return None
+
+
 def aadr_chain(
     build: str | None,
     outdir: str,
@@ -88,10 +133,9 @@ def aadr_chain(
         return None
     if build != "hg38":
         raise WGSExtractError("AADR export requires a known GRCh37 or GRCh38 build.")
-    if reflib_dir:
-        installed = Path(reflib_dir, "hg19ToHg38.over.chain.gz")
-        if installed.is_file():
-            return str(installed)
+    installed = find_installed_aadr_chain(build, (reflib_dir,))
+    if installed is not None:
+        return str(installed)
     if not allow_download:
         raise WGSExtractError(
             "AADR 2M on GRCh38 requires an installed hg19ToHg38.over.chain.gz "

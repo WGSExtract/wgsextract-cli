@@ -58,19 +58,53 @@ export function setCloudOfflineCheckerForTest(checker: CloudOfflineChecker | und
     testChecker = checker;
 }
 
-/**
- * Inspect Windows cloud-offline attributes without opening or hydrating the file.
- * Uses System.IO.File::GetAttributes (Win32 GetFileAttributesExW), which reads only
- * directory metadata and never triggers OneDrive Files On-Demand recall.
- * On POSIX, returns false unless a test checker is injected.
- */
+// Darwin's SF_DATALESS flag (sys/stat.h); compression alone is not dataless.
+const macDatalessFlag = 0x40000000;
+
+async function isMacOnlineOnlyPath(filePath: string, signal?: AbortSignal): Promise<boolean> {
+    try {
+        // BSD stat uses pathname metadata only. -L checks the target of a symlink.
+        const { stdout } = await execFileAsync(
+            "/usr/bin/stat", ["-L", "-f", "%Xf %HT", path.resolve(filePath)],
+            { timeout: 3_000, signal, encoding: "utf8", maxBuffer: 1024, env: { ...process.env, LC_ALL: "C" } },
+        );
+        const match = /^([0-9a-f]{1,8}) (.+)$/i.exec(stdout.trim());
+        if (!match) return true;
+        const [, flags, type] = match;
+        return type === "Regular File" && (Number.parseInt(flags ?? "0", 16) & macDatalessFlag) !== 0;
+    } catch (error) {
+        if (signal?.aborted) throw error;
+        // A failed probe must not fall through to opening the file.
+        return true;
+    }
+}
+
+/** Cache macOS metadata probes only within one request, not across viewer sessions. */
+export function requestOnlineOnlyChecker(checkOnlineOnly?: CloudOfflineChecker): CloudOfflineChecker {
+    const check: CloudOfflineChecker = (filePath, signal) => isOnlineOnlyPath(filePath, { signal, checkOnlineOnly });
+    if (process.platform !== "darwin") return check;
+    const results = new Map<string, Promise<boolean>>();
+    return (filePath, signal) => {
+        signal?.throwIfAborted();
+        let result = results.get(filePath);
+        if (!result) {
+            result = check(filePath, signal);
+            results.set(filePath, result);
+        }
+        return result;
+    };
+}
+
+/** Inspect cloud-offline metadata without opening or hydrating the file. */
 export async function isOnlineOnlyPath(
     filePath: string,
     options?: OnlineOnlyCheckOptions,
 ): Promise<boolean> {
     const checker = options?.checkOnlineOnly ?? testChecker;
     if (checker) return checker(filePath, options?.signal);
+    if (process.platform === "darwin") return isMacOnlineOnlyPath(filePath, options?.signal);
     if (process.platform !== "win32") return false;
+    // Win32 GetFileAttributesExW reads only directory metadata, without OneDrive recall.
     const script = [
         "$ErrorActionPreference = 'Stop'",
         "try {",

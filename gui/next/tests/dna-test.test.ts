@@ -14,12 +14,14 @@ import {
   isDfasta,
   microarrayFormatSpecs,
   microarrayOutputPreview,
+  microarrayResourceError,
   presetSelection,
   recommendedMicroarrayFormats,
   referenceResourceRevision,
   unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
+import { combinedKitOmission, recommendedMicroarraySummary } from "../src/guided/microarray-formats.ts";
 
 const options: DnaOptions = {
   input: "/samples/input.vcf.gz",
@@ -51,6 +53,32 @@ test("#2201: format matrix and Recommended preset match Classic dna-test-files.j
   );
   assert.deepEqual(recommendedMicroarrayFormats, ["all", "23andme_v5", "23andme_v35"]);
   assert.deepEqual(defaultDnaOptions.selected, ["all", "23andme_v5", "23andme_v35"]);
+});
+
+test("recommendedMicroarraySummary names the recommended formats in preset order", () => {
+  assert.equal(recommendedMicroarraySummary(), "Recommended: CombinedKit v5, 23andMe · v5, and 23andMe · v3+v5");
+});
+
+test("#2526: combinedKitOmission uses the matching estimate and qualifies unknown retention", () => {
+  const formats = ["all", "aadr_1240k"];
+  assert.equal(combinedKitOmission(formats, true), undefined);
+  assert.equal(combinedKitOmission(formats, false), "CombinedKit v5 won’t be saved in this AADR export.");
+  assert.equal(
+    combinedKitOmission(formats),
+    "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs."
+  );
+  assert.equal(combinedKitOmission(["all"], false), undefined);
+  assert.equal(combinedKitOmission(["aadr_1240k"], false), undefined);
+});
+
+test("#2526: microarrayOutputPreview includes the implicit CombinedKit only when retained beside AADR", () => {
+  const formats = ["aadr_ho"];
+  const retained = microarrayOutputPreview(formats, true);
+  assert.equal(retained.retainsCombinedKit, true);
+  assert.deepEqual(retained.kitFiles, ["CombinedKit v5"]);
+  assert.equal(retained.totalFiles, 7);
+  assert.equal(microarrayOutputPreview(formats, false).totalFiles, 6);
+  assert.equal(microarrayOutputPreview(formats).totalFiles, 6);
 });
 
 test("#2201: presets select Recommended, All (excluding uninstalled AADR 2M), and None", () => {
@@ -302,4 +330,17 @@ test("DNA-test export refuses empty selections, invalid filters and remote sourc
 test("DNA-test export accepts the backend's BGZF VCF extension", () => {
   assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.bgz" })?.sample, "S2");
   assert.equal(dnaRequest({ ...options, input: "/samples/input.vcf.gbz" }), undefined);
+});
+
+test("#2238: microarrayResourceError validates saved format strings and arrays against AADR 2M availability", () => {
+  assert.match(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(microarrayResourceError(["23andme_v5", "AADR-2M"], { aadr2mInstalled: false }) ?? "", /AADR 2M/);
+  assert.match(
+    microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true, checkFailed: true }) ?? "",
+    /Couldn’t check installed data/
+  );
+  assert.equal(microarrayResourceError("23andme_v5", { aadr2mInstalled: true, checkFailed: true }), undefined);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_2m", { aadr2mInstalled: true }), undefined);
+  assert.equal(microarrayResourceError("23andme_v5,aadr_1240k", { aadr2mInstalled: false }), undefined);
+  assert.equal(microarrayResourceError(undefined, { aadr2mInstalled: false }), undefined);
 });

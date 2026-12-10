@@ -5,6 +5,7 @@ export type DownloadConsent = {
   files: string[];
   folders: string[];
   downloadBytes?: number | null;
+  licences?: string[];
 };
 
 function list(value: unknown): value is string[] {
@@ -32,8 +33,10 @@ export function readDownloadConsent(value: unknown): DownloadConsent | undefined
     value.downloadBytes > 0
       ? value.downloadBytes
       : null;
-  if (mode === "blocked") return { mode, origins, files, folders, downloadBytes };
+  const licences = "licences" in value && list(value.licences) ? value.licences : undefined;
+  const base = { origins, files, folders, downloadBytes, ...(licences ? { licences } : {}) };
+  if (mode === "blocked") return { mode, ...base };
   if ((mode === "low" || mode === "full") && "approval" in value && typeof value.approval === "string") {
-    return { mode, origins, files, folders, downloadBytes, approval: value.approval };
+    return { mode, ...base, approval: value.approval };
   }
 }

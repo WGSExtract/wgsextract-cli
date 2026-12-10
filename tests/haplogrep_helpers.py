@@ -2,11 +2,13 @@
 Haplogrep 3 classifies against it offline."""
 
 import hashlib
+import io
 import random
-import shutil
 import zipfile
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -67,6 +69,36 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+@cache
+def _tree_payloads() -> tuple[str, dict[str, bytes], dict[str, dict]]:
+    rng = random.Random(7)
+    tree = MiniTree("".join(rng.choice("ACGT") for _ in range(MT_LENGTH)), [])
+    archives = {}
+    trees = {}
+    for tree_id in haplogrep_trees.TREE_IDS:
+        files = {
+            name: text.encode()
+            for name, text in _tree_files(tree_id, tree.mito, tree.alt).items()
+        }
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as stream:
+            for name, data in files.items():
+                stream.writestr(name, data)
+        filename = f"{tree_id}.zip"
+        archives[filename] = archive.getvalue()
+        trees[tree_id] = {
+            "version": "1.0",
+            "name": f"Mini {tree_id}",
+            "url": f"https://example.invalid/{filename}",
+            "sha256": _sha256(archives[filename]),
+            "files": {
+                name: {"sha256": _sha256(data), "size": len(data)}
+                for name, data in files.items()
+            },
+        }
+    return tree.mito, archives, trees
+
+
 @pytest.fixture
 def mini_tree(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -74,7 +106,6 @@ def mini_tree(
     """Every pinned tree serves this tree, version 1.0; downloads are counted.
     Trees install into a fresh reference library."""
     library = tmp_path_factory.mktemp("library")
-    monkeypatch.setitem(settings, "reference_library", str(library))
     config = get_config_path()
     config.write_text(
         "allow_reference_downloads = true\n" + config.read_text(encoding="utf-8"),
@@ -82,34 +113,13 @@ def mini_tree(
     )
     reload_settings()
     monkeypatch.setitem(settings, "reference_library", str(library))
-    rng = random.Random(7)
-    tree = MiniTree("".join(rng.choice("ACGT") for _ in range(MT_LENGTH)), [])
-    folder = tmp_path_factory.mktemp("trees")
-    trees = {}
-    for tree_id in haplogrep_trees.TREE_IDS:
-        files = {
-            name: text.encode()
-            for name, text in _tree_files(tree_id, tree.mito, tree.alt).items()
-        }
-        archive = folder / f"{tree_id}.zip"
-        with zipfile.ZipFile(archive, "w") as stream:
-            for name, data in files.items():
-                stream.writestr(name, data)
-        trees[tree_id] = {
-            "version": "1.0",
-            "name": f"Mini {tree_id}",
-            "url": f"https://example.invalid/{tree_id}.zip",
-            "sha256": _sha256(archive.read_bytes()),
-            "files": {
-                name: {"sha256": _sha256(data), "size": len(data)}
-                for name, data in files.items()
-            },
-        }
-    monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", trees)
+    mito, archives, manifest = _tree_payloads()
+    tree = MiniTree(mito, [])
+    monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", deepcopy(manifest))
 
     def download(url: str, dest: str, **_kwargs) -> bool:
         tree.downloads.append(url)
-        shutil.copyfile(folder / Path(url).name, dest)
+        Path(dest).write_bytes(archives[Path(url).name])
         return True
 
     # The network is the boundary: serve the tree archives locally.

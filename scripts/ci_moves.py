@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from scripts.ci_select_tests import import_graph, selection_context
+from scripts.ci_select_tests import ImportGraph, import_graph, selection_context
 from scripts.ci_test_dependencies import (
     ROOT,
     STRUCTURAL_TEST_INPUTS,
+    repository_guard_targets,
     structural_test_targets,
     test_inputs,
 )
@@ -40,9 +41,7 @@ class MoveSelection:
     modules: list[str]
 
 
-def references_removed(
-    files: dict[str, Path], renames: dict[str, str], root: Path
-) -> bool:
+def references_removed(graph: ImportGraph, renames: dict[str, str], root: Path) -> bool:
     old_modules = set()
     for path in renames:
         parts = Path(path).relative_to("src").with_suffix("").parts
@@ -72,31 +71,19 @@ def references_removed(
             for pattern, readers in inputs.items()
         ):
             return True
-    for name, file in files.items():
-        tree = ast.parse(file.read_text(encoding="utf-8"))
-        package = name if file.name == "__init__.py" else name.rpartition(".")[0]
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                if any(missing(alias.name) for alias in node.names):
-                    return True
-            elif isinstance(node, ast.ImportFrom):
-                prefix = node.module or ""
-                if node.level:
-                    package_parts = package.split(".")
-                    prefix = ".".join(
-                        package_parts[: len(package_parts) - node.level + 1]
-                    )
-                    if node.module:
-                        prefix += "." + node.module
-                if missing(prefix) or any(
-                    missing(f"{prefix}.{alias.name}") for alias in node.names
-                ):
-                    return True
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if any(old in node.value for old in old_modules) or any(
-                    Path(path).name in node.value for path in renames
-                ):
-                    return True
+    renamed_files = [Path(path).name for path in renames]
+    for name in graph.files:
+        scan = graph.scans[name]
+        if scan is None:
+            raise SyntaxError(f"cannot scan {graph.files[name]}")
+        if any(
+            kind == "statement" and missing(value) for kind, value in scan["ops"]
+        ) or any(
+            any(old in text for old in old_modules)
+            or any(file_name in text for file_name in renamed_files)
+            for text in scan["strings"]
+        ):
+            return True
     return False
 
 
@@ -159,7 +146,7 @@ def select_moves(
         root = repository.resolve()
         context = selection_context(root)
         graph = import_graph(root)
-        if references_removed(graph.files, renames, root):
+        if references_removed(graph, renames, root):
             return None
         modules = {context.by_path[path] for path in changed if path in context.by_path}
         if not modules or modules & graph.unsafe:
@@ -176,6 +163,7 @@ def select_moves(
             for reader in readers
         }
         readers.update(structural_test_targets(list(changed), repository=root))
+        readers.update(repository_guard_targets(list(changed), repository=root))
         reader_modules = {
             context.by_path[path] for path in readers if path in context.by_path
         }

@@ -263,6 +263,7 @@
       "subtitle": "sections.cli.dfna-to-gvcf.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
+      "advancedOnly": true,
       "controls": [
         {
           "id": "dfna_fasta_input",
@@ -270,7 +271,8 @@
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_fasta_input.tooltip"
+          "tooltip": "controls.cli.dfna_fasta_input.tooltip",
+          "advancedOnly": true
         },
         {
           "id": "dfna_ref",
@@ -278,7 +280,8 @@
           "kind": "path",
           "pathType": "file",
           "defaultDirectory": "{{reference_genome_library}}",
-          "tooltip": "controls.cli.dfna_ref.tooltip"
+          "tooltip": "controls.cli.dfna_ref.tooltip",
+          "advancedOnly": true
         },
         {
           "id": "dfna_region",
@@ -302,6 +305,7 @@
           "resultCard": true,
           "title": "actions.cli.raw-from-fasta.title",
           "tooltip": "actions.cli.raw-from-fasta.tooltip",
+          "advancedOnly": true,
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
@@ -338,6 +342,7 @@
       "subtitle": "sections.cli.dfasta-phase.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
+      "advancedOnly": true,
       "controls": [
         {
           "id": "dfna_phase_child",

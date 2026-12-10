@@ -1,4 +1,5 @@
-"""The `ancestry admixture` (Ancestral Roots) result card body: each K's components as a bar chart.
+"""The `ancestry admixture` (Ancestral Roots) result card body: each view's
+components (K=7, K=12 and, when installed, the regions) as a bar chart.
 
 The card frame allows inline styles but no scripts, so the bars are plain
 ``div`` elements sized by an inline width.
@@ -6,7 +7,7 @@ The card frame allows inline styles but no scripts, so the bars are plain
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from html import escape
 
 import numpy as np
@@ -17,12 +18,22 @@ from wgsextract_cli.core.ancestry_reference import Component
 # Components whose interval stays below this share are left out, as in the
 # printed report.
 _SHOWN_FROM = 0.005
-_LABELS = {7: "continental", 12: "sub-continental"}
+_TITLES = {
+    "7": "K=7 (continental)",
+    "12": "K=12 (sub-continental)",
+    "regions": "Regions",
+}
+_NOTES = {
+    "regions": "Each region is a named group of reference populations, listed "
+    "under its name with their sample counts. Neighbouring regions share most "
+    "of their ancestry, so a share often spreads over them: read the regions' "
+    "totals, not only the largest one. The intervals leave out the small size "
+    "of the reference groups, so the true uncertainty is larger.",
+}
 
 
 def render_card_html(
-    projections: Mapping[int, ancestry.Projection],
-    components: Mapping[int, Sequence[Component]],
+    views: Sequence[tuple[str, ancestry.Projection, Sequence[Component]]],
     *,
     sites: int,
     sites_available: int,
@@ -42,13 +53,13 @@ def render_card_html(
         "ethnicity. Other calculators, such as GEDmatch's, use other "
         "references and give other numbers.</p></section>"
     ]
-    for k, projection in projections.items():
-        parts.append(_k_section(k, projection, components[k], bootstrap))
+    for view, projection, components in views:
+        parts.append(_section(view, projection, components, bootstrap))
     return "".join(parts)
 
 
-def _k_section(
-    k: int,
+def _section(
+    view: str,
     projection: ancestry.Projection,
     components: Sequence[Component],
     bootstrap: bool,
@@ -61,7 +72,11 @@ def _k_section(
         if upper < _SHOWN_FROM:
             continue
         c = components[j]
-        populations = ", ".join(c.top_populations)
+        populations = (
+            ", ".join(f"{p} ({n:.0f})" for p, n in c.top_populations.items())
+            if view == "regions"
+            else ", ".join(c.top_populations)
+        )
         span = (
             f'<td class="num">{float(projection.lower[j]):.1%}–{upper:.1%}</td>'
             if bootstrap
@@ -75,10 +90,10 @@ def _k_section(
             f'height:10px;border-radius:3px;width:{value * 100:.1f}%"></div></td>'
             f'<td class="num">{value:.1%}</td>{span}</tr>'
         )
-    label = _LABELS.get(k, "")
-    title = f"K={k} ({label})" if label else f"K={k}"
+    title = _TITLES.get(view, f"K={view}")
+    note = f'<p class="muted-note">{escape(_NOTES[view])}</p>' if view in _NOTES else ""
     return (
-        f"<section><h2>{escape(title)}</h2>"
+        f"<section><h2>{escape(title)}</h2>{note}"
         '<div class="table-wrap"><table class="data-table"><thead><tr>'
         '<th>Component</th><th>Region</th><th></th><th class="num">Share</th>'
         f"{interval}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"

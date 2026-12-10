@@ -23,7 +23,7 @@ test(
       if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
     const customPath = page.getByRole("textbox", { name: "Made from" });
@@ -47,31 +47,63 @@ test(
       path,
       name: "second-source.vcf.bgz",
       tag: "VCF",
+      build: "T2T CHM13",
       status: "ready",
       size_gb: 1,
     });
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
+    await page.route("**/v1/estimate", async (route) => {
+      const { op, params } = route.request().postDataJSON();
+      if (op !== "microarray" || params.input !== path) return route.fallback();
+      const response = await route.fetch();
+      const estimate = await response.json();
+      if (params.ref !== "/data/unknown.fa") estimate.retains_combined_kit = !params.ref;
+      return route.fulfill({ response, json: estimate });
+    });
     await page.reload();
-    await page.goto(`${url}/next/dna-test/${slugFor(person.id)}`);
+    await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
     assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
     const source = page.getByRole("region", { name: "Source file" });
     await source.getByText("Change source", { exact: true }).click();
     await source.getByRole("radio", { name: /second-source/ }).check();
+    await page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    const qualifiedNote = page.getByText(
+      "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.",
+      {
+        exact: true,
+      }
+    );
+    const confirmedNote = page.getByText("CombinedKit v5 won’t be saved in this AADR export.", { exact: true });
+    const preview = page.getByRole("region", { name: "Output preview" });
+    const combinedPreview = preview.getByText(/CombinedKit v5/);
+    await combinedPreview.waitFor();
+    assert.equal(await qualifiedNote.count(), 0);
     await more.click();
+    // An explicit ref changes the estimate despite the library's CHM13 label.
+    await reference.fill("/data/custom.fa");
+    await confirmedNote.waitFor();
+    assert.equal(await combinedPreview.count(), 0);
+    await reference.fill("/data/unknown.fa");
+    await qualifiedNote.waitFor();
+    await run.and(page.locator(":enabled")).waitFor();
+    assert.equal(await confirmedNote.count(), 0);
+    await reference.clear();
+    await combinedPreview.waitFor();
+    assert.equal(await qualifiedNote.count(), 0);
     const depth = page.getByLabel("Minimum depth");
     await depth.fill("10");
     await depth.clear();
     await more.click();
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     assert.equal(await run.isDisabled(), true);
-    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
-    const preview = page.getByRole("region", { name: "Output preview" });
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 microarray files", { exact: true }).waitFor();
     await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
-    await preview.getByText(/Time: Unknown/).waitFor();
+    await run.and(page.locator(":enabled")).waitFor();
+    assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     await mkdir(output, { recursive: true });
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });
@@ -96,11 +128,19 @@ test(
     await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
     const exportLink = page.getByRole("main").getByRole("link", { name: /^(Microarray files|Make another export)$/ });
     assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
-    await exportLink.click();
+    // A person-only link restores the earlier source; a file-specific link can override it.
+    await page.evaluate(
+      (target) => {
+        const view = document.defaultView;
+        view.history.pushState(null, "", target);
+        view.dispatchEvent(new view.PopStateEvent("popstate"));
+      },
+      `/next/task/microarray/${slugFor(person.id)}`
+    );
     assert.equal(await jobLink.getAttribute("href"), `/next/jobs/${job.id}`);
-    await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor();
-    await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor();
-    await page.goto(`${url}/next/dna-test/not-in-library`);
+    await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.goto(`${url}/next/task/microarray/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await customPath.count(), 0);
     assert.deepEqual(outbound, []);
@@ -113,54 +153,73 @@ test(
   async (t) => {
     const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
     const page = await openPage(t);
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/matrix.vcf.gz");
 
     // Default matches Classic's recommended set.
-    const combinedV5 = page.getByRole("checkbox", { name: "CombinedKit v5", exact: true });
-    const t23v5 = page.getByRole("checkbox", { name: "23andMe · v5", exact: true });
-    const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true });
-    const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true });
-    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
-    const ftdnaV1 = page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true });
-    const ftdnaV4y = page.getByRole("checkbox", { name: "FTDNA (Y only) · v4y", exact: true });
-    const selfDecode = page.getByRole("checkbox", { name: "SelfDecode · v1", exact: true });
+    const combinedV5 = page.getByRole("checkbox", { name: "CombinedKit v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const t23v5 = page.getByRole("checkbox", { name: "23andMe · v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const t23v35 = page.getByRole("checkbox", { name: "23andMe · v3+v5", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const aadr1240k = page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
     assert.equal(await aadr1240k.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
 
-    // Non-Build-37 formats and disabled AADR 2M expose their build/reason via aria-describedby.
-    assert.equal(await t23v5.getAttribute("aria-describedby"), null);
-    assert.equal(await ftdnaV1.getAttribute("aria-describedby"), "dna-test-formats-build36");
-    assert.equal(await page.locator("#dna-test-formats-build36").textContent(), "Build 36 (NCBI36)");
-    assert.equal(await ftdnaV4y.getAttribute("aria-describedby"), "dna-test-formats-build38");
-    assert.equal(await selfDecode.getAttribute("aria-describedby"), "dna-test-formats-build38");
-    assert.equal(await page.locator("#dna-test-formats-build38").textContent(), "Build 38 (GRCh38)");
-    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
-    assert.match(
-      (await page.locator("#dna-test-formats-aadr-2m-missing").textContent()) ?? "",
-      /AADR 2M is unavailable until the AADR v66\.p1 2M SNP panel/
-    );
-
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox").count(), 34);
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
+    assert.equal(await matrix.getByRole("region").count(), 0);
+    const wgse = matrix.getByRole("group", { name: "WGSE", exact: true });
+    await wgse.waitFor();
+    await matrix.getByRole("group", { name: "Consumer Tests", exact: true }).waitFor();
+    await matrix.getByRole("group", { name: "Reich Lab · Research panels", exact: true }).waitFor();
 
-    // Select All checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
-    await page.getByRole("button", { name: "Select All" }).click();
+    // Read the browser's computed descriptions, not just the aria-describedby attributes.
+    if (page.context().browser().browserType().name() === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+        for (const [name, description] of [
+          ["23andMe · v5", undefined],
+          ["FamilyTreeDNA · v1", "Build 36 (NCBI36)"],
+          ["FTDNA (Y only) · v4y", "Build 38 (GRCh38)"],
+          ["SelfDecode · v1", "Build 38 (GRCh38)"],
+          ["AADR · 2M", "AADR 2M is unavailable until the AADR v66.p1 2M SNP panel (~135 MB) is installed locally."],
+        ]) {
+          assert.equal(await matrix.getByRole("checkbox", { name, exact: true }).count(), 1);
+          const checkbox = nodes.find(
+            (node) => !node.ignored && node.role?.value === "checkbox" && node.name?.value === name
+          );
+          assert.ok(checkbox, `Missing checkbox in the Chromium accessibility tree: ${name}`);
+          assert.equal(checkbox.description?.value, description, name);
+        }
+      } finally {
+        await cdp.detach();
+      }
+    }
+
+    const omittedNote = wgse.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
+      exact: true,
+    });
+    assert.equal(await omittedNote.count(), 0);
+
+    // Select all checks all 33 enabled formats and leaves uninstalled AADR 2M unchecked/disabled.
+    await page.getByRole("button", { name: "Select all" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 33);
+    await omittedNote.waitFor();
     assert.equal(await aadr2m.isChecked(), false);
     assert.equal(await aadr2m.isDisabled(), true);
     const preview = page.getByRole("region", { name: "Output preview" });
     await preview
-      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true })
+      .getByText("30 microarray files · 2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }) // locator-guard: dynamic — composed fixture counts
       .waitFor();
     await assertMainFits(page);
 
-    // Select None clears everything and disables Make the files.
-    await page.getByRole("button", { name: "Select None" }).click();
+    // Select none clears everything and disables Make the files.
+    await page.getByRole("button", { name: "Select none" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 0);
     const run = page.getByRole("button", { name: "Make the files" });
     assert.equal(await run.isDisabled(), true);
@@ -169,35 +228,36 @@ test(
     await aadr1240k.check();
     await preview.getByText("1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
-    await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check();
+    assert.equal(await omittedNote.count(), 0);
+    await page.getByRole("checkbox", { name: "AADR · HOv1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await preview.getByText("2 AADR panels (12 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
     // Mixed consumer + AADR omits the implicit CombinedKit v5 as well.
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await t23v5.check();
     await aadr1240k.check();
-    await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
-    await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor();
+    await preview.getByText("1 microarray file · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
+    await preview.getByText("23andMe · v5 · AADR · 1240K", { exact: true }).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await preview.getByText(/CombinedKit/).count(), 0);
 
-    // Select Recommended restores Classic's 3 recommended formats.
-    await page.getByRole("button", { name: "Select Recommended" }).click();
+    // Select recommended restores Classic's 3 recommended formats.
+    await page.getByRole("button", { name: "Select recommended" }).click();
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 3);
     assert.equal(await combinedV5.isChecked(), true);
     assert.equal(await t23v5.isChecked(), true);
     assert.equal(await t23v35.isChecked(), true);
 
     // Choose alternate vendor revisions plus bundled AADR 1240K opt-in.
-    await page.getByRole("button", { name: "Select None" }).click();
-    await page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }).check();
-    await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check();
-    await page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true }).check();
-    await page.getByRole("checkbox", { name: "FTDNA (Y only) · v4y", exact: true }).check();
-    await page.getByRole("checkbox", { name: "MyHeritage · v3", exact: true }).check();
-    await page.getByRole("checkbox", { name: "Nucleus Genomics · v1", exact: true }).check();
+    await page.getByRole("button", { name: "Select none" }).click();
+    await page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.getByRole("checkbox", { name: "FamilyTreeDNA · v1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.getByRole("checkbox", { name: "FTDNA (Y only) · v4y", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.getByRole("checkbox", { name: "MyHeritage · v3", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.getByRole("checkbox", { name: "Nucleus Genomics · v1", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr1240k.check();
-    await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor();
+    await preview.getByText("6 microarray files · 1 AADR panel (6 PLINK/EIGENSTRAT files)", { exact: true }).waitFor(); // locator-guard: dynamic — composed fixture counts
 
     await page.getByText("More options", { exact: true }).click();
     const invalidSampleEstimates = [];
@@ -221,7 +281,7 @@ test(
     assert.equal(await aadrLabel.getAttribute("aria-invalid"), "false");
     assert.equal(invalidSampleEstimates.length, 0);
     assert.equal(await page.getByRole("radio", { name: "Default (U)", exact: true }).isChecked(), true);
-    await page.getByRole("radio", { name: "F", exact: true }).press("Space");
+    await page.getByRole("radio", { name: "F", exact: true }).press("Space"); // locator-guard: dynamic — fixture result value
 
     const [response] = await Promise.all([
       page.waitForResponse(
@@ -248,7 +308,7 @@ test(
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 7);
     assert.equal(await aadr1240k.isDisabled(), true);
     assert.equal(await aadr1240k.isChecked(), true);
-    assert.equal(await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).isChecked(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).isChecked(), true); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await aadr2m.isDisabled(), true);
     assert.equal(await aadr2m.isChecked(), false);
   }
@@ -321,19 +381,18 @@ test(
       await route.fulfill({ status: 202, json: { id: route.request().headers()["x-wgse-job-id"] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByText(/Microarray target data is missing/).waitFor();
     const refLink = page.getByRole("link", { name: "Reference data" }).first();
     assert.equal(await refLink.getAttribute("href"), "/next/references/data");
 
-    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     assert.equal(await aadr2m.isDisabled(), true);
-    assert.equal(await aadr2m.getAttribute("aria-describedby"), "dna-test-formats-aadr-2m-missing");
 
     const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
     await install.click();
     const dialog = page.getByRole("dialog", { name: "Download AADR v66.p1 2M SNP panel?" });
-    await dialog.getByText("https://dataverse.harvard.edu", { exact: true }).waitFor();
+    await dialog.getByText("https://dataverse.harvard.edu", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     await dialog.getByRole("link", { name: "Open Settings" }).waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Allow and download" }).count(), 0);
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -350,12 +409,12 @@ test(
     assert.equal(await aadr2m.getAttribute("aria-describedby"), null);
     await page.getByText("AADR 2M SNP panel is installed locally.").waitFor();
 
-    await page.getByRole("button", { name: "Select All" }).click();
+    await page.getByRole("button", { name: "Select all" }).click();
     const matrix = page.getByRole("group", { name: "Which formats do you need?" });
     assert.equal(await matrix.getByRole("checkbox", { checked: true }).count(), 34);
     assert.equal(await aadr2m.isChecked(), true);
 
-    await page.getByRole("button", { name: "Select None" }).click();
+    await page.getByRole("button", { name: "Select none" }).click();
     await aadr2m.check();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr.vcf.gz");
     await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
@@ -431,8 +490,8 @@ test(
       });
     });
 
-    await page.goto(`${url}/next/dna-test`);
-    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await page.goto(`${url}/next/task/microarray`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const install = page.getByRole("button", { name: "Install AADR 2M SNP panel…" });
     const bar = page.locator(".aadr-panel-bar");
 
@@ -547,14 +606,14 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/shared-jobs.vcf.gz");
-    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     const missingTargets = page.getByText(/Microarray target data is missing/);
     const run = page.getByRole("button", { name: "Make the files" });
     await missingTargets.waitFor();
     assert.equal(await aadr2m.isDisabled(), true);
-    await page.getByText("Missing microarray targets.").waitFor();
+    await page.getByText("Missing microarray targets.").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await run.isDisabled(), true);
 
     // Start AADR install, follow "View job", and return before it finishes.
@@ -567,7 +626,7 @@ test(
     await viewJob.click();
     await page.waitForURL(/\/next\/jobs\/aadr-return-job$/);
     await page.goBack();
-    await page.waitForURL(/\/next\/dna-test$/);
+    await page.waitForURL(/\/next\/task\/microarray$/);
 
     // Mount-time read still sees AADR missing while the job is running.
     await missingTargets.waitFor();
@@ -594,6 +653,26 @@ test(
   }
 );
 
+function microarrayReferenceInventory(aadrState) {
+  return {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: {},
+      managedResources: {
+        hg38: { "microarray-targets": "installed" },
+        hg19: { "microarray-targets": "installed" },
+        shared: { aadr: aadrState },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+}
+
 test(
   "#2201: removing AADR 2M after preflight disables Make the files with the resource error until reinstalled",
   { timeout: 45_000 },
@@ -608,25 +687,7 @@ test(
     const estimates = [];
 
     await page.route("**/api/next/references", (route) =>
-      route.fulfill({
-        json: {
-          status: {
-            referenceLibrary: { path: "/fixtures/ref", exists: true },
-            referenceGenomeLibrary: { available: true },
-            genomes: [],
-            annotations: {},
-            managedResources: {
-              hg38: { "microarray-targets": "installed" },
-              hg19: { "microarray-targets": "installed" },
-              shared: { aadr: aadrState },
-            },
-            vepCache: { versions: [] },
-          },
-          listing: { genomes: [] },
-          removalAllowed: false,
-          downloadsAvailable: true,
-        },
-      })
+      route.fulfill({ json: microarrayReferenceInventory(aadrState) })
     );
     await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
     await page.route("**/v1/ops/microarray", (route) =>
@@ -638,12 +699,12 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [] } });
     });
 
-    await page.goto(`${url}/next/dna-test`);
-    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true });
+    await page.goto(`${url}/next/task/microarray`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
     await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-uninstall.vcf.gz");
-    await page.getByRole("button", { name: "Select None" }).click();
-    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check();
+    await page.getByRole("button", { name: "Select none" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
 
     const run = page.getByRole("button", { name: "Make the files" });
@@ -704,7 +765,7 @@ test(
       await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
     });
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     const input = page.getByRole("textbox", { name: "Made from" });
     await input.fill("/data/manual.vcf.bgz");
     await page.getByRole("button", { name: "Make the files" }).click();
@@ -740,7 +801,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/dna-test`);
+    await page.goto(`${url}/next/task/microarray`);
     await page.getByRole("textbox", { name: "Made from" }).fill(input);
     const action = page.getByRole("region", { name: "Output preview" });
     const repair = page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" });
@@ -753,13 +814,12 @@ test(
       element.scrollTop = 0;
     });
     const before = await run.boundingBox();
-    await main.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-    });
+    // Scroll to the end of the guided form; the task's All options section follows it.
+    await main.locator("article.guided").evaluate((element) => element.scrollIntoView({ block: "end" }));
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
     await repair.press("Enter");
-    await page.waitForURL(/\/next\/tools\/sort-index\?op=reads%2Findex/);
+    await page.waitForURL(/\/next\/task\/check\?tool=sort-index&op=reads%2Findex/);
     assert.equal(page.url().includes(input), false);
   }
 );
@@ -784,7 +844,7 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
     route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
   );
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
-  await page.goto(`${url}/next/dna-test`);
+  await page.goto(`${url}/next/task/microarray`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/example.vcf");
   await page.getByRole("button", { name: "Make the files" }).click();
   await page.getByRole("button", { name: "Find submitted job" }).click();
@@ -795,3 +855,410 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
   assert.deepEqual(attempts, [attempts[0], attempts[0]]);
 });
+
+test(
+  "#2238: removing AADR 2M after an uncertain export blocks Resend export with the readiness prompt until reinstalled",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    const jobList = [];
+    const attempts = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferenceInventory(aadrState) })
+    );
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      estimates.push({ aadrState, formats: body?.params?.formats });
+      return route.fulfill({ json: { ready: true, diagnostics: [] } });
+    });
+
+    await page.goto(`${url}/next/task/microarray`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    const sourceInput = page.getByRole("textbox", { name: "Made from" });
+    await sourceInput.fill("/data/aadr-uncertain.vcf.gz");
+    await page.getByRole("button", { name: "Select none" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.check();
+
+    const makeFiles = page.getByRole("button", { name: "Make the files" });
+    await makeFiles.and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].body.formats, "23andme_v5,aadr_2m");
+
+    // Remove AADR 2M, then look up the uncertain job and receive unknown_job.
+    aadrState = "missing";
+    jobList.push({
+      id: "aadr-delete-2238",
+      op: "ref/library-delete",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await page.getByText(/AADR 2M is unavailable until/).waitFor();
+    await findJob.click();
+
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.waitFor();
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isVisible(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await page.getByRole("button", { name: "Install AADR 2M SNP panel…" }).isDisabled(), false);
+    assert.equal(await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+    assert.equal(await sourceInput.inputValue(), "/data/aadr-uncertain.vcf.gz");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.filter((entry) => entry.aadrState === "missing").length, 0);
+
+    // Reinstalling AADR 2M clears the readiness error and allows resending the same job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).waitFor();
+
+    // Even if AADR 2M is removed silently right before clicking Resend export, the click-time check blocks it.
+    aadrState = "missing";
+    await resend.click();
+    await formatsError.waitFor();
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restore AADR 2M and resend the saved request with the original job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-2238-b",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:03:00Z",
+      finished: "2026-01-01T00:03:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    const link = page.getByRole("link", { name: "View job" });
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);
+
+test(
+  "#2238: switching source during Resend export refresh aborts resending the previous source and keeps its saved attempt",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let holdNextRefresh = false;
+    let refreshStartedResolve;
+    const refreshStarted = new Promise((resolve) => {
+      refreshStartedResolve = resolve;
+    });
+    let releaseRefresh;
+    let sourceAReady = true;
+    const attempts = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", async (route) => {
+      if (holdNextRefresh) {
+        holdNextRefresh = false;
+        refreshStartedResolve();
+        await new Promise((resolve) => {
+          releaseRefresh = resolve;
+        });
+      }
+      return route.fulfill({ json: microarrayReferenceInventory("installed") });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      const body = route.request().postDataJSON();
+      const input = body?.params?.input;
+      const ready = input === "/data/source-a.vcf.gz" ? sourceAReady : true;
+      estimates.push({ input, ready });
+      return route.fulfill({
+        json: {
+          ready,
+          diagnostics: ready ? [] : [{ severity: "error", message: "Source A is missing" }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/task/microarray`);
+    const sourceInput = page.getByRole("textbox", { name: "Made from" });
+    await sourceInput.fill("/data/source-a.vcf.gz");
+    const makeFiles = page.getByRole("button", { name: "Make the files" });
+    await makeFiles.and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    await findJob.click();
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Make source A unready while source B stays ready, then hold the refresh started by Resend export.
+    sourceAReady = false;
+    holdNextRefresh = true;
+    const refreshDone = page.waitForResponse("**/api/next/references");
+    await resend.click();
+    await refreshStarted;
+    assert.equal(await resend.isDisabled(), true);
+
+    // Switch to valid source B before resources.refresh() resolves.
+    await sourceInput.fill("/data/source-b.vcf.gz");
+    releaseRefresh();
+    await refreshDone;
+    await makeFiles.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Switching back to source A still has its saved resend attempt and checks A's own readiness.
+    await sourceInput.fill("/data/source-a.vcf.gz");
+    await resend.waitFor();
+    await page.getByText("Source A is missing").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.equal(
+      estimates.some((entry) => entry.input === "/data/source-a.vcf.gz" && entry.ready === false),
+      true
+    );
+  }
+);
+
+test(
+  "#2238: overlapping microarray inventory refresh blocks Resend export until in-flight and queued reads finish",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let holdSlowRead = false;
+    let slowReadStartedResolve;
+    const slowReadStarted = new Promise((resolve) => {
+      slowReadStartedResolve = resolve;
+    });
+    let releaseSlowRead;
+    let referencesCount = 0;
+    const jobList = [];
+    const attempts = [];
+
+    await page.route("**/api/next/references", async (route) => {
+      referencesCount += 1;
+      if (holdSlowRead) {
+        holdSlowRead = false;
+        const staleState = aadrState;
+        slowReadStartedResolve();
+        await new Promise((resolve) => {
+          releaseSlowRead = resolve;
+        });
+        return route.fulfill({ json: microarrayReferenceInventory(staleState) });
+      }
+      return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+
+    await page.goto(`${url}/next/task/microarray`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/aadr-overlap.vcf.gz");
+    await page.getByRole("button", { name: "Select none" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.check();
+
+    await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    await findJob.click();
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Start a slow background read that will return stale "installed", then remove AADR 2M before clicking Resend.
+    holdSlowRead = true;
+    jobList.push({
+      id: "aadr-bg-refresh-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:01:00Z",
+      finished: "2026-01-01T00:01:05Z",
+    });
+    await slowReadStarted;
+    aadrState = "missing";
+    const countAtClick = referencesCount;
+    await resend.click();
+    assert.equal(attempts.length, 1);
+
+    // Releasing the slow stale read must still await the queued read that reports AADR 2M missing.
+    releaseSlowRead();
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+    assert.ok(referencesCount >= countAtClick + 1);
+  }
+);
+
+test(
+  "#2238: failed microarray inventory refresh after AADR 2M removal blocks Resend export with a retry action",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
+    const page = await openPage(t);
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    let aadrState = "installed";
+    let failReferences = false;
+    const jobList = [];
+    const attempts = [];
+    const estimates = [];
+
+    await page.route("**/api/next/references", (route) => {
+      if (failReferences) return route.fulfill({ status: 503, json: { error: "inventory unavailable" } });
+      return route.fulfill({ json: microarrayReferenceInventory(aadrState) });
+    });
+    await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) => route.fulfill({ json: { jobs: jobList } }));
+    await page.route("**/api/next/jobs/*?connect=1", (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } })
+    );
+    await page.route("**/v1/ops/microarray", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+      const id = route.request().headers()["x-wgse-job-id"];
+      attempts.push({ id, body: route.request().postDataJSON() });
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ status: 202, json: { id } });
+    });
+    await page.route("**/v1/estimate", (route) => {
+      estimates.push(route.request().postDataJSON()?.params?.formats);
+      return route.fulfill({ json: { ready: true, diagnostics: [] } });
+    });
+
+    await page.goto(`${url}/next/task/microarray`);
+    const aadr2m = page.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.and(page.locator(":enabled")).waitFor();
+    const sourceInput = page.getByRole("textbox", { name: "Made from" });
+    await sourceInput.fill("/data/aadr-refresh-fail.vcf.gz");
+    await page.getByRole("button", { name: "Select none" }).click();
+    await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await aadr2m.check();
+
+    await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).click();
+    const findJob = page.getByRole("button", { name: "Find submitted job" });
+    await findJob.waitFor();
+    await findJob.click();
+    const resend = page.getByRole("button", { name: "Resend export" });
+    await resend.and(page.locator(":enabled")).waitFor();
+    assert.equal(attempts.length, 1);
+
+    // Panel is removed and the inventory read fails; Resend export must block with a retry action even though /v1/estimate passes.
+    aadrState = "missing";
+    failReferences = true;
+    const estimatesBeforeClick = estimates.length;
+    await resend.click();
+
+    const formatsError = page.locator("#dna-test-formats-error");
+    await formatsError.waitFor();
+    assert.match(await formatsError.innerText(), /Couldn’t check installed data\. Try again\./);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(await findJob.isVisible(), true);
+    assert.equal(await findJob.isDisabled(), false);
+    assert.equal(await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+    assert.equal(await sourceInput.inputValue(), "/data/aadr-refresh-fail.vcf.gz");
+    assert.equal(attempts.length, 1);
+    assert.equal(estimates.length, estimatesBeforeClick);
+
+    const formats = page.getByRole("group", { name: "Which formats do you need?" });
+    const retry = formats.getByRole("button", { name: "Try again", exact: true });
+    await retry.and(page.locator(":enabled")).waitFor();
+
+    // Retrying once inventory is reachable reveals the removed panel and keeps Resend blocked.
+    failReferences = false;
+    await retry.click();
+    await formats.getByRole("button", { name: "Install AADR 2M SNP panel…" }).and(page.locator(":enabled")).waitFor();
+    assert.match(await formatsError.innerText(), /Needs the AADR 2M SNP panel/);
+    assert.equal(await retry.count(), 0);
+    assert.equal(await resend.isDisabled(), true);
+    assert.equal(attempts.length, 1);
+
+    // Restoring AADR 2M clears the readiness block and resends the original saved job ID and settings.
+    aadrState = "installed";
+    jobList.push({
+      id: "aadr-reinstall-after-fail-2238",
+      op: "ref/aadr",
+      lane: "download",
+      status: "succeeded",
+      created: "2026-01-01T00:02:00Z",
+      finished: "2026-01-01T00:02:05Z",
+    });
+    await formatsError.waitFor({ state: "hidden" });
+    await resend.and(page.locator(":enabled")).click();
+    const link = page.getByRole("link", { name: "View job" });
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), `/next/jobs/${attempts[0].id.slice(0, 8)}`);
+    assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  }
+);

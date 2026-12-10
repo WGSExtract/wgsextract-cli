@@ -90,7 +90,7 @@ test(
     const confirm = page.getByRole("group", { name: "Allow access to this folder?" });
     await confirm.getByText(newFolder, { exact: true }).waitFor();
     await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
-    await page.getByRole("button", { name: "new-genomes", exact: true }).click();
+    await page.getByRole("button", { name: "new-genomes", exact: true }).click(); // locator-guard: dynamic — fixture directory name
     await page.getByRole("button", { name: /sample\.bam/ }).waitFor();
     assert.deepEqual(rootCalls, [{ action: "add", folder: newFolder, path: config, target: config, expected: [] }]);
   }
@@ -184,13 +184,13 @@ test(
 
     // A failed server restart surfaces an explicit alert and does not refresh the picker.
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(browseCount, 1);
 
     // Retrying inline Apply now once the server can restart applies and refreshes the picker listing.
     failRestart = false;
     await apply.click();
-    await page.getByRole("button", { name: "busy-genomes", exact: true }).waitFor();
+    await page.getByRole("button", { name: "busy-genomes", exact: true }).waitFor(); // locator-guard: dynamic — fixture directory name
     assert.equal(browseCount, 2);
     assert.deepEqual(applyCalls, ["add", "apply", "apply"]);
   }
@@ -251,10 +251,10 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     });
   });
 
-  await page.goto(`${url}/next/tools/batch-file`);
+  await page.goto(`${url}/next/task/several-people?tool=batch-file`);
   await page.getByRole("button", { name: "Browse for Sample folder", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "existing", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "existing", exact: true }).waitFor(); // locator-guard: dynamic — fixture directory name
 
   // Cancelled native picker leaves no alert or confirmation.
   const cancelledPick = page.waitForResponse((response) => response.url().endsWith("/api/path/pick"));
@@ -269,7 +269,7 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
   const confirm = dialog.getByRole("group", { name: "Allow access to this folder?" });
   await confirm.getByText(extraFolder, { exact: true }).waitFor();
   await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
-  await dialog.getByRole("button", { name: "extra-samples", exact: true }).click();
+  await dialog.getByRole("button", { name: "extra-samples", exact: true }).click(); // locator-guard: dynamic — fixture directory name
   await dialog.getByRole("button", { name: "Use this folder", exact: true }).click();
   assert.equal(await page.getByRole("textbox", { name: "Sample folder", exact: true }).inputValue(), extraFolder);
 });
@@ -324,7 +324,7 @@ test(
     jobRunning = false;
     failRestart = true;
     await apply.click();
-    await page.getByRole("alert").filter({ hasText: "the local CLI server could not restart" }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "WGS Extract couldn’t reload them" }).waitFor();
     assert.equal(await page.getByRole("status").filter({ hasText: "Folder permissions updated." }).count(), 0);
 
     // Once idle and restart succeeds, Apply now clears the deferred prompt.
@@ -345,7 +345,7 @@ test("#2197: remote sessions do not expose folder-permission controls", { timeou
     })
   );
   await page.goto(`${url}/next/settings`);
-  await page.getByText("/fixture/existing", { exact: true }).waitFor();
+  await page.getByText("/fixture/existing", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
   assert.equal(await page.getByRole("button", { name: "Add a folder…" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Remove" }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Apply now" }).count(), 0);

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.result_files import FileRecord
 
+from . import online_only_approval
 from .guided_results import GUIDED_OPERATIONS, available
 from .http_request import read_json_body
 from .job_history import MAX_HISTORY_REMOVE_IDS, MAX_JOB_ID_LENGTH
@@ -24,6 +27,16 @@ if TYPE_CHECKING:
 
 def flag(query: dict[str, list[str]], name: str) -> bool:
     return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
+
+
+def wait_seconds(query: dict[str, list[str]]) -> float:
+    try:
+        seconds = float(query.get("wait", ["0"])[-1])
+        if not math.isfinite(seconds):
+            raise ValueError
+    except ValueError:
+        raise RequestError(400, "usage", "wait must be a number of seconds.") from None
+    return min(max(seconds, 0.0), MAX_WAIT_SECONDS)
 
 
 def list_jobs(
@@ -121,6 +134,20 @@ def rerun(
             raise RequestError(
                 400, "usage", "Expected an approved public download plan."
             )
+        if not job.is_download:
+            # The plan may read an input's header: refuse an online-only input
+            # the caller has not approved before describing it.
+            with local_reads_only():
+                manager.prepare_submission(
+                    op,
+                    {**values, "network": mode, "download": True},
+                    guard,
+                    rerun=True,
+                    allow_online_only=flag(query, "allow_online_only"),
+                ).require_admissible(
+                    allow_online_only=flag(query, "allow_online_only"),
+                    online_only_digest=online_only_digest(query),
+                )
         current = describe_rerun(job, guard, review=not job.is_download)
         if current["kind"] != "public-download" or current["plan"] != plan:
             raise RequestError(
@@ -173,6 +200,7 @@ def rerun(
         origin=job.origin,
         approved_download_plan=plan,
         allow_online_only=flag(query, "allow_online_only"),
+        online_only_digest=online_only_digest(query),
     )
 
 
@@ -190,8 +218,22 @@ REVIEW_DOWNLOAD = boolean_query(
 )
 ALLOW_ONLINE_ONLY = boolean_query(
     "allow_online_only",
-    "Confirm downloading Windows online-only cloud input files.",
+    "Confirm downloading online-only cloud input files.",
 )
+ONLINE_ONLY_DIGEST = {
+    "name": online_only_approval.QUERY,
+    "in": "query",
+    "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "description": "With allow_online_only, the digest from the 409 "
+    "file_online_only or reference_unconfirmed response or the estimate: the "
+    "job runs only if its online-only files (online_only.files) and the "
+    "folders or manifests that left its reference unconfirmed "
+    "(online_only.references) are still exactly the ones that response named.",
+}
+
+
+def online_only_digest(query: dict[str, list[str]]) -> str | None:
+    return query.get(online_only_approval.QUERY, [None])[-1]
 
 
 def alternate_output_path(
@@ -211,6 +253,7 @@ def alternate_output_path(
                     "check", "Check the folder and inputs without starting a job."
                 ),
                 ALLOW_ONLINE_ONLY,
+                ONLINE_ONLY_DIGEST,
                 {
                     "name": "X-WGSE-Job-ID",
                     "in": "header",

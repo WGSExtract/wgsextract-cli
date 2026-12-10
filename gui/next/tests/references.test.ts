@@ -223,6 +223,10 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
         alphamissense: { hg38: { installed: false }, hg19: { installed: false } },
         pharmgkb: { hg38: { installed: true, file: "/fixtures/ref/downloads/pharmgkb_hg38.tsv.gz" } },
       },
+      gnomadReleases: {
+        "2.1.1": { hg38: { installed: false }, hg19: { installed: false } },
+        "4.1": { hg38: { installed: true, file: "/fixtures/ref/downloads/gnomad_hg38.tsv.gz" } },
+      },
       resourceSizes: {
         clinvar: 205_000_000,
         gnomad: 4_500_000_000,
@@ -287,4 +291,33 @@ test("#2194: buildDataRows attaches metadata, sizes, versions and action modes t
   // Search matches source and license metadata too.
   assert.ok(filterDataRows(rows, "all", "DeepMind").some((row) => row.id === "annotation-alphamissense"));
   assert.ok(filterDataRows(rows, "all", "Illumina").some((row) => row.id === "annotation-spliceai"));
+});
+
+test("#2247: buildDataRows reports gnomAD state for each release and build", () => {
+  const vcf = "/fixtures/ref/downloads/gnomad_hg38.vcf.bgz";
+  const inventory: Inventory = {
+    status: {
+      referenceLibrary: { path: "/fixtures/ref", exists: true },
+      referenceGenomeLibrary: { available: true },
+      genomes: [],
+      annotations: { gnomad: { hg38: { installed: true, file: vcf }, hg19: { installed: false, file: "" } } },
+      gnomadReleases: {
+        "2.1.1": { hg38: { installed: true, file: vcf }, hg19: { installed: false, file: "" } },
+        "4.1": { hg38: { installed: false, file: "" } },
+      },
+      vepCache: { versions: [] },
+    },
+    listing: { genomes: [] },
+    removalAllowed: false,
+    downloadsAvailable: true,
+  };
+  const gnomad = buildDataRows(inventory, []).find((row) => row.id === "annotation-gnomad");
+  assert.equal(gnomad?.kind, "annotation");
+  assert.equal(gnomad.installedRelease, "2.1.1");
+  const states = (release: "2.1.1" | "4.1") => gnomad.releases?.[release].map((item) => [item.buildKey, item.state]);
+  assert.deepEqual(states("2.1.1"), [
+    ["hg38", "installed"],
+    ["hg19", "missing"],
+  ]);
+  assert.deepEqual(states("4.1"), [["hg38", "missing"]]);
 });

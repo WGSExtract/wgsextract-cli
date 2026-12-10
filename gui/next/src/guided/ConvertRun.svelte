@@ -2,6 +2,7 @@
   import type { Conversion, ConversionParameters } from "./convert.ts";
   import { message } from "../locale.ts";
   import {
+    conversionJobParams,
     isActive,
     readConversionStatus,
     runKey,
@@ -12,8 +13,7 @@
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
-  import type { Preflight as EstimateCheck } from "./preflight.svelte.ts";
+  import { usePreflight, type Preflight as EstimateCheck } from "./preflight.svelte.ts";
 
   let {
     input,
@@ -41,10 +41,20 @@
   let available = $state<"checking" | "ready" | "missing" | "error">();
   let check = $state(0);
   let checkingSubmission = $state(false);
-  let canRetry = $state(false);
+  let retrying = $state(false);
+  let retryFor = $state("");
   let recoveryMessage = $state("");
   const key = $derived(runKey(input, op));
   const submission = $derived(submissions.get(key));
+  const canRetry = $derived(submission?.state === "uncertain" && retryFor === submission.id);
+  const retryPreflight = usePreflight(
+    () => op,
+    () =>
+      canRetry && submission?.state === "uncertain" && available === "ready"
+        ? conversionJobParams(op, submission.params, submission.id)
+        : undefined
+  );
+  const activePreflight = $derived(canRetry ? retryPreflight : preflight);
   const jobId = $derived(submission?.state === "submitted" ? submission.id : undefined);
   const jobStatus = $derived(submission?.state === "submitted" ? submission.status : undefined);
   const active = $derived(Boolean(jobId) && isActive(jobStatus));
@@ -69,7 +79,7 @@
 
   async function submit(id: string, values: ConversionParameters, retrying = false) {
     const requestKey = key;
-    canRetry = false;
+    retryFor = "";
     recoveryMessage = "";
     submissions.set(requestKey, { state: "pending" });
     try {
@@ -80,7 +90,8 @@
         !retrying &&
         cause instanceof RequestError &&
         cause.code !== "job_id_in_use" &&
-        (cause.status < 500 || (cause.status === 503 && cause.code === "stopping"));
+        (cause.status < 500 ||
+          (cause.status === 503 && (cause.code === "stopping" || cause.code === "job_server_restarting")));
       submissions.set(
         requestKey,
         rejected ? { state: "rejected", code: cause.code } : { state: "uncertain", id, params: values }
@@ -96,25 +107,42 @@
     }
   }
 
-  function retrySubmission() {
-    if (canRetry && !checkingSubmission && submission?.state === "uncertain" && available === "ready") {
-      void submit(submission.id, submission.params, true);
+  async function retrySubmission() {
+    if (
+      retrying ||
+      !canRetry ||
+      checkingSubmission ||
+      submission?.state !== "uncertain" ||
+      available !== "ready" ||
+      !retryPreflight.ready
+    )
+      return;
+    const requestKey = key;
+    const attempt = submission;
+    retrying = true;
+    try {
+      if (!(await retryPreflight.verify())) return;
+      if (submissions.get(requestKey) !== attempt || available !== "ready") return;
+    } finally {
+      retrying = false;
     }
+    await submit(attempt.id, attempt.params, true);
   }
 
   async function checkSubmission() {
-    if (checkingSubmission || submission?.state !== "uncertain") return;
+    if (retrying || checkingSubmission || submission?.state !== "uncertain") return;
     const { id } = submission;
     const requestKey = key;
     checkingSubmission = true;
-    canRetry = false;
+    retryFor = "";
     recoveryMessage = "";
     try {
       const status = await readConversionStatus(id, AbortSignal.timeout(10_000));
       trackConversion(requestKey, id, status);
     } catch (error) {
-      canRetry = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
-      recoveryMessage = canRetry
+      const missing = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
+      retryFor = missing ? id : "";
+      recoveryMessage = missing
         ? "No job was found with this ID. A retry uses the original settings and won’t start a duplicate."
         : "Couldn’t check the submission. Try again.";
     } finally {
@@ -135,11 +163,15 @@
     {/if}
     {#if submission?.state === "uncertain"}
       <p role="alert">{message("next.ui.guided.convertRun.couldn-t-confirm-the-submission-check")}</p>
-      <button type="button" disabled={checkingSubmission} onclick={checkSubmission}>
+      <button type="button" disabled={checkingSubmission || retrying} onclick={checkSubmission}>
         {message("next.ui.guided.convertRun.check-submission")}
       </button>
       {#if recoveryMessage}<p role="status">{recoveryMessage}</p>{/if}
-      {#if canRetry}<button type="button" disabled={available !== "ready"} onclick={retrySubmission}>
+      {#if canRetry}<button
+          type="button"
+          disabled={retrying || available !== "ready" || !retryPreflight.ready}
+          onclick={() => void retrySubmission()}
+        >
           {message("next.ui.guided.convertRun.retry-this-submission")}
         </button>{/if}
     {:else if submission?.state === "rejected"}
@@ -149,6 +181,8 @@
         <p role="alert">{message("next.ui.guided.convertRun.the-workspace-is-busy-wait-for")}</p>
       {:else if submission.code === "stopping"}
         <p role="alert">{message("next.ui.guided.convertRun.the-server-is-stopping-try-again")}</p>
+      {:else if submission.code === "job_server_restarting"}
+        <p role="alert">{message("next.verify.errors.wgs-extract-is-applying-your-folder-changes")}</p>
       {:else if submission.code === "unknown_op"}
         <p role="alert">{message("next.ui.guided.convertRun.the-server-no-longer-offers-this")}</p>
       {:else}
@@ -157,7 +191,7 @@
     {/if}
   </div>
 {/if}
-<Preflight check={preflight} {op} part="notices" />
+<Preflight check={activePreflight} {op} part="notices" />
 <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
   <div class="guided-action-copy">
     <strong>{message("next.context.conversionFormat", { format })}</strong>
@@ -166,7 +200,6 @@
         ? message("next.context.conversionDestination", { folder: params.outdir })
         : message("next.context.conversionDefault")}
     </small>
-    {#if !locked}<EstimateSummary check={preflight} />{/if}
     {#if jobId}<small role="status">
         {statusText(jobStatus)} · <a href={jobLink(jobId)}>{message("next.ui.guided.convertRun.view-job")}</a>
       </small>{/if}
@@ -188,8 +221,9 @@
       </button>
     {:else if followUpLocked}
       <small role="status">{message("next.ui.guided.convertRun.finish-checking-the-previous-conversion-before")}</small>
-    {:else if !locked && available === "ready"}
-      {#if params}<Preflight check={preflight} {op} compact part="summary" />
+    {:else if (!locked || canRetry) && available === "ready"}
+      {#if canRetry}<Preflight check={activePreflight} {op} compact part="summary" />
+      {:else if params}<Preflight check={preflight} {op} compact part="summary" />
       {:else}<small>{message("next.ui.guided.convertRun.check-the-paths-and-settings-in")}</small>{/if}
     {/if}
   </div>

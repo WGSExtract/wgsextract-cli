@@ -27,6 +27,11 @@ from pathlib import Path
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api._specs.ancestry import AncestryRelateParams
 from wgsextract_cli.commands.ancestry import _relate_vcf
+from wgsextract_cli.commands.ancestry._dfasta_relate import (
+    dfasta_header_and_sample,
+    prepare_dfasta_somalier_vcf,
+    resolve_relate_reference,
+)
 from wgsextract_cli.core import sample_workspace, somalier_resources
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
@@ -41,11 +46,6 @@ from wgsextract_cli.core.pedigree import (
     read_pedigree,
     resolve_pedigree,
     somalier_pedigree,
-)
-from wgsextract_cli.core.raw.dfasta_ancestry import (
-    dfasta_header_and_sample,
-    prepare_dfasta_somalier_vcf,
-    resolve_relate_reference,
 )
 from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference_library

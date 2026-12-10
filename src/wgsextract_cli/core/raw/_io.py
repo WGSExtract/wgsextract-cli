@@ -11,8 +11,10 @@ import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, BinaryIO
+from typing import IO, TYPE_CHECKING, BinaryIO
 
+from wgsextract_cli.core.online_only import may_read
+from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -23,6 +25,9 @@ from .diploid_codes import (
     parse_fasta_header,
     parse_insertion_anchor,
 )
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 
 _WRAP_WIDTH = 80
 
@@ -305,10 +310,14 @@ def peek_dfna_header(
     fasta_path: str | Path, *, max_bytes: int = 8192
 ) -> FastaHeader | None:
     """Read the first ``>`` header line from a plain or gzipped ``.dfna`` file (bounded)."""
+    if not may_read(fasta_path):
+        return None
     try:
         with open_text_maybe_gz(fasta_path) as handle:
             chunk = handle.read(max_bytes)
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
         return None
     return _parse_first_header_chunk(chunk)
 
@@ -327,13 +336,22 @@ def peek_dfna_header_stream(
         else:
             raw = stream.read(max_bytes)
         chunk = raw.decode("utf-8", errors="replace")
-    except (OSError, EOFError, gzip.BadGzipFile, zlib.error, io.UnsupportedOperation):
+    except (
+        OSError,
+        EOFError,
+        gzip.BadGzipFile,
+        zlib.error,
+        io.UnsupportedOperation,
+    ) as error:
+        if dataless_read_refused(error):
+            raise
         return None
     finally:
         try:
             stream.seek(0)
-        except (OSError, io.UnsupportedOperation):
-            pass
+        except (OSError, io.UnsupportedOperation) as error:
+            if isinstance(error, OSError) and dataless_read_refused(error):
+                raise
     return _parse_first_header_chunk(chunk)
 
 
@@ -343,34 +361,36 @@ def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
     return dict(header.modifiers) if header is not None else {}
 
 
-def resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
-    """Resolve ``--ref`` for ``raw from-fasta`` using header ``[reference=...]`` when needed."""
-    from wgsextract_cli.core.ref_library.assets import input_stem, reference_genomes_dir
+def resolve_ref_for_dfna(
+    ref_arg: Path | None, input_fasta: str, *, probe: ReferenceProbe | None = None
+) -> str | None:
+    """Resolve ``--ref`` for dFASTA using the header's ``[reference=...]`` when needed."""
+    from wgsextract_cli.core.ref_library.assets import (
+        input_stem,
+        reference_fasta_candidates,
+        reference_genomes_dir,
+    )
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     if ref_arg is not None and ref_arg.is_file():
         return str(ref_arg)
     meta = peek_dfna_header_metadata(input_fasta) if Path(input_fasta).is_file() else {}
     ref_code = meta.get("reference", "").strip()
-    lib = ReferenceLibrary(ref_arg, None)
+    lib = ReferenceLibrary(ref_arg, None, probe=probe)
     if ref_code and lib.root and Path(lib.root).is_dir():
         ref_dir = Path(lib.root)
         genomes_dir = Path(reference_genomes_dir(ref_dir))
         search_dirs = list(dict.fromkeys([ref_dir, genomes_dir, ref_dir / "genomes"]))
         code_l = ref_code.lower()
         for folder in search_dirs:
-            if not folder.is_dir():
-                continue
-            for candidate in sorted(folder.iterdir()):
-                if not candidate.is_file():
-                    continue
-                low = candidate.name.lower()
+            for candidate in reference_fasta_candidates(folder, probe=probe):
+                low = Path(candidate).name.lower()
                 if not low.endswith(
                     (".fa", ".fa.gz", ".fna", ".fna.gz", ".fasta", ".fasta.gz")
                 ):
                     continue
                 if input_stem(candidate).lower() == code_l:
-                    return str(candidate)
+                    return candidate
     return lib.fasta
 
 

@@ -17,6 +17,11 @@ from wgsextract_cli.api._specs.mygenomes import (
     MyGenomesShowParams,
 )
 from wgsextract_cli.cli.registration.mygenomes import register as register
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
+from wgsextract_cli.core.genome_library import GenomeConfigChanged
 from wgsextract_cli.core.mygenomes.catalog import (
     SINGLETS_FOLDER,
     Entry,
@@ -36,7 +41,11 @@ from wgsextract_cli.core.mygenomes.plan import (
     set_primary,
 )
 from wgsextract_cli.core.mygenomes.scan import scan
-from wgsextract_cli.core.paths import is_cloud_offline_path, online_only_message
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline_path,
+    online_only_message,
+)
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -135,6 +144,21 @@ def _show_singlets(params: MyGenomesShowParams) -> None:
         human_output(f"  {row['tester']}: {row['path']}")
 
 
+def _report_walk(plan: dict[str, Any]) -> None:
+    """Say where the scan stopped early and how many links it skipped."""
+    if limited := plan.get("limited"):
+        human_output(
+            f"Stopped at the {limited['reason']} limit ({limited['limit']:,}); "
+            "scan the folders below it separately to find the rest."
+        )
+    if links := plan.get("skipped_links"):
+        human_output(
+            f"Skipped {links:,} symbolic link{'' if links == 1 else 's'}; "
+            "scan the folders they point to, or name the files, to include them."
+        )
+
+
+@without_dataless_materialization()
 def run_scan(params: MyGenomesScanParams) -> None:
     missing = [str(p) for p in params.paths if not p.exists()]
     if missing:
@@ -147,6 +171,7 @@ def run_scan(params: MyGenomesScanParams) -> None:
         origin_mode=params.origin_mode,  # type: ignore[arg-type]
     )
     current_result().set_details(plan)
+    _report_walk(plan)
     human_output(
         f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
         "Singlets proposed (nothing added yet):"
@@ -171,10 +196,15 @@ def _report_changes(done: list[dict[str, Any]]) -> None:
         human_output("Nothing new to add.")
 
 
+@without_dataless_materialization()
 def run_import(params: MyGenomesImportParams) -> None:
+    if is_cloud_offline_path(params.plan):
+        raise OnlineOnlyError(params.plan)
     try:
         plan = json.loads(params.plan.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
+        if dataless_read_refused(e):
+            raise OnlineOnlyError(params.plan) from e
         raise UsageError(f"Can't read the plan {params.plan}: {e}") from None
     if isinstance(plan, dict) and isinstance(plan.get("details"), dict):
         plan = plan["details"]  # a whole 'scan --json' result
@@ -183,6 +213,7 @@ def run_import(params: MyGenomesImportParams) -> None:
     _report_changes(apply_plan(plan, params.library))
 
 
+@without_dataless_materialization()
 def run_add(params: MyGenomesAddParams) -> None:
     if params.entry is not None:
         target = entry(params.entry, params.library)
@@ -231,6 +262,7 @@ def run_add(params: MyGenomesAddParams) -> None:
         proposals = [p for p in proposals if p["include"]]
     if params.name and len(proposals) == 1:
         proposals[0]["name"] = params.name
+    _report_walk(plan)
     _report_changes(apply_plan(plan, params.library))
 
 
@@ -282,6 +314,9 @@ def run_remove(params: MyGenomesRemoveParams) -> None:
 
 
 def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
+    """Mark the files ``--lab`` and ``--generated`` name on the entries that
+    hold them, unsaved, so a single entry is saved once with its other
+    changes."""
     lab: Origin = "lab"
     generated: Origin = "generated"
     marks = [(Path(p), lab) for p in params.lab or ()] + [
@@ -297,14 +332,31 @@ def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
         for path in paths:
             origin = next(o for p, o in marks if p == path)
             set_origin(target, path, origin, library)
-        target.save()
         changed.append(target)
     return changed
+
+
+def _save_testers(testers: list[Entry]) -> None:
+    """Save each Microarray Singlets tester's own catalog. One refused because
+    the app saved it meanwhile says which testers were already saved."""
+    saved: list[str] = []
+    for tester in testers:
+        try:
+            tester.save()
+        except GenomeConfigChanged as error:
+            if not saved:
+                raise
+            raise GenomeConfigChanged(
+                f"{error} The changes to {', '.join(saved)} were already saved; "
+                "running the same command again is safe."
+            ) from error
+        saved.append(tester.id)
 
 
 def run_set(params: MyGenomesSetParams) -> None:
     changed = _set_origins(params)
     if params.entry.strip("/") == SINGLETS_FOLDER:
+        _save_testers(changed)
         current_result().set_details(
             {"id": SINGLETS_FOLDER, "changed": [t.id for t in changed]}
         )

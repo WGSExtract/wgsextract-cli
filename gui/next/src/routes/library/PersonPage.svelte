@@ -263,6 +263,7 @@
 <header class="person-heading">
   <Avatar
     {person}
+    size={256}
     class="person-avatar"
     onDecodeError={(failed: boolean) => {
       photoDecodeFailed = failed;
@@ -334,7 +335,7 @@
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">
-    <Wrench size={19} aria-hidden="true" />
+    <Wrench size={18} aria-hidden="true" />
     <div>
       <strong>{text.reviewCount(fixes.length)}</strong>
       <span>
@@ -389,7 +390,7 @@
           </label>
         {/if}
         {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person)}>
-            <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
+            <Plus size={16} aria-hidden="true" />{text.addFor(person.name)}
           </a>{/if}
       </div>
       {#if originError}<p class="library-edit-error" role="alert">{originError}</p>{/if}
@@ -404,12 +405,13 @@
           {openViewer}
           {jobs}
           {work}
+          suppressProgressJobId={realign?.id}
           {showCoverage}
           manage={libraryManage}
           preferred={alignment}
         />
       {:else}
-        <div class="sheet sheet-pad person-empty">
+        <div class="person-empty">
           <p>{text.personNoFiles}</p>
           {#if edit}<a class="ui-button" href={addHref(person)}>
               <Plus size={16} aria-hidden="true" />{text.add}
@@ -459,7 +461,7 @@
       <section class="person-section">
         <div class="person-section-head">
           <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-          <a class="ui-button" data-size="small" href="/next/tools">{text.allTools}</a>
+          <a class="ui-button" data-size="small" href="/next/tasks">{text.allTools}</a>
         </div>
       </section>
     {/if}
@@ -518,11 +520,9 @@
     }
   }
   .person-empty {
-    min-height: 145px;
     display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 6px;
+    justify-items: start;
+    gap: var(--sp-2);
   }
   .person-empty p {
     margin: 0;

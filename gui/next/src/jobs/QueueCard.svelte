@@ -57,7 +57,7 @@
 </script>
 
 <article class="sheet-row" aria-label={jobLabel(title, inputs)}>
-  <JobIdentity people={subject.people} download={job.lane === "download"} />
+  <JobIdentity people={subject.people} download={job.lane === "download"} op={job.op} />
   <div class="sheet-row-main">
     <strong>{title}</strong>
     <JobSubline {job} {parent} {inputs} paths={subject.paths} person={subject.people[0]?.name} />

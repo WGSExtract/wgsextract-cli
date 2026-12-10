@@ -75,6 +75,9 @@ if [ -d .git ] || [ -f .git ]; then
     pixi run pre-commit install
     git config merge.generated.name "Keep generated references until regeneration"
     git config merge.generated.driver true
+    git config merge.builtin-strings.name "Merge BuiltinStrings by key"
+    # shellcheck disable=SC2016
+    git config merge.builtin-strings.driver 'pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py "%O" "%A" "%B"'
 fi
 
 step "Checking the CLI and its tools"

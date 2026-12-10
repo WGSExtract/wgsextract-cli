@@ -15,7 +15,7 @@ from wgsextract_cli.core.raw.reader import infer_dfasta_build
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .operations import PathGuard
-from .preflight_analysis_data import Asset
+from .preflight_analysis_data import Asset, check_analysis_data
 from .reference_probe import read_bounded_fai_lengths
 from .transport import Diagnostic
 
@@ -30,10 +30,10 @@ def check_dfasta(
     values: Mapping[str, Any],
     guard: PathGuard,
     prerequisites: set[Asset],
+    readiness: Any,
     *,
     make_diagnostic: Callable[..., Diagnostic],
     reference_check: Callable[..., list[Diagnostic]],
-    append_missing_data: Callable[..., None],
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     """Inspect a ``.dfna`` / ``.dfna.gz`` input cheaply without scanning sequences."""
     header_obj = peek_dfna_header(path)
@@ -126,10 +126,11 @@ def check_dfasta(
             build,
             params,
             guard,
+            readiness,
             required=True,
         )
         rows.extend(reference_rows)
         if any(row["code"] == "reference_unconfirmed" for row in reference_rows):
             prerequisites.add(Asset("Reference FASTA"))
-    append_missing_data(rows, name, field, params, values, build, prerequisites)
+    rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
     return rows, build, lengths

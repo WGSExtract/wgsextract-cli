@@ -30,7 +30,7 @@ const { values } = parseArgs({
 const cacheDir = values["cache-dir"] ? path.resolve(root, values["cache-dir"]) : undefined;
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
+if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 const guideOps = new Set([
   "/v1/ops/microarray",
@@ -117,17 +117,36 @@ if (values["warm-cache"]) {
   if (!stopping) process.exit(0);
 }
 
-let target = real?.target;
-if (!target) {
-  ({ server: mock } = createMockServer({
+async function listenMock(avoidPort) {
+  const options = {
     speed,
     formatResponse: formatToolResponse,
     prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined,
-  }));
-  mock.listen(0, "127.0.0.1");
-  await once(mock, "listening");
+  };
+  let candidate = createMockServer(options).server;
+  candidate.listen(0, "127.0.0.1");
+  await once(candidate, "listening");
+  if (avoidPort > 0 && candidate.address().port === avoidPort) {
+    // Keep the colliding socket open while binding a replacement so the OS assigns a distinct port (#2344).
+    const replacement = createMockServer(options).server;
+    try {
+      replacement.listen(0, "127.0.0.1");
+      await once(replacement, "listening");
+    } finally {
+      candidate.closeAllConnections();
+      await new Promise((resolve) => candidate.close(() => resolve()));
+    }
+    candidate = replacement;
+  }
+  return candidate;
+}
+
+let target = real?.target;
+if (!target) {
+  mock = await listenMock(port);
   target = `http://127.0.0.1:${mock.address().port}`;
 }
+let boundPort = port;
 try {
   vite = await createServer({
     root,
@@ -167,29 +186,35 @@ try {
                 (!real && (ops.test(route) || route === "/v1/system")));
             const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
             const guidedOperation = guideOps.has(route);
+            const serverAddress = server.httpServer?.address();
+            const activePort = typeof serverAddress === "object" && serverAddress ? serverAddress.port : boundPort;
             const guided =
               values["mock-guided"] &&
-              request.headers.host === `127.0.0.1:${port}` &&
+              request.headers.host === `127.0.0.1:${activePort}` &&
               ((request.method === "GET" && guidedOperation) ||
                 (request.method === "POST" &&
                   guidedOperation &&
-                  request.headers.origin === `http://127.0.0.1:${port}` &&
+                  request.headers.origin === `http://127.0.0.1:${activePort}` &&
                   request.headers["content-type"] === "application/json"));
             const mutation =
-              /^\/v1\/library\/(?:register|scan|import|folder-scan|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
+              /^\/v1\/library\/(?:register|scan|import|suggest|people(?:\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/(?:remove|primary))?)?|files\/(?:[a-f0-9]{64}\/(?:visibility|origin|person)|visibility|origin))$/.test(
                 request.url
               );
             const removableOutputs = /^\/v1\/library\/people\/[a-f0-9]{32}(?:[a-f0-9]{32})?\/removable-outputs$/.test(
               request.url
             );
+            const deepScan = /^\/v1\/library\/scan\/[a-f0-9]{32}$/.test(request.url);
             const libraryWrite =
               ((request.method === "POST" && mutation && request.headers["content-type"] === "application/json") ||
-                (request.method === "DELETE" && route === "/v1/library/suggest")) &&
+                (request.method === "DELETE" && (route === "/v1/library/suggest" || deepScan))) &&
               request.headers.origin === `http://${request.headers.host}`;
             const editing =
               values["library-edits"] &&
               ((request.method === "GET" &&
-                (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1" || removableOutputs)) ||
+                (route === "/v1/browse" ||
+                  request.url === "/v1/library?include_unlisted=1" ||
+                  removableOutputs ||
+                  deepScan)) ||
                 libraryWrite);
             if (
               (knownRead || editing || guided || mockEstimate || testJob) &&
@@ -218,7 +243,14 @@ try {
     },
   });
   await vite.listen();
-  if (!stopping) vite.printUrls();
+  const address = vite.httpServer?.address();
+  if (address && typeof address === "object") boundPort = address.port;
+  if (!stopping) {
+    vite.printUrls();
+    if (process.connected && typeof process.send === "function") {
+      process.send({ type: "ready", port: boundPort });
+    }
+  }
 } catch (error) {
   closeMock();
   await vite?.close().catch(() => {});

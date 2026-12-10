@@ -862,13 +862,13 @@ def test_2223_preflight_skips_online_only_input_bytes(
         submission = manager.prepare_submission(
             find("info"), {"input": str(bam), "outdir": str(tmp_path / "out")}, guard
         )
-        diagnostics, checked, _ = inspect_submission("info", submission, guard)
-        assert checked == {}
+        inspection = inspect_submission("info", submission, guard)
+        assert inspection.checked == {}
         assert any(
             d["code"] == "input_online_only"
             and d["severity"] == "warning"
             and online_only_message(bam) in d["message"]
-            for d in diagnostics
+            for d in inspection.diagnostics
         )
     finally:
         manager.shutdown()
@@ -1177,6 +1177,7 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     assert module.resolve_reference(str(bam), str(config)) == {
         "problem": "trackOnlineOnly",
         "fileName": "track.bam",
+        "onlineOnlyPaths": [str(bam)],
     }
     assert attempts == []
 
@@ -1189,5 +1190,6 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     assert module.resolve_reference(str(bam), str(config)) == {
         "problem": "trackOnlineOnly",
         "fileName": "track.bam.bai",
+        "onlineOnlyPaths": [str(bai)],
     }
     assert attempts == []

@@ -283,7 +283,6 @@
     "tests/test_prepared_input_identity.py": [7.201, 17],
     "tests/test_progress.py": [6.823, 13],
     "tests/test_publish_native_release.py": [0.33, 5],
-    "tests/test_python_size.py": [18.981, 24],
     "tests/test_qc_ancestry.py": [46.954, 12],
     "tests/test_qc_commands.py": [42.315, 29],
     "tests/test_qc_roh.py": [17.445, 24],

@@ -10,6 +10,8 @@
     microarrayMatrixSections,
     normalizeFormatKey,
     presetSelection,
+    recommendedMicroarraySummary,
+    combinedKitOmission,
     type FormatPreset,
   } from "./microarray-formats.ts";
   import {
@@ -20,6 +22,7 @@
 
   let {
     selected,
+    retainsCombinedKit,
     onchange,
     disabled = false,
     id = "microarray-formats",
@@ -33,6 +36,7 @@
     resources,
   }: {
     selected: readonly string[];
+    retainsCombinedKit?: boolean;
     onchange: (next: string[]) => void;
     disabled?: boolean;
     id?: string;
@@ -51,6 +55,9 @@
   const aadr2mInstalled = $derived(activeResources.aadr2mInstalled);
   const sections = $derived(microarrayMatrixSections());
   const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
+  const omissionNote = $derived(
+    combinedKitOmission(filterEnabledFormats(selected, { aadr2mInstalled }), retainsCombinedKit)
+  );
   const firstFormatId = microarrayFormatSpecs[0].id;
 
   function applyPreset(preset: FormatPreset) {
@@ -78,12 +85,12 @@
         {message("next.ui.guided.dnaTest.select-none")}
       </button>
     </div>
-    <small class="matrix-recommended-note">{message("next.ui.guided.dnaTest.recommended-summary")}</small>
+    <small class="matrix-recommended-note">{recommendedMicroarraySummary()}</small>
   </div>
 
   <div class="sheet format-categories">
     {#each sections as category (category.id)}
-      <section class="format-category" aria-labelledby={`${id}-cat-${category.id}`}>
+      <div class="format-category" role="group" aria-labelledby={`${id}-cat-${category.id}`}>
         <header class="category-header">
           <strong id={`${id}-cat-${category.id}`}>{category.label}</strong>
           {#if category.description}<small>{category.description}</small>{/if}
@@ -103,7 +110,7 @@
                   {@const recommended = "recommended" in format && format.recommended === true}
                   {@const footnote = "footnote" in format ? format.footnote : undefined}
                   {@const checkboxDescribedBy =
-                    [footnote ? `${id}-${footnote}` : undefined, unavailable ? `${id}-aadr-2m-missing` : undefined]
+                    [footnote ? `${id}-${footnote}` : undefined, unavailable ? `${id}-aadr-2m-unavailable` : undefined]
                       .filter(Boolean)
                       .join(" ") || undefined}
                   <label
@@ -137,20 +144,40 @@
             </div>
           {/each}
         </div>
+        {#if category.id === "combined" && omissionNote}
+          <p class="combined-kit-note">{omissionNote}</p>
+        {/if}
         {#if category.id === "reich"}
           <div class="aadr-panel-bar">
-            {#if aadr2mInstalled}
+            {#if activeResources.refreshFailed}
+              <div class="aadr-panel-copy">
+                <p id={`${id}-aadr-2m-unavailable`} class="aadr-error" role="alert">
+                  {message("next.data.dna-test.aadr-2m-check-failed")}
+                </p>
+                <div class="aadr-panel-actions">
+                  <button
+                    type="button"
+                    class="ui-button"
+                    data-size="small"
+                    disabled={activeResources.refreshing}
+                    onclick={() => void activeResources.refresh()}
+                  >
+                    {message("next.ui.guided.dnaTest.try-again")}
+                  </button>
+                </div>
+              </div>
+            {:else if aadr2mInstalled}
               <small>{message("next.ui.guided.dnaTest.aadr-2m-installed")}</small>
             {:else}
               <div class="aadr-panel-copy">
-                <small id={`${id}-aadr-2m-missing`}>{message("next.ui.guided.dnaTest.aadr-2m-missing")}</small>
+                <small id={`${id}-aadr-2m-unavailable`}>{message("next.ui.guided.dnaTest.aadr-2m-missing")}</small>
                 <div class="aadr-panel-actions">
                   {#if activeResources.downloadsAvailable}
                     <button
                       type="button"
                       class="ui-button"
                       data-size="small"
-                      disabled={disabled || activeResources.reviewing}
+                      disabled={activeResources.reviewing}
                       onclick={() => void activeResources.reviewAadr()}
                     >
                       {message("next.ui.guided.dnaTest.install-aadr-2m")}
@@ -179,7 +206,7 @@
             {/if}
           </div>
         {/if}
-      </section>
+      </div>
     {/each}
     {#if editList}
       <details class="other-choices">
@@ -201,9 +228,10 @@
 
   <p class="matrix-footnotes">
     {message("next.ui.guided.dnaTest.build-footnotes")}
+    <span aria-hidden="true">*</span> <span id={`${id}-build36`}>{message("next.ui.guided.dnaTest.build-36")}</span>.
+    <span aria-hidden="true">†</span> <span id={`${id}-build38`}>{message("next.ui.guided.dnaTest.build-38")}</span>.
+    {message("next.ui.guided.dnaTest.build-omitted")}
   </p>
-  <span id={`${id}-build36`} hidden>Build 36 (NCBI36)</span>
-  <span id={`${id}-build38`} hidden>Build 38 (GRCh38)</span>
 
   {#if activeResources.targetsMissing}
     <p class="matrix-readiness" role="status">
@@ -378,6 +406,10 @@
     margin-top: 6px;
     width: 100%;
   }
+  .combined-kit-note {
+    padding: 0 14px 8px;
+  }
+  .combined-kit-note,
   .matrix-footnotes,
   .matrix-readiness {
     margin: 0;

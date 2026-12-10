@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { resolveAppRoute } from "../src/app-routing.ts";
-import { toolHrefFor } from "../src/routes/library/model.ts";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 import { dependencyTarget } from "../src/settings/dependency-route.ts";
 import { sha256Hex } from "../src/sha256.ts";
 import {
+  buildKeyMap,
+  buildSuffixMap,
   clearJobIdCache,
   entitySlug,
   extractSuffix,
   fileSlug,
   findBySlug,
+  formatEntitySlug,
   idKey,
   idSuffix,
   isShortJobSlug,
@@ -19,6 +22,8 @@ import {
   resolveBySlug,
   resolveJob,
   resolveJobId,
+  resolveJobRoute,
+  resolveManyBySlug,
   shortJobId,
   slugifyName,
 } from "../src/slugs.ts";
@@ -29,6 +34,7 @@ import {
   jobLinkSlug,
   parseRoute,
   personLinkSlug,
+  routeFileKeys,
   routeFromLocation,
   routeHref,
   setUseNamesInLinks,
@@ -201,15 +207,106 @@ test("#2190: shortJobId extends colliding UUIDs and resolveJob rejects ambiguous
   assert.deepEqual(resolveJob(uuid1, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid1 });
   assert.deepEqual(resolveJob(uuid2, [{ id: uuid1 }, { id: uuid2 }]), { status: "matched", id: uuid2 });
 
-  // UUIDs diverging at char 9 extend to 9-char unique hex prefixes.
+  // UUIDs diverging at char 9 extend to 9-char unique hex prefixes; while uuid2 stays cached, "550e8400e" is still ambiguous.
   assert.equal(shortJobId(uuid1, [uuid1, uuid3]), "550e8400e");
   assert.equal(shortJobId(uuid3, [uuid1, uuid3]), "550e8400a");
   assert.equal(isShortJobSlug("550e8400e"), true);
+  assert.deepEqual(resolveJob("550e8400e", [{ id: uuid1 }, { id: uuid3 }]), { status: "ambiguous" });
+  assert.deepEqual(resolveJob("550e8400a", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid3 });
+  clearJobIdCache();
   assert.deepEqual(resolveJob("550e8400e", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid1 });
   assert.deepEqual(resolveJob("550e8400a", [{ id: uuid1 }, { id: uuid3 }]), { status: "matched", id: uuid3 });
 });
 
-test("#2190: privacy-off canonicalization strips names from tools, add-person, file assignment, ?source= and ?from=", (t) => {
+test("#2279: resolveJob checks the union of listed and cached job IDs", (t) => {
+  t.after(() => {
+    clearJobIdCache();
+    syncRouteJobs([]);
+  });
+  clearJobIdCache();
+  const cachedId = "12345678-abcd-41d4-a716-446655440000";
+  const listedId = "12345678-dead-41d4-a716-446655440000";
+  const otherId = "99999999-aaaa-41d4-a716-446655440000";
+  const fullHexId = "12345678abcd41d4a716446655440001";
+
+  // 1. Unique match from listed snapshot alone.
+  assert.deepEqual(resolveJob("12345678", [{ id: listedId }]), { status: "matched", id: listedId });
+
+  // 2. Cached-only match (snapshot is empty or only contains unrelated jobs).
+  rememberShortJobId(cachedId);
+  assert.deepEqual(resolveJob("12345678", []), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob("12345678", [{ id: otherId }]), { status: "matched", id: cachedId });
+  assert.equal(resolveJobId("12345678", [{ id: otherId }]), cachedId);
+
+  // Same full ID in both listed and cache is deduplicated and still a unique match.
+  assert.deepEqual(resolveJob("12345678", [{ id: cachedId }]), { status: "matched", id: cachedId });
+
+  // 3. Listed-vs-cached collision MUST fail as ambiguous instead of opening the listed job.
+  assert.deepEqual(resolveJob("12345678", [{ id: listedId }]), { status: "ambiguous" });
+  assert.equal(resolveJobId("12345678", [{ id: listedId }]), undefined);
+  assert.deepEqual(resolveJobRoute("12345678", [{ id: listedId }], true), { status: "ambiguous" });
+
+  // Extended prefix disambiguates across the listed-vs-cached union.
+  assert.deepEqual(resolveJob("12345678a", [{ id: listedId }]), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob("12345678d", [{ id: listedId }]), { status: "matched", id: listedId });
+
+  // 4. Full IDs (UUID or 32-char hex) still resolve uniquely even alongside colliding peers.
+  assert.deepEqual(resolveJob(cachedId, [{ id: listedId }]), { status: "matched", id: cachedId });
+  assert.deepEqual(resolveJob(listedId, [{ id: listedId }]), { status: "matched", id: listedId });
+  assert.deepEqual(resolveJob(fullHexId, [{ id: listedId }, { id: fullHexId }]), {
+    status: "matched",
+    id: fullHexId,
+  });
+  assert.deepEqual(resolveJobRoute(cachedId, [{ id: listedId }], false), { status: "matched", id: cachedId });
+
+  // Before the initial Jobs snapshot arrives, a short prefix waits instead of prematurely opening a cached ID.
+  assert.deepEqual(resolveJobRoute("12345678", [], false), { status: "resolving" });
+  const pendingAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [],
+    jobsUpdated: undefined,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(pendingAppRoute.jobResolving, true);
+  assert.equal(pendingAppRoute.jobId, undefined);
+  assert.equal(pendingAppRoute.jobAmbiguous, false);
+
+  // Once the snapshot arrives with a colliding listed ID, Jobs route fails as ambiguous.
+  const collidingAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [{ id: listedId } as never],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(collidingAppRoute.jobAmbiguous, true);
+  assert.equal(collidingAppRoute.jobId, undefined);
+  assert.equal(collidingAppRoute.jobResolving, false);
+
+  // Once the snapshot arrives without a colliding listed ID, cached-only short ID resolves cleanly.
+  const cachedOnlyAppRoute = resolveAppRoute({
+    route: "jobs/12345678",
+    parsed: parseRoute("jobs/12345678"),
+    people: [],
+    unassigned: [],
+    jobs: [{ id: otherId } as never],
+    jobsUpdated: 1,
+    adding: false,
+    toolSettings: false,
+  });
+  assert.equal(cachedOnlyAppRoute.jobAmbiguous, false);
+  assert.equal(cachedOnlyAppRoute.jobResolving, false);
+  assert.equal(cachedOnlyAppRoute.jobId, cachedId);
+});
+
+test("#2190: privacy-off canonicalization strips names from tasks, add-person, file assignment, ?source= and ?from=", (t) => {
   t.after(() => {
     setUseNamesInLinks(true);
     syncRouteEntities([], []);
@@ -249,20 +346,20 @@ test("#2190: privacy-off canonicalization strips names from tools, add-person, f
 
   const entities = { people: [person], unassigned: [unassignedFile] };
 
-  // Tool route with person, file, ?op= and ?source=
-  const namedTool = `tools/call-variants/${namedPerson}/${namedFile}?op=vcf%2Fcall&source=${namedFile}&source=${namedUnassigned}`;
+  // Task route with person, file, ?op= and ?source=
+  const namedTool = `task/variants/${namedPerson}/${namedFile}?op=vcf%2Fcall&source=${namedFile}&source=${namedUnassigned}`;
   const canonicalTool = canonicalizeRoute(namedTool, entities);
   assert.equal(
     canonicalTool,
-    `tools/call-variants/${opaquePerson}/${opaqueFile}?op=vcf%2Fcall&source=${opaqueFile}&source=${opaqueUnassigned}`
+    `task/variants/${opaquePerson}/${opaqueFile}?op=vcf%2Fcall&source=${opaqueFile}&source=${opaqueUnassigned}`
   );
   assert.equal(canonicalTool?.toLowerCase().includes("minoo"), false);
   assert.equal(canonicalTool?.toLowerCase().includes("unassigned-reads"), false);
 
-  // Unassigned tool route
+  // Unassigned task route
   assert.equal(
-    canonicalizeRoute(`tools/file-info/unassigned/${namedUnassigned}`, entities),
-    `tools/file-info/unassigned/${opaqueUnassigned}`
+    canonicalizeRoute(`task/check/unassigned/${namedUnassigned}`, entities),
+    `task/check/unassigned/${opaqueUnassigned}`
   );
 
   // Add-person and file-assignment routes
@@ -271,16 +368,16 @@ test("#2190: privacy-off canonicalization strips names from tools, add-person, f
 
   // Dependency route ?from= canonicalization (and dependencyTarget)
   assert.ok(canonicalTool);
-  const namedDependency = `tools/programs?tool=freebayes&from=${encodeURIComponent(namedTool)}`;
+  const namedDependency = `programs?tool=freebayes&from=${encodeURIComponent(namedTool)}`;
   const canonicalDependency = canonicalizeRoute(namedDependency, entities);
-  assert.equal(canonicalDependency, `tools/programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
+  assert.equal(canonicalDependency, `programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
   assert.equal(canonicalDependency?.toLowerCase().includes("minoo"), false);
 
   const target = dependencyTarget(
     { code: "tool_missing", severity: "error", tool: "freebayes", message: "missing" },
     namedTool
   );
-  assert.equal(target?.href, `/next/tools/programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
+  assert.equal(target?.href, `/next/programs?tool=freebayes&from=${encodeURIComponent(canonicalTool)}`);
 
   // resolveAppRoute returns canonicalHref and canonicalDependencyFrom for dependency routes
   const resolved = resolveAppRoute({
@@ -316,34 +413,36 @@ test("#2190: privacy-off canonicalization rewrites unresolved person/file segmen
   // With names on, unresolved segments are left untouched.
   setUseNamesInLinks(true);
   assert.equal(canonicalizeRoute("people/deleted-person-abc123", entities), undefined);
-  assert.equal(canonicalizeRoute("ancestry/deleted-person-abc123/deleted-file-def456", entities), undefined);
-  assert.equal(canonicalizeRoute("tools/call-variants/deleted-person-abc123/deleted-file-def456", entities), undefined);
+  assert.equal(canonicalizeRoute("task/haplogroups/deleted-person-abc123/deleted-file-def456", entities), undefined);
+  assert.equal(canonicalizeRoute("task/variants/deleted-person-abc123/deleted-file-def456", entities), undefined);
 
   // With names off, unresolved named segments are stripped to their suffix.
   setUseNamesInLinks(false);
   assert.equal(canonicalizeRoute("people/deleted-person-abc123", entities), "people/abc123");
   assert.equal(canonicalizeRoute("people/abc123", entities), undefined);
   assert.equal(
-    canonicalizeRoute("ancestry/deleted-person-abc123/deleted-file-def456", entities),
-    "ancestry/abc123/def456"
+    canonicalizeRoute("task/haplogroups/deleted-person-abc123/deleted-file-def456", entities),
+    "task/haplogroups/abc123/def456"
   );
   assert.equal(
-    canonicalizeRoute(`convert/minoo-bassari-${minooSuf}/deleted-file-def456`, entities),
-    `convert/${minooSuf}/def456`
+    canonicalizeRoute(`task/convert/minoo-bassari-${minooSuf}/deleted-file-def456`, entities),
+    `task/convert/${minooSuf}/def456`
   );
-  assert.equal(canonicalizeRoute("dna-test/deleted-person-abc123", entities), "dna-test/abc123");
+  assert.equal(canonicalizeRoute("task/microarray/deleted-person-abc123", entities), "task/microarray/abc123");
+  assert.equal(canonicalizeRoute("tasks/deleted-person-abc123", entities), "tasks/abc123");
+  assert.equal(canonicalizeRoute("gene/deleted-person-abc123/deleted-file-def456", entities), "gene/abc123/def456");
   assert.equal(canonicalizeRoute("add/deleted-person-abc123", entities), "add/abc123");
   assert.equal(canonicalizeRoute("add/file/deleted-file-def456", entities), "add/file/def456");
   assert.equal(
-    canonicalizeRoute("tools/file-info/unassigned/deleted-file-def456", entities),
-    "tools/file-info/unassigned/def456"
+    canonicalizeRoute("task/check/unassigned/deleted-file-def456", entities),
+    "task/check/unassigned/def456"
   );
   assert.equal(
     canonicalizeRoute(
-      "tools/call-variants/deleted-person-abc123/deleted-file-def456?op=vcf%2Fcall&source=deleted-src-ghi789",
+      "task/variants/deleted-person-abc123/deleted-file-def456?op=vcf%2Fcall&source=deleted-src-ghi789",
       entities
     ),
-    "tools/call-variants/abc123/def456?op=vcf%2Fcall&source=ghi789"
+    "task/variants/abc123/def456?op=vcf%2Fcall&source=ghi789"
   );
 });
 
@@ -392,7 +491,8 @@ test("#2190: unknown top-level path /next/foo falls back safely to Library", () 
   assert.equal(parsed.isLibrary, false);
   assert.equal(parsed.personSlug, undefined);
   assert.equal(parsed.jobsRoute, false);
-  assert.equal(parsed.tools, false);
+  assert.equal(parsed.task, undefined);
+  assert.equal(parsed.tasks, undefined);
   assert.equal(parsed.settings, false);
   assert.equal(parsed.access, null);
   const resolved = resolveAppRoute({
@@ -409,18 +509,18 @@ test("#2190: unknown top-level path /next/foo falls back safely to Library", () 
   assert.equal(resolved.canonicalHref, undefined);
 });
 
-test("#2190: toolHrefFor preserves unresolved path segments verbatim without double-hashing", () => {
+test("#2301: toolTaskHref preserves unresolved path segments verbatim without double-hashing", () => {
   assert.equal(
-    toolHrefFor("deepvariant", {
+    toolTaskHref("deepvariant", {
       personSegment: "minoo-bassari-abc123",
       fileSegment: "minoo-30x-cram-def456",
       op: "vcf/deepvariant",
     }),
-    "/next/tools/deepvariant/minoo-bassari-abc123/minoo-30x-cram-def456?op=vcf%2Fdeepvariant"
+    "/next/task/variants/minoo-bassari-abc123/minoo-30x-cram-def456?tool=deepvariant&op=vcf%2Fdeepvariant"
   );
   assert.equal(
-    toolHrefFor("file-info", { fileSegment: "reads-def456" }),
-    "/next/tools/file-info/unassigned/reads-def456"
+    toolTaskHref("file-info", { fileSegment: "reads-def456" }),
+    "/next/task/check/unassigned/reads-def456?tool=file-info"
   );
 });
 
@@ -430,42 +530,45 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(routeHref("library"), "/next/library");
   assert.equal(routeHref("people/minoo-bassari-8dsaf2"), "/next/people/minoo-bassari-8dsaf2");
   assert.equal(
-    routeHref("tools/sort-index/minoo-bassari-8dsaf2", new URLSearchParams({ op: "reads/index" })),
-    "/next/tools/sort-index/minoo-bassari-8dsaf2?op=reads%2Findex"
+    routeHref("task/check/minoo-bassari-8dsaf2", new URLSearchParams({ op: "reads/index" })),
+    "/next/task/check/minoo-bassari-8dsaf2?op=reads%2Findex"
   );
 
   assert.equal(routeFromLocation("/next"), "");
   assert.equal(routeFromLocation("/next/"), "");
   assert.equal(routeFromLocation("/next/library"), "library");
   assert.equal(routeFromLocation("/next/people/minoo-8dsaf2"), "people/minoo-8dsaf2");
-  assert.equal(routeFromLocation("/next/tools/call-variants", "?op=vcf%2Fcall"), "tools/call-variants?op=vcf%2Fcall");
+  assert.equal(routeFromLocation("/next/task/variants", "?op=vcf%2Fcall"), "task/variants?op=vcf%2Fcall");
 
   assert.equal(parseRoute("").isLibrary, true);
   assert.equal(parseRoute("library").isLibrary, false);
   assert.equal(parseRoute("people/minoo-8dsaf2").personSlug, "minoo-8dsaf2");
-  assert.deepEqual(parseRoute("ancestry/minoo-8dsaf2/sample-4k9p2a").ancestry, {
+  assert.deepEqual(parseRoute("tasks").tasks, { personSlug: undefined });
+  assert.deepEqual(parseRoute("tasks/minoo-8dsaf2").tasks, { personSlug: "minoo-8dsaf2" });
+  assert.deepEqual(parseRoute("task/haplogroups/minoo-8dsaf2/sample-4k9p2a").task, {
+    id: "haplogroups",
     personSlug: "minoo-8dsaf2",
     fileSlug: "sample-4k9p2a",
   });
-  assert.deepEqual(parseRoute("convert/minoo-8dsaf2").convert, {
+  assert.deepEqual(parseRoute("task/convert/minoo-8dsaf2").task, {
+    id: "convert",
     personSlug: "minoo-8dsaf2",
     fileSlug: undefined,
   });
-  assert.deepEqual(parseRoute("dna-test/minoo-8dsaf2").dnaTest, { personSlug: "minoo-8dsaf2" });
+  assert.equal(parseRoute("task").task, undefined);
+  assert.deepEqual(parseRoute("gene/minoo-8dsaf2").gene, { personSlug: "minoo-8dsaf2", fileSlug: undefined });
   assert.equal(parseRoute("add/minoo-8dsaf2").addPersonSlug, "minoo-8dsaf2");
   assert.equal(parseRoute("add/file/reads-4k9p2a").assignFileSlug, "reads-4k9p2a");
   assert.equal(parseRoute("jobs/550e8400").jobSlug, "550e8400");
   assert.equal(parseRoute("jobs/550e8400").jobsRoute, true);
   assert.equal(parseRoute("states").statesRoute, true);
   assert.equal(parseRoute("settings/network").settings, true);
-  assert.equal(parseRoute("tools/programs").tools, false);
+  assert.equal(parseRoute("programs").task, undefined);
 
-  const tool = parseRoute("tools/call-variants/minoo-8dsaf2/cram-4k9p2a?op=vcf%2Fcall");
-  assert.equal(tool.tools, true);
-  assert.equal(tool.toolSlug, "call-variants");
-  assert.equal(tool.toolPersonSlug, "minoo-8dsaf2");
-  assert.equal(tool.toolFileSlug, "cram-4k9p2a");
-  assert.equal(tool.query.get("op"), "vcf/call");
+  const task = parseRoute("task/variants/minoo-8dsaf2/cram-4k9p2a?tool=deepvariant&op=vcf%2Fdeepvariant");
+  assert.deepEqual(task.task, { id: "variants", personSlug: "minoo-8dsaf2", fileSlug: "cram-4k9p2a" });
+  assert.equal(task.query.get("tool"), "deepvariant");
+  assert.equal(task.query.get("op"), "vcf/deepvariant");
 
   assert.equal(isInternalNextHref("/next/jobs"), true);
   assert.equal(isInternalNextHref("/next/assets/index.js"), false);
@@ -511,4 +614,64 @@ test("#2190: syncRouteEntities precomputes unique suffixes beyond the 2048 fallb
   assert.equal(seen.size, people.length);
   assert.equal(fileLinkSlug(people[0].files[0]), idSuffix(people[0].files[0].id));
   assert.equal(fileLinkSlug(people[2199].files[0]), idSuffix(people[2199].files[0].id));
+});
+
+test("#2279: multi-source lookups reuse one precomputed file-key map instead of rehashing per source", (t) => {
+  t.after(() => {
+    setUseNamesInLinks(true);
+    syncRouteEntities([], []);
+  });
+  // Exceed the 2,048-entry fallback keyCache so per-source scanning would thrash without a shared map.
+  const files = Array.from({ length: 2200 }, (_, i) => ({
+    id: `tool-source-file-${i}`,
+    name: `sample-${i}.vcf.gz`,
+  }));
+  const expectedKeys = buildKeyMap(files.map((entry) => entry.id));
+  const expectedSuffixes = buildSuffixMap(expectedKeys);
+  const targets = [files[0], files[733], files[1500], files[2199]];
+  const sourceSlugs = targets.map((entry) => formatEntitySlug(expectedSuffixes.get(entry.id) ?? "", entry.name, true));
+
+  let hashCalls = 0;
+  const countingHash = (value: string) => {
+    hashCalls += 1;
+    return sha256Hex(value);
+  };
+
+  // Without a prior routing map, resolving N=4 sources hashes each file once, not N times.
+  const coldResults = resolveManyBySlug(files, sourceSlugs, undefined, countingHash);
+  assert.equal(hashCalls, files.length);
+  assert.deepEqual(
+    coldResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    targets.map((entry) => entry.id)
+  );
+
+  // With the shared routing map synced, multi-source resolution performs zero extra hashes.
+  syncRouteEntities([{ id: "large-owner", name: "Large Owner", files }], []);
+  hashCalls = 0;
+  const syncedResults = resolveManyBySlug(files, sourceSlugs, routeFileKeys(), countingHash);
+  assert.equal(hashCalls, 0);
+  assert.deepEqual(
+    syncedResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    targets.map((entry) => entry.id)
+  );
+
+  // Adding one unsynced file reuses the routing map for existing files and hashes only the new file.
+  const added = { id: "tool-source-file-added", name: "added.vcf.gz" };
+  const addedSlug = formatEntitySlug(
+    buildSuffixMap(buildKeyMap([...files.map((entry) => entry.id), added.id], expectedKeys)).get(added.id) ?? "",
+    added.name,
+    true
+  );
+  hashCalls = 0;
+  const partialResults = resolveManyBySlug(
+    [...files, added],
+    [...sourceSlugs, addedSlug],
+    routeFileKeys(),
+    countingHash
+  );
+  assert.equal(hashCalls, 1);
+  assert.deepEqual(
+    partialResults.map(({ lookup }) => (lookup.status === "matched" ? lookup.item.id : undefined)),
+    [...targets.map((entry) => entry.id), added.id]
+  );
 });

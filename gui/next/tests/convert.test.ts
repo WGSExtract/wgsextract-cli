@@ -2,14 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversionChoices, convertRequest, outputParent, runFolder } from "../src/guided/convert.ts";
 import {
+  canRetryMove,
   keepFollowUpVisible,
+  moveOp,
   readEvidence,
   readRecovery,
   recoveryLocation,
+  submitFollowUp,
+  verifyOp,
   visiblePath,
   type FollowUp,
   type FollowUpJob,
 } from "../src/guided/verification.ts";
+import { followUpError } from "../src/guided/verification-copy.ts";
 
 test("guided Convert switches from CRAM to BAM without passing CRAM-only settings", () => {
   const input = "/samples/fixture.cram";
@@ -104,4 +109,41 @@ test("guided Convert keeps ambiguous moves visible but unlocks conversion after 
 test("confirming a move preserves significant spaces and distinguishes file paths with invisible controls", () => {
   assert.equal(visiblePath("/data/Sample  A.bam"), "/data/Sample  A.bam");
   assert.equal(visiblePath("/data/Sample\nA\u202E.bam"), '"/data/Sample\\nA\\u{202e}.bam"');
+});
+
+test("#2254: submitFollowUp treats pre-admission 503 job_server_restarting as refused and retryable", async (t) => {
+  const previousFetch = globalThis.fetch;
+  const previousWindow = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { __GFC_API_TOKEN__: "unit-test-token" },
+  });
+  const responseStatus = 503;
+  let responseCode = "job_server_restarting";
+  globalThis.fetch = () =>
+    Promise.resolve(
+      Response.json(
+        { error: { code: responseCode, message: "Applying folder permissions; please retry." } },
+        { status: responseStatus }
+      )
+    );
+  t.after(() => {
+    globalThis.fetch = previousFetch;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
+  });
+
+  const verifyRefused = await submitFollowUp(verifyOp, "convert-1", "verify-1");
+  assert.deepEqual(verifyRefused, { state: "refused", code: "job_server_restarting" });
+  assert.equal(keepFollowUpVisible("convert-1", new Map([["bam/verify-conversion:convert-1", verifyRefused]])), false);
+  assert.match(followUpError(verifyOp, verifyRefused.code), /folder changes/i);
+
+  const moveRefused = await submitFollowUp(moveOp, "verify-1", "move-1");
+  assert.deepEqual(moveRefused, { state: "refused", code: "job_server_restarting" });
+  assert.equal(canRetryMove(moveRefused), true);
+  assert.match(followUpError(moveOp, moveRefused.code), /folder changes/i);
+
+  // Unknown 503 errors still fall back to tracking so an admitted job is never resent.
+  responseCode = "unexpected_503";
+  assert.deepEqual(await submitFollowUp(verifyOp, "convert-1", "verify-2"), { state: "tracking", id: "verify-2" });
+  assert.equal(canRetryMove({ state: "refused", code: "stopping" }), false);
 });

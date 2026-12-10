@@ -13,6 +13,7 @@ import {
   alignmentFormat,
   tableFormat,
   region,
+  svRegion,
   panelRegion,
   ref,
   targetReference,
@@ -77,7 +78,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
           ),
         ],
       },
-      region,
+      svRegion,
       segments(
         "reference_evidence",
         "next.data.recipe.small-variant-output",
@@ -792,7 +793,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.vcf-sv.output",
     "next.data.run.vcf-sv.lesson",
     "caller",
-    region,
+    svRegion,
     "tandem_repeats"
   ),
   "vcf/sv-freq": recipe(

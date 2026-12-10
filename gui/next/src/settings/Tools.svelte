@@ -195,10 +195,9 @@
       {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
       {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
-        <th scope="row" aria-label={tool.group === "mandatory" ? `${tool.name} ${t.mandatory}` : tool.name}>
+        <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
-            {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
@@ -252,7 +251,7 @@
       </tr>
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
-    <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
+    <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
     <section class="utility-section" aria-labelledby="tool-inventory-title">
       <TableControls
         bind:query

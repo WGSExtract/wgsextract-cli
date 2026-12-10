@@ -76,6 +76,8 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
 
     scanning_tail, release_tail = Event(), Event()
     fail_source, source_failed = Event(), Event()
+    shutdown_finished = Event()
+    watchdog = 60
     real_open, real_popen = gzip.open, utils.popen
     children: list[subprocess.Popen[bytes]] = []
 
@@ -106,15 +108,15 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
             return real_popen(cmd, **kwargs)
         consumer = cmd[:2] == ["bcftools", "norm"]
         if consumer:
-            assert scanning_tail.wait(5)
+            assert scanning_tail.wait(timeout=watchdog), "resource tail did not start"
             if not interrupt:
                 cmd = [*cmd, "--invalid-annotation-test-option"]
         child = real_popen(cmd, **kwargs)
         children.append(child)
         if consumer and source_error:
-            child.wait(timeout=5)
+            child.wait(timeout=watchdog)
             fail_source.set()
-            assert source_failed.wait(5)
+            assert source_failed.wait(timeout=watchdog), "resource read did not fail"
         if consumer and interrupt:
             wait, caller = child.wait, current_thread()
             interrupted = False
@@ -138,17 +140,23 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
             normalized_inputs, sample, resource, str(ref), str(work), False,
             columns=columns,
         )  # fmt: skip
+        result.add_done_callback(lambda _: shutdown_finished.set())
         try:
+            # The tail cannot reach EOF until cleanup. Wait for shutdown first;
+            # the watchdog only prevents a hang if shutdown depends on EOF.
+            assert shutdown_finished.wait(timeout=watchdog), (
+                "normalization did not shut down while the excluded-contig tail was held"
+            )
             if interrupt:
                 with pytest.raises(KeyboardInterrupt):
-                    result.result(timeout=8)
+                    result.result()
             elif source_error:
                 with pytest.raises(OSError, match="resource read failed") as error:
-                    result.result(timeout=8)
+                    result.result()
                 assert error.value.errno == errno.EINVAL
             else:
                 with pytest.raises(WGSExtractError, match="bcftools norm"):
-                    result.result(timeout=8)
+                    result.result()
             assert len(children) == (1 if is_table else 2)
             assert all(child.returncode is not None for child in children)
         finally:

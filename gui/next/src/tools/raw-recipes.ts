@@ -1,5 +1,5 @@
 import { choice, segments, type Recipe } from "./recipe-types.ts";
-import { recipe, region } from "./recipe-shared.ts";
+import { html, recipe, region } from "./recipe-shared.ts";
 
 export const rawRecipes = {
   "raw/to-fasta": recipe(
@@ -27,7 +27,7 @@ export const rawRecipes = {
     "next.data.run.raw-info.lesson",
     "detailed",
     "verify_md5",
-    "html"
+    html
   ),
   "raw/compare": recipe(
     "next.data.run.raw-compare.action",
@@ -36,7 +36,7 @@ export const rawRecipes = {
     "input",
     "input2",
     region,
-    "html"
+    html
   ),
   "raw/phase": recipe(
     "next.data.run.raw-phase.action",
@@ -56,6 +56,6 @@ export const rawRecipes = {
     ),
     region,
     "compress",
-    "html"
+    html
   ),
 } satisfies Record<string, Recipe>;

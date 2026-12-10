@@ -16,7 +16,7 @@ jobs:
   windows:
     name: Windows installer lifecycle
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,13 +50,40 @@ jobs:
           }
           exit 0
 
-      - name: Validate install setup uninstall lifecycle via admin broker
+      # The runner's account is an administrator, so the installer's default, run here with no scope flag,
+      # is an install for every user.
+      - name: Validate the lifecycle installed for every user
         shell: pwsh
+        timeout-minutes: 15
         run: |
           # Setup scripts run in Windows PowerShell, inheriting this pwsh's module path.
           powershell.exe -NoProfile -Command '$PSVersionTable; [Environment]::Version; Get-Module -ListAvailable Microsoft.PowerShell.Archive | Select-Object Name,Version,Path'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -LogDirectory tmp\tauri-lifecycle\all-users
+
+      - name: Validate the lifecycle installed for the current user
+        shell: pwsh
+        timeout-minutes: 15
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope CurrentUser -LogDirectory tmp\tauri-lifecycle\current-user
+
+      # An administrator upgrading, with no scope flag, from the last 0.14 release, which installed for the
+      # current user only: the user's setup and data stay. The 0.14 installer is downloaded from its release.
+      - name: Validate an install for every user replacing one for the current user
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\validate-windows-tauri-lifecycle.ps1 -AutomatedAdmin -SetupTimeoutSeconds 600 -InstallScope AllUsers -ReplaceCurrentUserInstall -LogDirectory tmp\tauri-lifecycle\replace-current-user
+
+      # A step killed at its time limit writes no summary, so keep the lifecycle logs.
+      - name: Upload lifecycle logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tauri-lifecycle-logs
+          path: gui/tmp/tauri-lifecycle/**
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload Tauri installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

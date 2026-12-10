@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
+from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
@@ -42,6 +43,13 @@ from .job_history import (
     Listing,
     merge_listings,
     remove_job_history,
+)
+from .job_ids import (
+    check_job_id,
+    check_memory_id,
+    claim_submission_id,
+    is_submitting,
+    reserve_job_id,
 )
 from .job_origin import start_log
 from .job_queue import (
@@ -119,6 +127,10 @@ class JobManager:
     remove_history = remove_job_history
     wait = wait_for_job
     events = job_events
+    check_job_id = check_job_id
+    reserve_job_id = reserve_job_id
+    is_submitting = is_submitting
+    _check_memory_id = check_memory_id
 
     def __init__(
         self,
@@ -295,21 +307,6 @@ class JobManager:
 
     # Changes ---------------------------------------------------------------
 
-    def check_job_id(self, job_id: str) -> None:
-        """Reject invalid IDs and existing jobs before validating a submission."""
-        job_paths.require_uuid4(job_id)
-        with self._lock:
-            self._check_memory_id(job_id)
-        self.history.check_saved_id(job_id)
-
-    def _check_memory_id(self, job_id: str) -> None:
-        if (
-            job_id in self._jobs
-            or job_id in self._submitting
-            or job_id in self._removing
-        ):
-            raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
-
     def submit(
         self,
         op: Operation,
@@ -323,6 +320,7 @@ class JobManager:
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
+        online_only_digest: str | None = None,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -340,7 +338,10 @@ class JobManager:
             approved_download_plan=approved_download_plan,
             batch=batch,
             origin=origin,
-            allow_online_only=allow_online_only,
+            approved_online_only=submission.require_admissible(
+                allow_online_only=allow_online_only,
+                online_only_digest=online_only_digest,
+            ),
         )
 
     def submit_prepared(
@@ -354,9 +355,12 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
         origin: JobOrigin | None = None,
-        allow_online_only: bool = False,
+        approved_online_only: frozenset[str] = frozenset(),
+        reserved: bool = False,
     ) -> JobSnapshot:
-        submission.require_admissible(allow_online_only=allow_online_only)
+        """Queue ``submission`` if ``approved_online_only``, the keys
+        ``require_online_only_approval`` returned for this request, covers it."""
+        submission.require_approved(approved_online_only)
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -372,7 +376,8 @@ class JobManager:
                 approved_download_plan=approved_download_plan,
                 batch=batch,
                 origin=origin,
-                allow_online_only=allow_online_only,
+                approved_online_only=submission.online_only,
+                reserved=reserved,
             )
 
     def _effective_allowed(self) -> list[str] | None:
@@ -416,9 +421,10 @@ class JobManager:
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
-        allow_online_only: bool = False,
+        approved_online_only: tuple[Path, ...] = (),
+        reserved: bool = False,
     ) -> JobSnapshot:
-        if job_id is not None:
+        if job_id is not None and not reserved:
             self.check_job_id(job_id)
         job = Job(
             id=job_id
@@ -430,16 +436,18 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
-            allow_online_only=allow_online_only,
+            approved_online_only=tuple(
+                execution_context.online_only_key(path) for path in approved_online_only
+            ),
             batch=batch,
             batch_member=batch is not None,
             origin=origin,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
-            self._check_memory_id(job.id)
+            other_submitting = claim_submission_id(self, job.id, reserved=reserved)
             self._conversions.reserve(
-                job, busy=bool(self._submitting or self._active or self._queue)
+                job, busy=bool(other_submitting or self._active or self._queue)
             )
             self._submitting.add(job.id)
         try:
@@ -478,7 +486,8 @@ class JobManager:
                 return job.snapshot() if batch is not None else self._snapshot(job)
         finally:
             with self._lock:
-                self._submitting.remove(job.id)
+                if not reserved or job.id in self._jobs:
+                    self._submitting.discard(job.id)
                 if job.id not in self._jobs:
                     self._conversions.release(job.id)
                 self._lock.notify_all()

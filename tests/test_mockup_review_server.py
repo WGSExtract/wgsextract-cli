@@ -356,11 +356,13 @@ def test_776_colliding_slugs_and_preview_main_never_exchange_notes(
                     "note": {"id": "ncollision", "author": "Randy", "text": idea},
                 },
             )
-        time.sleep(1.05)
         git(source, "checkout", "mockups/foo_")
         (source / "gui/mockups/index.html").write_text("Updated Foo", encoding="utf-8")
         git(source, "add", ".")
-        git(source, "commit", "-m", "ordinary push reorders colliding previews")
+        with pytest.MonkeyPatch.context() as later:
+            # Newer than every branch tip, without waiting out git's 1 s clock.
+            later.setenv("GIT_COMMITTER_DATE", f"@{int(time.time()) + 60} +0000")
+            git(source, "commit", "-m", "ordinary push reorders colliding previews")
         for _ in range(100):
             if "Updated Foo" in read(base, "/preview/foo/"):
                 break
@@ -469,7 +471,10 @@ def test_776_offline_start_keeps_notes_available_and_retries(
         remote_url,
     )
     with running(tmp_path, *args, wait_for_pages=False) as base:
-        assert failed.wait(timeout=10), "server never attempted the offline fetch"
+        # Only that the attempt happens at all, never how fast. A fresh server
+        # subprocess plus its first git fetch has overrun ten seconds on a loaded
+        # four-worker Windows shard; the server itself allows a git child 120s.
+        assert failed.wait(timeout=90), "server never attempted the offline fetch"
         assert request(base, "/api/notes")["notes"][0]["text"] == "Available offline"
         assert "All notes" in read(base, "/notes.html")
         if cache != "empty":

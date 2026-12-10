@@ -17,7 +17,7 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
-from wgsextract_cli.core.paths import is_cloud_offline
+from wgsextract_cli.core.paths import dataless_read_refused, is_cloud_offline
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -140,7 +140,9 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         compressed = path.name.lower().endswith((".gz", ".bgz"))
         try:
             indexable = is_bgzf(str(path)) if compressed else True
-        except WGSExtractError:
+        except WGSExtractError as error:
+            if (cause := error.__cause__) is not None and dataless_read_refused(cause):
+                raise cause from None
             indexable = False
         return HeaderFacts(
             build=build,
@@ -154,7 +156,9 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
             return HeaderFacts(indexable=False, variant_problem=probe.problem)
         try:
             indexable = is_bgzf(str(path))
-        except WGSExtractError:
+        except WGSExtractError as error:
+            if (cause := error.__cause__) is not None and dataless_read_refused(cause):
+                raise cause from None
             return HeaderFacts(
                 indexable=False,
                 variant_problem="The VCF compression header could not be read.",
@@ -465,5 +469,7 @@ def add_readiness(
         if facts.kit is not None:
             file["kit"] = facts.kit
         return facts.variant
-    except OSError:
+    except OSError as error:
+        if dataless_read_refused(error):
+            file["status"] = "online_only"
         return None

@@ -47,6 +47,27 @@ repos:
         name: repository artifact and CI test paths
         entry: python -m scripts.ci_repository_paths
         language: python
+      - id: env-settings
+        name: ratchet CLI environment settings
+        entry: python scripts/check_env_settings.py
+        language: python
+        pass_filenames: false
+        files: ^(src/.*\.py|scripts/check_env_settings(?:_allowlist\.json|\.py))$
+      - id: machine-paths
+        name: reject machine-specific paths and hostnames
+        entry: python scripts/check_machine_paths.py
+        language: python
+        pass_filenames: false
+        always_run: true
+      - id: main-checkout
+        name: warn when the main checkout leaves main
+        entry: python scripts/check_main_checkout.py
+        language: python
+        stages: [post-checkout]
+        pass_filenames: false
+        always_run: true
+        # pre-commit otherwise hides output from a successful hook.
+        verbose: true
       # ruff and mypy run from the Pixi dev environment so hooks, CI, and
       # `pixi run lint` all use the same tool versions.
       - id: ruff
@@ -65,12 +86,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^\.github/workflows/.*\.ya?ml$
-      - id: python-size
-        name: Python module size ratchet
-        entry: python scripts/check_python_size.py
+      - id: agent-text
+        name: agent instruction aliases and links
+        entry: python scripts/check_agent_text.py
         language: python
         pass_filenames: false
-        files: ^((src|tests|scripts)/.*\.py|scripts/python_size_baseline\.json)$
+        always_run: true
       - id: validate-github-actions
         name: validate GitHub Actions policy
         entry: python scripts/validate_github_actions.py
