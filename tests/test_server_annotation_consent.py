@@ -1,5 +1,6 @@
 """Inferred annotation resources require consent before the worker opens them."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -7,9 +8,10 @@ import pytest
 
 from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
-from tests.htslib_helpers import needs_tools, write_fasta
+from tests.htslib_helpers import needs_tools, write_build_vcf, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.utils import run_command
@@ -142,6 +144,69 @@ def test_vcf_annotate_bounds_the_recursive_table_probe(
             assert status == 409, response
             assert response["online_only"]["files"] == [hidden.name]
             assert not trace.exists()
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+@pytest.mark.parametrize("short_name", [False, True], ids=["appended-csi", "short-csi"])
+def test_vcf_sv_freq_discloses_inferred_gnomad_sv_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_name: bool
+) -> None:
+    library = tmp_path / "library"
+    catalogue = gnomad_sv.CATALOGUES["sr", "hg38"]
+    table = gnomad_sv.folder(str(library)) / catalogue.table
+    table.parent.mkdir(parents=True)
+    source = table.with_suffix("")
+    source.write_text(
+        "##source=gnomAD-SV\n##build=hg38\n"
+        + "\t".join(gnomad_sv.TABLE_COLUMNS)
+        + "\nchr1\t10\t20\tDEL\t10\t0.01\t0.02\tsv1\n",
+        encoding="utf-8",
+    )
+    run_command(["bgzip", str(source)])
+    # The canonical TBI still exists, as required by the install receipt check.
+    tabix = ["tabix", "-s", "1", "-b", "2", "-e", "3", str(table)]
+    run_command(tabix)
+    run_command(["tabix", "-C", *tabix[1:]])
+    index = Path(f"{table}.csi")
+    if short_name:
+        index = index.rename(table.with_suffix(".csi"))
+    gnomad_sv.receipt_path(table).write_text(
+        json.dumps(
+            {
+                "sources": [part.sha256 for part in catalogue.files],
+                "sha256": hashlib.sha256(table.read_bytes()).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    sample = write_build_vcf(tmp_path / "sample.vcf")
+    params = {
+        "vcf_input": str(sample),
+        "ref": str(library),
+        "outdir": str(tmp_path / "out"),
+    }
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[index])
+    _patch_cloud_stats(
+        monkeypatch, {index.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    )
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        route = "/ops/vcf/sv-freq?wait=30"
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, params)
+        assert status == 409, refused
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert refused["error"]["code"] == "file_online_only"
+        review = refused["online_only"]
+        assert review["files"] == [index.name]
+        assert not trace.exists()
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        read_worker_access(trace).assert_disclosed(paths=[index])
 
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")

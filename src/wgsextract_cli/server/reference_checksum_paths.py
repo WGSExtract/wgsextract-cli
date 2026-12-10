@@ -665,7 +665,7 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
             table = directory / catalogue.table
             yield "ref", table
             yield "ref", gnomad_sv.receipt_path(table)
-            yield "ref", Path(f"{table}.tbi")
+            yield from (("ref", index) for index in annotation_index_paths(table))
             if isinstance(params, RefGnomadSvParams):
                 for pinned, part, stamp, download in gnomad_sv.part_paths(
                     directory, catalogue
