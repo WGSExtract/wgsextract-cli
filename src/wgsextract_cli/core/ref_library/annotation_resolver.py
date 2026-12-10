@@ -12,7 +12,7 @@ from wgsextract_cli.core.builds import (
 )
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.online_only import reference_read
-from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.utils import UsageError
 
@@ -159,3 +159,14 @@ def require_annotation_access(table: str) -> str:
             with reference_read(candidate):
                 pass
     return table
+
+
+def annotation_path_spellings(table: Path) -> tuple[Path, ...]:
+    """The track's original spelling and, if different, the journal's."""
+    return (table, absolute_path(table)) if ".." in table.parts else (table,)
+
+
+def require_annotation_fingerprint_access(table: str) -> None:
+    """Check both the track's spelling and the one the step journal opens."""
+    for path in annotation_path_spellings(Path(table)):
+        require_annotation_access(str(path))

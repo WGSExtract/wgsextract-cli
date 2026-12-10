@@ -136,7 +136,7 @@ class AncestryAdmixtureParams(DownloadParams):
         None,
         help="Also paint each chromosome with local ancestry, by the seven "
         "continental genetic regions. A BAM/CRAM or gVCF is read through its diploid FASTA, "
-        "made first when missing",
+        "made first when missing; a BAM/CRAM too shallow for diploid calls is read directly",
         choices=("continental",),
     )
 

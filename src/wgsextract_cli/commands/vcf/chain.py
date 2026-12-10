@@ -28,7 +28,7 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, same_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
-    require_annotation_access,
+    require_annotation_fingerprint_access,
 )
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -212,11 +212,7 @@ def _annotation_step(
 ) -> Step:
     data = dataset(ann, lib)
     if data and ann not in {"vep", "regulatory"}:
-        # The journal opens the lexically absolute spelling to fingerprint it.
-        # Check that read separately if it would collapse parent components.
-        require_annotation_access(data)
-        if ".." in Path(data).parts:
-            require_annotation_access(str(absolute_path(data)))
+        require_annotation_fingerprint_access(data)
     inputs: dict[str, str | None] = {
         "vcf": source,
         "data": data,
@@ -229,9 +225,7 @@ def _annotation_step(
     if ann == "cadd":
         indel_data = lib.cadd_indel_file
         if indel_data:
-            require_annotation_access(indel_data)
-            if ".." in Path(indel_data).parts:
-                require_annotation_access(str(absolute_path(indel_data)))
+            require_annotation_fingerprint_access(indel_data)
         inputs["indel_data"] = indel_data
     settings: dict[str, object] = {"wgsextract": __version__}
     tools = ["bcftools", "bgzip", "tabix"]

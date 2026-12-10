@@ -25,7 +25,11 @@ def recorded_worker(
 
 
 def _run_recorded_worker(trace: str, online_only: list[str]) -> int:
-    from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+    from tests.test_online_only_files import (
+        _CLOUD_REPARSE_TAG,
+        _cloud_stat_key,
+        _patch_cloud_stats,
+    )
     from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
     from wgsextract_cli.server.worker import main
 
@@ -33,7 +37,10 @@ def _run_recorded_worker(trace: str, online_only: list[str]) -> int:
         _patch_cloud_stats(
             cloud,
             {
-                Path(path).stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(Path(path).stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in online_only
             },
         )

@@ -548,6 +548,7 @@ def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
     lab-marked file whose name looks generated is never deleted."""
     from tests.test_online_only_files import (
         _CLOUD_REPARSE_TAG,
+        _cloud_stat_key,
         _forbid_reads,
         _patch_cloud_stats,
     )
@@ -572,7 +573,7 @@ def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
     _patch_cloud_stats(
         monkeypatch,
         {
-            alice.config_path.stat().st_ino: (
+            _cloud_stat_key(alice.config_path.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )

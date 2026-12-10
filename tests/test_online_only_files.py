@@ -66,6 +66,11 @@ _OFFLINE_ATTRS = (
 _CLOUD_REPARSE_TAG = 0x9000001A
 _SYMLINK_TAG = 0xA000000C
 _JUNCTION_TAG = 0xA0000003
+_CloudStatKey = tuple[int, int, int, int, int]
+
+
+def _cloud_stat_key(info: os.stat_result) -> _CloudStatKey:
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns
 
 
 def _fake_stat(base: os.stat_result, *, attrs: int = 0, tag: int = 0) -> Any:
@@ -96,32 +101,21 @@ def _windows_entry_ids(result: Any) -> Any:
 
 
 class _DecoratedEntry:
-    """An os.DirEntry whose stat() results pass through ``decorate``, called
-    with the result and the entry's inode (DirEntry.inode(), since Windows
-    leaves st_ino 0). Other members, such as is_junction() that os.walk and
-    shutil.rmtree call on Windows, are the real entry's."""
+    """Override stat() and delegate other members to the real entry."""
 
     def __init__(
         self,
         inner: os.DirEntry[str],
-        decorate: Callable[[Any, int], Any],
-        *,
-        windows_ids: bool,
+        stat_entry: Callable[[os.DirEntry[str], bool], Any],
     ) -> None:
         self._inner = inner
-        self._decorate = decorate
-        self._windows_ids = windows_ids
+        self._stat_entry = stat_entry
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
     def stat(self, *, follow_symlinks: bool = True) -> Any:
-        result = self._inner.stat(follow_symlinks=follow_symlinks)
-        if follow_symlinks:
-            return self._decorate(result, result.st_ino)
-        if self._windows_ids:
-            result = _windows_entry_ids(result)
-        return self._decorate(result, self._inner.inode())
+        return self._stat_entry(self._inner, follow_symlinks)
 
 
 class _DecoratedScandir:
@@ -129,11 +123,10 @@ class _DecoratedScandir:
     context manager and as an iterator, as os.walk and shutil.rmtree use it."""
 
     def __init__(
-        self, inner: Any, decorate: Callable[[Any, int], Any], *, windows_ids: bool
+        self, inner: Any, stat_entry: Callable[[os.DirEntry[str], bool], Any]
     ) -> None:
         self._inner = inner
-        self._decorate = decorate
-        self._windows_ids = windows_ids
+        self._stat_entry = stat_entry
 
     def __enter__(self) -> _DecoratedScandir:
         self._inner.__enter__()
@@ -146,9 +139,7 @@ class _DecoratedScandir:
         return self
 
     def __next__(self) -> _DecoratedEntry:
-        return _DecoratedEntry(
-            next(self._inner), self._decorate, windows_ids=self._windows_ids
-        )
+        return _DecoratedEntry(next(self._inner), self._stat_entry)
 
     def close(self) -> None:
         self._inner.close()
@@ -156,24 +147,36 @@ class _DecoratedScandir:
 
 def _patch_cloud_stats(
     monkeypatch: pytest.MonkeyPatch,
-    offline_inodes: dict[int, tuple[int, int]],
+    offline: dict[_CloudStatKey, tuple[int, int]],
     *,
     windows_entry_ids: bool = False,
 ) -> None:
-    """Simulate Windows cloud attributes for specific inodes without hydrating.
+    """Simulate cloud attributes for the file generations marked offline.
 
-    ``windows_entry_ids`` also zeroes DirEntry.stat's ids, as Windows does."""
+    ``windows_entry_ids`` also zeroes DirEntry.stat's ids, as Windows does.
+    """
     real_os_stat = os.stat
     real_path_stat = Path.stat
     real_path_lstat = Path.lstat
     real_scandir = os.scandir
 
-    def _decorate(result: Any, inode: int | None = None) -> Any:
-        key = result.st_ino if inode is None else inode
-        if key in offline_inodes:
-            attrs, tag = offline_inodes[key]
-            return _fake_stat(result, attrs=attrs, tag=tag)
-        return result
+    def _decorate(result: Any, *, key: _CloudStatKey | None = None) -> Any:
+        flags = offline.get(_cloud_stat_key(result) if key is None else key)
+        if flags is None:
+            return result
+        attrs, tag = flags
+        return _fake_stat(result, attrs=attrs, tag=tag)
+
+    def stat_entry(entry: os.DirEntry[str], follow_symlinks: bool) -> Any:
+        result = entry.stat(follow_symlinks=follow_symlinks)
+        info = result
+        if sys.platform == "win32" and not result.st_ino:
+            # Windows directory enumeration omits the file and volume IDs.
+            info = real_os_stat(entry.path, follow_symlinks=follow_symlinks)
+        key = _cloud_stat_key(info)
+        if windows_entry_ids and not follow_symlinks:
+            result = _windows_entry_ids(result)
+        return _decorate(result, key=key)
 
     def fake_os_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
         return _decorate(real_os_stat(path, *args, **kwargs))
@@ -185,9 +188,7 @@ def _patch_cloud_stats(
         return _decorate(real_path_lstat(self))
 
     def wrapped_scandir(path: Any = ".") -> _DecoratedScandir:
-        return _DecoratedScandir(
-            real_scandir(path), _decorate, windows_ids=windows_entry_ids
-        )
+        return _DecoratedScandir(real_scandir(path), stat_entry)
 
     monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(os, "stat", fake_os_stat)
@@ -294,6 +295,41 @@ def test_2223_is_cloud_offline_detects_regular_files_only(
     assert is_cloud_offline(_fake_stat(folder.stat(), attrs=offline_attr)) is False
 
 
+def test_patch_cloud_stats_does_not_mark_recreated_file_with_reused_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample = tmp_path / "sample.fai"
+    sample.write_bytes(b"old")
+    os.utime(sample, (1_000_000_000, 1_000_000_000))
+    original = sample.stat()
+    real_stat = os.stat
+    recreated = False
+
+    def stat_with_inode_reuse(path: Any, *args: Any, **kwargs: Any) -> Any:
+        result = real_stat(path, *args, **kwargs)
+        if recreated and path == sample:
+            # Force inode reuse without depending on the runner's allocator.
+            result = _fake_stat(result)
+            result.st_ino = original.st_ino
+        return result
+
+    monkeypatch.setattr(os, "stat", stat_with_inode_reuse)
+    _patch_cloud_stats(
+        monkeypatch,
+        {_cloud_stat_key(original): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+    )
+    assert is_cloud_offline_path(sample)
+
+    sample.unlink()
+    sample.write_bytes(b"new")
+    recreated = True
+    assert (sample.stat().st_dev, sample.stat().st_ino) == (
+        original.st_dev,
+        original.st_ino,
+    )
+    assert not is_cloud_offline_path(sample)
+
+
 def test_2223_is_cloud_offline_path_follows_symlinks_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -303,7 +339,8 @@ def test_2223_is_cloud_offline_path_follows_symlinks_by_default(
     link.symlink_to(target)
 
     _patch_cloud_stats(
-        monkeypatch, {target.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, 0)}
+        monkeypatch,
+        {_cloud_stat_key(target.stat()): (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, 0)},
     )
     assert is_cloud_offline_path(link) is True
     assert is_cloud_offline_path(link, follow_symlinks=False) is False
@@ -369,7 +406,10 @@ def test_2223_mygenomes_never_reads_online_only_files_or_symlink_targets(
     online_files = {txt, zipped, fasta, bam, vcf}
     _patch_cloud_stats(
         monkeypatch,
-        {p.stat().st_ino: (offline_attr, _CLOUD_REPARSE_TAG) for p in online_files},
+        {
+            _cloud_stat_key(p.stat()): (offline_attr, _CLOUD_REPARSE_TAG)
+            for p in online_files
+        },
     )
     attempts = _forbid_reads(monkeypatch, online_files | {fasta_link, txt_link})
 
@@ -411,7 +451,10 @@ def test_2223_mygenomes_summary_lists_online_only_and_skips_workspace_reads(
     _patch_cloud_stats(
         monkeypatch,
         {
-            p.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(p.stat()): (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
             for p in online
         },
     )
@@ -479,7 +522,10 @@ def test_2223_mygenomes_add_refuses_online_only_files(
     online = {bam, txt}
     _patch_cloud_stats(
         monkeypatch,
-        {p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG) for p in online},
+        {
+            _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            for p in online
+        },
     )
     attempts = _forbid_reads(monkeypatch, online | {link})
 
@@ -543,9 +589,9 @@ def test_2223_scan_library_lists_online_only_files_without_reading_bytes(
     reparse = stat.FILE_ATTRIBUTE_REPARSE_POINT
     online = {bam, vcf, txt, zipped, ws}
     inodes = {
-        person.stat().st_ino: (reparse | offline_attr, _CLOUD_REPARSE_TAG),
+        _cloud_stat_key(person.stat()): (reparse | offline_attr, _CLOUD_REPARSE_TAG),
         **{
-            p.stat().st_ino: (reparse | offline_attr, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(p.stat()): (reparse | offline_attr, _CLOUD_REPARSE_TAG)
             for p in online
         },
     }
@@ -587,7 +633,7 @@ def test_2223_scan_library_handles_windows_lstat_zero_reparse_tag(
 
     _patch_cloud_stats(
         monkeypatch,
-        {cram.stat().st_ino: (attrs, _CLOUD_REPARSE_TAG)},
+        {_cloud_stat_key(cram.stat()): (attrs, _CLOUD_REPARSE_TAG)},
         windows_entry_ids=True,
     )
     # Force the Windows lstat path while mocking lstat leaving st_reparse_tag == 0.
@@ -626,7 +672,10 @@ def test_2223_browse_and_opened_genome_never_read_online_only(
     _patch_cloud_stats(
         monkeypatch,
         {
-            p.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(p.stat()): (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
             for p in online
         },
     )
@@ -674,15 +723,17 @@ def test_2223_browse_lists_hydrated_cloud_file_with_zero_lstat_reparse_tag(
             return _fake_stat(result, attrs=reparse, tag=0)
         return result
 
-    def _cloud_entry_stat(result: Any, inode: int) -> Any:
+    def _cloud_entry_stat(entry: os.DirEntry[str], follow_symlinks: bool) -> Any:
+        result = entry.stat(follow_symlinks=follow_symlinks)
+        inode = result.st_ino if follow_symlinks else entry.inode()
+        if not follow_symlinks:
+            result = _windows_entry_ids(result)
         if inode == ino:
             return _fake_stat(result, attrs=reparse, tag=_CLOUD_REPARSE_TAG)
         return result
 
     def wrapped_scandir(path: Any = ".") -> _DecoratedScandir:
-        return _DecoratedScandir(
-            real_scandir(path), _cloud_entry_stat, windows_ids=True
-        )
+        return _DecoratedScandir(real_scandir(path), _cloud_entry_stat)
 
     monkeypatch.setattr(
         os, "stat", lambda p, *a, **kw: _zero_tag_stat(real_os_stat(p, *a, **kw))
@@ -716,7 +767,7 @@ def test_2223_add_readiness_and_sex_screen_skip_online_only(
     bai.write_bytes(b"baidata")
     _patch_cloud_stats(
         monkeypatch,
-        {bam.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        {_cloud_stat_key(bam.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {bam, bai})
 
@@ -775,7 +826,9 @@ def test_2223_vcf_same_contents_skips_online_only_without_poisoning_cache(
     src_stamp = file_stamp(source.lstat())
     copy_stamp = file_stamp(copy.lstat())
 
-    offline = {source.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    offline = {
+        _cloud_stat_key(source.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+    }
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {source, copy})
     library_vcf_copies._compare_local_contents.cache_clear()
@@ -802,7 +855,10 @@ def test_2223_catalog_dictionary_checksums_skips_online_only_and_recovers(
         encoding="utf-8",
     )
     offline = {
-        dict_path.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_OPEN, _CLOUD_REPARSE_TAG)
+        _cloud_stat_key(dict_path.stat()): (
+            FILE_ATTRIBUTE_RECALL_ON_OPEN,
+            _CLOUD_REPARSE_TAG,
+        )
     }
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {dict_path})
@@ -830,7 +886,8 @@ def test_2223_alignment_verification_cache_skips_online_only(
     evidence = AlignmentEvidence(identity, "wgse-fp1:deadbeef", "bam")
 
     _patch_cloud_stats(
-        monkeypatch, {bam.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(bam.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {bam})
 
@@ -852,7 +909,8 @@ def test_2223_preflight_skips_online_only_input_bytes(
     bam = tmp_path / "cloud.bam"
     bam.write_bytes(b"not-hydrated")
     _patch_cloud_stats(
-        monkeypatch, {bam.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(bam.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {bam})
 
@@ -902,7 +960,10 @@ def test_2223_coverage_results_and_registry_snapshot_skip_online_only(
     online = {bam, bands}
     _patch_cloud_stats(
         monkeypatch,
-        {p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG) for p in online},
+        {
+            _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            for p in online
+        },
     )
     attempts = _forbid_reads(monkeypatch, online)
 
@@ -1015,7 +1076,7 @@ def test_2223_registry_preserves_assignments_and_visibility_when_online_only(
         _patch_cloud_stats(
             monkeypatch,
             {
-                p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
                 for p in online
             },
         )
@@ -1084,7 +1145,8 @@ def test_2223_preflight_y_lineage_skips_online_only_vcf_with_local_workspace(
     vcf = sample_dir / "cloud.vcf.gz"
     vcf.write_bytes(b"not-hydrated-vcf")
     _patch_cloud_stats(
-        monkeypatch, {vcf.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(vcf.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {vcf})
 
@@ -1120,7 +1182,8 @@ def test_2223_preflight_skips_online_only_index_sidecar_for_local_bam(
     bai = tmp_path / "local.bam.bai"
     bai.write_bytes(b"BAI\x01offline-index")
     _patch_cloud_stats(
-        monkeypatch, {bai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(bai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {bai})
 
@@ -1169,8 +1232,8 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
     bai = tmp_path / "track.bam.bai"
     bai.write_bytes(b"BAI\x01")
 
-    offline: dict[int, tuple[int, int]] = {
-        bam.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+    offline: dict[_CloudStatKey, tuple[int, int]] = {
+        _cloud_stat_key(bam.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
     }
     _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, {bam, bai})
@@ -1183,7 +1246,7 @@ def test_2223_viewer_reference_refuses_online_only_track_and_index(
 
     # Local BAM with an online-only .bai sidecar is also refused without reading bytes.
     offline.clear()
-    offline[bai.stat().st_ino] = (
+    offline[_cloud_stat_key(bai.stat())] = (
         FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
         _CLOUD_REPARSE_TAG,
     )

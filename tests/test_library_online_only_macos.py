@@ -67,8 +67,12 @@ def _patch_macos_stat_flags(
         info = real_stat(*args, **kwargs)
         return decorate(info, info.st_ino)
 
+    def stat_entry(entry: os.DirEntry[str], follow_symlinks: bool) -> Any:
+        info = entry.stat(follow_symlinks=follow_symlinks)
+        return decorate(info, info.st_ino)
+
     def wrapped_scandir(path: Any = ".") -> _DecoratedScandir:
-        return _DecoratedScandir(real_scandir(path), decorate, windows_ids=False)
+        return _DecoratedScandir(real_scandir(path), stat_entry)
 
     macos = SimpleNamespace(platform="darwin")
     monkeypatch.setattr(paths, "sys", macos)

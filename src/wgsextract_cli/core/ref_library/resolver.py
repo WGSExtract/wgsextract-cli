@@ -633,7 +633,7 @@ class ReferenceLibrary:
                 self.vep_cache = vep_sub
                 return
 
-    def resolve_ref_vcf_tab(self) -> str | None:
+    def resolve_ref_vcf_tab(self, *, probe: ReferenceProbe | None = None) -> str | None:
         """Microarray target: All_SNPs_<build>_ref.tab.gz, else a generic SNP VCF.
 
         Never the bootstrap's snps_<build>.vcf.gz: it holds only Y-chromosome SNPs,
@@ -642,6 +642,7 @@ class ReferenceLibrary:
         """
         if not self.fasta:
             return None
+        probe = probe if probe is not None else self._probe
         subdirs = ["microarray", "", *DOWNLOAD_DIRS]
         tab_names: list[str] = []
         if self.build:
@@ -674,12 +675,12 @@ class ReferenceLibrary:
             dirs = [str(Path(root, d)) for d in subdirs]
             walk = [str(Path(root, d)) for d in walk_subdirs]
             yield self._first_existing_file(dirs, tab_names)
-            yield self._walk_for_file(walk, tab_names)
+            yield self._walk_for_file(walk, tab_names, probe)
             if root == self.resource_roots[0]:
-                yield resolve_input_target_tab(self.input_path, probe=self._probe)
+                yield resolve_input_target_tab(self.input_path, probe=probe)
             yield self._first_existing_file(dirs, generic_names)
-            yield find_reference_target_tab(root, self.build or "", probe=self._probe)
-            yield self._walk_for_file(walk, generic_names)
+            yield find_reference_target_tab(root, self.build or "", probe=probe)
+            yield self._walk_for_file(walk, generic_names, probe)
 
         # Every candidate in the FASTA's folder comes before the library's.
         return next(
@@ -756,17 +757,20 @@ class ReferenceLibrary:
                     return potential
         return None
 
-    def _walk_for_file(self, search_roots: list[str], names: list[str]) -> str | None:
+    @staticmethod
+    def _walk_for_file(
+        search_roots: list[str], names: list[str], probe: ReferenceProbe | None
+    ) -> str | None:
         if not names:
             return None
-        remaining = self._probe
+        remaining = probe
         pending = list(reversed([Path(root) for root in search_roots]))
         while pending:
             directory = pending.pop()
             try:
                 entries = reference_directory_entries(directory, remaining)
             except OSError:
-                if self._probe is not None:
+                if probe is not None:
                     raise
                 continue  # os.walk's default for an unreadable directory
             if remaining is not None:

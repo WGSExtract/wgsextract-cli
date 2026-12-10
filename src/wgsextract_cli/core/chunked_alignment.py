@@ -52,9 +52,9 @@ from wgsextract_cli.core.alignment.publication import (
     publish_alignment,
     staged_alignment_index,
 )
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
-    get_sam_index_cmd,
     samtools_sort_options,
 )
 from wgsextract_cli.core.atomic_output import atomic_write
@@ -351,14 +351,12 @@ class ChunkedAlignment:
             self._assemble(state, groups)
         if self._assembly().is_file():
             assembled = self._assembly()
-            run_command(get_sam_index_cmd(assembled, threads=self.threads))
+            run_sam_index(assembled, threads=self.threads)
             publish_alignment(assembled, Path(self.output))
         else:
             # Older checkpoints could publish the BAM before completing its index.
             with staged_alignment_index(self.output) as (index, _):
-                run_command(
-                    [*get_sam_index_cmd(self.output, threads=self.threads), index]
-                )
+                run_sam_index(self.output, threads=self.threads, index=index)
 
     def _align_remaining(self, state: dict[str, Any], groups: list[Chunk]) -> None:
         from wgsextract_cli.core.working_copies import (
