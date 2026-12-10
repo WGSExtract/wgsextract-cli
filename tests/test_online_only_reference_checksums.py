@@ -299,7 +299,7 @@ def test_acmg_repair_checks_retained_bed_with_exact_approval(
     _verify_with_consent(
         monkeypatch,
         path,
-        lambda: acmg_regions.verified_region_bed(tmp_path, flag, manifest),
+        lambda: acmg_regions.verified_region_bed(tmp_path, manifest, flag),
         digest,
     )
 
