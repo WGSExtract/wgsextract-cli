@@ -10,6 +10,7 @@ import sys
 
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.parabricks import gpu_driver_version, gpu_memory
 from wgsextract_cli.core.readiness.components import (
@@ -144,7 +145,10 @@ def _model_item(choice: str | None, header: str, launcher: object) -> Item:
         return Item("model", choice or "Clair3 model", MISSING, detail=str(error))
     except WGSExtractError as error:
         return Item("model", choice or "Clair3 model", INCOMPATIBLE, detail=str(error))
-    evidence = model_evidence(model)
+    try:
+        evidence = model_evidence(model)
+    except OnlineOnlyError as error:
+        return Item("model", model.name, UNVERIFIED, path=str(model), detail=str(error))
     verified = evidence["verified"]
     item = Item("model", model.name, RUNNABLE, path=str(model), evidence=evidence)
     if verified is None:

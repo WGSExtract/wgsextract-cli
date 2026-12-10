@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import IO, Any
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import is_reparse_link
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.utils import WGSExtractError
@@ -126,7 +128,10 @@ def mirror_chunks(
     _check_staging(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if assembled is not None:
-        with _open_staged(assembled, os.O_RDWR, "r+b") as saved:
+        with (
+            reference_read(assembled),
+            _open_staged(assembled, os.O_RDWR, "r+b") as saved,
+        ):
             for pinned in entry["parts"]:
                 checksum = hashlib.sha256()
                 candidate = digest.copy()
@@ -174,7 +179,7 @@ def mirror_chunks(
             large=large,
         ):
             raise MirrorError(f"could not verify {pinned['url']}")
-        with _open_staged(part, os.O_RDONLY, "rb") as source:
+        with reference_read(part), _open_staged(part, os.O_RDONLY, "rb") as source:
             matches = os.fstat(source.fileno()).st_size == pinned["size"]
             while matches and (chunk := source.read(1 << 20)):
                 if cancel_event and cancel_event.is_set():
@@ -215,7 +220,7 @@ def download_mirror(
     try:
         work.mkdir(parents=True, exist_ok=True)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-        with _open_staged(staged, flags, "ab") as output:
+        with reference_read(staged), _open_staged(staged, flags, "ab") as output:
             for chunk in mirror_chunks(
                 entry,
                 work,
@@ -229,6 +234,8 @@ def download_mirror(
         if verify is not None:
             verify(staged)
         staged.replace(target)
+    except OnlineOnlyError:
+        raise
     except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(

@@ -548,7 +548,11 @@ class Handler(LimitedHandler):
         self._send_json(
             200,
             describe_rerun(
-                self._job(match), self.server.guard, review=_flag(query, "download")
+                self._job(match),
+                self.server.guard,
+                review=_flag(query, "download"),
+                allow_online_only=_flag(query, "allow_online_only"),
+                online_only_digest=job_api.online_only_digest(query),
             ),
         )
 
@@ -884,7 +888,11 @@ def openapi_document(
                 "get": {
                     "operationId": "rerun_plan",
                     "summary": "Describe a guarded public download or offline rerun",
-                    "parameters": [job_api.REVIEW_DOWNLOAD],
+                    "parameters": [
+                        job_api.REVIEW_DOWNLOAD,
+                        job_api.ALLOW_ONLINE_ONLY,
+                        job_api.ONLINE_ONLY_DIGEST,
+                    ],
                     "responses": {
                         "200": job_api.PLAN_RESPONSE,
                         **_errors(401, 403, 404, 409),

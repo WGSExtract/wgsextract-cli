@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 from tests.http_server import DownloadHTTPServer, serving
+from tests.test_online_only_approvals import _offline
+from tests.test_online_only_files import _forbid_reads
+from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
@@ -167,7 +171,8 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
 
     server.drop = {}
     server.requests = []
-    assert downloads.download_file(server.url, str(dest))
+    with execution_context.bound(server_job=True):
+        assert downloads.download_file(server.url, str(dest))
     assert dest.read_bytes() == DATA
     # Only what hadn't arrived is asked for again, each byte once.
     missing = {
@@ -177,6 +182,36 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
     }
     asked = [i for start, end in server.requests for i in range(start, end)]
     assert sorted(asked) == sorted(missing)
+
+
+def test_download_file_reports_online_only_segment_checkpoint(
+    server, tmp_path, monkeypatch, caplog
+):
+    dest = tmp_path / "big.bin"
+    partial = tmp_path / "big.bin.partial"
+    checkpoint = tmp_path / "big.bin.partial.segments"
+    partial.write_bytes(DATA)
+    state = json.dumps(
+        {
+            "url_sha256": hashlib.sha256(server.url.encode()).hexdigest(),
+            **REVISION.to_json(),
+            "received": {},
+        }
+    )
+    checkpoint.write_text(state, encoding="utf-8")
+    _offline(monkeypatch, checkpoint)
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {checkpoint})
+        with pytest.raises(
+            OnlineOnlyError, match="Make .*big.bin.partial.segments available"
+        ):
+            downloads.download_file(server.url, str(dest))
+        assert attempts == []
+    assert "Download error" not in caplog.text
+    assert server.requests == []
+    assert not dest.exists()
+    assert checkpoint.read_text(encoding="utf-8") == state
+    assert partial.read_bytes() == DATA
 
 
 def test_2471_resumed_segment_does_not_retry_refused_redirect(

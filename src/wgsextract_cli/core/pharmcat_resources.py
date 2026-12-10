@@ -8,8 +8,10 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.network_policy import require_download
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.downloads import (
     download_file,
     verify_download_sha256,
@@ -20,17 +22,21 @@ REFERENCE_FASTA = "reference.fna.bgz"
 REFERENCE_URL = "https://zenodo.org/records/7288118/files/GRCh38_reference_fasta.tar"
 # Zenodo record 7288118: 882785724 bytes, MD5 a4047175ae90e2df36900f039f1cf260.
 REFERENCE_SHA256 = "7aeb9c9b7ddb262aab32fe97a48317a4a54d97680dea27b81af4561cf502f839"
+REFERENCE_ARCHIVE = ".pharmcat-reference.tar"
 REFERENCE_FILES = (REFERENCE_FASTA + ".fai", REFERENCE_FASTA + ".gzi", REFERENCE_FASTA)
 
 
 def _complete_reference(root: Path) -> bool:
     try:
         fasta = root / REFERENCE_FASTA
+        index = root / (REFERENCE_FASTA + ".gzi")
+        if not index.is_file():
+            return False
         initial = fasta.stat()
         fasta_size = initial.st_size
-        rows = (
-            (root / (REFERENCE_FASTA + ".fai")).read_text(encoding="ascii").splitlines()
-        )
+        fai = root / (REFERENCE_FASTA + ".fai")
+        with reference_read(fai):
+            rows = fai.read_text(encoding="ascii").splitlines()
         if not fasta_size or not rows:
             return False
         names: set[str] = set()
@@ -42,8 +48,7 @@ def _complete_reference(root: Path) -> bool:
             if length <= 0 or offset < 0 or not 0 < bases <= width:
                 return False
             names.add(fields[0])
-        index = root / (REFERENCE_FASTA + ".gzi")
-        with index.open("rb") as stream:
+        with reference_read(index), index.open("rb") as stream:
             (entries,) = struct.unpack("<Q", stream.read(8))
             if index.stat().st_size != 8 + entries * 16:
                 return False
@@ -55,7 +60,8 @@ def _complete_reference(root: Path) -> bool:
                 ):
                     return False
                 previous_compressed, previous_uncompressed = compressed, uncompressed
-        return fasta.stat() == initial
+        with reference_read(fasta):
+            return fasta.stat() == initial
     except (OSError, UnicodeError, ValueError, struct.error):
         return False
 
@@ -74,18 +80,21 @@ def ensure_reference(directory: str) -> str:
         checkpoint()
         if _complete_reference(root):
             return str(root / REFERENCE_FASTA)
-        require_download("PharmCAT GRCh38 reference.fna.bgz (Zenodo record 7288118)")
-        logging.info(
-            "Fetching PharmCAT's verified GRCh38 reference (about 1 GB, once)..."
-        )
+        description = "PharmCAT GRCh38 reference.fna.bgz (Zenodo record 7288118)"
+        if not current().server_job:
+            require_download(description)
         # Retain transport state across cancellation or exhausted retries. Only
         # extracted files are disposable; this directory's lock protects both.
-        archive = root / ".pharmcat-reference.tar"
+        archive = root / REFERENCE_ARCHIVE
         verified = archive.is_file() and verify_download_sha256(
             str(archive), REFERENCE_SHA256
         )
         checkpoint()
         if not verified:
+            require_download(description)
+            logging.info(
+                "Fetching PharmCAT's verified GRCh38 reference (about 1 GB, once)..."
+            )
             for attempt in range(2):
                 downloaded = download_file(
                     REFERENCE_URL,
@@ -110,7 +119,7 @@ def ensure_reference(directory: str) -> str:
             staging = Path(work)
             found: set[str] = set()
             try:
-                with tarfile.open(archive, "r|*") as bundle:
+                with reference_read(archive), tarfile.open(archive, "r|*") as bundle:
                     for member in bundle:
                         checkpoint()
                         name = member.name

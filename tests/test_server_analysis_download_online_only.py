@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
@@ -233,14 +234,19 @@ def test_2202_analysis_download_launch_refuses_an_online_only_input_unread(
 ) -> None:
     options, online_only = setup.options(op)
     selector = {"kind": "analysis", "id": op, "options": options}
-    status, plan = public_downloads.review_or_launch(
-        setup.manager, setup.guard, selector, None
-    )
+    with record_consent_access() as review_access:
+        status, plan = public_downloads.review_or_launch(
+            setup.manager, setup.guard, selector, None
+        )
+    review_access.assert_disclosed()
     assert status == 200 and plan["kind"] == "public-download"
 
     attempts = setup.go_online_only(online_only)
     job_id = str(uuid.uuid4())
-    with pytest.raises(RequestError) as refused:
+    with (
+        record_consent_access() as launch_access,
+        pytest.raises(RequestError) as refused,
+    ):
         public_downloads.review_or_launch(
             setup.manager,
             setup.guard,
@@ -254,6 +260,7 @@ def test_2202_analysis_download_launch_refuses_an_online_only_input_unread(
         )
     assert (refused.value.status, refused.value.code) == (409, "file_online_only")
     assert attempts == []
+    launch_access.assert_disclosed()
     assert setup.manager.get(job_id) is None
     assert not setup.manager.is_submitting(job_id)
     assert not any(setup.library.rglob("*"))
@@ -265,11 +272,16 @@ def test_2202_rerun_download_launch_refuses_an_unapproved_online_only_input_unre
 ) -> None:
     options, online_only = setup.options(op)
     job = setup.failed_job(op, options)
-    plan = describe_rerun(job, setup.guard, review=True)
+    with record_consent_access() as review_access:
+        plan = describe_rerun(job, setup.guard, review=True)
+    review_access.assert_disclosed()
     assert plan["kind"] == "public-download"
 
     attempts = setup.go_online_only(online_only)
-    with pytest.raises(RequestError) as refused:
+    with (
+        record_consent_access() as launch_access,
+        pytest.raises(RequestError) as refused,
+    ):
         job_api.rerun(
             setup.manager,
             setup.guard,
@@ -278,6 +290,7 @@ def test_2202_rerun_download_launch_refuses_an_unapproved_online_only_input_unre
         )
     assert (refused.value.status, refused.value.code) == (409, "file_online_only")
     assert attempts == []
+    launch_access.assert_disclosed()
     assert not any(setup.library.rglob("*"))
 
 

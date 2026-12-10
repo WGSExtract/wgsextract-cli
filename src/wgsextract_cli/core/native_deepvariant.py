@@ -30,6 +30,7 @@ import psutil
 
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.native_support import is_arm64_docker_host
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.utils import WGSExtractError
 
 BINARY = "wgse-deepvariant"
@@ -270,7 +271,7 @@ def require(
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with reference_read(path), path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()

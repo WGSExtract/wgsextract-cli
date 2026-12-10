@@ -12,6 +12,7 @@ from importlib import resources
 from pathlib import Path
 
 from wgsextract_cli.core.network_policy import require_download
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -124,7 +125,7 @@ def _hg38_islands() -> bytes:
             raise WGSExtractError(
                 f"Could not download and verify UCSC cpgIslandExt: {path}"
             )
-    with path.open("rb") as source:
+    with reference_read(path), path.open("rb") as source:
         data = source.read(
             717_985
         )  # Pinned snapshot size + one to detect trailing bytes.

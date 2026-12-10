@@ -22,6 +22,7 @@ from wgsextract_cli.core.annotation_resources import (
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
@@ -175,6 +176,8 @@ def download_gnomad(
                     warn_unpinned(dest, digest)
         except DownloadCancelled:
             return False
+        except OnlineOnlyError:
+            raise
         except (OSError, WGSExtractError) as e:
             logging.error(f"Failed to install gnomAD {build}: {e}")
             success = False
@@ -239,6 +242,8 @@ def process_reference_file(
 
     try:
         bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as e:
         # A corrupt download: False lets the caller try the next mirror.
         logging.error(str(e))

@@ -20,6 +20,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_download
 from wgsextract_cli.core.online_only import reference_sha256
@@ -138,7 +139,7 @@ def ensure(library: Path | None = None) -> Path:
                 expected_sha256=PIN["sha256"],
                 resolve_release_digest=False,
             )
-        except NetworkRestricted:
+        except (NetworkRestricted, OnlineOnlyError):
             raise
         except (OSError, WGSExtractError) as error:
             ok = False

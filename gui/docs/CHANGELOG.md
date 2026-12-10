@@ -5,6 +5,130 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.16.0] - 2026-12-10
+
+### Added
+- New UI: preflight now offers consent-gated public-data download prompts for
+  first-run Polygenic scores (PGS), ancestral roots, Y-DNA and mtDNA lineage,
+  microarray / liftOver, and VCF annotation tools. Each prompt discloses the
+  files, size (when known), source hosts, destination folder, and licence
+  before any transfer, honours offline Network mode, and keeps defaults
+  strictly offline (without enabling silent `allow_reference_downloads` in
+  New UI Settings).
+- Added a **Tasks** page to the New interface that lists everything WGS
+  Extract can do in goal groups (sharing with DNA-testing and genealogy sites,
+  lineage and ancestry, health and medicines, checking and tidying, making new
+  files, specialist and advanced). Its search also finds Classic page names,
+  such as *Generate dFASTA* and *yFull*. Capabilities that were only in the
+  command line, such as variant lookup, FASTQ archives, private Y variants,
+  runs of homozygosity and comparing two personal reports, now have tasks too.
+- Each person now has a Tasks page with only the tasks that fit their files,
+  reached from **More tasks for *name*** at the bottom of the person page.
+- Health and medicine tasks are listed after a one-time acknowledgement that
+  their results are for research, not diagnosis.
+- Allow diploid consensus FASTA (`.dfna`, `.dfna.gz`, `.dfna.bgz`) files as
+  inputs to the New UI DNA test / microarray export flow
+  ([#2324, dFASTA analysis and operations parity](https://github.com/WGSExtract/wgsextract-cli/issues/2324)).
+- Recognize diploid consensus FASTA (`.dfna`, `.dfna.gz`, `.dfna.bgz`) files as
+  `dFASTA` items in the New UI Library and file picker, with their custom icon
+  and input selection for `raw/from-fasta`
+  ([#2324, dFASTA analysis and operations parity](https://github.com/WGSExtract/wgsextract-cli/issues/2324)).
+- **Desktop UI & preflight parity for diploid consensus FASTA (`.dfna` / `.dfna.gz`)** (#2324):
+  - **New UI:** Person pages now keep generated `.dfna` files as first-class inputs, recognize `.dfna` as a genome source for Ancestry, Lineage (Y/mtDNA), and Relatedness, expose dedicated quick tasks (*Inspect dFASTA*, *Compare dFASTA*, *Trio-phase dFASTA*, *Decode to gVCF*, plus *Polygenic scores* and *Pharmacogenomics*), and add `raw/info`, `raw/compare`, and `raw/phase` to the tools catalog and recipes.
+  - **Classic UI:** Added **dFASTA (.dfna)** as an input source on *Generate DNA Test Files*, added **Diploid FASTA Inspection** (`raw info`) and **Compare dFASTA / Microarray** (`raw compare`) sections on the *RAW: Analyze & Report* page, and added **Trio/Duo Phase dFASTA** (`raw phase`) alongside **dFASTA to gVCF** (`raw from-fasta`) under Advanced on *RAW: Extract & Transform*.
+  - **Server preflight:** Added bounded `.dfna` readiness checks (header readability, BGZF and `.fai`/`.gzi` index freshness warnings, cross-file build compatibility for `raw/compare` and `raw/phase`, relatedness pair counting, and reference-free readiness for direct `.dfna` workflows).
+- The guided Ancestral Roots page has a third level of detail, **Regions**,
+  when the result includes the regional view: shares of 37 named regions, each
+  shaded within its continent's colour. The K=12 button is now called
+  **Sub-continental** ([#2349](https://github.com/WGSExtract/wgsextract-cli/pull/2349)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.16.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.16.0)).
+- Show run estimates in the New UI only when known and non-zero, consolidated
+  into one summary per action strip instead of showing `0 bytes` or `Unknown`
+  placeholders or duplicating estimates (#2285).
+- Removed the per-action Recheck estimate buttons in guided flows; preflight
+  estimates refresh automatically when inputs, dependencies, or window
+  visibility change (#2285).
+- Omitted unknown ETA placeholders on running jobs and transfers when no time
+  remaining is reported (#2285).
+- New UI now shows one progress view per running job on each screen, hiding the
+  sidebar live-work card for jobs already shown on the current page and keeping
+  a single progress bar on the person and Library views.
+- Renamed internal concepts in the New UI across all four locales: *All tools*
+  and *Tools* are now *Tasks* and *Installed programs*, *Users workspace* is
+  *Your files folder* (with plain-language results-folder descriptions instead
+  of folder slugs), *Interface: Next* is *New interface*, *Bootstrap support
+  files* is *Starter reference files*, and *Core WGS Extract tools* plus its
+  setup steps use *Bundled programs* and plain step names.
+- Replaced the obsolete phone-pairing specification card on the Phone access
+  page with a pointer to **Remote access** in Settings.
+- In the New UI, empty states and short notes sit directly on the page, and
+  Settings uses simple dividers between rows. Setup has one button to recheck
+  installed programs and retry loading setup steps. On narrow screens, tool
+  actions take up less space and the details stay in the page.
+- The person page keeps its summary and shows a short list of the most used
+  tasks for that person's files, with the file already chosen.
+- Individual task pages keep the existing forms, and
+  the microarray, Convert and haplogroup pages keep their guided layout with the
+  full form under a collapsed **All options** section.
+- New interface addresses moved: `/next/tasks` and
+  `/next/task/<task>/<person>/<file>` replace `/next/tools`, `/next/tools/<tool>`,
+  `/next/dna-test`, `/next/convert` and `/next/ancestry`; the Gene page is at
+  `/next/gene` and installed programs at `/next/programs`. Old bookmarks to
+  these pages no longer open them.
+- Add has one **Scan a folder**. When its quick scan stops at a folder,
+  entry or file limit, **Scan deeper** scans the whole folder in the
+  background, with progress and **Cancel scan**. The scan skips symbolic
+  links and says how many it skipped. On Windows, online-only files are
+  listed, unticked, without being downloaded
+  ([#2309, one folder scan](https://github.com/WGSExtract/wgsextract-cli/issues/2309)).
+
+### Removed
+- The separate **Find genome files in a folder** action; **Scan a folder**
+  covers it
+  ([#2309, one folder scan](https://github.com/WGSExtract/wgsextract-cli/issues/2309)).
+
+### Fixed
+- In the New UI, screen readers can hear the build notes for microarray files
+  and why AADR 2M is unavailable. The format list explains that selecting an
+  AADR panel omits CombinedKit v5 except for CHM13/T2T inputs.
+- Quick and deep folder scans use the library version from when they started.
+  If the library changes, refresh it to scan again and review the new proposals
+  before importing (#2251).
+- Changing allowed folders no longer restarts the job server in the middle of
+  a Library comparison, while a Classic, Reference or Tools action is still
+  reading its result, or while a submission is reaching the server after the
+  page closed. The restart also waits until every helper process has exited.
+  If folder changes delay Verify conversion, Move original or a conversion
+  before it starts, you can try again.
+- In Settings, the restart warning for Allow confirmed removals now clears once
+  changing an allowed folder or choosing Apply now successfully restarts the
+  job server, and stays visible if the restart is deferred or fails
+  ([#2263](https://github.com/WGSExtract/wgsextract-cli/issues/2263)).
+- On macOS, the desktop viewer and saved-file actions now detect online-only
+  iCloud files without downloading them.
+- Download and run waits until unrelated preflight errors are fixed. You can
+  still install public resources separately.
+- Guided ancestry and lineage can find a download-and-run job you approved
+  before leaving the page, without starting a second job.
+- Large quick folder scans can be imported without scanning deeper. Closing the
+  panel cancels a deep scan even if it is still starting. Cancelling a refreshed
+  deep scan restores a fresh set of quick results for review and import. When
+  scan results are no longer available, the rescan notice no longer says the
+  library changed.
+- Gene typing links to paralog and targeted copy-number tools now select the linked BAM or CRAM.
+- Changing the source on a file-specific microarray link keeps unsaved formats and filters and updates the address so reloading keeps the new source.
+- When a background job adds a Library file, a person’s task page no longer discards edits in the current tool form.
+- For a person with only a FASTQ pair, “Align to a reference” opens Align instead of Realign and lets you choose the reads.
+- The New UI uses the resolved reference to show whether a microarray export
+  with AADR saves CombinedKit v5, including when you enter a path or choose an
+  explicit reference. The guided output preview includes the kit when it will
+  be saved (#2526).
+- Resuming a public download now asks separately before verifying a staged
+  cloud-only reference file. Approving the file does not approve the public
+  download (#2524).
+
 ## [0.15.0] - 2026-12-07
 
 ### Added

@@ -26,11 +26,12 @@ from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
 from tests.test_shared_library_mygenomes import _inventory, _raw, _vcf
 from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
 from wgsextract_cli.commands.mygenomes import run_import
-from wgsextract_cli.core import dataless_io, paths
+from wgsextract_cli.core import dataless_io, execution_context, paths
 from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
@@ -455,6 +456,39 @@ def test_dataless_io_restores_the_previous_thread_policy_even_on_error(
             raise ValueError("scan failed")
     assert mac_thread_io_policy.current() == 2
     mac_thread_io_policy.loader.assert_called_with(None, use_errno=True)
+
+
+def test_approved_reference_read_can_materialize_inside_unapproved_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
+) -> None:
+    outer = tmp_path / "local"
+    cloud = tmp_path / "approved"
+    cloud.write_bytes(b"reference")
+    _patch_macos_stat_flags(monkeypatch, {cloud: _SF_DATALESS})
+    original = Path.open
+
+    def cloud_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == cloud and mac_thread_io_policy.current() == 1:
+            raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", cloud_open)
+    with execution_context.bound(
+        server_job=True,
+        approved_online_only=frozenset({execution_context.online_only_key(cloud)}),
+    ):
+        with reference_read(outer):
+            assert mac_thread_io_policy.current() == 1
+            with reference_read(cloud):
+                assert cloud.read_bytes() == b"reference"
+            assert mac_thread_io_policy.current() == 1
+            with pytest.raises(ValueError, match="read failed"), reference_read(cloud):
+                raise ValueError("read failed")
+            assert mac_thread_io_policy.current() == 1
+            with local_reads_only(), pytest.raises(dataless_io.OnlineOnlyError):
+                with reference_read(cloud):
+                    cloud.read_bytes()
+    assert mac_thread_io_policy.current() == 2
 
 
 def test_dataless_io_does_not_load_the_policy_on_other_platforms(
