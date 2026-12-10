@@ -39,6 +39,7 @@ from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import (
     containers,
+    dataless_io,
     native_deepvariant,
     parabricks,
 )
@@ -54,6 +55,7 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_confidence import Thresholds
 
+HOST_PLATFORM = sys.platform
 # Found before a test replaces PATH.
 CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tabix")}
 STAGES = ["make_examples", "call_variants", "postprocess_variants"]
@@ -122,6 +124,8 @@ def arm64(dv, monkeypatch):
 def apple(dv, monkeypatch):
     """An Apple Silicon Mac: Docker Desktop's Linux VM is aarch64, and only
     Google's amd64 image is pulled."""
+    # The backend is simulated; filesystem reads use the real host's I/O policy.
+    monkeypatch.setattr(dataless_io, "sys", SimpleNamespace(platform=HOST_PLATFORM))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(deepvariant.platform, "machine", lambda: "arm64")
     dv.docker.set(arch="aarch64")
