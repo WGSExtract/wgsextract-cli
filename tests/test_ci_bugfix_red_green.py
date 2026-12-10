@@ -16,6 +16,7 @@ from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
 from scripts.ci_bugfix_red_green import (
+    plan_changed_tests,
     run_pytest,
     touched_nodes_in_module,
     verify_red_green,
@@ -168,6 +169,63 @@ def _worktree_count(repo: Path) -> int:
         encoding="utf-8",
     )
     return sum(1 for line in out.splitlines() if line.startswith("worktree "))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected_suffixes"),
+    [
+        pytest.param(
+            "import pytest\n\ndef test_example():\n    pass\n\n\n"
+            "@pytest.fixture(autouse=True)\ndef setup():\n    pass\n",
+            "import pytest\n\ndef test_example():\n    pass\n\n",
+            ("",),
+            id="trailing-autouse-fixture",
+        ),
+        pytest.param(
+            "def test_example():\n    pass\n# trailing comment\n",
+            "def test_example():\n    pass\n",
+            (),
+            id="trailing-comment",
+        ),
+        pytest.param(
+            "import contextlib\ndef test_example():\n    pass\n",
+            "def test_example():\n    pass\n",
+            (),
+            id="import",
+        ),
+        pytest.param(
+            'def test_example():\n    """Test description."""\n    pass\n',
+            "def test_example():\n    pass\n",
+            (),
+            id="docstring",
+        ),
+        pytest.param(
+            "def test_example():\n    pass\n    assert True\n",
+            "def test_example():\n    pass\n",
+            ("::test_example",),
+            id="test-body-statement",
+        ),
+        pytest.param(
+            "def test_example():\n    pass\ndef test_removed():\n    pass\n",
+            "def test_example():\n    pass\n",
+            (),
+            id="removed-test",
+        ),
+    ],
+)
+def test_2290_plan_changed_tests_maps_deleted_lines_to_surviving_targets(
+    tmp_path: Path, before: str, after: str, expected_suffixes: tuple[str, ...]
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    path = "tests/test_calc.py"
+    _write_files(repo, {path: before})
+    parent = _commit(repo, "add test source before deletion")
+    _write_files(repo, {path: after})
+    head = _commit(repo, "delete lines from test source")
+
+    _, targets, _ = plan_changed_tests(repo, parent, head, repo, [])
+
+    assert targets == [path + suffix for suffix in expected_suffixes]
 
 
 def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
