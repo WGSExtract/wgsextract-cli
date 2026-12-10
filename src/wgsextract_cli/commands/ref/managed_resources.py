@@ -84,7 +84,7 @@ def _with_index_bytes(path: Path | None) -> int:
     )
 
 
-def _annotation_file(
+def annotation_file(
     library: str,
     key: str,
     build: str,
@@ -165,11 +165,11 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         builds: Iterable[str] = ("hg38",) if key == "pharmgkb" else BUILDS
         total = 0
         for build in builds:
-            primary = _annotation_file(library, key, build)
+            primary = annotation_file(library, key, build)
             build_bytes = _with_index_bytes(primary)
             if key == "cadd":
                 build_bytes += _with_index_bytes(
-                    _annotation_file(library, key, build, stem="cadd_indel")
+                    annotation_file(library, key, build, stem="cadd_indel")
                 )
             if key in _PER_BUILD_ANNOTATIONS:
                 record(f"{key}-{build}", build_bytes)
@@ -412,7 +412,7 @@ def _verify_annotation(
         raise WGSExtractError("PharmGKB is available for GRCh38 (hg38) only.")
     if kind == "gnomad" and release == "4.1" and build != "hg38":
         raise WGSExtractError("gnomAD v4.1 is available for GRCh38 (hg38) only.")
-    target = _annotation_file(library, kind, build, release=release)
+    target = annotation_file(library, kind, build, release=release)
     label = f"{kind} v{release} ({build})" if release else f"{kind} ({build})"
     if not _file(target) or target is None:
         raise WGSExtractError(
@@ -425,7 +425,7 @@ def _verify_annotation(
         return
     _verify_tabix(target, label)
     if kind == "cadd":
-        indel = _annotation_file(library, kind, build, stem="cadd_indel")
+        indel = annotation_file(library, kind, build, stem="cadd_indel")
         if _file(indel) and indel is not None:
             _verify_tabix(indel, f"cadd indel ({build})")
 

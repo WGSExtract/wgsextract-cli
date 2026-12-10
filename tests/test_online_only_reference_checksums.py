@@ -14,15 +14,20 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, write_build_vcf
+from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
+from tests.http_server import serving
 from tests.server_helpers import _serve
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from tests.test_online_only_files_remaining import _write_download_manifest
 from tests.test_pharmcat_resources import reference_archive
+from wgsextract_cli import api
 from wgsextract_cli.api import (
+    RefGeneMapParams,
     RefGnomadParams,
     RefGtexParams,
+    RefLibraryParams,
+    RefStatusParams,
     VepDownloadParams,
     VepVerifyParams,
 )
@@ -31,6 +36,7 @@ from wgsextract_cli.api.vcf_specs.annotations import VcfGerpParams, VcfPhylopPar
 from wgsextract_cli.commands import _vep_resources
 from wgsextract_cli.commands import _vep_rs_cache as vep_rs
 from wgsextract_cli.commands.health import target_cnv_data
+from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.ref.gtex import run_gtex
 from wgsextract_cli.commands.ref.library_commands import run_gnomad
 from wgsextract_cli.commands.vcf import clair3_models
@@ -46,6 +52,7 @@ from wgsextract_cli.core import (
     bigwig_resources,
     dbsnp,
     execution_context,
+    gene_map,
     gnomad_sv,
     gtex_data,
     methylation_annotations,
@@ -58,7 +65,11 @@ from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.microarray import chm13, coordinates
-from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+)
 from wgsextract_cli.core.ref_library.download_resume import read_source, write_source
 from wgsextract_cli.core.ref_library.segmented import Revision, saved_revision
 from wgsextract_cli.core.resource_mirrors import (
@@ -66,6 +77,7 @@ from wgsextract_cli.core.resource_mirrors import (
     mirror_chunks,
     mirror_for,
 )
+from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
@@ -734,6 +746,17 @@ def _review_case(
             cloud = Path(
                 f"{dbsnp.dbsnp_vcf_path(tmp_path, 'hg38')}.tbi.partial.segments"
             )
+        elif op == "ref/library":
+            params["install"] = "hs38"
+            cloud = tmp_path / "genomes" / "hs38.fa.gz.partial.segments"
+        elif op == "ref/gene-map":
+            cloud = folder / "refGene_hg19.txt.gz.partial.source"
+        elif op == "ref/status":
+            params.update(verify_resource="phylop", resource_build="hg19")
+            track = tmp_path / "ref" / "phylop_hg19.bw"
+            track.parent.mkdir()
+            track.touch()
+            cloud = manifest_path(track)
         elif op == "ref/gtex":
             params["download"] = True
             cloud = Path(f"{gtex_data.path(str(tmp_path))}.partial.source")
@@ -850,6 +873,9 @@ def _assert_estimate_approval(
         "vep/download",
         "vep/verify",
         "ref/bootstrap",
+        "ref/library",
+        "ref/gene-map",
+        "ref/status",
         "ref/cadd",
         "ref/dbsnp",
         "ref/gerp",
@@ -869,6 +895,193 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
 ) -> None:
     params, cloud = _review_case(tmp_path, monkeypatch, op)
     _assert_estimate_approval(tmp_path, monkeypatch, op, params, {cloud})
+
+
+def _assert_reference_operation_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    params: dict[str, Any],
+    required: Path,
+    run: Callable[[], CommandResult],
+) -> CommandResult:
+    # Simulate online-only status for every retained file, not just the file
+    # whose approval is dropped. The worker then detects any undisclosed read.
+    retained = {path for path in tmp_path.rglob("*") if path.is_file()}
+    approved = _assert_estimate_approval(tmp_path, monkeypatch, op, params, retained)
+    guard = PathGuard([tmp_path])
+    job = Job(
+        id="interrupted-reference",
+        op=op,
+        kind="job",
+        status="interrupted",
+        started=job_timestamp(),
+        params=params,
+    )
+    with pytest.raises(RequestError) as error:
+        describe_rerun(job.snapshot(), guard)
+    assert error.value.code == "file_online_only"
+    with read_scope.limited_to(guard.allows), execution_context.bound(server_job=True):
+        with monkeypatch.context() as patch:
+            attempts = _forbid_reads(patch, {required})
+            with (
+                execution_context.bound(
+                    approved_online_only=approved
+                    - {execution_context.online_only_key(required)}
+                ),
+                pytest.raises(api.CommandFailed, match="Make .* available") as failed,
+            ):
+                run()
+            assert isinstance(failed.value.__cause__, OnlineOnlyError)
+            assert required.name in str(failed.value)
+            assert attempts == []
+        with execution_context.bound(approved_online_only=approved):
+            result = run()
+    assert result.status == "ok"
+    return result
+
+
+def _retained_receipt(key: Path, url: str, data: bytes) -> Path:
+    receipt = manifest_path(key)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "etag": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return receipt
+
+
+@needs_tools("curl", "samtools", "bcftools", "tabix", "bgzip", "htsfile")
+@pytest.mark.parametrize("fallback", [False, True], ids=["live", "fallback"])
+def test_ref_library_approves_resume_checkpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fallback: bool
+) -> None:
+    name = "tiny.fa.gz"
+    data = gzip.compress(b">chr1\nACGTACGT\n")
+    with serving(None, {name: data}) as server:
+        url = server.url_for(name)
+        url_hash = hashlib.sha256(url.encode()).hexdigest()
+        catalog = {"code": "tiny", "final": name, "source": "local", "label": name}
+        mirrors = [{**catalog, "url": url}]
+        live = tmp_path / "genomes" / name
+        target = live
+        if fallback:
+            mirrors.insert(0, {**catalog, "url": server.url_for("missing")})
+            target = live.parent / f".{name}.restart" / url_hash / name
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: mirrors)
+        target.parent.mkdir(parents=True)
+        partial = Path(f"{target}.partial")
+        receipt = _retained_receipt(
+            tmp_path / "manifests" / "downloads" / name / url_hash / name, url, data
+        )
+        if fallback:
+            partial.write_bytes(data)
+            required = Path(f"{partial}.segments")
+            revision = Revision(size=len(data), etag='"complete"')
+            required.write_text(
+                json.dumps(
+                    {
+                        "url_sha256": url_hash,
+                        **revision.to_json(),
+                        "received": {"0": len(data)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+        else:
+            partial.write_bytes(data[:8])
+            write_source(url, partial, Revision())
+            required = receipt
+        request = RefLibraryParams(ref=tmp_path, install="tiny", network="full")
+        _assert_reference_operation_approval(
+            tmp_path,
+            monkeypatch,
+            "ref/library",
+            {"ref": str(tmp_path), "install": "tiny", "network": "full"},
+            required,
+            lambda: api.ref.library(request),
+        )
+    assert read_fai_lengths(live) == {"chr1": 8}
+    assert not partial.exists()
+
+
+@needs_tools("curl", "bgzip", "tabix")
+def test_ref_gene_map_approves_raw_receipts_and_resume_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = gzip.compress(
+        b"0\tNM_007294\tchr17\t-\t43044294\t43125364\t0\t0\t0\t0\t0\t0\tBRCA1\n"
+    )
+    with serving(raw) as server:
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        receipts = []
+        for build in gene_map.GENE_MAP_URLS:
+            url = server.url_for(f"{build}/refGene.txt.gz")
+            monkeypatch.setitem(gene_map.GENE_MAP_URLS, build, url)
+            source = downloads / f"refGene_{build}.txt.gz"
+            receipts.append(_retained_receipt(source, url, raw))
+            partial = Path(f"{source}.partial")
+            partial.write_bytes(raw[:8])
+            write_source(url, partial, Revision())
+        params = RefGeneMapParams(ref=tmp_path, network="full")
+        _assert_reference_operation_approval(
+            tmp_path,
+            monkeypatch,
+            "ref/gene-map",
+            {"ref": str(tmp_path), "network": "full"},
+            receipts[0],
+            lambda: api.ref.gene_map(params),
+        )
+    for build in gene_map.GENE_MAP_URLS:
+        assert "BRCA1\tchr17\t43044295\t43125364" in (
+            downloads / f"genes_{build}.tsv"
+        ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "tabix",
+    [False, pytest.param(True, marks=needs_tools("tabix", "bgzip"))],
+    ids=["bigwig", "tabix"],
+)
+def test_ref_status_approves_selected_phylop_track_and_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tabix: bool
+) -> None:
+    folder = tmp_path / "ref"
+    folder.mkdir()
+    if tabix:
+        track = folder / "phylop_hg19.tsv.gz"
+        plain = track.with_suffix("")
+        plain.write_text("chr1\t1\t4\n", encoding="utf-8")
+        bgzip_index(plain, track)
+        _write_download_manifest(Path(f"{track}.tbi"))
+    else:
+        pybigwig = pytest.importorskip("pyBigWig")
+        track = folder / "phylop_hg19.bw"
+        with pybigwig.open(str(track), "w") as bw:
+            bw.addHeader([("chr1", 10)])
+            bw.addEntries("chr1", 1, values=[4.0], span=1, step=1)
+    receipt = _write_download_manifest(track)
+    params = RefStatusParams(
+        ref=tmp_path, verify_resource="phylop", resource_build="hg19"
+    )
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(tmp_path), "verify_resource": "phylop", "resource_build": "hg19"},
+        receipt,
+        lambda: api.ref.status(params),
+    )
+    assert result.details["resource"] == "phylop"
 
 
 def test_vep_verify_review_discloses_candidates_under_online_only_manifest(
