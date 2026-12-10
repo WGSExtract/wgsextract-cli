@@ -1,5 +1,4 @@
 import logging
-import signal
 import subprocess
 import tempfile
 from os import fspath
@@ -22,7 +21,6 @@ from wgsextract_cli.api._specs.reads import (
 )
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
-from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.publication import (
     alignment_format,
@@ -32,6 +30,7 @@ from wgsextract_cli.core.alignment.publication import (
     staged_alignment_index,
     staged_alignment_output,
 )
+from wgsextract_cli.core.alignment.sambamba import run_sam_index, sambamba_crash_signal
 from wgsextract_cli.core.alignment.samtools_commands import (
     SamtoolsSortLimitError,
     alignment_index,
@@ -62,7 +61,6 @@ from wgsextract_cli.core.temp_directory import (
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_index_cmd,
     get_sam_sort_cmd,
     popen,
     run_command,
@@ -224,16 +222,6 @@ def _print_header(input_path: str) -> None:
     human_output(header.rstrip("\n"))
 
 
-_SORT_CRASH_SIGNALS = (
-    signal.SIGSEGV,
-    getattr(signal, "SIGBUS", None),
-    signal.SIGABRT,
-    signal.SIGILL,
-    signal.SIGFPE,
-    getattr(signal, "SIGKILL", None),
-)
-
-
 def run_sort(params: ReadsSortParams) -> None:
     input_path, base, region = _setup(params, sort=True)
     threads, memory, outdir, cram_opt, resolved_ref = base
@@ -314,19 +302,18 @@ def run_sort(params: ReadsSortParams) -> None:
                 sort_cmd = sort_command(decoded_bytes)
             run_pipeline([view_cmd, sort_cmd], description="Coordinate sort")
             if not alignment_index(staged):
-                run_command(get_sam_index_cmd(staged))
+                run_sam_index(staged)
 
     logging.info(LOG_MESSAGES["sorting_file"].format(input=input_path, output=out_file))
     try:
         sort_and_index()
     except PipelineError as error:
         checkpoint()
-        if stop.requested() or len(error.failed_stages) != 1:
+        if len(error.failed_stages) != 1:
             raise
         ((name, code),) = error.failed_stages
-        if name != "sambamba sort" or -code not in _SORT_CRASH_SIGNALS:
+        if name != "sambamba sort" or not (crash_signal := sambamba_crash_signal(code)):
             raise
-        crash_signal = signal.Signals(-code).name
         warn(
             "sort_fallback",
             f"sambamba sort crashed ({crash_signal}); retrying once with samtools sort.",
@@ -353,12 +340,10 @@ def run_index(params: ReadsIndexParams) -> None:
     logging.info(LOG_MESSAGES["indexing_file"].format(path=input_path))
     try:
         with staged_alignment_index(input_path) as (staged, index):
-            command = (
-                ["samtools", "index", input_path]
-                if index.suffix == ".crai"
-                else get_sam_index_cmd(input_path)
-            )
-            run_command([*command, staged])
+            if index.suffix == ".crai":
+                run_command(["samtools", "index", input_path, staged])
+            else:
+                run_sam_index(input_path, index=staged)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Indexing failed: {e}") from e
     current_result().add_output(index, "alignment_index")
@@ -513,7 +498,7 @@ def run_to_cram(params: BamToCramParams) -> None:
                     *regions,
                 ]
             )
-            run_command(get_sam_index_cmd(staged))
+            run_sam_index(staged)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to CRAM failed: {e}") from e
     current_result().set_reference(resolved_ref)
@@ -551,7 +536,7 @@ def run_to_bam(params: BamToBamParams) -> None:
                 ["samtools", "view", "-bh", *cram_opt, "-@", threads, "-o", staged]
                 + [*region_options, "--", input_path, *regions]
             )
-            run_command(get_sam_index_cmd(staged))
+            run_sam_index(staged)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"Conversion to BAM failed: {e}") from e
     current_result().set_reference(resolved_ref)

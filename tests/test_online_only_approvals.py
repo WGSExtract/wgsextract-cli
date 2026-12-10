@@ -22,6 +22,7 @@ from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
@@ -67,7 +68,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
     _patch_cloud_stats(
         monkeypatch,
         {
-            path.stat().st_ino: (
+            _cloud_stat_key(path.stat()): (
                 FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )

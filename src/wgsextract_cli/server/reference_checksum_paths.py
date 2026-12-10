@@ -1,12 +1,14 @@
 """Discover the library files a checksum check can read, without verifying them."""
 
 import os
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
+from wgsextract_cli.api._ref_genomes import RefLibraryParams, RefStatusParams
 from wgsextract_cli.api._ref_resources import (
     RefAlphamissenseParams,
     RefCaddParams,
@@ -24,6 +26,7 @@ from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvPar
 from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
 from wgsextract_cli.api._specs.ref import (
     RefBootstrapParams,
+    RefGeneMapParams,
     RefGnomadSvParams,
     RefRegulatoryParams,
 )
@@ -52,6 +55,7 @@ from wgsextract_cli.core.dataless_io import (
     without_dataless_materialization,
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
+    genome_source_manifest_key,
     indexed_download_files,
     manifest_path,
 )
@@ -104,7 +108,7 @@ CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
-        RefGnomadSvParams,
+        RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
         HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
         VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
     )
@@ -231,6 +235,10 @@ def _directory_entries(path: Path) -> Iterator[Path]:
 def _download_paths(path: Path, url: str | None = None) -> Iterator[Path]:
     yield path
     yield manifest_path(path)
+    yield from _download_staging_paths(path, url)
+
+
+def _download_staging_paths(path: Path, url: str | None) -> Iterator[Path]:
     partials = partial_paths(path)
     yield from partials
     if url and not partials[0].exists() and (entry := mirror_for(url)):
@@ -238,6 +246,151 @@ def _download_paths(path: Path, url: str | None = None) -> Iterator[Path]:
         yield from (
             staged for staged in mirror_staging_paths(entry, work) if staged != work
         )
+
+
+def _genome_checksum_paths(params: RefLibraryParams) -> Iterator[Path]:
+    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+    from wgsextract_cli.core.ref_library.assets import (
+        genome_restart_target,
+        reference_genomes_dir,
+    )
+
+    if not params.install:
+        return
+    try:
+        mirrors = library_mirrors(params.install)
+    except WGSExtractError:
+        return  # An invalid catalog selection has no paths to disclose.
+    library = params.library()
+    folder = Path(reference_genomes_dir(library))
+    for index, mirror in enumerate(mirrors):
+        fasta = folder / mirror["final"]
+        url = mirror["url"]
+        # Only the first mirror uses the live destination; fallbacks resume
+        # under URL-specific restart folders to avoid mixing different bytes.
+        target = genome_restart_target(fasta, url) if index else fasta
+        yield from _download_paths(target, url)
+        if not mirror.get("sha256"):
+            yield manifest_path(genome_source_manifest_key(library, fasta.name, url))
+
+
+def _gene_map_checksum_paths(params: RefGeneMapParams) -> Iterator[Path]:
+    from wgsextract_cli.core.gene_map import GENE_MAP_URLS, gene_map_source
+    from wgsextract_cli.core.ref_library.layout import downloads_dir
+
+    folder = downloads_dir(params.library())
+    for build, url in GENE_MAP_URLS.items():
+        source = gene_map_source(folder, build)
+        yield manifest_path(source)
+        yield from _download_staging_paths(source, url)
+
+
+def _recorded_verification_paths(path: Path) -> Iterator[Path]:
+    receipt = manifest_path(path)
+    yield receipt
+    if _candidate(receipt):
+        yield path
+
+
+def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
+    from wgsextract_cli.commands.ref.managed_resources import (
+        bootstrap_raw_verification_chains,
+    )
+    from wgsextract_cli.core.microarray import targets
+    from wgsextract_cli.core.ref_library.bootstrap_scope import (
+        LEGACY_BOOTSTRAP_SENTINELS,
+        PLOIDY_FILENAMES,
+    )
+
+    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *PLOIDY_FILENAMES):
+        yield from _recorded_verification_paths(root / name)
+    for chain, _ in bootstrap_raw_verification_chains():
+        path = root / chain.name
+        if _candidate(path):
+            yield path
+            yield manifest_path(path)
+    # The worker hashes candidate forward chains until it finds the pinned copy.
+    for path in targets.installed_chain_candidates(targets.HG19_TO_HG38_CHAIN, [root]):
+        yield path
+        yield manifest_path(path)
+
+
+def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
+    from wgsextract_cli.core import ybrowse
+
+    pointer = root / "current.json"
+    if not _candidate(pointer):
+        return
+    directories: Iterator[Path]
+    try:
+        with online_only.reference_read(pointer):
+            version = ybrowse.current_version(root)
+    except OnlineOnlyError:
+        # The pointer is unknown. Disclose candidate snapshots without opening it.
+        directories = (
+            entry
+            for entry in _directory_entries(root)
+            if re.fullmatch(r"[a-f0-9]{64}", entry.name)
+        )
+    else:
+        directories = iter((root / version,)) if version else iter(())
+    for directory in directories:
+        yield from (directory / name for name in ybrowse.RESOURCE_FILES)
+
+
+def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.commands.ref.managed_resources import (
+        annotation_verification_files,
+    )
+    from wgsextract_cli.commands.ref.status import resolve_status_library
+    from wgsextract_cli.core import ancestry_reference, dbsnp
+    from wgsextract_cli.core.aadr_resources import aadr_2m_path
+    from wgsextract_cli.core.gene_map import gene_map_path
+    from wgsextract_cli.core.microarray.targets import genome_wide_target_path
+
+    kind, build, release = (
+        params.verify_resource,
+        params.resource_build,
+        params.resource_release,
+    )
+    if not kind or (release is not None and kind != "gnomad"):
+        return
+    library = resolve_status_library(params.ref)
+    if kind == "gene-map":
+        if path := gene_map_path(library, build):
+            yield from (("ref", item) for item in _recorded_verification_paths(path))
+    elif kind == "dbsnp":
+        if path := dbsnp.find_dbsnp_vcf(library, build):
+            yield from _indexed_verification_paths("ref", path)
+    elif kind == "microarray-targets":
+        yield from _indexed_verification_paths(
+            "ref", Path(genome_wide_target_path(library, build))
+        )
+    elif kind == "bootstrap":
+        yield from (
+            ("ref", path) for path in _bootstrap_verification_paths(Path(library))
+        )
+    elif kind == "ybrowse":
+        paths = _ybrowse_verification_paths(Path(library, "ybrowse", build))
+        yield from (("ref", path) for path in paths)
+    elif kind == "aadr":
+        yield "ref", aadr_2m_path(library)
+    elif kind == "ancestry":
+        yield "ref", ancestry_reference.path(library)
+        yield "ref", ancestry_reference.regions_path(library)
+        yield "ref", ancestry_reference.painting_path(library)
+    else:
+        try:
+            for track, _ in annotation_verification_files(
+                library, kind, build, release=release
+            ):
+                if track.name.endswith(".bw"):
+                    yield "ref", track
+                    yield "ref", manifest_path(track)
+                else:
+                    yield from _indexed_verification_paths("ref", track)
+        except WGSExtractError:
+            return  # Verification reports invalid selections and missing tracks.
 
 
 def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
@@ -319,6 +472,12 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
         yield from (
             entry for entry in params.implied_paths() if entry[0] == "annotation"
         )
+    elif isinstance(params, RefLibraryParams):
+        yield from (("ref", path) for path in _genome_checksum_paths(params))
+    elif isinstance(params, RefGeneMapParams) and not params.delete:
+        yield from (("ref", path) for path in _gene_map_checksum_paths(params))
+    elif isinstance(params, RefStatusParams):
+        yield from _status_checksum_paths(params)
     elif isinstance(params, _CATALOG_INSTALLERS):
         from wgsextract_cli.core.annotation_resources import annotation_source_key
 

@@ -22,6 +22,7 @@ import pytest
 from tests.test_mygenomes import _cli, _mg, _raw, _vcf
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
 )
@@ -263,7 +264,8 @@ def test_cli_scan_never_follows_links_and_flags_online_only_without_opening(
     os.symlink(outside / "nested", root / "Alice" / "linked_dir")
 
     _patch_cloud_stats(
-        monkeypatch, {cloud.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(cloud.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {cloud})
 

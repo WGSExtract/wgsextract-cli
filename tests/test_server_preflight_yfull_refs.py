@@ -18,7 +18,11 @@ import pytest
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
-from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _patch_cloud_stats,
+)
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
@@ -312,7 +316,7 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
 
         _patch_cloud_stats(
             monkeypatch,
-            {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+            {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
         )
         out = tmp_path / "out_with_source"
         route = "/ops/extract/y-mt-extract"
