@@ -52,6 +52,14 @@ test(
       size_gb: 1,
     });
     await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: library }));
+    await page.route("**/v1/estimate", async (route) => {
+      const { op, params } = route.request().postDataJSON();
+      if (op !== "microarray" || params.input !== path) return route.fallback();
+      const response = await route.fetch();
+      const estimate = await response.json();
+      if (params.ref !== "/data/unknown.fa") estimate.retains_combined_kit = !params.ref;
+      return route.fulfill({ response, json: estimate });
+    });
     await page.reload();
     await page.goto(`${url}/next/task/microarray/${slugFor(person.id)}`);
     await page.getByRole("heading", { name: `Microarray files for ${person.name}` }).waitFor();
@@ -60,16 +68,29 @@ test(
     await source.getByText("Change source", { exact: true }).click();
     await source.getByRole("radio", { name: /second-source/ }).check();
     await page.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
-    const omittedNote = page.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
-      exact: true,
-    });
-    assert.equal(await omittedNote.count(), 0);
+    const qualifiedNote = page.getByText(
+      "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.",
+      {
+        exact: true,
+      }
+    );
+    const confirmedNote = page.getByText("CombinedKit v5 won’t be saved in this AADR export.", { exact: true });
+    const preview = page.getByRole("region", { name: "Output preview" });
+    const combinedPreview = preview.getByText(/CombinedKit v5/);
+    await combinedPreview.waitFor();
+    assert.equal(await qualifiedNote.count(), 0);
     await more.click();
-    // An explicit FASTA leaves the resolved build unknown to the UI.
+    // An explicit ref changes the estimate despite the library's CHM13 label.
     await reference.fill("/data/custom.fa");
-    await omittedNote.waitFor();
+    await confirmedNote.waitFor();
+    assert.equal(await combinedPreview.count(), 0);
+    await reference.fill("/data/unknown.fa");
+    await qualifiedNote.waitFor();
+    await run.and(page.locator(":enabled")).waitFor();
+    assert.equal(await confirmedNote.count(), 0);
     await reference.clear();
-    await omittedNote.waitFor({ state: "hidden" });
+    await combinedPreview.waitFor();
+    assert.equal(await qualifiedNote.count(), 0);
     const depth = page.getByLabel("Minimum depth");
     await depth.fill("10");
     await depth.clear();
@@ -77,7 +98,6 @@ test(
     await page.getByRole("button", { name: "Select none" }).click();
     assert.equal(await run.isDisabled(), true);
     await page.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
-    const preview = page.getByRole("region", { name: "Output preview" });
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 microarray files", { exact: true }).waitFor();

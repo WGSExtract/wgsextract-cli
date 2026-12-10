@@ -5115,6 +5115,7 @@
 "next.ui.guided.dnaTest.checking-export-availability" = "Verificando disponibilidade de exportação..."  # i18n-source-hash:d88e19a0
 "next.ui.guided.dnaTest.choose-at-least-one-format" = "Escolha pelo menos um formato"  # i18n-source-hash:6c4e23a0
 "next.ui.guided.dnaTest.combined-kit-omitted" = "Com um painel AADR, o arquivo CombinedKit v5 não é salvo, exceto para entradas CHM13/T2T."  # i18n-source-hash:526faf43
+"next.ui.guided.dnaTest.combined-kit-omitted-confirmed" = "O arquivo CombinedKit v5 não será salvo nesta exportação AADR."  # i18n-source-hash:c3ad7d01
 "next.ui.guided.dnaTest.couldn-t-check-whether-dna-test" = "Não foi possível verificar se a exportação de microarray está disponível."  # i18n-source-hash:33d41bdf
 "next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check" = "Não foi possível confirmar a submissão. Verifique esta execução antes de começar outra."  # i18n-source-hash:61a7f232
 "next.ui.guided.dnaTest.default" = "Padrão"  # i18n-source-hash:808d7dca

@@ -102,6 +102,7 @@
   let checkToken = 0;
   let checkRequest: AbortController | undefined;
   let lastChecked: ToolValidation | undefined;
+  let retentionRequestKey = $state<string>();
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
   let pendingDownloads = $state(0);
   let selectedRegion = $state<RegionMode>();
@@ -216,6 +217,11 @@
   const checkContext = $derived(operation && toolCheckContext(operation));
   const validation = $derived(checkContext && prepareToolCheck(checkContext));
   const plan = $derived(toolSubmission.activeToolPlan(submission));
+  const retainsCombinedKit = $derived(
+    op === "microarray" && retentionRequestKey === JSON.stringify(pending ? pendingParams : validation?.params)
+      ? plan?.retains_combined_kit
+      : undefined
+  );
   const onlineOnlyFiles = $derived(
     onlineOnlyInputs({
       op,
@@ -498,12 +504,14 @@
       return false;
     }
     const token = checkToken;
+    const retentionKey = op === "microarray" ? JSON.stringify(params) : undefined;
     const request = (checkRequest = new AbortController());
     checking = true;
     attempted = true;
     try {
       const result = await estimate(op, params, request.signal);
       if (token !== checkToken) return false;
+      retentionRequestKey = retentionKey;
       submission = toolSubmission.recordCheckResult(submission, target, params, result);
       return result.ready;
     } catch (error) {
@@ -650,7 +658,7 @@
     {field}
     {op}
     value={drafts[field.name]}
-    sourceBuild={drafts.ref ? undefined : source?.file.build}
+    {retainsCombinedKit}
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}

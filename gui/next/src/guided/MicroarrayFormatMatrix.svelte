@@ -11,7 +11,7 @@
     normalizeFormatKey,
     presetSelection,
     recommendedMicroarraySummary,
-    showCombinedKitOmission,
+    combinedKitOmission,
     type FormatPreset,
   } from "./microarray-formats.ts";
   import {
@@ -22,7 +22,7 @@
 
   let {
     selected,
-    sourceBuild,
+    retainsCombinedKit,
     onchange,
     disabled = false,
     id = "microarray-formats",
@@ -36,7 +36,7 @@
     resources,
   }: {
     selected: readonly string[];
-    sourceBuild?: string | null;
+    retainsCombinedKit?: boolean;
     onchange: (next: string[]) => void;
     disabled?: boolean;
     id?: string;
@@ -55,8 +55,8 @@
   const aadr2mInstalled = $derived(activeResources.aadr2mInstalled);
   const sections = $derived(microarrayMatrixSections());
   const selectedSet = $derived(new Set(selected.map(normalizeFormatKey)));
-  const combinedKitOmitted = $derived(
-    showCombinedKitOmission(filterEnabledFormats(selected, { aadr2mInstalled }), sourceBuild)
+  const omissionNote = $derived(
+    combinedKitOmission(filterEnabledFormats(selected, { aadr2mInstalled }), retainsCombinedKit)
   );
   const firstFormatId = microarrayFormatSpecs[0].id;
 
@@ -144,8 +144,8 @@
             </div>
           {/each}
         </div>
-        {#if category.id === "combined" && combinedKitOmitted}
-          <p class="combined-kit-note">{message("next.ui.guided.dnaTest.combined-kit-omitted")}</p>
+        {#if category.id === "combined" && omissionNote}
+          <p class="combined-kit-note">{omissionNote}</p>
         {/if}
         {#if category.id === "reich"}
           <div class="aadr-panel-bar">
