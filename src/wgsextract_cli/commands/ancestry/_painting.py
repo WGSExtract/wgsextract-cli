@@ -1,10 +1,13 @@
 """`ancestry admixture --paint`: chromosome painting (core/painting.py) of
 the sample, its segment table, metrics and karyogram card section.
 
-Whole genomes paint at the base reference's LD-pruned sites. Chip-density
-inputs, which cover only a fraction of those, paint at the chip reference's
-sites (ancestry_reference.PaintingReference) when it is installed, with each
-site's emission tempered for linkage disequilibrium.
+Painting paints the seven continental groups from its own file
+(ancestry_reference.PaintingReference). Region-level painting isn't reliable
+at any site set the reference could ship (docs/ancestry-painting-v2-options.md),
+so the regions are reported only as genome-wide shares. Whole genomes paint at
+the base reference's LD-pruned sites; chip-density inputs, which cover only a
+fraction of those, paint at the file's chip sites, with each site's emission
+tempered for linkage disequilibrium.
 
 The card frame allows inline styles but no scripts, so the karyogram is
 ``div`` elements placed by inline percentages, like the share bars.
@@ -29,58 +32,18 @@ if TYPE_CHECKING:
     from .admixture import Genotypes
 
 CONTINENTAL: Final = "continental"
-REGIONS: Final = "regions"
-CHOICES: Final = (CONTINENTAL, REGIONS)
+CHOICES: Final = (CONTINENTAL,)
 # Inputs covering less than this share of the base sites are chip-density:
 # whole genomes cover over 90%, chips 12-20%.
 CHIP_DENSITY: Final = 0.5
 # Segments below this mean posterior are drawn faded.
 CONFIDENT: Final = 0.9
 _SLUG: Final = re.compile(r"[^a-z0-9]+")
-# The regions' gnomAD genetic regions, as continental painting names them.
-CONTINENT_NAMES: Final = {
-    "AFR": "Sub-Saharan African",
-    "MID": "Middle Eastern and North African",
-    "EUR": "European",
-    "CSA": "Central and South Asian",
-    "EAS": "East Asian",
-    "AMR": "Indigenous American",
-    "OCE": "Oceanian",
-}
 # Categorical colours for the painted components, in order of painted share.
 _COLOURS: Final = (
     "#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#b07aa1", "#76b7b2",
     "#edc948", "#9c755f", "#ff9da7", "#bab0ac", "#1f77b4", "#8c564b",
 )  # fmt: skip
-
-
-def continental_groups(
-    regions: ancestry_reference.RegionalReference,
-    frequencies: np.ndarray | None = None,
-) -> tuple[np.ndarray, list[ancestry_reference.Component]]:
-    """Supervised continental groups: each gnomAD genetic region's frequencies,
-    the sample-weighted mean of its regions', with those regions as its
-    populations. Painting uses these, not the K=7 components: those are
-    unsupervised, so a population can carry several of them along its whole
-    genome (reference Europeans carry about a quarter "Middle Eastern"), which
-    a painting would show as noise. ``frequencies`` replaces the regions'
-    own (the chip reference's, which has the same columns)."""
-    p = regions.frequencies() if frequencies is None else frequencies
-    groups: dict[str, list[tuple[int, ancestry_reference.Component, float]]] = {}
-    for j, c in enumerate(regions.components()):
-        groups.setdefault(c.region, []).append((j, c, sum(c.top_populations.values())))
-    columns, components = [], []
-    for code, members in groups.items():
-        weights = np.array([w for _, _, w in members])
-        columns.append(p[:, [j for j, _, _ in members]] @ (weights / weights.sum()))
-        components.append(
-            ancestry_reference.Component(
-                CONTINENT_NAMES.get(code, code),
-                code,
-                {c.name: w for _, c, w in members},
-            )
-        )
-    return np.stack(columns, axis=1), components
 
 
 def paint_sample(
@@ -167,8 +130,8 @@ def _colours(result: painting.Painting) -> dict[int, str]:
 
 
 def _colour(n: int) -> str:
-    """The palette, then distinct hues a golden angle apart, so the 37
-    regions never share a colour."""
+    """The palette, then distinct hues a golden angle apart, so no two
+    components share a colour."""
     if n < len(_COLOURS):
         return _COLOURS[n]
     return f"hsl({(n - len(_COLOURS)) * 137.508 % 360:.0f},55%,50%)"
@@ -219,7 +182,7 @@ def card_html(
         f"{escape(components[j].name)} {result.shares[j]:.1%}</span>"
         for j, colour in colours.items()
     )
-    title = "Regions" if view == REGIONS else "Continental"
+    title = "Continental"
     return (
         f"<section><h2>Chromosome painting: {escape(title)}</h2>"
         '<p class="muted-note">Each autosome has two tracks, one per copy. The '
@@ -241,35 +204,26 @@ def run(
     view: str,
     genotypes: Genotypes,
     reference: ancestry_reference.AncestryReference,
-    regions: ancestry_reference.RegionalReference,
+    groups: ancestry_reference.PaintingReference,
     path: Path,
-    chip: tuple[ancestry_reference.PaintingReference, Genotypes] | None = None,
+    chip: Genotypes | None = None,
 ) -> str:
-    """Paint with the supervised groups of ``regions``, the v1 regional view
-    (which matches the base reference row for row; the report's v2 view has
-    no chip reference), write the segment table at ``path``, record its
-    metrics and return the card section. ``chip`` is the chip reference and
-    the sample's genotypes at its sites: painting uses them, and the global
-    shares that are its prior still come from the base sites."""
-    if view == REGIONS:
-        frequencies, components = regions.frequencies(), regions.components()
-    else:
-        frequencies, components = continental_groups(regions)
+    """Paint with the continental groups of ``groups``, the painting file,
+    write the segment table at ``path``, record its metrics and return the
+    card section. ``chip`` is the sample's genotypes at the painting file's
+    chip sites: painting uses them, and the global shares that are its prior
+    still come from the base sites."""
+    components = groups.components()
+    base = groups.base_frequencies()
     proportions = ancestry.project(
-        frequencies[genotypes.rows], genotypes.likelihoods, bootstrap=0
+        base[genotypes.rows], genotypes.likelihoods, bootstrap=0
     ).proportions
     if chip is None:
-        result = paint_sample(view, genotypes, reference, frequencies, proportions)
+        result = paint_sample(view, genotypes, reference, base, proportions)
         sites = "base"
     else:
-        dense, dense_genotypes = chip
-        dense_frequencies = (
-            dense.frequencies()
-            if view == REGIONS
-            else continental_groups(regions, dense.frequencies())[0]
-        )
         result = paint_sample(
-            view, dense_genotypes, dense, dense_frequencies, proportions, dense.temper
+            view, chip, groups, groups.frequencies(), proportions, groups.temper
         )
         sites = "chip"
     write_segments(path, result, components)

@@ -161,11 +161,9 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
         ancestry_reference, "REGIONS_SHA256", regions_file(sample, staged)
     )
     base = sample["reflib"] / "ancestry" / ancestry_reference.NAME
-    # Painting's own v1 regions file, and its chip reference pinned to it.
-    v1 = tmp_path / "staged" / ancestry_reference.PAINTING_REGIONS_NAME
-    monkeypatch.setattr(
-        ancestry_reference, "PAINTING_REGIONS_SHA256", regions_file(sample, v1)
-    )
+    # Painting's own file, built from a v1-style (row-for-row) regional view.
+    v1 = tmp_path / "staged" / "regions-v1.npz"
+    regions_file(sample, v1)
     painting = tmp_path / "staged" / ancestry_reference.PAINTING_NAME
     monkeypatch.setattr(
         ancestry_reference, "PAINTING_SHA256", painting_file(v1, painting, base)
@@ -173,7 +171,6 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     published = {
         ancestry_reference.URL: base,
         ancestry_reference.REGIONS_URL: staged,
-        ancestry_reference.PAINTING_REGIONS_URL: v1,
         ancestry_reference.PAINTING_URL: painting,
     }
     fetched: list[str] = []
@@ -205,19 +202,22 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
 
-    # ref ancestry --install installs all four: painting keeps v1's regions.
+    # ref ancestry --install installs all three, and removes the painting
+    # files development builds used.
     fetched.clear()
     serve_regions = True
     library = tmp_path / "library3"
+    (library / "ancestry").mkdir(parents=True)
+    for name in ancestry_reference.OBSOLETE_NAMES:
+        (library / "ancestry" / name).write_bytes(b"old")
     installed = api.ref.ancestry(api.RefAncestryParams(ref=library))
     assert installed.exit_code == 0, installed.error
     assert (library / "ancestry" / ancestry_reference.REGIONS_NAME).is_file()
-    assert (library / "ancestry" / ancestry_reference.PAINTING_REGIONS_NAME).is_file()
     assert (library / "ancestry" / ancestry_reference.PAINTING_NAME).is_file()
+    assert not ancestry_reference.obsolete_paths(str(library))
     assert fetched == [
         ancestry_reference.URL,
         ancestry_reference.REGIONS_URL,
-        ancestry_reference.PAINTING_REGIONS_URL,
         ancestry_reference.PAINTING_URL,
     ]
 
