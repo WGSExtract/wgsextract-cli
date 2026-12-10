@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight } from "@lucide/svelte";
+  import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
   import { untrack, type Snippet } from "svelte";
@@ -8,6 +8,7 @@
   import { text } from "../strings.ts";
   import ToolPanel from "../tools/ToolPanel.svelte";
   import { fileInferenceKey } from "../tools/context.ts";
+  import type { TaskHeading } from "./guided-state.ts";
   import HealthGate from "./HealthGate.svelte";
   import { healthTasks } from "./health.svelte.ts";
   import { taskById, type TaskPageKind } from "./registry.ts";
@@ -43,7 +44,7 @@
     forcedTool?: string;
     tools: ToolContext;
     /** The guided page that leads a task, rendered with the app's guided state. */
-    guided: Snippet<[Exclude<TaskPageKind, "tools">]>;
+    guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading, Snippet]>;
   } = $props();
   const headingId = $props.id();
   const task = $derived(taskById(id));
@@ -60,13 +61,15 @@
   const linkedTool = $derived(
     Boolean(query.get("tool") || query.get("op") || query.get("receipt") || query.get("callers"))
   );
-  let optionsOpen = $derived(linkedTool);
+  const optionsContext = $derived({ route });
+  let openedOptions = $state.raw<typeof optionsContext>();
+  const loadOptions = $derived(linkedTool || openedOptions === optionsContext);
   let options = $state<HTMLDetailsElement>();
   const infer = $derived(
     !requested &&
       !explicit &&
       parts.length > 1 &&
-      (!guidedKind || optionsOpen) &&
+      (!guidedKind || loadOptions) &&
       (!task?.health || healthTasks.acknowledged)
       ? fileSlug
         ? preselected && [preselected]
@@ -113,11 +116,17 @@
   });
 </script>
 
-{#snippet header(heading: string)}
+{#snippet header(heading: string, description?: string, actions?: Snippet)}
   <header class="heading">
     <div>
+      {#if person}
+        <a class="back task-back" href={tasksHref(person)}>
+          <ChevronLeft size={16} aria-hidden="true" />{t.backToTasks}
+        </a>
+      {/if}
       <h1 id={headingId} tabindex="-1">{heading}</h1>
-      {#if task}<p>{task.about}</p>{/if}
+      {#if description}<p>{description}</p>{/if}
+      {@render actions?.()}
     </div>
   </header>
 {/snippet}
@@ -165,14 +174,12 @@
 {/snippet}
 
 {#if !task}
-  <h1>{t.notFound}</h1>
-  <p>{t.notFoundHelp}</p>
-  <a class="back" href={tasksHref()}>{text.allTools}</a>
+  {@render header(t.notFound, t.notFoundHelp)}
 {:else if task.health && !healthTasks.acknowledged}
-  {@render header(task.name)}
+  {@render header(task.name, task.about)}
   <HealthGate heading="h2" focusAfter={headingId} />
 {:else if missingPerson}
-  <h1>{task.name}</h1>
+  {@render header(task.name, task.about)}
   {#if loading}
     <p role="status">{text.loading}</p>
   {:else}
@@ -182,24 +189,32 @@
 {:else if guidedKind}
   <!-- A link to one of the task's tools opens the full form on its own; the guided page is one click away. -->
   {#if linkedTool}
-    {@render header(task.name)}
+    {@render header(task.name, task.about)}
     <a class="back" href={taskHref(task.id, { personSegment: personSlug, fileSegment: fileSlug })}>{t.fewerOptions}</a>
+    {@render allOptions()}
   {:else}
-    {@render guided(guidedKind)}
+    {@render guided(guidedKind, header, allOptions)}
   {/if}
-  <details
-    class="task-options"
-    bind:this={options}
-    open={optionsOpen}
-    ontoggle={(event) => (optionsOpen = event.currentTarget.open)}
-  >
-    <summary><ChevronRight size={16} aria-hidden="true" />{t.allOptions}</summary>
-    {#if optionsOpen}<div class="task-options-body">{@render toolArea()}</div>{/if}
-  </details>
 {:else}
-  {@render header(task.name)}
+  {@render header(task.name, task.about)}
   {@render toolArea()}
 {/if}
+
+{#snippet allOptions()}
+  {#key route}
+    <details
+      class="task-options"
+      bind:this={options}
+      open={linkedTool}
+      ontoggle={(event) => {
+        if (event.currentTarget.open) openedOptions = optionsContext;
+      }}
+    >
+      <summary class="sheet"><ChevronRight size={16} aria-hidden="true" />{t.allOptions}</summary>
+      {#if loadOptions}<div class="task-options-body">{@render toolArea()}</div>{/if}
+    </details>
+  {/key}
+{/snippet}
 
 <style>
   .task-parts ul {
@@ -233,23 +248,36 @@
   .task-tool {
     min-width: 0;
   }
+  .task-back,
+  .task-options summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
   .task-options {
     margin-block-start: var(--sp-4);
   }
   .task-options summary {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    padding: var(--sp-2) var(--sp-3);
+    min-block-size: var(--touch-target);
     cursor: pointer;
     font-weight: 600;
   }
-  .task-options[open] summary :global(svg) {
+  .task-options[open] > summary :global(svg) {
     transform: rotate(90deg);
   }
   .task-options-body {
-    margin-block-start: var(--sp-3);
+    padding-block-start: var(--sp-3);
+    min-width: 0;
+  }
+  .task-options-body :global(.sticky-actions.actionbar) {
+    margin-inline: calc(-1 * var(--page-outset));
+    padding-inline: var(--page-outset);
+    box-shadow: 0 -6px 20px rgb(17 26 46 / 0.07);
   }
   @media (max-width: 800px), (pointer: coarse) {
+    .task-back,
     .task-parts a {
       min-block-size: var(--touch-target);
     }
