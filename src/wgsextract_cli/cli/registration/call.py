@@ -113,8 +113,8 @@ def register(
         (CLI_HELP["cmd_call"], CallAllParams, cmd_call),
         (CLI_HELP["cmd_cnv"], CallCnvParams, cmd_cnv),
         (CLI_HELP["cmd_sv"], CallSvParams, cmd_sv),
-        (EXTRACT_HELP["cmd_mito-vcf"], CallMtParams, cmd_mito_vcf),
-        (EXTRACT_HELP["cmd_ydna-vcf"], CallYParams, cmd_ydna_vcf),
+        (EXTRACT_HELP["cmd_call-mt"], CallMtParams, cmd_mito_vcf),
+        (EXTRACT_HELP["cmd_call-y"], CallYParams, cmd_ydna_vcf),
     ):
         add_typed_subcommand(subs, base_parser, cls, func, help_text=help_text)
     add_vcf_command(

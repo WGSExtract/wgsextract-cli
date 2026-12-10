@@ -1,0 +1,177 @@
+"""scripts/update_site_release.py updates public site links only when live release assets exist."""
+
+import importlib.util
+import shutil
+from pathlib import Path
+
+import pytest
+
+CI_POLICY = True
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "update_site_release.py"
+spec = importlib.util.spec_from_file_location("update_site_release", SCRIPT)
+assert spec and spec.loader
+site_release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(site_release)
+
+ROOT = Path(__file__).resolve().parents[1]
+GUI_BUILDER_FILES = [
+    "gui/scripts/build_site.py",
+    *(f"gui/scripts/{path.name}" for path in (ROOT / "gui/scripts").glob("site_*.py")),
+]
+SITE_DIRS = ["site_src", "gui/site_src", "gui/site"]
+
+
+def _release_payload(
+    version: str,
+    *,
+    draft: bool = False,
+    prerelease: bool = False,
+    omit: tuple[str, ...] = (),
+    empty: tuple[str, ...] = (),
+    state: str = "uploaded",
+    tag_name: str | None = None,
+) -> dict[str, object]:
+    tag = tag_name or f"v{version}"
+    assets = []
+    for name in site_release.required_asset_names(version):
+        if name in omit:
+            continue
+        assets.append(
+            {
+                "name": name,
+                "size": 0 if name in empty else 1024,
+                "state": state,
+                "browser_download_url": (
+                    f"https://github.com/WGSExtract/wgsextract-cli/releases/download/{tag}/{name}"
+                ),
+            }
+        )
+    return {
+        "tag_name": tag,
+        "draft": draft,
+        "prerelease": prerelease,
+        "html_url": f"https://github.com/WGSExtract/wgsextract-cli/releases/tag/{tag}",
+        "assets": assets,
+    }
+
+
+@pytest.fixture
+def site_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for rel in GUI_BUILDER_FILES:
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+    for rel in SITE_DIRS:
+        shutil.copytree(ROOT / rel, tmp_path / rel)
+    monkeypatch.setattr(site_release, "ROOT", tmp_path)
+    return tmp_path
+
+
+def test_select_verified_version_keeps_previous_when_new_is_incomplete() -> None:
+    releases = [
+        _release_payload("0.16.0", omit=("WGSExtract_0.16.0_x64-setup.exe",)),
+        _release_payload("0.15.0"),
+    ]
+    assert site_release.select_verified_version(releases) == "0.15.0"
+
+
+@pytest.mark.parametrize(
+    "incomplete",
+    [
+        _release_payload("0.16.0", draft=True),
+        _release_payload("0.16.0", prerelease=True),
+        _release_payload("0.16.0", empty=("wgsextract-cli-source.zip",)),
+        _release_payload("0.16.0", state="starter"),
+        _release_payload("0.16.0", tag_name="windows-tools-16"),
+    ],
+)
+def test_select_verified_version_ignores_non_published_or_empty_assets(
+    incomplete: dict[str, object],
+) -> None:
+    releases = [incomplete, _release_payload("0.15.0")]
+    assert site_release.select_verified_version(releases) == "0.15.0"
+
+
+def test_select_verified_version_checks_live_urls() -> None:
+    releases = [_release_payload("0.16.0"), _release_payload("0.15.0")]
+
+    def fake_check(url: str) -> bool:
+        return "/v0.15.0" in url
+
+    assert (
+        site_release.select_verified_version(releases, verify_url=fake_check)
+        == "0.15.0"
+    )
+    assert (
+        site_release.select_verified_version(releases, verify_url=lambda _: True)
+        == "0.16.0"
+    )
+
+
+def test_update_site_files_updates_and_pins_back_when_needed(site_tree: Path) -> None:
+    # Start clean at v0.15.0, then promote once v0.16.0 is verified.
+    changed = site_release.update_site_files(site_tree, "0.16.0", rebuild_gui_site=True)
+    assert len(changed) == 5
+    cli_home = (site_tree / "site_src/index.md").read_text(encoding="utf-8")
+    cli_install = (site_tree / "site_src/install.md").read_text(encoding="utf-8")
+    gui_home = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
+    gui_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
+    assert "The current release is [v0.16.0]" in cli_home
+    assert "WGS Extract CLI v0.16.0 uses Pixi" in cli_install
+    assert "Since v0.6.6" in cli_install
+    expected_url = (
+        "https://github.com/WGSExtract/wgsextract-cli/releases/download/"
+        "v0.16.0/WGSExtract_0.16.0_x64-setup.exe"
+    )
+    assert expected_url in gui_home
+    assert expected_url in gui_html
+
+    # Without allow_downgrade, public pages never move backwards.
+    assert site_release.update_site_files(site_tree, "0.15.0") == []
+
+    # With allow_downgrade (--pin-to-verified), pages revert cleanly to v0.15.0.
+    reverted = site_release.update_site_files(
+        site_tree, "0.15.0", allow_downgrade=True, rebuild_gui_site=True
+    )
+    assert len(reverted) == 5
+    reverted_html = (site_tree / "gui/site/index.html").read_text(encoding="utf-8")
+    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in reverted_html
+    assert "0.16.0" not in reverted_html
+
+
+def test_main_refuses_unpublished_version_and_leaves_tree_unchanged(
+    site_tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(
+        site_release,
+        "fetch_releases",
+        lambda _repo: [_release_payload("0.15.0")],
+    )
+    assert site_release.main(["--version", "0.16.0"]) == 1
+    assert (site_tree / "gui/site_src/index.md").read_text(encoding="utf-8") == before
+    assert not list(site_tree.rglob("*.sitebump"))
+
+
+def test_main_from_github_prints_and_updates_only_complete_release(
+    site_tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        site_release,
+        "fetch_releases",
+        lambda _repo: [
+            _release_payload("0.16.0", omit=("WGSExtract_0.16.0_aarch64.dmg",)),
+            _release_payload("0.15.0"),
+        ],
+    )
+    assert site_release.main(["--from-github", "--print-verified-tag"]) == 0
+    assert capsys.readouterr().out.strip() == "v0.15.0"
+
+    # Pinning leaves files on v0.15.0 when v0.16.0 is incomplete.
+    assert site_release.main(["--from-github", "--pin-to-verified"]) == 0
+    assert "v0.15.0/WGSExtract_0.15.0_x64-setup.exe" in (
+        site_tree / "gui/site_src/index.md"
+    ).read_text(encoding="utf-8")

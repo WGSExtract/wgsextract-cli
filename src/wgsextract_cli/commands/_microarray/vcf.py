@@ -57,6 +57,30 @@ if TYPE_CHECKING:
 MPILEUP_ARGS = ["-B", "-I", "-C", "50", "-q", "10"]
 
 
+def targeted_genotype_pipeline(
+    input_path: str,
+    ref_fasta: str,
+    region_args: list[str],
+    mpileup_args: list[str],
+    ploidy_args: list[str],
+    output_args: list[str],
+    *,
+    targets_file: str | None = None,
+    include_indels: bool = False,
+) -> list[list[str]]:
+    """The microarray caller, optionally retaining sequence-defined indels."""
+    if include_indels:
+        mpileup_args = [arg for arg in mpileup_args if arg != "-I"]
+    targets_args = ["--targets-file", targets_file] if targets_file else []
+    return [
+        ["bcftools", "mpileup", *region_args, *mpileup_args, "-f", ref_fasta]
+        + [*targets_args, input_path],
+        ["bcftools", "call", *ploidy_args, "-m"]
+        + ([] if include_indels else ["-V", "indels"])
+        + output_args,
+    ]
+
+
 def split_snps_by_chrom(ref_vcf_tab: str, outdir: str) -> dict[str, str]:
     """Splits the master SNP list into per-chromosome files for parallel processing."""
     chrom_files: dict[str, str] = {}
@@ -259,10 +283,15 @@ def _call_annotated(
     # Keep both VCF text round-trips so QUAL rounding matches serial.
     run_pipeline(
         [
-            ["bcftools", "mpileup", "-r", regions, *mpileup_args]
-            + ["-f", ref_fasta, "--targets-file", targets_file, input_path],
-            ["bcftools", "call", *ploidy_args]
-            + ["-m", "-V", "indels", *call_format_args, "-Ov"],
+            *targeted_genotype_pipeline(
+                input_path,
+                ref_fasta,
+                ["-r", regions],
+                mpileup_args,
+                ploidy_args,
+                [*call_format_args, "-Ov"],
+                targets_file=targets_file,
+            ),
             ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
             + ["-Oz", "-o", output, "-"],
         ],
@@ -770,13 +799,15 @@ def _prepare_microarray_vcf(
     else:
         try:
             run_pipeline(
-                [
-                    ["bcftools", "mpileup", *region_args]
-                    + [*mpileup_args, "-f", ref_fasta]
-                    + ["--targets-file", ref_vcf_tab, str(params.input)],
-                    ["bcftools", "call", *ploidy_args]
-                    + ["-m", "-V", "indels", *call_format_args, "-Oz", "-o", out_vcf],
-                ],
+                targeted_genotype_pipeline(
+                    str(params.input),
+                    ref_fasta,
+                    region_args,
+                    mpileup_args,
+                    ploidy_args,
+                    [*call_format_args, "-Oz", "-o", out_vcf],
+                    targets_file=ref_vcf_tab,
+                ),
                 stdout=subprocess.DEVNULL,
                 description="Microarray variant calling",
             )

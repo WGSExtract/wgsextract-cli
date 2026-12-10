@@ -1,8 +1,8 @@
 .guided-section {
   margin-block: var(--section-gap);
 }
-.guided-section[aria-label="Source file"] {
-  margin-block-start: var(--sp-3);
+.guided-ancestry > .guided-source-card {
+  margin-block: var(--sp-3) var(--section-gap);
 }
 .guided-section .guided-more {
   margin-block-start: var(--sp-3);

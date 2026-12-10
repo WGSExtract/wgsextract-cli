@@ -61,7 +61,9 @@ jobs:
       windows_matrix: ${{ steps.shards.outputs.windows }}
       queue_runners: ${{ steps.diff.outputs.queue_runners }}
       queue_tests: ${{ steps.diff.outputs.queue_tests }}
-      bugfix_red_green: ${{ steps.bugfix-check.outputs.required || 'false' }}
+      bugfix_red_green: ${{ steps.bugfix-check.outputs.required }}
+      bugfix_issues: ${{ steps.bugfix-check.outputs.bug_issues }}
+      bugfix_policy: ${{ steps.bugfix-check.outputs.fingerprint }}
       test_certified: ${{ steps.diff.outputs.test_certified }}
       # Certificates do not include merged-tree move imports/full collection.
       linux_x64: &ubuntu-certified ${{ steps.diff.outputs.move_modules == '[]' && steps.cert.outputs.generic == 'true' && steps.cert.outputs.linux_x64 == 'true' }}
@@ -280,25 +282,34 @@ jobs:
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: python3 scripts/release_notes.py check --base "${QUEUE_BASE:-HEAD^1}"
-      # Advisory until 2026-12-23 (#2440): an API error skips the check
-      # instead of failing routing. A PR can't loosen its own check: the base's
-      # policy code decides when the base has it.
+      - name: Select the trusted bugfix policy code
+        id: bugfix-root
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: &bugfix-policy-root |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          # The base must contain at least the advisory script. Bootstrap only
+          # until it carries the permanent required-policy marker, not by CLI flag.
+          base="${QUEUE_BASE:-HEAD^1}"
+          base_policy=$(git show "$base:scripts/ci_bugfix_red_green.py")
+          if [[ "$base_policy" == *BUGFIX_REQUIRED_POLICY_V1* ]]; then
+            root="$RUNNER_TEMP/bugfix-policy-base"
+            mkdir -p "$root"
+            git archive "$base" scripts | tar -x -C "$root"
+          fi
+          echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Check whether bugfix red-green verification applies
         id: bugfix-check
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
         run: |
-          policy_root="$GITHUB_WORKSPACE"
-          if git cat-file -e HEAD^1:scripts/ci_bugfix_policy.py 2>/dev/null; then
-            policy_root="$RUNNER_TEMP/bugfix-policy-base"
-            mkdir -p "$policy_root"
-            git archive HEAD^1 scripts | tar -x -C "$policy_root"
-          fi
-          python3 "$policy_root/scripts/ci_bugfix_red_green.py" classify \
+          flags=()
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then flags+=(--queue); fi
+          python3 -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" classify \
             --event "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
-            --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY" "${flags[@]}"
 
   # Frees runners held by merge groups GitHub already invalidated (#1373). Not in
   # `required`'s needs, and the script only warns on API errors, so it never
@@ -610,9 +621,7 @@ jobs:
           pixi run --no-install -e ci-policy -x python gui/scripts/build_site.py
           test -d gui/mockups
 
-  # Advisory until 2026-12-23 (#2440): `continue-on-error` steps report a
-  # failing verdict in the summary without failing the job, and neither gate
-  # needs this job yet.
+  # The PR check replays against its own parent, not the queue's stacked tree.
   bugfix-red-green:
     name: Bugfix red-green
     needs: changes
@@ -622,67 +631,44 @@ jobs:
     permissions:
       actions: read
       contents: read
-      issues: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Use the base's bugfix policy code when it has one
-        id: policy-root
-        run: |
-          root="$GITHUB_WORKSPACE"
-          if git cat-file -e HEAD^1:scripts/ci_bugfix_policy.py 2>/dev/null; then
-            root="$RUNNER_TEMP/bugfix-policy-base"
-            mkdir -p "$root"
-            git archive HEAD^1 scripts | tar -x -C "$root"
-          fi
-          echo "root=$root" >> "$GITHUB_OUTPUT"
-      - name: Check bugfix red-green policy and changed tests
-        id: policy
-        continue-on-error: true
+      - name: Select the trusted bugfix policy code
+        id: bugfix-root
+        run: *bugfix-policy-root
+      - name: Require changed test targets
         env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_ROOT: ${{ steps.policy-root.outputs.root }}
+          BUG_ISSUES: ${{ needs.changes.outputs.bugfix_issues }}
+          POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
         run: >-
-          python3 "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" preflight
-          --event "$GITHUB_EVENT_PATH"
-          --repository "$GITHUB_REPOSITORY"
-          --repo "$GITHUB_WORKSPACE"
-          --base HEAD^1
-          --head HEAD
-          --output "$GITHUB_OUTPUT"
-          --summary "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/setup-pixi
-        if: steps.policy.outputs.run_tests == 'true'
-        with:
-          environments: dev
-          writer: "false"
-      - name: Verify changed tests fail on the parent and pass on head
-        id: verify
-        if: steps.policy.outputs.run_tests == 'true'
-        continue-on-error: true
-        env:
-          BUG_ISSUES: ${{ steps.policy.outputs.bug_issues }}
-          POLICY_ROOT: ${{ steps.policy-root.outputs.root }}
-        run: >-
-          pixi run -e dev --no-install python "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" verify
+          python3 -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" preflight
           --repo "$GITHUB_WORKSPACE"
           --base HEAD^1
           --head HEAD
           --bug-issues "$BUG_ISSUES"
           --summary "$GITHUB_STEP_SUMMARY"
-      - name: Report an advisory failure
-        if: steps.policy.outcome == 'failure' || steps.verify.outcome == 'failure'
-        run: |
-          message="Bugfix red-green failed (advisory until 2026-12-23, then required; #2440). See the bugfix red-green section of docs/ci_routing.md."
-          echo "::warning::$message"
-          echo "**$message**" >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/setup-pixi
+        with:
+          environments: dev
+          writer: "false"
+      - name: Verify changed tests fail on the parent and pass on head
+        env:
+          BUG_ISSUES: ${{ needs.changes.outputs.bugfix_issues }}
+          POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
+        run: >-
+          pixi run -e dev --no-install python -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" verify
+          --repo "$GITHUB_WORKSPACE"
+          --base HEAD^1
+          --head HEAD
+          --bug-issues "$BUG_ISSUES"
+          --summary "$GITHUB_STEP_SUMMARY"
 
   ready-gate:
     name: Ready PR area checks
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, package-smoke, pages]
+    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, macos, windows, arm64, native-smoke, package-smoke, pages, bugfix-red-green]
     if: >-
       ${{
         !cancelled() &&
@@ -713,13 +699,17 @@ jobs:
   required:
     # A late skipped draft suite must never satisfy the ready run's required check.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, package-smoke, pages, ready-gate]
+    needs: [changes, draft-fast, docs, python-lint, ci-policy, optional-tools, ubuntu, queue-smoke, gitleaks, native-smoke, package-smoke, pages, bugfix-red-green, ready-gate]
     # Run after failed dependencies, but let whole-run cancellation stop this
     # gate. A cancelled dependency in an otherwise active run still fails below.
     # Draft events allocate no runner, including this summary.
     if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       - name: Require routing and every selected required job to pass
         env:
@@ -739,8 +729,10 @@ jobs:
             "native-smoke": "${{ needs.native-smoke.result }}",
             "package-smoke": "${{ needs.package-smoke.result }}",
             "pages": "${{ needs.pages.result }}",
+            "bugfix-red-green": "${{ needs.bugfix-red-green.result }}",
             "ready-gate": "${{ needs.ready-gate.result }}"}
           ROUTED: ${{ needs.changes.outputs.routed }}
+          BUGFIX_RED_GREEN: ${{ needs.changes.outputs.bugfix_red_green }}
           EVENT_NAME: ${{ github.event_name }}
           QUEUE_RUNNERS: ${{ needs.changes.outputs.queue_runners }}
         run: |
@@ -753,6 +745,12 @@ jobs:
           # A PR must have an actual area verdict, not a skipped summary.
           if os.environ["EVENT_NAME"] == "pull_request" and results.get("ready-gate") != "success":
               bad.append("ready-gate")
+          if os.environ["EVENT_NAME"] == "pull_request" and results["changes"] == "success":
+              route = os.environ["BUGFIX_RED_GREEN"]
+              if route not in {"true", "false"} or (
+                  route == "true" and results.get("bugfix-red-green") != "success"
+              ):
+                  bad.append("bugfix-red-green")
           if os.environ["EVENT_NAME"] == "merge_group" and results["changes"] == "success":
               runners = json.loads(os.environ["QUEUE_RUNNERS"])
               if runners and results.get("queue-smoke") != "success":
@@ -760,3 +758,23 @@ jobs:
           if results["changes"] != "success" or os.environ["ROUTED"] != "true" or bad:
               sys.exit(f"::error::Required checks did not pass: {', '.join(bad) or 'changes'}")
           PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Select the trusted bugfix policy code
+        id: bugfix-root
+        if: github.event_name == 'pull_request'
+        run: *bugfix-policy-root
+      - name: Recheck live bugfix policy before passing the PR
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
+          INITIAL_POLICY: ${{ needs.changes.outputs.bugfix_policy }}
+        run: |
+          python3 -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" classify \
+            --event "$GITHUB_EVENT_PATH" --repository "$GITHUB_REPOSITORY" \
+            --expect-policy "$INITIAL_POLICY" --summary "$GITHUB_STEP_SUMMARY"

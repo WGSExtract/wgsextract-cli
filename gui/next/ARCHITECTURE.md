@@ -113,7 +113,10 @@ names in links** is turned off. Query strings stay for real parameters
 (`?tool=…`, `?op=…`, `?genome=…`), not identity. The task registry in
 `src/tasks/registry.ts` lists every task, its goal group, the file kinds it
 reads and the tool forms it wraps; the Tasks page, task pages, the person
-page's short list and search all read it.
+page's short list and search all read it. Guided pages share the task header
+in `TaskPage.svelte` and the source card in `guided/SourceField.svelte`. The
+full forms still use the existing schema renderer under **All options**;
+closing that section does not reset its form on the current task route.
 Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
 `/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's

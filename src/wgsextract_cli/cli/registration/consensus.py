@@ -78,7 +78,7 @@ def register(
         base_parser,
         ConsensusMtParams,
         cmd_mito_fasta,
-        help_text=EXTRACT_HELP["cmd_mito-fasta"],
+        help_text=EXTRACT_HELP["cmd_consensus-mt"],
     )
     add_vcf_command(
         subs,

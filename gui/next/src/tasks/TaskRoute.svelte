@@ -1,11 +1,12 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { ResolvedAppRoute } from "../app-routing.ts";
   import Ancestry from "../guided/Ancestry.svelte";
   import Convert from "../guided/Convert.svelte";
   import DnaTest from "../guided/DnaTest.svelte";
   import type { ParsedRoute } from "../router.ts";
   import { text } from "../strings.ts";
-  import type { GuidedState } from "./guided-state.ts";
+  import type { GuidedState, TaskHeading } from "./guided-state.ts";
   import type { TaskPageKind } from "./registry.ts";
   import { tasksHref } from "./routes.ts";
   import { taskText } from "./text.ts";
@@ -32,10 +33,11 @@
   const section = $derived(parsed.task ?? (parsed.gene ? { id: "gene", ...parsed.gene } : undefined));
 </script>
 
-{#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">)}
+{#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">, header: TaskHeading, allOptions: Snippet)}
   {#if kind === "dna-test"}
     {#key resolved.dnaFormKey}
       <DnaTest
+        {header}
         person={resolved.taskPerson}
         fileId={resolved.taskFile}
         formKey={resolved.dnaFormKey}
@@ -45,9 +47,12 @@
         demo={guided.demo}
       />
     {/key}
+    {@render allOptions()}
   {:else if kind === "convert"}
     {#key parsed.path}
       <Convert
+        {header}
+        {allOptions}
         person={resolved.taskPerson}
         fileId={resolved.taskFile}
         submissions={guided.conversions}
@@ -60,6 +65,7 @@
   {:else}
     {#key parsed.path}
       <Ancestry
+        {header}
         person={resolved.taskPerson}
         fileId={resolved.taskFile}
         runs={guided.ancestryRuns}
@@ -67,6 +73,7 @@
         historyRevision={guided.historyRevision}
       />
     {/key}
+    {@render allOptions()}
   {/if}
 {/snippet}
 
