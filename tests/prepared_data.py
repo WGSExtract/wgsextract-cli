@@ -35,6 +35,13 @@ def cacheable_tool(tool: str) -> bool:
         return False
 
 
+def _clear_path(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink(missing_ok=True)
+    elif path.exists():
+        shutil.rmtree(path)
+
+
 def _complete(root: Path, names: tuple[str, ...]) -> bool:
     return (root / "complete").is_file() and all(
         (root / name).is_file() for name in names
@@ -55,15 +62,29 @@ def prepared_files(
         + _tool_identity(tool)
         + repr(names).encode()
     ).hexdigest()
-    root = Path(__file__).resolve().parents[1] / "out" / "test-fixtures" / digest
+    cache_dir = Path(__file__).resolve().parents[1] / "out" / "test-fixtures"
+    root = cache_dir / digest
     if _complete(root, names):
         return root
-    root.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging = cache_dir / f"{digest}.staging"
     with build_lock(str(root) + ".lock"):
         if not _complete(root, names):
-            (root / "complete").unlink(missing_ok=True)
-            build(root)
-            (root / "complete").touch()
+            _clear_path(root)
+            _clear_path(staging)
+            staging.mkdir(parents=True)
+            try:
+                build(staging)
+                missing = [name for name in names if not (staging / name).is_file()]
+                if missing:
+                    raise FileNotFoundError(
+                        f"Prepared fixture builder did not produce: {', '.join(missing)}"
+                    )
+                (staging / "complete").touch()
+                staging.rename(root)
+            except BaseException:
+                _clear_path(staging)
+                raise
     return root
 
 

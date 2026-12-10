@@ -192,6 +192,10 @@ def resolve_gene_map_reflib(
     return inferred_reflib or configured_reflib
 
 
+def gene_map_source(folder: Path, build: str) -> Path:
+    return folder / f"refGene_{build}.txt.gz"
+
+
 def delete_gene_maps(reflib_dir: str) -> bool:
     """Deletes gene mapping files from the reference library."""
     if not reflib_dir:
@@ -200,7 +204,7 @@ def delete_gene_maps(reflib_dir: str) -> bool:
     for build in GENE_MAP_URLS.keys():
         for folder in download_dirs(reflib_dir):
             tsv_path = Path(folder, f"genes_{build}.tsv")
-            source = folder / f"refGene_{build}.txt.gz"
+            source = gene_map_source(folder, build)
             for path in (
                 tsv_path,
                 source,
@@ -255,7 +259,7 @@ def download_gene_maps(
         logging.info(f"Downloading {build} gene database from UCSC...")
         try:
             checkpoint()
-            source_key = target_dir / f"refGene_{build}.txt.gz"
+            source_key = gene_map_source(target_dir, build)
             with (
                 exclusive_lock(
                     target_dir / f".gene-map-{build}", checkpoint=checkpoint

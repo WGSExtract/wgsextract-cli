@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Sequence
 from functools import cache
@@ -165,9 +167,84 @@ def fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
     return _make_fake_pixi(tmp_path, monkeypatch)
 
 
+def _in_process_pixi_probe(
+    state_file: Path, command: Sequence[str], cwd: Path
+) -> subprocess.CompletedProcess[str] | None:
+    """Handle read-only ``pixi run --no-install`` environment probes in-process."""
+    rest = list(command[2:])
+    manifest: str | Path | None = None
+    env = "default"
+    flags: set[str] = set()
+    argv: list[str] = []
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--manifest-path":
+            manifest, i = rest[i + 1], i + 2
+        elif arg.startswith("--manifest-path="):
+            manifest, i = arg.split("=", 1)[1], i + 1
+        elif arg in ("-e", "--environment"):
+            env, i = rest[i + 1], i + 2
+        elif arg.startswith("--"):
+            flags.add(arg)
+            i += 1
+        else:
+            argv = rest[i:]
+            break
+    if "--no-install" not in flags:
+        return None
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    manifest = manifest or next(
+        (p / "pixi.toml" for p in (cwd, *cwd.parents) if (p / "pixi.toml").is_file()),
+        None,
+    )
+    if manifest is None or (
+        state["manifest"] is not None
+        and os.path.normcase(os.path.abspath(cwd / manifest))
+        != os.path.normcase(os.path.abspath(cwd / state["manifest"]))
+    ):
+        return subprocess.CompletedProcess(
+            command, 1, "", "Error: could not find a pixi workspace\n"
+        )
+    if env not in state["envs"]:
+        return subprocess.CompletedProcess(
+            command, 1, "", f"Error: unknown environment '{env}'\n"
+        )
+    if state["run_stdout"] is not None:
+        return subprocess.CompletedProcess(command, 0, state["run_stdout"] + "\n", "")
+    if (
+        len(argv) >= 3
+        and argv[:2] == ["python", "-c"]
+        and "def _probe_environment(" in argv[2]
+    ):
+        prefix = state["envs"][env]["prefix"]
+        marker = Path(prefix, "conda-meta", "pixi")
+        bins = ["Library/bin", "Scripts", "bin", "."] if os.name == "nt" else ["bin"]
+        bins = bins if marker.is_file() else []
+        path = os.pathsep.join(
+            [os.path.join(prefix, b) for b in bins] + [os.environ.get("PATH", "")]
+        )
+        exe = shutil.which("python", path=path)
+        if exe is None and state["host_python"]:
+            exe = sys.executable
+        if exe is None:
+            return subprocess.CompletedProcess(
+                command, 1, "", "pixi: python: command not found\n"
+            )
+        found = (
+            pixi_tools._probe_environment(prefix, argv[3:], os.name == "nt")
+            if marker.is_file()
+            else None
+        )
+        return subprocess.CompletedProcess(
+            command, 0 if found else 1, f"{found or ''}\n", ""
+        )
+    return None
+
+
 @pytest.fixture(name="fake_pixi")
 def fast_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
-    """Skip process startup for metadata, leaving install and run as real launches."""
+    """Skip process startup for metadata and read-only probes, leaving install and tool launches real."""
     pixi = _make_fake_pixi(tmp_path, monkeypatch)
     capture = pixi_tools.run_captured
     read_sizes = pixi_lock.read_locked_environment_sizes
@@ -181,17 +258,21 @@ def fast_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
         if (
             len(command) >= 2
             and os.path.normcase(os.path.abspath(command[0])) == pixi_exe
-            and command[1] in {"info", "list"}
         ):
-            cwd = kwargs.get("cwd")
-            kwargs["checkpoint"]()
-            result = run_pixi(
-                pixi._state, command[1:], Path(cwd) if cwd else Path.cwd()
-            )
-            kwargs["checkpoint"]()
-            return subprocess.CompletedProcess(
-                command, result.returncode, result.stdout, result.stderr
-            )
+            cwd = Path(kwargs["cwd"]) if kwargs.get("cwd") else Path.cwd()
+            if command[1] in {"info", "list"}:
+                kwargs["checkpoint"]()
+                result = run_pixi(pixi._state, command[1:], cwd)
+                kwargs["checkpoint"]()
+                return subprocess.CompletedProcess(
+                    command, result.returncode, result.stdout, result.stderr
+                )
+            if command[1] == "run":
+                kwargs["checkpoint"]()
+                probed = _in_process_pixi_probe(pixi._state, command, cwd)
+                if probed is not None:
+                    kwargs["checkpoint"]()
+                    return probed
         return capture(command, **kwargs)
 
     def load_sizes(path: Path) -> dict[tuple[str, str], int]:

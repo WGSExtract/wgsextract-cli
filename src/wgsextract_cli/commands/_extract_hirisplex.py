@@ -275,7 +275,7 @@ class Record(NamedTuple):
             block = "END" in self.info
             measured = reference_depth(self.info, self.sample, block=block)
             if block and measured is None and min_dp > 0:
-                return _LOW_COVERAGE
+                return _MISSING
             if measured is not None:
                 depth = str(measured)
         threshold = min_dp if alignment or depth != "." else 0
