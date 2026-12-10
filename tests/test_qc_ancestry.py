@@ -24,6 +24,7 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib
 from tests.server_helpers import _serve
 from wgsextract_cli import api
+from wgsextract_cli.commands.ancestry.admixture import _confidence
 from wgsextract_cli.commands.microarray_compare import _template_roots
 from wgsextract_cli.core import (
     ancestry,
@@ -145,6 +146,37 @@ def test_projection_recovers_known_proportions_from_calls():
     assert (result.lower <= q + 0.02).all() and (q - 0.02 <= result.upper).all()
 
 
+@pytest.mark.parametrize("error", [0.0005, 0.005])
+def test_2257_read_error_is_fitted_so_low_depth_does_not_shift_shares(error):
+    # Mostly rare alt alleles, as in the panel, and two related components.
+    rng = np.random.default_rng(2257)
+    shared = rng.beta(0.4, 1.6, size=60_000)
+    p = np.stack(
+        [rng.beta(shared * s + 0.01, (1 - shared) * s + 0.01) for s in (6, 20, 8)],
+        axis=1,
+    )
+    q = np.array([0.8, 0.2, 0.0])
+    g = rng.binomial(2, p @ q)
+    depth = rng.poisson(2, g.size)
+    alt = rng.binomial(depth, np.array([error, 0.5, 1 - error])[g])
+    read = depth > 0
+    ref, alt, p = (depth - alt)[read], alt[read], p[read]
+
+    fitted = ancestry.fit_read_error(p, ref, alt)
+
+    assert error / 1.5 < fitted < error * 1.5
+    likelihoods = ancestry.genotype_likelihoods(ref, alt, fitted)
+    shares = ancestry.project(p, likelihoods, bootstrap=0).proportions
+    assert np.abs(shares - q).max() < 0.015
+
+
+@pytest.mark.parametrize(
+    ("panel_depth", "expected"), [(None, "high"), (2.0, "high"), (0.6, "medium")]
+)
+def test_2257_confidence_falls_with_panel_wide_depth(panel_depth, expected):
+    assert _confidence(150_000, 0.05, panel_depth) == expected
+
+
 @needs_htslib
 def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry):
     folder, bam, result, table = deep_ancestry
@@ -159,6 +191,9 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry)
         value, abs=1e-4
     )
     assert manifest["metrics"]["ancestry_depth"] == pytest.approx(10, abs=0.5)
+    assert manifest["metrics"]["ancestry_panel_depth"] == pytest.approx(10, abs=0.5)
+    # The fixture's reads have no errors.
+    assert manifest["metrics"]["ancestry_read_error"] < 0.001
     fact = sample_workspace.SampleWorkspace(folder).fact("ancestry", bam)
     assert fact is not None
     assert fact.value["Component 1 of 7"] == pytest.approx(value, abs=0.001)
