@@ -5090,7 +5090,7 @@
 "next.ui.guided.convert.sort-or-index-without-converting" = "Sort or index without converting"
 "next.ui.guided.convert.source-file" = "Source file"
 "next.ui.guided.convert.the-original" = "The original"
-"next.ui.guided.convert.there-s-no-ready-bam-or" = "There’s no ready BAM or CRAM assigned to this person."
+"next.ui.guided.convert.there-s-no-ready-bam-or" = "There’s no ready BAM, CRAM or FASTQ file assigned to this person."
 "next.ui.guided.convert.threads" = "Threads"
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "Unaligned BAM keeps read groups but removes alignments. Converting doesn’t change the genome build. To move to another build, realign instead."
 "next.ui.guided.convert.use-the-server-s-reference" = "Use the default reference"

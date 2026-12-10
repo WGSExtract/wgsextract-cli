@@ -333,7 +333,7 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   );
   assert.deepEqual(
     topTasks([fastq], { health: true }).map(({ id }) => id),
-    ["check", "align"]
+    ["convert", "check", "align"]
   );
   const cram = file({ id: "cram", tag: "CRAM" });
   const person = { id: "p", name: "Pat", files: [bam, cram, vcf, fastq] } as Person;

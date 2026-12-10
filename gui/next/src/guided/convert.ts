@@ -10,7 +10,11 @@ export function acceptsAlignment(path: string) {
 }
 
 export function acceptsFastq(path: string) {
-  return /\.(?:fq|fastq)(?:\.gz)?$/i.test(path);
+  return /\.(?:fq|fastq)(?:\.(?:gz|bgz))?$/i.test(path);
+}
+
+export function acceptsConversionSource(path: string) {
+  return acceptsAlignment(path) || acceptsFastq(path);
 }
 
 export const conversions = [

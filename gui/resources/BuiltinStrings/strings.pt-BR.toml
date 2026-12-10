@@ -5090,7 +5090,7 @@
 "next.ui.guided.convert.sort-or-index-without-converting" = "Ordenar ou indexar sem converter"  # i18n-source-hash:7039246e
 "next.ui.guided.convert.source-file" = "Arquivo de código"  # i18n-source-hash:f0504d68
 "next.ui.guided.convert.the-original" = "O original"  # i18n-source-hash:af3027a0
-"next.ui.guided.convert.there-s-no-ready-bam-or" = "Não há BAM pronto ou CRAM atribuído a esta pessoa."  # i18n-source-hash:02ddc2c6
+"next.ui.guided.convert.there-s-no-ready-bam-or" = "Nenhum arquivo BAM, CRAM ou FASTQ pronto para uso está atribuído a esta pessoa."  # i18n-source-hash:cdb04ad9
 "next.ui.guided.convert.threads" = "Tópicos"  # i18n-source-hash:bb12e8aa
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "O BAM desalinhado mantém grupos lidos, mas remove alinhamentos. A conversão não muda a compilação do genoma. Para se mover para outra compilação, realinha- se."  # i18n-source-hash:ced9e5d5
 "next.ui.guided.convert.use-the-server-s-reference" = "Usar a referência padrão"  # i18n-source-hash:d49a1e72
