@@ -8,6 +8,7 @@ is an A in the reference.
 
 import gzip
 import random
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,12 +22,19 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_htslib
+try:
+    import pysam as _pysam
+except ImportError:
+    _pysam = None
+
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 LENGTH = 5000
 CONTIGS = ("chr1", "chrX", "chrY", "chrM")
@@ -127,9 +135,80 @@ def _genotypes(path: Path, sep: str = "\t") -> dict[str, str]:
     return {rsid: parts[-1] for rsid, parts in _rows(path, sep).items()}
 
 
+@pytest.fixture(scope="module")
+def _base_library(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    """Build the hg19 reference, templates, and genome-wide target once per module."""
+    from wgsextract_cli.core.microarray import targets as microarray_targets
+
+    base = tmp_path_factory.mktemp("sim_library_base")
+    ref_root = base / "reference"
+    _, seqs = _library(ref_root)
+    saved_formats = microarray_targets._FORMATS
+    microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
+    try:
+        build_genome_wide_target(str(ref_root), "hg19", [str(ref_root)])
+    finally:
+        microarray_targets._FORMATS = saved_formats
+    return ref_root, seqs
+
+
+@pytest.fixture(scope="module")
+def _base_male_bam(
+    tmp_path_factory: pytest.TempPathFactory,
+    _base_library: tuple[Path, dict[str, str]],
+) -> Path:
+    """Build the default Male BAM and its sample workspace once per module."""
+    _, seqs = _base_library
+    directory = tmp_path_factory.mktemp("sim_male_bam_base")
+    _bam(directory / "male.bam", seqs, MALE)
+    return directory
+
+
+@pytest.fixture(scope="module")
+def _base_male_default_output(
+    tmp_path_factory: pytest.TempPathFactory,
+    _base_library: tuple[Path, dict[str, str]],
+    _base_male_bam: Path,
+) -> Path:
+    """Default microarray output for the standard Male BAM, reused read-only."""
+    from wgsextract_cli.core.microarray import targets as microarray_targets
+
+    ref_root, _ = _base_library
+    outdir = tmp_path_factory.mktemp("sim_male_default_out")
+    saved_formats = microarray_targets._FORMATS
+    microarray_targets._FORMATS = ["23andMe_V3", "FTDNA_V2"]
+    try:
+        _microarray(
+            str(_base_male_bam / "male.bam"),
+            str(ref_root / "genomes" / "hg19.fa"),
+            outdir,
+        )
+    finally:
+        microarray_targets._FORMATS = saved_formats
+    return outdir
+
+
+def _copy_male_bam(base_dir: Path, destination: Path) -> str:
+    bam_path = destination / "male.bam"
+    shutil.copy2(base_dir / "male.bam", bam_path)
+    shutil.copy2(base_dir / "male.bam.bai", destination / "male.bam.bai")
+    shutil.copy2(
+        base_dir / "wgsextract.sample.toml",
+        destination / "wgsextract.sample.toml",
+    )
+    return str(bam_path)
+
+
 @pytest.fixture
-def library(tmp_path):
-    return _library(tmp_path / "reference")
+def library(
+    tmp_path: Path, _base_library: tuple[Path, dict[str, str]]
+) -> tuple[str, dict[str, str]]:
+    ref_root, seqs = _base_library
+    dest = tmp_path / "reference"
+    shutil.copytree(ref_root, dest)
+    return str(dest / "genomes" / "hg19.fa"), dict(seqs)
 
 
 @pytest.fixture(autouse=True)
@@ -157,9 +236,15 @@ def _microarray(bam: str, fasta: str, outdir: Path, *extra: str) -> None:
     )
 
 
-def test_parallel_genotyping_reports_each_finished_chromosome(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+def test_parallel_genotyping_reports_each_finished_chromosome(
+    tmp_path, library, _base_male_bam
+):
+    fasta, _ = library
+    for suffix in ("", ".tbi"):
+        (
+            tmp_path / "reference" / "microarray" / f"All_SNPs_hg19_ref.tab.gz{suffix}"
+        ).unlink()
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     events: list[api.ProgressEvent] = []
     params = api.MicroarrayParams(
         input=Path(bam), ref=Path(fasta), outdir=tmp_path / "out", threads=2,
@@ -172,9 +257,14 @@ def test_parallel_genotyping_reports_each_finished_chromosome(tmp_path, library)
     assert contig[-1].message.endswith("(4/4 contigs)")
 
 
-def test_male_kit_genotypes_and_no_calls(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+def test_male_kit_genotypes_and_no_calls(tmp_path, library, _base_male_bam):
+    fasta, _ = library
+    # Verify genome-wide target generation from templates from scratch.
+    for suffix in ("", ".tbi"):
+        (
+            tmp_path / "reference" / "microarray" / f"All_SNPs_hg19_ref.tab.gz{suffix}"
+        ).unlink()
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
 
     _microarray(bam, fasta, tmp_path / "out")
 
@@ -207,13 +297,8 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library):
     ).is_file()
 
 
-def test_male_y_markers_are_called(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
-
-    _microarray(bam, fasta, tmp_path / "out")
-
-    assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsY"] == "T"
+def test_male_y_markers_are_called(_base_male_default_output):
+    assert _genotypes(_base_male_default_output / "male_23andMe_V3.txt")["rsY"] == "T"
 
 
 def _target_tab(path: Path) -> str:
@@ -266,24 +351,27 @@ def test_female_x_is_diploid_and_y_is_a_no_call(tmp_path, library):
     assert kit["rsY"] == "--"
 
 
-def test_library_ploidy_file_calls_male_y(tmp_path, library):
-    fasta, seqs = library
+def test_library_ploidy_file_calls_male_y(tmp_path, library, _base_male_bam):
+    fasta, _ = library
     (tmp_path / "reference" / "ploidy.txt").write_text("* * * F 2\n* * * M 2\n", encoding="utf-8")  # fmt: skip
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
 
     _microarray(bam, fasta, tmp_path / "out")
 
     assert _genotypes(tmp_path / "out" / "male_23andMe_V3.txt")["rsY"] == "T"
 
 
-def test_parallel_calling_writes_the_same_kit_in_natural_order(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+def test_parallel_calling_writes_the_same_kit_in_natural_order(
+    tmp_path, library, _base_male_bam, _base_male_default_output
+):
+    fasta, _ = library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
 
-    _microarray(bam, fasta, tmp_path / "serial")
     _microarray(bam, fasta, tmp_path / "parallel", "--parallel")
 
-    serial = (tmp_path / "serial" / "male_CombinedKit.txt").read_text(encoding="utf-8")
+    serial = (_base_male_default_output / "male_CombinedKit.txt").read_text(
+        encoding="utf-8"
+    )
     parallel = (tmp_path / "parallel" / "male_CombinedKit.txt").read_text(encoding="utf-8")  # fmt: skip
     assert parallel == serial
     chroms = [line.split("\t")[1] for line in serial.splitlines()[1:]]
@@ -291,9 +379,11 @@ def test_parallel_calling_writes_the_same_kit_in_natural_order(tmp_path, library
     assert not list((tmp_path / "parallel").glob("chrom_chunks_*"))
 
 
-def test_region_in_the_other_naming_style_limits_the_kit(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+def test_region_in_the_other_naming_style_limits_the_kit(
+    tmp_path, library, _base_male_bam
+):
+    fasta, _ = library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
 
     _microarray(bam, fasta, tmp_path / "out", "--region", "X")
 
@@ -313,14 +403,13 @@ def test_no_reads_at_any_marker_warns_and_writes_no_calls(tmp_path, library, cap
 
 
 def test_reason_report_distinguishes_low_mapq_and_no_reads_without_changing_kits(
-    tmp_path, quality_library
+    tmp_path, quality_library, _base_male_bam, _base_male_default_output
 ):
-    fasta, seqs = quality_library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
-    _microarray(bam, fasta, tmp_path / "legacy")
+    fasta, _ = quality_library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     _microarray(bam, fasta, tmp_path / "reasons", "--call-reasons")
     for suffix in ("23andMe_V3.txt", "FTDNA_V2.csv", "CombinedKit.txt"):
-        assert (tmp_path / "legacy" / f"male_{suffix}").read_bytes() == (
+        assert (_base_male_default_output / f"male_{suffix}").read_bytes() == (
             tmp_path / "reasons" / f"male_{suffix}"
         ).read_bytes()
     report = _rows(tmp_path / "reasons/male_CombinedKit_reasons.tsv")
@@ -358,12 +447,12 @@ def test_vcf_reason_only_preserves_unsupported_records_and_existing_calls(
     ],
 )
 def test_reason_depth_uses_indexed_normalized_regions(
-    tmp_path, quality_library, monkeypatch, region, expected
+    tmp_path, quality_library, _base_male_bam, monkeypatch, region, expected
 ):
     from wgsextract_cli.core.microarray import command_output
 
-    fasta, seqs = quality_library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+    fasta, _ = quality_library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     original = command_output.run_command
     commands = []
 
@@ -392,10 +481,10 @@ def test_reason_depth_uses_indexed_normalized_regions(
     ],
 )
 def test_quality_thresholds_suppress_alignment_calls(
-    tmp_path, quality_library, flags, reason, caplog
+    tmp_path, quality_library, _base_male_bam, flags, reason, caplog
 ):
-    fasta, seqs = quality_library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+    fasta, _ = quality_library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     _microarray(bam, fasta, tmp_path / "out", *flags, "--call-reasons")
     report = _rows(tmp_path / "out/male_CombinedKit_reasons.tsv")
     assert report["rsHet"][-2:] == ["--", reason]
@@ -409,10 +498,10 @@ def test_quality_thresholds_suppress_alignment_calls(
     ("minimum", "genotype", "reason"), [(30, "AC", "called"), (31, "--", "low_dp")]
 )
 def test_parallel_calling_retains_quality_fields(
-    tmp_path, quality_library, minimum, genotype, reason
+    tmp_path, quality_library, _base_male_bam, minimum, genotype, reason
 ):
-    fasta, seqs = quality_library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+    fasta, _ = quality_library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     _microarray(
         bam,
         fasta,
@@ -430,9 +519,11 @@ def test_parallel_calling_retains_quality_fields(
     assert report["rsHet"][-2:] == [genotype, reason]
 
 
-def test_a_missing_target_file_is_reported_before_calling(tmp_path, library):
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
+def test_a_missing_target_file_is_reported_before_calling(
+    tmp_path, library, _base_male_bam
+):
+    fasta, _ = library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     missing = str(tmp_path / "targets.tab.gz")
 
     with pytest.raises(WGSExtractError, match="--ref-vcf-tab not found"):
@@ -466,14 +557,21 @@ def _vcf(
             parts[8], parts[9] = ":".join(formats), ":".join(values)
             prepared.append("\t".join(parts))
         records = prepared
-    path.write_text(
+    text = (
         "##fileformat=VCFv4.2\n"
         + "".join(f"##contig=<ID={c},length={LENGTH}>\n" for c in contigs)
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         + extra_headers
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join(r.replace(" ", "\t") + "\n" for r in records), encoding="utf-8"
-    )  # fmt: skip
+        + "".join(r.replace(" ", "\t") + "\n" for r in records)
+    )
+    if _pysam is not None:
+        out = f"{path}.gz"
+        with _pysam.BGZFile(out, "wb") as sink:
+            sink.write(text.encode("utf-8"))
+        _pysam.tabix_index(out, preset="vcf", force=True)
+        return out
+    path.write_text(text, encoding="utf-8")
     return bgzip_index(path)
 
 
@@ -806,12 +904,16 @@ def test_duplicate_vcf_record_cannot_restore_a_strand_mask(
 
 @pytest.mark.parametrize("kind", ["bam", "vcf"])
 def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
-    tmp_path, quality_library, monkeypatch, kind
+    tmp_path, quality_library, _base_male_bam, monkeypatch, kind
 ):
     from wgsextract_cli.commands import microarray
     from wgsextract_cli.core.microarray import identity as microarray_identity
 
-    fasta, seqs = quality_library
+    fasta, _ = quality_library
+    for suffix in ("", ".tbi"):
+        (
+            Path(fasta).parents[1] / f"microarray/All_SNPs_hg19_ref.tab.gz{suffix}"
+        ).unlink()
     for template in (
         Path(fasta).parents[1] / "microarray/raw_file_templates/body"
     ).iterdir():
@@ -823,7 +925,7 @@ def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     )
     monkeypatch.setattr(microarray, "load_rsid_map", microarray_identity.load_rsid_map)
     source = (
-        _bam(tmp_path / "male.bam", seqs, MALE)
+        _copy_male_bam(_base_male_bam, tmp_path)
         if kind == "bam"
         else _vcf(tmp_path / "male.vcf", ("1",), ["1 1000 . A C 50 PASS . GT 0/1"])
     )
@@ -927,18 +1029,14 @@ def _deep_bam(path: Path, seqs: dict[str, str]) -> str:
 
 def _records(directory: Path) -> list[str]:
     """Body of the annotated call set the kits were made from."""
-    (vcf,) = [
-        path
-        for path in directory.glob("*.vcf.gz")
-        if run_command(
-            [get_tool_path("bcftools"), "query", "-f", "%ID\n", str(path)],
-            capture_output=True,
-        ).stdout.startswith("rs")
-    ]
-    out = run_command(
-        [get_tool_path("bcftools"), "view", "-H", str(vcf)], capture_output=True
-    ).stdout
-    return out.splitlines()
+    matches: list[list[str]] = []
+    for path in directory.glob("*.vcf.gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as stream:
+            body = [line.rstrip("\r\n") for line in stream if not line.startswith("#")]
+        if body and body[0].split("\t")[2].startswith("rs"):
+            matches.append(body)
+    (records,) = matches
+    return records
 
 
 def test_parallel_default_calls_deep_sites_as_one_stream_does(tmp_path, library):
@@ -957,12 +1055,13 @@ def test_parallel_default_calls_deep_sites_as_one_stream_does(tmp_path, library)
         ).read_bytes()
 
 
-def test_library_default_runs_from_an_unguarded_spawn_script(tmp_path, library):
+def test_library_default_runs_from_an_unguarded_spawn_script(
+    tmp_path, library, _base_male_bam, _base_male_default_output
+):
     """Parallel by default must not need the caller's `__main__` guard, as a
     process pool would under the spawn start method (Windows, macOS)."""
-    fasta, seqs = library
-    bam = _bam(tmp_path / "male.bam", seqs, MALE)
-    _microarray(bam, fasta, tmp_path / "serial", "--no-parallel")
+    fasta, _ = library
+    bam = _copy_male_bam(_base_male_bam, tmp_path)
     script = tmp_path / "script.py"
     script.write_text(
         "import logging, multiprocessing\n"
@@ -982,5 +1081,5 @@ def test_library_default_runs_from_an_unguarded_spawn_script(tmp_path, library):
     assert "chromosomes in parallel" in done.stderr
     for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):
         assert (tmp_path / "api" / f"male_{name}").read_bytes() == (
-            tmp_path / "serial" / f"male_{name}"
+            _base_male_default_output / f"male_{name}"
         ).read_bytes()

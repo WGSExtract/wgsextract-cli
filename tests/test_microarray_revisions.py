@@ -8,7 +8,9 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+from tests.htslib_helpers import write_fasta
 from tests.microarray_cli_helpers import cached_cli as cached_cli
+from tests.microarray_template_cache import cached_packaged_raw_export
 from tests.smoke_utils import run_cli
 from wgsextract_cli.core import config
 from wgsextract_cli.core.microarray import revisions as revisions
@@ -180,13 +182,9 @@ def test_identical_markers_match_exactly_and_coordinates_separate_builds(tmp_pat
         ("MyHeritage_V3", "##fileformat=MyHeritage"),
     ],
 )
-def test_packaged_revisions_survive_shifted_coordinates(tmp_path, template, header):
-    body = next((_PACKAGED_TEMPLATES / "body").glob(f"{template}.*.gz"))
-    rows = list(template_rows(template, str(body)))
-    file = tmp_path / "shifted.txt"
-    file.write_text(
-        _export([(m, c, str(int(p) + 1)) for m, c, p in rows], header=(header,)),
-        encoding="utf-8",
+def test_packaged_revisions_survive_shifted_coordinates(template, header):
+    file = cached_packaged_raw_export(
+        template, (header,), shift=1, filename="shifted.txt"
     )
     revisions.load_catalogue.cache_clear()
     detection = revisions.detect(revisions.read_raw_export(file))
@@ -415,17 +413,18 @@ def test_packaged_catalogue_matches_packaged_templates():
         assert rows == linked[name].markers, name
 
 
-def test_info_chip_cli(tmp_path):
-    body = _PACKAGED_TEMPLATES / "body" / "Ancestry_V2ab.txt.delta.gz"
-    rows = list(template_rows("Ancestry_V2ab", str(body)))
-    export = tmp_path / "AncestryDNA.txt"
-    export.write_text(
-        "#AncestryDNA raw data download\n#Data was collected using AncestryDNA "
-        "array version: V2.0\nrsid\tchromosome\tposition\tallele1\tallele2\n"
-        + "".join(f"{m}\t{c}\t{p.strip()}\t0\t0\n" for m, c, p in rows),
-        encoding="utf-8",
+def test_info_chip_cli(cached_cli):
+    export = cached_packaged_raw_export(
+        "Ancestry_V2ab",
+        (
+            "#AncestryDNA raw data download",
+            "#Data was collected using AncestryDNA array version: V2.0",
+            "rsid\tchromosome\tposition\tallele1\tallele2",
+        ),
+        ancestry_alleles=True,
+        filename="AncestryDNA.txt",
     )
-    rc, stdout, stderr = run_cli(["info", "chip", "--input", str(export), "--json"])
+    rc, stdout, stderr = cached_cli(["info", "chip", "--input", str(export), "--json"])
     assert rc == 0, stderr
     manifest = json.loads(stdout)
     assert manifest["schema"] == "wgsextract.result/1"
@@ -542,7 +541,9 @@ def test_ref_bases_roundtrip_and_packaged_tables(tmp_path):
     assert grch37.get("1", 752721) == "A"
 
 
-def test_info_chip_detailed_writes_card_and_html_with_reference_rates(tmp_path):
+def test_info_chip_detailed_writes_card_and_html_with_reference_rates(
+    tmp_path, cached_cli
+):
     from wgsextract_cli.core.microarray.ref_bases import load_ref_bases
 
     grch37 = load_ref_bases("GRCh37")
@@ -596,7 +597,7 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(tmp_path):
     raw_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     outdir = tmp_path / "out"
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "info",
             "chip",
@@ -644,16 +645,12 @@ def test_info_chip_detailed_writes_card_and_html_with_reference_rates(tmp_path):
     assert "50.000%" in card_text
 
     # --detailed and --list cannot be combined.
-    bad_rc, _, _ = run_cli(["info", "chip", "--detailed", "--list"])
+    bad_rc, _, _ = cached_cli(["info", "chip", "--detailed", "--list"])
     assert bad_rc == 2
 
 
 def test_info_chip_detailed_fasta_fallback_and_ancestry_format(tmp_path, cached_cli):
-    from wgsextract_cli.core.utils import run_command
-
-    fasta = tmp_path / "mini_hg19.fa"
-    fasta.write_text(">chr1\n" + "A" * 50 + "C" * 50 + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(fasta)])
+    fasta = write_fasta(tmp_path / "mini_hg19.fa", {"chr1": "A" * 50 + "C" * 50})
 
     # 5-column AncestryDNA layout at novel coordinates absent from packaged templates.
     raw = tmp_path / "ancestry_mini.txt"
@@ -793,15 +790,11 @@ def test_info_chip_detailed_par_ordering_sex_ploidy_and_no_html(tmp_path, cached
 def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
     tmp_path, cached_cli
 ):
-    from wgsextract_cli.core.utils import run_command
-
     # Malformed first non-comment line without tabs + invalid genotype symbols (ZZ, AI)
     # must not break TSV delimiter inference or inflate valid call counts.
     ref_dir = tmp_path / "refs"
     ref_dir.mkdir()
-    hg18_fa = ref_dir / "ncbi36.fa"
-    hg18_fa.write_text(">chr1\n" + "G" * 100 + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(hg18_fa)])
+    write_fasta(ref_dir / "ncbi36.fa", {"chr1": "G" * 100})
 
     raw = tmp_path / "ncbi36_sample.txt"
     raw.write_text(
@@ -837,8 +830,6 @@ def test_info_chip_detailed_delimiter_genotype_validation_and_ncbi36_fasta(
 
 
 def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cached_cli):
-    from wgsextract_cli.core.utils import run_command
-
     # PR #1822 regression: PAR-only chr25 heterozygous calls must not infer Female (XX).
     par_only = tmp_path / "par_only.txt"
     par_only.write_text(
@@ -866,9 +857,7 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cache
     assert x_row["ploidy"] == 2.0
 
     # PR #1822 regression: T2T-CHM13v2.0 header must not fall back to GRCh37 packaged bases.
-    chm13_fa = tmp_path / "chm13v2.0.fa"
-    chm13_fa.write_text(">chr1\n" + "C" * 100 + "\n", encoding="utf-8")
-    run_command(["samtools", "faidx", str(chm13_fa)])
+    chm13_fa = write_fasta(tmp_path / "chm13v2.0.fa", {"chr1": "C" * 100})
 
     chm13_raw = tmp_path / "chm13_sample.txt"
     chm13_raw.write_text(

@@ -9,6 +9,7 @@ from argparse import Namespace
 from collections.abc import Iterable, Mapping
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -314,12 +315,19 @@ def vcf_calls(vcf: str | Path, region: str | None = None) -> list[tuple[str, ...
     return [tuple(line.split()) for line in out.splitlines()]
 
 
+@cache
+def _lazy_cli_parser() -> tuple[Any, Any]:
+    from wgsextract_cli.cli.parser import build_parser
+
+    return build_parser(lazy=True)
+
+
 def run_wgsextract(*argv: str) -> None:
     """Parse a command line as `wgsextract` does and run the command, letting
     its WGSExtractError propagate instead of exiting."""
-    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.cli.parser import parse_args
 
-    args, _ = parse_args(*build_parser(lazy=True), list(argv))
+    args, _ = parse_args(*_lazy_cli_parser(), list(argv))
     args.func(args)
 
 
