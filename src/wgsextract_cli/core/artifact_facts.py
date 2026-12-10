@@ -71,8 +71,16 @@ def _gzip_reader(file: BinaryIO, limit: int) -> gzip.GzipFile:
 
 
 def _packed_record_stream(
-    file: BinaryIO, magic: bytes, *, limit: int, allow_raw: bool = False
+    file: BinaryIO,
+    magic: bytes,
+    *,
+    limit: int,
+    allow_raw: bool = False,
+    bam_sequences: bool = False,
 ) -> str | None:
+    text_limit = limit - len(magic) - 4 if bam_sequences else limit
+    if text_limit < 0:
+        return None
     if file.seekable():
         file.seek(0)
     raw = False
@@ -87,21 +95,63 @@ def _packed_record_stream(
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
-        if not 0 <= length <= limit:
+        if not 0 <= length <= text_limit:
             return None
-        header = stream.read(length)
-        return (
-            header.decode("utf-8", "replace").rstrip("\0")
-            if len(header) == length
-            else None
-        )
+        header: bytes = stream.read(length)
+        if len(header) != length:
+            return None
+        text = header.decode("utf-8", "replace").rstrip("\0")
+        if bam_sequences:
+            from wgsextract_cli.core.ref_library.assets import header_sequences
+
+            if not header_sequences(text):
+                return _bam_sequence_header(stream, text, text_limit - length)
+        return text
+
+
+def _bam_sequence_header(stream: BinaryIO, text: str, remaining: int) -> str | None:
+    # The binary dictionary shares the budget with the BAM magic and text.
+    if remaining < 4:
+        return None
+    (count,) = struct.unpack("<i", stream.read(4))
+    remaining -= 4
+    # Each entry needs two int32s and at least a one-byte name plus NUL.
+    if not 0 <= count <= remaining // 10:
+        return None
+    with io.StringIO() as header:
+        header.write(text)
+        if count and text and not text.endswith("\n"):
+            header.write("\n")
+        for _ in range(count):
+            if remaining < 10:
+                return None
+            (name_size,) = struct.unpack("<i", stream.read(4))
+            if not 2 <= name_size <= remaining - 8:
+                return None
+            name = stream.read(name_size)
+            if len(name) != name_size or not name.endswith(b"\0"):
+                return None
+            contig = name[:-1].decode("ascii")
+            (length,) = struct.unpack("<i", stream.read(4))
+            if not contig.isprintable() or " " in contig or length <= 0:
+                return None
+            header.write(f"@SQ\tSN:{contig}\tLN:{length}\n")
+            remaining -= name_size + 8
+        return header.getvalue()
 
 
 def _packed_record(
-    path: Path, magic: bytes, *, limit: int, allow_raw: bool = False
+    path: Path,
+    magic: bytes,
+    *,
+    limit: int,
+    allow_raw: bool = False,
+    bam_sequences: bool = False,
 ) -> str | None:
     with path.open("rb") as file:
-        return _packed_record_stream(file, magic, limit=limit, allow_raw=allow_raw)
+        return _packed_record_stream(
+            file, magic, limit=limit, allow_raw=allow_raw, bam_sequences=bam_sequences
+        )
 
 
 def _read_text_lines(binary: BinaryIO | gzip.GzipFile, limit: int) -> str | None:
@@ -170,14 +220,23 @@ def read_header_stream(
 
 
 def read_header(
-    path: str | os.PathLike[str], kind: str, *, limit: int = _HEADER_LIMIT
+    path: str | os.PathLike[str],
+    kind: str,
+    *,
+    limit: int = _HEADER_LIMIT,
+    bam_sequences: bool = False,
 ) -> str | None:
-    """The header of a BAM, BCF, VCF or a plain/gzipped raw kit; None
-    when it can't be read here (CRAM, a stream, a damaged file)."""
+    """Read a bounded header, or return None when it can't be read here.
+
+    With bam_sequences, fill in missing BAM @SQ lines from the binary dictionary
+    within the same decompressed byte budget.
+    """
     file = Path(path)
     try:
         if kind == "bam":
-            return _packed_record(file, b"BAM\x01", limit=limit)
+            return _packed_record(
+                file, b"BAM\x01", limit=limit, bam_sequences=bam_sequences
+            )
         if kind == "bcf":
             return _packed_record(file, b"BCF\x02\x02", limit=limit, allow_raw=True)
         if kind in {"vcf", "raw"}:

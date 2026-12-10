@@ -9,6 +9,7 @@ import random
 import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -1094,11 +1095,53 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
             return None
         return real_read_header(path, kind, *args, **options)
 
-    def unbounded(*_args: Any, **_options: Any) -> Any:
-        raise AssertionError("preflight read an oversized header without a bound")
-
     monkeypatch.setattr(preflight_readiness, "read_header", over_the_limit)
-    monkeypatch.setattr(preflight_readiness, "bam_header_with_sequences", unbounded)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(bam), "outdir": str(tmp_path)},
+            },
+        )
+    assert status == 200, report
+    assert any(
+        d["code"] == "alignment_header_unavailable" for d in report["diagnostics"]
+    ), report
+
+
+@needs_tools("samtools", "bgzip")
+def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import preflight_readiness
+
+    text = b"@HD\tVN:1.6\tSO:coordinate\n"
+    names = [b"chrY\0", b"chrM\0", b"other_contig_" + b"x" * 60 + b"\0"]
+    dictionary = struct.pack("<i", len(names)) + b"".join(
+        struct.pack("<i", len(name)) + name + struct.pack("<i", 20) for name in names
+    )
+    raw = tmp_path / "binary-dictionary.raw"
+    raw.write_bytes(b"BAM\x01" + struct.pack("<i", len(text)) + text + dictionary)
+    bam = tmp_path / "binary-dictionary.bam"
+    with bam.open("wb") as out:
+        run_command(["bgzip", "-c", str(raw)], stdout=out)
+    run_command(["samtools", "index", str(bam)])
+
+    limit = 72  # Exercise the budget without writing a 64 MiB fixture.
+    assert len(text) < limit < len(dictionary)
+    assert read_header(bam, "bam", limit=limit) == text.decode()
+    header_size = raw.stat().st_size
+    assert read_header(bam, "bam", bam_sequences=True, limit=header_size) == (
+        text.decode()
+        + "".join(f"@SQ\tSN:{name[:-1].decode()}\tLN:20\n" for name in names)
+    )
+    assert read_header(bam, "bam", bam_sequences=True, limit=header_size - 1) is None
+
+    monkeypatch.setattr(
+        preflight_readiness, "read_header", partial(read_header, limit=limit)
+    )
     with _serve(tmp_path, [tmp_path], network="off") as client:
         status, report = client.request(
             "POST",

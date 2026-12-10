@@ -12,7 +12,6 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.alignment.metadata import bam_header_with_sequences
 from wgsextract_cli.core.artifact_facts import (
     IndexProbeLimit,
     assembly_of,
@@ -280,15 +279,18 @@ def _check_one(
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
+    bam_sequences = name == "extract/y-mt-extract" and kind == "bam"
     probe = probe_vcf_header(path) if kind == "vcf" else None
     header = (
         probe.text
         if probe
         else read_cram_header(path)
         if kind == "cram"
-        else read_header(path, kind)
+        else read_header(path, kind, bam_sequences=bam_sequences)
     )
-    if alignment:
+    # Quickcheck also reads the BAM dictionary. Don't pass it a Y/MT BAM
+    # whose header the bounded reader couldn't inspect.
+    if alignment and (not bam_sequences or header is not None):
         valid = _quickcheck(path) if guard.allows(path) else None
         if valid is False:
             return (
@@ -313,15 +315,7 @@ def _check_one(
                     path=path,
                 )
             )
-        # Only enrich a header the bounded reader inspected: an oversized one
-        # stays unavailable rather than falling back to an unbounded read.
-        if (
-            name == "extract/y-mt-extract"
-            and kind == "bam"
-            and valid
-            and header is not None
-        ):
-            header = bam_header_with_sequences(path, header)
+    if alignment:
         if header is None:
             rows.append(
                 diagnostic(
