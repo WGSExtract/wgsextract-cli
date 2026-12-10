@@ -90,21 +90,34 @@ def copy_built_acmg_library(
         loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
         rewritten = _rewrite_strings(loaded, replacements)
         manifest_path.write_text(json.dumps(rewritten, indent=1), encoding="utf-8")
+        gff3 = rewritten.get("gff3")
+        if isinstance(gff3, dict):
+            gff3_file = gff3.get("file")
+            gff3_url = gff3.get("url")
+            if isinstance(gff3_file, str) and isinstance(gff3_url, str) and gff3_url:
+                url_by_file[Path(gff3_file).resolve()] = gff3_url
         for source in rewritten.get("sources", {}).values():
-            url = source.get("url")
-            if not isinstance(url, str) or not url:
+            if not isinstance(source, dict):
                 continue
+            source_url = source.get("url")
             for file_meta in source.get("files", {}).values():
+                if not isinstance(file_meta, dict):
+                    continue
                 file_path = file_meta.get("file")
-                if isinstance(file_path, str):
-                    url_by_file[Path(file_path)] = url
+                file_url = file_meta.get("url") or source_url
+                if (
+                    isinstance(file_path, str)
+                    and isinstance(file_url, str)
+                    and file_url
+                ):
+                    url_by_file[Path(file_path).resolve()] = file_url
 
-    for download_meta in acmg_dir.glob("sources/*.download.json"):
+    for download_meta in dest_lib.rglob("*.download.json"):
         loaded = json.loads(download_meta.read_text(encoding="utf-8"))
         rewritten = _rewrite_strings(loaded, replacements)
         target = download_meta.with_name(
             download_meta.name.removesuffix(".download.json")
-        )
+        ).resolve()
         if target in url_by_file:
             rewritten["url_sha256"] = hashlib.sha256(
                 url_by_file[target].encode()

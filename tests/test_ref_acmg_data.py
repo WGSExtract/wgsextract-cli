@@ -522,6 +522,86 @@ def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
     assert api.ref.status(RefStatusParams(ref=lib)).details["acmgData"]["installed"]
 
 
+@needs_fastvep
+def test_copied_library_is_reused_without_redownload_including_root_receipts(
+    publishers, library, tmp_path, _full_library_template
+):
+    """PR #2564 review: copy_built_acmg_library must rebase download receipts
+    everywhere in the copied library (including root GFF3 receipts), so a second
+    `ref acmg-data` run against a new server reuses the copied files with no
+    re-download."""
+    lib, spliceai = library
+    tpl_lib, tpl_spliceai, tpl_url = _full_library_template
+    staged_tpl = tmp_path / "staged_tpl"
+    staged_spliceai = _write_cached_spliceai(tmp_path / "staged_sp")
+    copy_built_acmg_library(
+        tpl_lib,
+        tpl_spliceai,
+        staged_tpl,
+        staged_spliceai,
+        template_url=tpl_url,
+        dest_url=tpl_url,
+    )
+    gff3_file = staged_tpl / "downloads" / "acmg" / GFF3
+    gff3_bytes = gff3_file.read_bytes()
+    gff3_file.with_name(f"{GFF3}.download.json").write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": hashlib.sha256(
+                    f"{tpl_url}ensembl/{GFF3}".encode()
+                ).hexdigest(),
+                "sha256": hashlib.sha256(gff3_bytes).hexdigest(),
+                "size": len(gff3_bytes),
+                "etag": None,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    copy_built_acmg_library(
+        staged_tpl,
+        staged_spliceai,
+        lib,
+        spliceai,
+        template_url=tpl_url,
+        dest_url=publishers.url_for(""),
+    )
+
+    # First: a no-op second `ref acmg-data` run reuses the copied library with
+    # zero downloads.
+    api.ref.acmg_data(_params(library))
+    assert _gets(publishers) == 0
+
+    # Second: force `ref acmg-data` to re-verify both the root GFF3 receipt and
+    # a source receipt under `acmg/sources`; both must match the rebased server
+    # URLs and be reused with no re-download of either file.
+    manifest = _manifest(library)
+    del manifest["gff3"]
+    del manifest["databases"]["omim"]
+    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
+    publishers.paths.clear()
+    publishers.requests.clear()
+
+    api.ref.acmg_data(_params(library))
+
+    assert f"ensembl/{GFF3}" not in publishers.get_paths
+    assert "clingen.csv" not in publishers.get_paths
+    manifest = _manifest(library)
+    assert manifest["gff3"]["verified"].startswith("Ensembl CHECKSUMS")
+    assert manifest["databases"]["omim"]["records"] == 1
+    copied_receipt = json.loads(
+        (lib / "downloads" / "acmg" / f"{GFF3}.download.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert (
+        copied_receipt["url_sha256"]
+        == hashlib.sha256(publishers.url_for(f"ensembl/{GFF3}").encode()).hexdigest()
+    )
+
+
 def test_a_dry_run_leaves_the_last_builds_result_manifest(publishers, library):
     """#1010 review: a dry run with ref/acmg already there replaced the last
     build's acmg_data.manifest.json with its own empty inventory."""
