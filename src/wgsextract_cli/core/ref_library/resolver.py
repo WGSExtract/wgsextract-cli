@@ -7,7 +7,12 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import execution_context, read_scope, sample_workspace
+from wgsextract_cli.core import (
+    execution_context,
+    online_only,
+    read_scope,
+    sample_workspace,
+)
 from wgsextract_cli.core.alignment.metadata import (
     get_bam_header,
     get_vcf_build,
@@ -389,12 +394,7 @@ class ReferenceLibrary:
     # --- FASTA resolution -------------------------------------------------
 
     def verify_fasta(self) -> None:
-        """Check a resolved managed FASTA before analysis, not during preflight.
-        A server job skips verification when the FASTA or its download manifest
-        is online-only and undisclosed by admission: reading either would
-        download it. Nothing records the FASTA as checked, so a tool that then
-        reads an online-only FASTA must still refuse it
-        (``refuse_unapproved_online_only_reference``)."""
+        """Check a resolved managed FASTA before analysis, not during preflight."""
         if self.fasta:
             verify_reference_fasta(Path(self.fasta))
 
@@ -756,13 +756,18 @@ class ReferenceLibrary:
 
 
 def verify_reference_fasta(fasta: Path) -> None:
-    """Verify a managed FASTA offline without recalling undisclosed files."""
+    """Verify a managed FASTA without recalling unapproved files."""
     from .download_manifest import manifest_path, verify_if_recorded
 
-    if execution_context.current().server_job and (
-        execution_context.is_unapproved_online_only(fasta)
-        or execution_context.is_unapproved_online_only(manifest_path(fasta))
+    files = (fasta, manifest_path(fasta))
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(files)
+    elif context.server_job and any(
+        map(execution_context.is_unapproved_online_only, files)
     ):
+        # Admission can leave a library FASTA undisclosed. This check is only
+        # verification; a tool that needs it still has its own read guard.
         return
     verify_if_recorded(fasta)
 

@@ -22,7 +22,7 @@ from wgsextract_cli.core.artifact_facts import (
 from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
-from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.paths import absolute_path, expand_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -281,9 +281,14 @@ def online_only_input_entries(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard | None,
+    *,
+    references_only: bool = False,
 ) -> OnlineOnlyInputs:
-    """Find the online-only inputs, sidecars, and metadata-resolved
-    reference dependencies of a submission."""
+    """Find online-only inputs, sidecars, and metadata-resolved references.
+
+    The CLI only asks for reference approval, not ordinary inputs or their
+    sidecars. Local input headers can still identify those references.
+    """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if op_name == "vcf/annotate" and values.get("ann_vcf"):
         skipped.add("ref")
@@ -300,10 +305,12 @@ def online_only_input_entries(
     unconfirmed_references: dict[Path, None] = {}
 
     def record(field_name: str, candidate: Path) -> None:
+        if references_only:
+            candidate = Path(expand_path(candidate))
         key = absolute_path(candidate)
         if key in seen:
             return
-        if guard is not None and not guard.allows(candidate):
+        if not read_scope.may_follow(candidate):
             return
         if is_cloud_offline_path(candidate):
             seen.add(key)
@@ -328,7 +335,11 @@ def online_only_input_entries(
             for path in paths:
                 if not isinstance(path, Path):
                     continue
-                record(field.name, path)
+                if references_only:
+                    path = Path(expand_path(path))
+                reference_argument = field.name in {"ref", "input_ref"}
+                if not references_only or reference_argument:
+                    record(field.name, path)
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:
                     kind = suffix[1:]
@@ -339,21 +350,24 @@ def online_only_input_entries(
                 else:
                     kind = None
                 if kind is not None:
-                    for idx in index_paths(path, kind):
-                        record(field.name, Path(idx))
-                    if (guard is None or guard.allows(path)) and path.is_file():
+                    if not references_only or reference_argument:
+                        for idx in index_paths(path, kind):
+                            record(field.name, Path(idx))
+                    if read_scope.may_follow(path) and path.is_file():
                         (
                             online_only_genomic
                             if is_cloud_offline_path(path)
                             else genomic_inputs
                         ).append((path, kind))
-                elif is_fasta_path(path):
+                elif (not references_only or reference_argument) and is_fasta_path(
+                    path
+                ):
                     sidecars = _online_only_fasta_candidates(path)[1:]
                     if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
-                elif path.name.casefold().endswith(
+                elif not references_only and path.name.casefold().endswith(
                     (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
                 ):
                     for ext in (".tbi", ".csi"):
@@ -373,9 +387,11 @@ def online_only_input_entries(
             and (genomic_inputs or online_only_genomic)
         ):
             specified = getattr(params, ref_field, None)
+            if references_only and isinstance(specified, Path):
+                specified = Path(expand_path(specified))
             if specified is None or (
                 isinstance(specified, Path)
-                and (guard is None or guard.allows(specified))
+                and read_scope.may_follow(specified)
                 and specified.is_dir()
             ):
                 if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:

@@ -7,4 +7,3 @@
   goes online-only before a job reads it, the job asks you to make that file
   available rather than reporting a generic download error. Approval applies
   to the named files only and does not authorize public downloads.
-  Command-line verification is unchanged.

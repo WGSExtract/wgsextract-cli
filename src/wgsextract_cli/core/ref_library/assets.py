@@ -396,11 +396,11 @@ def reference_files(fasta: PathInput) -> tuple[Path, ...]:
 
 
 def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
-    """Stop a server job before a tool reads ``fasta`` or one of its
-    ``reference_files`` that is online-only and wasn't among the files its
-    admission disclosed and the user approved: reading it would download it.
-    The CLI, which asks nobody, is unchanged."""
-    if not execution_context.current().server_job:
+    """Stop a tool before it reads an unapproved online-only FASTA or sidecar."""
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(reference_files(fasta))
+    if not context.server_job:
         return
     for path in reference_files(fasta):
         if execution_context.is_unapproved_online_only(path):

@@ -334,8 +334,9 @@ def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
         assert attempts == []
 
 
-def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("cli", [False, True], ids=["server", "cli"])
+def test_haplogrep_requires_exact_online_only_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: bool
 ) -> None:
     tree_id = haplogrep_trees.DEFAULT_TREE
     tree = haplogrep_trees.tree_location(tree_id, tmp_path)
@@ -354,9 +355,11 @@ def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
     )
     _offline(monkeypatch, tree.path)
 
-    assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
     approved = frozenset({execution_context.online_only_key(tree.path)})
-    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+    with (
+        monkeypatch.context() as patch,
+        execution_context.bound(server_job=not cli, cli_run=cli),
+    ):
         attempts = _forbid_reads(patch, {tree.path})
         with pytest.raises(OnlineOnlyError, match="Make tree.yaml available"):
             haplogrep_trees.ensure_tree(tree_id, tmp_path)
@@ -368,7 +371,9 @@ def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
             haplogrep_trees.ensure_tree(tree_id, tmp_path)
         assert attempts == []
 
-    with execution_context.bound(server_job=True, approved_online_only=approved):
+    with execution_context.bound(
+        server_job=not cli, cli_run=cli, approved_online_only=approved
+    ):
         assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
 
 
@@ -962,12 +967,12 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     assert submission.online_only == (fasta,)
 
 
-def test_2351_server_job_does_not_open_an_online_only_download_manifest(
+def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With a local library FASTA and an online-only .download.json manifest,
-    admission discloses neither file, so a server job skips verification
-    instead of opening the manifest; the CLI still verifies as before."""
+    admission discloses neither file. A server job skips verification,
+    whereas the CLI refuses unless the exact manifest was approved."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
     fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
@@ -1004,7 +1009,17 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     assert hashed == []
     assert attempts == []
 
-    # Outside a server job, the CLI keeps verifying the managed FASTA.
-    cli_library = ReferenceLibrary(tmp_path / "reflib", None)
-    assert cli_library.fasta == str(fasta)
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, {manifest})
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as error:
+            ReferenceLibrary(tmp_path / "reflib", None)
+        assert str(manifest) in str(error.value)
+        assert attempts == []
+
+    with execution_context.bound(
+        cli_run=True,
+        approved_online_only=frozenset({execution_context.online_only_key(manifest)}),
+    ):
+        cli_library = ReferenceLibrary(tmp_path / "reflib", None)
+        assert cli_library.fasta == str(fasta)
     assert hashed == [fasta]

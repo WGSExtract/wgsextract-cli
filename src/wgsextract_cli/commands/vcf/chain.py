@@ -14,6 +14,7 @@ from wgsextract_cli.api.vcf_specs.annotations import VcfChainAnnotateParams
 from wgsextract_cli.api.vcf_specs.files import VcfTableParams
 from wgsextract_cli.core import (
     gtex_data,
+    online_only,
     read_scope,
     regulatory_data,
     regulatory_overlap,
@@ -249,7 +250,10 @@ def _annotation_step(
 def _invoke_annotation(command: list[str], ann: str, step: str, output: str) -> None:
     try:
         # Captured so chained runs stay readable; surfaced on failure.
-        res = run_command(forward_workspace_admission(command), capture_output=True)
+        res = run_command(
+            forward_workspace_admission([*command, *online_only.child_args()]),
+            capture_output=True,
+        )
     except subprocess.CalledProcessError as e:
         for line in (e.stderr or "").strip().splitlines():
             logging.error(f"  [{ann} ERROR] {line}")
