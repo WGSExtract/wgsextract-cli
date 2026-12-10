@@ -8,8 +8,15 @@
     auto = false,
     revision,
     class: className,
+    retryPlan,
     children,
-  }: { auto?: boolean; revision?: DesktopSettings["workspaceRevision"]; class: string; children: Snippet } = $props();
+  }: {
+    auto?: boolean;
+    revision?: DesktopSettings["workspaceRevision"];
+    class?: string;
+    retryPlan?: () => void;
+    children: Snippet;
+  } = $props();
   let checking = $state(false);
   let inventory = $state<Inventory>();
   let probe: AbortController | undefined;
@@ -47,7 +54,15 @@
   </div>
 
   <div class="utility-actions">
-    <button type="button" class="utility-button" disabled={checking} onclick={check}>
+    <button
+      type="button"
+      class="utility-button"
+      disabled={checking}
+      onclick={() => {
+        retryPlan?.();
+        void check();
+      }}
+    >
       {inventory ? t.check : t.checkTools}
     </button>
     {@render children()}

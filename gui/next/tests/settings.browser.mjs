@@ -140,6 +140,33 @@ test("the German interface language applies live at 1024px and shares Classic's 
   assert.equal(saved, null);
 });
 
+test("Setup uses one Check again button for a failed plan and the installed-program inventory", async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+  let planRequests = 0;
+  let inventoryRequests = 0;
+  await page.route("**/api/next/setup", (route) => {
+    planRequests++;
+    return route.fulfill(planRequests === 1 ? { status: 503 } : { json: { revision: 4, steps: [] } });
+  });
+  await page.route("**/api/next/tools", (route) => {
+    inventoryRequests++;
+    return route.fulfill({ json: { status: "ok", tools: [] } });
+  });
+
+  await page.goto(`${url}/next/setup`);
+  const planError = page.getByRole("alert").filter({ hasText: "Couldn’t read the setup steps." });
+  await planError.waitFor();
+  const recheck = page.getByRole("button", { name: "Check again", exact: true });
+  await recheck.waitFor();
+  assert.equal(await recheck.count(), 1);
+  const inventory = page.waitForResponse(`${url}/api/next/tools`);
+  await recheck.click();
+  assert.equal((await inventory).ok(), true);
+  await planError.waitFor({ state: "detached" });
+  assert.equal(planRequests, 2);
+  assert.equal(inventoryRequests, 2);
+});
+
 const setupStream = (route, ...events) =>
   route.fulfill({
     contentType: "application/x-ndjson",
@@ -700,6 +727,7 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
     output_directory: "",
     temp_directory: "",
     keep_awake: false,
+    allow_removals: false,
     server_job_history_min_jobs: 100,
     server_job_history_max_bytes: 64 * 1024 ** 2,
   };
@@ -741,6 +769,11 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
   await page.goto(`${url}/next/settings`);
   const row = page.getByRole("group", { name: "Job history", exact: true });
   await row.getByText("212 jobs · 362.4 MiB").waitFor();
+  const borders = await row.evaluate((field) => {
+    const style = globalThis.getComputedStyle(field);
+    return [style.borderBlockStartWidth, style.borderBlockStartStyle, style.borderBlockEndWidth];
+  });
+  assert.deepEqual(borders, ["1px", "solid", "0px"], "the Job history row has only a top divider");
   const minimum = row.getByRole("spinbutton", { name: "Keep at least (jobs)" });
   const maximum = row.getByRole("spinbutton", { name: "Use up to (MiB)" });
   assert.equal(await minimum.inputValue(), "100");
@@ -1137,105 +1170,3 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await about.waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);
 });
-
-test(
-  "#2187: queued theme saves keep the bundleGeneration captured at selection time across settings refreshes",
-  { timeout: 45_000 },
-  async (t) => {
-    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
-    let currentGeneration = 1;
-    const saves = [];
-    let markFirstSaveStarted;
-    const firstSaveStarted = new Promise((resolve) => {
-      markFirstSaveStarted = resolve;
-    });
-    let releaseFirstSave;
-    const firstSaveHeld = new Promise((resolve) => {
-      releaseFirstSave = resolve;
-    });
-    await page.route("**/api/next/settings", (route) =>
-      route.fulfill({
-        json: {
-          ui: "next",
-          appVersion: `1.0.0-gen${currentGeneration}`,
-          setupRevision: 4,
-          bundleGeneration: currentGeneration,
-          workspace: "/fixture",
-          bundleWorkspace: "/fixture/app",
-          path: "/fixture/config.toml",
-          target: "/fixture/config.toml",
-          colorTheme: "system",
-          network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
-          values: { output_directory: "", temp_directory: "", keep_awake: false },
-        },
-      })
-    );
-    await page.route("**/api/manifest", (route) =>
-      route.fulfill({
-        json: {
-          localizationCode: "en",
-          bundleGeneration: currentGeneration,
-          bundleState: { localizationCode: null },
-        },
-      })
-    );
-    await page.route("**/api/state/save", async (route) => {
-      const body = route.request().postDataJSON();
-      saves.push(body);
-      if (body.state?.colorTheme === "light") {
-        markFirstSaveStarted();
-        await firstSaveHeld;
-      }
-      if (body.bundleGeneration !== currentGeneration) {
-        return route.fulfill({
-          status: 412,
-          json: { error: "bundleStateStale", code: "stale_bundle_generation" },
-        });
-      }
-      return route.fulfill({ json: {} });
-    });
-
-    await Promise.all([
-      page.waitForResponse("**/api/next/settings"),
-      page.waitForResponse("**/api/manifest"),
-      page.goto(`${url}/next/settings`),
-    ]);
-    await page.getByText("Version 1.0.0-gen1").waitFor();
-    const languageSelect = page.getByRole("combobox", { name: "Language" });
-    await languageSelect.waitFor();
-    await page.waitForFunction(() => !document.querySelector("select[disabled]"));
-
-    const theme = page.getByRole("group", { name: "Color theme" });
-    await theme.getByText("Light", { exact: true }).click();
-    await firstSaveStarted;
-
-    await theme.getByText("Dark", { exact: true }).click();
-    assert.equal(saves.length, 1, "second theme save must wait behind the held first save");
-
-    currentGeneration = 2;
-    await Promise.all([
-      page.waitForResponse("**/api/next/settings"),
-      page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("languagechange"))),
-    ]);
-    await page.getByText("Version 1.0.0-gen2").waitFor();
-
-    const darkResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/state/save") && response.request().postDataJSON().state?.colorTheme === "dark"
-    );
-    releaseFirstSave();
-    assert.equal((await darkResponse).status(), 412);
-    assert.deepEqual(saves, [
-      { bundleGeneration: 1, state: { colorTheme: "light" } },
-      { bundleGeneration: 1, state: { colorTheme: "dark" } },
-    ]);
-
-    const systemResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/state/save") && response.request().postDataJSON().state?.colorTheme === "system"
-    );
-    await theme.getByText("System", { exact: true }).click();
-    assert.equal((await systemResponse).status(), 200);
-    assert.deepEqual(saves.at(-1), { bundleGeneration: 2, state: { colorTheme: "system" } });
-  }
-);

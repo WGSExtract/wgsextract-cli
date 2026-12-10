@@ -349,7 +349,7 @@ test(
     await page.goto(`${taskUrl}/${cramSlug}`);
     await source.getByText("gordon.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
     const format = page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
-    await page.getByRole("button", { name: "Select None", exact: true }).click();
+    await page.getByRole("button", { name: "Select none", exact: true }).click();
     await format.check();
     await page.getByText("More options", { exact: true }).click();
     const depth = page.getByRole("spinbutton", { name: "Minimum depth", exact: true });

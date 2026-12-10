@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parse as parseToml } from "smol-toml";
+import { exploreSchedules } from "./support/schedule.mjs";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
@@ -157,7 +158,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   const baseURL = `http://127.0.0.1:${port}`;
   apiClientSignals.set(baseURL, client.signal);
   t.after(() => apiClientSignals.delete(baseURL));
-  return { baseURL, port, calls, context, tempRoot };
+  return { baseURL, server, port, calls, context, tempRoot };
 }
 
 function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
@@ -2454,7 +2455,7 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
     }));
   });
 
-  test("#2009: Next reuses the fixed Classic licensed action only after consent and a fresh CLI tool check", async (t) => {
+  await t.test("#2009: Next reuses the fixed Classic licensed action only after consent and a fresh CLI tool check", async (t) => {
     const manifest = { ...testManifest(), id: "wgs-extract" };
     manifest.pages.push({ id: "tools", sections: [{ id: "tool-management", controls: [{
       id: "tools", rowActions: [
@@ -3890,7 +3891,7 @@ test("#2187: /api/state/save binds writes to bundleGeneration and rejects stale 
 });
 
 test("#2187: bundle replacement drains admitted state-file writes without waiting for unfinished HTTP bodies", async (t) => {
-  const { baseURL, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
+  const { baseURL, server, port, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
   const bundleA = path.join(tempRoot, "bundle-a");
   await mkdir(bundleA, { recursive: true });
   context.bundleRoot = bundleA;
@@ -3902,6 +3903,7 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
   const originalWrite = bundleStateIO.writeFileAtomically;
   const writeStarted = Promise.withResolvers();
   const releaseWrite = Promise.withResolvers();
+  t.after(releaseWrite.resolve);
   let intercepted = false;
   t.mock.method(bundleStateIO, "writeFileAtomically", async (filePath, contents) => {
     if (!intercepted && contents.includes("admitted-before-switch")) {
@@ -3923,6 +3925,17 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     bundleGeneration: 0,
     state: { fieldValues: { sample: "unfinished-body" } },
   });
+  const unfinishedRequestId = randomUUID();
+  const unfinishedRequestStarted = Promise.withResolvers();
+  const observeUnfinishedRequest = (request) => {
+    if (request.headers["x-test-request-id"] !== unfinishedRequestId) return;
+    server.off("request", observeUnfinishedRequest);
+    unfinishedRequestStarted.resolve(request);
+  };
+  server.on("request", observeUnfinishedRequest);
+  t.after(() => server.off("request", observeUnfinishedRequest));
+  // An unrelated request on the same port must not advance the schedule.
+  assert.equal((await fetch(`${baseURL}/api/state/save`, { method: "POST", signal: t.signal })).status, 401);
   let finishUnfinishedBody;
   const unfinishedResponse = new Promise((resolve, reject) => {
     const req = httpRequest({
@@ -3934,6 +3947,7 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
         "x-gfc-token": apiToken,
         "content-type": "application/json",
         "content-length": Buffer.byteLength(unfinishedPayload),
+        "x-test-request-id": unfinishedRequestId,
       },
     }, (res) => {
       const chunks = [];
@@ -3946,7 +3960,9 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     t.after(() => req.destroy());
     finishUnfinishedBody = () => req.end(unfinishedPayload.slice(12));
   });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  const unfinishedRequest = await unfinishedRequestStarted.promise;
+  assert.equal(unfinishedRequest.url, "/api/state/save");
+  assert.equal(unfinishedRequest.complete, false);
 
   // Reload the same bundle via replaceBundleContext(): it must wait for the admitted write, not the unfinished HTTP body.
   let switchSettled = false;
@@ -3958,160 +3974,162 @@ test("#2187: bundle replacement drains admitted state-file writes without waitin
     switchSettled = true;
   });
 
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(context.setupContextChanging, true);
-  assert.equal(switchSettled, false, "bundle replacement waits for an already-admitted writeFileAtomically() to land");
+  let staleUnfinished;
+  try {
+    // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
+    const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
+      body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
+    });
+    assert.equal(rejectedDuringSwitch.status, 412);
+    assert.equal((await rejectedDuringSwitch.json()).code, "stale_bundle_generation");
+    assert.equal(context.setupContextChanging, true);
+    assert.equal(switchSettled, false, "bundle replacement waits for an already-admitted writeFileAtomically() to land");
 
-  // New writes arriving during setupContextChanging are immediately rejected without blocking replacement.
-  const rejectedDuringSwitch = await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { fieldValues: { sample: "during-switch" } } },
-  });
-  assert.equal(rejectedDuringSwitch.status, 412);
-  assert.equal((await rejectedDuringSwitch.json()).code, "stale_bundle_generation");
+    releaseWrite.resolve();
+    assert.equal((await admittedSave).status, 200);
+    // The server releases the admitted-write drain before sending the save response.
+    assert.equal(switchSettled, true, "bundle replacement must finish while the already-active HTTP body is still open");
+    assert.equal(context.setupContextChanging, false);
+    assert.equal(context.bundleGeneration, 1);
 
-  // Releasing the admitted write allows replacement to finish immediately even while the unfinished HTTP body is still open.
-  releaseWrite.resolve();
-  assert.equal((await admittedSave).status, 200);
-  await switching;
-  assert.equal(context.setupContextChanging, false);
-  assert.equal(context.bundleGeneration, 1);
-
-  // Immediately reloading bundle A sees the committed write rather than pre-write state.
-  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+    // Immediately reloading bundle A sees the committed write rather than pre-write state.
+    assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
+  } finally {
+    releaseWrite.resolve();
+    finishUnfinishedBody();
+    [staleUnfinished] = await Promise.all([unfinishedResponse, admittedSave, switching]);
+  }
 
   // Finishing the stale unfinished HTTP body afterwards rejects with 412 and leaves state.json untouched.
-  finishUnfinishedBody();
-  const staleUnfinished = await unfinishedResponse;
   assert.equal(staleUnfinished.status, 412);
   assert.equal(staleUnfinished.body.code, "stale_bundle_generation");
   assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "admitted-before-switch" });
 });
 
-test("#2187: bundle replacement drains and commits an admitted save paused inside its state-file read", async (t) => {
-  const { baseURL, context, tempRoot } = await withTestServer(t, { bundleGeneration: 0 });
-  const bundleA = path.join(tempRoot, "bundle-a");
-  await mkdir(bundleA, { recursive: true });
-  context.bundleRoot = bundleA;
+test("#2187: bundle replacement drains HTTP saves paused at state-file reads and writes", async (t) => {
+  const { baseURL, context, tempRoot } = await withTestServer(t);
+  const bundleRoot = path.join(tempRoot, "schedule-state");
+  await mkdir(bundleRoot);
+  let readState;
+  let writeState;
+  t.mock.method(bundleStateIO, "readFile", () => readState());
+  t.mock.method(bundleStateIO, "writeFileAtomically", (_path, text) => writeState(text));
 
-  assert.equal((await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { fieldValues: { sample: "before-read-pause" } } },
-  })).status, 200);
-
-  const originalRead = bundleStateIO.readFile;
-  const readStarted = Promise.withResolvers();
-  const releaseRead = Promise.withResolvers();
-  let pausedOnce = false;
-  t.mock.method(bundleStateIO, "readFile", async (filePath, encoding) => {
-    if (!pausedOnce && String(filePath).endsWith("state.json")) {
-      pausedOnce = true;
-      readStarted.resolve();
-      await releaseRead.promise;
-    }
-    return originalRead(filePath, encoding);
-  });
-
-  // Start a save that acquires the lock, registers as admitted, and pauses inside loadBundleStateFile().
-  const pausedSave = apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { fieldValues: { sample: "paused-in-read" } } },
-  });
-  await readStarted.promise;
-
-  // Start bundle replacement while the admitted save is still reading state.json.
-  let switchSettled = false;
-  const switching = replaceBundleContext(
-    context,
-    async () => bundleA,
-    (root) => { context.bundleRoot = root; },
-  ).then(() => {
-    switchSettled = true;
-  });
-
-  await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(context.setupContextChanging, true);
-  assert.equal(switchSettled, false, "bundle replacement waits for an admitted save paused in its state-file read");
-
-  // New saves arriving during setupContextChanging are rejected at admission.
-  const rejected = await apiFetch(baseURL, "/api/state/save", {
-    body: { bundleGeneration: 0, state: { fieldValues: { sample: "new-during-switch" } } },
-  });
-  assert.equal(rejected.status, 412);
-  assert.equal((await rejected.json()).code, "stale_bundle_generation");
-
-  // Resuming the paused read must let the already-admitted save commit (HTTP 200) before replacement finishes.
-  releaseRead.resolve();
-  assert.equal((await pausedSave).status, 200);
-  await switching;
-  assert.equal(context.setupContextChanging, false);
-  assert.equal(context.bundleGeneration, 1);
-  assert.deepEqual((await loadBundleState(bundleA)).fieldValues, { sample: "paused-in-read" });
+  for (const pauseAt of ["write", "read"]) {
+    await exploreSchedules(async ({ hold }) => {
+      context.bundleRoot = bundleRoot;
+      context.bundleGeneration = 0;
+      context.setupRevision = 0;
+      const admitted = Promise.withResolvers();
+      let disk = JSON.stringify({ fieldValues: { sample: "before" } });
+      let sampleAtCommit;
+      const pause = async (stage) => {
+        if (stage !== pauseAt) return;
+        admitted.resolve();
+        await hold(`state-file:${stage}`);
+      };
+      readState = async () => {
+        await pause("read");
+        return disk;
+      };
+      writeState = async (text) => {
+        await pause("write");
+        disk = text;
+      };
+      // Enter the in-memory seam before exploring; HTTP and lock I/O are not scheduled steps.
+      const saved = apiFetch(baseURL, "/api/state/save", {
+        body: { bundleGeneration: 0, state: { fieldValues: { sample: "saved" } } },
+      });
+      await Promise.race([admitted.promise, saved.then(({ status }) => assert.fail(`Save returned ${status} before state-file ${pauseAt}`))]);
+      let replacement;
+      return {
+        operations: {
+          replace() {
+            replacement = replaceBundleContext(context, async () => bundleRoot, () => {
+              sampleAtCommit = JSON.parse(disk).fieldValues.sample;
+            });
+          },
+        },
+        async check() {
+          const [response] = await Promise.all([saved, replacement]);
+          assert.equal(response.status, 200, `an admitted HTTP save paused at state-file ${pauseAt} must commit`);
+          assert.equal(sampleAtCommit, "saved", "bundle replacement must not overtake an admitted write");
+          assert.equal(context.bundleGeneration, 1);
+        },
+      };
+    });
+  }
 });
 
-test("#2187: /api/next/settings and /api/manifest reject with 409 if the bundle switches during async reads", async (t) => {
+test("#2187: /api/next/settings and /api/manifest reject with 409 if a bundle switch starts or completes during async reads", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
-  const { baseURL, context, tempRoot } = await withTestServer(t, { manifest, bundleGeneration: 0, setupRevision: 0 });
-  const bundleA = path.join(tempRoot, "bundle-a");
-  const bundleB = path.join(tempRoot, "bundle-b");
-  await mkdir(bundleA, { recursive: true });
-  await mkdir(bundleB, { recursive: true });
-  await writeFile(path.join(bundleA, "config.toml"), "threads = 4\n");
-  await writeFile(path.join(bundleB, "config.toml"), "threads = 8\n");
-  await writeFile(path.join(bundleA, "state.json"), JSON.stringify({ colorTheme: "dark" }));
-  await writeFile(path.join(bundleB, "state.json"), JSON.stringify({ colorTheme: "light" }));
-  context.bundleRoot = bundleA;
+  const { baseURL, context, tempRoot } = await withTestServer(t, { manifest });
+  const bundles = ["dark", "light"].map((theme) => path.join(tempRoot, theme));
+  for (const [index, theme] of ["dark", "light"].entries()) {
+    await mkdir(bundles[index]);
+    await writeFile(path.join(bundles[index], "config.toml"), `threads = ${index + 4}\n`);
+    await writeFile(path.join(bundles[index], "state.json"), JSON.stringify({ colorTheme: theme }));
+  }
 
-  const settingsLoadStarted = Promise.withResolvers();
-  const releaseSettingsLoad = Promise.withResolvers();
-  let pauseNextLoad = true;
-  context.localizedBundleLoader = {
-    async load() {
-      if (pauseNextLoad) {
-        pauseNextLoad = false;
-        settingsLoadStarted.resolve();
-        await releaseSettingsLoad.promise;
-      }
-      return { manifest, labels: {} };
-    },
-  };
-
-  // Start /api/next/settings while bundle A (gen 0) is active; switch to bundle B (gen 1) mid-read.
-  const staleNextSettings = apiFetch(baseURL, "/api/next/settings", { body: {} });
-  await settingsLoadStarted.promise;
-  context.bundleRoot = bundleB;
-  context.bundleGeneration = 1;
-  context.setupRevision = 1;
-  releaseSettingsLoad.resolve();
-
-  const nextSettingsResponse = await staleNextSettings;
-  assert.equal(nextSettingsResponse.status, 409);
-  assert.match((await nextSettingsResponse.json()).error, /setupBundleChanged/);
-
-  // A retry after the switch returns bundle B's own settings tagged with generation 1.
-  const freshNextSettings = await apiFetch(baseURL, "/api/next/settings", { body: {} });
-  assert.equal(freshNextSettings.status, 200);
-  const freshBody = await freshNextSettings.json();
-  assert.equal(freshBody.bundleGeneration, 1);
-  assert.equal(freshBody.bundleWorkspace, bundleB);
-  assert.equal(freshBody.colorTheme, "light");
-
-  // /api/manifest also rejects with 409 if setupContextChanging becomes true mid-read.
-  const manifestLoadStarted = Promise.withResolvers();
-  const releaseManifestLoad = Promise.withResolvers();
-  context.localizedBundleLoader = {
-    async load() {
-      manifestLoadStarted.resolve();
-      await releaseManifestLoad.promise;
-      return { manifest, labels: {} };
-    },
-  };
-  const staleManifest = apiFetch(baseURL, "/api/manifest");
-  await manifestLoadStarted.promise;
-  context.setupContextChanging = true;
-  releaseManifestLoad.resolve();
-  const manifestResponse = await staleManifest;
-  context.setupContextChanging = false;
-  assert.equal(manifestResponse.status, 409);
-  assert.match((await manifestResponse.json()).error, /setupBundleChanged/);
+  for (const { route, draining } of [
+    { route: "/api/next/settings", draining: false },
+    { route: "/api/manifest", draining: false },
+    { route: "/api/manifest", draining: true },
+  ]) {
+    await exploreSchedules(async ({ hold }) => {
+      const loadStarted = Promise.withResolvers();
+      let replyReleased = false;
+      let switchedBeforeReply = false;
+      const install = (generation) => {
+        context.bundleRoot = bundles[generation];
+        context.bundleGeneration = generation;
+        context.setupRevision = generation;
+      };
+      install(0);
+      context.localizedBundleLoader = {
+        async load() {
+          loadStarted.resolve();
+          await hold("localized-settings:reply");
+          replyReleased = true;
+          return { manifest, labels: {} };
+        },
+      };
+      const request = (requestRoute) => apiFetch(baseURL, requestRoute, requestRoute === "/api/manifest" ? {} : { body: {} });
+      const response = request(route);
+      await Promise.race([loadStarted.promise, response.then(({ status }) => assert.fail(`${route} returned ${status} before the localized read`))]);
+      return {
+        operations: {
+          replace() {
+            switchedBeforeReply = !replyReleased;
+            if (!switchedBeforeReply) return;
+            // While admitted writes drain, the flag is the only change to the captured bundle context.
+            if (draining) context.setupContextChanging = true;
+            else install(1);
+          },
+        },
+        async check() {
+          const result = await response;
+          context.setupContextChanging = false;
+          if (switchedBeforeReply) {
+            assert.equal(result.status, 409, `${route} must refuse while the switch ${draining ? "is draining writes" : "has already committed"}`);
+            assert.match((await result.json()).error, /setupBundleChanged/);
+          } else {
+            assert.equal(result.status, 200);
+            assert.equal((await result.json()).bundleGeneration, 0);
+          }
+          install(1);
+          context.localizedBundleLoader = { async load() { return { manifest, labels: {} }; } };
+          const fresh = await request("/api/next/settings");
+          assert.equal(fresh.status, 200);
+          const settings = await fresh.json();
+          assert.equal(settings.bundleGeneration, 1);
+          assert.equal(settings.bundleWorkspace, bundles[1]);
+          assert.equal(settings.colorTheme, "light");
+        },
+      };
+    });
+  }
 });
 
 test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle-generation header", async (t) => {

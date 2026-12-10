@@ -291,7 +291,7 @@
       </table>
     </div>
   {:else if !relatedness.length}
-    <p class="sheet sheet-pad">{text.noResults}</p>
+    <p class="results-empty">{text.noResults}</p>
   {/if}
 </section>
 
@@ -322,9 +322,9 @@
     align-items: center;
     gap: 7px;
   }
-  .sheet-pad {
+  .results-empty {
     margin: 0;
-    max-width: none;
+    color: var(--c-text-2);
   }
   .relatedness-cards {
     margin-block: 0 var(--sp-2);
