@@ -20,6 +20,7 @@ from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.bigwig_resources import open_bigwig, verify_library_bigwig
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.cytobands import cytoband_path
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray import raw_liftover_chains
@@ -250,6 +251,8 @@ def _verify_tabix(target: Path, label: str) -> None:
         verify_if_recorded(index)
     try:
         _check_indexed(str(target))
+    except OnlineOnlyError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
         raise WGSExtractError(f"{label} failed verification: {exc}") from exc
 

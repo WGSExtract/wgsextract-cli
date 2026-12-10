@@ -148,7 +148,13 @@ def rerun(
                     allow_online_only=flag(query, "allow_online_only"),
                     online_only_digest=online_only_digest(query),
                 )
-        current = describe_rerun(job, guard, review=not job.is_download)
+        current = describe_rerun(
+            job,
+            guard,
+            review=not job.is_download,
+            allow_online_only=flag(query, "allow_online_only"),
+            online_only_digest=online_only_digest(query),
+        )
         if current["kind"] != "public-download" or current["plan"] != plan:
             raise RequestError(
                 409, "download_plan_changed", "Review the download again."

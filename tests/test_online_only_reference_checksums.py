@@ -1,0 +1,1204 @@
+"""Checksum verification may read cloud files only with exact server approval."""
+
+import gzip
+import hashlib
+import io
+import json
+import sqlite3
+import struct
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.htslib_helpers import needs_tools, write_build_vcf
+from tests.server_helpers import _serve
+from tests.test_online_only_approvals import _offline
+from tests.test_online_only_files import _forbid_reads
+from tests.test_online_only_files_remaining import _write_download_manifest
+from tests.test_pharmcat_resources import reference_archive
+from wgsextract_cli.api import (
+    RefGnomadParams,
+    RefGtexParams,
+    VepDownloadParams,
+    VepVerifyParams,
+)
+from wgsextract_cli.api._specs import _target_cnv_data as giab
+from wgsextract_cli.api.vcf_specs.annotations import VcfGerpParams, VcfPhylopParams
+from wgsextract_cli.commands import _vep_resources
+from wgsextract_cli.commands import _vep_rs_cache as vep_rs
+from wgsextract_cli.commands.health import target_cnv_data
+from wgsextract_cli.commands.ref.gtex import run_gtex
+from wgsextract_cli.commands.ref.library_commands import run_gnomad
+from wgsextract_cli.commands.vcf import clair3_models
+from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
+from wgsextract_cli.commands.vcf.deleteriousness import run_gerp
+from wgsextract_cli.commands.vcf.population import run_phylop
+from wgsextract_cli.core import (
+    _acmg_data_build,
+    _acmg_data_checksums,
+    _acmg_data_plan,
+    acmg_regions,
+    annotation_resources,
+    bigwig_resources,
+    dbsnp,
+    execution_context,
+    gnomad_sv,
+    gtex_data,
+    methylation_annotations,
+    native_deepvariant,
+    pharmcat_resources,
+    read_scope,
+    regulatory_data,
+)
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.microarray import chm13, coordinates
+from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
+from wgsextract_cli.core.ref_library.download_resume import read_source, write_source
+from wgsextract_cli.core.ref_library.segmented import Revision, saved_revision
+from wgsextract_cli.core.resource_mirrors import (
+    download_mirror,
+    mirror_chunks,
+    mirror_for,
+)
+from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
+from wgsextract_cli.server.job_rerun_plan import describe_rerun
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.operations import PathGuard, RequestError, find
+from wgsextract_cli.server.preflight import estimate
+
+
+def _verify_with_consent(
+    monkeypatch: pytest.MonkeyPatch,
+    path: Path,
+    verify: Callable[[], object],
+    expected: object,
+) -> None:
+    _offline(monkeypatch, path)
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {path})
+        with pytest.raises(OnlineOnlyError, match="Make .* available on this device"):
+            verify()
+        with (
+            execution_context.bound(
+                approved_online_only=frozenset(
+                    {execution_context.online_only_key(path.parent)}
+                )
+            ),
+            pytest.raises(OnlineOnlyError, match="Make .* available on this device"),
+        ):
+            verify()
+        assert attempts == []
+    assert verify() == expected  # The same bytes still verify at the CLI.
+    with execution_context.bound(
+        server_job=True,
+        approved_online_only=frozenset({execution_context.online_only_key(path)}),
+    ):
+        assert verify() == expected
+
+
+def test_cadd_published_md5_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    # Indel data/index are already installed. The retained SNV table has no
+    # receipt or index, as when a run was interrupted before fetching its index.
+    for name in ("cadd_indel_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz.tbi"):
+        (downloads / name).touch()
+    table = downloads / "cadd_hg38.tsv.gz"
+    data = b"synthetic CADD table"
+    table.write_bytes(data)
+    digest = hashlib.md5(data, usedforsecurity=False).hexdigest()
+    lookups = []
+
+    def checksum_response(url: str, *, timeout: int) -> io.BytesIO:
+        lookups.append(url)
+        return io.BytesIO(digest.encode())
+
+    monkeypatch.setattr(annotation_resources, "urlopen", checksum_response)
+    monkeypatch.setattr(annotation_resources, "download_file", lambda *a, **kw: True)
+    with execution_context.bound(network_mode="full"):
+        _verify_with_consent(
+            monkeypatch,
+            table,
+            lambda: annotation_resources.download_cadd(str(tmp_path)),
+            True,
+        )
+    assert (
+        lookups
+        == [
+            f"{annotation_resources.CADD_BASE_URL}/GRCh38/{annotation_resources.CADD_SNV_FILE}.md5"
+        ]
+        * 2
+    )
+    assert table.read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "check", ["dbsnp", "vep-md5", "vep-bsd", "acmg-digests", "acmg-bsd", "acmg-sha256"]
+)
+def test_publisher_checksum_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check: str
+) -> None:
+    path = tmp_path / "reference"
+    path.write_bytes(b"A")
+    md5 = hashlib.md5(b"A", usedforsecurity=False).hexdigest()
+    sha256 = hashlib.sha256(b"A").hexdigest()
+    if check == "vep-bsd":
+        # Exercise the BSD Python fallback even if the host has cksum or sum.
+        monkeypatch.setenv("PATH", str(tmp_path))
+    checks: dict[str, tuple[Callable[[], object], object]] = {
+        "dbsnp": (lambda: dbsnp._verify_md5(path, md5, path.name), None),
+        "vep-md5": (lambda: vep_rs._check_download(path, md5, path.name), None),
+        "vep-bsd": (lambda: _vep_resources.calculate_bsd_sum(str(path)), (65, 1)),
+        "acmg-digests": (lambda: _acmg_data_checksums.digests(path), (sha256, md5)),
+        "acmg-bsd": (lambda: _acmg_data_checksums.bsd_sum(path), (65, 1)),
+        "acmg-sha256": (lambda: _acmg_data_build._sha256(path), sha256),
+    }
+    verify, expected = checks[check]
+    _verify_with_consent(monkeypatch, path, verify, expected)
+
+
+def test_vep_gunzip_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, dest = tmp_path / "source.gz", tmp_path / "dest"
+    source.write_bytes(gzip.compress(b"source"))
+
+    def unpack() -> bytes:
+        vep_rs._gunzip(source, dest)
+        return dest.read_bytes()
+
+    _verify_with_consent(monkeypatch, source, unpack, b"source")
+
+
+def _write_gtex_track(table: Path) -> tuple[Path, str]:
+    table.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(table)) as db:
+        db.executescript(
+            "PRAGMA user_version=1; "
+            "CREATE TABLE association (chrom, pos, ref, alt, ordinal, tissue, gene, gene_name, cs, pip, afc); "
+            "INSERT INTO association VALUES ('1', 1, 'A', 'C', 0, 'Liver', 'gene', 'G', 1, 1, 1);"
+        )
+    receipt = gtex_data.receipt_path(table)
+    digest = hashlib.sha256(table.read_bytes()).hexdigest()
+    receipt.write_text(
+        json.dumps({**gtex_data._source(None), "database_sha256": digest}),
+        encoding="utf-8",
+    )
+    return receipt, digest
+
+
+@pytest.mark.parametrize(
+    "cloud_file,verify_digest", [("receipt", False), ("table", False), ("table", True)]
+)
+def test_gtex_open_track_requires_exact_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_file: str,
+    verify_digest: bool,
+) -> None:
+    table = tmp_path / "gtex.sqlite"
+    receipt, digest = _write_gtex_track(table)
+
+    def verify() -> object:
+        with gtex_data.open_track(table, verify=verify_digest) as (db, source):
+            return db.execute("SELECT tissue FROM association").fetchone(), source[
+                "database_sha256"
+            ]
+
+    _verify_with_consent(
+        monkeypatch,
+        receipt if cloud_file == "receipt" else table,
+        verify,
+        (("Liver",), digest),
+    )
+
+
+@pytest.mark.parametrize(
+    "action,cloud_file",
+    [("provenance", "receipt"), ("provenance", "table"), ("snapshot", "index")],
+)
+def test_screen_track_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, cloud_file: str
+) -> None:
+    table = tmp_path / "screen.bed.gz"
+    table.write_bytes(b"table")
+    index = regulatory_data.index(table)
+    index.write_bytes(b"index")
+    receipt = regulatory_data.marker(table)
+    source = {
+        "release": regulatory_data.LABEL,
+        "build": regulatory_data.BUILD,
+        "origin": "upstream",
+        "source_sha256": regulatory_data.SHA256,
+        "source_url": regulatory_data.URL,
+        "bed_sha256": hashlib.sha256(b"table").hexdigest(),
+        "index_sha256": hashlib.sha256(b"index").hexdigest(),
+    }
+    receipt.write_text(json.dumps(source), encoding="utf-8")
+
+    def verify() -> object:
+        if action == "provenance":
+            return regulatory_data.provenance(table, verify=True)
+        with regulatory_data.snapshot(table, tmp_path) as (staged, provenance):
+            assert regulatory_data.index(staged).read_bytes() == b"index"
+            return provenance
+
+    _verify_with_consent(
+        monkeypatch,
+        {"table": table, "index": index, "receipt": receipt}[cloud_file],
+        verify,
+        source,
+    )
+
+
+@pytest.mark.parametrize("cloud_file", ["fasta", "fai", "gzi"])
+def test_validate_chm13_reference_checks_each_asset_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+) -> None:
+    catalogue = chm13.load_chm13_catalogue()
+    fasta = tmp_path / "ref.fa.gz"
+    paths = {"fasta": fasta, "fai": Path(f"{fasta}.fai"), "gzi": Path(f"{fasta}.gzi")}
+    data = {
+        "fasta": b">chr1\nA\n",
+        "fai": "".join(
+            f"{name}\t{contig.length}\t0\t1\t2\n"
+            for name, contig in catalogue.contigs.items()
+        ).encode(),
+        "gzi": struct.pack("<Q", 0),
+    }
+    for name, path in paths.items():
+        path.write_bytes(data[name])
+    catalogue = replace(
+        catalogue,
+        **{
+            f"{name}_sha256": hashlib.sha256(body).hexdigest()
+            for name, body in data.items()
+        },
+    )
+    _verify_with_consent(
+        monkeypatch,
+        paths[cloud_file],
+        lambda: chm13.validate_chm13_reference(fasta, catalogue),
+        {name: name for name in catalogue.contigs},
+    )
+
+
+def test_project_coordinates_requires_exact_chain_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = tmp_path / "test.chain"
+    chain.write_text(
+        "chain 1 chr1 100 + 0 100 chr1 100 + 0 100 1\n100\n", encoding="ascii"
+    )
+
+    def verify() -> object:
+        rows, counts = coordinates.project_coordinates(
+            [("chr1", 12)], str(chain), str(tmp_path)
+        )
+        return list(rows), counts.lifted
+
+    _verify_with_consent(
+        monkeypatch, chain, verify, ([coordinates.Projection(0, "chr1", 12, False)], 1)
+    )
+
+
+@pytest.mark.parametrize("track", ["phylop", "gerp"])
+def test_verify_catalog_bigwig_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: str
+) -> None:
+    path = tmp_path / f"{track}_hg38.bw"
+    data = b"synthetic pinned bigwig"
+    path.write_bytes(data)
+    url = (
+        bigwig_resources.PHYLOP_URLS
+        if track == "phylop"
+        else bigwig_resources.GERP_URLS
+    )["hg38"]
+    pin = mirror_for(url)
+    assert pin is not None
+    monkeypatch.setitem(pin, "sha256", hashlib.sha256(data).hexdigest())
+    _verify_with_consent(
+        monkeypatch,
+        path,
+        lambda: bigwig_resources.verify_catalog_bigwig(path, url),
+        True,
+    )
+
+
+def test_detailed_mask_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+    data = gzip.compress(b"chr1\t10\t30\n")
+    digest = hashlib.sha256(data).hexdigest()
+    monkeypatch.setitem(giab.DIGESTS, "hg38", (digest, digest))
+    cache = giab.mask_cache()
+    cache.mkdir(parents=True)
+    paths = [cache / name for name, _, _ in giab.giab_tracks("hg38")]
+    for path in paths:
+        path.write_bytes(data)
+    _verify_with_consent(
+        monkeypatch,
+        paths[0],
+        lambda: target_cnv_data._detailed_mask("hg38").intervals,
+        {"1": [(10, 30)]},
+    )
+
+
+def test_ensure_pharmcat_reference_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = pharmcat_resources.REFERENCE_FASTA
+    data = reference_archive(
+        {
+            fasta: b"reference",
+            fasta + ".fai": b"chr1\t1\t0\t1\t2\n",
+            fasta + ".gzi": struct.pack("<Q", 0),
+        }
+    )
+    monkeypatch.setattr(
+        pharmcat_resources, "REFERENCE_SHA256", hashlib.sha256(data).hexdigest()
+    )
+    archive = tmp_path / pharmcat_resources.REFERENCE_ARCHIVE
+    archive.write_bytes(data)
+
+    def verify() -> bytes:
+        # Offline at both entry points. Recreate the same archive path after
+        # the CLI publishes it so the server exercises the archive too.
+        with execution_context.bound(
+            network_mode="off",
+            allow_downloads=not execution_context.current().server_job,
+        ):
+            path = Path(pharmcat_resources.ensure_reference(str(tmp_path)))
+        installed = path.read_bytes()
+        for name in pharmcat_resources.REFERENCE_FILES:
+            (tmp_path / name).unlink()
+        archive.write_bytes(data)
+        _offline(monkeypatch, archive)
+        return installed
+
+    _verify_with_consent(monkeypatch, archive, verify, b"reference")
+
+
+@pytest.mark.parametrize("cloud_file", ["source", "marker"])
+def test_reuse_staged_vep_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+) -> None:
+    source, marker = tmp_path / "source.fa.gz", tmp_path / "source.fa.gz.ok"
+    data = b"completed Ensembl download"
+    source.write_bytes(data)
+    marker.write_text(hashlib.sha256(data).hexdigest(), encoding="ascii")
+    _verify_with_consent(
+        monkeypatch,
+        source if cloud_file == "source" else marker,
+        lambda: vep_rs._reuse_staged(source),
+        True,
+    )
+
+
+def test_verify_clair3_model_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "r941_prom_sup_g5014"
+    model.mkdir()
+    data = b"synthetic Clair3 weights"
+    for name in clair3_models.MODEL_FILES:
+        (model / name).write_bytes(data)
+    monkeypatch.setitem(
+        clair3_models.pinned_models(),
+        model.name,
+        {
+            "files": dict.fromkeys(
+                clair3_models.MODEL_FILES, hashlib.sha256(data).hexdigest()
+            ),
+            "url": "https://example.invalid/clair3",
+        },
+    )
+    _verify_with_consent(
+        monkeypatch,
+        model / clair3_models.MODEL_FILES[0],
+        lambda: clair3_models.verify_model(model)["verified"],
+        True,
+    )
+
+
+@pytest.mark.parametrize("cloud_file", ["asset", "receipt"])
+def test_verify_if_recorded_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+) -> None:
+    asset = tmp_path / "managed.vcf.gz"
+    asset.write_bytes(b"managed public annotation")
+    receipt = _write_download_manifest(asset)
+    _verify_with_consent(
+        monkeypatch,
+        asset if cloud_file == "asset" else receipt,
+        lambda: verify_if_recorded(asset),
+        True,
+    )
+
+
+def test_verify_vep_rs_cache_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+    version = params.version_dir()
+    transcript = version / "transcripts" / "1"
+    transcript.mkdir(parents=True)
+    (version / "info.json").write_text(
+        json.dumps({"assembly": params.assembly, "species": params.species}),
+        encoding="utf-8",
+    )
+    path = transcript / "transcripts.json.gz"
+    data = gzip.compress(b'{"transcripts": []}')
+    path.write_bytes(data)
+    (version / "CHECKSUMS.sha256").write_text(
+        f"{hashlib.sha256(data).hexdigest()}  {path.relative_to(version).as_posix()}\n",
+        encoding="utf-8",
+    )
+    _verify_with_consent(
+        monkeypatch, path, lambda: vep_rs.verify_vep_rs_cache(params), None
+    )
+
+
+def test_installed_gnomad_sv_table_requires_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+    table = gnomad_sv.folder(str(tmp_path)) / cat.table
+    table.parent.mkdir(parents=True)
+    data = b"synthetic installed gnomAD table"
+    table.write_bytes(data)
+    Path(f"{table}.tbi").touch()
+    gnomad_sv.receipt_path(table).write_text(
+        json.dumps(
+            {
+                "sources": [source.sha256 for source in cat.files],
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    _verify_with_consent(
+        monkeypatch, table, lambda: gnomad_sv.installed_table(str(tmp_path), cat), table
+    )
+
+
+@needs_tools("bgzip", "tabix")
+@pytest.mark.parametrize("cloud_file", ["part", "stamp"])
+def test_gnomad_sv_install_requires_exact_approval_of_retained_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+) -> None:
+    cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+    source = replace(cat.files[0], size=1)
+    cat = replace(cat, files=(source,))
+    root = gnomad_sv.folder(str(tmp_path))
+    _, part, stamp, _ = next(gnomad_sv.part_paths(root, cat))
+    part.parent.mkdir(parents=True)
+    row = b"chr1\t2\t3\tDEL\t2\t0.01\t0.02\tvariant\n"
+    plain = tmp_path / "source.tsv"
+    plain.write_bytes(row)
+    with part.open("wb") as out:
+        run_command(["bgzip", "-c", plain], stdout=out)
+    staged = part.read_bytes()
+    stamp.write_text(source.sha256, encoding="ascii")
+
+    def verify() -> bytes:
+        table = gnomad_sv.install(str(tmp_path), cat)
+        with gzip.open(table, "rb") as packed:
+            last_row = packed.readlines()[-1]
+        for path in (table, Path(f"{table}.tbi"), gnomad_sv.receipt_path(table)):
+            path.unlink()
+        part.parent.mkdir()
+        part.write_bytes(staged)
+        stamp.write_text(source.sha256, encoding="ascii")
+        _offline(monkeypatch, part if cloud_file == "part" else stamp)
+        return last_row
+
+    _verify_with_consent(
+        monkeypatch, part if cloud_file == "part" else stamp, verify, row
+    )
+
+
+def test_native_deepvariant_weights_require_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"synthetic DeepVariant weights"
+    digests = native_deepvariant.WEIGHTS_SHA256["WGS"]
+    for name in digests:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        monkeypatch.setitem(digests, name, hashlib.sha256(data).hexdigest())
+    monkeypatch.setitem(settings, native_deepvariant.WEIGHTS_SETTING, str(tmp_path))
+    _verify_with_consent(
+        monkeypatch,
+        tmp_path / next(iter(digests)),
+        lambda: native_deepvariant.weights_evidence("WGS")["verified"],
+        True,
+    )
+
+
+def test_pinned_hg38_cpg_islands_require_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+    path = methylation_annotations.hg38_island_path()
+    path.parent.mkdir()
+    data = gzip.compress(b"synthetic UCSC CpG island table")
+    path.write_bytes(data)
+    monkeypatch.setattr(
+        methylation_annotations, "HG38_ISLAND_SHA256", hashlib.sha256(data).hexdigest()
+    )
+    _verify_with_consent(monkeypatch, path, methylation_annotations._hg38_islands, data)
+
+
+def test_acmg_repair_checks_retained_bed_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flag = "lcr"
+    path = tmp_path / acmg_regions.region_name(flag)
+    data = b"synthetic interval track"
+    path.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    manifest = {
+        "databases": {flag: {"file": path.name, "bytes": len(data), "sha256": digest}}
+    }
+    _verify_with_consent(
+        monkeypatch,
+        path,
+        lambda: acmg_regions.verified_region_bed(tmp_path, manifest, flag),
+        digest,
+    )
+
+
+def test_single_download_resume_reads_source_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.invalid/reference"
+    partial = tmp_path / "asset.partial"
+    revision = Revision(size=10, etag='"v1"')
+    write_source(url, partial, revision)
+    _verify_with_consent(
+        monkeypatch,
+        Path(f"{partial}.source"),
+        lambda: read_source(partial),
+        (hashlib.sha256(url.encode()).hexdigest(), revision),
+    )
+
+
+def test_segmented_download_resume_reads_state_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.invalid/reference"
+    revision = Revision(size=10, etag='"v1"')
+    state = tmp_path / "asset.partial.segments"
+    state.write_text(
+        json.dumps(
+            {
+                "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+                **revision.to_json(),
+                "received": {"0": 10},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _verify_with_consent(
+        monkeypatch,
+        state,
+        lambda: saved_revision(str(state), url),
+        revision,
+    )
+
+
+def test_download_mirror_requires_approval_before_opening_assembled_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"synthetic completed mirror prefix"
+    digest = hashlib.sha256(data).hexdigest()
+    target = tmp_path / "asset"
+    staged = tmp_path / "asset.mirror" / "assembled"
+    staged.parent.mkdir()
+    staged.write_bytes(data)
+    entry = {
+        "size": len(data),
+        "sha256": digest,
+        "parts": [
+            {
+                "size": len(data),
+                "sha256": digest,
+                "url": "https://example.invalid/asset",
+            }
+        ],
+    }
+
+    def verify() -> bytes:
+        assert download_mirror(entry, str(target), None, None, digest)
+        installed = target.read_bytes()
+        staged.parent.mkdir()
+        target.replace(staged)
+        _offline(monkeypatch, staged)
+        return installed
+
+    _verify_with_consent(monkeypatch, staged, verify, data)
+
+
+def test_mirror_chunks_requires_exact_approval_of_cached_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    part = tmp_path / "part0000"
+    data = b"cached mirror part"
+    part.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    entry = {
+        "size": len(data),
+        "sha256": digest,
+        "parts": [
+            {
+                "size": len(data),
+                "sha256": digest,
+                "url": "https://example.invalid/asset",
+            },
+        ],
+    }
+    _verify_with_consent(
+        monkeypatch,
+        part,
+        lambda: b"".join(mirror_chunks(entry, tmp_path, keep_staged=True)),
+        data,
+    )
+
+
+def _review_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> tuple[dict[str, Any], Path]:
+    params: dict[str, Any] = {"outdir": str(tmp_path)}
+    if op == "vep/download":
+        request = VepDownloadParams(
+            vep_cache=tmp_path, engine="vep-rs", variations=False
+        )
+        cloud = vep_rs.staging_dir(request) / "Homo_sapiens.GRCh38.116.gff3.gz"
+        cloud.parent.mkdir(parents=True)
+        cloud.with_name(f"{cloud.name}.ok").write_text("", encoding="ascii")
+        params = request.to_dict()
+    elif op == "vep/verify":
+        request = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+        version = request.version_dir()
+        version.mkdir(parents=True)
+        cloud = version / "protein.json.gz"
+        (version / "CHECKSUMS.sha256").write_text(
+            f"{'a' * 64}  {cloud.name}\n", encoding="utf-8"
+        )
+        params = request.to_dict()
+    elif op == "vcf/clair3":
+        for name in clair3_models.MODEL_FILES:
+            (tmp_path / name).write_bytes(b"weight")
+        cloud = tmp_path / clair3_models.MODEL_FILES[0]
+        params.update(input=str(tmp_path / "sample.bam"), model=str(tmp_path))
+    elif op == "vcf/deepvariant":
+        weights = tmp_path / "weights"
+        monkeypatch.setitem(settings, native_deepvariant.WEIGHTS_SETTING, str(weights))
+        monkeypatch.setattr(native_deepvariant, "installed", lambda: "wgse-deepvariant")
+        cloud = weights / next(iter(native_deepvariant.WEIGHTS_SHA256["WGS"]))
+        cloud.parent.mkdir(parents=True)
+        params.update(input=str(tmp_path / "sample.bam"), model_type="WGS")
+    elif op.startswith("ref/"):
+        params = {"ref": str(tmp_path)}
+        folder = tmp_path / "downloads"
+        name = {
+            "ref/bootstrap": BOOTSTRAP_FILENAME,
+            "ref/cadd": "cadd_hg38.tsv.gz",
+            "ref/gerp": "gerp_hg38.bw",
+            "ref/phylop": "phylop_hg38.bw",
+            "ref/clinvar": "clinvar_hg38.vcf.gz",
+            "ref/alphamissense": "alphamissense_hg38.tsv.gz",
+            "ref/revel": "revel_hg38.tsv.gz",
+            "ref/spliceai": "spliceai_hg38.vcf.gz",
+        }.get(op)
+        if op == "ref/bootstrap":
+            params.pop("ref")
+            monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+            folder = tmp_path
+        if name:
+            cloud = folder / f"{name}.partial.source"
+        elif op == "ref/dbsnp":
+            params["build"] = "hg38"
+            cloud = Path(
+                f"{dbsnp.dbsnp_vcf_path(tmp_path, 'hg38')}.tbi.partial.segments"
+            )
+        elif op == "ref/gtex":
+            params["download"] = True
+            cloud = Path(f"{gtex_data.path(str(tmp_path))}.partial.source")
+        elif op == "ref/regulatory":
+            params["download"] = True
+            cloud = Path(f"{regulatory_data.path(str(tmp_path))}.partial.segments")
+        elif op == "ref/acmg-data":
+            params.update(download=True, chromosomes="chr22")
+            sources = _acmg_data_plan.folder(tmp_path) / "sources"
+            cloud = sources / "clinvar_20260412.vcf.gz.partial.source"
+        else:
+            assert op == "ref/gnomad-sv"
+            params["build"] = "hg38"
+            cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+            _, _, _, target = next(
+                gnomad_sv.part_paths(gnomad_sv.folder(str(tmp_path)), cat)
+            )
+            cloud = Path(f"{target}.partial.segments")
+        cloud.parent.mkdir(parents=True, exist_ok=True)
+    elif op == "methylation/regions":
+        monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+        cloud = methylation_annotations.hg38_island_path()
+        cloud.parent.mkdir()
+        params.update(
+            input=str(tmp_path / "sample.bed"),
+            ref=str(tmp_path / "ref.fa"),
+            preset="cpg-islands",
+            build="hg38",
+        )
+    elif op == "health/target-cnv":
+        monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+        name, _, _ = next(giab.giab_tracks("hg38"))
+        cloud = giab.mask_cache() / name
+        cloud.parent.mkdir(parents=True)
+        params.update(
+            input=str(tmp_path / "sample.bam"),
+            bed=str(tmp_path / "targets.bed"),
+            download=True,
+        )
+    else:
+        sample = tmp_path / "sample.vcf"
+        sample.write_text(
+            "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+            encoding="utf-8",
+        )
+        params.update(input=str(sample), ref=str(tmp_path))
+        if op == "health/pgx":
+            params.pop("ref")
+            monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+            cloud = tmp_path / "pharmcat" / pharmcat_resources.REFERENCE_ARCHIVE
+        elif op == "vcf/sv-freq":
+            cat = gnomad_sv.CATALOGUES["sr", "hg38"]
+            cloud = gnomad_sv.receipt_path(gnomad_sv.folder(str(tmp_path)) / cat.table)
+        elif op == "vcf/gtex":
+            cloud = gtex_data.receipt_path(gtex_data.path(str(tmp_path)))
+        elif op == "vcf/regulatory":
+            cloud = regulatory_data.marker(regulatory_data.path(str(tmp_path)))
+        else:
+            cloud = tmp_path / "downloads" / "phylop_hg38.bw"
+        cloud.parent.mkdir()
+    cloud.write_bytes(b"synthetic cloud asset")
+    return json.loads(json.dumps(params, default=str)), cloud
+
+
+def _assert_estimate_approval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    params: dict[str, Any],
+    clouds: set[Path],
+) -> frozenset[str]:
+    _offline(monkeypatch, *clouds)
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, clouds)
+        try:
+            report = estimate({"op": op, "params": params}, guard, manager)
+            assert report["online_only_digest"]
+            assert {
+                Path(row["path"])
+                for row in report["diagnostics"]
+                if row["code"] == "input_online_only"
+            } == clouds
+            submission = manager.prepare_submission(find(op), params, guard)
+            with pytest.raises(RequestError) as error:
+                submission.require_admissible()
+            assert error.value.code == "file_online_only"
+            approved = submission.require_admissible(
+                allow_online_only=True, online_only_digest=report["online_only_digest"]
+            )
+            assert approved == frozenset(
+                execution_context.online_only_key(cloud) for cloud in clouds
+            )
+        finally:
+            manager.shutdown()
+        assert attempts == []
+    return approved
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        "vcf/phylop",
+        "vcf/sv-freq",
+        "vcf/deepvariant",
+        "vcf/gtex",
+        "vcf/regulatory",
+        "health/target-cnv",
+        "health/pgx",
+        "methylation/regions",
+        "vcf/clair3",
+        "vep/download",
+        "vep/verify",
+        "ref/bootstrap",
+        "ref/cadd",
+        "ref/dbsnp",
+        "ref/gerp",
+        "ref/phylop",
+        "ref/gnomad-sv",
+        "ref/gtex",
+        "ref/regulatory",
+        "ref/acmg-data",
+        "ref/alphamissense",
+        "ref/clinvar",
+        "ref/revel",
+        "ref/spliceai",
+    ],
+)
+def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    params, cloud = _review_case(tmp_path, monkeypatch, op)
+    _assert_estimate_approval(tmp_path, monkeypatch, op, params, {cloud})
+
+
+def test_vep_verify_review_discloses_candidates_under_online_only_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params = VepVerifyParams(vep_cache=tmp_path, engine="vep-rs")
+    version = params.version_dir()
+    transcript = version / "transcripts" / "1" / "transcripts.json.gz"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_bytes(b"synthetic transcript")
+    manifest = version / "CHECKSUMS.sha256"
+    manifest.write_text(
+        f"{hashlib.sha256(transcript.read_bytes()).hexdigest()}  transcripts/1/transcripts.json.gz\n",
+        encoding="ascii",
+    )
+    _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        "vep/verify",
+        json.loads(json.dumps(params.to_dict(), default=str)),
+        {manifest, transcript},
+    )
+
+
+def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "r941_prom_sup_g5014"
+    model.mkdir()
+    for name in clair3_models.MODEL_FILES:
+        (model / name).write_bytes(b"weight")
+    monkeypatch.setattr(clair3_models, "bundled_models_dir", lambda _: tmp_path)
+    sample = tmp_path / "sample.bam"
+    sample.write_bytes(b"sample")
+    _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        "vcf/clair3",
+        {"input": str(sample), "outdir": str(tmp_path)},
+        {sample, model / clair3_models.MODEL_FILES[0]},
+    )
+
+
+@pytest.mark.parametrize(
+    "op",
+    ["vcf/phylop", "health/pgx", "methylation/regions", "vcf/clair3", "vep/verify"],
+)
+def test_offline_rerun_review_discloses_checksum_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    params, cloud = _review_case(tmp_path, monkeypatch, op)
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+    job = Job(
+        id="interrupted-checksum",
+        op=op,
+        kind="job",
+        status="interrupted",
+        params=params,
+    )
+    with pytest.raises(RequestError) as error:
+        describe_rerun(job.snapshot(), PathGuard([tmp_path]))
+    assert error.value.code == "file_online_only"
+    assert cloud.name in str(error.value)
+    assert attempts == []
+
+
+def test_vep_rerun_review_keeps_cloud_and_public_download_approval_separate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params, cloud = _review_case(tmp_path, monkeypatch, "vep/download")
+    job = Job(
+        id="interrupted-vep",
+        op="vep/download",
+        kind="job",
+        status="interrupted",
+        started=job_timestamp(),
+        params={**params, "network": "full"},
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    save_record(records, job.record())
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+    with _serve(tmp_path, [tmp_path], network="full") as client:
+        route = f"/jobs/{job.id}/rerun"
+        status, refusal = client.request("GET", route)
+        assert status == 409
+        assert refusal["error"]["code"] == "file_online_only"
+        assert refusal["online_only"]["files"] == [cloud.name]
+        approve_file = (
+            "allow_online_only=1&online_only_digest=" + refusal["online_only"]["digest"]
+        )
+        status, plan = client.request("GET", f"{route}?{approve_file}")
+        assert status == 200 and plan["kind"] == "public-download"
+        status, denied = client.request("POST", f"{route}?resume=1&{approve_file}")
+        assert (status, denied["error"]["code"]) == (
+            403,
+            "download_confirmation_required",
+        )
+        assert client.request(
+            "POST", f"{route}?resume=1&download=1&network=full&plan={plan['plan']}"
+        ) == (409, refusal)
+    assert attempts == []
+
+
+def test_reviewed_bigwig_public_download_cannot_authorize_a_cloud_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud = tmp_path / "downloads" / "phylop_hg38.bw"
+    cloud.parent.mkdir()
+    cloud.write_bytes(b"synthetic cached track")
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "resource",
+                "id": "phylop",
+                "options": {"ref": str(tmp_path)},
+            },
+        )
+        assert status == 409
+        assert result["error"]["code"] == "file_online_only"
+        assert result["online_only"]["files"] == [cloud.name]
+    assert attempts == []
+
+
+@pytest.mark.parametrize(
+    "op,field,names,explicit",
+    [
+        (
+            "vcf/cadd",
+            "cadd_file",
+            ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
+            False,
+        ),
+        ("vcf/clinvar", "clinvar_file", ("clinvar_hg38.vcf.gz",), False),
+        ("vcf/clinvar", "clinvar_file", ("custom-clinvar.vcf.gz",), True),
+        (
+            "vcf/chain-annotate",
+            "",
+            ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
+            False,
+        ),
+    ],
+)
+def test_annotation_review_approval_covers_payload_indexes_and_all_receipts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    field: str,
+    names: tuple[str, ...],
+    explicit: bool,
+) -> None:
+    sample = write_build_vcf(tmp_path / "sample.vcf")
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    targets = [downloads / name for name in names]
+    clouds = set()
+    for dest in targets:
+        for path in (dest, Path(f"{dest}.tbi"), Path(f"{dest}.csi")):
+            path.write_bytes(path.name.encode())
+            clouds.update((path, _write_download_manifest(path)))
+    params = {"input": str(sample), "ref": str(tmp_path), "outdir": str(tmp_path)}
+    if explicit:
+        params[field] = str(targets[0])
+    if op == "vcf/chain-annotate":
+        params["annotations"] = "cadd"
+    approved = _assert_estimate_approval(tmp_path, monkeypatch, op, params, clouds)
+    with (
+        read_scope.limited_to(PathGuard([tmp_path]).allows),
+        execution_context.bound(server_job=True, approved_online_only=approved),
+    ):
+        for dest in targets:
+            assert require_annotation_file(str(dest), "unused", dest.name) == str(dest)
+
+
+@needs_tools("bcftools", "tabix", "bgzip")
+@pytest.mark.parametrize("track", ["phylop", "gerp"])
+def test_library_bigwig_review_approval_includes_its_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: str
+) -> None:
+    pybigwig = pytest.importorskip("pyBigWig")
+    sample = write_build_vcf(tmp_path / "sample.vcf")
+    dest = tmp_path / "downloads" / f"{track}_hg38.bw"
+    dest.parent.mkdir()
+    with pybigwig.open(str(dest), "w") as bw:
+        bw.addHeader([("1", 248956422)])
+        bw.addEntries("1", 1, values=[4.0], span=1, step=1)
+    receipt = _write_download_manifest(dest)
+    outdir = tmp_path / "output"
+    paths = {"input": sample, "ref": tmp_path, "outdir": outdir}
+    approved = _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        f"vcf/{track}",
+        {field: str(path) for field, path in paths.items()},
+        {dest, receipt},
+    )
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        if track == "phylop":
+            run_phylop(VcfPhylopParams(input=sample, ref=tmp_path, outdir=outdir))
+        else:
+            run_gerp(VcfGerpParams(input=sample, ref=tmp_path, outdir=outdir))
+    assert (outdir / f"{track}_annotated.vcf.gz").is_file()
+
+
+@pytest.mark.parametrize(
+    "op,names",
+    [
+        ("ref/cadd", ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz")),
+        ("ref/gnomad", ("gnomad_hg38.vcf.bgz", "gnomad_hg19.vcf.bgz")),
+    ],
+)
+def test_installed_annotation_review_includes_receipts_for_all_existing_indexes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str, names: tuple[str, ...]
+) -> None:
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    clouds = set()
+    for name in names:
+        for suffix in ("", ".tbi", ".csi"):
+            path = downloads / f"{name}{suffix}"
+            path.write_bytes(path.name.encode())
+            clouds.add(_write_download_manifest(path))
+    approved = _assert_estimate_approval(
+        tmp_path, monkeypatch, op, {"ref": str(tmp_path)}, clouds
+    )
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        if op == "ref/cadd":
+            assert annotation_resources.download_cadd(str(tmp_path))
+        else:
+            run_gnomad(RefGnomadParams(ref=tmp_path))
+
+
+@pytest.mark.parametrize("cloud_file", ["table", "receipt"])
+def test_ref_gtex_late_online_only_refusal_never_downloads_or_replaces_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+) -> None:
+    table = gtex_data.path(str(tmp_path))
+    receipt, _ = _write_gtex_track(table)
+    original = {path: path.read_bytes() for path in (table, receipt)}
+    params = RefGtexParams(ref=tmp_path, download=True)
+    raw = {"ref": str(tmp_path), "download": True}
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        admitted = manager.prepare_submission(find("ref/gtex"), raw, guard)
+        approved = admitted.require_admissible()
+        assert not approved
+    finally:
+        manager.shutdown()
+    cloud = receipt if cloud_file == "receipt" else table
+    _offline(monkeypatch, cloud)
+
+    def forbid_install(*args: object, **kwargs: object) -> None:
+        pytest.fail("GTEx refusal must not become an installation")
+
+    monkeypatch.setattr(gtex_data, "install", forbid_install)
+    with (
+        execution_context.bound(
+            server_job=True, approved_online_only=approved, network_mode="full"
+        ),
+        pytest.raises(OnlineOnlyError, match=cloud.name),
+    ):
+        run_gtex(params)
+    approved = _assert_estimate_approval(
+        tmp_path, monkeypatch, "ref/gtex", raw, {cloud}
+    )
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        run_gtex(params)
+    assert {path: path.read_bytes() for path in original} == original
+
+
+@pytest.mark.parametrize("suffix", [".txt", ".txt.gz"])
+def test_vep_rs_review_approval_covers_table_resume_without_completion_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    request = VepDownloadParams(
+        vep_cache=tmp_path, engine="vep-rs", assembly="GRCh37", variations=False
+    )
+    dest = vep_rs.staging_dir(request) / "core_dumps" / f"transcript{suffix}"
+    dest.parent.mkdir(parents=True)
+    partial = Path(f"{dest}.partial")
+    source, state = Path(f"{partial}.source"), Path(f"{partial}.segments")
+    url = f"https://example.invalid/{dest.name}"
+    revision = Revision(size=10, etag='"v1"')
+    url_hash = hashlib.sha256(url.encode()).hexdigest()
+    write_source(url, partial, revision)
+    state.write_text(
+        json.dumps(
+            {"url_sha256": url_hash, **revision.to_json(), "received": {"0": 10}}
+        ),
+        encoding="utf-8",
+    )
+    approved = _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        "vep/download",
+        json.loads(json.dumps(request.to_dict(), default=str)),
+        {source, state},
+    )
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        assert read_source(partial) == (url_hash, revision)
+        assert saved_revision(str(state), url) == revision
+
+
+def test_deepvariant_review_uses_explicit_model_type_before_wes_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"synthetic DeepVariant weights"
+    digests = native_deepvariant.WEIGHTS_SHA256["WGS"]
+    weights = tmp_path / "weights"
+    for name in digests:
+        path = weights / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        monkeypatch.setitem(digests, name, hashlib.sha256(data).hexdigest())
+    monkeypatch.setitem(settings, native_deepvariant.WEIGHTS_SETTING, str(weights))
+    monkeypatch.setattr(native_deepvariant, "installed", lambda: "wgse-deepvariant")
+    params = {"input": str(tmp_path / "sample.bam"), "model_type": "WGS", "wes": True}
+    approved = _assert_estimate_approval(
+        tmp_path,
+        monkeypatch,
+        "vcf/deepvariant",
+        params,
+        {weights / name for name in digests},
+    )
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        assert native_deepvariant.weights_evidence("WGS")["verified"]

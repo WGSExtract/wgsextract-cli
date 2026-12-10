@@ -7,7 +7,11 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from . import execution_context
-from .dataless_io import OnlineOnlyError, without_dataless_materialization
+from .dataless_io import (
+    OnlineOnlyError,
+    with_dataless_materialization,
+    without_dataless_materialization,
+)
 from .paths import PathInput, dataless_read_refused, is_cloud_offline_path
 
 _LOCAL_READS_ONLY: ContextVar[bool] = ContextVar("local_reads_only", default=False)
@@ -35,12 +39,14 @@ def may_read(path: PathInput) -> bool:
 def reference_read(path: PathInput) -> Iterator[None]:
     """Guard reference content reads in server jobs and offline planning."""
     context = execution_context.current()
-    if not _LOCAL_READS_ONLY.get() and (
-        not context.server_job
-        or execution_context.online_only_key(path) in context.approved_online_only
-    ):
-        yield
-        return
+    if not _LOCAL_READS_ONLY.get():
+        if not context.server_job:
+            yield
+            return
+        if execution_context.online_only_key(path) in context.approved_online_only:
+            with with_dataless_materialization():
+                yield
+            return
     with without_dataless_materialization():
         if not may_read(path) or (
             context.server_job and execution_context.is_unapproved_online_only(path)

@@ -35,7 +35,13 @@ export async function guardedRerun(
         : "";
     const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${onlineOnly}`;
     if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
-    const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
+    const reviewQuery = new URLSearchParams(review ? { download: "1" } : {});
+    if (resume && allowOnlineOnly) {
+        reviewQuery.set("allow_online_only", "1");
+        if (typeof onlineOnlyDigest === "string") reviewQuery.set("online_only_digest", onlineOnlyDigest);
+    }
+    const plan = await readPlan(address, reviewQuery.size ? `${path}?${reviewQuery}` : path, signal);
+    if (plan.kind === "online-only" && resume) return json(response, plan.disclosure, 409);
     if ((plan.kind === "offline" || plan.kind === "online-only") && approval === undefined && !review) {
         // POST rechecks the current list, returning its disclosure or accepting the digest.
         return dispatch(offline);
@@ -66,7 +72,7 @@ export async function guardedRerun(
     });
 }
 
-type Plan = { kind: "offline" | "online-only" } | {
+type Plan = { kind: "offline" } | { kind: "online-only"; disclosure: object } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
     downloadBytes: number | null; licences?: string[];
 };
@@ -104,7 +110,7 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
             if (upstream.statusCode === 409 && plan && typeof plan === "object" && "error" in plan &&
                 plan.error && typeof plan.error === "object" && "code" in plan.error &&
                 (plan.error.code === "file_online_only" || plan.error.code === "reference_unconfirmed")) {
-                return { kind: "online-only" };
+                return { kind: "online-only", disclosure: plan };
             }
             if (upstream.statusCode === 403 || upstream.statusCode === 409) {
                 throw new HttpError(upstream.statusCode, "Open the original tool to review this job.", "job_rerun_original_tool");

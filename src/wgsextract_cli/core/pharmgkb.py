@@ -32,6 +32,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import bgzip_command
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
     DownloadCancelled,
@@ -314,6 +315,8 @@ def download_pharmgkb(
                 warn_unpinned(key, digest)
     except DownloadCancelled:
         return False
+    except OnlineOnlyError:
+        raise
     except (OSError, ValueError, WGSExtractError, zipfile.BadZipFile) as exc:
         logging.error("PharmGKB: could not install source archives: %s", exc)
         return False

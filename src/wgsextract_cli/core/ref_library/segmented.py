@@ -44,6 +44,7 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.pinned_folder import open_staged
 from wgsextract_cli.core.stop import wait_for_futures
 
@@ -258,7 +259,7 @@ def _load_state(
     path: str, url_digest: str, expected: Revision | None = None
 ) -> tuple[Revision, dict[str, int]] | None:
     try:
-        with open(path, encoding="utf-8") as f:
+        with reference_read(path), open(path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError, RecursionError):
         return None
@@ -382,9 +383,12 @@ def download_segmented(
                         raise RangesUnsupported(location)
                     if range_start(response.headers.get("Content-Range")) != pos:
                         raise RemoteChanged(location)
-                    with open_staged(
-                        partial, os.O_RDWR, "r+b", label=PARTIAL_LABEL
-                    ) as f:
+                    with (
+                        reference_read(partial),
+                        open_staged(
+                            partial, os.O_RDWR, "r+b", label=PARTIAL_LABEL
+                        ) as f,
+                    ):
                         f.seek(pos)
                         while pos < end:
                             if stop.is_set():

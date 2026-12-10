@@ -8,6 +8,7 @@ import re
 import subprocess
 import zlib
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -18,6 +19,7 @@ from wgsextract_cli.core.microarray.site_map import (
     SiteMap,
     load_site_map,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.mitochondrial import CHM13_CHRM_MD5
 from wgsextract_cli.core.utils import WGSExtractError, popen
 
@@ -204,7 +206,7 @@ def load_chm13_catalogue(
 
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    with reference_read(path), path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
@@ -215,7 +217,9 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str
     fai = Path(str(fasta) + ".fai")
     try:
         names: dict[str, str] = {}
-        for line in fai.read_text(encoding="utf-8").splitlines():
+        with reference_read(fai):
+            lines = fai.read_text(encoding="utf-8").splitlines()
+        for line in lines:
             fields = line.split("\t")
             actual, length_text = fields[:2]
             chrom = chromosome_name(actual, prefixed=True)
@@ -238,7 +242,11 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str
             command = ["samtools", "faidx", str(fasta), names[chrom]]
             digest = hashlib.md5()
             length = 0
-            with popen(command, stdout=subprocess.PIPE) as process:
+            with (
+                reference_read(gzi) if gzi.is_file() else nullcontext(),
+                reference_read(fasta),
+                popen(command, stdout=subprocess.PIPE) as process,
+            ):
                 assert process.stdout is not None
                 header = process.stdout.readline().strip()
                 for sequence_line in process.stdout:
