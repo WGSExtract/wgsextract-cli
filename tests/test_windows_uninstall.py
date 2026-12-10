@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.powershell_helpers import run_powershell_file
+
 ROOT = Path(__file__).resolve().parents[1]
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe")
 pytestmark = pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
@@ -22,19 +24,11 @@ def powershell(
     shell: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     home.mkdir(parents=True, exist_ok=True)
-    return subprocess.run(
-        [
-            shell or str(POWERSHELL),
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(script),
-            *args,
-        ],
+    return run_powershell_file(
+        shell or str(POWERSHELL),
+        script,
+        *args,
         env={
-            **os.environ,
             "HOME": str(home),
             "USERPROFILE": str(home),
             "LOCALAPPDATA": str(home / "Local"),
@@ -43,11 +37,7 @@ def powershell(
             "POWERSHELL_TELEMETRY_OPTOUT": "1",
             **(env or {}),
         },
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=30,
+        timeout=30.0,
     )
 
 
