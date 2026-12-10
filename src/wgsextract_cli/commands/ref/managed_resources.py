@@ -4,6 +4,7 @@ import json
 import stat
 import subprocess
 from collections.abc import Iterable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray import raw_liftover_chains
 from wgsextract_cli.core.microarray import targets as microarray_targets
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import first_existing_file
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
     LEGACY_BOOTSTRAP_SENTINELS,
@@ -155,7 +157,7 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
         version = (
-            ybrowse.current_version(root)
+            ybrowse.current_version(root, guard_reads=True)
             if read_scope.may_follow(root / "current.json")
             else None
         )
@@ -196,7 +198,7 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
         rsid = (
             sqlite is not None
             and _file(sqlite)
-            and dbsnp.validate_rsid_sqlite(sqlite, build)
+            and dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
         )
         states[build] = {
             "gene-map": _state(_file(gene_map_path(library, build))),
@@ -211,7 +213,7 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
         version = (
-            ybrowse.current_version(root)
+            ybrowse.current_version(root, guard_reads=True)
             if read_scope.may_follow(root / "current.json")
             else None
         )
@@ -250,7 +252,11 @@ def _verify_tabix(target: Path, label: str) -> None:
     for path in files:
         verify_if_recorded(path)
     try:
-        _check_indexed(str(target))
+        # tabix reads an index even when it has no checksum receipt.
+        with ExitStack() as guards:
+            for index in files[1:]:
+                guards.enter_context(reference_read(index))
+            _check_indexed(str(target))
     except OnlineOnlyError:
         raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
@@ -268,7 +274,7 @@ def _verify_chain_digest(path: Path, expected_sha256: str, label: str) -> None:
     verify_if_recorded(path)
 
 
-def _verify_bootstrap_manifest(root: Path) -> None:
+def bootstrap_manifest_path(root: Path) -> Path | None:
     manifest = manifest_path_for(root / "bootstrap")
     legacy = root / manifest.name
     if not read_scope.may_follow(manifest):
@@ -281,10 +287,15 @@ def _verify_bootstrap_manifest(root: Path) -> None:
                 f"Bootstrap manifest {legacy} is outside the allowed folders."
             )
         manifest = legacy
-    if not manifest.is_file():
-        return
+    return manifest if manifest.is_file() else None
+
+
+def bootstrap_manifest_records(
+    root: Path, manifest: Path
+) -> Iterator[tuple[Path, dict[str, Any]]]:
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        with reference_read(manifest):
+            data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise WGSExtractError(
             f"Bootstrap manifest {manifest} is unreadable: {exc}"
@@ -314,6 +325,14 @@ def _verify_bootstrap_manifest(root: Path) -> None:
             raise WGSExtractError(
                 f"Bootstrap asset {raw_path} is outside the allowed folders."
             )
+        yield raw_path, record
+
+
+def _verify_bootstrap_manifest(root: Path) -> None:
+    manifest = bootstrap_manifest_path(root)
+    if manifest is None:
+        return
+    for raw_path, record in bootstrap_manifest_records(root, manifest):
         if not raw_path.is_file():
             raise WGSExtractError(f"Bootstrap asset {raw_path} is missing.")
         expected_size = record.get("size_bytes")
@@ -326,7 +345,10 @@ def _verify_bootstrap_manifest(root: Path) -> None:
                 f"Bootstrap asset {raw_path} size does not match {manifest}."
             )
         expected_fp = record.get("fingerprint")
-        if isinstance(expected_fp, str) and fingerprint(raw_path) != expected_fp:
+        if (
+            isinstance(expected_fp, str)
+            and fingerprint(raw_path, verify_reference=True) != expected_fp
+        ):
             raise WGSExtractError(
                 f"Bootstrap asset {raw_path} does not match the digest recorded in {manifest}."
             )
@@ -380,7 +402,8 @@ def _verify_bootstrap(library: str) -> None:
                 f"The reference library bootstrap is missing required file {name}."
             )
         try:
-            text = path.read_text(encoding="utf-8")
+            with reference_read(path):
+                text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise WGSExtractError(
                 f"Bootstrap ploidy file {name} is unreadable: {exc}"
@@ -498,32 +521,42 @@ def verify_resource(
             ybrowse.require_allowed_paths(
                 [Path(library, "ybrowse", "hg19", "current.json")]
             )
-            ybrowse_grch37.installed_grch37(Path(library))
+            ybrowse_grch37.installed_grch37(Path(library), guard_reads=True)
         else:
-            ybrowse.installed_snapshot(Path(library))
+            ybrowse.installed_snapshot(Path(library), guard_reads=True)
     elif kind in _ANNOTATION_EXTENSIONS:
         _verify_annotation(library, kind, build, release=release)
-    else:
-        if managed_inventory(library)[build][kind] != "installed":
+    elif kind == "gene-map":
+        found = gene_map_path(library, build)
+        if not _file(found) or found is None:
             raise WGSExtractError(f"{kind} ({build}) is missing or incomplete.")
-        if kind == "gene-map":
-            genes = GeneMap(library)
-            found = gene_map_path(library, build)
-            if not found or not read_scope.may_follow(manifest_path(found)):
-                raise WGSExtractError(
-                    "The gene map manifest is outside the allowed folders."
-                )
-            if not genes.load(build) or not genes.maps[build]:
-                raise WGSExtractError(f"The {build} gene map is empty or unreadable.")
-        if kind in {"dbsnp", "microarray-targets"}:
-            target = (
-                dbsnp.find_dbsnp_vcf(library, build)
-                if kind == "dbsnp"
-                else Path(genome_wide_target_path(library, build))
+        if not read_scope.may_follow(manifest_path(found)):
+            raise WGSExtractError(
+                "The gene map manifest is outside the allowed folders."
             )
-            if not target:
-                raise WGSExtractError(f"{kind} ({build}) is missing.")
-            _verify_tabix(target, f"{kind} ({build})")
+        genes = GeneMap(library)
+        if not genes.load(build, guard_reads=True) or not genes.maps[build]:
+            raise WGSExtractError(f"The {build} gene map is empty or unreadable.")
+    elif kind == "dbsnp":
+        vcf = dbsnp.find_dbsnp_vcf(library, build)
+        sqlite = dbsnp.find_dbsnp_sqlite(library, build)
+        if (
+            vcf is None
+            or not _file(vcf)
+            or not any(_file(Path(f"{vcf}{ext}")) for ext in (".tbi", ".csi"))
+            or sqlite is None
+            or not _file(sqlite)
+            or not dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
+        ):
+            raise WGSExtractError(f"{kind} ({build}) is missing or incomplete.")
+        _verify_tabix(vcf, f"{kind} ({build})")
+    elif kind == "microarray-targets":
+        target = Path(genome_wide_target_path(library, build))
+        if not _file(target) or not _file(Path(f"{target}.tbi")):
+            raise WGSExtractError(f"{kind} ({build}) is missing or incomplete.")
+        _verify_tabix(target, f"{kind} ({build})")
+    else:
+        raise UsageError(f"Unsupported reference resource: {kind!r}.")
     result = {"resource": kind, "build": build, "status": "verified"}
     if release is not None:
         result["release"] = release

@@ -294,6 +294,8 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
 
 def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.commands.ref.managed_resources import (
+        bootstrap_manifest_path,
+        bootstrap_manifest_records,
         bootstrap_raw_verification_chains,
     )
     from wgsextract_cli.core.microarray import targets
@@ -302,8 +304,12 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         PLOIDY_FILENAMES,
     )
 
-    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *PLOIDY_FILENAMES):
+    for name in LEGACY_BOOTSTRAP_SENTINELS:
         yield from _recorded_verification_paths(root / name)
+    for name in PLOIDY_FILENAMES:
+        path = root / name
+        yield path
+        yield manifest_path(path)
     for chain, _ in bootstrap_raw_verification_chains():
         path = root / chain.name
         if _candidate(path):
@@ -314,6 +320,28 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         yield path
         yield manifest_path(path)
 
+    try:
+        manifest = bootstrap_manifest_path(root)
+        if manifest is None:
+            return
+        yield manifest
+        for path, record in bootstrap_manifest_records(root, manifest):
+            if isinstance(record.get("fingerprint"), str):
+                yield path
+    except OnlineOnlyError:
+        # An unreadable manifest can list files from anywhere under the
+        # library. Disclose individual candidates using metadata only.
+        if _metadata_directory(root):
+            with without_dataless_materialization():
+                for folder, dirs, files in os.walk(root):
+                    base = Path(folder)
+                    dirs[:] = [
+                        name for name in dirs if _metadata_directory(base / name)
+                    ]
+                    yield from (base / name for name in files)
+    except (WGSExtractError, OSError, ValueError):
+        return  # Verification reports malformed or out-of-scope records.
+
 
 def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.core import ybrowse
@@ -321,25 +349,30 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     pointer = root / "current.json"
     if not _candidate(pointer):
         return
+    yield pointer
     directories: Iterator[Path]
     try:
-        with online_only.reference_read(pointer):
-            version = ybrowse.current_version(root)
+        version = ybrowse.current_version(root, guard_reads=True)
     except OnlineOnlyError:
         # The pointer is unknown. Disclose candidate snapshots without opening it.
         directories = (
             entry
             for entry in _directory_entries(root)
             if re.fullmatch(r"[a-f0-9]{64}", entry.name)
+            and read_scope.may_follow(entry)
+            and entry.is_dir()
         )
     else:
         directories = iter((root / version,)) if version else iter(())
     for directory in directories:
-        yield from (directory / name for name in ybrowse.RESOURCE_FILES)
+        yield from (
+            path for path in ybrowse.resource_paths(directory) if path != directory
+        )
 
 
 def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.commands.ref.managed_resources import (
+        BUILDS,
         annotation_verification_files,
     )
     from wgsextract_cli.commands.ref.status import resolve_status_library
@@ -353,13 +386,21 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
         params.resource_build,
         params.resource_release,
     )
-    if not kind or (release is not None and kind != "gnomad"):
+    if kind and release is not None and kind != "gnomad":
         return
     library = resolve_status_library(params.ref)
-    if kind == "gene-map":
+    if not kind:
+        for assembly in BUILDS:
+            if database := dbsnp.find_dbsnp_sqlite(library, assembly):
+                yield "ref", database
+            yield "ref", Path(library, "ybrowse", assembly, "current.json")
+    elif kind == "gene-map":
         if path := gene_map_path(library, build):
-            yield from (("ref", item) for item in _recorded_verification_paths(path))
+            yield "ref", path
+            yield "ref", manifest_path(path)
     elif kind == "dbsnp":
+        if database := dbsnp.find_dbsnp_sqlite(library, build):
+            yield "ref", database
         if path := dbsnp.find_dbsnp_vcf(library, build):
             yield from _indexed_verification_paths("ref", path)
     elif kind == "microarray-targets":
@@ -371,6 +412,8 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
             ("ref", path) for path in _bootstrap_verification_paths(Path(library))
         )
     elif kind == "ybrowse":
+        if build == "hg19":  # Provenance reads only the source snapshot pointer.
+            yield "ref", Path(library, "ybrowse", "hg38", "current.json")
         paths = _ybrowse_verification_paths(Path(library, "ybrowse", build))
         yield from (("ref", path) for path in paths)
     elif kind == "aadr":
