@@ -148,7 +148,7 @@ hosts, request data and the `allow_reference_downloads` config setting.
 
 | Input | Genotypes | Notes |
 | :--- | :--- | :--- |
-| BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased mixture estimates. Needs its index, and the reference FASTA for a CRAM. |
+| BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods at a read error rate fitted to the sample | Low coverage gives wider intervals and little bias (see [Accuracy](#accuracy)); the smallest shares can drop to zero. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
 | Diploid FASTA (`.dfna.gz`) | the base at each site, as `raw to-fasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Made from a gVCF (as `ancestry admixture` does for a BAM/CRAM), it tells hom-ref from unread at every site, unlike a variants-only VCF; one made from a variants-only VCF reads every uncalled site as hom-ref. See [diploid-consensus-fasta.md](diploid-consensus-fasta.md). |
 | Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
@@ -187,12 +187,18 @@ These rules also apply to the ancestry PCs used by `health pgs`.
 | :--- | :--- |
 | `<stem>.ancestry.tsv` | For K=7, K=12 and the regions (`k` is `regions`), one row per component: name, region, mixture share, 95% interval and the reference populations that carry it most (for a region, its source populations) |
 | `<stem>.ancestry.painting.tsv` | With `--paint`: one row per painted segment (see [Chromosome painting](#chromosome-painting---paint)) |
-| `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>`, `ancestry_k12_<component>` and, with the regional view, `ancestry_regions_<region>`, each with `_lower`/`_upper`; `ancestry_regions_version` (empty without the regional view); `ancestry_sites`, `ancestry_sites_available`, `ancestry_depth`, `ancestry_build`, `ancestry_confidence`; for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
+| `<stem>.ancestry.manifest.json` | The [result manifest](result-manifest.md). Metrics: `ancestry_k7_<component>`, `ancestry_k12_<component>` and, with the regional view, `ancestry_regions_<region>`, each with `_lower`/`_upper`; `ancestry_regions_version` (empty without the regional view); `ancestry_sites`, `ancestry_sites_available`, `ancestry_build`, `ancestry_confidence`; for a BAM/CRAM, `ancestry_depth` (mean reads over the sites with reads), `ancestry_panel_depth` (over all the sites, so comparable between depths) and `ancestry_read_error` (the fitted error rate); for a VCF or microarray file, also the sample's projection onto the reference PCA, `ancestry_pc1`…`ancestry_pc10`, and the share of the sites it used, `ancestry_pca_sites_fraction` (a site without data counts at the reference mean, pulling the PCs toward the centre) |
 
 The 95% intervals come from a block bootstrap over the sites
 (`--bootstrap N` replicates, default 100; 0 skips them). Blocks of 500
 neighbouring sites are resampled, so linkage between nearby sites widens the
 intervals as it should.
+
+`ancestry_confidence` is `low` below 10,000 sites or with a K=7 interval wider
+than 20 points, `medium` with one wider than 10 points or a panel depth below
+1x, and otherwise `high`. It describes the precision of the fit, not how well
+the reference represents the person. A share of zero is where the fit ends
+(shares can't be negative), not a reporting threshold.
 
 The K=7 mixture shares of at least 0.5% are recorded in the
 [sample workspace](sample-workspace.md) as the `ancestry` fact, and the
@@ -212,13 +218,28 @@ never used in training) in #620:
 - **Against ADAMIXTURE's own fit** with these samples included: the
   projected K=7 shares differ by 0.008 RMSE (0.056 at most); K=12 by 0.024
   RMSE.
-- **Low coverage** (reads simulated from the genotypes): at 0.5x, 1x, 2x and
-  4x, the K=7 shares are within 0.009, 0.005, 0.005 and 0.003 RMSE of the 30x
-  shares. The 95% intervals cover the 30x value 97-100% of the time. Hard
-  genotype calls from the same reads are biased (0.04 RMSE at 4x), which is
-  why reads are used as genotype likelihoods. HG00096's real 30x reads,
-  subsampled at the sites to 0.5x, give 80% European (77-84%) against 78% at
-  30x.
+- **Low coverage, real reads** (#2257): the reads of four 1000 Genomes 30x
+  genomes (HG00096, British; NA20502, Tuscan; HG00731, Puerto Rican; NA20845,
+  Gujarati) at the sites, thinned at random with three seeds per depth and
+  compared with the same genome's full-depth shares. The table gives the range
+  over the four genomes of the RMSE over all components, in percentage points:
+
+  | Panel depth | K=7 | K=7, error fixed at 1% (to v0.16.0) | K=12 | K=12, error fixed at 1% |
+  | ---: | ---: | ---: | ---: | ---: |
+  | 8x | 0.06–0.10 | 0.29–0.52 | 0.04–0.11 | 0.28–0.49 |
+  | 4x | 0.17–0.25 | 0.60–1.06 | 0.09–0.20 | 0.61–1.03 |
+  | 2x | 0.28–0.37 | 0.99–1.47 | 0.19–0.34 | 0.88–1.48 |
+  | 1x | 0.29–0.80 | 1.28–1.70 | 0.24–0.59 | 1.02–1.68 |
+  | 0.5x | 0.52–0.89 | 1.48–1.86 | 0.49–0.73 | 1.09–1.99 |
+
+  The largest error of any share at 2x was 1.1 points, against 4.7 before.
+  These reads show the wrong allele about 0.01% of the time. Assuming 1%
+  discounted real rare alleles at low depth, which raised the largest or the
+  European share by 2–4 points at 2x. Other sequencers, such as Ultima, weren't
+  measured.
+- **Why not genotype calls or a depth cutoff:** calls from few reads miss
+  alleles, so they are biased at low depth. Keeping only deeper sites discards
+  most of the data instead: at 2x, 5% of the sites have five reads or more.
 - **Microarrays:** real 1000 Genomes Omni 2.5M array genotypes (about 76,000
   sites) give K=7 shares within 0.005 RMSE of the 30x ones. The positions of
   current consumer chips cover 23,000 (23andMe v5), 24,000 (MyHeritage GSA)
@@ -311,7 +332,11 @@ dFASTA, or gVCF → dFASTA, as `raw to-fasta` makes it. An existing
 Otherwise it is made first, which takes as long as calling the gVCF, often
 an hour or more for a 30x genome, and kept for later runs. With `--paint`,
 the mixture shares of that run come from the dFASTA too. A dFASTA, an
-ordinary VCF or a microarray file is read directly.
+ordinary VCF or a microarray file is read directly. So is a BAM/CRAM whose
+autosomes are below the depth diploid calls need (`qc_min_diploid_depth`, 15x;
+see [genotype-qc.md](genotype-qc.md)): its calls would miss alleles, so both
+the shares and the painting use its reads' genotype likelihoods, and no dFASTA
+is made. Painting from shallow reads hasn't been benchmarked.
 
 **Chips paint at the chip sites.** An input with data at fewer than half of
 the base sites has chip density: whole genomes cover over 90% of them, and

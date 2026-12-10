@@ -93,7 +93,7 @@ def test_painting_from_genotype_likelihoods_matches_hard_calls():
     p, chrom, pos, g, truth = _admixed(seed=5)
     rng = np.random.default_rng(1)
     alt = rng.binomial(20, g / 2)
-    likelihoods = ancestry.genotype_likelihoods(20 - alt, alt)
+    likelihoods = ancestry.genotype_likelihoods(20 - alt, alt, 0.01)
     q = np.array([0.5, 0.5, 0.0])
     result = painting.paint(p, likelihoods, chrom, pos, q)
     assert (_called(result, chrom, pos) == truth).all(axis=1).mean() > 0.95
@@ -370,7 +370,9 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
         ],
         check=True,
     )
-    bam = reads_bam(sample, tmp_path / "person.bam", depth=20)
+    # Reads sit only around the sites: 60 at each is over 15x genome-wide, the
+    # depth below which painting reads the alignment directly.
+    bam = reads_bam(sample, tmp_path / "person.bam", depth=60)
     out = tmp_path / "out"
     first = _run(sample, bam, out, paint="continental")
     assert first.exit_code == 0, first.error
@@ -388,6 +390,18 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(tmp_path, sample):
     assert made.stat().st_mtime_ns == stamp, "the existing dFASTA is reused"
     assert any(i.role == _dfasta.ROLE for i in again.inputs)
     assert set(again.metrics) == set(first.metrics)
+
+
+@needs_htslib
+def test_2257_shallow_bam_is_painted_from_its_reads_not_diploid_calls(tmp_path, sample):
+    bam = reads_bam(sample, tmp_path / "shallow.bam", depth=2)
+    plain = _run(sample, bam, tmp_path / "plain")
+    painted = _run(sample, bam, tmp_path / "painted", paint="continental")
+    assert plain.exit_code == painted.exit_code == 0, painted.error
+    assert not (tmp_path / "painted" / "shallow.dfna.gz").exists()
+    assert painted.metrics["ancestry_painting_sites"] > 0
+    shares = {k: v for k, v in plain.metrics.items() if k.startswith("ancestry_k7_")}
+    assert shares == {k: painted.metrics[k] for k in shares}
 
 
 @needs_htslib
