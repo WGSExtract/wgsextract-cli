@@ -191,7 +191,11 @@ def _disclosed_reference(
 
 
 def _online_only_reference_files(
-    folders: list[str], input_path: Path | None, *, dfasta: bool = False
+    folders: list[str],
+    input_path: Path | None,
+    *,
+    include_gzi: bool = False,
+    probe: ReferenceProbe | None = None,
 ) -> tuple[tuple[Path, ...], Path | None]:
     """The online-only files of every FASTA the worker may select in
     ``folders`` or by ``input_path``'s manifest, and of their indexes. Else,
@@ -202,11 +206,9 @@ def _online_only_reference_files(
             *(
                 fasta
                 for folder in folders
-                for fasta in reference_fasta_candidates(
-                    folder, probe=_DISCLOSURE_PROBE if dfasta else None
-                )
+                for fasta in reference_fasta_candidates(folder, probe=probe)
             ),
-            resolve_input_reference_fasta(input_path, probe=_DISCLOSURE_PROBE),
+            resolve_input_reference_fasta(input_path, probe=probe or _DISCLOSURE_PROBE),
         ]
     except ReferenceProbeLimit as limit:
         return (), limit.path
@@ -218,9 +220,13 @@ def _online_only_reference_files(
         path
         for fasta in fastas
         if fasta
-        for path in _online_only_fasta_candidates(Path(fasta), include_gzi=dfasta)
+        for path in _online_only_fasta_candidates(Path(fasta), include_gzi=include_gzi)
     )
-    return tuple(path for path in files if is_cloud_offline_path(path)), None
+    return tuple(
+        path
+        for path in files
+        if read_scope.may_follow(path) and is_cloud_offline_path(path)
+    ), None
 
 
 def _reference_folders(
@@ -310,10 +316,11 @@ def _dfasta_worker_reference(
     return ReferenceSelection(Path(resolved) if resolved else None)
 
 
-def _cloud_dfasta_reference_candidates(
-    op_name: str, specified: Path | None, input_path: Path
+def _dfasta_reference_candidates(
+    op_name: str, specified: Path | None, input_path: Path, *, probe: ReferenceProbe
 ) -> tuple[tuple[Path, ...], Path | None]:
-    # The approved input header may name any reference in these folders.
+    # A worker may select any reference in these folders when admission
+    # cannot finish selection from local metadata.
     root = library_roots(specified).root
     if root is None:
         return (), None
@@ -322,7 +329,9 @@ def _cloud_dfasta_reference_candidates(
     if op_name != "extract/region":
         folders = list(dict.fromkeys([*folders, str(Path(root, "genomes"))]))
     with online_only.local_reads_only():
-        return _online_only_reference_files(folders, beside_input, dfasta=True)
+        return _online_only_reference_files(
+            folders, beside_input, include_gzi=True, probe=probe
+        )
 
 
 def _has_local_dfasta_header(path: Path) -> bool:
@@ -480,9 +489,17 @@ def online_only_input_entries(
                             selection.fasta, include_gzi=True
                         ):
                             record("ref", candidate)
-                    elif selection.unconfirmed == path and is_cloud_offline_path(path):
-                        candidates, unlisted = _cloud_dfasta_reference_candidates(
-                            op_name, specified, path
+                    elif selection.unconfirmed is not None:
+                        # Keep the existing listing retry for an online-only input;
+                        # a metadata-bound selection gets a bounded candidate scan.
+                        probe = (
+                            _DISCLOSURE_PROBE
+                            if selection.unconfirmed == path
+                            and is_cloud_offline_path(path)
+                            else ReferenceProbe()
+                        )
+                        candidates, unlisted = _dfasta_reference_candidates(
+                            op_name, specified, path, probe=probe
                         )
                         for candidate in candidates:
                             record("ref", candidate)

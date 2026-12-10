@@ -564,24 +564,58 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
         assert refused["online_only"]["references"] == [source.name]
 
 
-def test_dfasta_reference_probe_limit_requires_approval(tmp_path: Path) -> None:
-    source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
+@pytest.mark.parametrize("ref_online_only", [False, True], ids=["local", "cloud"])
+def test_dfasta_reference_probe_limit_requires_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_online_only: bool
+) -> None:
+    source = _write_plain_dfna(
+        tmp_path / "sample.dfna",
+        reference="hg38",
+        ref_md5="45aff2fecf7615d56bc0567dffab9fa8",
+    )
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
     ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
-    with (library / "hg38.fa.fai").open("wb") as index:
+    fai = library / "hg38.fa.fai"
+    with fai.open("wb") as index:
+        index.write(b"chr1\t10\t6\t10\t11\n")
         index.truncate(MAX_INDEX_BYTES + 1)
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        status, refused = client.request(
-            "POST",
-            "/ops/raw/info",
-            {"input": str(source), "ref": str(library), "verify_md5": True},
+    placeholders = (ref,) if ref_online_only else ()
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=placeholders)
+    route = "/ops/raw/info"
+    params = {"input": str(source), "ref": str(library), "verify_md5": True}
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        _patch_cloud_stats(
+            monkeypatch,
+            {
+                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                for path in placeholders
+            },
         )
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, params)
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
         assert status == 409, refused
-        assert refused["error"]["code"] == "reference_unconfirmed"
-        assert refused["online_only"]["references"] == ["hg38.fa.fai"]
+        review = refused["online_only"]
+        assert review["references"] == [fai.name]
+        assert review["files"] == [path.name for path in placeholders]
+        assert refused["error"]["code"] == (
+            "file_online_only" if ref_online_only else "reference_unconfirmed"
+        )
+        assert not trace.exists()
+
+        status, done = client.request(
+            "POST",
+            f"{route}?wait=15&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+    assert read_worker_access(trace).opened_paths == {
+        path.resolve() for path in placeholders
+    }
 
 
 def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
