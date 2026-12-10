@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
+  import type { TaskHeading } from "../tasks/guided-state.ts";
   import SourceField from "./SourceField.svelte";
   import Segmented from "../components/Segmented.svelte";
   import Preflight from "./Preflight.svelte";
@@ -34,6 +35,7 @@
   import "./guided.css";
 
   let {
+    header,
     person,
     fileId,
     formKey,
@@ -42,6 +44,7 @@
     api,
     demo,
   }: {
+    header: TaskHeading;
     person?: Person;
     fileId?: string;
     formKey: string;
@@ -284,28 +287,21 @@
 </script>
 
 <article class="guided guided-task">
-  <header class="heading">
-    <div>
-      <h1>{title}</h1>
-      <p>
-        {message("next.ui.guided.dnaTest.make-raw-data-files-in-dna")}
-      </p>
-    </div>
-  </header>
+  {@render header(title, message("next.ui.guided.dnaTest.make-raw-data-files-in-dna"))}
 
-  <section class="sheet sheet-pad guided-source-card" aria-label={message("next.ui.guided.dnaTest.source-file")}>
-    {#if person && !selectableFiles.length}<p>
-        {message("next.ui.guided.dnaTest.no-ready-genome-file-is-assigned")}
-      </p>{/if}
-    <SourceField
-      person={sourcePerson}
-      bind:input={() => input, chooseInput}
-      accepts={acceptsDna}
-      hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
-      manualHref={taskHref("microarray")}
-    />
+  <SourceField
+    regionLabel={message("next.ui.guided.dnaTest.source-file")}
+    unavailable={person && !selectableFiles.length
+      ? message("next.ui.guided.dnaTest.no-ready-genome-file-is-assigned")
+      : undefined}
+    person={sourcePerson}
+    bind:input={() => input, chooseInput}
+    accepts={acceptsDna}
+    hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
+    manualHref={taskHref("microarray")}
+  >
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
-  </section>
+  </SourceField>
 
   <details class="guided-more">
     <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>

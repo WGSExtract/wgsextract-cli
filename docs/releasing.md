@@ -26,19 +26,18 @@ publishes only after preflight passes.
    release with `gui/scripts/bump-wgsextract-cli.py vX.Y.Z` (the tag file
    `gui/examples/WGSExtract/scripts/wgsextract-release-tag.txt`, the bundle
    version that names the installers).
-   The release workflow checks all four versions against the tag. It also
-   moves the [CLI site](https://wgsextract.github.io/wgsextract-cli/)'s
-   current release (`site_src/index.md` and `install.md`) to the new version,
-   and the same script points the [app site](https://wgsextract.github.io/wgsextract-cli/app/)
-   (`gui/site_src/index.md`, `docs.md` and `wgsextract.md`) at the new
-   release's installers and rebuilds `gui/site/`. The site deploys when the
-   release PR merges, so its download links fail until preflight passes and
-   the release is public. Those pages say what the release adds only through the
-   release notes link, so they need no other edit. The v6 row of
-   [wgsextract.github.io](https://wgsextract.github.io/), which sends new
-   users to the app site, moves to the release as soon as it is published:
-   Release starts the *App release watch* workflow once it publishes (see
-   below), and that workflow's hourly run catches up otherwise.
+   The release workflow checks all four versions against the tag. It does not
+   update the public [CLI site](https://wgsextract.github.io/wgsextract-cli/)
+   (`site_src/index.md` and `install.md`) or the
+   [app site](https://wgsextract.github.io/wgsextract-cli/app/)
+   (`gui/site_src/index.md`, `docs.md`, `wgsextract.md`, and `gui/site/`):
+   those pages keep pointing at the previous published release and its working
+   download links until `release.yml` finishes preflight and publishes every
+   asset. Once published, `release-watch` triggers `pages.yml` and *App
+   release watch*, and `scripts/update_site_release.py --from-github --verify-urls --pin-to-verified`
+   updates both public sites (and `wgsextract.github.io`'s v6 row via
+   `scripts/update_main_site.py`) only after confirming the new release and
+   all its installer and archive files are available.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus
@@ -245,8 +244,13 @@ before preflight was introduced. Start or retry Release from `main`.
    `python scripts/output_contracts.py pin --release vX.Y.Z` writes
    `contracts/baselines/vX.Y.Z.json` (the tag, its commit and a digest) from
    the tag's own files, and the PR removes any `approved_breaks` entries the
-   new baseline absorbed. Later changes are compared with it; see
-   [output contracts](output-contracts.md).
+   new baseline absorbed. After `vX.Y.Z` is published and all assets are live,
+   you can also run
+   `python scripts/update_site_release.py --from-github --verify-urls --rebuild-gui-site`
+   in the same PR to bring the committed fallback copies in `site_src/`,
+   `gui/site_src/` and `gui/site/` up to date (`pages.yml` already resolves the
+   newest published complete release when deploying). Later changes are compared
+   with the pinned baseline; see [output contracts](output-contracts.md).
 
 ## 2. What the app's release needs
 
