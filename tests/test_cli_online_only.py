@@ -3,12 +3,14 @@
 import gzip
 import json
 import os
+import struct
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
@@ -16,13 +18,16 @@ from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,
     BamToCramParams,
     RawInfoParams,
+    RefDenseSaParams,
     RefIndexParams,
     RefStatusParams,
     RefVerifyParams,
 )
 from wgsextract_cli.cli import online_only as cli_online_only
 from wgsextract_cli.commands.ref.core_commands import run_verify
+from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
+from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.ref_library.annotation_resolver import (
@@ -467,3 +472,144 @@ def test_ref_dense_sa_delete_does_not_need_fasta_download_approval(
     assert fasta.is_file()
     assert not index.exists()
     assert not attempts
+
+
+def test_ref_gene_map_delete_uses_online_only_fasta_only_as_library_locator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    fasta = genomes / "ref.fa"
+    fasta.touch()
+    fai = Path(f"{fasta}.fai")
+    fai.touch()
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    gene_map = downloads / "genes_hg38.tsv"
+    gene_map.touch()
+    _offline(monkeypatch, fasta, fai)
+    attempts = _forbid_reads(monkeypatch, {fasta, fai})
+
+    main(["ref", "gene-map", "--delete", "--ref", str(fasta), "--network", "off"])
+
+    assert not gene_map.exists()
+    assert fasta.is_file()
+    assert not attempts
+
+
+def test_ref_dense_sa_list_estimates_without_fasta_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.touch()
+    Path(f"{fasta}.sa").write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
+    bwt = Path(f"{fasta}.bwt")
+    bwt.touch()
+    _offline(monkeypatch, fasta, bwt)
+    attempts = _forbid_reads(monkeypatch, {fasta, bwt})
+
+    main(["ref", "dense-sa", "--list", "--ref", str(fasta), "--network", "off"])
+
+    assert "builds one (0.1 MB)" in capsys.readouterr().out
+    assert not attempts
+
+
+@pytest.fixture
+def dense_sa_wgse_bwa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    python_tool(
+        binary,
+        "wgse-bwa",
+        """\
+import json, sys
+from pathlib import Path
+if sys.argv[1] == "densify-sa":
+    Path(sys.argv[-1] + ".wgse-sa16").write_bytes(b"built")
+else:
+    print(json.dumps({"schema_version": 1, "engine": "bwa", "engine_version": "0.7.19",
+                      "version": "0.14.1", "cpu_available": True,
+                      "dense_sa": {"interval": 16}}))
+""",
+    )
+    monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.usefixtures("dense_sa_wgse_bwa")
+def test_ref_dense_sa_build_requires_exact_sa_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    for suffix in INDEX_SUFFIXES:
+        Path(f"{fasta}{suffix}").write_bytes(b"index")
+    sa = Path(f"{fasta}.sa")
+    sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 400))
+    _offline(monkeypatch, sa, Path(f"{fasta}.amb"))
+    args = ["ref", "dense-sa", "--ref", str(fasta), "--network", "off"]
+    target = Path(f"{fasta}.wgse-sa16")
+
+    with monkeypatch.context() as no_approval:
+        attempts = _forbid_reads(no_approval, {sa})
+        with pytest.raises(SystemExit) as denied:
+            main(args)
+        assert denied.value.code == 2
+        error = capsys.readouterr().err
+        assert f"\n  {sa}" in error
+        assert "--allow-online-only PATH" in error
+        assert not attempts
+        assert not target.exists()
+
+    main([*args, "--allow-online-only", str(sa)])
+
+    assert target.read_bytes() == b"built"
+
+
+def test_ref_dense_sa_list_estimate_guards_online_only_sa_at_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.touch()
+    sa = Path(f"{fasta}.sa")
+    sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 400))
+    _offline(monkeypatch, sa)
+    attempts = _forbid_reads(monkeypatch, {sa})
+
+    params = RefDenseSaParams(ref=fasta, list_files=True)
+    # Check admission and then exercise the read guard independently.
+    with execution_context.bound(cli_run=True):
+        for check in (cli_online_only.check_reference_inputs, run_dense_sa):
+            with pytest.raises(
+                OnlineOnlyError, match="--allow-online-only PATH"
+            ) as denied:
+                check(params)
+            assert str(denied.value).splitlines()[1:] == [f"  {sa}"]
+    assert not attempts
+
+
+@pytest.mark.usefixtures("dense_sa_wgse_bwa")
+def test_ref_dense_sa_list_guards_native_probe_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.touch()
+    Path(f"{fasta}.wgse-sa16").touch()
+    Path(f"{fasta}.64.bwt").touch()
+    sa = Path(f"{fasta}.64.sa")
+    dense = Path(f"{fasta}.64.wgse-sa16")
+    sa.touch()
+    dense.touch()
+    _offline(monkeypatch, fasta, sa, dense)
+    params = RefDenseSaParams(ref=fasta, list_files=True)
+
+    def no_index_probe(argv: Sequence[str]) -> None:
+        if str(fasta) in argv:
+            pytest.fail("wgse-bwa probed an unapproved index")
+
+    with execution_context.bound(cli_run=True), tool_hook(no_index_probe):
+        for check in (cli_online_only.check_reference_inputs, run_dense_sa):
+            with pytest.raises(
+                OnlineOnlyError, match="--allow-online-only PATH"
+            ) as denied:
+                check(params)
+            assert set(str(denied.value).splitlines()[1:]) == {f"  {sa}", f"  {dense}"}

@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
-from wgsextract_cli.api._ref_genomes import RefIndexParams, RefVerifyParams
+from wgsextract_cli.api._ref_genomes import (
+    RefDenseSaParams,
+    RefIndexParams,
+    RefVerifyParams,
+)
+from wgsextract_cli.api._specs.ref import RefGeneMapParams
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
@@ -296,6 +301,9 @@ def online_only_input_entries(
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if op_name == "vcf/annotate" and values.get("ann_vcf"):
         skipped.add("ref")
+    if references_only and isinstance(params, RefGeneMapParams):
+        # --ref locates the library. Checksum discovery below handles installs.
+        skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):
             skipped.update(("input", "vcf_input"))
@@ -379,6 +387,18 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
+                if (
+                    references_only
+                    and field.name == "ref"
+                    and isinstance(params, RefDenseSaParams)
+                ):
+                    from wgsextract_cli.commands.ref.dense_sa import (
+                        reference_read_paths,
+                    )
+
+                    for candidate in reference_read_paths(params, path):
+                        record(field.name, candidate)
+                    continue
                 reference_argument = field.name in {"ref", "input_ref"}
                 if not references_only or reference_argument:
                     record(field.name, path)
