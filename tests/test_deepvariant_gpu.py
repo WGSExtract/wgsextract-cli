@@ -10,6 +10,7 @@ from tests.disk_volumes import GIB
 from tests.fake_tool_launchers import expose_tool_fakes
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import set_gpus
+from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import (
     require_runnable,
     snp_sample,
@@ -261,6 +262,7 @@ def gpu_preflight(tmp_path, monkeypatch):
     gpus = tmp_path / "gpus.json"
     configure_ultima_gpu(docker, gpus)
     expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
+    enable_in_process_dv(monkeypatch, docker, gpus=gpus)
     monkeypatch.setattr(deepvariant, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(
         deepvariant, "platform", SimpleNamespace(machine=lambda: "x86_64")

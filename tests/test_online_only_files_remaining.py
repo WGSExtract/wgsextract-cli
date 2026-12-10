@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
@@ -610,10 +611,9 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
     )
 
     # 1. Without allow_online_only, read_fai_lengths does NOT open the online-only .fai.
-    with monkeypatch.context() as mp:
-        attempts = _forbid_reads(mp, {fai})
+    with record_consent_access() as access:
         assert read_fai_lengths(fasta) == {}
-        assert attempts == []
+    access.assert_disclosed()
 
     # 2. With the .fai approved in ExecutionContext, read_fai_lengths and
     # validate_calling_reference succeed on the local FASTA + online-only .fai.
@@ -701,19 +701,11 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         lambda *_a, **_kw: None,
     )
 
-    out_buf = io.StringIO()
-    exit_code = server_worker._run(
-        {
-            "op": "bam/to-cram",
-            "params": {},
-            "config": str(tmp_path / "config.toml"),
-            "allowed": [str(tmp_path)],
-            "approved_online_only": sorted(approved),
-        },
-        io.StringIO(""),
-        out_buf,
-    )
+    with record_consent_access() as access:
+        exit_code = server_worker._run(worker_req, io.StringIO(""), io.StringIO())
     assert exit_code == 0
+    access.assert_disclosed(paths=submission.online_only)
+    assert access.opened_paths == {fai.resolve()}
     assert observed == {
         "approved_online_only": approved,
         "lengths": {"chr1": 248956422},

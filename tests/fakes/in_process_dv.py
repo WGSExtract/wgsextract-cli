@@ -9,6 +9,7 @@ SIGINT container cancellation fall back to the real subprocess stand-ins.
 
 from __future__ import annotations
 
+import ast
 import csv
 import io
 import json
@@ -20,10 +21,10 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 
@@ -34,9 +35,27 @@ from tests.fakes.in_process_dv_tools import (
     map_container_command,
     needs_real_subprocess,
     run_dv_command,
+    run_wgse_dv_command,
 )
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core import containers, process_registry, utils
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def real_dv_subprocess(func: _F) -> _F:
+    """Opt a test out of in-process FakeDocker/FakeDeepVariant interception."""
+    cast(Any, func).IN_PROCESS_DV = False
+    return func
+
+
+def uses_in_process_dv(node: Any) -> bool:
+    """Return whether ``dv`` should intercept subprocesses for ``node``."""
+    obj = getattr(node, "obj", None)
+    if obj is not None and hasattr(obj, "IN_PROCESS_DV"):
+        return bool(obj.IN_PROCESS_DV)
+    module = getattr(node, "module", None)
+    return bool(getattr(module, "IN_PROCESS_DV", True))
 
 
 class _FakeProcess:
@@ -113,6 +132,27 @@ def _write_all(fd: int, data: bytes) -> None:
         offset += os.write(fd, view[offset:])
 
 
+def _is_text_stream(target: Any, *, default: bool) -> bool:
+    seen: set[int] = set()
+    current = target
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, io.TextIOBase):
+            return True
+        if isinstance(current, (io.BufferedIOBase, io.RawIOBase)):
+            return False
+        inner = getattr(current, "file", None)
+        if inner is None:
+            inner = getattr(current, "_file", None)
+        if inner is None:
+            break
+        current = inner
+    mode = getattr(target, "mode", None)
+    if isinstance(mode, str):
+        return "b" not in mode
+    return default
+
+
 def _deliver_stream(
     target: Any,
     content: str,
@@ -136,7 +176,7 @@ def _deliver_stream(
     if content:
         payload: str | bytes = (
             content
-            if (isinstance(target, io.TextIOBase) or text)
+            if _is_text_stream(target, default=text)
             else content.encode(encoding)
         )
         target.write(payload)
@@ -145,25 +185,28 @@ def _deliver_stream(
     return None
 
 
-class _FakeDockerProcess(_FakeProcess):
-    """Popen-compatible in-process execution of a FakeDocker command."""
+class _InProcessCommand(_FakeProcess):
+    """Popen-compatible in-process execution of a stand-in command."""
 
     def __init__(
         self,
-        docker: FakeDocker,
-        dv: FakeDeepVariant,
         args: list[str],
         kwargs: dict[str, Any],
+        runner: Callable[[], tuple[int, str, str] | None],
     ) -> None:
-        self._docker = docker
-        self._dv = dv
+        self._runner = runner
         self.args = args
         self.pid = 0
         self.returncode: int | None = None
         self.stdin = None
         self.stdout = None
         self.stderr = None
-        self._text = bool(kwargs.get("text", False))
+        self._text = bool(
+            kwargs.get("text")
+            or kwargs.get("universal_newlines")
+            or kwargs.get("encoding")
+            or kwargs.get("errors")
+        )
         self._encoding = str(kwargs.get("encoding") or "utf-8")
         self._stdout_target, self._stdout_owned_fd = _capture_target(
             kwargs.get("stdout")
@@ -192,7 +235,7 @@ class _FakeDockerProcess(_FakeProcess):
                 return
             self._done = True
             try:
-                outcome = _run_fake_docker(self._docker, self._dv, self.args)
+                outcome = self._runner()
                 assert outcome is not None
                 code, out, err = outcome
                 if self._stderr_target == subprocess.STDOUT:
@@ -270,15 +313,15 @@ def _parse_docker_run(
     return opts, args[i], args[i + 1 :]
 
 
-def _can_handle_docker(cmd: list[str], dv: FakeDeepVariant) -> bool:
+def _can_handle_docker(cmd: list[str], dv: FakeDeepVariant | None) -> bool:
     args = cmd[1:]
     if not args:
         return False
-    if args[0] in ("info", "ps", "kill"):
+    if args[0] == "events":
+        return False
+    if args[0] != "run":
         return True
-    if args[:2] == ["image", "inspect"]:
-        return True
-    if args[0] == "run":
+    if dv is not None:
         parsed = _parse_docker_run(args)
         if parsed is None:
             return False
@@ -292,7 +335,7 @@ def _can_handle_docker(cmd: list[str], dv: FakeDeepVariant) -> bool:
 
 def _run_fake_docker(
     docker: FakeDocker,
-    dv: FakeDeepVariant,
+    dv: FakeDeepVariant | None,
     cmd: list[str],
 ) -> tuple[int, str, str] | None:
     args = cmd[1:]
@@ -362,6 +405,10 @@ def _run_fake_docker(
         return 0, "", ""
 
     if args[0] != "run":
+        _docker_log(docker, {"cmd": args[0], "args": args})
+        return 1, "", f"fake docker: unknown command {args}\n"
+
+    if dv is None:
         return None
 
     parsed = _parse_docker_run(args)
@@ -457,37 +504,137 @@ def _run_fake_docker(
             )
 
     command = map_container_command(dv, command)
+    container_env = {
+        "PATH": f"{dv.bin}:/usr/bin:/bin",
+        **env,
+        "FAKE_DV_IN_IMAGE": "1",
+        "FAKE_CONTAINER": name,
+        "FAKE_OOM_DIR": str(docker.root / "oom"),
+        "FAKE_GPUS": "1" if "--gpus" in opts else "",
+        "FAKE_MOUNTS": os.pathsep.join(mounts),
+    }
     record = running / name
     record.write_text(
         json.dumps({"label": opts.get("--label"), "pid": 0}), encoding="utf-8"
     )
     try:
-        outcome = run_dv_command(dv, command, env, cwd=opts.get("-w"))
+        outcome = run_dv_command(dv, command, container_env, cwd=opts.get("-w"))
     finally:
         record.unlink(missing_ok=True)
     return outcome
 
 
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _extract_nvidia_smi_gpus(launcher: Path) -> Path | None:
+    script = launcher.with_suffix(".py") if launcher.suffix == ".cmd" else launcher
+    try:
+        for line in script.read_text(encoding="utf-8").splitlines():
+            if line.startswith("GPUS = "):
+                value = ast.literal_eval(line[len("GPUS = ") :])
+                return Path(value) if isinstance(value, str) else None
+    except (OSError, SyntaxError, ValueError):
+        return None
+    return None
+
+
+def _run_fake_nvidia_smi(gpus_path: Path, argv: list[str]) -> tuple[int, str, str]:
+    """In-process equivalent of ``_FAKE_NVIDIA_SMI`` in ``tests/fakes/gpu.py``."""
+    if any(a.startswith("--query-gpu=") for a in argv):
+        gpus = json.loads(gpus_path.read_text(encoding="utf-8"))
+        if isinstance(gpus, str):
+            return 1, "", f"{gpus}\n"
+        if "--query-gpu=driver_version" in argv:
+            return 0, "\n".join("550.54.14" for _ in gpus) + "\n", ""
+        lines = []
+        for i, g in enumerate(gpus):
+            if g is None:
+                lines.append(f"{i}, NVIDIA GB10, [N/A], [N/A]")
+            else:
+                lines.append(
+                    f"{i}, NVIDIA GeForce RTX 3090, {g['total']}, {g['total'] - g['used']}"
+                )
+        return 0, ("\n".join(lines) + "\n" if lines else ""), ""
+    return 0, "NVIDIA-SMI (fake)\n", ""
+
+
+def _resolve_command(head: str, env: dict[str, str] | None) -> Path | None:
+    path_env = env.get("PATH") if env is not None else None
+    resolved = shutil.which(head, path=path_env) if Path(head).name == head else head
+    if not resolved:
+        return None
+    try:
+        return Path(resolved).resolve()
+    except OSError:
+        return None
+
+
 def enable_in_process_dv(
-    monkeypatch: pytest.MonkeyPatch, docker: FakeDocker, dv: FakeDeepVariant
+    monkeypatch: pytest.MonkeyPatch,
+    docker: FakeDocker,
+    dv: FakeDeepVariant | None = None,
+    *,
+    gpus: Path | None = None,
 ) -> None:
-    """Intercept FakeDocker launches at ProcessRegistry.spawn unless OOM or
-    SIGINT simulation requires real OS processes."""
-    docker_bin = (docker.root.parent / "bin" / "docker").resolve()
+    """Intercept FakeDocker, wgse-deepvariant, and fake nvidia-smi launches at
+    ``ProcessRegistry.spawn`` unless OOM or SIGINT simulation requires real OS
+    processes."""
+    ext = ".cmd" if os.name == "nt" else ""
+    bin_dir = docker.root.parent / "bin"
+    docker_bin = (bin_dir / f"docker{ext}").resolve()
+    nvidia_smi_bin = (bin_dir / f"nvidia-smi{ext}").resolve()
+    native_identity = (
+        _file_identity(dv.native_bin / f"wgse-deepvariant{ext}")
+        if dv is not None
+        else None
+    )
     orig_spawn = process_registry.ProcessRegistry.spawn
     orig_terminate_trees = process_registry.terminate_trees
 
-    def is_fake_docker(cmd: Sequence[Any]) -> bool:
-        if not cmd:
-            return False
-        head = str(cmd[0])
-        resolved = shutil.which(head) if Path(head).name == head else head
-        if not resolved:
-            return False
-        try:
-            return Path(resolved).resolve() == docker_bin
-        except OSError:
-            return False
+    def is_fake_docker(cmd: Sequence[str], env: dict[str, str] | None) -> bool:
+        return bool(cmd) and _resolve_command(cmd[0], env) == docker_bin
+
+    def resolve_wgse_dv(
+        tokens: list[str], env: dict[str, str] | None
+    ) -> tuple[str, list[str]] | None:
+        if dv is None or native_identity is None:
+            return None
+        if not tokens:
+            return None
+        if tokens[:2] in (["/bin/bash", "-c"], ["bash", "-c"]) and len(tokens) == 3:
+            script = tokens[2].strip()
+            if any(op in script for op in ("|", "&&", "||", ";", ">", "<")):
+                return None
+            try:
+                inner = shlex.split(script)
+            except ValueError:
+                return None
+            if not inner:
+                return None
+            candidate = _resolve_command(inner[0], env)
+            if candidate is not None and _file_identity(candidate) == native_identity:
+                return str(candidate), inner[1:]
+            return None
+        candidate = _resolve_command(tokens[0], env)
+        if candidate is not None and _file_identity(candidate) == native_identity:
+            return str(candidate), tokens[1:]
+        return None
+
+    def resolve_nvidia_smi(
+        tokens: list[str], env: dict[str, str] | None
+    ) -> Path | None:
+        if not tokens:
+            return None
+        candidate = _resolve_command(tokens[0], env)
+        if candidate != nvidia_smi_bin or not candidate.is_file():
+            return None
+        return gpus if gpus is not None else _extract_nvidia_smi_gpus(candidate)
 
     def patched_spawn(
         self: process_registry.ProcessRegistry,
@@ -499,12 +646,44 @@ def enable_in_process_dv(
         **kwargs: Any,
     ) -> Any:
         tokens = [str(item) for item in command]
-        if is_fake_docker(tokens) and not needs_real_subprocess(dv):
+        raw_env = kwargs.get("env")
+        env = dict(raw_env) if raw_env is not None else None
+        subprocess_required = dv is not None and needs_real_subprocess(dv)
+        if is_fake_docker(tokens, env) and not subprocess_required:
             if len(tokens) > 1 and tokens[1] == "events":
                 _docker_log(docker, {"cmd": "events", "args": tokens[1:]})
                 return _FakeEventsProcess(tokens, text=bool(kwargs.get("text", False)))
             if _can_handle_docker(tokens, dv):
-                return _FakeDockerProcess(docker, dv, tokens, kwargs)
+                return _InProcessCommand(
+                    tokens,
+                    kwargs,
+                    lambda: _run_fake_docker(docker, dv, tokens),
+                )
+        if (
+            not subprocess_required
+            and (wgse_call := resolve_wgse_dv(tokens, env)) is not None
+        ):
+            binary, argv = wgse_call
+            effective_env = env if env is not None else dict(os.environ)
+            cwd = kwargs.get("cwd")
+            assert dv is not None
+            return _InProcessCommand(
+                tokens,
+                kwargs,
+                lambda: run_wgse_dv_command(
+                    dv,
+                    binary,
+                    argv,
+                    effective_env,
+                    cwd=str(cwd) if cwd is not None else None,
+                ),
+            )
+        if (gpus_path := resolve_nvidia_smi(tokens, env)) is not None:
+            return _InProcessCommand(
+                tokens,
+                kwargs,
+                lambda: _run_fake_nvidia_smi(gpus_path, tokens[1:]),
+            )
         return orig_spawn(
             self, key, command, new_group=new_group, factory=factory, **kwargs
         )

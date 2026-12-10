@@ -23,6 +23,7 @@ from tests.test_clair3 import make_model
 from tests.test_deepvariant import dv as dv
 from tests.test_deepvariant import linux_x86 as linux_x86
 from tests.test_gatk_scatter import gatk as gatk
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params, VcfDeepvariantParams, VcfGatkParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval, write_intervals
@@ -30,6 +31,11 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
+
+
+@pytest.fixture(autouse=True)
+def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
 
 
 def _sample(folder: Path, names: tuple[str, ...], build: str):

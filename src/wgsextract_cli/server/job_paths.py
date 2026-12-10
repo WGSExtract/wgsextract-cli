@@ -20,9 +20,11 @@ from wgsextract_cli.core.artifact_facts import (
     read_header,
 )
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
     ReferenceProbeLimit,
@@ -149,6 +151,14 @@ def _t2t_reference_files(
 # when online-only, refuse_unapproved_online_only_reference().)
 _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 
+# Inputs that can use dFASTA indexes even without a dFASTA suffix.
+_DFASTA_INPUT_FIELDS = {
+    "microarray": ("input",),
+    "raw/compare": ("input", "input2"),
+    "raw/info": ("input",),
+    "raw/phase": ("input", "mother", "father"),
+}
+
 
 # Admission retries a selection a folder's size stopped with every entry
 # listed, as before #2291 (islice() takes one more than the bound); it still
@@ -257,6 +267,18 @@ def _worker_references(
     ]
 
 
+def _has_local_dfasta_header(path: Path) -> bool:
+    if is_network_path(str(path)) or not read_scope.may_follow(path):
+        return False
+    with (
+        contextlib.suppress(OSError, OnlineOnlyError),
+        online_only.local_reads_only(),
+        online_only.reference_read(path),
+    ):
+        return is_dfasta_file(path)  # Only the bounded first-header probe.
+    return False
+
+
 def _genomic_header(path: Path, kind: str) -> str:
     if kind == "cram":
         return read_cram_header(path) or ""
@@ -299,15 +321,36 @@ def online_only_input_entries(
     # Every one is bound to the approval, not just the first.
     unconfirmed_references: dict[Path, None] = {}
 
+    def is_disclosable(candidate: Path) -> bool:
+        return (guard is None or guard.allows(candidate)) and is_cloud_offline_path(
+            candidate
+        )
+
     def record(field_name: str, candidate: Path) -> None:
         key = absolute_path(candidate)
-        if key in seen:
-            return
-        if guard is not None and not guard.allows(candidate):
-            return
-        if is_cloud_offline_path(candidate):
+        if key not in seen and is_disclosable(candidate):
             seen.add(key)
             found.append((field_name, candidate))
+
+    dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
+
+    def record_dfasta_indexes(field_name: str, path: Path) -> bool:
+        indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
+        source_online_only = absolute_path(path) in seen
+        # Only read an unfamiliar input's header if it may add to disclosure.
+        identified = is_dfasta_path(path) or (
+            not source_online_only
+            and any(
+                absolute_path(idx) not in seen and is_disclosable(idx)
+                for idx in indexes
+            )
+            and _has_local_dfasta_header(path)
+        )
+        # Can't classify an online-only input by its header at admission.
+        if identified or (source_online_only and field_name in dfasta_fields):
+            for index in indexes:
+                record(field_name, index)
+        return identified
 
     fields = param_fields(type(params))
     field_names = {field.name for field in fields}
@@ -353,11 +396,16 @@ def online_only_input_entries(
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
-                elif path.name.casefold().endswith(
-                    (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
-                ):
-                    for ext in (".tbi", ".csi"):
-                        record(field.name, Path(f"{path}{ext}"))
+                    if field.name in dfasta_fields:
+                        record_dfasta_indexes(field.name, path)
+                else:
+                    if record_dfasta_indexes(field.name, path):
+                        continue
+                    if path.name.casefold().endswith(
+                        (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
+                    ):
+                        for ext in (".tbi", ".csi"):
+                            record(field.name, Path(f"{path}{ext}"))
 
         for _, candidate in analysis_reference_files(params):
             record("ref", candidate)

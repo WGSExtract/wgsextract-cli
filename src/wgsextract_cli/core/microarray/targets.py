@@ -616,6 +616,17 @@ def download_chain(source: ChainSource, dest: str) -> bool:
     return False
 
 
+def installed_chain_candidates(
+    source: ChainSource, directories: Iterable[str | Path]
+) -> Iterator[Path]:
+    """Existing chain copies in search order, without reading their bytes."""
+    for directory in directories:
+        for sub in ("", *DOWNLOAD_DIRS, "microarray"):
+            path = Path(directory, sub, source.name)
+            if read_scope.may_follow(path) and path.is_file():
+                yield path
+
+
 def installed_chain_copy(
     source: ChainSource, directories: Iterable[str | Path]
 ) -> Path | None:
@@ -627,11 +638,8 @@ def installed_chain_copy(
     server_job = execution_context.current().server_job
     copies = [
         path
-        for directory in directories
-        for sub in ("", *DOWNLOAD_DIRS, "microarray")
-        if read_scope.may_follow(path := Path(directory, sub, source.name))
-        and path.is_file()
-        and online_only.may_read(path)
+        for path in installed_chain_candidates(source, directories)
+        if online_only.may_read(path)
         and not (server_job and execution_context.is_unapproved_online_only(path))
     ]
     for path in copies:
