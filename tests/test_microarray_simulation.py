@@ -135,11 +135,18 @@ def _genotypes(path: Path, sep: str = "\t") -> dict[str, str]:
     return {rsid: parts[-1] for rsid, parts in _rows(path, sep).items()}
 
 
-@pytest.fixture(scope="module")
-def _base_library(
+_BASE_LIBRARY_CACHE: dict[Path, tuple[Path, dict[str, str]]] = {}
+
+
+def _ensure_base_library(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, dict[str, str]]:
-    """Build the hg19 reference, templates, and genome-wide target once per module."""
+    """Build the hg19 reference, templates, and genome-wide target once per session."""
+    basetemp = tmp_path_factory.getbasetemp()
+    cached = _BASE_LIBRARY_CACHE.get(basetemp)
+    if cached is not None and cached[0].is_dir():
+        return cached
+
     from wgsextract_cli.core.microarray import targets as microarray_targets
 
     base = tmp_path_factory.mktemp("sim_library_base")
@@ -151,7 +158,17 @@ def _base_library(
         build_genome_wide_target(str(ref_root), "hg19", [str(ref_root)])
     finally:
         microarray_targets._FORMATS = saved_formats
-    return ref_root, seqs
+    entry = (ref_root, seqs)
+    _BASE_LIBRARY_CACHE[basetemp] = entry
+    return entry
+
+
+@pytest.fixture(scope="module")
+def _base_library(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    """Expose the cached base simulation library for module-scoped fixtures."""
+    return _ensure_base_library(tmp_path_factory)
 
 
 @pytest.fixture(scope="module")
@@ -204,9 +221,9 @@ def _copy_male_bam(base_dir: Path, destination: Path) -> str:
 
 @pytest.fixture
 def library(
-    tmp_path: Path, _base_library: tuple[Path, dict[str, str]]
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> tuple[str, dict[str, str]]:
-    ref_root, seqs = _base_library
+    ref_root, seqs = _ensure_base_library(tmp_path_factory)
     dest = tmp_path / "reference"
     shutil.copytree(ref_root, dest)
     return str(dest / "genomes" / "hg19.fa"), dict(seqs)
