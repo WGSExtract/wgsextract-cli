@@ -15,8 +15,10 @@ from typing import Any
 
 import pytest
 
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
+from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
@@ -25,6 +27,7 @@ from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import HeaderLimit, read_header
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     sequence_signature,
@@ -262,7 +265,7 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When T2T is only in a reference-library dir passed via ref, preflight and execution both find it."""
-    custom_lib, source_fasta, _t2t_gz, sample = _setup_custom_t2t_sample(
+    custom_lib, source_fasta, t2t_gz, sample = _setup_custom_t2t_sample(
         tmp_path, monkeypatch, seed=7
     )
     custom_genomes = custom_lib / "genomes"
@@ -278,7 +281,10 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
     assert resolved.ref == str(source_fasta)
 
     # Preflight fails without --ref (default_lib has no T2T) and passes with --ref custom_lib.
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    fai = Path(f"{t2t_gz}.fai")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[fai])
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, without_ref = client.request(
             "POST",
             "/estimate",
@@ -304,20 +310,34 @@ def test_2188_yfull_t2t_custom_ref_library_dir_shared_between_preflight_and_exec
         )
         assert status == 200 and with_ref["ready"], with_ref
 
-    out = tmp_path / "out_with_source"
-    run_wgsextract(
-        "extract",
-        "y-mt-extract",
-        "--input",
-        sample,
-        "--ref",
-        str(custom_lib),
-        "--outdir",
-        str(out),
-        "--t2t",
-        "--threads",
-        "2",
-    )
+        _patch_cloud_stats(
+            monkeypatch,
+            {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        )
+        out = tmp_path / "out_with_source"
+        route = "/ops/extract/y-mt-extract"
+        params = {
+            "input": str(sample),
+            "ref": str(custom_lib),
+            "outdir": str(out),
+            "t2t": True,
+            "threads": 2,
+        }
+        status, refused = client.request("POST", route, params)
+        assert (status, refused["error"]["code"]) == (409, "file_online_only"), refused
+        review = refused["online_only"]
+        assert review["files"] == [fai.name]
+        assert not trace.exists()
+        status, job = client.request(
+            "POST",
+            f"{route}?wait=45&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        access = read_worker_access(trace)
+        access.assert_disclosed(paths=[fai.parent / name for name in review["files"]])
+        assert access.opened_paths == {fai.resolve()}
+        assert status == 200 and job["status"] == "succeeded", job
+
     final = out / "old_Y_MT_T2T.bam"
     assert final.is_file()
     assert {n.split("_")[0] for n in _names(final)} == {"chrY", "chrM"}
