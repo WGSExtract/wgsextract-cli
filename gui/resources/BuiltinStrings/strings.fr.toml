@@ -3734,6 +3734,7 @@
 "next.recipe.combineScores" = "Combiner plusieurs scores"  # i18n-source-hash:0720b1f4
 "next.recipe.compatibility" = "Compatibilité des entrées"  # i18n-source-hash:9d33343c
 "next.recipe.defaultReference" = "%{name} · Par défaut"  # i18n-source-hash:2769d78c
+"next.recipe.directPathOnly" = "Utilisez le chemin direct du fichier, sans `..`."  # i18n-source-hash:25e527cb
 "next.recipe.fact.aligner" = "Aligneur"  # i18n-source-hash:4a0642db
 "next.recipe.fact.annotations_applied" = "Annotations appliquées"  # i18n-source-hash:529c235b
 "next.recipe.fact.annotations_failed" = "Annotations échouées"  # i18n-source-hash:9f780e59

@@ -14,18 +14,24 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
     vcf_calls,
     write_fasta,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import (
+    FakeVepTarget,
+    InProcessVepDispatcher,
+    bgzip_index_fast,
 )
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_LAZY_PARSER: tuple[object, object] | None = None
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -86,6 +92,7 @@ def fake_vep(tmp_path, monkeypatch):
     ensembl_test_cache(tmp_path)
     ensembl_test_cache(tmp_path, "GRCh37")
     log = tmp_path / "vep_calls.jsonl"
+    dispatcher = InProcessVepDispatcher(monkeypatch)
 
     def install(
         exit_code: int = 0, dirname: str = "fakebin", sleep: int = 0, tool: str = "vep"
@@ -98,7 +105,11 @@ def fake_vep(tmp_path, monkeypatch):
             exit_code=exit_code,
             sleep=sleep,
         )
-        python_tool(bindir, tool, source)
+        launcher = python_tool(bindir, tool, source)
+        if sleep == 0 and " " not in dirname:
+            dispatcher.register(launcher, FakeVepTarget(log, exit_code, sleep))
+        else:
+            dispatcher.unregister(launcher)
         monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
         from wgsextract_cli.core.dependencies import clear_tool_caches
 
@@ -119,11 +130,17 @@ def fake_vep(tmp_path, monkeypatch):
 def _vcf(path: Path, records: str = "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n") -> str:
     plain = path.with_suffix("")
     plain.write_text(_HEADER + records, encoding="utf-8")
-    return bgzip_index(plain, path)
+    return bgzip_index_fast(plain, path)
 
 
 def _vep(*argv: str) -> None:
-    run_wgsextract("annotate", "vep", *argv)
+    global _LAZY_PARSER
+    from wgsextract_cli.cli.parser import build_parser, parse_args
+
+    if _LAZY_PARSER is None:
+        _LAZY_PARSER = build_parser(lazy=True)
+    args, _ = parse_args(*_LAZY_PARSER, ["annotate", "vep", *argv])  # type: ignore[arg-type]
+    args.func(args)
 
 
 def _value(cmd: list[str], flag: str) -> str:
@@ -467,7 +484,7 @@ def test_1346_vep_keeps_vcf_build_when_library_has_a_different_reference(
         encoding="utf-8",
     )
 
-    _vep("-i", bgzip_index(vcf), "--ref", str(library))
+    _vep("-i", bgzip_index_fast(vcf), "--ref", str(library))
 
     [cmd] = fake_vep()
     # contract: do not annotate a GRCh37 VCF in GRCh38 coordinates.
@@ -498,12 +515,47 @@ def _bam_with_snps(tmp_path: Path) -> tuple[str, str]:
     return str(fasta), bam
 
 
-def test_bam_input_calls_variants_in_region_then_annotates(tmp_path, fake_vep):
-    fasta, bam = _bam_with_snps(tmp_path)
+@pytest.fixture(scope="module")
+def _shared_bam_with_snps(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    return _bam_with_snps(tmp_path_factory.mktemp("vep-snps-bam"))
+
+
+@pytest.fixture(scope="module")
+def _shared_deletion_bams(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[bool, tuple[Path, str]]:
+    out: dict[bool, tuple[Path, str]] = {}
+    rng = random.Random(839)
+    genome = "".join(rng.choice("ACGT") for _ in range(150))
+    seq = genome[:50] + genome[51:]
+    for iupac in (False, True):
+        folder = tmp_path_factory.mktemp(f"vep-del-{int(iupac)}")
+        reference = genome[:50] + "R" + genome[51:] if iupac else genome
+        fasta = write_fasta(folder / "ref.fa", {"chr1": reference})
+        bam = sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:150",
+                "@RG\tID:rg\tSM:child",
+                *[
+                    f"r{i}\t0\tchr1\t1\t60\t50M1D99M\t*\t0\t0\t{seq}\t{'I' * 149}\tRG:Z:rg"
+                    for i in range(30)
+                ],
+            ],
+            folder / "deletion.bam",
+        )
+        out[iupac] = (fasta, bam)
+    return out
+
+
+def test_bam_input_calls_variants_in_region_then_annotates(
+    tmp_path, fake_vep, _shared_bam_with_snps
+):
+    fasta, bam = _shared_bam_with_snps
 
     _vep(
         "-i", bam, "--ref", fasta, "-r", "chr1:250-350",
-        "--ploidy", "1", "--vep-cache", str(tmp_path),
+        "--ploidy", "1", "--vep-cache", str(tmp_path), "-o", str(tmp_path / "WGSEv6"),
     )  # fmt: skip
 
     [cmd] = fake_vep()
@@ -515,28 +567,15 @@ def test_bam_input_calls_variants_in_region_then_annotates(tmp_path, fake_vep):
 
 @pytest.mark.parametrize("region", [None, "chr1:1-150"])
 @pytest.mark.parametrize("iupac", [False, True])
-def test_839_bam_to_vep_keeps_supported_deletion(tmp_path, fake_vep, region, iupac):
-    rng = random.Random(839)
-    genome = "".join(rng.choice("ACGT") for _ in range(150))
-    reference = genome[:50] + "R" + genome[51:] if iupac else genome
-    fasta = write_fasta(tmp_path / "ref.fa", {"chr1": reference})
-    seq = genome[:50] + genome[51:]
-    bam = sam_to_bam(
-        [
-            "@HD\tVN:1.6\tSO:coordinate",
-            "@SQ\tSN:chr1\tLN:150",
-            "@RG\tID:rg\tSM:child",
-            *[
-                f"r{i}\t0\tchr1\t1\t60\t50M1D99M\t*\t0\t0\t{seq}\t{'I' * 149}\tRG:Z:rg"
-                for i in range(30)
-            ],
-        ],
-        tmp_path / "deletion.bam",
-    )
+def test_839_bam_to_vep_keeps_supported_deletion(
+    tmp_path, fake_vep, _shared_deletion_bams, region, iupac
+):
+    fasta, bam = _shared_deletion_bams[iupac]
     result = api.annotate.vep(
         AnnotateVepParams(
             input=Path(bam),
             ref=fasta,
+            outdir=tmp_path / "WGSEv6",
             region=region,
             threads=1,
             ploidy="2",
@@ -612,14 +651,20 @@ def test_839_indel_after_snp_drops_stale_bias_but_snp_keeps_values(
     assert deletion[4:] == [".", "."]
 
 
-def test_bam_input_is_called_with_the_ploidy_file(tmp_path, fake_vep):
-    fasta, bam = _bam_with_snps(tmp_path)
+def test_bam_input_is_called_with_the_ploidy_file(
+    tmp_path, fake_vep, _shared_bam_with_snps
+):
+    fasta, bam = _shared_bam_with_snps
     ploidy = tmp_path / "haploid.txt"
     ploidy.write_text("* * * M 1\n* * * F 1\n", encoding="utf-8")
 
     api.annotate.vep(
         AnnotateVepParams(
-            input=Path(bam), ref=Path(fasta), ploidy_file=ploidy, vep_cache=tmp_path
+            input=Path(bam),
+            ref=Path(fasta),
+            outdir=tmp_path / "WGSEv6",
+            ploidy_file=ploidy,
+            vep_cache=tmp_path,
         )
     )
 
@@ -627,12 +672,16 @@ def test_bam_input_is_called_with_the_ploidy_file(tmp_path, fake_vep):
     assert [(c[1], c[4]) for c in calls] == [("101", "1"), ("301", "1")]
 
 
-def test_bam_without_reference_fails_without_running_vep(tmp_path, fake_vep):
-    _, bam = _bam_with_snps(tmp_path)
-    Path(tmp_path, "ref.fa").unlink()
+def test_bam_without_reference_fails_without_running_vep(
+    tmp_path, fake_vep, _shared_bam_with_snps
+):
+    _, src_bam = _shared_bam_with_snps
+    bam = tmp_path / "s.bam"
+    shutil.copy2(src_bam, bam)
+    shutil.copy2(f"{src_bam}.bai", f"{bam}.bai")
 
     with pytest.raises(WGSExtractError, match="VEP tasks failed"):
-        _vep("-i", bam, "--vep-cache", str(tmp_path))
+        _vep("-i", str(bam), "--vep-cache", str(tmp_path))
     assert fake_vep() == []
 
 
@@ -719,12 +768,18 @@ def test_api_expands_home_in_every_path(tmp_path, fake_vep, monkeypatch):
     assert not (tmp_path / "~").exists()
 
 
-def test_api_reads_a_home_relative_bam(tmp_path, fake_vep, monkeypatch):
+def test_api_reads_a_home_relative_bam(
+    tmp_path, fake_vep, _shared_bam_with_snps, monkeypatch
+):
     """Copilot review of #491: the BAM/CRAM preflight saw the literal `~`
     and refused an input that exists."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    _bam_with_snps(tmp_path)
+    src_fasta, src_bam = _shared_bam_with_snps
+    shutil.copy2(src_fasta, tmp_path / "ref.fa")
+    shutil.copy2(f"{src_fasta}.fai", tmp_path / "ref.fa.fai")
+    shutil.copy2(src_bam, tmp_path / "s.bam")
+    shutil.copy2(f"{src_bam}.bai", tmp_path / "s.bam.bai")
 
     api.annotate.vep(
         AnnotateVepParams(

@@ -2,6 +2,7 @@
 findings at an rsID, locus or gene, from local files only."""
 
 import gzip
+import io
 import json
 import shutil
 from pathlib import Path
@@ -9,17 +10,21 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, snp_sample
-from tests.server_helpers import Mcp
+from tests.htslib_helpers import needs_htslib, snp_sample
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
 from tests.test_personal_report import _cli
 from tests.test_personal_report import _phased_mutyh_report as _phased_mutyh_report
 from tests.test_personal_report import served_lists as served_lists
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import gene_lists, read_scope
 from wgsextract_cli.core.reference_evidence import POLICY_HEADER_KEY, Provenance
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.mcp_server import McpServer
+from wgsextract_cli.server.operations import PathGuard
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 _HEADER = """##fileformat=VCFv4.2
 ##contig=<ID=chr1,length=248956422>
@@ -56,7 +61,7 @@ def _vcf(path: Path, rows: list[str], header: str = "", samples: str = "S") -> s
         _HEADER + header + f"{_COLUMNS}\t{samples}\n" + "".join(f"{r}\n" for r in rows),
         encoding="utf-8",
     )
-    return bgzip_index(path)
+    return bgzip_index_fast(path)
 
 
 @pytest.fixture(scope="module")
@@ -154,19 +159,32 @@ def test_1178_region_groups_phased_alleles_and_pages_calls(sample):
     assert rest["next_cursor"] is None
 
 
-def test_1178_gvcf_of_a_real_bcftools_run_is_found_through_its_manifest(tmp_path):
-    reads = snp_sample(tmp_path, snps=(1550,))
-    run = api.vcf.snp(
-        api.VcfSnpParams(
-            input=Path(reads.bam), ref=Path(reads.ref), outdir=tmp_path / "out",
-            ploidy="GRCh38", reference_evidence="gvcf",
-        )
-    )  # fmt: skip
-    (vcf,) = (o.path for o in run.outputs if o.role == "snps")
+@pytest.fixture(scope="module")
+def _bcftools_snp_vcf(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from wgsextract_cli.core.config import settings
 
+    root = tmp_path_factory.mktemp("lookup-bcftools-snp")
+    lib = root / "library"
+    lib.mkdir()
+    reads = snp_sample(root, snps=(1550,))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(settings, "reference_library", str(lib))
+        run = api.vcf.snp(
+            api.VcfSnpParams(
+                input=Path(reads.bam), ref=Path(reads.ref), outdir=root / "out",
+                ploidy="GRCh38", reference_evidence="gvcf",
+            )
+        )  # fmt: skip
+    (vcf,) = (o.path for o in run.outputs if o.role == "snps")
+    return Path(vcf)
+
+
+def test_1178_gvcf_of_a_real_bcftools_run_is_found_through_its_manifest(
+    _bcftools_snp_vcf: Path,
+):
     def site(position: int) -> dict[str, Any]:
         details = _lookup(
-            input=Path(vcf), build="GRCh38", locus=f"GRCh38:chr1:{position}"
+            input=_bcftools_snp_vcf, build="GRCh38", locus=f"GRCh38:chr1:{position}"
         ).details
         assert details["reference_evidence"]["origin"] == "manifest"
         return details["site"]
@@ -179,12 +197,13 @@ def test_1178_gvcf_of_a_real_bcftools_run_is_found_through_its_manifest(tmp_path
     )
 
 
-@pytest.fixture
-def library(tmp_path: Path) -> Path:
+@pytest.fixture(scope="module")
+def library(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A reference library whose rsID placements put rs5327 (which dbSNP
     merged rs5328 into) at 1000, rs9618 at both 1300 and 1310, and rs7412
     at 1900, the last base the gVCF assessed."""
-    table = tmp_path / "library" / "microarray" / "All_SNPs_hg38_ref.tab.gz"
+    root = tmp_path_factory.mktemp("lookup-library")
+    table = root / "library" / "microarray" / "All_SNPs_hg38_ref.tab.gz"
     table.parent.mkdir(parents=True)
     rows = (
         "chr1\t1000\trs5327\nchr1\t1300\trs9618\nchr1\t1310\trs9618\n"
@@ -276,13 +295,81 @@ def test_1900_lookup_selects_literal_sample_names(tmp_path):
     assert (site["genotype"], site["status"]) == ("1/1", "confident_call")
 
 
+@pytest.fixture(scope="module")
+def _reported_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """One real annotate clinvar + report build on two phased MUTYH calls, copied per test."""
+    import hashlib
+
+    from tests.test_personal_report import MINI_LIST
+    from wgsextract_cli.core.config import get_config_path, reload_settings
+
+    root = tmp_path_factory.mktemp("lookup-reported-template")
+    lib = tmp_path_factory.mktemp("lookup-reported-library")
+    config = get_config_path()
+    saved_config = config.read_text(encoding="utf-8") if config.is_file() else None
+    body = MINI_LIST.encode()
+    pinned = {
+        "genes": {"BRCA2": "cancer", "MUTYH": "cancer", "PLN": "cardiovascular"},
+        "sha256": hashlib.sha256(body).hexdigest(),
+    }
+    lists = {
+        list_id: {
+            **meta,
+            **pinned,
+            "download": f"https://example.invalid/{list_id}.tsv",
+        }
+        for list_id, meta in gene_lists.MANIFEST["lists"].items()
+    }
+    try:
+        config.write_text(
+            "allow_reference_downloads = true\n"
+            + (saved_config or "")
+            + f"reference_library = {json.dumps(str(lib))}\n",
+            encoding="utf-8",
+        )
+        reload_settings()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setitem(gene_lists.MANIFEST, "lists", lists)
+
+            def download(url: str, dest: str, **_kwargs: Any) -> bool:
+                del url
+                Path(dest).write_bytes(body)
+                return True
+
+            mp.setattr(gene_lists, "download_file", download)
+            _phased_mutyh_report(
+                root,
+                ["45329439 T A GT:PS 0|1:45329439", "45330515 C A GT:PS 1|0:45329439"],
+            )
+    finally:
+        if saved_config is None:
+            config.unlink(missing_ok=True)
+        else:
+            config.write_text(saved_config, encoding="utf-8")
+        reload_settings()
+    return root, lib
+
+
 @pytest.fixture
-def reported(tmp_path: Path, served_lists) -> tuple[Path, Path]:
-    """Real annotate clinvar and report runs on two phased MUTYH calls."""
-    _phased_mutyh_report(
-        tmp_path,
-        ["45329439 T A GT:PS 0|1:45329439", "45330515 C A GT:PS 1|0:45329439"],
-    )
+def reported(
+    tmp_path: Path,
+    _reported_template: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, Path]:
+    """Per-test writable copy of the real annotate clinvar and report run."""
+    from wgsextract_cli.core.config import settings
+
+    template_root, template_lib = _reported_template
+    monkeypatch.setitem(settings, "reference_library", str(template_lib))
+    shutil.copy2(template_root / "HG002.vcf.gz", tmp_path / "HG002.vcf.gz")
+    shutil.copy2(template_root / "HG002.vcf.gz.tbi", tmp_path / "HG002.vcf.gz.tbi")
+    shutil.copytree(template_root / "report", tmp_path / "report")
+    old_root = json.dumps(str(template_root))[1:-1]
+    new_root = json.dumps(str(tmp_path))[1:-1]
+    for json_file in (tmp_path / "report").rglob("*.json"):
+        text = json_file.read_text(encoding="utf-8")
+        if old_root in text:
+            json_file.write_text(text.replace(old_root, new_root), encoding="utf-8")
     return tmp_path / "HG002.vcf.gz", tmp_path / "report"
 
 
@@ -373,13 +460,47 @@ def test_1178_cli_json_api_and_mcp_agree(reported, tmp_path):
         "--locus", query["locus"], "--json",
     )  # fmt: skip
     assert code == 0
-    mcp = Mcp("--allow", str(tmp_path))
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "lookup", "arguments": query},
+        },
+    ]
+    mcp_out = io.StringIO()
+    from wgsextract_cli.core.config import get_config_path
+
+    server = McpServer(
+        JobManager(tmp_path / "jobs", config_path=get_config_path()),
+        PathGuard([tmp_path]),
+        allow_jobs=False,
+        stdout=mcp_out,
+    )
     try:
-        tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
-        assert tools["lookup"]["annotations"]["readOnlyHint"] is True
-        reply = mcp.call("lookup", **query)
+        for req in requests:
+            server.handle_line(json.dumps(req))
+        for thread in list(server._threads):
+            thread.join(timeout=60)
     finally:
-        mcp.close()
+        server.shutdown()
+    replies = {
+        msg["id"]: msg
+        for line in mcp_out.getvalue().splitlines()
+        if (msg := json.loads(line)).get("id") is not None
+    }
+    assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
+    tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
+    assert tools["lookup"]["annotations"]["readOnlyHint"] is True
+    reply = replies[3]["result"]
     from_mcp = reply["structuredContent"]["result"]["details"]
     assert json.loads(out)["details"] == from_api.details == from_mcp
     assert from_api.details["site"]["status"] == "confident_call"
@@ -411,7 +532,7 @@ def _unsized(path: Path, rows: list[str], extra: str = "") -> Path:
         "##fileformat=VCFv4.2\n" + _CHR1_UNSIZED + extra + f"{_COLUMNS}\tS\n"
         + "\n".join(rows) + "\n", encoding="utf-8"
     )  # fmt: skip
-    return Path(bgzip_index(path))
+    return Path(bgzip_index_fast(path))
 
 
 def test_1178_contig_declared_without_length_keeps_its_calls(tmp_path):
@@ -434,7 +555,7 @@ def test_1178_gvcf_on_another_build_is_refused_without_a_chr1_length(tmp_path):
         _lookup(
             input=vcf,
             build="GRCh38",
-            gvcf=Path(bgzip_index(grch37)),
+            gvcf=Path(bgzip_index_fast(grch37)),
             locus="GRCh38:chr1:950",
         )
 
@@ -530,18 +651,10 @@ def test_1178_server_scope_hides_a_report_link_outside_it(reported, tmp_path):
     assert found["interpretation"]["status"] == "no_report"
 
 
-def test_1178_server_scope_hides_a_manifest_gvcf_outside_it(tmp_path):
-    reads = snp_sample(tmp_path, snps=(1550,))
-    run = api.vcf.snp(
-        api.VcfSnpParams(
-            input=Path(reads.bam), ref=Path(reads.ref), outdir=tmp_path / "out",
-            ploidy="GRCh38", reference_evidence="gvcf",
-        )
-    )  # fmt: skip
-    (vcf,) = (o.path for o in run.outputs if o.role == "snps")
+def test_1178_server_scope_hides_a_manifest_gvcf_outside_it(_bcftools_snp_vcf: Path):
     with read_scope.limited_to(lambda path: not path.endswith(".g.vcf.gz")):
         details = _lookup(
-            input=Path(vcf), build="GRCh38", locus="GRCh38:chr1:2000"
+            input=_bcftools_snp_vcf, build="GRCh38", locus="GRCh38:chr1:2000"
         ).details
     assert (details["reference_evidence"], details["site"]["status"]) == (
         None,

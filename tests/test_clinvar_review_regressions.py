@@ -1,11 +1,14 @@
 """Observable regressions from the ClinVar Copilot review round."""
 
 import json
+from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_clinvar_matching import SEQ, annotate, records, report, vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli.api.annotate import (
     AnnotateCaddParams,
     AnnotateChainParams,
@@ -15,9 +18,53 @@ from wgsextract_cli.api.annotate import (
 from wgsextract_cli.core import variant_table
 from wgsextract_cli.core.utils import WGSExtractError
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 MNV = "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
 PARTS = ["11 . C A 99 PASS . GT:PS 0|1:11", "12 . C A 99 PASS . GT:PS 0|1:11"]
+
+
+@pytest.fixture(scope="module")
+def _clinvar_review_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("clinvar-review-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_clinvar_review_cache(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _clinvar_review_cache_dir: Path,
+) -> None:
+    if (
+        request.node.name
+        == "test_836_normalized_resource_cache_invalidates_when_source_changes"
+    ):
+        return
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_review_cache_dir))
+
+
+@pytest.fixture(scope="module")
+def _shared_clinvar_inputs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("clinvar-review-inputs")
+    hg19_dir = root / "hg19_mito"
+    hg19_dir.mkdir()
+    return {
+        "ref_chr1": write_fasta(root / "ref_chr1.fa", {"chr1": SEQ}),
+        "ref_1": write_fasta(root / "ref_1.fa", {"1": SEQ}),
+        "ref_chr1_chrM": write_fasta(
+            hg19_dir / "ref_chr1_chrM.fa", {"chr1": SEQ, "chrM": "A" * 16571}
+        ),
+        "res_mnv": vcf(root / "res_mnv.vcf", [MNV], resource=True),
+        "res_mnv_snv": vcf(
+            root / "res_mnv_snv.vcf",
+            [
+                MNV,
+                "16 VCVsnv C T . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1",
+            ],
+            resource=True,
+        ),
+        "sample_parts": vcf(root / "sample_parts.vcf", PARTS),
+        "sample_c_a": vcf(root / "sample_c_a.vcf", ["11 . C A 99 PASS . GT 0/1"]),
+    }
 
 
 @pytest.mark.parametrize(
@@ -25,9 +72,9 @@ PARTS = ["11 . C A 99 PASS . GT:PS 0|1:11", "12 . C A 99 PASS . GT:PS 0|1:11"]
     ["minimal_formats", "missing_end", "uncarried_mnv", "multiallelic", "uppercase"],
 )
 def test_837_review_phased_mnv_findings_survive_valid_input_representations(
-    tmp_path, case
+    tmp_path, _shared_clinvar_inputs, case
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    ref = _shared_clinvar_inputs["ref_chr1"]
     rows = list(PARTS)
     extra = ()
     if case == "missing_end":
@@ -47,9 +94,13 @@ def test_837_review_phased_mnv_findings_survive_valid_input_representations(
             ),
             encoding="utf-8",
         )
-    resource = vcf(tmp_path / "resource.vcf", [MNV], resource=True)
     if case == "uppercase":
-        resource = type(resource)(bgzip_index(resource, tmp_path / "resource.VCF.gz"))
+        raw_res = vcf(tmp_path / "resource.vcf", [MNV], resource=True)
+        resource = type(raw_res)(
+            bgzip_index_fast(raw_res, tmp_path / "resource.VCF.gz")
+        )
+    else:
+        resource = _shared_clinvar_inputs["res_mnv"]
     out = tmp_path / "out"
     (finding,) = records(annotate(out, sample, resource, ref))
     assert finding[3:5] == ["CC", "AA"]
@@ -63,8 +114,10 @@ def test_837_review_phased_mnv_findings_survive_valid_input_representations(
         assert len(records(out / "clinvar_annotated.vcf.gz")) == 4
 
 
-def test_837_variant_only_gap_does_not_establish_a_reference_base(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_837_variant_only_gap_does_not_establish_a_reference_base(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
     sample = vcf(tmp_path / "sample.vcf", [PARTS[0], "13 . G A 99 PASS . GT:PS 0|1:11"])
     resource = vcf(
         tmp_path / "resource.vcf",
@@ -76,10 +129,10 @@ def test_837_variant_only_gap_does_not_establish_a_reference_base(tmp_path):
 
 @pytest.mark.parametrize("geneinfo", ["", ";GENEINFO=BRCA2:675"])
 def test_837_mnv_without_replacement_gene_evidence_keeps_component_carrier(
-    tmp_path, geneinfo
+    tmp_path, _shared_clinvar_inputs, geneinfo
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
-    sample = vcf(tmp_path / "sample.vcf", PARTS)
+    ref = _shared_clinvar_inputs["ref_1"]
+    sample = _shared_clinvar_inputs["sample_parts"]
     resource = vcf(
         tmp_path / "resource.vcf",
         [
@@ -98,8 +151,10 @@ def test_837_mnv_without_replacement_gene_evidence_keeps_component_carrier(
     )
 
 
-def test_837_two_mnvs_proven_on_one_haplotype_report_carrier(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_837_two_mnvs_proven_on_one_haplotype_report_carrier(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [*PARTS, "15 . A G 99 PASS . GT:PS 0|1:11", "16 . C T 99 PASS . GT:PS 0|1:11"],
@@ -127,9 +182,9 @@ def test_837_two_mnvs_proven_on_one_haplotype_report_carrier(tmp_path):
     ],
 )
 def test_837_composed_mnv_and_phased_snv_share_report_phase_rules(
-    tmp_path, genotype, phase_set, status, phase
+    tmp_path, _shared_clinvar_inputs, genotype, phase_set, status, phase
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    ref = _shared_clinvar_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -137,14 +192,7 @@ def test_837_composed_mnv_and_phased_snv_share_report_phase_rules(
             f"16 . C T 99 PASS . GT:PS {genotype}:{phase_set}",
         ],
     )
-    resource = vcf(
-        tmp_path / "resource.vcf",
-        [
-            MNV,
-            "16 VCVsnv C T . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1",
-        ],
-        resource=True,
-    )
+    resource = _shared_clinvar_inputs["res_mnv_snv"]
     out = tmp_path / "out"
     annotate(out, sample, resource, ref)
     (gene,) = report(out)["sections"]["clinvar"]["genes"]
@@ -176,8 +224,10 @@ def test_841_table_keeps_review_vectors_separate_for_each_alt(tmp_path):
     ] == [("V1", 0, None), ("V2", 3, "Likely_pathogenic_(2)")]
 
 
-def test_841_transferred_review_stars_follow_each_resource_alt(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_841_transferred_review_stars_follow_each_resource_alt(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf", ["11 . C A,G 99 PASS . GT:DP:GQ:AD 1/2:30:99:0,15,15"]
     )
@@ -206,8 +256,10 @@ def test_841_transferred_review_stars_follow_each_resource_alt(tmp_path):
     ]
 
 
-def test_841_conflict_confidence_never_changes_pathogenic_counts_or_warnings(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_841_conflict_confidence_never_changes_pathogenic_counts_or_warnings(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -240,10 +292,10 @@ def test_841_conflict_confidence_never_changes_pathogenic_counts_or_warnings(tmp
 
 @pytest.mark.parametrize("mito_length", [16569, 16570])
 def test_836_only_known_hg19_mito_resource_incompatibility_is_excluded(
-    tmp_path, mito_length
+    tmp_path, _shared_clinvar_inputs, mito_length
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ, "chrM": "A" * 16571})
-    sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
+    ref = _shared_clinvar_inputs["ref_chr1_chrM"]
+    sample = _shared_clinvar_inputs["sample_c_a"]
     resource = vcf(
         tmp_path / "resource.vcf",
         ["11 . C A . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
@@ -272,8 +324,10 @@ def test_836_only_known_hg19_mito_resource_incompatibility_is_excluded(
         ] == [1]
 
 
-def test_836_indexed_headerless_contigs_still_normalize_and_restore_names(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+def test_836_indexed_headerless_contigs_still_normalize_and_restore_names(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_chr1"]
     sample = vcf(tmp_path / "sample.vcf", ["6 . AA A 99 PASS . GT 0/1"])
     sample.write_text(
         "".join(
@@ -283,7 +337,7 @@ def test_836_indexed_headerless_contigs_still_normalize_and_restore_names(tmp_pa
         ),
         encoding="utf-8",
     )
-    sample = type(sample)(bgzip_index(sample))
+    sample = type(sample)(bgzip_index_fast(sample))
     resource = vcf(
         tmp_path / "resource.vcf",
         ["5 . AAA AA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
@@ -293,9 +347,11 @@ def test_836_indexed_headerless_contigs_still_normalize_and_restore_names(tmp_pa
     assert finding[:2] == ["1", "2"]
 
 
-def test_836_cadd_snv_indexed_subset_avoids_unrelated_resource_records(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
-    sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
+def test_836_cadd_snv_indexed_subset_avoids_unrelated_resource_records(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
+    sample = _shared_clinvar_inputs["sample_c_a"]
     scores = tmp_path / "cadd.tsv"
     # Stale rows at 1 (the FASTA has A) are never examined: only the rows at
     # the sample's SNVs are normalized (issue #1325 drops stale rows it does).
@@ -317,9 +373,11 @@ def test_836_cadd_snv_indexed_subset_avoids_unrelated_resource_records(tmp_path)
     assert all(w.code != "annotation_ref_mismatch_excluded" for w in result.warnings)
 
 
-def test_836_normalized_resource_cache_invalidates_when_source_changes(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
-    sample = vcf(tmp_path / "sample.vcf", ["11 . C A 99 PASS . GT 0/1"])
+def test_836_normalized_resource_cache_invalidates_when_source_changes(
+    tmp_path, _shared_clinvar_inputs
+):
+    ref = _shared_clinvar_inputs["ref_1"]
+    sample = _shared_clinvar_inputs["sample_c_a"]
     resource = vcf(
         tmp_path / "resource.vcf",
         ["11 . C A . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
@@ -349,7 +407,7 @@ def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path)
     )
     library = tmp_path / "lib" / "downloads"
     library.mkdir(parents=True)
-    bgzip_index(
+    bgzip_index_fast(
         vcf(
             library / "clinvar_hg38.vcf",
             ["11 . C A . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],

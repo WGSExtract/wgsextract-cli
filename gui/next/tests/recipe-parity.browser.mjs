@@ -135,6 +135,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
   await page.getByRole("button", { name: "Check inputs" }).click();
   await page.getByText("Choose a local file or folder for an offline check.").first().waitFor();
+  await page.locator("#tool-field-scoring_file").fill("/allowed/link/../score.tsv");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Use the file's direct path, without `..`.", { exact: true }).first().waitFor();
   await go("vep");
   await chooseRadio(page, "vep-rs");
   await chooseRadio(page, "Table");

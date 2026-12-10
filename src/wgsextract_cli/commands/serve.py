@@ -236,6 +236,15 @@ def _run(args: argparse.Namespace) -> None:
             )
 
     discovery = state / ("mcp.json" if transport == "http" else "server.json")
+    default_outdir = configured.output_directory
+    # Resolve the local config default before it becomes a job path field.
+    if (
+        default_outdir
+        and "\0" not in default_outdir
+        and not is_network_path(default_outdir)
+        and os.path.isabs(default_outdir)
+    ):
+        default_outdir = os.path.realpath(default_outdir)
     manager = JobManager(
         jobs,
         config_path=get_config_path(),
@@ -247,7 +256,7 @@ def _run(args: argparse.Namespace) -> None:
         card=False
         if transport and not args.allow_jobs
         else getattr(args, "card", None),
-        default_outdir=settings.get("output_directory"),
+        default_outdir=default_outdir,
         # As given: a worker allows a symlinked root as written, as here.
         allowed=roots,
         catalog_root=mygenomes_root,

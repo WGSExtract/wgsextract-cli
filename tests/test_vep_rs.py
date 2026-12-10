@@ -8,6 +8,7 @@ import gzip
 import json
 import shutil
 import sys
+from functools import cache
 from os import utime
 from pathlib import Path
 
@@ -15,6 +16,12 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, run_wgsextract
 from tests.http_server import serving
+from tests.tool_version_cache import install_tool_version_cache
+from tests.vep_pgs_helpers import (
+    bgzip_index_fast,
+    put_vep_rs_on_path,
+    run_cli_in_process,
+)
 from wgsextract_cli import api
 from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
@@ -142,15 +149,37 @@ def _build_cache(
     return version_dir
 
 
+@pytest.fixture(autouse=True)
+def _fast_vep_rs_env(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_tool_version_cache(monkeypatch)
+    # Keep one API test exercising the real `pixi run -e vep-rs` wrapper path.
+    if request.node.name != "test_vep_rs_is_the_default_engine":
+        put_vep_rs_on_path(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _vep_rs_cache_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("vep-rs-template")
+    with pytest.MonkeyPatch.context() as mp:
+        put_vep_rs_on_path(mp)
+        _build_cache(root / "cache")
+    return root
+
+
 @pytest.fixture
-def vep_rs_cache(tmp_path) -> Path:
-    return _build_cache(tmp_path / "cache")
+def vep_rs_cache(tmp_path: Path, _vep_rs_cache_template: Path) -> Path:
+    shutil.copytree(_vep_rs_cache_template / "cache", tmp_path / "cache")
+    shutil.copy2(_vep_rs_cache_template / "genome.fa", tmp_path / "genome.fa")
+    shutil.copy2(_vep_rs_cache_template / "genome.fa.fai", tmp_path / "genome.fa.fai")
+    return tmp_path / "cache" / "vep-rs" / "homo_sapiens" / "116_GRCh38"
 
 
 def _input(tmp_path: Path) -> str:
     plain = tmp_path / "in.vcf"
     plain.write_text(_VCF, encoding="utf-8")
-    return bgzip_index(plain)
+    return bgzip_index_fast(plain)
 
 
 def _csq(vcf_gz: str) -> dict[int, dict[str, str]]:
@@ -386,7 +415,8 @@ def _gz(data: bytes) -> bytes:
     return gzip.compress(data)
 
 
-def _ensembl_files() -> dict[str, bytes]:
+@cache
+def _ensembl_files_cached() -> tuple[tuple[str, bytes], ...]:
     """The files `vep download --engine vep-rs --no-variations` fetches, as
     Ensembl lays them out: the fixture gene and genome, and empty tables."""
     from wgsextract_cli.commands import _vep_rs_cache as rc
@@ -409,7 +439,11 @@ def _ensembl_files() -> dict[str, bytes]:
         files[f"release-116/mysql/homo_sapiens_variation_116_38/{table}.txt.gz"] = _gz(
             b""
         )
-    return _with_checksums(files)
+    return tuple(_with_checksums(files).items())
+
+
+def _ensembl_files() -> dict[str, bytes]:
+    return dict(_ensembl_files_cached())
 
 
 def _with_checksums(files: dict[str, bytes]) -> dict[str, bytes]:
@@ -560,7 +594,7 @@ def test_chain_annotate_runs_vep_with_the_configured_vep_rs(
 def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
     tmp_path: Path, vep_rs_cache: Path
 ) -> None:
-    from tests.smoke_utils import run_cli, state_directory_setting
+    from tests.smoke_utils import state_directory_setting
 
     config = tmp_path / "config.toml"
     config.write_text(
@@ -580,7 +614,7 @@ def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
             info = vep_rs_cache / "info.json"
             saved = info.stat()
             utime(info, ns=(saved.st_atime_ns, saved.st_mtime_ns - 1_000_000_000))
-        code, stdout, stderr = run_cli(args)
+        code, stdout, stderr = run_cli_in_process(args)
         assert code == 0, (stdout, stderr)
         steps = json.loads(stdout)["details"]["steps"]
         assert (
@@ -657,22 +691,33 @@ _GTF = (
 )
 
 
+@cache
+def _chm13_base_files() -> tuple[tuple[str, bytes], ...]:
+    stem = "Homo_sapiens-GCA_009914755.4"
+    return (
+        (
+            f"{_RR}/geneset/2022_07/{stem}-2022_07-genes.gff3.gz",
+            _gz((FIXTURES / "genes.gff3").read_bytes()),
+        ),
+        (
+            f"{_RR}/geneset/2022_07/{stem}-2022_07-genes.gtf.gz",
+            _gz(_GTF.encode()),
+        ),
+        (
+            f"{_RR}/geneset/2022_07/{stem}-2022_07-pep.fa.gz",
+            _gz((FIXTURES / "protein.fa").read_bytes()),
+        ),
+        (
+            f"{_RR}/genome/{stem}-unmasked.fa.gz",
+            _gz((FIXTURES / "genome.fa").read_bytes()),
+        ),
+    )
+
+
 def _chm13_files(**override: bytes) -> dict[str, bytes]:
     import hashlib
 
-    stem = "Homo_sapiens-GCA_009914755.4"
-    files = {
-        f"{_RR}/geneset/2022_07/{stem}-2022_07-genes.gff3.gz": _gz(
-            (FIXTURES / "genes.gff3").read_bytes()
-        ),
-        f"{_RR}/geneset/2022_07/{stem}-2022_07-genes.gtf.gz": _gz(_GTF.encode()),
-        f"{_RR}/geneset/2022_07/{stem}-2022_07-pep.fa.gz": _gz(
-            (FIXTURES / "protein.fa").read_bytes()
-        ),
-        f"{_RR}/genome/{stem}-unmasked.fa.gz": _gz(
-            (FIXTURES / "genome.fa").read_bytes()
-        ),
-    }
+    files = dict(_chm13_base_files())
     listings: dict[str, str] = {}
     for path, data in files.items():
         folder, name = path.rsplit("/", 1)
