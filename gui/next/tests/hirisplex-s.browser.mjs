@@ -83,14 +83,16 @@ test(
     });
 
     await page.goto(`${url}/next/people/${slugFor(person.id)}`);
-    await page.getByRole("link", { name: title, exact: true }).click();
+    await page.getByRole("link", { name: `More tasks for ${person.name}`, exact: true }).click();
+    const main = page.getByRole("main");
+    await main.getByRole("heading", { name: `Tasks for ${person.name}`, exact: true }).waitFor();
+    await main.getByRole("link", { name: title }).click();
     await page.getByRole("heading", { name: title, exact: true }).waitFor();
     const sourceCard = page.getByRole("region", { name: "Source file", exact: true });
     await sourceCard.getByText(file.name, { exact: true }).waitFor(); // locator-guard: dynamic — mock fixture filename
     await sourceCard.getByText(/MIN_DP/).waitFor();
     await page.getByText(/upload the CSV yourself/).waitFor();
     await page.getByText(/predictions, not diagnoses/).waitFor();
-    const main = page.getByRole("main");
     const create = main.getByRole("button", { name: "Create CSV", exact: true });
     const options = main.getByText("All options", { exact: true });
     await create.click({ trial: true });

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
   import { ArrowRightLeft, ChevronRight, HeartPulse, ListChecks, Pill } from "@lucide/svelte";
-  import { hirisplexTask } from "../../guided/hirisplex-s.ts";
   import WgseIcon from "../../icons/WgseIcon.svelte";
   import type { WgseIconName } from "../../icons/wgse-icons.ts";
   import type { Job } from "../../jobs/api.ts";
@@ -11,7 +10,7 @@
   import { text } from "../../strings.ts";
   import { healthTasks } from "../../tasks/health.svelte.ts";
   import { canStartTask, personTaskHref, topTasks } from "../../tasks/person.ts";
-  import { taskById, type TaskDefinition } from "../../tasks/registry.ts";
+  import type { TaskDefinition } from "../../tasks/registry.ts";
   import { tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
   import { derivedFiles, fileIssue, isDfasta } from "./model.ts";
@@ -73,8 +72,6 @@
       (task) => !(task.id === "haplogroups" && !sources.length)
     )
   );
-
-  const traits = taskById(hirisplexTask);
 
   const href = (task: TaskDefinition) => personTaskHref(task, person, [...sources, ...reads], preferred);
 
@@ -174,9 +171,6 @@
         )}
       {/if}
     {/each}
-    {#if traits && person.files.some((file) => canStartTask(traits, file))}
-      {@render item(personTaskHref(traits, person, person.files, preferred), traits.name, traits.about, ListChecks)}
-    {/if}
     {#if dfastaOnly && healthTasks.acknowledged}
       {@render item(
         toolTaskHref("pgs", { person, file: dfastaSources.length === 1 ? dfastaSources[0] : undefined }),
