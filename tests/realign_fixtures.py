@@ -46,8 +46,14 @@ from wgsextract_cli.main import main
 _BWA_INDEX_SUFFIXES = (".amb", ".ann", ".bwt", ".pac", ".sa")
 _BWA_MEM2_INDEX_SUFFIXES = (".0123", ".amb", ".ann", ".bwt.2bit.64", ".pac")
 
-_DEFAULT_CACHE_ROOT = (
-    Path(__file__).resolve().parents[1] / "out" / "test-fixtures" / "realign"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_TESTS_DIR = Path(__file__).resolve().parent
+_DEFAULT_CACHE_ROOT = _REPO_ROOT / "out" / "test-fixtures" / "realign"
+RECIPE_SOURCES: tuple[Path, ...] = (
+    Path(__file__).resolve(),
+    (_TESTS_DIR / "htslib_helpers.py").resolve(),
+    (_TESTS_DIR / "prepared_data.py").resolve(),
+    (_REPO_ROOT / "pixi.lock").resolve(),
 )
 _SESSION_CACHE_ROOT: Path | None = None
 _REALIGN_FRAG = 300
@@ -70,11 +76,16 @@ def _remove_path(path: Path) -> None:
 
 
 @cache
-def _recipe_identity() -> bytes:
-    root = Path(__file__).resolve().parents[1]
-    return hashlib.sha256(
-        Path(__file__).read_bytes() + (root / "pixi.lock").read_bytes()
-    ).digest()
+def _recipe_identity(sources: tuple[Path, ...]) -> bytes:
+    hasher = hashlib.sha256()
+    for path in sources:
+        data = path.read_bytes()
+        hasher.update(path.name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(f"{len(data)}:".encode("ascii"))
+        hasher.update(data)
+        hasher.update(b"\0")
+    return hasher.digest()
 
 
 @cache
@@ -112,7 +123,7 @@ def atomic_prepared_dir(
     for part in key_parts:
         hasher.update(part)
         hasher.update(b"\0")
-    hasher.update(_recipe_identity())
+    hasher.update(_recipe_identity(RECIPE_SOURCES))
     hasher.update(inspect.getsource(build).encode("utf-8"))
     for path in resolved_tools:
         hasher.update(_tool_identity(path))

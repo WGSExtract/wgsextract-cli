@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.realign_fixtures import (
+    RECIPE_SOURCES,
     atomic_prepared_dir,
     copy_prepared_tree,
     realign_session_cache_root,
@@ -159,3 +160,64 @@ def test_realign_session_cache_root_shares_parent_under_xdist(
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
     xdist = realign_session_cache_root(tmp_path_factory)
     assert xdist == tmp_path_factory.getbasetemp().parent / "realign-session-baselines"
+
+
+@pytest.mark.parametrize("edited", ["htslib_helpers.py", "prepared_data.py"])
+def test_atomic_prepared_dir_invalidates_when_helper_source_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: str
+) -> None:
+    tests_dir = Path(__file__).resolve().parent
+    assert (tests_dir / "realign_fixtures.py").resolve() in RECIPE_SOURCES
+    assert (tests_dir / "htslib_helpers.py").resolve() in RECIPE_SOURCES
+    assert (tests_dir / "prepared_data.py").resolve() in RECIPE_SOURCES
+    assert (tests_dir.parent / "pixi.lock").resolve() in RECIPE_SOURCES
+
+    tool = tmp_path / "fake-tool"
+    tool.write_bytes(b"tool-v1")
+    monkeypatch.setattr("tests.realign_fixtures.get_tool_path", lambda _name: str(tool))
+    cache_root = tmp_path / "cache"
+    builds = 0
+
+    def build(root: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (root / "data.txt").write_text(f"build-{builds}", encoding="utf-8")
+
+    def snapshot_sources(label: str, *, mutate: str | None = None) -> tuple[Path, ...]:
+        dest = tmp_path / label
+        dest.mkdir()
+        copied: list[Path] = []
+        for source in RECIPE_SOURCES:
+            target = dest / source.name
+            data = source.read_bytes()
+            if source.name == mutate:
+                data += b"\n# helper change\n"
+            target.write_bytes(data)
+            copied.append(target)
+        return tuple(copied)
+
+    monkeypatch.setattr("tests.realign_fixtures.RECIPE_SOURCES", snapshot_sources("v1"))
+    first = atomic_prepared_dir(
+        [b"recipe"], ["tool"], ("data.txt",), build, cache_root=cache_root
+    )
+    assert first is not None and builds == 1
+
+    # Identical source contents at a different path reuse the same cache key.
+    monkeypatch.setattr(
+        "tests.realign_fixtures.RECIPE_SOURCES", snapshot_sources("v1-copy")
+    )
+    reused = atomic_prepared_dir(
+        [b"recipe"], ["tool"], ("data.txt",), build, cache_root=cache_root
+    )
+    assert reused == first and builds == 1
+
+    # Changing a helper source changes the cache key and rebuilds.
+    monkeypatch.setattr(
+        "tests.realign_fixtures.RECIPE_SOURCES",
+        snapshot_sources("v2", mutate=edited),
+    )
+    rebuilt = atomic_prepared_dir(
+        [b"recipe"], ["tool"], ("data.txt",), build, cache_root=cache_root
+    )
+    assert rebuilt is not None and rebuilt != first and builds == 2
+    assert (rebuilt / "data.txt").read_text(encoding="utf-8") == "build-2"
