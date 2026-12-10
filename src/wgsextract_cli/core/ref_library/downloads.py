@@ -256,6 +256,8 @@ def _download_with_policy(
                 f"The pinned SHA-256 differs from the first-use digest for {dest}. "
                 "Use a new destination for different bytes."
             )
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as exc:
         logging.error("%s", exc)
         return False
@@ -550,6 +552,8 @@ def _download_file(
             except DownloadChecksumError:
                 Path(partial_dest + ".segments").unlink(missing_ok=True)
                 raise
+            except OnlineOnlyError:
+                raise
             except (OSError, HTTPException, WGSExtractError) as e:
                 logging.error(
                     "Download error: %s (run the command again to resume)",
@@ -754,6 +758,8 @@ def _urllib_download(
         if not permanent:
             raise ConnectionError(str(e)) from e
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
+    except OnlineOnlyError:
+        raise
     except (OSError, HTTPException, WGSExtractError) as e:
         logging.error("Download error: %s", redact_urls(str(e), sources=(url,)))
     return False

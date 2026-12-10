@@ -28,7 +28,7 @@ import logging
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -361,6 +361,21 @@ def _write_table(parts: Sequence[Path], dest: Path, cat: Catalogue) -> None:
     partial.replace(dest)
 
 
+def part_paths(
+    base: Path, cat: Catalogue
+) -> Iterator[tuple[SourceFile, Path, Path, Path]]:
+    """Source and its derived part, completion stamp, and download target."""
+    parts_dir = base / f".{cat.table}.parts"
+    for index, source in enumerate(cat.files, 1):
+        part = parts_dir / f"{index:02d}.tsv.gz"
+        yield (
+            source,
+            part,
+            part.with_name(f"{part.name}.sha256"),
+            parts_dir / source.url.rsplit("/", 1)[1],
+        )
+
+
 def install(
     reflib: str | None,
     cat: Catalogue,
@@ -385,16 +400,13 @@ def install(
             f"{free / 1e9:.1f} GB is free."
         )
     parts = []
-    for index, source in enumerate(cat.files, 1):
-        part = parts_dir / f"{index:02d}.tsv.gz"
+    for index, (source, part, stamp, download) in enumerate(part_paths(base, cat), 1):
         parts.append(part)
-        stamp = part.with_name(f"{part.name}.sha256")
         if part.is_file() and stamp.is_file():
             with reference_read(stamp):
                 if stamp.read_text(encoding="utf-8") == source.sha256:
                     continue  # done by an earlier, interrupted run
-        name = source.url.rsplit("/", 1)[1]
-        download = parts_dir / name
+        name = download.name
         logging.info(
             f"{cat.label}: downloading {name} ({index} of {len(cat.files)}, "
             f"{source.size / 1e9:.1f} GB)..."

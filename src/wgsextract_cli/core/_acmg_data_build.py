@@ -714,7 +714,7 @@ def build(
         try:
             func(*args)
             return True
-        except NetworkRestricted:
+        except (NetworkRestricted, OnlineOnlyError):
             raise
         except (OSError, HTTPException, WGSExtractError) as e:
             check_cancelled()

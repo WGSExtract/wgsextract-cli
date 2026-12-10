@@ -356,10 +356,14 @@ that FASTA as `ref` instead.
 The approval also names installed ancestry and PGS calibration assets and
 reference files the job can select without downloading them, such as PhyloP
 and GERP tracks, detailed GIAB masks, PharmCAT references, staged VEP assets,
-and Clair3 model weights. These checksum checks refuse unapproved online-only
-files even if they were local at admission. This does not cover all library
-reads; for example, an annotation tool's reads of its VEP cache may still
-download files.
+and Clair3 model weights. Review also names online-only files that may be
+read when resuming these reference downloads, including partial files and
+checkpoints. If an online-only BAM header or VEP checksum manifest prevents
+review from identifying the exact assets, it lists the online-only candidates
+it can find without opening those files. These checksum checks refuse
+unapproved online-only files even if they were local at admission. This does
+not cover all library reads; for example, an annotation tool's reads of its
+VEP cache may still download files.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An

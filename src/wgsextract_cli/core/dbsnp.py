@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 
 from wgsextract_cli.core.annotation_resources import _check_indexed
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.execution_context import current
@@ -338,7 +339,7 @@ def _check_vcf_complete(vcf_path: Path) -> None:
     size = vcf_path.stat().st_size
     if size < len(_BGZF_EOF):
         raise WGSExtractError(f"{vcf_path.name} is truncated (too small for BGZF).")
-    with vcf_path.open("rb") as handle:
+    with reference_read(vcf_path), vcf_path.open("rb") as handle:
         handle.seek(-len(_BGZF_EOF), 2)
         if handle.read() != _BGZF_EOF:
             raise WGSExtractError(
@@ -356,6 +357,8 @@ def _vcf_ready(vcf_path: Path) -> bool:
     try:
         _check_vcf_complete(vcf_path)
         return True
+    except OnlineOnlyError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError):
         return False
 
@@ -428,6 +431,8 @@ def install_dbsnp(
                     )
                 try:
                     _check_vcf_complete(vcf_path)
+                except OnlineOnlyError:
+                    raise
                 except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
                     for path in (vcf_path, tbi_path):
                         path.unlink(missing_ok=True)
