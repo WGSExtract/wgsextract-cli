@@ -16,6 +16,12 @@ Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
   its main action without opening **All options**, and the full forms scroll
   with the page while keeping their actions within reach.
 
+### Fixed
+
+- Opening **All options** in Microarray files, Convert and Ancestry and lineage
+  no longer shows a second source picker or replaces the run controls. Advanced
+  settings apply to the same run and are kept when you close the section.
+
 ## [0.16.0] - 2026-12-10
 
 ### Added
