@@ -171,7 +171,7 @@
         )}
       {/if}
     {/each}
-    {#if dfastaOnly}
+    {#if dfastaOnly && healthTasks.acknowledged}
       {@render item(
         toolTaskHref("pgs", { person, file: dfastaSources.length === 1 ? dfastaSources[0] : undefined }),
         message("next.personTasks.dfastaPgs"),

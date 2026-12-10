@@ -234,3 +234,19 @@ test("#2301: dFASTA preselects the only usable file and leaves two usable choice
   );
   assert.equal(personTaskHref(dfasta, person, [bam, gvcf], bam), taskHref(dfasta.id, { person }));
 });
+
+test("#2324: dFASTA inputs unlock microarray, ancestry, check, health and dFASTA tasks", () => {
+  const dfna = file({ id: "dfna", tag: "dFASTA", name: "sample.dfna.gz", path: "/fixture/sample.dfna.gz" });
+  assert.deepEqual(
+    topTasks([dfna], { health: false }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "dfasta", "relatives"]
+  );
+  assert.deepEqual(
+    topTasks([dfna], { health: true }).map(({ id }) => id),
+    ["microarray", "haplogroups", "check", "dfasta", "medicines", "relatives"]
+  );
+  for (const id of ["microarray", "haplogroups", "personal-report", "medicines", "gene", "pgs", "private-y", "roh"]) {
+    const entry = taskById(id);
+    assert.ok(entry?.kinds.includes("DFASTA"), `${id} must support DFASTA`);
+  }
+});

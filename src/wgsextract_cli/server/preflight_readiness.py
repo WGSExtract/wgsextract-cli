@@ -818,7 +818,13 @@ def _reference_diagnostics(
         )
     else:
         probed = local_reference(
-            specified, path, header, guard, operation=name, alignment=alignment
+            specified,
+            path,
+            header,
+            guard,
+            operation=name,
+            alignment=alignment,
+            dfasta=kind == "dfasta",
         )
     (
         reference,

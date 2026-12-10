@@ -6,7 +6,7 @@ import gzip
 import os
 from pathlib import Path
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.core.utils import run_command
@@ -247,3 +247,39 @@ def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -
             item["code"] == "dfasta_header_unreadable" and item["severity"] == "error"
             for item in report["diagnostics"]
         ), report
+
+
+@needs_tools("samtools")
+def test_dfasta_preflight_selects_matching_header_reference_from_library(
+    tmp_path: Path,
+) -> None:
+    # Put a wrong-build FASTA first alphabetically so naive default selection mismatches.
+    write_fasta(tmp_path / "first.fa", {"chr1": "A" * 100}, assembly="GRCh37")
+    write_fasta(tmp_path / "second.fa", {"chr1": "A" * 100}, assembly="CHM13v2.0")
+    source = tmp_path / "sample.dfna"
+    seq = "A" * 100
+    header = f">chr1 [name=S1] [reference=second] [LN={len(seq)}]\n{seq}\n"
+    source.write_text(header, encoding="utf-8")
+    offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
+    Path(f"{source}.fai").write_text(
+        f"chr1\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
+        encoding="utf-8",
+    )
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for op, extra in (
+            ("raw/from-fasta", {}),
+            ("raw/info", {"verify_md5": True}),
+        ):
+            status, report = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": op,
+                    "params": {"input": str(source), "ref": str(tmp_path), **extra},
+                },
+            )
+            assert status == 200 and report["ready"], (op, report)
+            assert not any(
+                item["code"] == "assembly_mismatch" for item in report["diagnostics"]
+            ), (op, report)

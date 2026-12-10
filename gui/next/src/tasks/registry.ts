@@ -178,7 +178,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "microarray",
       group: "share",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "dna-test",
       parts: [{ tool: "microarray" }],
       top: 1,
@@ -645,7 +645,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "private-y",
       group: "advanced",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "y-private" }],
       aliases: "private y variants novel snps",
@@ -657,7 +657,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "roh",
       group: "advanced",
-      kinds: variants,
+      kinds: [...variants, "DFASTA"],
       page: "tools",
       parts: [{ tool: "roh" }],
       aliases: "runs of homozygosity roh",

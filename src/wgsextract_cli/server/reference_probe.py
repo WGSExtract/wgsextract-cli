@@ -3,10 +3,15 @@
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope, sample_workspace
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
+from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
+    reference_dict_path,
+)
 from wgsextract_cli.core.ref_library.bounded import (
     IndexStatus,
     ProbedReference,
@@ -105,6 +110,7 @@ def local_reference(
     *,
     operation: str,
     alignment: bool = True,
+    dfasta: bool = False,
 ) -> ProbedReference:
     """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
     ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
@@ -115,11 +121,29 @@ def local_reference(
     signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
     md5_sig = calculate_bam_md5("", header=header) if signature else None
     with _guarded(guard):
+        probe = ReferenceProbe()
+        ref_spec = specified
+        if dfasta:
+            with (
+                execution_context.bound(approved_online_only=frozenset()),
+                sample_workspace.recording_paused(),
+            ):
+                try:
+                    resolved = resolve_ref_for_dfna(
+                        specified, str(input_path), probe=probe
+                    )
+                except ReferenceProbeLimit as limit:
+                    return ProbedReference(None, {}, [], limit.path)
+                except OSError:
+                    resolved = None
+                if resolved:
+                    ref_spec = Path(resolved)
         fasta, unconfirmed, needs_records, build = resolve_metadata_reference(
-            specified,
+            ref_spec,
             md5_sig=md5_sig,
             header=header,
             input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
+            probe=probe,
         )
         if unconfirmed is not None:
             return ProbedReference(None, {}, [], unconfirmed)
