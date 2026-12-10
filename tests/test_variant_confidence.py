@@ -7,21 +7,49 @@ import gc
 import io
 import json
 import warnings
+from functools import cache
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    cached_lazy_parser,
+    fast_bgzip_bytes,
+    fast_bgzip_index_text,
+    read_vcf_info,
+    read_vcf_rows,
+)
 from wgsextract_cli.cli.dispatch import dispatch_command
-from wgsextract_cli.cli.parser import build_parser, parse_args
+from wgsextract_cli.cli.parser import parse_args
 from wgsextract_cli.commands._analyze_workflows import run_discovery_filter
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.core.variant_confidence import Thresholds, label_records, label_vcf
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
 HG38_CHR1 = 248956422
+
+
+@pytest.fixture(scope="module")
+def _confidence_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("confidence-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_confidence_xdg_cache(
+    monkeypatch: pytest.MonkeyPatch, _confidence_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_confidence_xdg_cache))
+
+
+@cache
+def _result_validator() -> Draft202012Validator:
+    return Draft202012Validator(results.load_schema())
+
 
 FORMATS = {
     "GT": "String",
@@ -110,19 +138,17 @@ def test_1103_native_encoded_haploid_variants_use_published_policy():
 
 
 def _vcf(path: Path, rows: list[str], **kwargs: str) -> str:
-    plain = path.with_suffix("")
-    plain.write_text(_text(rows, **kwargs), encoding="utf-8")
-    run_command(["bgzip", "-f", str(plain)])
-    run_command(["tabix", "-f", "-p", "vcf", str(path)])
-    return str(path)
+    return fast_bgzip_index_text(path, _text(rows, **kwargs))
 
 
 def _labels(vcf: str | Path) -> list[str]:
-    out = run_command(
-        ["bcftools", "query", "-f", "%POS:%WGSE_CONF:%WGSE_CONF_REASONS\n", str(vcf)],
-        capture_output=True,
-    )
-    return out.stdout.splitlines()
+    labelled = []
+    for row in read_vcf_rows(vcf):
+        info = read_vcf_info(row)
+        conf = info.get("WGSE_CONF", ".")
+        reasons = info.get("WGSE_CONF_REASONS", ".")
+        labelled.append(f"{row[1]}:{conf}:{reasons}")
+    return labelled
 
 
 @needs_bcftools
@@ -179,24 +205,66 @@ def _table(path: Path) -> list[dict[str, str]]:
     )
 
 
+@pytest.fixture(scope="module")
+def _shared_calls_clinvar_and_ref(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, Path] | None:
+    from tests.htslib_helpers import reference_for_vcf
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    if not all(
+        get_tool_path(tool) for tool in ("bcftools", "bgzip", "tabix", "samtools")
+    ):
+        return None
+    root = tmp_path_factory.mktemp("confidence-shared")
+    sites = [line.split()[:4] for line in CALLS]
+    clinvar = _vcf(
+        root / "clinvar.vcf.gz",
+        [
+            f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=Disease_{i} GT 0/1"
+            for i, (pos, _, ref, alt) in enumerate(sites)
+        ],
+    )
+    sample = _vcf(root / "calls.vcf.gz", CALLS)
+    ref = reference_for_vcf(root / "ref.fa.gz", sample, clinvar)
+    return clinvar, ref
+
+
+_SHARED_CLINVAR: str | None = None
+_SHARED_REF: Path | None = None
+
+
+@pytest.fixture(autouse=True)
+def _bind_shared_clinvar(
+    _shared_calls_clinvar_and_ref: tuple[str, Path] | None,
+) -> None:
+    global _SHARED_CLINVAR, _SHARED_REF
+    if _shared_calls_clinvar_and_ref is None:
+        _SHARED_CLINVAR, _SHARED_REF = None, None
+    else:
+        _SHARED_CLINVAR, _SHARED_REF = _shared_calls_clinvar_and_ref
+
+
 def _run(tmp_path: Path, *argv: str) -> dict:
     """Run a command as `wgsextract` does and return its result manifest."""
     if argv[:2] == ("vcf", "clinvar"):
         from tests.htslib_helpers import reference_for_vcf
 
-        sample = argv[argv.index("--vcf-input") + 1]
-        reference = reference_for_vcf(
-            tmp_path / "ref.fa.gz", sample, argv[argv.index("--clinvar-file") + 1]
-        )
+        clinvar_arg = argv[argv.index("--clinvar-file") + 1]
+        if _SHARED_REF is not None and clinvar_arg == _SHARED_CLINVAR:
+            reference = _SHARED_REF
+        else:
+            sample = argv[argv.index("--vcf-input") + 1]
+            reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample, clinvar_arg)
         argv = (*argv, "--ref", str(reference))
-    args, _ = parse_args(*build_parser(), list(argv))
+    args, _ = parse_args(*cached_lazy_parser(), list(argv))
     try:
         dispatch_command(args, set())
     except SystemExit as error:
         assert not error.code
     manifest = next(Path(args.outdir).glob("manifests/*.manifest.json"))
     document = json.loads(manifest.read_text(encoding="utf-8"))
-    errors = list(Draft202012Validator(results.load_schema()).iter_errors(document))
+    errors = list(_result_validator().iter_errors(document))
     assert not errors, errors
     return document
 
@@ -213,6 +281,8 @@ CALLS = [
 
 
 def _clinvar(tmp_path: Path) -> str:
+    if _SHARED_CLINVAR is not None:
+        return _SHARED_CLINVAR
     sites = [line.split()[:4] for line in CALLS]
     return _vcf(
         tmp_path / "clinvar.vcf.gz",
@@ -506,7 +576,8 @@ def test_split_multiallelic_calls_are_not_judged_by_site_level_evidence(tmp_path
         ),
         encoding="utf-8",
     )
-    run_command(["bgzip", "-f", str(plain)])
+    fast_bgzip_bytes(f"{plain}.gz", plain.read_bytes())
+    plain.unlink()
     sites = _vcf(
         tmp_path / "clinvar.vcf.gz",
         [f"{pos} . A {alt} . . CLNSIG=Pathogenic GT 0/1"

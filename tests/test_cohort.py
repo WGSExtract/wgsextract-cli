@@ -1,12 +1,13 @@
 import base64
+import copy
 import csv
 import gzip
 import hashlib
 import json
 import os
+import shutil
 import stat
-import subprocess
-import sys
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,9 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import fast_bgzip_index, run_cli_in_process
 from wgsextract_cli.api.cohort import (
     CohortExportBeaconParams,
     CohortSummarizeParams,
@@ -22,9 +25,8 @@ from wgsextract_cli.api.cohort import (
     summarize,
 )
 from wgsextract_cli.core.results import fingerprint
-from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 
 def _binding(path: Path) -> dict[str, str]:
@@ -60,12 +62,11 @@ def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
     return path
 
 
-@pytest.fixture()
-def cohort(tmp_path):
-    ref = tmp_path / "secret-reference.fa"
-    ref.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8", newline="\n")
-    run_command(["samtools", "faidx", ref])
-    manifest = tmp_path / "secret-cohort.json"
+@pytest.fixture(scope="module")
+def _cohort_template(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("cohort-template")
+    ref = write_fasta(root / "secret-reference.fa", {"chr1": "A" * 50})
+    manifest = root / "secret-cohort.json"
     specs = [
         (
             "chr1\t10\tsecret-id\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t1|2:20:60\n"
@@ -94,17 +95,15 @@ def cohort(tmp_path):
     rows = []
     for i, (variants, evidence) in enumerate(specs):
         name = f"secret-sample-{i}"
-        vcf = _vcf(tmp_path / f"secret-variants-{i}.vcf", name, variants)
+        vcf = _vcf(root / f"secret-variants-{i}.vcf", name, variants)
         if i == 1:
             vcf.write_text(
                 vcf.read_text(encoding="utf-8").replace("chr1", "1"),
                 encoding="utf-8",
                 newline="\n",
             )
-        gvcf = _vcf(
-            tmp_path / f"secret-evidence-{i}.g.vcf", name, evidence, scope=i == 3
-        )
-        compressed = bgzip_index(gvcf)
+        gvcf = _vcf(root / f"secret-evidence-{i}.g.vcf", name, evidence, scope=i == 3)
+        compressed = fast_bgzip_index(gvcf)
         rows.append(
             {
                 "id": f"secret-person-{i}",
@@ -122,17 +121,25 @@ def cohort(tmp_path):
         "participants": rows,
     }
     manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
-    return manifest, document
+    return root, document
 
 
 @pytest.fixture()
-def beacon_cohort(tmp_path):
-    fasta = tmp_path / "secret-beacon.fa"
-    fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="ascii", newline="\n")
-    run_command(["samtools", "faidx", fasta])
+def cohort(tmp_path, _cohort_template):
+    root, document = _cohort_template
+    for item in root.iterdir():
+        if item.is_file():
+            shutil.copyfile(item, tmp_path / item.name)
+    return tmp_path / "secret-cohort.json", copy.deepcopy(document)
+
+
+@pytest.fixture(scope="module")
+def _beacon_cohort_template(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("beacon-cohort-template")
+    fasta = write_fasta(root / "secret-beacon.fa", {"chr1": "A" * 50})
     samples = [f"secret-sample-{i}" for i in range(5)]
     variants = _vcf(
-        tmp_path / "secret-joint.vcf",
+        root / "secret-joint.vcf",
         "\t".join(samples),
         "chr1\t10\tsecret-variant\tA\tC,G\t.\tPASS\t.\tGT:DP:GQ\t"
         "1/2:20:60\t1/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n"
@@ -146,14 +153,14 @@ def beacon_cohort(tmp_path):
         "0/1:20:60\t0/1:20:60\t0/0:20:60\t0/0:20:60\t./.:.:.\n",
     )
     evidence = _vcf(
-        tmp_path / "secret-evidence.vcf",
+        root / "secret-evidence.vcf",
         "\t".join(samples),
         "chr1\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=50\tGT:MIN_DP:GQ\t"
         + "\t".join(["0/0:20:60"] * len(samples))
         + "\n",
     )
-    evidence = Path(bgzip_index(evidence))
-    manifest = tmp_path / "secret-beacon.cohort.json"
+    evidence = Path(fast_bgzip_index(evidence))
+    manifest = root / "secret-beacon.cohort.json"
     manifest.write_text(
         json.dumps(
             {
@@ -175,10 +182,19 @@ def beacon_cohort(tmp_path):
         ),
         encoding="utf-8",
     )
-    return manifest
+    return root
 
 
-def _validate_beacon(document):
+@pytest.fixture()
+def beacon_cohort(tmp_path, _beacon_cohort_template):
+    for item in _beacon_cohort_template.iterdir():
+        if item.is_file():
+            shutil.copyfile(item, tmp_path / item.name)
+    return tmp_path / "secret-beacon.cohort.json"
+
+
+@cache
+def _beacon_validators() -> tuple[str, Draft202012Validator, Draft202012Validator]:
     fixtures = Path(__file__).parent / "fixtures" / "beacon"
     pinned = (
         "https://raw.githubusercontent.com/ga4gh/beacon/"
@@ -199,14 +215,22 @@ def _validate_beacon(document):
     model = pinned + (
         "models/json/beacon-v2-default-model/genomicVariations/defaultSchema.json"
     )
+    return (
+        model,
+        Draft202012Validator({"$ref": envelope}, registry=registry),
+        Draft202012Validator({"$ref": model}, registry=registry),
+    )
+
+
+def _validate_beacon(document):
+    model, envelope_validator, record_validator = _beacon_validators()
     assert document["meta"]["returnedSchemas"] == [
         {"entityType": "genomicVariation", "schema": model}
     ]
-    Draft202012Validator({"$ref": envelope}, registry=registry).validate(document)
+    envelope_validator.validate(document)
     records = document["response"]["resultSets"][0]["results"]
-    validator = Draft202012Validator({"$ref": model}, registry=registry)
     for record in records:
-        validator.validate(record)
+        record_validator.validate(record)
     return records
 
 
@@ -219,11 +243,8 @@ def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_
         "cohort_min_allele_count = 2\ncohort_min_carriers = 2\n",
         encoding="utf-8",
     )
-    proc = subprocess.run(
+    returncode, stdout, stderr = run_cli_in_process(
         [
-            sys.executable,
-            "-m",
-            "wgsextract_cli",
             "--config",
             str(config),
             "cohort",
@@ -232,14 +253,10 @@ def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_
             "--outdir",
             str(dest),
             "--json",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+        ]
     )
-    assert proc.returncode == 0, proc.stderr
-    result = json.loads(proc.stdout)
+    assert returncode == 0, stderr
+    result = json.loads(stdout)
     output = dest / "cohort.beacon.json"
     raw = output.read_text(encoding="utf-8")
     records = _validate_beacon(json.loads(raw))
@@ -264,7 +281,7 @@ def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_
     assert records[0]["variation"]["location"]["sequence_id"] == f"ga4gh:SQ.{digest}"
     assert result["metrics"]["rows"] == len(records)
     recorded = Path(result["manifest"]).read_text(encoding="utf-8")
-    assert "secret-" not in raw + proc.stdout + proc.stderr + recorded
+    assert "secret-" not in raw + stdout + stderr + recorded
     assert "caseLevelData" not in raw and "genotype" not in raw
     assert list(dest.glob("cohort.*.json")) == [output]
     if os.name == "posix":
@@ -304,11 +321,8 @@ def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_
     manifest, _ = cohort
     dest = tmp_path / "result"
     log = tmp_path / "run.log"
-    proc = subprocess.run(
+    returncode, stdout, stderr = run_cli_in_process(
         [
-            sys.executable,
-            "-m",
-            "wgsextract_cli",
             "cohort",
             "summarize",
             str(manifest),
@@ -317,13 +331,9 @@ def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_
             "--log-file",
             str(log),
             "--json",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+        ]
     )
-    assert proc.returncode == 0, proc.stderr
+    assert returncode == 0, stderr
     table = dest / "cohort.variants.tsv"
     with table.open(encoding="utf-8", newline="") as stream:
         rows = {
@@ -358,7 +368,7 @@ def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_
     assert rows["30", "G"]["an"] == "0"
     assert rows["30", "G"]["af"] == ""
     assert rows["40", "G"]["ac"] == "0"
-    result = json.loads(proc.stdout)
+    result = json.loads(stdout)
     assert result["metrics"]["rows"] == len(rows)
     assert result["metrics"]["samples"] == 4
     assert any(
@@ -367,7 +377,7 @@ def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_
     assert all(row["below_disclosure_threshold"] == "true" for row in rows.values())
     assert not (dest / "cohort.variants.export.tsv").exists()
     recorded = Path(result["manifest"]).read_text(encoding="utf-8")
-    assert "secret-" not in proc.stdout + proc.stderr + recorded + table.read_text(
+    assert "secret-" not in stdout + stderr + recorded + table.read_text(
         encoding="utf-8"
     )
     assert "secret-" not in log.read_text(encoding="utf-8") + log.with_suffix(
@@ -395,11 +405,8 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
     )
 
     def run(dest, *options, use_config=False):
-        proc = subprocess.run(
+        returncode, stdout, stderr = run_cli_in_process(
             [
-                sys.executable,
-                "-m",
-                "wgsextract_cli",
                 *(["--config", str(config)] if use_config else []),
                 "cohort",
                 "summarize",
@@ -409,14 +416,10 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
                 "--export",
                 "--json",
                 *options,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
+            ]
         )
-        assert proc.returncode == 0, proc.stderr
-        return json.loads(proc.stdout)
+        assert returncode == 0, stderr
+        return json.loads(stdout)
 
     def read_table(path):
         with path.open(encoding="utf-8", newline="") as stream:

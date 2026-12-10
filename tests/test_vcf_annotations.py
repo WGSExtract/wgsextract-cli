@@ -15,13 +15,40 @@ from unittest.mock import patch
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.htslib_helpers import needs_tools, reference_for_vcf, run_wgsextract
+from tests.htslib_helpers import needs_tools, reference_for_vcf
 from tests.http_server import serving
-from tests.smoke_utils import run_cli
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip,
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+    query_vcf_colon_format,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    in_process_cli_children as in_process_cli_children,
+)
+from tests.vcf_pipeline_helpers import (
+    run_cli_in_process as run_cli,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
+
+
+@pytest.fixture(scope="module")
+def _ann_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("vcf-annotations-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_ann_xdg_cache(monkeypatch: pytest.MonkeyPatch, _ann_xdg_cache: Path) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_ann_xdg_cache))
+
 
 # chr1's length identifies the build of a VCF to the reference library.
 HG38_CHR1 = 248956422
@@ -43,11 +70,7 @@ INFO_HEADERS = {
 
 def _bgzip(path: Path, text: str) -> str:
     """bgzip text to path (no index)."""
-    with open(path, "wb") as out:
-        subprocess.run(
-            [get_tool_path("bgzip"), "-c"], input=text.encode(), stdout=out, check=True
-        )
-    return str(path)
+    return fast_bgzip(path, text)
 
 
 def _vcf(
@@ -67,9 +90,7 @@ def _vcf(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(f"{contig}\t" + "\t".join(r.split()) + "\n" for r in rows)
     )
-    _bgzip(path, text)
-    subprocess.run([get_tool_path("tabix"), "-f", "-p", "vcf", str(path)], check=True)
-    return str(path)
+    return fast_bgzip_index_text(path, text)
 
 
 def _tsv(path: Path, header: str, rows: list[str]) -> str:
@@ -79,14 +100,7 @@ def _tsv(path: Path, header: str, rows: list[str]) -> str:
 
 
 def _query(vcf: str | Path, fmt: str = "%ID:%INFO\n") -> list[str]:
-    res = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", fmt, str(vcf)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return res.stdout.split()
+    return query_vcf_colon_format(vcf, fmt)
 
 
 def _sample(tmp_path: Path, rows: list[str], **kwargs) -> str:
@@ -477,8 +491,10 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
     _vcf(library / "clinvar_hg38.vcf.gz",
          ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
          contig="1", info=("CLNSIG", "CLNDN"))  # fmt: skip
-    table = _tsv(library / "revel_hg38.tsv.gz", REVEL_HEADER, ["1 100 100 C T 0.9"])
-    subprocess.run([get_tool_path("tabix"), "-s1", "-b2", "-e2", table], check=True)
+    fast_tabix_tsv(
+        library / "revel_hg38.tsv.gz",
+        "\n".join([REVEL_HEADER, "\t".join("1 100 100 C T 0.9".split())]) + "\n",
+    )
     sample = _sample(tmp_path, SAMPLE_ROWS)
     outdir = tmp_path / "out"
     # gerp isn't installed: skipped with a warning, not a failure.
