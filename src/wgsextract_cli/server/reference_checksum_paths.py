@@ -1,6 +1,7 @@
 """Discover the library files a checksum check can read, without verifying them."""
 
 import os
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -284,20 +285,112 @@ def _gene_map_checksum_paths(params: RefGeneMapParams) -> Iterator[Path]:
         yield from _download_staging_paths(source, url)
 
 
-def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.commands.ref.managed_resources import annotation_file
-    from wgsextract_cli.commands.ref.status import resolve_status_library
+def _recorded_verification_paths(path: Path) -> Iterator[Path]:
+    receipt = manifest_path(path)
+    yield receipt
+    if _candidate(receipt):
+        yield path
 
-    if params.verify_resource != "phylop" or params.resource_release is not None:
+
+def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
+    from wgsextract_cli.commands.ref.managed_resources import (
+        bootstrap_raw_verification_chains,
+    )
+    from wgsextract_cli.core.microarray import targets
+    from wgsextract_cli.core.ref_library.bootstrap_scope import (
+        LEGACY_BOOTSTRAP_SENTINELS,
+        PLOIDY_FILENAMES,
+    )
+
+    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *PLOIDY_FILENAMES):
+        yield from _recorded_verification_paths(root / name)
+    for chain, _ in bootstrap_raw_verification_chains():
+        path = root / chain.name
+        if _candidate(path):
+            yield path
+            yield manifest_path(path)
+    # The worker hashes candidate forward chains until it finds the pinned copy.
+    for path in targets.installed_chain_candidates(targets.HG19_TO_HG38_CHAIN, [root]):
+        yield path
+        yield manifest_path(path)
+
+
+def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
+    from wgsextract_cli.core import ybrowse
+
+    pointer = root / "current.json"
+    if not _candidate(pointer):
+        return
+    directories: Iterator[Path]
+    try:
+        with online_only.reference_read(pointer):
+            version = ybrowse.current_version(root)
+    except OnlineOnlyError:
+        # The pointer is unknown. Disclose candidate snapshots without opening it.
+        directories = (
+            entry
+            for entry in _directory_entries(root)
+            if re.fullmatch(r"[a-f0-9]{64}", entry.name)
+        )
+    else:
+        directories = iter((root / version,)) if version else iter(())
+    for directory in directories:
+        yield from (directory / name for name in ybrowse.RESOURCE_FILES)
+
+
+def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.commands.ref.managed_resources import (
+        annotation_verification_files,
+    )
+    from wgsextract_cli.commands.ref.status import resolve_status_library
+    from wgsextract_cli.core import ancestry_reference, dbsnp
+    from wgsextract_cli.core.aadr_resources import aadr_2m_path
+    from wgsextract_cli.core.gene_map import gene_map_path
+    from wgsextract_cli.core.microarray.targets import genome_wide_target_path
+
+    kind, build, release = (
+        params.verify_resource,
+        params.resource_build,
+        params.resource_release,
+    )
+    if not kind or (release is not None and kind != "gnomad"):
         return
     library = resolve_status_library(params.ref)
-    track = annotation_file(library, "phylop", params.resource_build)
-    if track is not None:
-        if track.name.endswith(".bw"):
-            yield "ref", track
-            yield "ref", manifest_path(track)
-        else:
-            yield from _indexed_verification_paths("ref", track)
+    if kind == "gene-map":
+        if path := gene_map_path(library, build):
+            yield from (("ref", item) for item in _recorded_verification_paths(path))
+    elif kind == "dbsnp":
+        if path := dbsnp.find_dbsnp_vcf(library, build):
+            yield from _indexed_verification_paths("ref", path)
+    elif kind == "microarray-targets":
+        yield from _indexed_verification_paths(
+            "ref", Path(genome_wide_target_path(library, build))
+        )
+    elif kind == "bootstrap":
+        yield from (
+            ("ref", path) for path in _bootstrap_verification_paths(Path(library))
+        )
+    elif kind == "ybrowse":
+        paths = _ybrowse_verification_paths(Path(library, "ybrowse", build))
+        yield from (("ref", path) for path in paths)
+    elif kind == "aadr":
+        yield "ref", aadr_2m_path(library)
+    elif kind == "ancestry":
+        yield "ref", ancestry_reference.path(library)
+        yield "ref", ancestry_reference.regions_path(library)
+        yield "ref", ancestry_reference.painting_path(library)
+    else:
+        try:
+            for track, _ in annotation_verification_files(
+                library, kind, build, release=release
+            ):
+                if track.name.endswith(".bw"):
+                    yield "ref", track
+                    yield "ref", manifest_path(track)
+                else:
+                    yield from _indexed_verification_paths("ref", track)
+        except WGSExtractError:
+            return  # Verification reports invalid selections and missing tracks.
 
 
 def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:

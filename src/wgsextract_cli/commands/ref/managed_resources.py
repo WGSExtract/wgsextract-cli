@@ -3,7 +3,7 @@
 import json
 import stat
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ from wgsextract_cli.core.ref_library.bootstrap_scope import (
 )
 from wgsextract_cli.core.ref_library.download_manifest import (
     file_digest,
+    indexed_download_files,
     manifest_path,
     verify_if_recorded,
 )
@@ -237,18 +238,17 @@ def test_genome_inventory(datasets: Path) -> dict[str, Any]:
 def _verify_tabix(target: Path, label: str) -> None:
     if not read_scope.may_follow(target):
         raise WGSExtractError(f"{label} is outside the allowed folders.")
-    indexes: list[Path] = []
-    for ext in (".tbi", ".csi"):
-        index = Path(f"{target}{ext}")
+
+    def allowed_index(index: Path) -> bool:
         if not read_scope.may_follow(index):
             raise WGSExtractError(f"{label} index is outside the allowed folders.")
-        if index.is_file():
-            indexes.append(index)
-    if not indexes:
+        return index.is_file()
+
+    files = tuple(indexed_download_files(target, is_file=allowed_index))
+    if len(files) == 1:
         raise WGSExtractError(f"{label} is missing its tabix index.")
-    verify_if_recorded(target)
-    for index in indexes:
-        verify_if_recorded(index)
+    for path in files:
+        verify_if_recorded(path)
     try:
         _check_indexed(str(target))
     except OnlineOnlyError:
@@ -332,6 +332,15 @@ def _verify_bootstrap_manifest(root: Path) -> None:
             )
 
 
+def bootstrap_raw_verification_chains() -> Iterator[
+    tuple[microarray_targets.ChainSource, bool]
+]:
+    yield raw_liftover_chains.HG19_TO_CHM13_CHAIN, True
+    yield raw_liftover_chains.CHM13_TO_GRCH38_CHAIN, True
+    yield raw_liftover_chains.CHM13_TO_HG19_CHAIN, False
+    yield raw_liftover_chains.GRCH38_TO_CHM13_CHAIN, False
+
+
 def _verify_bootstrap(library: str) -> None:
     root = Path(library)
     if not read_scope.may_follow(root) or not root.is_dir():
@@ -379,22 +388,16 @@ def _verify_bootstrap(library: str) -> None:
         if not text.strip():
             raise WGSExtractError(f"Bootstrap ploidy file {name} is empty.")
         verify_if_recorded(path)
-    for chain in (
-        raw_liftover_chains.HG19_TO_CHM13_CHAIN,
-        raw_liftover_chains.CHM13_TO_GRCH38_CHAIN,
-    ):
-        _verify_chain_digest(root / chain.name, chain.sha256, chain.name)
-    for chain in (
-        raw_liftover_chains.CHM13_TO_HG19_CHAIN,
-        raw_liftover_chains.GRCH38_TO_CHM13_CHAIN,
-    ):
-        optional = root / chain.name
-        if not read_scope.may_follow(optional):
-            raise WGSExtractError(
-                f"Bootstrap chain {chain.name} is outside the allowed folders."
-            )
-        if optional.is_file():
-            _verify_chain_digest(optional, chain.sha256, chain.name)
+    for chain, required in bootstrap_raw_verification_chains():
+        path = root / chain.name
+        if not required:
+            if not read_scope.may_follow(path):
+                raise WGSExtractError(
+                    f"Bootstrap chain {chain.name} is outside the allowed folders."
+                )
+            if not path.is_file():
+                continue
+        _verify_chain_digest(path, chain.sha256, chain.name)
     forward = microarray_targets.HG19_TO_HG38_CHAIN
     installed = microarray_targets.installed_chain_copy(forward, [library])
     if installed is None:
@@ -405,9 +408,11 @@ def _verify_bootstrap(library: str) -> None:
     _verify_bootstrap_manifest(root)
 
 
-def _verify_annotation(
+def annotation_verification_files(
     library: str, kind: str, build: str, *, release: str | None = None
-) -> None:
+) -> Iterator[tuple[Path, str]]:
+    if kind not in _ANNOTATION_EXTENSIONS:
+        return
     if kind == "pharmgkb" and build != "hg38":
         raise WGSExtractError("PharmGKB is available for GRCh38 (hg38) only.")
     if kind == "gnomad" and release == "4.1" and build != "hg38":
@@ -418,16 +423,25 @@ def _verify_annotation(
         raise WGSExtractError(
             f"{label} is missing or outside the library's allowed folders."
         )
-    if target.name.endswith(".bw"):
-        verify_if_recorded(target)
-        verify_library_bigwig(str(target), kind)
-        open_bigwig(str(target)).close()
-        return
-    _verify_tabix(target, label)
+    yield target, label
     if kind == "cadd":
         indel = annotation_file(library, kind, build, stem="cadd_indel")
         if _file(indel) and indel is not None:
-            _verify_tabix(indel, f"cadd indel ({build})")
+            yield indel, f"cadd indel ({build})"
+
+
+def _verify_annotation(
+    library: str, kind: str, build: str, *, release: str | None = None
+) -> None:
+    for target, label in annotation_verification_files(
+        library, kind, build, release=release
+    ):
+        if target.name.endswith(".bw"):
+            verify_if_recorded(target)
+            verify_library_bigwig(str(target), kind)
+            open_bigwig(str(target)).close()
+        else:
+            _verify_tabix(target, label)
 
 
 def verify_resource(
