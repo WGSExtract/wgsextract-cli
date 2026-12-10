@@ -633,3 +633,4 @@ def test_publish_starts_the_app_release_watch() -> None:
     assert "needs.publish.result == 'success'" in watch
     assert "actions: write" in watch
     assert "gh workflow run app_release_watch.yml" in watch
+    assert "gh workflow run pages.yml" in watch
