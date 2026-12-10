@@ -104,6 +104,53 @@ def test_761_interrupted_fixture_repair_never_publishes_partial_inputs(tmp_path)
     assert (recovered / "right").read_bytes() == b"complete"
 
 
+def test_prepared_files_recovers_from_leftover_staging_and_half_built_cache(tmp_path):
+    interrupted = False
+
+    def build(root: Path) -> None:
+        # Mirror helpers like _genome/_short_reads that require a clean directory.
+        ref_dir = root / "_build" / "ref"
+        ref_dir.mkdir(parents=True)
+        (ref_dir / "ref.fa").write_bytes(b">chr1\nACGT\n")
+        if interrupted:
+            raise OSError("builder interrupted")
+        shutil.move(ref_dir / "ref.fa", root / "ref.fa")
+        shutil.rmtree(root / "_build")
+
+    args = (str(tmp_path).encode(), sys.executable, ("ref.fa",), build)
+    root = prepared_files(*args)
+    staging = root.with_name(f"{root.name}.staging")
+    assert not staging.exists()
+
+    # Simulate a half-built cache (no complete marker) plus a leftover staging
+    # directory from a hard-killed build.
+    shutil.rmtree(root)
+    (root / "_build" / "ref").mkdir(parents=True)
+    (root / "partial").write_bytes(b"half-built")
+    (staging / "_build" / "ref").mkdir(parents=True)
+    (staging / "stale").write_bytes(b"leftover")
+
+    recovered = prepared_files(*args)
+    assert recovered == root
+    assert (recovered / "ref.fa").read_bytes() == b">chr1\nACGT\n"
+    assert not staging.exists()
+    assert not (recovered / "_build").exists()
+    assert not (recovered / "partial").exists()
+    assert not (recovered / "stale").exists()
+
+    # A failed rebuild removes the half-built cache instead of publishing partial
+    # output, and the subsequent retry succeeds cleanly.
+    (root / "complete").unlink()
+    interrupted = True
+    with pytest.raises(OSError, match="interrupted"):
+        prepared_files(*args)
+    assert not root.exists()
+    assert not staging.exists()
+    interrupted = False
+    rebuilt = prepared_files(*args)
+    assert (rebuilt / "ref.fa").read_bytes() == b">chr1\nACGT\n"
+
+
 def test_761_complete_fixtures_remain_readable_while_a_builder_holds_the_lock(
     tmp_path,
 ):

@@ -83,7 +83,9 @@ def _prepared_genome(tmp_path, pairs=200, *, index_bwa=False, index_mem2=False):
 
     def build(root: Path) -> None:
         staging = root / "_build"
-        staging.mkdir(parents=True, exist_ok=True)
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
         ref, r1, r2 = _genome(staging, pairs=pairs)
         shutil.move(ref, root / "ref.fa")
         shutil.move(ref + ".fai", root / "ref.fa.fai")

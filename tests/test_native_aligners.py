@@ -520,14 +520,17 @@ def _prepared_short_reads(
         return reads
 
     def build(root: Path) -> None:
+        staging = root / "_build"
+        if staging.exists():
+            shutil.rmtree(staging)
         built = _short_reads(
-            root / "_build", pairs=pairs, duplicates=duplicates, comment=comment
+            staging, pairs=pairs, duplicates=duplicates, comment=comment
         )
         shutil.move(built.ref, root / "ref.fa")
         shutil.move(built.ref + ".fai", root / "ref.fa.fai")
         shutil.move(built.r1, root / "reads_R1.fq")
         shutil.move(built.r2, root / "reads_R2.fq")
-        shutil.rmtree(root / "_build")
+        shutil.rmtree(staging)
 
     key = f"short-reads:{pairs}:{duplicates}:{comment}".encode()
     names = ("ref.fa", "ref.fa.fai", "reads_R1.fq", "reads_R2.fq")
