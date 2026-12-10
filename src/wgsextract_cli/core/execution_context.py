@@ -78,11 +78,8 @@ def current() -> ExecutionContext:
 
 
 def online_only_key(path: PathInput) -> str:
-    """Name an approved file without resolving symlinks or collapsing ``..``.
-
-    A path discovered during execution must not match a different approved
-    spelling: a symlink followed by ``..`` can name a different file.
-    """
+    """How ``approved_online_only`` names a file: absolute, case-folded where
+    the platform is, without resolving links or collapsing ``..``."""
     return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
 
 

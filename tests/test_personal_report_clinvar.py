@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import jsonschema
 import pytest
 
 from tests.htslib_helpers import needs_tools
@@ -43,6 +42,12 @@ from tests.test_personal_report import (
     _touch as _touch,
 )
 from tests.test_personal_report import (
+    _validate_report as _validate_report,
+)
+from tests.test_personal_report import (
+    _vcf_on_1 as _vcf_on_1,
+)
+from tests.test_personal_report import (
     sample as sample,
 )
 from tests.test_personal_report import (
@@ -52,6 +57,99 @@ from wgsextract_cli import api
 from wgsextract_cli.core import gene_lists
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.config import settings
+
+
+@pytest.fixture(scope="module")
+def _clinvar_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("clinvar-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_normalized_resource_cache(
+    monkeypatch: pytest.MonkeyPatch, _clinvar_cache_dir: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+
+
+@pytest.fixture(scope="module")
+def _two_alts_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    from tests.htslib_helpers import reference_for_vcf
+
+    root = tmp_path_factory.mktemp("two-alts-res")
+    _, pos = _mid("MUTYH")
+    info = "".join(
+        f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
+        for tag in ("CLNSIG", "CLNDN", "GENEINFO")
+    )
+    clinvar = _bgzipped_vcf(
+        root / "clinvar.vcf.gz",
+        info,
+        [f"{p} {i} A {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+         for i, (p, alt) in enumerate([(pos, "C"), (pos, "G"), (pos + 5, "G")])],
+    )  # fmt: skip
+    reference = reference_for_vcf(root / "ref.fa.gz", clinvar)
+    return clinvar, reference
+
+
+@pytest.fixture(scope="module")
+def _mutyh_resources(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Path]:
+    from tests.htslib_helpers import reference_for_vcf
+
+    root = tmp_path_factory.mktemp("mutyh-res")
+    info = "".join(
+        f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
+        for tag in ("CLNSIG", "CLNDN", "GENEINFO")
+    )
+    clinvar = _vcf_on_1(
+        root / "clinvar.vcf.gz",
+        info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
+        [
+            f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+            for i, (pos, ref, alt) in enumerate(sorted(MUTYH_CALLS))
+        ],
+    )
+    reference = reference_for_vcf(root / "ref.fa.gz", clinvar)
+    return clinvar, reference
+
+
+@pytest.fixture(scope="module")
+def _phased_mutyh_runs(
+    tmp_path_factory: pytest.TempPathFactory,
+    _mutyh_resources: tuple[str, Path],
+    _clinvar_cache_dir: Path,
+) -> dict[str, tuple[str, Path]]:
+    clinvar, reference = _mutyh_resources
+    (first_pos, first_ref, first_alt), (pos, ref, alt) = MUTYH_CALLS
+    header = "".join(
+        f'##FORMAT=<ID={tag},Number={number},Type={kind},Description="{tag}">\n'
+        for tag, number, kind in (
+            ("GT", 1, "String"),
+            ("PS", 1, "Integer"),
+            ("DP", 1, "Integer"),
+            ("GQ", 1, "Integer"),
+            ("AD", "R", "Integer"),
+        )
+    )
+    runs: dict[str, tuple[str, Path]] = {}
+    root = tmp_path_factory.mktemp("phased-mutyh-runs")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CACHE_HOME", str(_clinvar_cache_dir))
+        for second in ("0|1", "1|0"):
+            case_dir = root / second.replace("|", "_")
+            case_dir.mkdir()
+            rows = [
+                f"{first_pos} . {first_ref} {first_alt} 50 PASS . GT:PS:DP:GQ:AD 0|1:45329439:30:99:15,15",
+                f"{pos} . {ref} {alt} 50 PASS . GT:PS:DP:GQ:AD {second}:45329439:30:99:15,15",
+            ]
+            vcf = _vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
+            results = case_dir / "clinvar"
+            code, log = _cli(
+                "vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                "--outdir", str(results), "--ref", str(reference),
+            )  # fmt: skip
+            assert code == 0, log
+            runs[second] = (vcf, results)
+    return runs
 
 
 def test_built_in_lists_match_the_cited_acmg_sf_tables():
@@ -187,7 +285,7 @@ def test_recessive_genes_count_calls_by_zygosity_for_carrier_status(
         (*_mid("BRCA2"), "Pathogenic", "BRCA2:675", "hom"),
     )
     report = pr.build_report(sample)
-    jsonschema.validate(json.loads(json.dumps(report)), pr.load_schema())
+    _validate_report(json.loads(json.dumps(report)))
     clinvar = report["sections"]["clinvar"]
     genes = {g["gene"]: g for g in clinvar["genes"]}
     assert genes["MUTYH"]["inheritance"] == "AR"
@@ -224,25 +322,15 @@ def test_recessive_genes_count_calls_by_zygosity_for_carrier_status(
         (["{pos} . A C,G 50 PASS . GT 0/1/2"], "possible_biallelic"),
     ],
 )  # fmt: skip
-def test_two_pathogenic_alts_of_one_call_are_biallelic(sample, calls, status):
-    from tests.htslib_helpers import reference_for_vcf
-
-    chrom, pos = _mid("MUTYH")
+def test_two_pathogenic_alts_of_one_call_are_biallelic(
+    sample, calls, status, _two_alts_resources
+):
+    _, pos = _mid("MUTYH")
     fields = {"pos": pos, "next": pos + 5}
     vcf = _bgzipped_vcf(
         sample / "calls.vcf.gz", "", [c.format(**fields) for c in calls]
     )
-    info = "".join(
-        f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
-        for tag in ("CLNSIG", "CLNDN", "GENEINFO")
-    )
-    clinvar = _bgzipped_vcf(
-        sample / "clinvar.vcf.gz",
-        info,
-        [f"{p} {i} A {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-         for i, (p, alt) in enumerate([(pos, "C"), (pos, "G"), (pos + 5, "G")])],
-    )  # fmt: skip
-    reference = reference_for_vcf(sample / "ref.fa.gz", vcf)
+    clinvar, reference = _two_alts_resources
     code, _ = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
                    "--outdir", str(sample), "--ref", str(reference))  # fmt: skip
     assert code == 0
@@ -265,16 +353,15 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(sample, calls, status):
     ],
 )
 def test_known_cis_and_trans_mutyh_calls_get_different_statuses(
-    tmp_path, second, status, phase, shown
+    tmp_path, second, status, phase, shown, _phased_mutyh_runs
 ):
     # Issue #840: both proven cis and proven trans MUTYH pairs showed
     # "Possible biallelic"; phasing in one PS block settles which it is.
-    (first_pos, first_ref, first_alt), (pos, ref, alt) = MUTYH_CALLS
     mutyh, page = _phased_mutyh_report(
         tmp_path,
-        [f"{first_pos} {first_ref} {first_alt} GT:PS 0|1:45329439",
-         f"{pos} {ref} {alt} GT:PS {second}:45329439"],
-    )  # fmt: skip
+        [],
+        cached_run=_phased_mutyh_runs[second],
+    )
     assert (mutyh["heterozygous"], mutyh["status"], mutyh["phase"]) == (
         2,
         status,
@@ -298,17 +385,16 @@ def test_known_cis_and_trans_mutyh_calls_get_different_statuses(
     ],
 )
 def test_known_phase_survives_reading_the_manifest_findings(
-    tmp_path, second, calls_from, status, phase
+    tmp_path, second, calls_from, status, phase, _phased_mutyh_runs
 ):
     # Issue #840: without the confidence table the report reads the calls'
     # phase sets from the run's manifest.
-    (first_pos, first_ref, first_alt), (pos, ref, alt) = MUTYH_CALLS
     mutyh, _ = _phased_mutyh_report(
         tmp_path,
-        [f"{first_pos} {first_ref} {first_alt} GT:PS 0|1:45329439",
-         f"{pos} {ref} {alt} GT:PS {second}:45329439"],
+        [],
         calls_from,
-    )  # fmt: skip
+        cached_run=_phased_mutyh_runs[second],
+    )
     assert (mutyh["status"], mutyh["phase"]) == (status, phase)
 
 
@@ -328,8 +414,17 @@ def test_known_phase_survives_reading_the_manifest_findings(
         (["45329439 T A,G GT:PS 0|1|2:100"], "unknown"),
     ],
 )  # fmt: skip
-def test_phase_that_is_not_known_stays_possible_biallelic(tmp_path, calls, phase):
-    mutyh, _ = _phased_mutyh_report(tmp_path, calls)
+def test_phase_that_is_not_known_stays_possible_biallelic(
+    tmp_path, calls, phase, _mutyh_resources
+):
+    clinvar, reference = _mutyh_resources
+    use_shared_clinvar = all("," not in c.split()[2] for c in calls)
+    mutyh, _ = _phased_mutyh_report(
+        tmp_path,
+        calls,
+        reference=reference,
+        clinvar_file=clinvar if use_shared_clinvar else None,
+    )
     assert (mutyh["status"], mutyh["phase"]) == ("possible_biallelic", phase)
     assert "phase is unknown" in mutyh["status_text"]
 
@@ -446,7 +541,7 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
     report = json.loads(
         (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
     )
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
     clinvar = report["sections"]["clinvar"]
     assert [f["gene"] for f in clinvar["findings"]] == ["MUTYH"]
     assert clinvar["title"].endswith("in my_panel.bed genes")

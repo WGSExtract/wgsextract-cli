@@ -16,6 +16,9 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_access,
+)
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.table_writer import provenance, write_table
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
@@ -49,7 +52,11 @@ def _tables(
         )
     library = {cat.source: path for path, cat in gnomad_sv.tables_for(root, build)}
     chosen = [given[s] or library.get(s) for s in gnomad_sv.SOURCES]
-    tables = [svf.SitesTable(os.fspath(path)) for path in chosen if path]
+    tables = [
+        svf.SitesTable(require_annotation_access(os.fspath(path)))
+        for path in chosen
+        if path
+    ]
     for table in tables:
         if build and table.build and table.build != build:
             raise UsageError(

@@ -348,7 +348,7 @@ def test_full_size_bam_uses_real_lengths_and_skips_reference(
         seen.update(chroms=chroms, sample=provider(0, 0, 8), threads=threads)
 
     monkeypatch.setattr(fake_data, "_create_fast_fake_bam", capture)
-    monkeypatch.setattr(fake_data, "run_command", lambda *a, **k: None)
+    monkeypatch.setattr(fake_data, "run_sam_index", lambda *a, **k: None)
     _generate(
         tmp_path, monkeypatch, full_size=True, coverage=0.01, build=build, types=["bam"]
     )

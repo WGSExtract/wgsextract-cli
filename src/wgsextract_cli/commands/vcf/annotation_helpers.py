@@ -25,6 +25,9 @@ from wgsextract_cli.core.paths import (
     expand_path,
     file_generation,
 )
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_access,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import (
@@ -80,8 +83,8 @@ def resource(params: _VcfFileParams, field: str, default: str | None) -> str | N
     config.toml setting), which must exist, else the library's."""
     given = getattr(params, field)
     if not given:
-        return default
-    path = expand_path(given)
+        return require_annotation_access(default) if default else None
+    path = require_annotation_access(expand_path(given))
     if not Path(path).is_file():
         spec = next(f for f in param_fields(type(params)) if f.name == field)
         key = (
@@ -111,7 +114,7 @@ def require_annotation_file(
         verify_indexed_download,
     )
 
-    verify_indexed_download(Path(file_path))
+    verify_indexed_download(Path(require_annotation_access(file_path)))
     resource_releases.record(resource_id, file_path)
     return str(file_path)
 

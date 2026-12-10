@@ -272,11 +272,13 @@ def inspect_submission(
         )
     for unlisted in submission.unconfirmed_references:
         # Admission refuses this job until it is approved with the digest.
+        annotation = unlisted in submission.unconfirmed_annotations
+        ref_field = "input_ref" if name == "reads/realign" else "ref"
         diagnostics.append(
             diagnostic(
                 "reference_unconfirmed",
-                "input_ref" if name == "reads/realign" else "ref",
-                reference_unconfirmed_message(unlisted),
+                "ann_vcf" if annotation else ref_field,
+                reference_unconfirmed_message(unlisted, annotation=annotation),
                 severity="warning",
                 path=unlisted,
             )

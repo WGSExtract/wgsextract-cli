@@ -9,17 +9,52 @@ import subprocess
 import sys
 import time
 from contextlib import suppress
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
-from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import contig_calling
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    from wgsextract_cli.cli.parser import build_parser
+
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    from wgsextract_cli.cli.parser import parse_args
+
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
+
+def _read_vcf_parts(path: str | Path) -> tuple[list[str], str]:
+    headers: list[str] = []
+    body: list[str] = []
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            if line.startswith("#"):
+                headers.append(line.rstrip("\n"))
+            else:
+                body.append(line)
+    return headers, "".join(body)
+
+
+def _read_vcf_body(path: str | Path) -> str:
+    return _read_vcf_parts(path)[1]
 
 
 @pytest.fixture(scope="module")
@@ -27,18 +62,20 @@ def multicontig_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, s
     root = tmp_path_factory.mktemp("contig calls")
     rng = random.Random(11)
     contigs = ["chr20", "chr21", "empty", "chrX", "chrY", "chrM", "HLA-A*01:01:01:01"]
-    sequences = {
-        contig: "".join(rng.choice("ACGT") for _ in range(1000)) for contig in contigs
-    }
+    sequences = {contig: "".join(rng.choices("ACGT", k=1000)) for contig in contigs}
     sequences = {name: seq[:499] + "A" + seq[500:] for name, seq in sequences.items()}
     sequences = {
         name: seq[:698] + "ACGTCA" + seq[704:] for name, seq in sequences.items()
     }
+    # Give chr20 100 kb so 3-worker calling groups the 6 populated contigs into
+    # 3 jobs (1 large + 2 small batches) instead of 6 single-contig pipelines,
+    # keeping all 3 workers active and every contig/batch path exercised.
+    sequences["chr20"] += "A" * 99_000
     ref = write_fasta(
         root / "reference.fa", {**sequences, "reference_only": "A" * 1000}
     )
     lines = ["@HD\tVN:1.6\tSO:coordinate"]
-    lines += [f"@SQ\tSN:{name}\tLN:1000" for name in contigs]
+    lines += [f"@SQ\tSN:{name}\tLN:{len(sequences[name])}" for name in contigs]
     lines += ["@RG\tID:reads\tSM:sample"]
     for chrom, seq in sequences.items():
         if chrom == "empty":
@@ -250,13 +287,67 @@ def _female(sample: tuple[str, str], root: Path) -> tuple[str, str]:
     return sam_to_bam(kept, root / "female.bam"), ref
 
 
+@pytest.fixture(scope="module")
+def _parallel_match_inputs(
+    multicontig_sample: tuple[str, str], tmp_path_factory: pytest.TempPathFactory
+) -> dict[tuple[str, str], tuple[str, str]]:
+    root = tmp_path_factory.mktemp("parallel-match-inputs")
+    male_bam, ref = multicontig_sample
+    female_dir = root / "female"
+    female_dir.mkdir()
+    female_bam, _ = _female(multicontig_sample, female_dir)
+    run_wgsextract("sample", "set", "--input", female_bam, "--sex", "Female")
+
+    inputs: dict[tuple[str, str], tuple[str, str]] = {
+        ("Male", "bam"): (male_bam, ref),
+        ("Female", "bam"): (female_bam, ref),
+    }
+    for sex, bam in (("Male", male_bam), ("Female", female_bam)):
+        cram_dir = root / f"{sex.lower()}-cram"
+        cram_dir.mkdir()
+        cram = str(cram_dir / "sample.cram")
+        run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
+        run_command(["samtools", "index", cram])
+        run_wgsextract("sample", "set", "--input", cram, "--sex", sex)
+        inputs[(sex, "cram")] = (cram, ref)
+    return inputs
+
+
+@pytest.fixture(scope="module")
+def _serial_match_baselines(
+    _parallel_match_inputs: dict[tuple[str, str], tuple[str, str]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[tuple[str, str, str], tuple[str, list[str]]]:
+    root = tmp_path_factory.mktemp("serial-match-baselines")
+    relevant = ("#CHROM", "##contig=", "##INFO=", "##FORMAT=")
+    cache_map: dict[tuple[str, str, str], tuple[str, list[str]]] = {}
+
+    class _BaselineLookup(dict[tuple[str, str, str], tuple[str, list[str]]]):
+        def __missing__(self, key: tuple[str, str, str]) -> tuple[str, list[str]]:
+            sex, kind, baq_flag = key
+            serial = _call(
+                _parallel_match_inputs[(sex, "bam")],
+                root / f"{sex}_{kind}_{baq_flag.lstrip('-')}",
+                kind,
+                1,
+                baq_flag,
+            )
+            headers, body = _read_vcf_parts(serial)
+            value = (body, [line for line in headers if line.startswith(relevant)])
+            self[key] = value
+            return value
+
+    return _BaselineLookup(cache_map)
+
+
 @needs_htslib
 @pytest.mark.parametrize("kind", ["snp", "indel"])
 @pytest.mark.parametrize("sex", ["Male", "Female"])
 @pytest.mark.parametrize("fmt", ["bam", "cram"])
 @pytest.mark.parametrize("baq_flag", ["--no-baq", "--baq"])
 def test_parallel_calls_match_serial_body_and_headers(
-    multicontig_sample: tuple[str, str],
+    _parallel_match_inputs: dict[tuple[str, str], tuple[str, str]],
+    _serial_match_baselines: dict[tuple[str, str, str], tuple[str, list[str]]],
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     sex: str,
@@ -265,32 +356,16 @@ def test_parallel_calls_match_serial_body_and_headers(
     baq_flag: str,
 ) -> None:
     caplog.set_level(logging.INFO)
-    sample = multicontig_sample
-    if sex == "Female":
-        sample = _female(sample, tmp_path)
-    bam, ref = sample
-    if fmt == "cram":
-        cram = str(tmp_path / "sample.cram")
-        run_command(["samtools", "view", "-C", "-T", ref, "-o", cram, bam])
-        run_command(["samtools", "index", cram])
-        bam = cram
-    run_wgsextract("sample", "set", "--input", bam, "--sex", sex)
-    serial = _call((bam, ref), tmp_path / "serial", kind, 1, baq_flag)
+    bam, ref = _parallel_match_inputs[(sex, fmt)]
+    serial_body, serial_headers = _serial_match_baselines[(sex, kind, baq_flag)]
     parallel = _call((bam, ref), tmp_path / "parallel", kind, 3, "--parallel", baq_flag)
-    bodies = [
-        run_command(["bcftools", "view", "-H", path], capture_output=True).stdout
-        for path in (serial, parallel)
-    ]
-    assert bodies[0] == bodies[1]
-    assert "chr20\t" in bodies[0] and "HLA-A*01:01:01:01\t" in bodies[0]
-    assert ("chrY\t" in bodies[0]) == (sex == "Male")
-    headers = [
-        run_command(["bcftools", "view", "-h", path], capture_output=True).stdout
-        for path in (serial, parallel)
-    ]
+    parallel_headers_all, parallel_body = _read_vcf_parts(parallel)
+    assert serial_body == parallel_body
+    assert "chr20\t" in serial_body and "HLA-A*01:01:01:01\t" in serial_body
+    assert ("chrY\t" in serial_body) == (sex == "Male")
     relevant = ("#CHROM", "##contig=", "##INFO=", "##FORMAT=")
-    assert [line for line in headers[0].splitlines() if line.startswith(relevant)] == [
-        line for line in headers[1].splitlines() if line.startswith(relevant)
+    assert serial_headers == [
+        line for line in parallel_headers_all if line.startswith(relevant)
     ]
     assert Path(parallel + ".tbi").is_file()
     assert not list((tmp_path / "parallel").glob(".wgse_call_*"))
@@ -333,9 +408,7 @@ def _bodies(
             call_args=["--ploidy", "2", "-P", "0"], indels=indels,
             contigs=contig_calling.calling_contigs(bam, ref, threads, None, True),
         )  # fmt: skip
-        bodies.append(
-            run_command(["bcftools", "view", "-H", output], capture_output=True).stdout
-        )
+        bodies.append(_read_vcf_body(output))
     assert not list(tmp_path.glob(".wgse_call_*"))
     return bodies
 
@@ -370,16 +443,25 @@ def _deep_patches(
     lines += [f"@SQ\tSN:{name}\tLN:{length}" for name in sequences]
     lines += [f"@RG\tID:{i}\tSM:sample{i}" for i in range(samples)]
     for chrom, seq in sequences.items():
-        snps = set(range(500, length, 1_000)) | {p + 450 for p in patches[chrom]}
-        reads = [(start, 100) for start in range(1, length - 99, 10)]
+        lead_in_snps = {p - 2_000 for p in patches[chrom] if p >= 2_500}
+        trailing_snps = {p + 1_500 for p in patches[chrom] if p + 1_600 < length}
+        snps = {500} | lead_in_snps | trailing_snps | {p + 450 for p in patches[chrom]}
+        # Focused shallow coverage over the deletion (300), chrB/general SNP
+        # (500), undrawn SNPs inside each replay window's lead-in, and a
+        # trailing SNP after each patch so splice emits pending records before
+        # later worker records.
+        reads = [(start, 100) for start in range(215, 290, 4)]
+        reads += [(start, 100) for start in range(420, 505, 5)]
+        for snp in sorted(lead_in_snps | trailing_snps):
+            reads += [(start, 100) for start in range(snp - 80, snp + 5, 5)]
         reads += [
             (start, 300)
             for patch in patches[chrom]
             for start in range(patch, patch + 600)
         ]
         if long_reads and chrom == "chrA":
-            reads += [(start, 300) for start in range(2_000, 2_300)]
-            reads += [(start, 50_000) for start in range(2_250, 2_300)]
+            reads += [(start, 300) for start in range(23_750, 24_050)]
+            reads += [(start, 22_000) for start in range(24_000, 24_050)]
         for name, (start, size) in enumerate(sorted(reads)):
             bases = list(seq[start - 1 : start - 1 + size])
             cigar = f"{size}M"
@@ -391,7 +473,11 @@ def _deep_patches(
                 left = 300 - start + 1
                 bases = list(seq[start - 1 : 300] + seq[302 : start + 101])
                 cigar = f"{left}M2D{100 - left}M"
-            quals = "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
+            quals = (
+                "I" * len(bases)
+                if size > 1_000
+                else "".join(chr(33 + rng.randint(15, 40)) for _ in bases)
+            )
             lines.append(
                 f"r{chrom}{name}\t0\t{chrom}\t{start}\t60\t{cigar}\t*\t0\t0"
                 f"\t{''.join(bases)}\t{quals}\tRG:Z:{name % samples}"
@@ -402,6 +488,13 @@ def _deep_patches(
 @pytest.fixture(scope="module")
 def deep_patches_sample(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     return _deep_patches(tmp_path_factory.mktemp("deep patches"))
+
+
+@pytest.fixture(scope="module")
+def two_sample_deep_patches(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str]:
+    return _deep_patches(tmp_path_factory.mktemp("two-sample deep"), samples=2)
 
 
 @needs_htslib
@@ -441,13 +534,15 @@ def test_reads_longer_than_the_lead_in_fall_back_to_whole_contigs(
 @needs_htslib
 @pytest.mark.parametrize("indels", [False, True])
 def test_several_samples_are_called_in_one_stream(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, indels: bool
+    two_sample_deep_patches: tuple[str, str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    indels: bool,
 ) -> None:
     # With several samples, indel calls draw too and gVCF bands hide deep
     # columns, so --parallel calls them serially.
     caplog.set_level(logging.INFO)
-    sample = _deep_patches(tmp_path, samples=2)
-    serial, parallel = _bodies(sample, tmp_path, indels=indels)
+    serial, parallel = _bodies(two_sample_deep_patches, tmp_path, indels=indels)
     assert serial == parallel
     assert ("chrA\t299\t" if indels else "chrC\t15450\t") in serial
     assert "Calling serially: with several samples" in caplog.text
@@ -456,29 +551,35 @@ def test_several_samples_are_called_in_one_stream(
 
 @pytest.fixture(scope="module")
 def decoy_heavy(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
-    """A 120 kb contig, 40 small read-bearing contigs (two with 300-read deep
+    """A large contig, 40 small read-bearing contigs (two with 300-read deep
     patches) and 3,000 empty 1 kb decoys, like hs38DH's header."""
     root = tmp_path_factory.mktemp("decoy-calls")
     rng = random.Random(3)
-    lengths = {"chrBig": 120_000}
+    lengths = {"chrBig": 1_500_000}
     lengths |= {f"chrUn_{i}": 1_500 for i in range(40)}
     lengths |= {f"chrUn_{i}_decoy": 1_000 for i in range(3_000)}
     sequences = {
-        name: "".join(rng.choice("ACGT") for _ in range(length))
+        name: (
+            "A" * length
+            if name.endswith("_decoy")
+            else "".join(rng.choices("ACGT", k=min(length, 2_000)))
+            + "A" * max(0, length - 2_000)
+        )
         for name, length in lengths.items()
     }
     ref = write_fasta(root / "reference.fa", sequences)
     lines = ["@HD\tVN:1.6\tSO:coordinate"]
     lines += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in lengths.items()]
     lines += ["@RG\tID:reads\tSM:sample"]
-    for chrom, length in lengths.items():
+    for chrom in lengths:
         if chrom.endswith("_decoy"):
             continue
         seq = sequences[chrom]
-        reads = [(start, 100) for start in range(1, length - 99, 10)]
+        reads = [(start, 100) for start in range(215, 290, 5)]
+        reads += [(start, 100) for start in range(370, 460, 5)]
         if chrom in {"chrUn_3", "chrUn_17"}:
             reads += [(start, 300) for start in range(400, 1_000)]
-        snps = range(450, length, 500)
+        snps = {450, 950}
         for name, (start, size) in enumerate(sorted(reads)):
             bases = list(seq[start - 1 : start - 1 + size])
             cigar = f"{size}M"

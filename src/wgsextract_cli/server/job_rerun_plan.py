@@ -108,6 +108,7 @@ def _check_online_only(
     require_online_only_approval(
         tuple(path for _, path in inputs.entries),
         inputs.unconfirmed_references,
+        unconfirmed_annotations=inputs.unconfirmed_annotations,
         allow_online_only=allow_online_only,
         digest=digest,
     )
