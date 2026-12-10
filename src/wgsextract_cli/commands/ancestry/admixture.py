@@ -83,7 +83,6 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
     is_vcf_path,
-    resolve_reference,
     vcf_header_chromosomes,
     verify_paths_exist,
 )
@@ -573,10 +572,16 @@ def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
     # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
-    fasta = resolve_reference(
-        expand_path(ref) if ref else None, calculate_bam_md5(path), path
+    # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
+    given = expand_path(ref) if ref else None
+    library = ReferenceLibrary(
+        given,
+        calculate_bam_md5(path),
+        skip_full_search=True,
+        input_path=path,
+        verify_download=False,
     )
-    found = genotype_qc.target_depths(path, str(outdir), fasta or None)
+    found = genotype_qc.target_depths(path, str(outdir), library.fasta or given)
     return bool(
         found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
     )
