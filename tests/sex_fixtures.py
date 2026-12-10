@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from wgsextract_cli.core.dependencies import get_tool_path
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import popen, run_command
 
 _LENGTHS = {
     "GRCh37": {"7": 159345973, "19": 58617616, "X": 155270560, "Y": 59373566},
@@ -71,7 +71,7 @@ def _stream_sorted_alignment(
         if cram
         else [samtools, "view", "-b", "-@", "2", "-o", str(output), "-"]
     )
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
     try:
         proc.stdin.write(("\n".join(_header(build)) + "\n").encode("ascii"))
