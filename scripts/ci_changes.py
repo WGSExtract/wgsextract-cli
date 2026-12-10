@@ -47,6 +47,7 @@ SITE_SCRIPTS = (
     "scripts/build_site.py",
     "scripts/build_docs_html.py",
     "scripts/build_mockup_previews.py",
+    "scripts/update_site_release.py",
     "gui/scripts/build_site.py",
     *SITE_SOURCE_VALIDATORS,
 )
