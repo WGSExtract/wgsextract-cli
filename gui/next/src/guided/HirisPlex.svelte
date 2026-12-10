@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
   import { watchJob, type Person } from "../library.ts";
   import { message } from "../locale.ts";
@@ -10,6 +9,8 @@
   import { newJobId } from "../tools/api.ts";
   import { choiceLabel } from "../tools/choice-labels.ts";
   import { sourcePath } from "../tools/context.ts";
+  import type { InputSchema } from "../tools/schema.ts";
+  import AllOptions from "./AllOptions.svelte";
   import { readJob } from "./convert-jobs.ts";
   import { isDfasta } from "./dna-test.ts";
   import HirisPlexCoverage from "./HirisPlexCoverage.svelte";
@@ -25,7 +26,7 @@
     type HirisPlexAttempt,
     type HirisPlexSubmission,
   } from "./hirisplex-s.ts";
-  import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
+  import { jobLink, localPath, operationSchema, RequestError, startOperation } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
   import { usePreflight } from "./preflight.svelte.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
@@ -34,7 +35,6 @@
 
   let {
     header,
-    allOptions,
     person,
     fileId,
     installed,
@@ -42,7 +42,6 @@
     submissions,
   }: {
     header: TaskHeading;
-    allOptions: Snippet<[Snippet]>;
     person?: Person;
     fileId?: string;
     installed: boolean;
@@ -74,7 +73,9 @@
   let build = $state("");
   let sample = $state("");
   let minDepth = $state("");
-  const params = $derived(hirisplexRequest(input, { outdir, ref, build, sample, minDepth }));
+  let schema = $state.raw<InputSchema>();
+  const fields = $derived(schema?.properties);
+  const params = $derived(hirisplexRequest(schema, input, { outdir, ref, build, sample, minDepth }));
   const submissionKey = $derived(JSON.stringify([person?.id, input]));
   const submission = $derived(submissions.get(submissionKey));
   const locked = $derived(
@@ -116,9 +117,12 @@
     if (check < 0) return;
     const controller = new AbortController();
     availability = "checking";
-    void offersOperation(hirisplexOp, controller.signal)
-      .then((offered) => {
-        if (!controller.signal.aborted) availability = offered ? "ready" : "missing";
+    void operationSchema(hirisplexOp, controller.signal)
+      .then((description) => {
+        if (!controller.signal.aborted) {
+          schema = description;
+          availability = description ? "ready" : "missing";
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) availability = "error";
@@ -242,29 +246,33 @@
   {/if}
 
   <form onsubmit={start}>
-    {#snippet fields()}
+    <AllOptions>
       <fieldset class="guided-fields" disabled={locked}>
         <legend class="visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
-        <label>
-          {message("next.data.recipe.output-folder")}
-          <input
-            type="text"
-            bind:value={outdir}
-            placeholder={message("next.ui.guided.convert.server-default")}
-            spellcheck="false"
-            aria-invalid={Boolean(outdir.trim() && !localPath(outdir))}
-          />
-        </label>
-        <label>
-          {message("next.ui.routes.reference.genome-build")}
-          <select bind:value={build}>
-            <option value="">{message("next.data.recipe.use-detected-build")}</option>
-            {#each hirisplexBuilds as assembly (assembly)}<option value={assembly}>
-                {choiceLabel(assembly)}
-              </option>{/each}
-          </select>
-        </label>
-        {#if alignment}
+        {#if fields?.outdir}
+          <label>
+            {message("next.data.recipe.output-folder")}
+            <input
+              type="text"
+              bind:value={outdir}
+              placeholder={message("next.ui.guided.convert.server-default")}
+              spellcheck="false"
+              aria-invalid={Boolean(outdir.trim() && !localPath(outdir))}
+            />
+          </label>
+        {/if}
+        {#if fields?.build}
+          <label>
+            {message("next.ui.routes.reference.genome-build")}
+            <select bind:value={build}>
+              <option value="">{message("next.data.recipe.use-detected-build")}</option>
+              {#each hirisplexBuilds as assembly (assembly)}<option value={assembly}>
+                  {choiceLabel(assembly)}
+                </option>{/each}
+            </select>
+          </label>
+        {/if}
+        {#if alignment && fields?.ref}
           <label>
             {message("next.data.recipe.reference-fasta")}
             <input
@@ -276,7 +284,7 @@
             />
           </label>
         {/if}
-        {#if variants}
+        {#if variants && fields?.sample}
           <label>
             {message("next.data.recipe.vcf-sample")}
             <input
@@ -290,7 +298,7 @@
             <a href="/next/jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
           </p>
         {/if}
-        {#if alignment || variants}
+        {#if (alignment || variants) && fields?.min_dp}
           <label>
             {message("next.guided.hirisplex.minReads")}
             <input
@@ -307,8 +315,7 @@
           <p class="guided-note">{message("next.guided.hirisplex.minReadsHelp")}</p>
         {/if}
       </fieldset>
-    {/snippet}
-    {@render allOptions(fields)}
+    </AllOptions>
 
     {#if submission?.state === "uncertain"}
       <div>

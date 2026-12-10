@@ -1,7 +1,7 @@
 import type { Snippet } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { AncestryRun } from "../guided/ancestry-jobs.ts";
-import type { ConvertSubmission, JobStatus } from "../guided/convert-jobs.ts";
+import type { ConvertSubmission, TrackConversion } from "../guided/convert-jobs.ts";
 import type { DnaSubmission } from "../guided/dna-test.ts";
 import type { HirisPlexSubmission } from "../guided/hirisplex-s.ts";
 import type { FollowUp } from "../guided/verification.ts";
@@ -22,7 +22,7 @@ export function createGuidedState() {
 }
 
 export type GuidedState = ReturnType<typeof createGuidedState> & {
-  trackConversion: (key: string, id: string, status?: JobStatus) => void;
+  trackConversion: TrackConversion;
   api: JobsApi;
   demo: boolean;
   installed: boolean;

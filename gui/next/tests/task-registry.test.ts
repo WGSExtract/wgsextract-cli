@@ -14,7 +14,16 @@ import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
-import { conversions } from "../src/guided/convert.ts";
+import { conversionJobParams } from "../src/guided/convert-jobs.ts";
+import { conversions, convertRequest } from "../src/guided/convert.ts";
+import { dnaRequest } from "../src/guided/dna-test.ts";
+import {
+  ancestryControls,
+  collectGuidedOptions,
+  conversionControls,
+  microarrayControls,
+  remainingOptionFields,
+} from "../src/guided/guided-options.ts";
 
 const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
 
@@ -84,6 +93,95 @@ test("#2301: the full forms for the graduated guided tasks keep every task field
       `${op}: a task option was lost from the full form`
     );
   }
+});
+
+test("#2301: inline guided options cover the schema without duplicating a curated field", () => {
+  const api = apiSchema();
+  const ancestry = taskById("haplogroups");
+  assert.ok(ancestry);
+  const cases = [
+    { op: "microarray", curated: microarrayControls },
+    ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
+    ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
+    { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
+  ];
+  const managed = new Set(["network", "allow_large_download", "download"]);
+  for (const { op, curated } of cases) {
+    const entry = api[op];
+    const tool = toolForOp(op);
+    assert.ok(entry && tool, op);
+    const options = remainingOptionFields(
+      { properties: entry.fields, required: entry.required },
+      op,
+      tool.slug,
+      curated
+    );
+    assert.deepEqual(
+      [...curated, ...options.map(({ name }) => name)].sort(),
+      Object.keys(entry.fields)
+        .filter((name) => !managed.has(name))
+        .sort(),
+      op
+    );
+  }
+});
+
+test("guided Convert and Microarray payloads use only fields in the CLI catalog", () => {
+  const api = apiSchema();
+  for (const { op, for: source } of conversions) {
+    const inputs = [];
+    if (source !== "CRAM") inputs.push("/fixture/source.bam");
+    if (source !== "BAM") inputs.push("/fixture/source.cram");
+    if (op === "bam/to-ubam") inputs.push("/fixture/source.fq.gz");
+    for (const input of inputs) {
+      const request = convertRequest({
+        input,
+        op,
+        reference: "/fixture/ref.fa",
+        outdir: "/fixture/results",
+        version: "3.1",
+        threads: 4,
+        percent: 10,
+      });
+      assert.ok(request, `${op}: ${input}`);
+      const params = conversionJobParams(op, request, "one");
+      assert.deepEqual(
+        Object.keys(params).filter((key) => !Object.hasOwn(api[op].fields, key)),
+        [],
+        op
+      );
+    }
+  }
+
+  const params = dnaRequest({
+    input: "/fixture/source.vcf.gz",
+    selected: ["all", "aadr_ho"],
+    strand: "keep",
+    quality: 20,
+    depth: 10,
+    reasons: true,
+    sample: "sample",
+    reference: "/fixture/ref.fa",
+    aadrSampleId: "sample",
+    aadrSex: "M",
+  });
+  assert.ok(params);
+  assert.deepEqual(
+    Object.keys(params).filter((key) => !Object.hasOwn(api.microarray.fields, key)),
+    []
+  );
+});
+
+test("guided option drafts use schema types and do not accept a nonlocal path", () => {
+  const schema = {
+    properties: { threads: { type: "integer", minimum: 1 }, outdir: { type: "string", format: "path" } },
+  };
+  const valid = collectGuidedOptions(schema, "microarray", { threads: "4", outdir: "/fixture/results" });
+  assert.equal(valid.params.threads, 4);
+  assert.equal(valid.params.outdir, "/fixture/results");
+  assert.deepEqual(valid.errors, {});
+  const invalid = collectGuidedOptions(schema, "microarray", { threads: "0", outdir: "https://example.invalid/" });
+  assert.deepEqual(Object.keys(invalid.errors).sort(), ["outdir", "threads"]);
 });
 
 test("#2301: expert actions and capabilities that were CLI-only have tasks", () => {

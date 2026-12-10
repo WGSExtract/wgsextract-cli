@@ -13,7 +13,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wgsextract-cli"
-version = "0.16.0"
+version = "0.16.1"
 description = "A modern, standalone Command-Line Interface for WGS Extract."
 readme = "README.md"
 requires-python = ">=3.10"

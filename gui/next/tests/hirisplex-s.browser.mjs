@@ -96,14 +96,19 @@ test(
     const create = main.getByRole("button", { name: "Create CSV", exact: true });
     const options = main.getByText("All options", { exact: true });
     await create.click({ trial: true });
+    assert.deepEqual(estimates.at(-1), { input: source, network: "off" });
     await assertMainFits(page);
     await options.click();
     assert.equal(await main.getByRole("region", { name: "Source file", exact: true }).count(), 1);
     assert.equal(await create.count(), 1);
     await main.getByRole("textbox", { name: "Output folder" }).fill("/data/exports");
     await main.getByRole("combobox", { name: "Genome Build" }).selectOption({ label: "T2T CHM13 v2.0" });
-    await main.getByRole("spinbutton", { name: "Minimum reads per marker" }).fill("12");
+    const minReads = main.getByRole("spinbutton", { name: "Minimum reads per marker" });
+    await minReads.fill("12");
+    assert.equal(await main.getByRole("textbox", { name: "Reference FASTA" }).count(), 0);
     await assertMainFits(page);
+    await options.click();
+    await minReads.waitFor({ state: "hidden" });
     await create.click();
 
     const payload = { input: source, network: "off", outdir: "/data/exports", build: "CHM13v2.0", min_dp: 12 };
@@ -145,7 +150,16 @@ test("HIrisPlex-S retries the original submission only after unknown_job", { tim
   const attempts = [];
   await page.route(`${url}/v1/ops/${op}`, (route) => {
     const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: { op, params: { properties: {} } } });
+    if (request.method() === "GET")
+      return route.fulfill({
+        json: {
+          op,
+          params: {
+            properties: { input: { type: "string" }, outdir: { type: "string" }, network: { type: "string" } },
+            required: ["input"],
+          },
+        },
+      });
     const id = request.headers()["x-wgse-job-id"];
     attempts.push({ id, params: request.postDataJSON() });
     if (attempts.length === 1) return route.abort();

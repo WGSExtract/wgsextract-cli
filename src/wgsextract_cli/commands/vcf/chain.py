@@ -27,6 +27,9 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path, same_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_fingerprint_access,
+)
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import (
@@ -207,9 +210,12 @@ def _annotation_step(
     output: str,
     lib: ReferenceLibrary,
 ) -> Step:
+    data = dataset(ann, lib)
+    if data and ann not in {"vep", "regulatory"}:
+        require_annotation_fingerprint_access(data)
     inputs: dict[str, str | None] = {
         "vcf": source,
-        "data": dataset(ann, lib),
+        "data": data,
         "reference": lib.fasta,
     }
     if lib.fasta:
@@ -217,7 +223,10 @@ def _annotation_step(
             if Path(lib.fasta + ext).is_file():
                 inputs[ext[1:]] = lib.fasta + ext
     if ann == "cadd":
-        inputs["indel_data"] = lib.cadd_indel_file
+        indel_data = lib.cadd_indel_file
+        if indel_data:
+            require_annotation_fingerprint_access(indel_data)
+        inputs["indel_data"] = indel_data
     settings: dict[str, object] = {"wgsextract": __version__}
     tools = ["bcftools", "bgzip", "tabix"]
     if ann == "regulatory":

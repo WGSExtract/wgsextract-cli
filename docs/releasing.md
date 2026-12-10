@@ -70,9 +70,10 @@ publishes only after preflight passes.
 
 3. **Open a PR** titled `Release X.Y.Z` and merge it once CI is green.
 
-   On the merge, `release.yml` runs lint, type checks, tests and the package
-   smoke test on the merge commit. It then creates the protected `vX.Y.Z` tag
-   to pin the exact candidate while main keeps moving.
+   On the merge, `release.yml` checks version parity, lint, type checks and the
+   package smoke test on the merge commit, then creates the protected `vX.Y.Z`
+   tag to pin the exact candidate while main keeps moving (`preflight` runs the
+   full Linux suite via `ubuntu_ci.yml` in parallel with the other OS gates).
 
    To use the MacBook certification host for a manual Release dispatch, certify
    the existing tag before dispatching `release.yml` from `main`. In a clean
@@ -139,7 +140,7 @@ publishes only after preflight passes.
    Release verifies that the smoke attempt has not changed and rechecks the
    local statuses it relied on. If GitHub confirms that the only unsuccessful
    job in a macOS gate was cancelled before a hosted runner was assigned, Release
-   retries that job once in the same run. The preflight controller has a
+   retries that job up to three times in the same run. The preflight controller has a
    six-hour limit.
 
    A preflight reuses any gate that already passed as a dispatch of the exact

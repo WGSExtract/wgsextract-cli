@@ -1,6 +1,7 @@
 import { isStringArray } from "../json.ts";
 import type { SubmissionOrigin } from "../jobs/origin.ts";
 import type { TerminalJobStatus } from "../library.ts";
+import { collectParams, type InputSchema } from "../tools/schema.ts";
 import { acceptsDna, isVcf } from "./dna-test.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
@@ -30,26 +31,34 @@ type ExportOptions = {
 };
 
 export function hirisplexRequest(
+  schema: InputSchema | undefined,
   input: string,
   { outdir, ref, build, sample, minDepth }: ExportOptions
 ): Parameters | undefined {
-  if (!localPath(input) || !acceptsHirisPlex(input) || (outdir.trim() && !localPath(outdir))) return;
+  if (!schema || !localPath(input) || !acceptsHirisPlex(input)) return;
+  const { properties } = schema;
   const alignment = hirisplexAlignment(input);
   const variants = hirisplexVcf(input);
-  if (alignment && ref.trim() && !localPath(ref)) return;
-  if (build && !hirisplexBuilds.some((value) => value === build)) return;
-  const depth = minDepth.trim();
-  if ((alignment || variants) && depth && (!/^\d+$/.test(depth) || !Number.isSafeInteger(Number(depth)))) return;
-  if (alignment && Number(depth) > 250) return;
-  return {
-    input: input.trim(),
-    network: "off",
-    ...(outdir.trim() ? { outdir: outdir.trim() } : {}),
-    ...(alignment && ref.trim() ? { ref: ref.trim() } : {}),
-    ...(build ? { build } : {}),
-    ...(variants && sample.trim() ? { sample: sample.trim() } : {}),
-    ...((alignment || variants) && depth ? { min_dp: Number(depth) } : {}),
-  };
+  if (properties.outdir && outdir.trim() && !localPath(outdir)) return;
+  if (properties.ref && alignment && ref.trim() && !localPath(ref)) return;
+  if (properties.build && build && !hirisplexBuilds.some((value) => value === build)) return;
+  const depth = properties.min_dp && (alignment || variants) ? minDepth.trim() : "";
+  if (depth && (!/^\d+$/.test(depth) || (alignment && Number(depth) > 250))) return;
+  const { params, errors } = collectParams(
+    schema,
+    {
+      input: input.trim(),
+      network: "off",
+      outdir: outdir.trim(),
+      build,
+      ref: alignment ? ref.trim() : "",
+      sample: variants ? sample.trim() : "",
+      min_dp: depth,
+    },
+    hirisplexOp
+  );
+  if (Object.keys(errors).length || typeof params.input !== "string" || params.network !== "off") return;
+  return { ...params };
 }
 
 export function hirisplexCoverage(result: { metrics?: Record<string, unknown>; details?: Record<string, unknown> }) {
