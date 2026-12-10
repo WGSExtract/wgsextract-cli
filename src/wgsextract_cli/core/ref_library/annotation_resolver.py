@@ -161,8 +161,12 @@ def require_annotation_access(table: str) -> str:
     return table
 
 
+def annotation_path_spellings(table: Path) -> tuple[Path, ...]:
+    """The track's original spelling and, if different, the journal's."""
+    return (table, absolute_path(table)) if ".." in table.parts else (table,)
+
+
 def require_annotation_fingerprint_access(table: str) -> None:
     """Check both the track's spelling and the one the step journal opens."""
-    require_annotation_access(table)
-    if ".." in Path(table).parts:
-        require_annotation_access(str(absolute_path(table)))
+    for path in annotation_path_spellings(Path(table)):
+        require_annotation_access(str(path))

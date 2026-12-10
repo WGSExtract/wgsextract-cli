@@ -3,7 +3,7 @@
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 
 from wgsextract_cli.api._params import Params
@@ -58,9 +58,9 @@ from wgsextract_cli.core.dataless_io import (
     without_dataless_materialization,
 )
 from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     annotation_index_paths,
+    annotation_path_spellings,
     resolve_annotation_track,
 )
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
@@ -116,6 +116,11 @@ INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
 
 _INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
 
+_ANNOTATION_PROBE = ReferenceProbe()
+# Retry entry-limited searches with a complete listing (islice takes one more
+# than the bound), while still bounding metadata reads.
+DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
+
 CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
@@ -139,7 +144,9 @@ def _candidate(path: Path) -> bool:
         return False
 
 
-def _annotation_library(ref: Path | None, sample: Path | None) -> ReferenceLibrary:
+def _annotation_library(
+    ref: Path | None, sample: Path | None, *, probe: ReferenceProbe = _ANNOTATION_PROBE
+) -> ReferenceLibrary:
     """The worker's build and resource roots, inferred without records or tools."""
     header = ""
     with without_dataless_materialization(), sample_workspace.recording_paused():
@@ -156,7 +163,7 @@ def _annotation_library(ref: Path | None, sample: Path | None) -> ReferenceLibra
             input_path=sample,
             header=header,
             verify_download=False,
-            probe=ReferenceProbe(),
+            probe=probe,
         )
 
 
@@ -171,13 +178,20 @@ def _custom_annotation_paths(
     if params.ann_vcf is not None:
         yield from _annotation_paths("ann_vcf", params.ann_vcf)
         return
+    sample = params.vcf_input or params.input
     try:
-        lib = _annotation_library(params.ref, params.vcf_input or params.input)
+        try:
+            lib = _annotation_library(params.ref, sample)
+        except ReferenceProbeLimit:
+            lib = _annotation_library(params.ref, sample, probe=DISCLOSURE_PROBE)
     except ReferenceProbeLimit as limit:
         report_unconfirmed(limit.path)
         return
-    except (OnlineOnlyError, OSError):
-        # The worker still refuses any inferred online-only track not named here.
+    except OSError as error:
+        if error.filename is not None:
+            report_unconfirmed(Path(error.filename))
+        return
+    except OnlineOnlyError:
         return
     for build in _annotation_builds(lib.build, bool(lib.build_needs_records)):
         if build is not None:
@@ -187,10 +201,16 @@ def _custom_annotation_paths(
                 without_dataless_materialization(),
                 sample_workspace.recording_paused(),
             ):
-                selected = lib.resolve_ref_vcf_tab()
+                try:
+                    selected = lib.resolve_ref_vcf_tab()
+                except ReferenceProbeLimit:
+                    selected = lib.resolve_ref_vcf_tab(probe=DISCLOSURE_PROBE)
         except ReferenceProbeLimit as limit:
             report_unconfirmed(limit.path)
-        except (OnlineOnlyError, OSError):
+        except OSError as error:
+            if error.filename is not None:
+                report_unconfirmed(Path(error.filename))
+        except OnlineOnlyError:
             continue
         else:
             if selected is not None:
@@ -246,9 +266,9 @@ def _analyze_annotation_paths(
     else:
         return
     for sample, kind in samples:
-        tracks = [track for track in vcf_workflow_annotations(kind) if track != "vep"]
-        for path in _inferred_annotation_tracks(params.ref, sample, tracks):
-            yield from _journal_annotation_paths(path)
+        yield from _chain_annotation_paths(
+            params.ref, sample, vcf_workflow_annotations(kind)
+        )
 
 
 def _annotation_paths(field: str, table: Path) -> Iterator[tuple[str, Path]]:
@@ -256,49 +276,61 @@ def _annotation_paths(field: str, table: Path) -> Iterator[tuple[str, Path]]:
     yield from ((field, index) for index in annotation_index_paths(table))
 
 
-def _journal_annotation_paths(
-    table: Path, *, include_verification: bool = False
+def _journal_annotation_paths(table: Path) -> Iterator[tuple[str, Path]]:
+    yield from _indexed_verification_paths("ref", table)
+    for alternate in annotation_path_spellings(table)[1:]:
+        yield from _annotation_paths("ref", alternate)
+
+
+def _indexed_annotation_fields(annotations: Iterable[str]) -> dict[str, str]:
+    names = set(annotations)
+    tracks = {track: field for _, track, field in INDEXED_ANNOTATIONS if track in names}
+    if "cadd" in tracks:
+        tracks["cadd_indel"] = "cadd_indel_file"
+    return tracks
+
+
+def _chain_annotation_paths(
+    ref: Path | None, sample: Path | None, annotations: Iterable[str]
 ) -> Iterator[tuple[str, Path]]:
-    paths = _indexed_verification_paths if include_verification else _annotation_paths
-    yield from paths("ref", table)
-    if ".." in table.parts:
-        yield from _annotation_paths("ref", absolute_path(table))
+    tracks = tuple(_indexed_annotation_fields(annotations))
+    if tracks:
+        for table in _inferred_annotation_tracks(ref, sample, tracks):
+            yield from _journal_annotation_paths(table)
 
 
 def _indexed_annotation_paths(params: _VcfFileParams) -> Iterator[tuple[str, Path]]:
-    tracks: dict[str, str | None]
+    sample = params.vcf_input or params.input
+    ref = getattr(params, "ref", None)
     if isinstance(params, VcfChainAnnotateParams):
         # Even a dry run fingerprints its declared tracks in the step journal.
-        names = {value.strip().lower() for value in params.annotations.split(",")}
-        tracks = {track: None for _, track, _ in INDEXED_ANNOTATIONS if track in names}
-    else:
-        tracks = {
-            track: field
-            for cls, track, field in INDEXED_ANNOTATIONS
-            if isinstance(params, cls)
-        }
-    if "cadd" in tracks:
-        tracks["cadd_indel"] = None if tracks["cadd"] is None else "cadd_indel_file"
+        if sample:
+            yield from _chain_annotation_paths(
+                ref,
+                sample,
+                (value.strip().lower() for value in params.annotations.split(",")),
+            )
+        return
+    tracks = _indexed_annotation_fields(
+        track for cls, track, _ in INDEXED_ANNOTATIONS if isinstance(params, cls)
+    )
     inferred = []
     for track, field in tracks.items():
-        if field is not None and isinstance(explicit := getattr(params, field), Path):
+        if isinstance(explicit := getattr(params, field), Path):
             yield from _indexed_verification_paths(field, explicit)
         else:
             inferred.append(track)
-    if inferred and (sample := params.vcf_input or params.input):
-        ref = getattr(params, "ref", None)
+    if inferred and sample:
         for path in _inferred_annotation_tracks(ref, sample, inferred):
-            if isinstance(params, VcfChainAnnotateParams):
-                yield from _journal_annotation_paths(path, include_verification=True)
-            else:
-                yield from _indexed_verification_paths("ref", path)
+            yield from _indexed_verification_paths("ref", path)
 
 
 def _indexed_verification_paths(field: str, dest: Path) -> Iterator[tuple[str, Path]]:
-    for path in indexed_download_files(dest, is_file=_candidate):
+    verified = tuple(indexed_download_files(dest, is_file=_candidate))
+    for path in dict.fromkeys((*verified, *annotation_index_paths(dest))):
         yield field, path
+    for path in verified:
         yield field, manifest_path(path)
-    yield from ((field, index) for index in annotation_index_paths(dest))
 
 
 def _clair3_paths(params: VcfClair3Params) -> Iterator[Path]:
@@ -721,6 +753,12 @@ def reference_checksum_paths(
             build = params.build
             source = params.source
         else:
+            for field, table in (
+                ("gnomad_sv_file", params.gnomad_sv_file),
+                ("gnomad_lr_file", params.gnomad_lr_file),
+            ):
+                if table is not None:
+                    yield from _annotation_paths(field, table)
             sample = params.vcf_input or params.input
             build = canonical_build(input_header_build(sample)) if sample else None
             source = None

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 
 from wgsextract_cli.core import execution_context
@@ -31,9 +31,14 @@ QUERY = "online_only_digest"
 UNCONFIRMED_REFERENCE = "reference-unconfirmed:"
 
 
-def reference_unconfirmed_message(path: Path) -> str:
+def reference_unconfirmed_message(path: Path, *, annotation: bool = False) -> str:
     """Why admission can't name the online-only reference files a job may
     use: ``path``, a folder it can't list or a manifest it can't read."""
+    if annotation:
+        return (
+            f"Could not inspect {path.name} to select an annotation table. "
+            "Set ann_vcf explicitly or make the annotation data available on this device."
+        )
     return (
         f"{unconfirmed_message(path)}, so the reference data this job uses, "
         "and whether it is online-only, can't be confirmed. Choose the "
@@ -81,13 +86,19 @@ class OnlineOnlyRefused(RequestError):
         unconfirmed_references: Sequence[Path] = (),
         *,
         changed: bool,
+        unconfirmed_annotations: Collection[Path] = (),
     ) -> None:
         names = ", ".join(path.name for path in files)
         references = tuple(dict.fromkeys(unconfirmed_references))
         message = " ".join(
             [
                 *([f"Make {names} available on this device first."] if files else []),
-                *map(reference_unconfirmed_message, references),
+                *(
+                    reference_unconfirmed_message(
+                        path, annotation=path in unconfirmed_annotations
+                    )
+                    for path in references
+                ),
             ]
         )
         if changed:
@@ -121,6 +132,7 @@ def require_online_only_approval(
     *,
     allow_online_only: bool,
     digest: str | None,
+    unconfirmed_annotations: Collection[Path] = (),
 ) -> frozenset[str]:
     """Refuse ``files`` and ``unconfirmed_references`` unless the request
     approved exactly this list; return the ``approval_keys`` it approved."""
@@ -134,4 +146,5 @@ def require_online_only_approval(
         files,
         unconfirmed_references,
         changed=allow_online_only and digest is not None,
+        unconfirmed_annotations=unconfirmed_annotations,
     )

@@ -1,7 +1,9 @@
 """Inferred annotation resources require consent before the worker opens them."""
 
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -18,7 +20,9 @@ from tests.test_online_only_files import (
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.online_only_approval import online_only_digest
 
 
 @pytest.fixture
@@ -115,64 +119,122 @@ def test_vcf_annotate_refuses_a_table_dependency_that_goes_online_only_after_adm
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize(
-    "large_folder", [False, True], ids=["within-budget", "over-budget"]
+    ("large_folder", "online_only_index"),
+    [(False, False), (True, False), (True, True)],
+    ids=["within-budget", "over-budget", "over-budget-local-table"],
 )
-def test_vcf_annotate_bounds_the_recursive_table_probe(
+def test_vcf_annotate_discloses_and_reads_tables_in_large_library_folders(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
     large_folder: bool,
+    online_only_index: bool,
 ) -> None:
     table, params = annotation_job
     nested = table.parent / "microarray" / "nested"
     nested.mkdir(parents=True)
     hidden = table.rename(nested / table.name)
+    index = Path(f"{table}.tbi").rename(nested / f"{table.name}.tbi")
     if large_folder:
-        for number in range(260):
+        for number in range(ReferenceProbe().max_entries + 4):
             (nested / f"unrelated-{number}").touch()
+    dependency = index if online_only_index else hidden
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[hidden])
-    if not large_folder:
-        _patch_cloud_stats(
-            monkeypatch,
-            {
-                _cloud_stat_key(hidden.stat()): (
-                    FILE_ATTRIBUTE_OFFLINE,
-                    _CLOUD_REPARSE_TAG,
-                )
-            },
-        )
+    worker = recorded_worker(trace, online_only=[dependency])
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            _cloud_stat_key(dependency.stat()): (
+                FILE_ATTRIBUTE_OFFLINE,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
+    )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         route = "/ops/vcf/annotate?wait=30"
         status, response = client.request("POST", route, params)
         assert status == 409, response
+        assert response["error"]["code"] == "file_online_only"
         assert not trace.exists()
         review = response["online_only"]
-        if large_folder:
-            assert response["error"]["code"] == "reference_unconfirmed"
-            assert review["references"] == [nested.name]
-            assert not review["files"]
-            status, done = client.request(
-                "POST",
-                f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
-                params,
-            )
-            # A folder approval is not permission to read its unnamed files.
+        assert review["files"] == [dependency.name]
+        assert not review["references"]
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        access = read_worker_access(trace)
+        access.assert_disclosed(paths=[dependency])
+
+
+@needs_tools("samtools", "bcftools", "bgzip", "tabix")
+@pytest.mark.parametrize(
+    "online_only_folder", [False, True], ids=["unlistable", "online-only"]
+)
+def test_vcf_annotate_reports_folders_that_cannot_be_listed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    annotation_job: tuple[Path, dict[str, str]],
+    online_only_folder: bool,
+) -> None:
+    table, params = annotation_job
+    nested = table.parent / "microarray" / "nested"
+    nested.mkdir(parents=True)
+    hidden = table.rename(nested / table.name)
+    Path(f"{table}.tbi").rename(nested / f"{table.name}.tbi")
+    scandir = os.scandir
+
+    def inaccessible_folder(path="."):
+        if not isinstance(path, int) and Path(os.fsdecode(path)) == nested:
+            # With materialization disabled, macOS can refuse an online-only listing.
+            code = errno.EDEADLK if online_only_folder else errno.EACCES
+            raise OSError(code, os.strerror(code), path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", inaccessible_folder)
+    trace = tmp_path / "consent-access.json"
+    # The worker can list this folder, but its hidden table requires its own consent.
+    worker_online_only = [hidden] if online_only_folder else []
+    worker = recorded_worker(trace, online_only=worker_online_only)
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        route = "/ops/vcf/annotate?wait=30"
+        status, refused = client.request("POST", route, params)
+        assert status == 409, refused
+        assert refused["error"]["code"] == "reference_unconfirmed"
+        assert "ann_vcf" in refused["error"]["message"]
+        assert not trace.exists()
+        review = refused["online_only"]
+        assert review["references"] == [nested.name]
+        assert not review["files"]
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        if online_only_folder:
             assert status == 200 and done["status"] == "failed", done
             assert hidden.name in done["result"]["error"]["message"]
-            read_worker_access(trace).assert_disclosed()
         else:
-            assert review["files"] == [hidden.name]
+            assert status == 200 and done["status"] == "succeeded", done
+        read_worker_access(trace).assert_disclosed()
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize("short_name", [False, True], ids=["appended-csi", "short-csi"])
-def test_vcf_sv_freq_discloses_inferred_gnomad_sv_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_name: bool
+@pytest.mark.parametrize("location", ["library", "explicit", "configured"])
+def test_vcf_sv_freq_discloses_gnomad_sv_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_name: bool, location: str
 ) -> None:
     library = tmp_path / "library"
+    library.mkdir()
     catalogue = gnomad_sv.CATALOGUES["sr", "hg38"]
-    table = gnomad_sv.folder(str(library)) / catalogue.table
+    table = (
+        gnomad_sv.folder(str(library)) / catalogue.table
+        if location == "library"
+        else tmp_path / "override" / "gnomad.tsv.gz"
+    )
     table.parent.mkdir(parents=True)
     source = table.with_suffix("")
     source.write_text(
@@ -204,6 +266,12 @@ def test_vcf_sv_freq_discloses_inferred_gnomad_sv_index(
         "ref": str(library),
         "outdir": str(tmp_path / "out"),
     }
+    if location == "explicit":
+        params["gnomad_sv_file"] = str(table)
+    elif location == "configured":
+        with get_config_path().open("a", encoding="utf-8") as config:
+            config.write(f"gnomad_lr_sv_path = {json.dumps(str(table))}\n")
+        reload_settings()
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[index])
     _patch_cloud_stats(
@@ -327,7 +395,10 @@ def test_vcf_chain_annotate_discloses_both_parent_path_spellings(
         status, refused = client.request("POST", route, params)
         assert status == 409, refused
         review = refused["online_only"]
-        assert sorted(review["files"]) == sorted([track.name, index.name] * 2)
+        alternate = library / "genomes" / ".."
+        assert review["digest"] == online_only_digest(
+            [track, index, alternate / track.name, alternate / index.name]
+        )
         status, done = client.request(
             "POST",
             f"{route}&allow_online_only=1&online_only_digest={review['digest']}",

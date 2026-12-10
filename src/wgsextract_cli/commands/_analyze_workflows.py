@@ -609,6 +609,9 @@ def run_vcf_workflow(
             if ann != "vep":
                 require_annotation_fingerprint_access(path)
             inputs[f"dataset:{ann}"] = path
+    if "cadd" in available and (indel := lib.cadd_indel_file):
+        require_annotation_fingerprint_access(indel)
+        inputs["dataset:cadd_indel"] = indel
     annotate_step = Step(
         f"annotate:{tag}",
         inputs=inputs,
