@@ -81,7 +81,7 @@ def _refused(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return disclosure
 
 
-def test_2375_digest_names_the_list_not_its_order_or_spelling(
+def test_2375_digest_preserves_files_not_order_duplicates_or_home_expansion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, b = tmp_path / "a.bam", tmp_path / "b.bam"
@@ -491,3 +491,11 @@ def test_2411_every_unconfirmed_reference_of_a_job_is_bound(
     submission.require_admissible(
         allow_online_only=True, online_only_digest=submission.online_only_digest
     )
+
+
+def test_2552_worker_online_only_key_keeps_parent_components(tmp_path: Path) -> None:
+    direct = tmp_path / "track.tsv.gz"
+    through_parent = tmp_path / "linked-folder" / ".." / direct.name
+    assert execution_context.online_only_key(
+        direct
+    ) != execution_context.online_only_key(through_parent)
