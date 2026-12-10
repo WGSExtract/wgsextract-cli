@@ -6,24 +6,38 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import pytest
+
 from tests.consent_disclosure import ConsentAccess, record_consent_access
+from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 
 
-def recorded_download_worker(trace: Path, setup: str) -> list[str]:
+def recorded_download_worker(
+    trace: Path, setup: str, *, online_only: Iterable[Path]
+) -> list[str]:
     """Run the real worker after setting up a synthetic download source."""
     return [
         sys.executable,
         "-c",
         f"{setup}\n"
         "from tests.consent_downloads import _run_recorded_download_worker\n"
-        f"raise SystemExit(_run_recorded_download_worker({str(trace)!r}))",
+        f"raise SystemExit(_run_recorded_download_worker({str(trace)!r}, "
+        f"{list(map(str, online_only))!r}))",
     ]
 
 
-def _run_recorded_download_worker(trace: str) -> int:
+def _run_recorded_download_worker(trace: str, online_only: list[str]) -> int:
     from wgsextract_cli.server.worker import main
 
-    with record_consent_access() as access:
+    with pytest.MonkeyPatch.context() as cloud, record_consent_access() as access:
+        _patch_cloud_stats(
+            cloud,
+            {
+                Path(path).stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                for path in online_only
+            },
+        )
         try:
             return main()
         finally:

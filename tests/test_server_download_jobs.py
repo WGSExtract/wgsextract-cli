@@ -525,6 +525,7 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             trace,
             "from wgsextract_cli.commands.ref import library_commands\n"
             f"library_commands.get_available_genomes = lambda: {catalog!r}",
+            online_only=[fasta],
         )
         with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
             selector = {"kind": "reference", "id": "first"}

@@ -152,6 +152,9 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         "clinvar38.vcf.gz": gzip.compress(calls.read_bytes()),
         "clinvar19.vcf.gz": gzip.compress(calls37.read_bytes()),
     }
+    default_clinvar = default_lib / "downloads" / "clinvar_hg38.vcf.gz"
+    default_clinvar.parent.mkdir()
+    default_clinvar.touch()
     trace = tmp_path / "consent-access.json"
     with contextlib.ExitStack() as stack:
         source = stack.enter_context(serving(data=None, files=files))
@@ -165,6 +168,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
             trace,
             "from wgsextract_cli.core.annotation_resources import CLINVAR_URLS\n"
             f"CLINVAR_URLS.update({urls!r})",
+            online_only=[default_clinvar],
         )
         client = stack.enter_context(_serve(tmp_path, [allowed], worker_command=worker))
         status, body = client.request(

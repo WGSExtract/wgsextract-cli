@@ -495,7 +495,9 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
     regions = tmp_path / "regions.npz"
     regional_pin = regions_file(sample, regions)
     library = tmp_path / "reference"
-    library.mkdir()
+    painting = ancestry_reference.painting_path(str(library))
+    painting.parent.mkdir(parents=True)
+    painting.touch()
     get_config_path().write_text(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
@@ -520,6 +522,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
             f"ancestry_reference.REGIONS_URL = {regions_url!r}\n"
             f"ancestry_reference.SHA256 = {sample['sha256']!r}\n"
             f"ancestry_reference.REGIONS_SHA256 = {regional_pin!r}",
+            online_only=[painting],
         )
         client = stack.enter_context(
             _serve(tmp_path, [tmp_path], worker_command=worker)
