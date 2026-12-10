@@ -77,7 +77,7 @@ def _refused(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return disclosure
 
 
-def test_2375_digest_names_the_list_not_its_order_or_spelling(
+def test_2375_digest_preserves_files_not_order_duplicates_or_home_expansion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, b = tmp_path / "a.bam", tmp_path / "b.bam"
@@ -87,7 +87,7 @@ def test_2375_digest_names_the_list_not_its_order_or_spelling(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    for spelling in (tmp_path / "x" / ".." / "a.bam", Path("a.bam"), Path("~/a.bam")):
+    for spelling in (Path("a.bam"), Path("~/a.bam")):
         assert online_only_digest([spelling]) == online_only_digest([a])
 
 
@@ -142,11 +142,18 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
             "POST", "/estimate", {"op": "info", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
-        # Admission recomputes the list, so another spelling of it approves.
+        # Admission does not apply the digest to a spelling with a parent
+        # component, even if this time it happens to name the same file.
         (tmp_path / "x").mkdir()
         respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
+        different = _refused(
+            *client.request(
+                "POST", f"/ops/info?{_approve(current['digest'])}", respelled
+            )
+        )
+        assert different["digest"] != current["digest"]
         status, job = client.request(
-            "POST", f"/ops/info?{_approve(current['digest'])}", respelled
+            "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
         )
         assert status in (200, 202), job
 
