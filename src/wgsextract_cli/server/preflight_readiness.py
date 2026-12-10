@@ -15,6 +15,7 @@ from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.metadata import bam_header_with_sequences
 from wgsextract_cli.core.artifact_facts import (
     IndexProbeLimit,
     assembly_of,
@@ -41,6 +42,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
     sequence_signature,
 )
+from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
@@ -66,11 +68,10 @@ from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
-    cram_source_reference,
     local_reference,
     realign_source_reference,
     reference_incompatible,
-    unconfirmed_message,
+    y_mt_reference,
 )
 from .repair_hints import (
     bgzf_hint,
@@ -357,6 +358,15 @@ def _check_one(
                     path=path,
                 )
             )
+        # Only enrich a header the bounded reader inspected: an oversized one
+        # stays unavailable rather than falling back to an unbounded read.
+        if (
+            name == "extract/y-mt-extract"
+            and kind == "bam"
+            and valid
+            and header is not None
+        ):
+            header = bam_header_with_sequences(path, header)
         if header is None:
             rows.append(
                 diagnostic(
@@ -515,7 +525,17 @@ def _check_one(
             )
         )
     )
-    if (
+    y_mt = (
+        y_mt_reference(getattr(params, "ref", None), header, guard, cram=kind == "cram")
+        if name == "extract/y-mt-extract" and alignment
+        else None
+    )
+    cram_source = (
+        y_mt.cram_source(header) if y_mt is not None and kind == "cram" else None
+    )
+    # The Y/MT diagnostic reports an explicit length clash with the same
+    # evidence as the worker. Don't also report a missing CRAM FASTA.
+    if (y_mt is None or not (y_mt.explicit and y_mt.clash)) and (
         analysis_reference
         or needs_reference
         or (kind == "cram" and name != "reads/index")
@@ -532,6 +552,7 @@ def _check_one(
             guard,
             readiness,
             required=analysis_reference,
+            selected_reference=cram_source,
         )
         rows.extend(reference_rows)
         # A row naming a FASTA (its build needs the VCF's records) has one.
@@ -548,7 +569,7 @@ def _check_one(
             prerequisites.add(
                 Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
             )
-    if name == "extract/y-mt-extract" and alignment:
+    if y_mt is not None:
         rows.extend(
             yfull_diagnostics(
                 path,
@@ -562,6 +583,8 @@ def _check_one(
                 guard,
                 prerequisites,
                 rows,
+                y_mt,
+                cram_source,
             )
         )
     rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
@@ -747,6 +770,7 @@ def _reference_diagnostics(
     readiness: InputReadiness,
     *,
     required: bool = False,
+    selected_reference: ProbedReference | None = None,
 ) -> list[Diagnostic]:
     alignment = kind in {"bam", "cram"}
     requested = (
@@ -785,8 +809,8 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    if name == "extract/y-mt-extract" and kind == "cram":
-        probed = cram_source_reference(specified, header, guard)
+    if selected_reference is not None:
+        probed = selected_reference
     elif name == "reads/realign":
         probed = realign_source_reference(
             specified, getattr(params, "ref", None), header, guard
