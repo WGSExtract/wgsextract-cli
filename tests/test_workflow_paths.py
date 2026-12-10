@@ -240,6 +240,12 @@ def test_1781_shared_site_validator_changes_trigger_pages() -> None:
     assert "pages.yml" in triggered_workflows(["scripts/site_source_validation.py"])
 
 
+def test_docs_screenshot_capture_changes_trigger_pages() -> None:
+    assert "pages.yml" in triggered_workflows(
+        ["gui/app/scripts/capture-docs-screenshot.mjs"]
+    )
+
+
 def test_site_release_updater_changes_trigger_pages() -> None:
     assert "pages.yml" in triggered_workflows(["scripts/update_site_release.py"])
 
