@@ -488,23 +488,42 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         ["help", "vcf", "--json"],
     ]
     probe = (
-        "import contextlib, io, json, sys\n"
+        "import json, os, sys, tempfile\n"
+        "from pathlib import Path\n"
         "from wgsextract_cli.main import main\n"
         "config = sys.argv[1]\n"
         "commands = json.loads(sys.argv[2])\n"
         "outputs = {}\n"
-        "for words in commands:\n"
-        "    buf = io.StringIO()\n"
-        "    with contextlib.redirect_stdout(buf):\n"
-        "        main(['--config', config, *words])\n"
-        "    outputs[' '.join(words)] = buf.getvalue()\n"
-        "print(json.dumps(outputs))\n"
+        "with tempfile.TemporaryDirectory() as tmp:\n"
+        "    out_path = Path(tmp) / 'stdout.txt'\n"
+        "    for words in commands:\n"
+        "        sys.stdout.flush()\n"
+        "        saved_out = os.dup(1)\n"
+        "        try:\n"
+        "            with out_path.open('wb') as out_f:\n"
+        "                try:\n"
+        "                    os.dup2(out_f.fileno(), 1)\n"
+        "                    main(['--config', config, *words])\n"
+        "                finally:\n"
+        "                    sys.stdout.flush()\n"
+        "                    os.dup2(saved_out, 1)\n"
+        "        finally:\n"
+        "            os.close(saved_out)\n"
+        "        outputs[' '.join(words)] = out_path.read_text(\n"
+        "            encoding='utf-8', errors='replace'\n"
+        "        )\n"
+        "sys.stdout.write(json.dumps(outputs))\n"
+        "sys.stdout.flush()\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", probe, str(config), json.dumps(commands)],
         capture_output=True,
         encoding="utf-8",
+        errors="replace",
         check=True,
+    )
+    assert result.stdout.startswith("{") and result.stdout.endswith("}"), (
+        f"Unexpected output on batch subprocess stdout: {result.stdout!r}"
     )
     outputs = json.loads(result.stdout)
     for words, out in outputs.items():
