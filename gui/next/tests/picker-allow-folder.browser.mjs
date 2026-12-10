@@ -38,7 +38,7 @@ async function desktopPage(t, settings) {
 }
 
 test(
-  "#2197: AddFilePicker allows a new folder inline and reloads immediately when idle",
+  "#2603: browser Allow another folder requires explicit path entry and confirmation",
   { timeout: 45_000 },
   async (t) => {
     const newFolder = "/fixture/new-genomes";
@@ -71,7 +71,11 @@ test(
       });
     });
     await page.route("**/api/path/pick", (route) => {
-      assert.equal(route.request().postDataJSON().kind, "directory");
+      const { kind, newRoot, selection } = route.request().postDataJSON();
+      assert.equal(kind, "directory");
+      assert.equal(newRoot, true);
+      if (selection === undefined) return route.fulfill({ json: { picker: "manual" } });
+      assert.equal(selection, newFolder);
       return route.fulfill({ json: { cancelled: false, path: newFolder } });
     });
     await page.route("**/api/next/settings/allowed-roots", (route) => {
@@ -87,8 +91,12 @@ test(
     await page.goto(`${url}/next/add`);
     await page.getByRole("button", { name: "Choose files" }).click();
     await page.getByRole("button", { name: "Allow another folder…" }).click();
+    const manual = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Absolute path" }) });
+    await manual.getByRole("textbox", { name: "Absolute path" }).fill(newFolder);
+    await manual.getByRole("button", { name: "Use selection" }).click();
     const confirm = page.getByRole("group", { name: "Allow access to this folder?" });
     await confirm.getByText(newFolder, { exact: true }).waitFor();
+    assert.equal(rootCalls.length, 0);
     await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
     await page.getByRole("button", { name: "new-genomes", exact: true }).click(); // locator-guard: dynamic — fixture directory name
     await page.getByRole("button", { name: /sample\.bam/ }).waitFor();

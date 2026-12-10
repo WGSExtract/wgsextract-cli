@@ -474,7 +474,9 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
 
 
 @without_dataless_materialization()
-def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
+def browse(
+    guard: PathGuard, root_id: str, relative: str, *, all_files: bool = False
+) -> LibraryBrowse:
     if not root_id:
         if relative:
             raise _denied()
@@ -521,6 +523,18 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                             "kind": "directory",
                         }
                     )
+                    continue
+                if all_files:
+                    if stat.S_ISREG(info.st_mode):
+                        entries.append(
+                            {
+                                "root": root_id,
+                                "path": path,
+                                "name": item.name,
+                                "kind": "file",
+                                "size_bytes": info.st_size,
+                            }
+                        )
                     continue
                 online_only = is_cloud_offline(item_info) or is_cloud_offline(info)
                 if not online_only:

@@ -1088,3 +1088,34 @@ def test_1994_replaced_deep_file_cannot_be_misassigned_or_stranded_unlisted(
         assert not restored["people"]
         assert [file["id"] for file in restored["unassigned"]] == [item["id"]]
     assert genome.read_bytes() == b"an updated file at the hidden location"
+
+
+def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
+    tmp_path: Path, work: Path
+) -> None:
+    config = work / "config.toml"
+    config.write_text("# fixture\n", encoding="utf-8")
+    root_id = hashlib.sha256(os.fsencode(work.resolve())).hexdigest()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    outside_id = hashlib.sha256(os.fsencode(outside.resolve())).hexdigest()
+    if os.name != "nt":
+        config.chmod(0)
+        (work / "link.toml").symlink_to(outside / "private.toml")
+    with _serve(tmp_path, [work, outside], browse_roots=[work]) as http:
+        url = f"/browse?root={root_id}"
+        status, listing = http.request("GET", f"{url}&files=all")
+        assert status == 200
+        assert listing["entries"] == [
+            {
+                "root": root_id,
+                "path": "config.toml",
+                "name": "config.toml",
+                "kind": "file",
+                "size_bytes": config.stat().st_size,
+            }
+        ]
+        assert http.request("GET", url)[1]["entries"] == []
+        assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
+        assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
+        assert http.request("GET", f"{url}&files=all&files=all")[0] == 400

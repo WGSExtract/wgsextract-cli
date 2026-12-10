@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
+import type { BrowsePickerListing } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { checkFile, localAbsolute, type FileRecord } from "./next-job-results.js";
@@ -46,16 +48,17 @@ function checkQuery(query: URLSearchParams, allowed: ReadonlySet<string>) {
     }
 }
 
-const browseParams = new Set(["root", "path", "picker"]);
+const browseParams = new Set(["root", "path", "picker", "files"]);
 type BrowseEntry = { root: string; path: string; name: string; kind: string };
 const relativeParts = (value: string) => value === "" ? [] : value.split("/");
 
-export async function browsePicker(address: JobServerAddress, query: URLSearchParams, signal: AbortSignal) {
+export async function browsePicker(address: JobServerAddress, query: URLSearchParams, signal: AbortSignal): Promise<BrowsePickerListing> {
     checkQuery(query, browseParams);
-    if (query.get("picker") !== "1") throw new HttpError(400, "Unknown picker mode.", "usage");
+    if (query.get("picker") !== "1" || (query.has("files") && query.get("files") !== "all")) throw new HttpError(400, "Unknown picker mode.", "usage");
     const rootId = query.get("root") ?? "";
     const relative = query.get("path") ?? "";
     const browseQuery = new URLSearchParams({ root: rootId, path: relative });
+    if (query.has("files")) browseQuery.set("files", "all");
     const listing = await readJobServerJSON<{ entries: BrowseEntry[]; truncated: boolean }>(address, `/v1/browse?${browseQuery}`, signal);
     const roots = new Map((await allowedPaths(address, signal)).map((root) => [
         // Same identifier as the CLI's explicit-root listing (os.fsencode uses UTF-8).
@@ -68,6 +71,7 @@ export async function browsePicker(address: JobServerAddress, query: URLSearchPa
         const resolved = path.join(root, ...parts);
         return inside(root, resolved) ? resolved : undefined;
     };
+    const folder = rootId ? resolve(rootId, relative) : undefined;
     return {
         ...listing,
         // Paths only come from the CLI's current guarded listing, not a supplied absolute name.
@@ -75,8 +79,27 @@ export async function browsePicker(address: JobServerAddress, query: URLSearchPa
             const absolute = resolve(entry.root, entry.path);
             return absolute ? [{ ...entry, absolute }] : [];
         }),
-        folder: rootId ? resolve(rootId, relative) : undefined,
+        ...(folder ? { folder } : {}),
     };
+}
+
+/** Re-list through the CLI guard; an absolute path from the browser is not a grant. */
+export async function resolveBrowseSelection(address: JobServerAddress, selection: unknown, kind: "directory" | "file", signal: AbortSignal) {
+    if (typeof selection !== "object" || !selection || !("root" in selection) || !("path" in selection) ||
+        typeof selection.root !== "string" || !/^[a-f0-9]{64}$/.test(selection.root) || typeof selection.path !== "string") {
+        throw new HttpError(400, "Invalid picker selection.");
+    }
+    const relative = selection.path;
+    const query = new URLSearchParams({ picker: "1", files: "all", root: selection.root,
+        path: kind === "directory" ? relative : relative.split("/").slice(0, -1).join("/") });
+    const listing = await browsePicker(address, query, signal);
+    const selected = kind === "directory" ? listing.folder
+        : listing.entries.find((entry) => entry.root === selection.root && entry.path === relative && entry.kind === "file")?.absolute;
+    const canonical = selected && await realpath(selected).catch(() => undefined);
+    if (!canonical || path.relative(selected, canonical) !== "") {
+        throw new HttpError(403, "This selection is not available in the allowed folders.");
+    }
+    return canonical;
 }
 
 const variantFilters = new Set(["gene", "rsid", "region", "clinvar", "min_confidence", "cursor"]);

@@ -6,27 +6,50 @@ import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { resolveNextLocalPath } from "../next-local-path.js";
-import { pickPath } from "../path-picker.js";
+import { browserPicker, normalizePathPickerKind, pickPath } from "../path-picker.js";
 import { requiredString } from "../request-bodies.js";
 import { remoteAccessSuppressedError } from "../request-guard.js";
 import { canUseNextUI, savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
+import { browserPathOptions, selectedBrowsePath, typedPickerPath } from "./browser-path-picker.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
-import { assertCurrentWorkspace } from "./workspace.js";
+import { assertCurrentWorkspace, withCurrentWorkspace } from "./workspace.js";
 
 type ManifestResponse = Record<string, unknown> & { appVersion?: string; appVersionDev?: boolean; autoRunSetup?: boolean };
 
 const maxRememberedPicks = 16;
 
 export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
-    // Bundles can only be loaded from folders the user picked in a native dialog during this session.
+    // Bundles can only be loaded from a path chosen in the picker during this session.
     const pickedBundlePaths = new Set<string>();
     return {
-        "/api/path/pick": jsonRoute(context, async (body) => {
+        "/api/path/pick": jsonRoute(context, async (body, request) => {
+            const kind = normalizePathPickerKind(body.kind);
+            const newRoot = body.newRoot === true && kind === "directory";
+            const options = browserPathOptions(context, request, newRoot);
             const defaultPath = typeof body.defaultPath === "string" ? resolveNextLocalPath(body.defaultPath) : body.defaultPath;
-            const result = await pickPath({ kind: body.kind, title: body.title, defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, nativePicker: context.nativePicker });
-            if (!result.cancelled && (result.kind === "directory" || path.basename(result.path).toLowerCase() === "manifest.json" || bundleArchiveFormat(result.path) != null)) {
+            const result = body.selection === undefined
+                ? await pickPath({ kind, title: body.title, defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, ...options })
+                : await withCurrentWorkspace(context, async () => {
+                    const picker = browserPicker(options);
+                    if (!picker) throw new HttpError(400, "Use the native picker for this request.");
+                    const selections = Array.isArray(body.selection) ? body.selection : [body.selection];
+                    if (!selections.length || selections.length > 100 ||
+                        (selections.length > 1 && (kind !== "file" || body.multiple !== true))) {
+                        throw new HttpError(400, "Invalid number of picker selections.");
+                    }
+                    const paths: string[] = [];
+                    for (const selection of selections) {
+                        paths.push(picker === "manual" ? await typedPickerPath(requiredString({ selection }, "selection"), kind)
+                            : await selectedBrowsePath(context, selection, kind));
+                    }
+                    const selected = paths.join("\n");
+                    if (kind === "bundle" && !isBundleFile(selected)) throw new HttpError(400, "Choose a bundle manifest or archive.");
+                    return { kind, path: selected, cancelled: false as const, ...(body.multiple === true ? { paths } : {}) };
+                }, request);
+            if ("picker" in result) return result;
+            if (!result.cancelled && ((body.selection === undefined && result.kind === "directory") || (result.kind === "bundle" && isBundleFile(result.path)))) {
                 pickedBundlePaths.add(result.path);
                 for (const stale of [...pickedBundlePaths].slice(0, -maxRememberedPicks)) {
                     pickedBundlePaths.delete(stale);
@@ -46,6 +69,10 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
             return { ok: true };
         }),
     };
+}
+
+function isBundleFile(file: string) {
+    return path.basename(file).toLowerCase() === "manifest.json" || bundleArchiveFormat(file) !== null;
 }
 
 /** Captures the active bundle context before async reads and rejects with 409 if a switch starts or completes. */

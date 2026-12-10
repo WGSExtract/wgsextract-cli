@@ -41,7 +41,13 @@ export async function loadCatalogues(watch = () => {}) {
       return [
         locale,
         Object.fromEntries(
-          entries.filter(([key]) => key.startsWith("next.") || key.startsWith("app.nextSetup.") || sharedKeys.has(key))
+          entries.filter(
+            ([key]) =>
+              key.startsWith("next.") ||
+              key.startsWith("app.nextSetup.") ||
+              key.startsWith("app.desktop.picker.") ||
+              sharedKeys.has(key)
+          )
         ),
       ];
     })

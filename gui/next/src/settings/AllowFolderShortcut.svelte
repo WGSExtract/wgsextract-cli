@@ -45,7 +45,7 @@
         error = t.pickError;
         return;
       }
-      const folder = await pickFolder(t.addRoot, settings.workspace);
+      const folder = await pickFolder(t.addRoot, settings.workspace, true, requestSignal);
       if (requestSignal.aborted) return;
       if (folder) pending = { folder, settings };
     } catch {

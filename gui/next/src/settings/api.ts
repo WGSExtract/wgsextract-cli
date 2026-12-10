@@ -1,4 +1,7 @@
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import type { PathPickResponse } from "../../../app/shared/types.js";
+import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
+import { message } from "../locale.ts";
+import { desktopBrowsePicker, desktopFetch, desktopJson } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
@@ -150,13 +153,19 @@ export function saveUIPreference(ui: DesktopSettings["ui"]) {
   return write;
 }
 
-export async function pickFolder(title: string, defaultPath?: string) {
-  const { cancelled, path } = await desktop<{ cancelled: boolean; path?: string }>("path/pick", {
-    kind: "directory",
+export async function pickFolder(title: string, defaultPath?: string, newRoot = false, signal?: AbortSignal) {
+  const body = { kind: "directory", title, defaultPath, ...(newRoot ? { newRoot } : {}) };
+  const result = await desktop<PathPickResponse>("path/pick", body, signal);
+  if (!result.picker) return result.cancelled ? undefined : result.path;
+  const selection = await openBrowserPathPicker(result.picker, {
     title,
-    defaultPath,
+    text: (key) => message(`app.${key}`),
+    browse: desktopBrowsePicker,
+    directory: true,
+    signal,
   });
-  return cancelled ? undefined : path;
+  if (!selection || signal?.aborted) return;
+  return (await desktop<PathPickResponse>("path/pick", { ...body, selection }, signal)).path;
 }
 
 export async function candidatePlacement(candidate: string, revision?: string) {

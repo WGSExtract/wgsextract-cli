@@ -1,3 +1,6 @@
+import type { PathPickResponse } from "../../../shared/types.js";
+import { openBrowserPathPicker, viewerConnectionFile } from "./browser-path-picker.js";
+import { desktopText } from "./desktop-text.js";
 import type { LibraryViewerSession } from "../../../shared/genome-viewer.js";
 import { api } from "./api.js";
 import { bindStandaloneViewerLifecycle, rememberStandaloneViewer } from "./genome-viewer-library.js";
@@ -6,13 +9,31 @@ export type RemoteViewerAction = "status" | "import" | "forget" | "open";
 export interface RemoteViewerStatus { id?: string; destination?: string; problem?: string; cancelled?: boolean }
 export type RemoteViewerResult = RemoteViewerStatus | LibraryViewerSession;
 
+export async function postViewerRemote(
+    action: RemoteViewerAction, body: Record<string, unknown>, signal?: AbortSignal, bundleGeneration?: number,
+): Promise<RemoteViewerResult> {
+    const request = (data: Record<string, unknown>) => api<RemoteViewerResult & PathPickResponse>(`/api/viewer/remote/${action}`, {
+        body: data, ...(signal ? { signal } : {}), ...(bundleGeneration === undefined ? {} : { bundleGeneration }),
+    });
+    const result = await request(body);
+    if (action !== "import" || !result.picker) return result;
+    const selection = await openBrowserPathPicker(result.picker, {
+        title: typeof body.title === "string" ? body.title : desktopText("desktop.picker.file"),
+        text: desktopText,
+        browse: (url, signal) => api(url, { signal }),
+        matchesFile: viewerConnectionFile,
+        signal,
+    });
+    return selection && !signal?.aborted ? request({ ...body, selection }) : { cancelled: true };
+}
+
 /** The parent brokers a fixed set of operations; neither frame receives server credentials. */
 export async function requestRemoteViewer(action: RemoteViewerAction, body: Record<string, unknown> = {}): Promise<RemoteViewerResult> {
     if (window.parent === window) {
         bindStandaloneViewerLifecycle();
         const requestID = crypto.randomUUID();
         if ((action === "open" || action === "import") && !await rememberStandaloneViewer(requestID)) return { cancelled: true };
-        const result = await api<RemoteViewerResult>(`/api/viewer/remote/${action}`, { body: { ...body, requestID } });
+        const result = await postViewerRemote(action, { ...body, requestID });
         if ("files" in result && result.id) await rememberStandaloneViewer(result.id);
         return result;
     }

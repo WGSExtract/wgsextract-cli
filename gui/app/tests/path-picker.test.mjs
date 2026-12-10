@@ -147,3 +147,8 @@ class MemoryStorage {
     this.values.set(key, String(value));
   }
 }
+
+test("#2603: pickPath offers scoped browser browsing or manual entry without a native picker", async () => {
+  assert.deepEqual(await pickPath({ kind: "file" }), { kind: "file", picker: "browse" });
+  assert.deepEqual(await pickPath({ kind: "folder", manualOnly: true }), { kind: "directory", picker: "manual" });
+});

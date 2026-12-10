@@ -12,6 +12,7 @@
   let {
     label,
     buttonText,
+    showButton = true,
     mode,
     disabled,
     reference = false,
@@ -24,9 +25,10 @@
     disabled: boolean;
     reference?: boolean;
     buttonText?: string;
+    showButton?: boolean;
     formats: readonly string[];
     matchesPath?: (path: string) => boolean;
-    choose: (path: string) => void;
+    choose: (path: string, output?: { folder: Location; filename: string }) => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let active: AbortController | undefined;
@@ -106,10 +108,10 @@
     else void load(trail);
   }
 
-  function open() {
+  export function open(filename = "") {
     openCount += 1;
     trail = [];
-    name = "";
+    name = filename;
     dialog.showModal();
     changePanel(reference ? "references" : "browse");
   }
@@ -131,15 +133,22 @@
 
   function useFilename(folder: string) {
     const separator = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
-    select(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`);
+    const location = trail.at(-1);
+    if (!location) return;
+    const { root, path } = location;
+    choose(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`, {
+      folder: { root, path },
+      filename: name,
+    });
+    dialog.close();
   }
 </script>
 
-{#if !remote()}<button
+{#if showButton && !remote()}<button
     type="button"
     class="ui-button"
     {disabled}
-    onclick={open}
+    onclick={() => open()}
     aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
   >
     <FolderOpen size={16} aria-hidden="true" />{buttonText ??

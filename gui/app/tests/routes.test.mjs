@@ -4501,3 +4501,19 @@ test("#2301: the health task acknowledgement defaults to false, persists once vi
   const after = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
   assert.equal(after.healthTasksAcknowledged, true);
 });
+
+test("#2603: browser path picking does not treat arbitrary paths as browse selections", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const { baseURL, tempRoot } = await withTestServer(t);
+  const pick = (body) => apiFetch(baseURL, "/api/path/pick", { body });
+  assert.deepEqual(await (await pick({ kind: "file" })).json(), { kind: "file", picker: "manual" });
+  const selected = path.join(tempRoot, "manifest.json");
+  await writeFile(selected, "{}");
+  assert.equal((await pick({ kind: "bundle", selection: ".\\manifest.json" })).status, 400);
+  assert.deepEqual(await (await pick({ kind: "bundle", selection: selected })).json(), {
+    kind: "bundle", path: selected, cancelled: false,
+  });
+  assert.equal((await apiFetch(baseURL, "/api/bundle/load", { body: { path: selected } })).status, 200);
+});

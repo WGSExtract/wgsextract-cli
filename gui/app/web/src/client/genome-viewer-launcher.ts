@@ -2,7 +2,7 @@ import type { Labels } from "../../../shared/types.js";
 import type { LibraryViewerResult, RsidLookupResult } from "./genome-viewer-library.js";
 import { api } from "./api.js";
 import { isViewerBuild } from "../../../shared/viewer-rows.js";
-import type { RemoteViewerResult } from "./genome-viewer-remote.js";
+import { postViewerRemote, type RemoteViewerResult } from "./genome-viewer-remote.js";
 import { captureBundleToken, isBundleTokenCurrent, setAppOverlayInert } from "./operations-state.js";
 
 let pane: HTMLElement | undefined;
@@ -100,10 +100,7 @@ export function openGenomeViewer(locale: string, labels: Labels, opener: HTMLEle
             const generation = selection;
             const controller = new AbortController();
             pending.set(event.data.requestID, controller);
-            void api<RemoteViewerResult>(`/api/viewer/remote/${event.data.action}`, {
-                bundleGeneration: bundle.bundleGeneration,
-                body: { ...event.data.body, requestID: event.data.requestID }, signal: controller.signal,
-            })
+            void postViewerRemote(event.data.action, { ...event.data.body, requestID: event.data.requestID }, controller.signal, bundle.bundleGeneration)
                 .catch((): RemoteViewerResult => ({ problem: "remoteUnavailable" }))
                 .then((result) => {
                     pending.delete(event.data.requestID);

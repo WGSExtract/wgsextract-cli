@@ -24,7 +24,7 @@
     applied = false;
     stillBusy = false;
     try {
-      const folder = await pickFolder(t.addRoot, settings.workspace);
+      const folder = await pickFolder(t.addRoot, settings.workspace, true);
       if (folder) pending = { action: "add", folder };
     } catch {
       error = t.pickError;
