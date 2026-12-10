@@ -47,22 +47,32 @@ from wgsextract_cli.api.vcf_specs.annotations import (
     VcfSvFreqParams,
 )
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariantParams
-from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.api.vcf_specs.files import VcfAnnotateParams
+from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
+from wgsextract_cli.core import online_only, read_scope, sample_workspace
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
 )
+from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    annotation_index_paths,
+    resolve_annotation_track,
+)
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_key,
     indexed_download_files,
     manifest_path,
 )
 from wgsextract_cli.core.ref_library.download_resume import partial_paths
-from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary, library_roots
 from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_paths
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.variant_files import is_vcf_path
+from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from .analysis_downloads import input_header_build
 from .reference_resources import resource_download_files
@@ -110,28 +120,67 @@ CHECKSUM_OPERATIONS = frozenset(
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
         RefGeneMapParams, RefGnomadSvParams, RefLibraryParams, RefStatusParams,
         HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
-        VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
+        VcfAnnotateParams, VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
     )
-) | frozenset(f"vcf/{track}" for _, track, _ in INDEXED_ANNOTATIONS)  # fmt: skip
+) | frozenset(cls.COMMAND.replace(" ", "/") for cls, _, _ in INDEXED_ANNOTATIONS)  # fmt: skip
 
 
 def _candidate(path: Path) -> bool:
     try:
-        return read_scope.may_follow(path) and path.is_file()
+        return (
+            not is_network_path(str(path))
+            and read_scope.may_follow(path)
+            and path.is_file()
+        )
     except OSError:
         return False
 
 
-def _indexed_annotation_paths(params: Params) -> Iterator[tuple[str, Path]]:
-    from wgsextract_cli.core.ref_library.annotation_resolver import (
-        resolve_annotation_track,
+def _annotation_library(params: _VcfFileParams) -> ReferenceLibrary:
+    """The worker's build and resource roots, inferred without records or tools."""
+    sample = params.vcf_input or params.input
+    header = ""
+    if (
+        sample
+        and is_vcf_path(sample, bcf=False)
+        and _candidate(sample)
+        and online_only.may_read(sample)
+    ):
+        with online_only.reference_read(sample):
+            header = probe_vcf_header(sample).text or ""
+    return ReferenceLibrary(
+        getattr(params, "ref", None),
+        input_path=sample,
+        header=header,
+        verify_download=False,
+        probe=ReferenceProbe(),
     )
-    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 
+
+def _custom_annotation_paths(params: VcfAnnotateParams) -> Iterator[tuple[str, Path]]:
+    table = params.ann_vcf
+    if table is None:
+        try:
+            with (
+                without_dataless_materialization(),
+                sample_workspace.recording_paused(),
+            ):
+                selected = _annotation_library(params).resolve_ref_vcf_tab()
+        except (OnlineOnlyError, ReferenceProbeLimit, OSError):
+            # If metadata is unavailable, the worker still refuses any inferred
+            # online-only track not named in the approval.
+            return
+        if selected is None:
+            return
+        table = Path(selected)
+    yield "ann_vcf", table
+    yield from (("ann_vcf", index) for index in annotation_index_paths(table))
+
+
+def _indexed_annotation_paths(params: _VcfFileParams) -> Iterator[tuple[str, Path]]:
     tracks: dict[str, str | None]
     if isinstance(params, VcfChainAnnotateParams):
-        if params.dry_run:
-            return
+        # Even a dry run fingerprints its declared tracks in the step journal.
         names = {value.strip().lower() for value in params.annotations.split(",")}
         tracks = {track: None for _, track, _ in INDEXED_ANNOTATIONS if track in names}
     else:
@@ -144,20 +193,38 @@ def _indexed_annotation_paths(params: Params) -> Iterator[tuple[str, Path]]:
         tracks["cadd_indel"] = None if tracks["cadd"] is None else "cadd_indel_file"
     if not tracks:
         return
-    roots = library_roots(getattr(params, "ref", None))
-    folders = [
-        p for p in (roots.beside_fasta, resolve_reference_library(roots.root)) if p
-    ]
-    sample = getattr(params, "vcf_input", None) or getattr(params, "input", None)
-    build = canonical_build(input_header_build(sample)) if sample else None
+    lib = None
+    if any(
+        field is None or getattr(params, field) is None for field in tracks.values()
+    ):
+        try:
+            with (
+                without_dataless_materialization(),
+                sample_workspace.recording_paused(),
+            ):
+                lib = _annotation_library(params)
+        except (OnlineOnlyError, ReferenceProbeLimit, OSError):
+            pass
+    if lib is None:
+        roots = library_roots(getattr(params, "ref", None))
+        folders = [p for p in (roots.beside_fasta, roots.root) if p]
+        builds: tuple[str | None, ...] = (None, "hg38", "hg19", "t2t")
+    else:
+        folders = lib.resource_roots
+        builds = (lib.build,)
+        if lib.build_needs_records:
+            # The worker can refine a build from local VCF records.
+            builds = tuple(dict.fromkeys((*builds, "hg38", "hg19", "t2t")))
     for track, field in tracks.items():
         if field is not None and isinstance(explicit := getattr(params, field), Path):
             yield from _indexed_verification_paths(field, explicit)
             continue
-        # Without a decisive header, execution can infer the build from records.
-        for candidate_build in (build,) if build else ("hg38", "hg19", "t2t"):
+        # A library with no configured root doesn't infer tracks in the worker.
+        if not folders:
+            continue
+        for build in builds:
             selected = resolve_annotation_track(
-                track, folders, candidate_build, exists=_candidate
+                track, folders, build, exists=_candidate
             )
             if selected:
                 yield from _indexed_verification_paths("ref", Path(selected))
@@ -167,6 +234,7 @@ def _indexed_verification_paths(field: str, dest: Path) -> Iterator[tuple[str, P
     for path in indexed_download_files(dest, is_file=_candidate):
         yield field, path
         yield field, manifest_path(path)
+    yield from ((field, index) for index in annotation_index_paths(dest))
 
 
 def _clair3_paths(params: VcfClair3Params) -> Iterator[Path]:
@@ -461,10 +529,14 @@ def _vep_checksum_paths(version: Path) -> Iterator[Path]:
 
 def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
     """Pairs of approval field and exact path; callers still apply path scope."""
-    if isinstance(params, VcfChainAnnotateParams):
+    if isinstance(params, VcfAnnotateParams):
+        yield from _custom_annotation_paths(params)
+    elif isinstance(params, VcfChainAnnotateParams):
         yield from _indexed_annotation_paths(params)
         yield from params.implied_paths()
-    elif isinstance(params, _INDEXED_ANNOTATION_TYPES):
+    elif isinstance(params, _VcfFileParams) and isinstance(
+        params, _INDEXED_ANNOTATION_TYPES
+    ):
         yield from _indexed_annotation_paths(params)
     elif isinstance(params, _MANAGED_TRACKS):
         yield from params.implied_paths()

@@ -414,3 +414,9 @@ def test_2411_every_unconfirmed_reference_of_a_job_is_bound(
     submission.require_admissible(
         allow_online_only=True, online_only_digest=submission.online_only_digest
     )
+
+
+def test_online_only_approval_keeps_parent_components(tmp_path: Path) -> None:
+    direct = tmp_path / "track.tsv.gz"
+    through_parent = tmp_path / "linked-folder" / ".." / direct.name
+    assert online_only_digest([direct]) != online_only_digest([through_parent])
