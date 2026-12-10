@@ -24,7 +24,7 @@ import threading
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 import pytest
 
@@ -39,6 +39,23 @@ from tests.fakes.in_process_dv_tools import (
 )
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core import containers, process_registry, utils
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def real_dv_subprocess(func: _F) -> _F:
+    """Opt a test out of in-process FakeDocker/FakeDeepVariant interception."""
+    cast(Any, func).IN_PROCESS_DV = False
+    return func
+
+
+def uses_in_process_dv(node: Any) -> bool:
+    """Return whether ``dv`` should intercept subprocesses for ``node``."""
+    obj = getattr(node, "obj", None)
+    if obj is not None and hasattr(obj, "IN_PROCESS_DV"):
+        return bool(obj.IN_PROCESS_DV)
+    module = getattr(node, "module", None)
+    return bool(getattr(module, "IN_PROCESS_DV", True))
 
 
 class _FakeProcess:

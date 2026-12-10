@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +18,11 @@ from tests.fake_tool_launchers import (
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import set_gpus
-from tests.fakes.in_process_dv import enable_in_process_dv
+from tests.fakes.in_process_dv import (
+    enable_in_process_dv,
+    real_dv_subprocess,
+    uses_in_process_dv,
+)
 from tests.htslib_helpers import require_runnable, snp_sample, vcf_calls
 from tests.test_deepvariant import (
     call,
@@ -358,6 +363,154 @@ def test_in_process_dv_cwd_bed_and_env_propagation_match_subprocess_fakes(
         assert ("bcftools", ("sort", "-Oz")) in calls_seen
         assert ("bcftools", ("index", "-t")) in calls_seen
         assert all(tmpdir == str(child_tmp) for _, _, tmpdir in entries)
+
+
+def test_in_process_dv_child_failure_matches_subprocess_fakes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failing child commands (e.g. bcftools call) translate into exit-1 fake
+    process results with captured stderr so production ToolExecutionError and
+    stderr-tail handling match real subprocess fakes."""
+    require_bare_name_fakes()
+    require_runnable("samtools", "bcftools", "tabix")
+    real_samtools = get_tool_path("samtools")
+    real_bcftools = get_tool_path("bcftools")
+    assert real_samtools and real_bcftools
+
+    fail_subcmd = tmp_path / "fail_subcmd.txt"
+    wrapper_bin = tmp_path / "failing-tools"
+    bcftools_wrapper = str(
+        python_tool(
+            wrapper_bin,
+            "bcftools",
+            "import os, pathlib, sys\n"
+            f"target = pathlib.Path({str(fail_subcmd)!r}).read_text(encoding='utf-8').strip()\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == target:\n"
+            "    sys.stderr.write(f'bcftools {target}: synthetic child failure\\n')\n"
+            "    sys.exit(2)\n"
+            f"os.execv({real_bcftools!r}, [{real_bcftools!r}, *sys.argv[1:]])\n",
+        )
+    )
+
+    sample = snp_sample(tmp_path / "reads")
+    fake = FakeDeepVariant(tmp_path / "deepvariant", real_samtools, bcftools_wrapper)
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH",
+        f"{docker.root.parent / 'bin'}{os.pathsep}{fake.native_bin}"
+        f"{os.pathsep}{os.environ['PATH']}",
+    )
+
+    uid_gid = ["-u", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+
+    def run_once(label: str, subcmd: str) -> dict[str, Any]:
+        fail_subcmd.write_text(subcmd, encoding="utf-8")
+        workdir = tmp_path / f"fail-{subcmd}-{label}"
+        workdir.mkdir()
+        (workdir / "cvo.tfrecord").write_text(
+            json.dumps({"ref": sample.ref, "reads": sample.bam, "regions": None}),
+            encoding="utf-8",
+        )
+        with pytest.raises(ToolExecutionError) as native_err:
+            run_command(
+                [
+                    str(fake.native_bin / "wgse-deepvariant"),
+                    "postprocess_variants",
+                    "--infile=cvo.tfrecord",
+                    f"--ref={sample.ref}",
+                    "--output_vcf_outfile=native.vcf.gz",
+                ],
+                cwd=workdir,
+            )
+        with pytest.raises(ToolExecutionError) as docker_err:
+            run_command(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    *uid_gid,
+                    "-w",
+                    str(workdir),
+                    "-v",
+                    f"{tmp_path}:{tmp_path}",
+                    "--entrypoint",
+                    "/opt/deepvariant/bin/postprocess_variants",
+                    deepvariant.DEFAULT_IMAGE,
+                    f"--ref={sample.ref}",
+                    "--infile=cvo.tfrecord",
+                    "--outfile=docker.vcf.gz",
+                ],
+            )
+        return {
+            "native_exc_type": type(native_err.value),
+            "native_returncode": native_err.value.returncode,
+            "native_stderr": str(native_err.value.stderr or ""),
+            "native_message": str(native_err.value),
+            "docker_exc_type": type(docker_err.value),
+            "docker_returncode": docker_err.value.returncode,
+            "docker_stderr": str(docker_err.value.stderr or ""),
+            "docker_message": str(docker_err.value),
+        }
+
+    subprocess_results = {
+        subcmd: run_once("subprocess", subcmd) for subcmd in ("call", "mpileup")
+    }
+    enable_in_process_dv(monkeypatch, docker, fake)
+    in_process_results = {
+        subcmd: run_once("in-process", subcmd) for subcmd in ("call", "mpileup")
+    }
+
+    for subcmd in ("call", "mpileup"):
+        sub = subprocess_results[subcmd]
+        inp = in_process_results[subcmd]
+        expected_diag = f"bcftools {subcmd}: synthetic child failure"
+        assert inp["native_exc_type"] is sub["native_exc_type"] is ToolExecutionError
+        assert inp["docker_exc_type"] is sub["docker_exc_type"] is ToolExecutionError
+        assert inp["native_returncode"] == sub["native_returncode"] == 1
+        assert inp["docker_returncode"] == sub["docker_returncode"] == 1
+        for run in (sub, inp):
+            assert expected_diag in run["native_stderr"]
+            assert "CalledProcessError" in run["native_message"]
+            assert run["native_message"].startswith("wgse-deepvariant failed (exit 1):")
+            assert expected_diag in run["docker_stderr"]
+            assert "CalledProcessError" in run["docker_message"]
+            assert run["docker_message"].startswith("docker failed (exit 1):")
+        assert expected_diag in inp["native_message"]
+        assert expected_diag in inp["docker_message"]
+
+
+def test_real_dv_subprocess_opts_single_test_out_of_interception() -> None:
+    """@real_dv_subprocess opts one test out of in-process DV without affecting
+    sibling tests in the same module."""
+    from tests.test_deepvariant_native import (
+        test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647,
+    )
+
+    @real_dv_subprocess
+    def opted_out() -> None:
+        pass
+
+    def default_test() -> None:
+        pass
+
+    enabled_module = SimpleNamespace(IN_PROCESS_DV=True)
+    default_module = SimpleNamespace()
+    disabled_module = SimpleNamespace(IN_PROCESS_DV=False)
+
+    assert not uses_in_process_dv(SimpleNamespace(obj=opted_out, module=enabled_module))
+    assert not uses_in_process_dv(SimpleNamespace(obj=opted_out, module=default_module))
+    assert uses_in_process_dv(SimpleNamespace(obj=default_test, module=enabled_module))
+    assert uses_in_process_dv(SimpleNamespace(obj=default_test, module=default_module))
+    assert not uses_in_process_dv(
+        SimpleNamespace(obj=default_test, module=disabled_module)
+    )
+    assert not uses_in_process_dv(
+        SimpleNamespace(
+            obj=test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647,
+            module=default_module,
+        )
+    )
 
 
 @pytest.mark.parametrize(
