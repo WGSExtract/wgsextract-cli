@@ -9,6 +9,7 @@ import random
 import struct
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from wgsextract_cli.commands import _extract_yfull
 from wgsextract_cli.commands._extract_helpers import base_args
 from wgsextract_cli.core import config, yfull_realign
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.artifact_facts import HeaderLimit, read_header
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.ref_library.assets import (
@@ -1087,18 +1088,9 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
         )
     )
     run_command(["samtools", "index", str(bam)])
-    real_read_header = preflight_readiness.read_header
-
-    def over_the_limit(path: Any, kind: str, *args: Any, **options: Any) -> Any:
-        if kind == "bam":
-            return None
-        return real_read_header(path, kind, *args, **options)
-
-    def unbounded(*_args: Any, **_options: Any) -> Any:
-        raise AssertionError("preflight read an oversized header without a bound")
-
-    monkeypatch.setattr(preflight_readiness, "read_header", over_the_limit)
-    monkeypatch.setattr(preflight_readiness, "bam_header_with_sequences", unbounded)
+    monkeypatch.setattr(
+        preflight_readiness, "read_header", partial(read_header, limit=8)
+    )
     with _serve(tmp_path, [tmp_path], network="off") as client:
         status, report = client.request(
             "POST",
@@ -1112,6 +1104,100 @@ def test_2270_y_mt_preflight_keeps_an_oversized_bam_header_unread(
     assert any(
         d["code"] == "alignment_header_unavailable" for d in report["diagnostics"]
     ), report
+
+
+@needs_tools("samtools", "bgzip")
+def test_2533_y_mt_preflight_rejects_bam_truncated_inside_text_header(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "truncated.raw"
+    raw.write_bytes(b"BAM\x01" + struct.pack("<i", 24) + b"@HD\tVN:")
+    bam = tmp_path / "truncated.bam"
+    with bam.open("wb") as out:
+        run_command(["bgzip", "-c", str(raw)], stdout=out)
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(bam), "outdir": str(tmp_path)},
+            },
+        )
+    assert status == 200 and not report["ready"], report
+    assert any(
+        d["code"] == "alignment_quickcheck_failed" and d["severity"] == "error"
+        for d in report["diagnostics"]
+    ), report
+
+
+@needs_tools("samtools", "bgzip")
+def test_2533_y_mt_preflight_reports_oversized_binary_bam_dictionary_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import preflight_readiness
+
+    text = b"@HD\tVN:1.6\tSO:coordinate\n"
+    names = [b"chrY\0", b"chrM\0", b"other_contig_" + b"x" * 60 + b"\0"]
+    dictionary = struct.pack("<i", len(names)) + b"".join(
+        struct.pack("<i", len(name)) + name + struct.pack("<i", 20) for name in names
+    )
+    raw = tmp_path / "binary-dictionary.raw"
+    raw.write_bytes(b"BAM\x01" + struct.pack("<i", len(text)) + text + dictionary)
+    bam = tmp_path / "binary-dictionary.bam"
+    with bam.open("wb") as out:
+        run_command(["bgzip", "-c", str(raw)], stdout=out)
+    run_command(["samtools", "index", str(bam)])
+
+    limit = 72  # Exercise the budget without writing a 64 MiB fixture.
+    assert len(text) < limit < len(dictionary)
+    assert read_header(bam, "bam", limit=limit) == text.decode()
+    header_size = raw.stat().st_size
+    assert read_header(bam, "bam", bam_sequences=True, limit=header_size) == (
+        text.decode()
+        + "".join(f"@SQ\tSN:{name[:-1].decode()}\tLN:20\n" for name in names)
+    )
+    assert read_header(bam, "bam", bam_sequences=True, limit=header_size - 1) is None
+    with pytest.raises(HeaderLimit):
+        read_header(
+            bam, "bam", bam_sequences=True, limit=header_size - 1, raise_on_limit=True
+        )
+
+    monkeypatch.setattr(
+        preflight_readiness, "read_header", partial(read_header, limit=limit)
+    )
+    real_run = preflight_readiness.subprocess.run
+
+    def no_quickcheck(command: Any, *args: Any, **options: Any) -> Any:
+        # Quickcheck reads the whole dictionary too, so preflight must not
+        # reach it once the bounded reader has given up.
+        assert "quickcheck" not in command, "quickcheck ran past the header budget"
+        return real_run(command, *args, **options)
+
+    monkeypatch.setattr(preflight_readiness.subprocess, "run", no_quickcheck)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, report = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "extract/y-mt-extract",
+                "params": {"input": str(bam), "outdir": str(tmp_path)},
+            },
+        )
+    assert status == 200, report
+    assert any(
+        d["code"] == "alignment_header_unavailable" for d in report["diagnostics"]
+    ), report
+
+
+def test_2533_read_header_reports_the_raw_bam_budget(tmp_path: Path) -> None:
+    bam = tmp_path / "gzip-name.bam"
+    # The gzip name has no NUL before the raw-byte budget is exhausted.
+    prefix = b"\x1f\x8b\x08\x08" + bytes(6)
+    bam.write_bytes(prefix + b"x" * ((1 << 20) + 128))
+    with pytest.raises(HeaderLimit):
+        read_header(bam, "bam", limit=72, bam_sequences=True, raise_on_limit=True)
 
 
 @needs_tools("samtools")
