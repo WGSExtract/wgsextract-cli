@@ -243,7 +243,7 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(sample, calls, status):
          for i, (p, alt) in enumerate([(pos, "C"), (pos, "G"), (pos + 5, "G")])],
     )  # fmt: skip
     reference = reference_for_vcf(sample / "ref.fa.gz", vcf)
-    code, _ = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+    code, _ = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
                    "--outdir", str(sample), "--ref", str(reference))  # fmt: skip
     assert code == 0
     clinvar_section = pr.build_report(sample)["sections"]["clinvar"]

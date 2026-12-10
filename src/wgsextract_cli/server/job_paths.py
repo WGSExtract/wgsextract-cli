@@ -109,10 +109,10 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
 
 
 _OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
-# Operations whose worker reads no reference FASTA for a VCF input. (vep run
+# Operations whose worker reads no reference FASTA for a VCF input. (annotate vep
 # passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
-    {"lineage/mt", "lineage/y-private", "vcf/annotate", "vcf/impute"}
+    {"lineage/mt", "lineage/y-private", "annotate/custom", "call/impute"}
 )
 
 
@@ -285,7 +285,7 @@ def online_only_input_entries(
     """Find the online-only inputs, sidecars, and metadata-resolved
     reference dependencies of a submission."""
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if op_name == "vcf/annotate" and values.get("ann_vcf"):
+    if op_name == "annotate/custom" and values.get("ann_vcf"):
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):

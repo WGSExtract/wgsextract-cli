@@ -1,4 +1,4 @@
-"""`vcf phase`: read-backed phasing on real HG002 ONT reads (#341).
+"""`call phase`: read-backed phasing on real HG002 ONT reads (#341).
 
 tests/fixtures/ont_hg002_phasing holds ONT R10.4.1 reads trimmed to a 12 kb
 window of chr20 (14,255,001-14,267,000) and GIAB v4.2.1's phased genotypes
@@ -90,8 +90,8 @@ def _phase(aligned, tmp_path: Path, **params) -> CommandResult:
     bam, ref = aligned
     if "vcf_input" not in params:
         params["vcf_input"] = _write_calls(tmp_path / "calls.vcf")
-    return api.vcf.phase(
-        api.VcfPhaseParams(
+    return api.call.phase(
+        api.CallPhaseParams(
             input=bam, ref=ref, outdir=tmp_path / "phased", threads=2, **params
         )
     )
@@ -332,8 +332,8 @@ def test_the_api_phases_the_configured_default_vcf(aligned, tmp_path, monkeypatc
     calls = _write_calls(tmp_path / "configured.vcf")
     monkeypatch.setitem(settings, "default_input_vcf", str(calls))
     bam, ref = aligned
-    result = api.vcf.phase(
-        api.VcfPhaseParams(
+    result = api.call.phase(
+        api.CallPhaseParams(
             input=bam, ref=ref, outdir=tmp_path / "out", phaser="whatshap"
         )
     )
@@ -380,23 +380,23 @@ def test_missing_phaser_names_its_pixi_environment(fake_pixi, monkeypatch):
 
     with pytest.raises(MissingDependencyError, match=r"whatshap.*-e phasing"):
         run_wgsextract(
-            "vcf", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"
+            "call", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"
         )
 
 
 def test_windows_is_refused_before_inputs_are_resolved(monkeypatch):
     args = build_parser()[0].parse_args(
-        ["vcf", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"]
+        ["call", "phase", "--input", "reads.bam", "--vcf-input", "calls.vcf.gz"]
     )
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="not available on Windows.*WSL2"):
         verify_platform_support(args)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="vcf phase is refused first")
+@pytest.mark.skipif(sys.platform == "win32", reason="call phase is refused first")
 def test_a_vcf_is_required(tmp_path):
     with pytest.raises(UsageError, match="--vcf-input"):
-        run_wgsextract("vcf", "phase", "--input", str(tmp_path / "reads.bam"))
+        run_wgsextract("call", "phase", "--input", str(tmp_path / "reads.bam"))
 
 
 @needs_tools("whatshap", "minimap2")

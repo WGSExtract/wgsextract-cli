@@ -109,6 +109,9 @@ _ALLOWED_EXACT = frozenset(
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
+        "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        # The pinned previous-release contract must preserve historical enum values.
+        "contracts/baselines/v0.15.0.json",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -751,6 +754,59 @@ def test_migrate_paths_rewrites_phase2_reads_and_upgrades_v1_marker(
     assert subset_job["result"]["command"] == "reads subset"
 
 
+def test_v4_migrates_variant_commands_and_saved_repair_hints_from_v3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": 3,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = library / "sample.manifest.json"
+    manifest.write_text(json.dumps(_manifest("vcf clinvar")), encoding="utf-8")
+    job = jobs_dir / "job-filter.json"
+    # The job itself hasn't changed names, but its saved repair action has.
+    doc = _job_doc("job-filter", "vcf/filter", "vcf filter")
+    doc["error"] = {"repair_op": "vcf/bgzf", "repair": {"op": "vcf/bgzf"}}
+    job.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+
+    assert summary is not None and summary.rewritten == 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+    assert (
+        json.loads(manifest.read_text(encoding="utf-8"))["command"]
+        == "annotate clinvar"
+    )
+    migrated = json.loads(job.read_text(encoding="utf-8"))
+    assert migrated["op"] == "vcf/filter"
+    assert migrated["error"] == {
+        "repair_op": "vcf/compress",
+        "repair": {"op": "vcf/compress"},
+    }
+    assert ensure_migrated(state_dir=state_dir) is None
+
+
 class _AnchoredPattern(NamedTuple):
     """A pattern each of whose matches contains one of ``anchors``: text
     without them is skipped instead of scanned."""
@@ -793,16 +849,22 @@ def _retired_patterns() -> tuple[
         ),
         tuple(unambiguous),
     )
+    op_spellings = sorted(
+        (
+            (op.replace("/", sep), sep)
+            for op in unambiguous_ops
+            for sep in ("/", "%2F", "%2f")
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
     op_rx = _AnchoredPattern(
         re.compile(
             r"(?<![A-Za-z0-9_-])("
-            + "|".join(
-                _guard_new_prefix(k, "/")
-                for k in sorted(unambiguous_ops, key=len, reverse=True)
-            )
+            + "|".join(_guard_new_prefix(op, sep) for op, sep in op_spellings)
             + r")(?![A-Za-z0-9_/-])"
         ),
-        tuple(unambiguous_ops),
+        tuple(op for op, _ in op_spellings),
     )
     phrase_parts = []
     for phrase in sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True):
@@ -841,7 +903,8 @@ def _retired_patterns() -> tuple[
                 (
                     old,
                     re.compile(
-                        rf'(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
+                        # A Literal type is a set of values, not CLI arguments.
+                        rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
                     ),
                 )
             )
@@ -1020,10 +1083,14 @@ def _find_retired_command_references(root: Path) -> list[str]:
                 ):
                     continue
                 for m in rx.finditer(text):
-                    if label.startswith("panel "):
-                        before = text[max(0, m.start() - 40) : m.start()]
-                        if _HEALTH_PREFIX_RX.search(before):
-                            continue
+                    before = text[max(0, m.start() - 40) : m.start()]
+                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
+                        continue
+                    # JSON Schema enums, like Literal types, are not argv lists.
+                    if path.name.endswith(".schema.json") and re.search(
+                        r'"enum"\s*:\s*\[\s*$', before
+                    ):
+                        continue
                     hits.add(f"argv:{label}")
                     break
             if _is_cli_caller_file(rel):
@@ -1127,3 +1194,13 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         encoding="utf-8",
     )
     assert _find_retired_command_references(good) == []
+
+
+def test_retired_name_scan_catches_encoded_operation_in_task_route(
+    tmp_path: Path,
+) -> None:
+    route = tmp_path / "route.ts"
+    route.write_text(
+        'const path = "/next/task/indexes?op=vcf%2Fbgzf";', encoding="utf-8"
+    )
+    assert _find_retired_command_references(tmp_path) == ["route.ts: vcf%2Fbgzf"]

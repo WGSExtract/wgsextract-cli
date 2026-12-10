@@ -162,7 +162,7 @@ def inspect_submission(
     skipped: set[str] = set()
     if submission.diagnostic and submission.diagnostic["severity"] == "error":
         skipped.add("input")
-    if name == "vcf/annotate" and values.get("ann_vcf"):
+    if name == "annotate/custom" and values.get("ann_vcf"):
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):

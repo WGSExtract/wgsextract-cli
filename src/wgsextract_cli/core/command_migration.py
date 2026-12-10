@@ -37,7 +37,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 3
+MIGRATION_VERSION = 4
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -82,6 +82,36 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "repair ftdna-bam": "reads repair",
         "fastq archive": "reads archive",
         "fastq restore": "reads restore",
+        # Phase 3: call, consensus, VCF and annotation
+        "extract mito-fasta": "consensus mt",
+        "extract mito-vcf": "call mt",
+        "extract ydna-vcf": "call y",
+        "vcf call": "call all",
+        "vcf annotate": "annotate custom",
+        "vcf table": "vcf export",
+        "vcf prepare": "vcf repair",
+        "vcf clinvar": "annotate clinvar",
+        "vcf revel": "annotate revel",
+        "vcf gnomad": "annotate gnomad",
+        "vcf sv-freq": "annotate gnomad-sv",
+        "vcf pharmgkb": "annotate pharmgkb",
+        "vcf regulatory": "annotate regulatory",
+        "vcf gtex": "annotate gtex",
+        "vcf bgzf": "vcf compress",
+        "vep run": "annotate vep",
+        "vcf to-fasta": "consensus apply",
+        "vcf cnv": "call cnv",
+        "vcf sv": "call sv",
+        "vcf phase": "call phase",
+        "vcf impute": "call impute",
+        "vcf phylop": "annotate phylop",
+        "vcf cadd": "annotate cadd",
+        "vcf gerp": "annotate gerp",
+        "vcf spliceai": "annotate spliceai",
+        "vcf alphamissense": "annotate alphamissense",
+        "vcf chain-annotate": "annotate chain",
+        "raw to-fasta": "consensus dfasta",
+        "raw from-fasta": "consensus to-gvcf",
     }
 )
 

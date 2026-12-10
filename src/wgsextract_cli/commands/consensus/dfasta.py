@@ -1,4 +1,4 @@
-"""``raw to-fasta`` and ``raw from-fasta``: diploid consensus FASTA (.dfna) commands."""
+"""``consensus dfasta`` and ``consensus to-gvcf``: diploid consensus FASTA (.dfna) commands."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from typing import IO, Any
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.raw import RawFromFastaParams, RawToFastaParams
-from wgsextract_cli.commands.vcf.consensus import (
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, ConsensusToGvcfParams
+from wgsextract_cli.commands.consensus.apply import (
     _reference_lengths,
 )
 from wgsextract_cli.core.atomic_output import publish_output_set
@@ -167,10 +167,10 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
-def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
-    """The BAM/CRAM's gVCF, written into ``outdir`` as ``vcf call --types
+def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
+    """The BAM/CRAM's gVCF, written into ``outdir`` as ``call all --types
     snp,indel --reference-evidence gvcf`` writes it (bcftools.g.vcf.gz, kept
-    as an output), for ``raw to-fasta`` to convert."""
+    as an output), for ``consensus dfasta`` to convert."""
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api.vcf_specs.calling import VcfSnpParams
     from wgsextract_cli.commands.vcf.basic import run_small_variants
@@ -193,7 +193,7 @@ def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
     raise WGSExtractError("Calling the gVCF wrote no file.")
 
 
-def run_to_fasta(params: RawToFastaParams) -> None:
+def run_to_fasta(params: ConsensusDfastaParams) -> None:
     from wgsextract_cli.core.input_kinds import input_kind
 
     tools = ["bcftools", "samtools", "bgzip", "tabix"]
@@ -373,7 +373,7 @@ def run_to_fasta(params: RawToFastaParams) -> None:
     )
 
 
-def run_from_fasta(params: RawFromFastaParams) -> None:
+def run_from_fasta(params: ConsensusToGvcfParams) -> None:
     tools = ["samtools", "bgzip", "tabix"]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -449,5 +449,5 @@ def run_from_fasta(params: RawFromFastaParams) -> None:
     )
 
 
-cmd_to_fasta = cli_handler(RawToFastaParams, run_to_fasta)
-cmd_from_fasta = cli_handler(RawFromFastaParams, run_from_fasta)
+cmd_to_fasta = cli_handler(ConsensusDfastaParams, run_to_fasta)
+cmd_from_fasta = cli_handler(ConsensusToGvcfParams, run_from_fasta)

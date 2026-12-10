@@ -10,7 +10,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.api._specs.raw import RawInfoParams, RawToFastaParams
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, RawInfoParams
 from wgsextract_cli.core.utils import run_command
 
 
@@ -60,8 +60,10 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
     )
     gvcf = _write_gvcf(tmp_path / "sample.g.vcf.gz", body, {"chr1": 20, "chrM": 20})
     dfna_dir = tmp_path / "dfna"
-    api.raw.to_fasta(
-        RawToFastaParams(input=gvcf, ref=ref, outdir=dfna_dir, min_dp=10, min_gq=20)
+    api.consensus.dfasta(
+        ConsensusDfastaParams(
+            input=gvcf, ref=ref, outdir=dfna_dir, min_dp=10, min_gq=20
+        )
     )
     dfna = dfna_dir / "sample.dfna.gz"
 

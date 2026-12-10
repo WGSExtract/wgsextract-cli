@@ -150,7 +150,7 @@ hosts, request data and the `allow_reference_downloads` config setting.
 | :--- | :--- | :--- |
 | BAM/CRAM | read counts at the sites (`bcftools mpileup`, MAPQ and base quality 20), as genotype likelihoods | Low coverage gives wider intervals, not biased mixture estimates. Needs its index, and the reference FASTA for a CRAM. |
 | VCF | the sample's calls (REF and the site's ALT; site- or sample-filtered (`FORMAT/FT`) and other-allele calls are unknown) | `--sample` picks one sample of a multi-sample VCF. A gVCF is read through its reference evidence (below). |
-| Diploid FASTA (`.dfna.gz`) | the base at each site, as `raw to-fasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Made from a gVCF (as `ancestry admixture` does for a BAM/CRAM), it tells hom-ref from unread at every site, unlike a variants-only VCF; one made from a variants-only VCF reads every uncalled site as hom-ref. See [diploid-consensus-fasta.md](diploid-consensus-fasta.md). |
+| Diploid FASTA (`.dfna.gz`) | the base at each site, as `consensus dfasta` wrote it: a concrete base is homozygous, an IUPAC two-base code heterozygous, `N` or a deletion is missing | Needs its `.fai` (and `.gzi`). Made from a gVCF (as `ancestry admixture` does for a BAM/CRAM), it tells hom-ref from unread at every site, unlike a variants-only VCF; one made from a variants-only VCF reads every uncalled site as hom-ref. See [diploid-consensus-fasta.md](diploid-consensus-fasta.md). |
 | Microarray raw data | the genotypes at the chip's markers that are reference sites | 23andMe, AncestryDNA, FTDNA, MyHeritage and similar layouts (`.txt`, `.csv`, `.zip`, `.gz`). Uses an exact chip coordinate match, `--build`, the declared build, or GRCh37/GRCh38 position matches, in that order. |
 
 Known reverse-strand probes are corrected for detected chip revisions.
@@ -306,7 +306,7 @@ a colour carries on across a change on the other track.
 
 **Inputs go through the diploid FASTA.** Painting reads a BAM/CRAM or a gVCF
 through the sample's diploid FASTA (`<stem>.dfna.gz`): BAM/CRAM → gVCF →
-dFASTA, or gVCF → dFASTA, as `raw to-fasta` makes it. An existing
+dFASTA, or gVCF → dFASTA, as `consensus dfasta` makes it. An existing
 `<stem>.dfna.gz` in the output folder or beside the input is reused.
 Otherwise it is made first, which takes as long as calling the gVCF, often
 an hour or more for a 30x genome, and kept for later runs. With `--paint`,

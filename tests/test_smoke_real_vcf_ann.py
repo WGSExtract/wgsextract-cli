@@ -100,7 +100,7 @@ class TestVcfAnnotationSmoke:
         # 1. Annotation
         rc, stdout, stderr = run_cli(
             [
-                "vcf",
+                "annotate",
                 "revel",
                 "--vcf-input",
                 self.input_vcf,
@@ -124,7 +124,7 @@ class TestVcfAnnotationSmoke:
         # 2. Filtering
         rc, stdout, stderr = run_cli(
             [
-                "vcf",
+                "annotate",
                 "revel",
                 "--vcf-input",
                 self.input_vcf,
@@ -170,7 +170,7 @@ class TestVcfAnnotationSmoke:
 
         rc, stdout, stderr = run_cli(
             [
-                "vcf",
+                "annotate",
                 "clinvar",
                 "--vcf-input",
                 self.input_vcf,
@@ -208,7 +208,7 @@ class TestVcfAnnotationSmoke:
 
         rc, stdout, stderr = run_cli(
             [
-                "vcf",
+                "annotate",
                 "phylop",
                 "--vcf-input",
                 self.input_vcf,
@@ -301,8 +301,8 @@ class TestVcfChainAnnotateSmoke:
         )
 
         args = [
-            "vcf",
-            "chain-annotate",
+            "annotate",
+            "chain",
             "--vcf-input",
             self.input_vcf,
             "--ref",

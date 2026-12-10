@@ -20,7 +20,7 @@ const ops = [
   job("repair/ftdna-vcf"),
   job("reads/unsort"),
   job("reads/unindex"),
-  variantJob("vcf/bgzf", { output: path }),
+  variantJob("vcf/compress", { output: path }),
   variantJob("vcf/unindex"),
   job("reads/sort"),
   job("reads/index"),
@@ -35,7 +35,7 @@ const ops = [
   job("bam/unalign"),
   job("microarray", { formats: { type: "string" } }),
   job("report"),
-  job("vcf/clinvar"),
+  job("annotate/clinvar"),
   job("methylation/pileup"),
   job("reads/basecall"),
   job("reads/realign"),
@@ -460,7 +460,7 @@ test("#2301: task operations default to the linked file's primary input", { time
   const selected = (op) => main.locator(`input[type=radio][value="${op}"]:checked`);
 
   await page.goto(`${url}/next/task/indexes/${linkedVcf}`);
-  await selected("vcf/bgzf").waitFor();
+  await selected("vcf/compress").waitFor();
   await source.getByText(vcf.name, { exact: true }).waitFor();
 
   await page.goto(`${url}/next/task/ftdna-repair/${linkedVcf}`);
@@ -498,7 +498,7 @@ for (const [choice, query] of [
     );
     await page.goto(`${url}/next/task/indexes/${slugFor(helen.id)}/${slugFor(helen.files[0].id)}${query}`);
     const main = page.getByRole("main");
-    await main.locator('input[type=radio][value="vcf/bgzf"]:checked').waitFor();
+    await main.locator('input[type=radio][value="vcf/compress"]:checked').waitFor();
     const source = main.getByRole("region", { name: "Source", exact: true });
     await source.getByText(helen.name, { exact: true }).waitFor();
     const output = main.getByRole("textbox", { name: "Save as", exact: true });

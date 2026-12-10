@@ -573,7 +573,7 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
 
     consensus_dir = tmp_path / "consensus"
     run_wgsextract(
-        "vcf", "to-fasta", "--input", output, "--ref", ref,
+        "consensus", "apply", "--input", output, "--ref", ref,
         "--region", "chr20:695-710", "--haplotype", "alt",
         "--outdir", str(consensus_dir),
     )  # fmt: skip

@@ -280,7 +280,7 @@ DeepVariant, Delly and FreeBayes).
 Variant effect prediction runs on Windows with vep-rs, the default VEP
 engine everywhere: install its environment
 (`pixi install --locked -e vep-rs`), build its cache with
-`wgsextract vep download`, and annotate with `wgsextract vep run`. Ensembl
+`wgsextract vep download`, and annotate with `wgsextract annotate vep`. Ensembl
 VEP (`--engine ensembl`) isn't available on Windows. See
 [VEP engines](vep-engines.md).
 
@@ -290,7 +290,7 @@ still enter paths such as `R:/data/sample.bam`; the CLI converts them before
 launching Java so GATK does not mistake `R:` for a URI provider. Explicit URIs
 are preserved.
 
-Commands needing pyBigWig (bigWig-backed `vcf phylop`, `vcf gerp` and their
+Commands needing pyBigWig (bigWig-backed `annotate phylop`, `annotate gerp` and their
 reference downloads), Ensembl VEP (`--engine ensembl`; the default vep-rs works), DeepVariant, Delly,
 FreeBayes, Cyrius, SMNCopyNumberCaller, T1K, ExpansionHunter, VerifyBamID2
 (`qc contamination`), somalier (`ancestry relate`) or PacBio tools are not supported

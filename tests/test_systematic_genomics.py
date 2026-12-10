@@ -132,14 +132,14 @@ def test_bam_identify_header(fake_data_dir, name):
 
 
 def test_extract_mito_vcf(fake_data_dir):
-    """Test 'extract mito-vcf' on generated BAM."""
+    """Test 'call mt' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
 
     rc, stdout, stderr = run_cli(
         [
-            "extract",
-            "mito-vcf",
+            "call",
+            "mt",
             "--input",
             bam_path,
             "--ref",
@@ -162,14 +162,14 @@ def test_extract_mito_vcf(fake_data_dir):
 
 
 def test_extract_ydna_vcf(fake_data_dir):
-    """Test 'extract ydna-vcf' on generated BAM."""
+    """Test 'call y' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
 
     rc, stdout, stderr = run_cli(
         [
-            "extract",
-            "ydna-vcf",
+            "call",
+            "y",
             "--input",
             bam_path,
             "--ref",

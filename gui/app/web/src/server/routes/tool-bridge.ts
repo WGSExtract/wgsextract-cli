@@ -91,7 +91,7 @@ export async function savedArtifact(address: JobServerAddress, url: URL, signal:
     const [, id, kind] = match;
     const variants = kind === "variants";
     checkQuery(url.searchParams, variants ? variantFilters : reportFilters);
-    const expectedOp = variants ? "vcf/table" : "report";
+    const expectedOp = variants ? "vcf/export" : "report";
     const job = await readJobServerJSON<{ id?: string; status?: string; op?: string; result?: { outputs?: FileRecord[] } }>(
         address, `/v1/jobs/${id}`, signal,
     );

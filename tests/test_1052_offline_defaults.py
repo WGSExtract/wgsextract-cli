@@ -90,7 +90,7 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         (["help", "--all", "--json"], 0),
         (["info", "--input", bam], 0),
         (["extract", "mt-bam", "--input", bam], 0),
-        (["vcf", "prepare", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
+        (["vcf", "repair", "--vcf-input", str(vcf), "--output", str(prepared)], 0),
         (["vcf", "info", "--vcf-input", str(prepared)], 0),
         (["ref", "status", "--ref", str(library)], 0),
         (["ref", "microarray-targets", "--ref", str(library)], 2),
@@ -319,7 +319,7 @@ def test_1052_1060_gui_default_vcf_call_uses_real_tools_offline(
         expanded = [values.get(arg, arg) for arg in group]
         if not any("{{" in arg for arg in expanded):
             arguments.extend(expanded)
-    with collecting(CommandResult(command="vcf call")):
+    with collecting(CommandResult(command="call all")):
         run_wgsextract(*arguments)
     from wgsextract_cli.core.utils import run_command
 

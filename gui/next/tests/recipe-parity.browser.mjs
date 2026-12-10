@@ -58,7 +58,7 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
   const { page, go } = await setup(t, {
     "reads/align": { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
     "reads/realign": { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
-    "vcf/call": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
+    "call/all": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
     "vcf/deepvariant": {
       input: path,
       region: text,
@@ -98,7 +98,7 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
 
 test("#2009: ordered scores, explicit builds and offline diagnostics are visible", { timeout: 45_000 }, async (t) => {
   const { page, go } = await setup(t, {
-    "vcf/chain-annotate": { vcf_input: path, annotations: text },
+    "annotate/chain": { vcf_input: path, annotations: text },
     "health/pgs": {
       input: path,
       trait: text,
@@ -107,7 +107,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       scoring_file: path,
       build: enumField("GRCh37", "GRCh38"),
     },
-    "vep/run": {
+    "annotate/vep": {
       input: path,
       engine: enumField("ensembl", "vep-rs"),
       format: enumField("vcf", "tab", "json"),
@@ -309,13 +309,13 @@ test(
   async (t) => {
     const { page, url } = await setup(t, {
       "reads/align": { r1: path },
-      "vcf/table": { vcf_input: path },
+      "vcf/export": { vcf_input: path },
       report: { input: path },
     });
     const jobs = {
       alignment: { op: "reads/align", result: { metrics: { records: 12, mapped_records: "90" } } },
       table: {
-        op: "vcf/table",
+        op: "vcf/export",
         result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },
       },
       report: {
@@ -359,8 +359,8 @@ test(
       "qc/contamination": { input: path, sites: enumField("100k", "10k") },
       "bam/to-cram": { input: path, cram_version: enumField("3.0", "3.1") },
       "bam/to-bam": { input: path },
-      "extract/mito-fasta": { input: path },
-      "extract/mito-vcf": { input: path },
+      "consensus/mt": { input: path },
+      "call/mt": { input: path },
       "lineage/y-str": { input: path },
       info: { input: path },
     });
@@ -382,7 +382,7 @@ test(
     assert.equal(await page.getByRole("radio", { name: "3.1" }).count(), 0);
     await go("mtdna");
     await chooseRadio(page, "Call mitochondrial variants");
-    await page.waitForURL(/op=extract%2Fmito-vcf/);
+    await page.waitForURL(/op=call%2Fmt/);
 
     const outcomes = {
       ystr: {

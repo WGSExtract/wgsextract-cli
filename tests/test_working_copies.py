@@ -18,7 +18,7 @@ from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
-from wgsextract_cli.api import info, mygenomes, reads, vcf
+from wgsextract_cli.api import call, info, mygenomes, reads, vcf
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
@@ -880,8 +880,8 @@ def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
     archive, ssd, *_ = disks
     sample = snp_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
-        result = vcf.call(
-            vcf.VcfCallParams(
+        result = call.all(
+            call.CallAllParams(
                 input=Path(sample.bam),
                 ref=Path(sample.ref),
                 outdir=tmp_path / "calls",

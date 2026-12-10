@@ -56,7 +56,7 @@ Y Chromosome SNPs file (yBrowse.org):
 -- Not included since reference bootstrap v{version}: YBrowse data is
    CC-BY-SA and is not redistributed with WGS Extract. Install it from
    ybrowse.org with 'wgsextract ref ybrowse --install'; it is then used by
-   'wgsextract extract ydna-vcf --ybrowse'. The snps_*.vcf.gz files left by
+   'wgsextract call y --ybrowse'. The snps_*.vcf.gz files left by
    an older bootstrap are no longer used and can be deleted.
 
 """

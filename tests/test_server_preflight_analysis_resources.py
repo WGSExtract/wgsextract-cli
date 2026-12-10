@@ -13,7 +13,7 @@ from tests.consent_downloads import assert_reviewed_download, recorded_download_
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
-from wgsextract_cli.api.vcf_specs.annotations import VcfCaddParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
     annotation_resources,
@@ -29,7 +29,7 @@ def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> Non
     fasta = write_fasta(tmp_path / "hs38.fa", {"chr1": "ACGT"})
     fai = Path(f"{fasta}.fai")
     fai.write_text("chr1\t249250621\t6\t4\t5\n", encoding="utf-8")
-    params = VcfCaddParams(vcf_input=tmp_path / "sample.vcf", ref=fasta)
+    params = AnnotateCaddParams(vcf_input=tmp_path / "sample.vcf", ref=fasta)
     (tmp_path / "downloads").mkdir()
     (tmp_path / "downloads" / "cadd_hg38.tsv.gz").touch()
 
@@ -73,35 +73,41 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
     (standalone / "encode_screen_ccres_hg38.bed.gz").write_bytes(b"")
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
-        # GERP .bigWig satisfies vcf/gerp.
+        # GERP .bigWig satisfies annotate/gerp.
         status, body = client.request(
-            "POST", "/estimate", {"op": "vcf/gerp", "params": {"vcf_input": str(calls)}}
+            "POST",
+            "/estimate",
+            {"op": "annotate/gerp", "params": {"vcf_input": str(calls)}},
         )
         assert status == 200
         assert not any(
             d["code"] == "analysis_data_missing" for d in body["diagnostics"]
         )
 
-        # hg19 ClinVar does NOT satisfy hg38 vcf/clinvar.
+        # hg19 ClinVar does NOT satisfy hg38 annotate/clinvar.
         status, body = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/clinvar", "params": {"vcf_input": str(calls)}},
+            {"op": "annotate/clinvar", "params": {"vcf_input": str(calls)}},
         )
         assert status == 200 and any(
             d["code"] == "analysis_data_missing" for d in body["diagnostics"]
         )
 
-        # cadd_indel_hg38.tsv.gz does NOT satisfy vcf/cadd SNV prerequisite.
+        # cadd_indel_hg38.tsv.gz does NOT satisfy annotate/cadd SNV prerequisite.
         status, body = client.request(
-            "POST", "/estimate", {"op": "vcf/cadd", "params": {"vcf_input": str(calls)}}
+            "POST",
+            "/estimate",
+            {"op": "annotate/cadd", "params": {"vcf_input": str(calls)}},
         )
         assert status == 200 and any(
             d["code"] == "analysis_data_missing" for d in body["diagnostics"]
         )
         (downloads / "cadd_hg38.tsv.gz").write_bytes(b"")
         status, body = client.request(
-            "POST", "/estimate", {"op": "vcf/cadd", "params": {"vcf_input": str(calls)}}
+            "POST",
+            "/estimate",
+            {"op": "annotate/cadd", "params": {"vcf_input": str(calls)}},
         )
         assert status == 200 and not any(
             d["code"] == "analysis_data_missing" for d in body["diagnostics"]
@@ -109,8 +115,8 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
 
         # AlphaMissense beside standalone FASTA is found for both single and chain runs.
         for op, extra in (
-            ("vcf/alphamissense", {}),
-            ("vcf/chain-annotate", {"annotations": "alphamissense"}),
+            ("annotate/alphamissense", {}),
+            ("annotate/chain", {"annotations": "alphamissense"}),
         ):
             status, body = client.request(
                 "POST",
@@ -129,7 +135,7 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
             "POST",
             "/estimate",
             {
-                "op": "vcf/regulatory",
+                "op": "annotate/regulatory",
                 "params": {"vcf_input": str(calls), "ref": str(fasta)},
             },
         )
@@ -142,7 +148,7 @@ def test_2224_annotation_resolution_matches_runner_extensions_builds_roots_and_o
             "POST",
             "/estimate",
             {
-                "op": "vcf/chain-annotate",
+                "op": "annotate/chain",
                 "params": {"vcf_input": str(calls), "annotations": "revel"},
             },
         )
@@ -194,7 +200,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
             "POST",
             "/estimate",
             {
-                "op": "vcf/clinvar",
+                "op": "annotate/clinvar",
                 "params": {"vcf_input": str(calls), "ref": str(custom_lib)},
             },
         )
@@ -413,7 +419,7 @@ def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors
             "POST",
             "/estimate",
             {
-                "op": "vcf/chain-annotate",
+                "op": "annotate/chain",
                 "params": {"vcf_input": str(calls), "annotations": "revel,gnomad"},
             },
         )
@@ -431,7 +437,7 @@ def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors
                 "POST",
                 "/estimate",
                 {
-                    "op": "vcf/chain-annotate",
+                    "op": "annotate/chain",
                     "params": {
                         "vcf_input": str(calls),
                         "annotations": f"revel,{mandatory}",
@@ -448,7 +454,7 @@ def test_2224_chain_annotate_keeps_optional_tracks_warnings_and_mandatory_errors
                 "POST",
                 "/estimate",
                 {
-                    "op": "vcf/chain-annotate",
+                    "op": "annotate/chain",
                     "params": {
                         "vcf_input": str(calls),
                         "annotations": f"revel,{mandatory}",

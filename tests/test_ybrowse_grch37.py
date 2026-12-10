@@ -172,7 +172,7 @@ def test_issue_1186_grch37_targeted_call_annotates_lifted_markers(
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
     out = tmp_path / "output"
     run_wgsextract(
-        "extract", "ydna-vcf", "--ybrowse", "--input", bam, "--ref", str(reference),
+        "call", "y", "--ybrowse", "--input", bam, "--ref", str(reference),
         "--outdir", str(out), "--threads", "2",
     )  # fmt: skip
     output = out / "sample_Y_ybrowse.vcf.gz"

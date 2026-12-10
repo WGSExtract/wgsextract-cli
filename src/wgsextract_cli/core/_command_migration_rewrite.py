@@ -76,14 +76,14 @@ class MigrationSummary:
         }
 
 
-def _rewrite_command_field(
+def _rewrite_name_field(
     mapping: dict[str, Any],
-    renamed_commands: Mapping[str, str],
+    renamed: Mapping[str, str],
     key: str = "command",
 ) -> bool:
     value = mapping.get(key)
-    if isinstance(value, str) and value in renamed_commands:
-        mapping[key] = renamed_commands[value]
+    if isinstance(value, str) and value in renamed:
+        mapping[key] = renamed[value]
         return True
     return False
 
@@ -115,10 +115,10 @@ def _rewrite_report_sections(
             for source in sources:
                 if not isinstance(source, dict):
                     continue
-                if _rewrite_command_field(source, renamed_commands):
+                if _rewrite_name_field(source, renamed_commands):
                     changed = True
                 latest_attempt = source.get("latest_attempt")
-                if isinstance(latest_attempt, dict) and _rewrite_command_field(
+                if isinstance(latest_attempt, dict) and _rewrite_name_field(
                     latest_attempt, renamed_commands
                 ):
                     changed = True
@@ -143,15 +143,13 @@ def _rewrite_report_sections(
 def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
-    changed = _rewrite_command_field(document, renamed_commands)
+    changed = _rewrite_name_field(document, renamed_commands)
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
     if isinstance(children, list):
         for child in children:
-            if isinstance(child, dict) and _rewrite_command_field(
-                child, renamed_commands
-            ):
+            if isinstance(child, dict) and _rewrite_name_field(child, renamed_commands):
                 changed = True
 
     for list_key in ("inputs", "outputs"):
@@ -161,7 +159,7 @@ def _rewrite_result_dict(
         for entry in entries:
             artifact = entry.get("artifact") if isinstance(entry, dict) else None
             producer = artifact.get("producer") if isinstance(artifact, dict) else None
-            if isinstance(producer, dict) and _rewrite_command_field(
+            if isinstance(producer, dict) and _rewrite_name_field(
                 producer, renamed_commands
             ):
                 changed = True
@@ -170,9 +168,7 @@ def _rewrite_result_dict(
     result_runs = metrics.get("result_runs") if isinstance(metrics, dict) else None
     if isinstance(result_runs, list):
         for item in result_runs:
-            if isinstance(item, dict) and _rewrite_command_field(
-                item, renamed_commands
-            ):
+            if isinstance(item, dict) and _rewrite_name_field(item, renamed_commands):
                 changed = True
 
     details = document.get("details")
@@ -193,12 +189,15 @@ def _rewrite_document(
     if schema == _RESULT_SCHEMA:
         return _rewrite_result_dict(document, renamed_commands)
     if schema == _JOB_SCHEMA:
-        changed = False
-        op = document.get("op")
-        if isinstance(op, str) and op in renamed_ops:
-            document["op"] = renamed_ops[op]
+        changed = _rewrite_name_field(document, renamed_ops, "op")
+        if changed:
             document.pop("invocation", None)
-            changed = True
+        error = document.get("error")
+        if isinstance(error, dict):
+            changed |= _rewrite_name_field(error, renamed_ops, "repair_op")
+            repair = error.get("repair")
+            if isinstance(repair, dict):
+                changed |= _rewrite_name_field(repair, renamed_ops, "op")
         result = document.get("result")
         if isinstance(result, dict) and _rewrite_result_dict(result, renamed_commands):
             changed = True

@@ -30,7 +30,10 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayLiftoverParams,
     MicroarrayParams,
 )
-from wgsextract_cli.api.vcf_specs.annotations import VcfGtexParams, VcfRegulatoryParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateGtexParams,
+    AnnotateRegulatoryParams,
+)
 from wgsextract_cli.commands import microarray_liftover
 from wgsextract_cli.commands._microarray.outputs import template_search_roots
 from wgsextract_cli.commands.health.pgs import needs_calibration_reference
@@ -452,11 +455,11 @@ def test_2224_annotation_estimate_does_not_read_online_only_receipt(
     if track == "gtex":
         table = gtex_data.path(str(setup.library))
         receipt = gtex_data.receipt_path(table)
-        params = VcfGtexParams(input=setup.calls)
+        params = AnnotateGtexParams(input=setup.calls)
     else:
         table = regulatory_data.path(str(setup.library))
         receipt = regulatory_data.marker(table)
-        params = VcfRegulatoryParams(input=setup.calls)
+        params = AnnotateRegulatoryParams(input=setup.calls)
     table.parent.mkdir(parents=True)
     table.touch()
     if track == "regulatory":

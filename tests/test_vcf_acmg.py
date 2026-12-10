@@ -1,6 +1,6 @@
 """`health acmg` (issue 629: opt-in, research-only ACMG classes from fastVEP) with
 the real fastVEP and bcftools on a one-gene genome (tests/fixtures/vep_rs).
-The input is `vep run --engine vep-rs` output for that gene
+The input is `annotate vep --engine vep-rs` output for that gene
 (tests/fixtures/acmg/in_vep.vcf), and the databases are built by
 `fastvep sa-build` from tiny source files in tests/fixtures/acmg. Skipped
 without fastVEP (`pixi install -e fastvep`), except the opt-in refusal."""
@@ -344,7 +344,7 @@ def test_acmg_refuses_a_vcf_without_vep_annotation(tmp_path):
     )
     params = _params(tmp_path, tmp_path, **_inputs(tmp_path, plain))
     result = api.health.acmg(params, check=False)
-    assert result.error is not None and "vep run" in result.error.message
+    assert result.error is not None and "annotate vep" in result.error.message
 
 
 @needs_fastvep

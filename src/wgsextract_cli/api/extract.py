@@ -3,8 +3,7 @@ into smaller BAM, VCF or FASTA files.
 
 Outputs are named after the input (``sample.bam`` gives ``sample_Y.bam``) and
 written to ``outdir``, else beside the input. Calling and consensus commands
-(``mito_fasta``, ``mito_vcf``, ``ydna_vcf``, and ``region`` with a VCF or
-FASTA) need the matching reference; the others use it only to decode a CRAM."""
+(``region`` with a VCF or FASTA) need the matching reference; the others use it only to decode a CRAM."""
 
 from __future__ import annotations
 
@@ -33,45 +32,13 @@ from ._specs.extract import REGION_TARGETS as REGION_TARGETS
 from ._specs.extract import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.extract import CustomParams as CustomParams
 from ._specs.extract import ExtractRegionParams as ExtractRegionParams
-from ._specs.extract import MitoFastaParams as MitoFastaParams
-from ._specs.extract import MitoVcfParams as MitoVcfParams
 from ._specs.extract import MtBamParams as MtBamParams
 from ._specs.extract import UnmappedParams as UnmappedParams
 from ._specs.extract import YdnaBamParams as YdnaBamParams
-from ._specs.extract import YdnaVcfParams as YdnaVcfParams
 from ._specs.extract import YMtExtractParams as YMtExtractParams
 from ._specs.extract import _ExtractParams as _ExtractParams
 from ._specs.extract import _y_scope_param as _y_scope_param
 from ._specs.extract import _ybrowse_paths as _ybrowse_paths
-
-
-def mito_fasta(
-    params: MitoFastaParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Write the mitochondrial consensus FASTA (output role ``mt_fasta``)."""
-    from wgsextract_cli.commands.extract import run_mito_fasta
-
-    return execute(
-        params, run_mito_fasta, progress=progress, cancel=cancel, check=check
-    )
-
-
-def mito_vcf(
-    params: MitoVcfParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call mitochondrial variants (output role ``mt_vcf``; the ``variants``
-    metric counts them)."""
-    from wgsextract_cli.commands.extract import run_mito_vcf
-
-    return execute(params, run_mito_vcf, progress=progress, cancel=cancel, check=check)
 
 
 def mt_bam(
@@ -98,20 +65,6 @@ def ydna_bam(
     from wgsextract_cli.commands.extract import run_ydna_bam
 
     return execute(params, run_ydna_bam, progress=progress, cancel=cancel, check=check)
-
-
-def ydna_vcf(
-    params: YdnaVcfParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Call haploid variants on the selected Y contigs (output role ``y_vcf``;
-    the ``variants`` metric counts them)."""
-    from wgsextract_cli.commands.extract import run_ydna_vcf
-
-    return execute(params, run_ydna_vcf, progress=progress, cancel=cancel, check=check)
 
 
 def y_mt_extract(
@@ -175,21 +128,15 @@ def region(
 
 __all__ = [
     "CustomParams",
-    "MitoFastaParams",
-    "MitoVcfParams",
     "MtBamParams",
     "ExtractRegionParams",
     "UnmappedParams",
     "YMtExtractParams",
     "YdnaBamParams",
-    "YdnaVcfParams",
     "custom",
-    "mito_fasta",
-    "mito_vcf",
     "mt_bam",
     "region",
     "unmapped",
     "y_mt_extract",
     "ydna_bam",
-    "ydna_vcf",
 ]

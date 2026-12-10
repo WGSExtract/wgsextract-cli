@@ -220,11 +220,11 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
     size_gb: 1,
     status: "ready",
   };
-  const [field] = primaryInputs("vcf/table", params);
+  const [field] = primaryInputs("vcf/export", params);
   assert.equal(field?.name, "vcf_input");
-  assert.ok(compatibleFile(file, "vcf/table", "vcf_input"));
+  assert.ok(compatibleFile(file, "vcf/export", "vcf_input"));
   assert.equal(compatibleFile(file, "info", "input"), false);
-  assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/table", "vcf_input"), false);
+  assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/export", "vcf_input"), false);
 });
 
 test("fileInferenceKey ignores display changes and tracks source compatibility", () => {
@@ -275,16 +275,16 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
   assert.equal(field("reads/realign", "BAM", alignment), "input");
   assert.equal(field("reads/realign", "FASTQ", alignment), undefined);
   assert.equal(field("vcf/deepvariant", "CRAM"), "input");
-  assert.equal(field("vcf/phase", "VCF", imputation), undefined);
-  assert.equal(field("extract/mito-vcf", "BAM"), "input");
-  assert.equal(field("extract/ydna-vcf", "VCF"), undefined);
-  assert.equal(field("vcf/impute", "BAM", imputation), "input");
-  assert.equal(field("vcf/impute", "VCF", imputation), "vcf_input");
+  assert.equal(field("call/phase", "VCF", imputation), undefined);
+  assert.equal(field("call/mt", "BAM"), "input");
+  assert.equal(field("call/y", "VCF"), undefined);
+  assert.equal(field("call/impute", "BAM", imputation), "input");
+  assert.equal(field("call/impute", "VCF", imputation), "vcf_input");
 });
 
 test("#1992: an index repair fills the typed field without putting the affected path in the link", () => {
   const path = "/fixture/private-reads.bam";
-  const target = repairTarget({ repair_op: "reads/index", path }, "vcf/call");
+  const target = repairTarget({ repair_op: "reads/index", path }, "call/all");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
   assert.match(target.href, /^\/next\/task\/check\?tool=sort-index&/);
@@ -292,7 +292,7 @@ test("#1992: an index repair fills the typed field without putting the affected 
   target.remember?.();
   assert.deepEqual(repairDraft("reads/index", query.get("repair"), schema), { input: path });
   assert.equal(repairDraft("reads/sort", query.get("repair"), schema), undefined);
-  const second = repairTarget({ repair_op: "reads/index", path: "/fixture/other.bam" }, "vcf/call");
+  const second = repairTarget({ repair_op: "reads/index", path: "/fixture/other.bam" }, "call/all");
   second?.remember?.();
   assert.equal(repairDraft("reads/index", query.get("repair"), schema), undefined);
 });
@@ -328,7 +328,7 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
 test("#2201: microarray tool recipe defaults to Classic recommended formats and exposes the full matrix", () => {
   assert.deepEqual(initialRecipeDrafts("microarray", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
   assert.deepEqual(initialRecipeDrafts(scoresOp, "scores"), { annotations: "" });
-  assert.deepEqual(initialRecipeDrafts("vcf/call", "call-variants"), {});
+  assert.deepEqual(initialRecipeDrafts("call/all", "call-variants"), {});
   const formats = recipeFor("microarray", "microarray")?.rows.find(
     (row) => typeof row !== "string" && row.name === "formats"
   );
@@ -384,15 +384,15 @@ test("#2201: microarray tool recipe defaults to Classic recommended formats and 
   assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, true, true), {});
   assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
   assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, false), {});
-  assert.deepEqual(savedToolProblems("vcf/call", undefined, { formats: "aadr_2m" }, false), {});
+  assert.deepEqual(savedToolProblems("call/all", undefined, { formats: "aadr_2m" }, false), {});
 });
 
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {
   const local = { type: "string", format: "path" };
   const input = { properties: { input: local, vep_assembly: { type: ["string", "null"], enum: ["GRCh38", null] } } };
-  assert.ok(recipeCompatibility("vep/run", input)?.formats.includes("VCF"));
-  assert.deepEqual(recipeCompatibility("vep/run", input)?.builds, ["GRCh38"]);
-  assert.deepEqual(recipeCompatibility("vep/run", { properties: {} })?.formats, []);
+  assert.ok(recipeCompatibility("annotate/vep", input)?.formats.includes("VCF"));
+  assert.deepEqual(recipeCompatibility("annotate/vep", input)?.builds, ["GRCh38"]);
+  assert.deepEqual(recipeCompatibility("annotate/vep", { properties: {} })?.formats, []);
   const trio = { properties: { proband: local, mother: local, father: local } };
   assert.ok(recipeCompatibility("vcf/trio", trio, ["proband", "mother", "father"])?.formats.includes("CRAM"));
 });
@@ -415,14 +415,14 @@ test("#2009: score source modes follow live fields and order can change without 
 });
 
 test("#2009: the saved reader keeps real zero counts and does not coerce unverified outcome fields", () => {
-  assert.ok(!verifiedReceipt({ id: "other", op: "vep/run" }, "expected", "vep/run"));
-  assert.ok(!verifiedReceipt({ id: "expected", op: "vcf/call" }, "expected", "vep/run"));
+  assert.ok(!verifiedReceipt({ id: "other", op: "annotate/vep" }, "expected", "annotate/vep"));
+  assert.ok(!verifiedReceipt({ id: "expected", op: "call/all" }, "expected", "annotate/vep"));
   const metrics = { variants: 0, assumed_variants: 5, types: "snp,indel" };
   assert.deepEqual(
-    resultFacts("vcf/call", metrics).map(({ value }) => value),
+    resultFacts("call/all", metrics).map(({ value }) => value),
     ["snp,indel", 0]
   );
-  assert.deepEqual(resultFacts("vcf/call", { variants: "0" }), []);
+  assert.deepEqual(resultFacts("call/all", { variants: "0" }), []);
   const scores = scoreRows({
     scores: [
       { pgs_id: "PGS000018", score_sum: -0.5, match_rate: 0.75, percentile: null },

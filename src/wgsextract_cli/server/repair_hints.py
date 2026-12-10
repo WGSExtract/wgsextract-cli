@@ -68,7 +68,7 @@ def sort_hint(path: Path) -> RepairHint:
 
 
 def bgzf_hint(path: Path, *, quick: bool = False) -> RepairHint:
-    return repair_hint("vcf/bgzf", path, input=str(path), new_copy=quick)
+    return repair_hint("vcf/compress", path, input=str(path), new_copy=quick)
 
 
 def vcf_sort_hint(path: Path, *, quick: bool = False) -> RepairHint:

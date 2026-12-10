@@ -384,8 +384,8 @@ def test_needs_glimpse2_only_to_impute_from_reads(host, fake_pixi, capsys):
         pytest.skip("no GLIMPSE2 build for this platform")
     fake_pixi.env("imputation", locked=("glimpse-bio",), installed=False)
 
-    from_reads = _needs(capsys, "vcf", "impute", "--input", "x.bam")
-    from_vcf = _needs(capsys, "vcf", "impute", "--vcf-input", "x.vcf.gz")
+    from_reads = _needs(capsys, "call", "impute", "--input", "x.bam")
+    from_vcf = _needs(capsys, "call", "impute", "--vcf-input", "x.vcf.gz")
 
     assert {"GLIMPSE2_phase", "GLIMPSE2_ligate"} <= {i["name"] for i in from_reads}
     assert not {"GLIMPSE2_phase", "GLIMPSE2_ligate"} & {i["name"] for i in from_vcf}
@@ -397,7 +397,7 @@ def test_needs_whatshap_when_no_phaser_is_installed(host, fake_pixi, capsys):
         pytest.skip("no WhatsHap build for this platform")
     fake_pixi.env("phasing", locked=("whatshap", "longphase"), installed=False)
 
-    missing = _needs(capsys, "vcf", "phase", "--input", "x.bam")
+    missing = _needs(capsys, "call", "phase", "--input", "x.bam")
 
     assert "whatshap" in [item["name"] for item in missing]
 

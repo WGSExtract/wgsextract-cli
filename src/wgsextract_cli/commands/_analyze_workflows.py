@@ -340,7 +340,7 @@ def run_discovery_filter(
         if called is not None:
             # The reference evidence of the caller's VCF: at the significant
             # calls, and at the ClinVar pathogenic sites the filter looked for.
-            from wgsextract_cli.commands.vcf.clinvar_revel import pathogenic_sites
+            from wgsextract_cli.commands.annotate.clinvar_revel import pathogenic_sites
 
             with tempfile.TemporaryDirectory(
                 prefix=".wgse_evidence_", dir=Path(out_vcf).parent
@@ -560,7 +560,11 @@ def run_vcf_workflow(
         anns = "clinvar,gnomad"
 
     # Imported here: vcf.chain -> _vep_run imports detect_vcf_type from this module.
-    from wgsextract_cli.commands.vcf.chain import dataset, skip_reason, vep_step_engine
+    from wgsextract_cli.commands.annotate.chain import (
+        dataset,
+        skip_reason,
+        vep_step_engine,
+    )
 
     lib = ReferenceLibrary(job.ref, None, input_path=vcf_path)
     available = [a for a in anns.split(",") if not skip_reason(a, lib)]
@@ -581,7 +585,7 @@ def run_vcf_workflow(
 
     work_dir = Path(outdir, f"work_{tag}")
     actual_ann_vcf = str(work_dir / "chain_annotated.vcf.gz")
-    command = ["vcf", "chain-annotate", "--input", vcf_path,
+    command = ["annotate", "chain", "--input", vcf_path,
                "--outdir", str(work_dir), "--annotations", anns]  # fmt: skip
 
     def annotate(handle: StepRun) -> None:

@@ -343,7 +343,7 @@ class E2EBase:
     def test_10_extract_mito(self) -> None:
         self.run_real(
             "10 extract mito",
-            ["extract", "mito-fasta", "--input", "{input}", "--ref", "{ref}"],
+            ["consensus", "mt", "--input", "{input}", "--ref", "{ref}"],
             "ButtonMitoBAM",
         )
 
@@ -469,13 +469,13 @@ class E2EBase:
 
     def test_35_vcf_cnv_chrm(self) -> None:
         try:
-            verify_platform_support(argparse.Namespace(command="vcf", vcf_cmd="cnv"))
+            verify_platform_support(argparse.Namespace(command="call", call_cmd="cnv"))
         except WGSExtractError as exc:
             pytest.skip(str(exc))
         self.run_real(
-            "35 vcf cnv (chrM)",
+            "35 call cnv (chrM)",
             [
-                "vcf",
+                "call",
                 "cnv",
                 "--input",
                 "{input}",
@@ -514,7 +514,16 @@ class E2EBase:
         ensure_vcf_indexed(str(vcf))
         self.run_real(
             "36 vep offline (chrM)",
-            ["vep", "run", "--input", "{input}", "--ref", "{ref}", "--format", "vcf"],
+            [
+                "annotate",
+                "vep",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+                "--format",
+                "vcf",
+            ],
             "ButtonBAMStats2",
             input_path=str(vcf),
         )

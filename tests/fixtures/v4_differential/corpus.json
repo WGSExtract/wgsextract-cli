@@ -224,7 +224,7 @@
       "relation": "parity",
       "v44_2": "Haploid mtDNA VCF (bcftools call --ploidy 1 -mv -P 0) calls a 30x homoplasmic variant.",
       "v44_2_source": "program/mainwindow.py:1779-1783",
-      "current": "extract mito-vcf calls the same variant and genotype.",
+      "current": "call mt calls the same variant and genotype.",
       "evidence": "tests/test_v4_differential.py::test_mt_vcf_homoplasmic_and_low_depth_variants",
       "expected": {
         "v44_2": [
@@ -246,7 +246,7 @@
       "relation": "parity",
       "v44_2": "A 2-read mtDNA variant is emitted: no depth gate.",
       "v44_2_source": "program/mainwindow.py:1779-1783",
-      "current": "extract mito-vcf also emits it; filter low-depth calls downstream.",
+      "current": "call mt also emits it; filter low-depth calls downstream.",
       "evidence": "tests/test_v4_differential.py::test_mt_vcf_homoplasmic_and_low_depth_variants",
       "expected": {
         "v44_2": [
@@ -288,7 +288,7 @@
       "relation": "known-gap",
       "v44_2": "Targeted Y VCF on builds 19/37/38, annotated with yBrowse ID, HG and ISOGG.",
       "v44_2_source": "program/mainwindow.py:1985-2001; program/referencelibrary.py:237-244",
-      "current": "extract ydna-vcf --ybrowse is GRCh38-only and rejects GRCh37/T2T.",
+      "current": "call y --ybrowse is GRCh38-only and rejects GRCh37/T2T.",
       "evidence": null,
       "tracking": "#1186"
     },

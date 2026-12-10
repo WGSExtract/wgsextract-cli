@@ -52,15 +52,15 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const recipes = [
-    "vcf/call",
+    "call/all",
     "vcf/snp",
     "vcf/indel",
     "vcf/deepvariant",
     "vcf/gatk",
     "vcf/clair3",
     "vcf/freebayes",
-    "vcf/sv",
-    "vcf/cnv",
+    "call/sv",
+    "call/cnv",
   ].map((op) => ({
     op,
     kind: "job",
@@ -115,7 +115,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     assert.equal(op, undefined);
     assert.deepEqual(
       jobs.map(({ op }) => op),
-      ["vcf/snp", "vcf/gatk", "vcf/sv"]
+      ["vcf/snp", "vcf/gatk", "call/sv"]
     );
     for (const { id, op, params } of jobs) {
       assert.equal(params.input, reads);
@@ -123,7 +123,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
       assert.equal(params.network, "off");
       assert.equal(params.download, undefined);
       assert.ok(params.outdir.startsWith("/fixture/results/WGSEv6/") && params.outdir.endsWith(id));
-      if (op === "vcf/sv") assert.equal(params.caller, "sniffles");
+      if (op === "call/sv") assert.equal(params.caller, "sniffles");
       receipts.push({ id, op, created: "2026-01-01", status: "succeeded" });
     }
     assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
@@ -1737,7 +1737,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",
@@ -1831,7 +1831,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",
@@ -2098,7 +2098,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",

@@ -70,10 +70,10 @@ print(json.dumps([args.working_copies, args.working_copy_dir,
 
 @pytest.mark.parametrize("flag", ["--assembly", "--vep-assembly"])
 def test_vep_run_assembly_aliases_preserve_the_runtime_destination(flag, caplog):
-    from wgsextract_cli.commands._vep_run import _apply_forced_assembly
+    from wgsextract_cli.commands.annotate.vep import _apply_forced_assembly
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
-    args, explicit = _parse(["vep", "run", flag, "GRCh37"])
+    args, explicit = _parse(["annotate", "vep", flag, "GRCh37"])
     assert args.vep_assembly == "GRCh37"
     assert "vep_assembly" in explicit
     lib = ReferenceLibrary(None)

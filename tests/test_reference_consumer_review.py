@@ -219,8 +219,8 @@ def test_1026_clinvar_evidence_uses_normalized_compatible_full_spans(
         sample=False,
     )
     if consumer == "clinvar":
-        result = api.vcf.clinvar(
-            api.VcfClinvarParams(
+        result = api.annotate.clinvar(
+            api.AnnotateClinvarParams(
                 vcf_input=Path(calls),
                 clinvar_file=Path(clinvar),
                 ref=ref,

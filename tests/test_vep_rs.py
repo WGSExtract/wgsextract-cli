@@ -1,4 +1,4 @@
-"""`vep run|download|verify --engine vep-rs` with the real vep-rs and
+"""`annotate vep|download|verify --engine vep-rs` with the real vep-rs and
 vep-cache-builder on a one-gene genome (tests/fixtures/vep_rs), skipped when
 they aren't installed (`pixi install -e vep-rs`)."""
 
@@ -16,7 +16,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools, run_wgsextract
 from tests.http_server import serving
 from wgsextract_cli import api
-from wgsextract_cli.api import VepRunParams
+from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.api.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.commands import _vep_rs_cache
 from wgsextract_cli.commands._vep_rs_cache import (
@@ -176,8 +176,8 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
     vcf = _input(tmp_path)
     out = tmp_path / "out"
 
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(vcf),
             engine="vep-rs",
             vep_cache=vep_rs_cache.parents[2],
@@ -197,7 +197,7 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
     # A builder cache without variations or prediction matrices says so.
     assert "vep_cache_gaps" in {w.code for w in result.warnings}
 
-    table = api.vcf.table(api.VcfTableParams(input=Path(annotated), outdir=out))
+    table = api.vcf.export(api.VcfExportParams(input=Path(annotated), outdir=out))
     rows = next(o.path for o in table.outputs if o.path.endswith(".tsv"))
     text = Path(rows).read_text(encoding="utf-8")
     assert "TINY1" in text and "missense_variant" in text
@@ -207,8 +207,8 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
 def test_1622_exports_residue_overlap_from_native_vep_rs_cache(tmp_path: Path) -> None:
     cache = _build_cache(tmp_path / "cache", domains=True)
     out = tmp_path / "out"
-    api.vep.run(
-        VepRunParams(
+    api.annotate.vep(
+        AnnotateVepParams(
             input=Path(_input(tmp_path)),
             engine="vep-rs",
             vep_cache=cache.parents[2],
@@ -217,7 +217,7 @@ def test_1622_exports_residue_overlap_from_native_vep_rs_cache(tmp_path: Path) -
             threads=1,
         )
     )
-    table = api.vcf.table(api.VcfTableParams(input=out / "in_vep.vcf.gz", outdir=out))
+    table = api.vcf.export(api.VcfExportParams(input=out / "in_vep.vcf.gz", outdir=out))
     tsv = next(o.path for o in table.outputs if o.role == "variant_table")
     with open(tsv, encoding="utf-8", newline="") as stream:
         coding, intronic = csv.DictReader(stream, delimiter="\t")
@@ -231,8 +231,8 @@ def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
     cache = _build_cache(tmp_path / "cache", variations=True)
     out = tmp_path / "out"
 
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(_input(tmp_path)),
             engine="vep-rs",
             vep_cache=cache.parents[2],
@@ -246,9 +246,9 @@ def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
     assert (csq[1014]["AF"], csq[1014]["MAX_AF"]) == ("0.0755", "0.3")
     assert csq[1014]["gnomADg_AF"] == csq[1014]["gnomADe_AF"] == ""
     gaps = next(w for w in result.warnings if w.code == "vep_cache_gaps")
-    assert "gnomAD frequencies" in gaps.message and "vcf gnomad" in gaps.message
+    assert "gnomAD frequencies" in gaps.message and "annotate gnomad" in gaps.message
 
-    table = api.vcf.table(api.VcfTableParams(input=Path(annotated), outdir=out))
+    table = api.vcf.export(api.VcfExportParams(input=Path(annotated), outdir=out))
     tsv = next(o.path for o in table.outputs if o.path.endswith(".tsv"))
     with open(tsv, encoding="utf-8", newline="") as f:
         rows = {r["pos"]: r for r in csv.DictReader(f, delimiter="\t")}
@@ -259,12 +259,12 @@ def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
 
 @needs_vep_rs
 def test_vep_rs_is_the_default_engine(tmp_path, vep_rs_cache, monkeypatch):
-    """#602: with no --engine or vep_engine, vep run annotates with vep-rs."""
+    """#602: with no --engine or vep_engine, annotate vep annotates with vep-rs."""
     from wgsextract_cli.core.config import settings
 
     monkeypatch.delitem(settings, "vep_engine", raising=False)
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(_input(tmp_path)),
             vep_cache=vep_rs_cache.parents[2],
             ref=tmp_path / "genome.fa",
@@ -284,7 +284,7 @@ def test_vep_rs_engine_comes_from_config(tmp_path, vep_rs_cache, monkeypatch):
     vcf = _input(tmp_path)
 
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(vep_rs_cache.parents[2]),
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(vep_rs_cache.parents[2]),
         "--ref", str(tmp_path / "genome.fa"), "-o", str(tmp_path / "o"),
     )  # fmt: skip
 
@@ -296,8 +296,8 @@ def test_vep_rs_without_its_cache_names_the_download(tmp_path):
     vcf = _input(tmp_path)
     (tmp_path / "empty").mkdir()
 
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(vcf),
             engine="vep-rs",
             vep_cache=tmp_path / "empty",
@@ -319,7 +319,9 @@ def test_vep_rs_refuses_options_it_would_ignore(tmp_path, arg):
     vcf = _input(tmp_path)
 
     with pytest.raises(api.CommandFailed, match="--engine ensembl"):
-        api.vep.run(VepRunParams(input=Path(vcf), engine="vep-rs", vep_args=arg))
+        api.annotate.vep(
+            AnnotateVepParams(input=Path(vcf), engine="vep-rs", vep_args=arg)
+        )
     assert not (tmp_path / "in_vep.vcf.gz").exists()
 
 
@@ -330,7 +332,7 @@ def test_ensembl_vep_is_refused_on_windows_with_the_alternative(tmp_path, monkey
     monkeypatch.setattr(platform_support, "assert_native_windows_python", lambda: None)
 
     def args(engine: str) -> argparse.Namespace:
-        return argparse.Namespace(command="vep", vep_cmd="run", engine=engine)
+        return argparse.Namespace(command="annotate", annotate_cmd="vep", engine=engine)
 
     with pytest.raises(WGSExtractError, match="--engine vep-rs"):
         platform_support.verify_platform_support(args("ensembl"))
@@ -542,7 +544,7 @@ def test_chain_annotate_runs_vep_with_the_configured_vep_rs(
     cache, chain-annotate's VEP step isn't skipped as missing Ensembl VEP."""
     from types import SimpleNamespace
 
-    from wgsextract_cli.commands.vcf import chain
+    from wgsextract_cli.commands.annotate import chain
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "vep_engine", "vep-rs")
@@ -569,7 +571,7 @@ def test_1291_chain_journals_and_reruns_when_its_vep_cache_changes(
     out = tmp_path / "out"
     args = [
         "--json", "--config", str(config), "--ref", str(tmp_path / "genome.fa"),
-        "vcf", "chain-annotate", "--input", _input(tmp_path), "--outdir", str(out),
+        "annotate", "chain", "--input", _input(tmp_path), "--outdir", str(out),
         "--annotations", "vep", "--region", "1:1014", "--keep-intermediates",
         "--threads", "1",
     ]  # fmt: skip
@@ -702,7 +704,7 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
     tmp_path, monkeypatch
 ):
     """#630: `vep download --assembly T2T-CHM13v2.0` builds vep-rs's cache from
-    Ensembl's CHM13 gene set, and `vep run` on a CHM13 VCF uses it."""
+    Ensembl's CHM13 gene set, and `annotate vep` on a CHM13 VCF uses it."""
     result = _download_chm13(tmp_path, monkeypatch, _chm13_files())
 
     assert result.status == "ok"
@@ -718,8 +720,8 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
     # A CHM13 VCF, known by its chr1 length: no --assembly needed.
     vcf = tmp_path / "chm13.vcf"
     vcf.write_text(_VCF.replace("length=3000", "length=248387328"), encoding="utf-8")
-    run = api.vep.run(
-        VepRunParams(input=Path(bgzip_index(vcf)), vep_cache=tmp_path / "c")
+    run = api.annotate.vep(
+        AnnotateVepParams(input=Path(bgzip_index(vcf)), vep_cache=tmp_path / "c")
     )
 
     assert run.metrics["engine"] == "vep-rs"
@@ -744,15 +746,19 @@ def test_a_chm13_download_failing_its_md5_builds_nothing(tmp_path, monkeypatch):
 def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(tmp_path, command):
     """#630: Ensembl VEP has no CHM13 cache; vep-rs has."""
     if command == "run":
-        params: object = VepRunParams(
-            input=Path(_input(tmp_path)), engine="ensembl", vep_assembly=_CHM13
+        result = api.annotate.vep(
+            AnnotateVepParams(
+                input=Path(_input(tmp_path)), engine="ensembl", vep_assembly=_CHM13
+            ),
+            check=False,
         )
     else:
-        params = VepDownloadParams(
-            engine="ensembl", assembly=_CHM13, vep_cache=tmp_path / "c"
+        result = api.vep.download(
+            VepDownloadParams(
+                engine="ensembl", assembly=_CHM13, vep_cache=tmp_path / "c"
+            ),
+            check=False,
         )
-
-    result = getattr(api.vep, command)(params, check=False)
 
     assert result.status != "ok"
     assert "--engine vep-rs" in str(result.error)

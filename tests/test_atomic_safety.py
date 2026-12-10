@@ -89,7 +89,7 @@ def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
     def run(*args: str | Path) -> None:
         subprocess.run([*cli, *args], check=True, umask=mask)
 
-    run("vcf", "bgzf", "--input", plain, "--new-copy")
+    run("vcf", "compress", "--input", plain, "--new-copy")
     copy = tmp_path / "calls.vcf.gz"
     tabix = tmp_path / "calls.vcf.gz.tbi"
     assert stat.S_IMODE(tabix.stat().st_mode) == expected
@@ -195,7 +195,7 @@ def test_alternative_input_does_not_validate_unmounted_configured_bam(
             "chr1\t5\t.\tA\tG\t50\tPASS\t.\n",
             encoding="utf-8",
         )
-        argv = ["vcf", "table", "--vcf-input", bgzip_index(vcf)]
+        argv = ["vcf", "export", "--vcf-input", bgzip_index(vcf)]
     main([*argv, "--outdir", str(outdir), "--config", str(config_file)])
     assert any(outdir.iterdir())
 

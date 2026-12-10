@@ -556,7 +556,7 @@ def _expand_gvcf_targets(
 
 
 def _no_call_low_confidence_imputed(vcf: str, outdir: str, base_name: str) -> str:
-    """For a `vcf impute` VCF, its low-confidence genotypes as no-calls: left
+    """For a `call impute` VCF, its low-confidence genotypes as no-calls: left
     out, the kit would fill them in as homozygous reference."""
     header = run_command(["bcftools", "view", "-h", vcf], capture_output=True)
     imputed = imputation_info(header.stdout.splitlines())

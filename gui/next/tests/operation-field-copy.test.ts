@@ -80,7 +80,7 @@ test("#2282: lineage/y min_score describes haplogroup prediction quality", () =>
   assert.match(fieldLabel("min_score", "lineage/y"), /haplogroup prediction/i);
   assert.match(fieldHelp("min_score", "lineage/y") ?? "", /quality-control score/i);
   assert.doesNotMatch(fieldHelp("min_score", "lineage/y") ?? "", /separate file/i);
-  assert.match(fieldLabel("min_score", "vcf/cadd"), /extra variant file/i);
+  assert.match(fieldLabel("min_score", "annotate/cadd"), /extra variant file/i);
 });
 
 test("#2282: mimalloc labels name the platform and tool each operation tunes", () => {
@@ -128,11 +128,11 @@ test("#2282: health/pgx absent_to_ref keeps its whole-genome restriction and ali
   });
 });
 
-test("#2282: vcf/sv caller override keeps pbsv PacBio-only limit without changing health/repeats", (t) => {
+test("#2282: call/sv caller override keeps pbsv PacBio-only limit without changing health/repeats", (t) => {
   withLocales(t, (locale) => {
-    const svHelp = fieldHelp("caller", "vcf/sv");
+    const svHelp = fieldHelp("caller", "call/sv");
     const repeatHelp = fieldHelp("caller", "health/repeats");
-    assert.ok(svHelp?.trim() && !svHelp.startsWith("next."), `vcf/sv.caller [${locale}]`);
+    assert.ok(svHelp?.trim() && !svHelp.startsWith("next."), `call/sv.caller [${locale}]`);
     assert.ok(repeatHelp?.trim() && !repeatHelp.startsWith("next."), `health/repeats.caller [${locale}]`);
     assert.notEqual(svHelp, repeatHelp, locale);
     if (locale === "en") {

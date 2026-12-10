@@ -74,7 +74,7 @@ def test_spliceai_hg38_annotates_known_brca1_scores(tmp_path: Path) -> None:
     )
     outdir = tmp_path / "out"
     subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "vcf", "spliceai"]
+        [sys.executable, "-m", "wgsextract_cli.main", "annotate", "spliceai"]
         + ["--input", str(sample), "--spliceai-file", f"{scores}.gz"]
         + ["--outdir", str(outdir)],
         check=True,

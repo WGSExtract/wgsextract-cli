@@ -133,8 +133,8 @@ def test_1901_spliceai_annotation_rejects_modified_managed_scores(
     dest = library / "downloads" / "spliceai_hg38.vcf.gz"
     dest.write_bytes(scores(tmp_path / "other.vcf.gz", "0.1").read_bytes())
     sample = _sample(tmp_path, SAMPLE_ROWS, length=HG38_CHR1)
-    result = api.vcf.spliceai(
-        api.VcfSpliceaiParams(
+    result = api.annotate.spliceai(
+        api.AnnotateSpliceaiParams(
             input=Path(sample), ref=library, outdir=tmp_path / "out", network="off"
         ),
         check=False,
@@ -167,7 +167,7 @@ def test_spliceai_uses_the_library_file_of_the_vcfs_build(tmp_path):
     outdir = tmp_path / "out"
     for length in (HG38_CHR1, HG19_CHR1):
         sample = _sample(tmp_path, SAMPLE_ROWS, length=length)
-        run_wgsextract("vcf", "spliceai", "--input", sample, "--ref",
+        run_wgsextract("annotate", "spliceai", "--input", sample, "--ref",
                        str(tmp_path / "lib"), "--outdir", str(outdir))  # fmt: skip
         score = "0.9" if length == HG38_CHR1 else "0.1"
         # Matched by allele: another ALT at 200 and the block at 300 get nothing.
@@ -187,7 +187,7 @@ def test_spliceai_without_scores_names_the_ref_command(tmp_path):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     (tmp_path / "lib" / "downloads").mkdir(parents=True)
     with pytest.raises(WGSExtractError, match="wgsextract ref spliceai"):
-        run_wgsextract("vcf", "spliceai", "--input", sample,
+        run_wgsextract("annotate", "spliceai", "--input", sample,
                        "--ref", str(tmp_path / "lib"))  # fmt: skip
     assert sorted(os.listdir(tmp_path / "in")) == ["sample.vcf.gz", "sample.vcf.gz.tbi"]
 
@@ -213,7 +213,7 @@ def test_alphamissense_table_transfers_score_and_class_and_filters(tmp_path):
         ],
     )
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "alphamissense", "--input", sample, "--am-file", table,
+    run_wgsextract("annotate", "alphamissense", "--input", sample, "--am-file", table,
                    "--outdir", str(outdir), "--min-score", "0.5")  # fmt: skip
 
     assert _query(
@@ -233,7 +233,7 @@ def test_alphamissense_vcf_resource_keeps_its_own_header(tmp_path):
         info=("am_pathogenicity", "am_class"),
     )
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "alphamissense", "--input", sample, "--am-file", am_vcf,
+    run_wgsextract("annotate", "alphamissense", "--input", sample, "--am-file", am_vcf,
                    "--outdir", str(outdir))  # fmt: skip
     assert _query(
         outdir / "alphamissense_annotated.vcf.gz", "%ID:%am_pathogenicity:%am_class\n"
@@ -255,7 +255,7 @@ def test_pharmgkb_vcf_resource_annotates_by_allele(tmp_path):
     )
     outdir = tmp_path / "out"
     # A plain VCF is bgzipped and indexed first, in temporary work.
-    run_wgsextract("vcf", "pharmgkb", "--input", sample, "--pharmgkb-file",
+    run_wgsextract("annotate", "pharmgkb", "--input", sample, "--pharmgkb-file",
                    str(pharmgkb), "--outdir", str(outdir))  # fmt: skip
     assert _query(outdir / "pharmgkb_annotated.vcf.gz", "%ID:%PHARMGKB\n") == [
         "snv:rs1|CYP2C19|1A|Metabolism/PK|x",
@@ -296,7 +296,7 @@ def test_clinvar_picks_the_builds_file_and_filters_pathogenic_classes(tmp_path):
     sample = _sample(tmp_path, rows, length=HG19_CHR1)
     reference_for_vcf(tmp_path / "lib" / "genomes" / "hg19.fa.gz", sample)
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "clinvar", "--input", sample, "--ref",
+    run_wgsextract("annotate", "clinvar", "--input", sample, "--ref",
                    str(tmp_path / "lib"), "--outdir", str(outdir))  # fmt: skip
     assert _query(
         outdir / "clinvar_annotated.vcf.gz",
@@ -318,7 +318,7 @@ def test_revel_table_skips_end_column_and_filters_by_score(tmp_path):
         ["1 100 100 C T 0.812", "1 200 200 A C 0.9", "1 300 300 G A 0.7"],
     )
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", table,
+    run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", table,
                    "--outdir", str(outdir), "--min-score", "0.8")  # fmt: skip
     assert _query(outdir / "revel_annotated.vcf.gz", "%CHROM:%ID:%REVEL\n") == [
         "chr1:snv:0.812", "chr1:diffalt:.", "chr1:block:.", "chr1:del:."
@@ -333,7 +333,7 @@ def test_revel_vcf_resource(tmp_path, contig):
     revel = _vcf(tmp_path / "revel.vcf.gz", ["100 . C T . . REVEL=0.4 GT 0/1"],
                  info=("REVEL",), contig=contig.removeprefix("chr"))  # fmt: skip
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", revel,
+    run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", revel,
                    "--outdir", str(outdir))  # fmt: skip
     assert _query(outdir / "revel_annotated.vcf.gz", "%ID:%REVEL\n") == [
         "snv:0.4", "diffalt:.", "block:.", "del:."
@@ -353,7 +353,7 @@ def test_phylop_table_and_vcf_score_by_position(tmp_path):
         ["1 100 100 3.25", "1 200 200 -1.5", "1 400 400 0.5"],
     )
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "phylop", "--input", sample, "--phylop-file", table,
+    run_wgsextract("annotate", "phylop", "--input", sample, "--phylop-file", table,
                    "--outdir", str(outdir), "--min-score", "2")  # fmt: skip
     # By position alone: conservation doesn't depend on the ALT.
     assert _query(outdir / "phylop_annotated.vcf.gz", "%ID:%PHYLOP\n") == [
@@ -363,7 +363,7 @@ def test_phylop_table_and_vcf_score_by_position(tmp_path):
 
     phylop_vcf = _vcf(tmp_path / "phylop.vcf.gz", ["200 . A . . . PHYLOP=4 GT 0/0"],
                       info=("PHYLOP",))  # fmt: skip
-    run_wgsextract("vcf", "phylop", "--input", sample, "--phylop-file", phylop_vcf,
+    run_wgsextract("annotate", "phylop", "--input", sample, "--phylop-file", phylop_vcf,
                    "--outdir", str(tmp_path / "out2"))  # fmt: skip
     assert _query(tmp_path / "out2" / "phylop_annotated.vcf.gz", "%ID:%PHYLOP\n") == [
         "snv:.", "diffalt:.", "block:.", "del:."
@@ -414,7 +414,7 @@ def test_failed_annotation_reports_the_label_and_bcftools_error(tmp_path):
     with pytest.raises(
         WGSExtractError, match="(?s)REVEL annotation failed.*not_a_number"
     ):
-        run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", table,
+        run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", table,
                        "--outdir", str(tmp_path / "out"))  # fmt: skip
 
 
@@ -436,7 +436,7 @@ def test_gerp_refuses_a_bigwig_without_the_vcfs_contigs(tmp_path):
     bw.close()
     sample = _sample(tmp_path, SAMPLE_ROWS)
     with pytest.raises(WGSExtractError, match="None of the VCF's contigs"):
-        run_wgsextract("vcf", "gerp", "--input", sample, "--gerp-file", bigwig,
+        run_wgsextract("annotate", "gerp", "--input", sample, "--gerp-file", bigwig,
                        "--outdir", str(tmp_path / "out"))  # fmt: skip
     assert not [n for n in os.listdir(tmp_path / "out") if n.startswith(".wgse")]
 
@@ -455,7 +455,7 @@ def test_gerp_scores_gvcf_and_multiallelic_variant_records(tmp_path):
         "101 star A *,G . PASS . GT 1/2",
     ], length=1000)  # fmt: skip
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "gerp", "--input", sample, "--gerp-file", bigwig,
+    run_wgsextract("annotate", "gerp", "--input", sample, "--gerp-file", bigwig,
                    "--outdir", str(outdir))  # fmt: skip
     # Split per ALT: the <NON_REF> and * halves get no score.
     assert _query(outdir / "gerp_annotated.vcf.gz", "%ID:%ALT:%GERP\n") == [
@@ -497,7 +497,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
         (Path(sample).parent / "manifest.json").write_text(
             json.dumps({"files": {"ref": str(reference)}}), encoding="utf-8"
         )
-    run_wgsextract("vcf", "chain-annotate", "--input", sample, "--ref",
+    run_wgsextract("annotate", "chain", "--input", sample, "--ref",
                    str(tmp_path / "lib"), "--outdir", str(outdir),
                    "--annotations", "clinvar, gerp ,REVEL")  # fmt: skip
     final = outdir / "chain_annotated.vcf.gz"
@@ -512,7 +512,7 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
 
 
 def test_chain_step_without_its_output_fails_and_keeps_intermediates(tmp_path):
-    from wgsextract_cli.commands.vcf import chain
+    from wgsextract_cli.commands.annotate import chain
 
     input_vcf = tmp_path / "in.vcf.gz"
     input_vcf.write_bytes(b"")
@@ -536,7 +536,7 @@ def test_chain_step_without_its_output_fails_and_keeps_intermediates(tmp_path):
         patch.object(chain, "run_command", side_effect=silent_step),
         pytest.raises(WGSExtractError, match="'clinvar' did not produce"),
     ):
-        run_wgsextract("vcf", "chain-annotate", "--input", str(input_vcf),
+        run_wgsextract("annotate", "chain", "--input", str(input_vcf),
                        "--ref", lib, "--annotations", "clinvar")  # fmt: skip
     assert sorted(os.listdir(tmp_path)) == ["WGSEv6", "in.vcf.gz"]
     assert (tmp_path / "WGSEv6" / "chain_step_1_clinvar").is_dir()
@@ -549,7 +549,7 @@ def test_cadd_without_indel_scores_annotates_snvs_only(tmp_path):
     snvs = _tsv(tmp_path / "cadd.tsv.gz", "#Chrom\tPos\tRef\tAlt\tRawScore\tPHRED",
                 ["1 100 C T 2.5 24.1", "1 200 A C 3 30"])  # fmt: skip
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "cadd", "--input", sample, "--cadd-file", snvs,
+    run_wgsextract("annotate", "cadd", "--input", sample, "--cadd-file", snvs,
                    "--outdir", str(outdir))  # fmt: skip
     assert _query(outdir / "cadd_annotated.vcf.gz", "%ID:%CADD_RAW:%CADD_PHRED\n") == [
         "snv:2.5:24.1", "diffalt:.:.", "block:.:.", "del:.:."
@@ -778,7 +778,7 @@ def test_multiallelic_site_gets_each_alleles_vcf_annotation(tmp_path, command):
                   contig="1", info=info)  # fmt: skip
     outdir = tmp_path / "out"
     reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
-    run_wgsextract("vcf", command, "--input", sample, f"--{command}-file", source,
+    run_wgsextract("annotate", command, "--input", sample, f"--{command}-file", source,
                    "--outdir", str(outdir), "--ref", str(reference))  # fmt: skip
     # Split into one record per ALT, each with its own allele's value.
     tag = {"clinvar": "CLNSIG", "spliceai": "SpliceAI", "gnomad": "GNOMAD_AF"}[command]
@@ -806,7 +806,7 @@ def test_multiallelic_site_keeps_each_alleles_table_score(tmp_path, command):
                      ["1 100 100 C T 0.1", "1 100 100 C G 0.95"])  # fmt: skip
         option = "--revel-file"
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", command, "--input", sample, option, table,
+    run_wgsextract("annotate", command, "--input", sample, option, table,
                    "--outdir", str(outdir), "--min-score", "0.5")  # fmt: skip
     # The G allele scores 0.95: it passes a 0.5 minimum.
     assert _query(outdir / f"{command}_gt_0.5.vcf.gz", "%ALT\n") == ["G"]
@@ -818,7 +818,7 @@ def test_phylop_table_leaves_gvcf_reference_blocks_unscored(tmp_path):
     table = _tsv(tmp_path / "phylop.tsv.gz", "#Chr\tStart\tEnd\tScore",
                  ["1 100 100 3.0", "1 300 300 5.5"])  # fmt: skip
     outdir = tmp_path / "out"
-    run_wgsextract("vcf", "phylop", "--input", sample, "--phylop-file", table,
+    run_wgsextract("annotate", "phylop", "--input", sample, "--phylop-file", table,
                    "--outdir", str(outdir), "--min-score", "2")  # fmt: skip
     assert _query(outdir / "phylop_gt_2.0.vcf.gz", "%ID\n") == ["snv"]
 
@@ -832,7 +832,7 @@ def test_failed_annotation_leaves_no_partial_output(tmp_path):
                  [*table_rows, "chr1 2950 2950 A G not_a_number"])  # fmt: skip
     outdir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="REVEL annotation failed"):
-        run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", table,
+        run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", table,
                        "--outdir", str(outdir))  # fmt: skip
     assert os.listdir(outdir) == []
 
@@ -847,7 +847,7 @@ def test_annotating_an_output_onto_itself_is_refused(tmp_path):
     reference = reference_for_vcf(tmp_path / "ref.fa.gz", previous)
     with pytest.raises(WGSExtractError, match="would overwrite its input.*--outdir"):
         run_wgsextract(
-            "vcf",
+            "annotate",
             "clinvar",
             "--input",
             previous,
@@ -898,7 +898,7 @@ def test_interrupted_table_compression_is_redone(tmp_path):
         ("clinvar", "--clinvar-file", "clinvar_pathogenic.vcf.failed.manifest.json"),
         # Named even with no CADD SNV resource installed.
         ("cadd", "--cadd-indel-file", "cadd_annotated.vcf.failed.manifest.json"),
-        ("sv-freq", "--gnomad-sv-file", "sv_freq_annotated.vcf.failed.manifest.json"),
+        ("gnomad-sv", "--gnomad-sv-file", "sv_freq_annotated.vcf.failed.manifest.json"),
     ],
 )  # fmt: skip
 def test_issue_894_missing_resource_is_a_usage_error_with_a_failed_manifest(
@@ -910,7 +910,7 @@ def test_issue_894_missing_resource_is_a_usage_error_with_a_failed_manifest(
     missing = tmp_path / "res" / "missing.vcf.gz"
     outdir = tmp_path / "out"
     rc, _, stderr = run_cli(
-        ["vcf", command, flag, str(missing), "--vcf-input", sample,
+        ["annotate", command, flag, str(missing), "--vcf-input", sample,
          "--outdir", str(outdir)]
     )  # fmt: skip
     assert rc == 2, stderr
@@ -939,7 +939,7 @@ def test_issue_894_failed_attempt_keeps_the_earlier_result_until_a_rerun(tmp_pat
     reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
 
     def run(resource: Path | str) -> int:
-        argv = ["vcf", "clinvar", "--clinvar-file", str(resource),
+        argv = ["annotate", "clinvar", "--clinvar-file", str(resource),
                 "--vcf-input", sample, "--outdir", str(outdir),
                 "--ref", str(reference)]  # fmt: skip
         return run_cli(argv)[0]
@@ -965,7 +965,7 @@ def test_issue_894_missing_configured_resource_names_its_setting(tmp_path):
         encoding="utf-8",
     )
     rc, _, stderr = run_cli(
-        ["--config", str(config), "vcf", "clinvar", "--vcf-input", sample,
+        ["--config", str(config), "annotate", "clinvar", "--vcf-input", sample,
          "--outdir", str(tmp_path / "out")]
     )  # fmt: skip
     assert rc == 2, stderr

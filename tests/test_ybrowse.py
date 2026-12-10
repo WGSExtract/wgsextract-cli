@@ -191,9 +191,9 @@ def synthetic_y(tmp_path, request):
 @pytest.mark.parametrize(
     "command",
     [
-        ["ydna-vcf", "--ybrowse"],
+        ["call", "y", "--ybrowse"],
         # With a FASTA too, its calls stay temporary: the yBrowse VCF is the VCF.
-        ["region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
+        ["extract", "region", "--target", "y", "--formats", "vcf,fasta", "--ybrowse"],
     ],
 )
 def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
@@ -213,7 +213,6 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     )
     out = tmp_path / "output"
     run_wgsextract(
-        "extract",
         *command,
         "--input",
         bam,
@@ -250,8 +249,8 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
     Path(str(output) + ".csi").write_bytes(b"obsolete CSI")
     Path(str(output) + ".tbi").write_bytes(b"obsolete TBI")
     run_wgsextract(
-        "extract",
-        "ydna-vcf",
+        "call",
+        "y",
         "--ybrowse",
         "--input",
         bam,
@@ -298,8 +297,8 @@ def test_reference_mismatch_is_rejected_before_extracting_reads(
     )
     with pytest.raises(WGSExtractError, match="Reference allele mismatch|REF alleles"):
         run_wgsextract(
-            "extract",
-            "ydna-vcf",
+            "call",
+            "y",
             "--ybrowse",
             "--input",
             bam,
@@ -326,8 +325,8 @@ def test_a_bootstrap_ybrowse_vcf_is_not_used_issue_509(
     out = tmp_path / "output"
     with pytest.raises(WGSExtractError, match="ref ybrowse --install"):
         run_wgsextract(
-            "extract",
-            "ydna-vcf",
+            "call",
+            "y",
             "--ybrowse",
             "--input",
             bam,
@@ -347,7 +346,7 @@ PAR_SITES = [
 
 
 def par_masked_run(tmp_path, monkeypatch, outside: str):
-    from wgsextract_cli.api.extract import YdnaVcfParams, ydna_vcf
+    from wgsextract_cli.api.call import CallYParams, y
 
     reference = y_reference(tmp_path / "ref.fa", masked=PAR_MASKED)
     lines = [f"@SQ\tSN:chrY\tLN:{ybrowse.Y_LENGTH}"] + [
@@ -361,10 +360,10 @@ def par_masked_run(tmp_path, monkeypatch, outside: str):
     ybrowse.install_snapshot(library, mini_snapshot(tmp_path / "mini.vcf", rows))
     monkeypatch.setitem(settings, "reference_library", str(library))
     out = tmp_path / "output"
-    params = YdnaVcfParams(
+    params = CallYParams(
         input=Path(bam), ref=reference, outdir=out, threads=2, ybrowse=True
     )
-    return ydna_vcf(params, check=False), out / "sample_Y_ybrowse.vcf.gz"
+    return y(params, check=False), out / "sample_Y_ybrowse.vcf.gz"
 
 
 @needs_htslib

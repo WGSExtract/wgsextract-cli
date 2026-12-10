@@ -1,4 +1,4 @@
-"""``vcf sv-freq``: population frequencies of SV calls from gnomAD-SV/gnomAD-LR."""
+"""``annotate gnomad-sv``: population frequencies of SV calls from gnomAD-SV/gnomAD-LR."""
 
 import logging
 import os
@@ -6,7 +6,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import VcfSvFreqParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateGnomadSvParams
+from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context, resource
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import gnomad_sv
 from wgsextract_cli.core import sv_frequency as svf
 from wgsextract_cli.core.atomic_output import safe_output
@@ -20,15 +22,12 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.table_writer import provenance, write_table
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 
-from .annotation_helpers import annotation_context, resource
-from .basic import vcf_input_handler
-
 SV_FREQ_ANNOTATED = "sv_freq_annotated.vcf.gz"
 SV_FREQ_TABLE = "sv_freq.tsv"
 
 
 def _tables(
-    params: VcfSvFreqParams, root: str | None, build: str | None
+    params: AnnotateGnomadSvParams, root: str | None, build: str | None
 ) -> list[svf.SitesTable]:
     """The catalogues to search: for gnomAD-SV and for gnomAD-LR, the table
     given (or configured), else the library's verified one for the build."""
@@ -70,7 +69,7 @@ def _tables(
     return tables
 
 
-def run_sv_freq(params: VcfSvFreqParams) -> None:
+def run_sv_freq(params: AnnotateGnomadSvParams) -> None:
     from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
     verify_dependencies(["bcftools", "tabix", "bgzip"])
@@ -153,4 +152,4 @@ def run_sv_freq(params: VcfSvFreqParams) -> None:
     )
 
 
-cmd_sv_freq = vcf_input_handler(VcfSvFreqParams, run_sv_freq)
+cmd_sv_freq = vcf_input_handler(AnnotateGnomadSvParams, run_sv_freq)

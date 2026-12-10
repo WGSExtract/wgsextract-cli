@@ -52,8 +52,8 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "reads/basecall": ["next.data.field.basecall-alignment", "next.data.field.basecall-alignment-help"],
   },
   bed: {
-    ...forOps(["vcf/chain-annotate", "vcf/compare"], ["next.data.field.bed"]),
-    ...forOps(["vcf/filter", "vcf/table"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
+    ...forOps(["annotate/chain", "vcf/compare"], ["next.data.field.bed"]),
+    ...forOps(["vcf/filter", "vcf/export"], ["next.data.field.bed", "next.data.field.filter-bed-help"]),
     "health/target-cnv": ["next.data.field.target-intervals-bed"],
     "ref/regulatory": ["next.data.field.regulatory-bed", "next.data.field.regulatory-bed-help"],
   },
@@ -77,11 +77,11 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   chain: {
     "ref/ybrowse": ["next.data.field.chain", "next.data.field.liftover-chain-help"],
-    "vcf/to-fasta": ["next.data.field.write-chain", "next.data.field.write-chain-help"],
+    "consensus/apply": ["next.data.field.write-chain", "next.data.field.write-chain-help"],
   },
   chromosomes: {
     ...forOps(["ref/acmg-data", "ref/imputation"], ["next.data.recipe.chromosomes"]),
-    "vcf/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
+    "call/impute": ["next.data.recipe.chromosomes", "next.data.recipe.leave-blank-to-use-all-installed"],
   },
   extra_vcf: {
     "vcf/merge": ["next.data.recipe.other-variant-files", "next.data.recipe.use-calls-from-the-same-sample"],
@@ -91,7 +91,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
     "example-genome/download": ["next.data.field.redownload", "next.data.field.redownload-help"],
     "qc/multiqc": ["next.data.recipe.replace-an-existing-report", "next.data.recipe.allow-the-new-multiqc-report-to"],
-    "vep/run": ["next.data.field.rerun-existing-output"],
+    "annotate/vep": ["next.data.field.rerun-existing-output"],
   },
   formats: {
     "extract/region": ["next.data.recipe.output-formats", "next.data.recipe.choose-whether-to-save-aligned-reads"],
@@ -99,7 +99,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "microarray/merge": ["next.data.field.export-formats", "next.data.field.export-formats-help"],
   },
   genes: {
-    ...forOps(["health/callability", "health/panel/bed", "vcf/filter", "vcf/table"], geneSymbols),
+    ...forOps(["health/callability", "health/panel/bed", "vcf/filter", "vcf/export"], geneSymbols),
     "health/paralogs": ["next.data.field.paraphase-loci", "next.data.field.paraphase-loci-help"],
   },
   gpu: {
@@ -119,7 +119,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   long_read: {
     ...forOps(["reads/align", "reads/realign"], ["next.data.field.long-read"]),
-    ...forOps(["vcf/call", "vcf/sv"], svLongRead),
+    ...forOps(["call/all", "call/sv"], svLongRead),
   },
   mimalloc: {
     "bam/to-cram": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
@@ -138,10 +138,13 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   min_dp: {
     microarray: ["next.data.recipe.minimum-read-depth", "next.data.recipe.leave-a-marker-blank-when-it"],
-    "raw/to-fasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
+    "consensus/dfasta": ["next.data.recipe.minimum-read-depth", "next.data.field.unread-depth-help"],
   },
   min_score: {
-    ...forOps(["vcf/alphamissense", "vcf/cadd", "vcf/gerp", "vcf/phylop", "vcf/revel"], extraScoreFile),
+    ...forOps(
+      ["annotate/alphamissense", "annotate/cadd", "annotate/gerp", "annotate/phylop", "annotate/revel"],
+      extraScoreFile
+    ),
     "lineage/y": ["next.data.field.haplogroup-min-score", "next.data.field.haplogroup-min-score-help"],
   },
   mode: {
@@ -166,9 +169,9 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ],
   },
   ploidy: {
-    ...forOps(["vcf/call", "vcf/indel", "vcf/snp"], ploidy),
-    "vcf/cnv": ["next.data.recipe.baseline-copies", "next.data.recipe.enter-the-expected-number-of-copies"],
-    "vep/run": ["next.data.field.ploidy", "next.data.field.vep-ploidy-help"],
+    ...forOps(["call/all", "vcf/indel", "vcf/snp"], ploidy),
+    "call/cnv": ["next.data.recipe.baseline-copies", "next.data.recipe.enter-the-expected-number-of-copies"],
+    "annotate/vep": ["next.data.field.ploidy", "next.data.field.vep-ploidy-help"],
   },
   preset: {
     ...forOps(
@@ -176,7 +179,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["next.data.field.alignment-preset", "next.data.field.alignment-preset-help"]
     ),
     "methylation/regions": ["next.data.field.region-set", "next.data.field.region-set-help"],
-    "vep/run": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
+    "annotate/vep": ["next.data.field.annotation-preset", "next.data.field.annotation-preset-help"],
   },
   r1: {
     ...forOps(["bam/to-ubam", "pet-align", "qc/fastp", "reads/archive"], read1),
@@ -207,18 +210,18 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "lineage/y-private",
         "lookup",
         "microarray",
-        "raw/to-fasta",
+        "consensus/dfasta",
         "report",
-        "vcf/chain-annotate",
-        "vcf/clinvar",
+        "annotate/chain",
+        "annotate/clinvar",
         "vcf/compare",
-        "vcf/gnomad",
-        "vcf/impute",
+        "annotate/gnomad",
+        "call/impute",
         "vcf/merge",
-        "vcf/phase",
-        "vcf/sv-freq",
-        "vcf/table",
-        "vcf/to-fasta",
+        "call/phase",
+        "annotate/gnomad-sv",
+        "vcf/export",
+        "consensus/apply",
       ],
       vcfSample
     ),
@@ -227,7 +230,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
       ["next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"]
     ),
     "bam/to-ubam": readGroupSample,
-    "raw/from-fasta": [
+    "consensus/to-gvcf": [
       "next.data.recipe.output-vcf-sample-name",
       "next.data.recipe.name-the-genotype-column-written-to",
     ],
@@ -257,7 +260,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   types: {
     "qc/fake-data": ["next.data.field.fake-data-types"],
-    "vcf/call": ["next.data.recipe.what-to-call"],
+    "call/all": ["next.data.recipe.what-to-call"],
   },
   vcf_input: {
     ...forOps(
@@ -266,31 +269,31 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "health/callability",
         "health/pgx",
         "qc/vcf",
-        "vcf/alphamissense",
-        "vcf/annotate",
-        "vcf/bgzf",
-        "vcf/cadd",
-        "vcf/chain-annotate",
-        "vcf/clinvar",
+        "annotate/alphamissense",
+        "annotate/custom",
+        "vcf/compress",
+        "annotate/cadd",
+        "annotate/chain",
+        "annotate/clinvar",
         "vcf/filter",
-        "vcf/gerp",
-        "vcf/gnomad",
+        "annotate/gerp",
+        "annotate/gnomad",
         "vcf/granite-qc",
-        "vcf/gtex",
+        "annotate/gtex",
         "vcf/gvcf-to-vcf",
         "vcf/index",
         "vcf/info",
         "vcf/merge",
-        "vcf/pharmgkb",
-        "vcf/phylop",
-        "vcf/prepare",
-        "vcf/regulatory",
-        "vcf/revel",
+        "annotate/pharmgkb",
+        "annotate/phylop",
+        "vcf/repair",
+        "annotate/regulatory",
+        "annotate/revel",
         "vcf/sort",
-        "vcf/spliceai",
-        "vcf/sv-freq",
-        "vcf/table",
-        "vcf/to-fasta",
+        "annotate/spliceai",
+        "annotate/gnomad-sv",
+        "vcf/export",
+        "consensus/apply",
         "vcf/trio",
         "vcf/unindex",
         "vcf/variantqc",
@@ -299,8 +302,8 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ),
     "health/panel/audit": ["next.data.recipe.variant-file", "next.data.field.panel-audit-vcf-help"],
     "info/gene": ["next.data.recipe.variant-file", "next.data.field.gene-vcf-help"],
-    "vcf/impute": ["next.data.recipe.genotype-vcf", "next.data.recipe.use-a-genotype-only-vcf-such"],
-    "vcf/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
+    "call/impute": ["next.data.recipe.genotype-vcf", "next.data.recipe.use-a-genotype-only-vcf-such"],
+    "call/phase": ["next.data.recipe.variant-file", "next.data.recipe.choose-calls-to-phase-together-with"],
   },
   wes: {
     "info/calculate-coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
@@ -401,12 +404,12 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   },
   "ref/index": { ref: ["next.data.recipe.reference-fasta", "next.data.recipe.choose-the-fasta-file-to-index"] },
   report: { input: ["next.data.recipe.input-file", "next.data.field.report-input-help"] },
-  "vcf/chain-annotate": {
+  "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],
   },
   "vcf/deepvariant": { ont: ["next.data.field.ont", "next.data.field.deepvariant-ont-help"] },
-  "vcf/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
-  "vcf/sv": {
+  "call/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
+  "call/sv": {
     caller: ["next.data.recipe.caller", "next.data.field.sv-caller-help"],
   },
   "vcf/trio": {
@@ -414,7 +417,7 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
     mother: ["next.data.recipe.mother", "next.data.recipe.choose-the-mother-s-file-use"],
     father: ["next.data.recipe.father", "next.data.recipe.choose-the-father-s-file-use"],
   },
-  "vep/run": {
+  "annotate/vep": {
     input: ["next.data.recipe.input-file", "next.data.recipe.choose-variants-aligned-reads-or-a"],
     ploidy_file: ["next.data.field.ploidy-file", "next.data.field.vep-ploidy-file-help"],
   },

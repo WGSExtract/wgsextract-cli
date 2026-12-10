@@ -115,21 +115,21 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     get label() {
       return message("next.jobs.task.vcfPrepare");
     },
-    ops: ["vcf/prepare"],
+    ops: ["vcf/repair"],
   },
   {
     slug: "gtex",
     get label() {
       return message("next.jobs.task.vcfGtex");
     },
-    ops: ["vcf/gtex"],
+    ops: ["annotate/gtex"],
   },
   {
     slug: "regulatory",
     get label() {
       return message("next.jobs.task.vcfRegulatory");
     },
-    ops: ["vcf/regulatory"],
+    ops: ["annotate/regulatory"],
   },
   {
     slug: "paralogs",
@@ -575,7 +575,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "advanced",
       kinds: genomes,
       page: "tools",
-      parts: [{ tool: "sort-index", ops: ["reads/unsort", "reads/unindex", "vcf/bgzf"] }, { tool: "unindex-vcf" }],
+      parts: [{ tool: "sort-index", ops: ["reads/unsort", "reads/unindex", "vcf/compress"] }, { tool: "unindex-vcf" }],
       aliases: "unsort unindex bgzf compress BAM Management VCF Management",
     },
     "next.tasks.sortIndex.name",

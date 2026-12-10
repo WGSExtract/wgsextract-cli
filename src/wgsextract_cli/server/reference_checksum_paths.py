@@ -29,19 +29,19 @@ from wgsextract_cli.api._specs.ref import (
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.api.vcf_specs.annotations import (
-    VcfAlphamissenseParams,
-    VcfCaddParams,
-    VcfChainAnnotateParams,
-    VcfClinvarParams,
-    VcfGerpParams,
-    VcfGnomadParams,
-    VcfGtexParams,
-    VcfPharmgkbParams,
-    VcfPhylopParams,
-    VcfRegulatoryParams,
-    VcfRevelParams,
-    VcfSpliceaiParams,
-    VcfSvFreqParams,
+    AnnotateAlphamissenseParams,
+    AnnotateCaddParams,
+    AnnotateChainParams,
+    AnnotateClinvarParams,
+    AnnotateGerpParams,
+    AnnotateGnomadParams,
+    AnnotateGnomadSvParams,
+    AnnotateGtexParams,
+    AnnotatePharmgkbParams,
+    AnnotatePhylopParams,
+    AnnotateRegulatoryParams,
+    AnnotateRevelParams,
+    AnnotateSpliceaiParams,
 )
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariantParams
 from wgsextract_cli.core import online_only, read_scope
@@ -66,8 +66,8 @@ from .reference_resources import resource_download_files
 _MANAGED_TRACKS = (
     RefGtexParams,
     RefRegulatoryParams,
-    VcfGtexParams,
-    VcfRegulatoryParams,
+    AnnotateGtexParams,
+    AnnotateRegulatoryParams,
 )
 _STAGED_ANNOTATION_INSTALLERS = (
     RefAlphamissenseParams,
@@ -86,15 +86,15 @@ _CATALOG_INSTALLERS = (
 )
 
 INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
-    (VcfClinvarParams, "clinvar", "clinvar_file"),
-    (VcfRevelParams, "revel", "revel_file"),
-    (VcfAlphamissenseParams, "alphamissense", "am_file"),
-    (VcfSpliceaiParams, "spliceai", "spliceai_file"),
-    (VcfPhylopParams, "phylop", "phylop_file"),
-    (VcfGerpParams, "gerp", "gerp_file"),
-    (VcfCaddParams, "cadd", "cadd_file"),
-    (VcfGnomadParams, "gnomad", "gnomad_file"),
-    (VcfPharmgkbParams, "pharmgkb", "pharmgkb_file"),
+    (AnnotateClinvarParams, "clinvar", "clinvar_file"),
+    (AnnotateRevelParams, "revel", "revel_file"),
+    (AnnotateAlphamissenseParams, "alphamissense", "am_file"),
+    (AnnotateSpliceaiParams, "spliceai", "spliceai_file"),
+    (AnnotatePhylopParams, "phylop", "phylop_file"),
+    (AnnotateGerpParams, "gerp", "gerp_file"),
+    (AnnotateCaddParams, "cadd", "cadd_file"),
+    (AnnotateGnomadParams, "gnomad", "gnomad_file"),
+    (AnnotatePharmgkbParams, "pharmgkb", "pharmgkb_file"),
 )
 
 
@@ -105,10 +105,10 @@ CHECKSUM_OPERATIONS = frozenset(
     for cls in (
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
         RefGnomadSvParams,
-        HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
-        VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
+        HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, AnnotateChainParams,
+        VcfClair3Params, VcfDeepvariantParams, AnnotateGnomadSvParams, VepDownloadParams, VepVerifyParams,
     )
-) | frozenset(f"vcf/{track}" for _, track, _ in INDEXED_ANNOTATIONS)  # fmt: skip
+) | frozenset(cls.COMMAND.replace(" ", "/") for cls in _INDEXED_ANNOTATION_TYPES)  # fmt: skip
 
 
 def _candidate(path: Path) -> bool:
@@ -125,7 +125,7 @@ def _indexed_annotation_paths(params: Params) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 
     tracks: dict[str, str | None]
-    if isinstance(params, VcfChainAnnotateParams):
+    if isinstance(params, AnnotateChainParams):
         if params.dry_run:
             return
         names = {value.strip().lower() for value in params.annotations.split(",")}
@@ -308,7 +308,7 @@ def _vep_checksum_paths(version: Path) -> Iterator[Path]:
 
 def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
     """Pairs of approval field and exact path; callers still apply path scope."""
-    if isinstance(params, VcfChainAnnotateParams):
+    if isinstance(params, AnnotateChainParams):
         yield from _indexed_annotation_paths(params)
         yield from params.implied_paths()
     elif isinstance(params, _INDEXED_ANNOTATION_TYPES):
@@ -413,7 +413,7 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
                 if selection is None or selection == model:
                     for filename in native_deepvariant.WEIGHTS_SHA256[model]:
                         yield "model", Path(folder).expanduser() / filename
-    elif isinstance(params, (RefGnomadSvParams, VcfSvFreqParams)):
+    elif isinstance(params, (RefGnomadSvParams, AnnotateGnomadSvParams)):
         from wgsextract_cli.core import gnomad_sv
 
         if isinstance(params, RefGnomadSvParams):

@@ -278,7 +278,7 @@ def test_1900_lookup_selects_literal_sample_names(tmp_path):
 
 @pytest.fixture
 def reported(tmp_path: Path, served_lists) -> tuple[Path, Path]:
-    """Real vcf clinvar and report runs on two phased MUTYH calls."""
+    """Real annotate clinvar and report runs on two phased MUTYH calls."""
     _phased_mutyh_report(
         tmp_path,
         ["45329439 T A GT:PS 0|1:45329439", "45330515 C A GT:PS 1|0:45329439"],

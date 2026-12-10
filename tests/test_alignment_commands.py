@@ -808,9 +808,7 @@ def test_collate_working_memory_holds_the_largest_bucket_of_records(tmp_path):
 def test_mito_vcf_calls_haploid_genotypes(tmp_path):
     sample = snp_sample(tmp_path, contig="chrM")
     out = tmp_path / "out"
-    run_wgsextract(
-        "extract", "mito-vcf", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
-    )
+    run_wgsextract("call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out))
     assert vcf_calls(out / "s_MT.vcf.gz") == [(*call[:4], "1") for call in sample.calls]
     assert sorted(os.listdir(out)) == ["s_MT.vcf.gz", "s_MT.vcf.gz.tbi"]
 
@@ -824,7 +822,7 @@ def test_mito_vcf_failure_removes_its_temporary_bam(tmp_path):
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="bcftools mpileup"):
         run_wgsextract(
-            "extract", "mito-vcf", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
+            "call", "mt", "-i", sample.bam, "--ref", sample.ref, "-o", str(out)
         )
     assert os.listdir(out) == []
 

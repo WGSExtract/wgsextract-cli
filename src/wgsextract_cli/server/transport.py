@@ -71,7 +71,7 @@ ReadinessRepair = Literal[
     "reads/index",
     "reads/sort",
     "vcf/index",
-    "vcf/bgzf",
+    "vcf/compress",
     "vcf/sort",
     "ref/index",
     "ref/library-list",

@@ -91,7 +91,7 @@ def _result(
         label = reported[symbol].replace("_", " ")
         return "reported", f"ClinVar P/LP call ({label} confidence; see ClinVar)"
     if clinvar["status"] != "ok":
-        return "not_run", "ClinVar annotation (vcf clinvar) has not run"
+        return "not_run", "ClinVar annotation (annotate clinvar) has not run"
     if blocked:
         return "not_run", blocked
     if symbol not in listed:
@@ -147,7 +147,7 @@ def _blocked(
     if clinvar["status"] != "ok":
         return None
     if not _same_calls(ctx, source, gvcf, document.get("sample")):
-        return "the ClinVar run did not annotate the assessed gVCF; run vcf clinvar on that gVCF"
+        return "the ClinVar run did not annotate the assessed gVCF; run annotate clinvar on that gVCF"
     codes = {w["code"] for w in clinvar["warnings"]}
     if clinvar.get("counts", {}).get("unplaced") or codes & _INCOMPLETE:
         return (

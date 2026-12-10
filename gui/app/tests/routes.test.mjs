@@ -713,7 +713,7 @@ test("#1992: tool readers reject naked paths, the wrong job, and a changed saved
     const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/variants" ? {
       rows: [{ chrom: "chr1", pos: 2 }],
     } : {
-      id, op: id === "other" ? "info" : "vcf/table", status: "succeeded",
+      id, op: id === "other" ? "info" : "vcf/export", status: "succeeded",
       result: { outputs: [{ path: artifact, exists: true, role: "variant_table", size_bytes: fixture.length }] },
     };
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -4377,7 +4377,7 @@ test("#2190: Next UI serves index.html for any /next/* deep path while keeping /
     "/next/people/minoo-bassari-8dsaf2",
     "/next/task/haplogroups/minoo-bassari-8dsaf2/minoo-cram-4k9p2a",
     "/next/jobs/550e8400",
-    "/next/task/dfasta?tool=diploid-consensus&op=raw%2Fto-fasta",
+    "/next/task/dfasta?tool=diploid-consensus&op=consensus%2Fdfasta",
     "/next/references/genomes",
     "/next/settings/network",
   ]) {

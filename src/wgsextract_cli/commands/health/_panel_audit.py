@@ -16,7 +16,7 @@ from wgsextract_cli import __version__
 from wgsextract_cli.api._specs.health import HealthPanelAuditParams
 from wgsextract_cli.commands.health import _panel_calibration
 from wgsextract_cli.commands.health._panel_check import inspect_panel
-from wgsextract_cli.commands.vcf.table import VcfStream, table_stem
+from wgsextract_cli.commands.vcf.export import VcfStream, table_stem
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import panel_audit as audit
 from wgsextract_cli.core import panel_cnv, panel_spec, variant_table

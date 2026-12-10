@@ -154,7 +154,7 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
     if command == "gene":
         argv = ["info", "gene", "--gene", "BRCA1", "--json"]
     else:
-        argv = ["vcf", "table", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
+        argv = ["vcf", "export", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
     code, stdout, stderr = run_cli([*argv, *args])
     if selection == "none":
         assert code != 0
@@ -226,9 +226,9 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
     notices = result["details"]["notices"]
     commands = {n.get("annotation") or n["code"]: n["command"] for n in notices}
     assert commands["transcripts_missing"].startswith("wgsextract ref gene-map")
-    assert commands["consequence"].startswith("wgsextract vep run --vcf-input")
-    assert commands["clinvar"].startswith("wgsextract vcf clinvar")
-    assert commands["gnomad"].startswith("wgsextract vcf gnomad")
+    assert commands["consequence"].startswith("wgsextract annotate vep --vcf-input")
+    assert commands["clinvar"].startswith("wgsextract annotate clinvar")
+    assert commands["gnomad"].startswith("wgsextract annotate gnomad")
     assert commands["acmg"].startswith("wgsextract health acmg")
     assert "alignment_missing" in commands
     assert result["details"]["coverage"] == {"status": "missing"}

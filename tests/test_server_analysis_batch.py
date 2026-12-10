@@ -134,7 +134,7 @@ def test_2009_caller_preflight_identifies_incompatible_reads_and_missing_tools(
     monkeypatch.setattr(dependencies, "get_tool_path", local_tool)
     with _serve(tmp_path, [tmp_path]) as client:
         for op, extra, code in [
-            ("vcf/sv", {"caller": "pbsv"}, "caller_input_incompatible"),
+            ("call/sv", {"caller": "pbsv"}, "caller_input_incompatible"),
             ("vcf/snp", {}, "tool_missing"),
         ]:
             status, estimate = client.request(

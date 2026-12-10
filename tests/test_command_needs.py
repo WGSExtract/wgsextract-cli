@@ -96,9 +96,9 @@ def test_runtime_classes_agree_with_the_gui_time_estimates(scans):
 
 
 def test_help_publishes_the_needs_in_text_and_json(capsys):
-    needs = COMMAND_NEEDS["vcf sv"]
+    needs = COMMAND_NEEDS["call sv"]
     with pytest.raises(SystemExit):
-        main(["vcf", "sv", "--help"])
+        main(["call", "sv", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     for tool in (*needs.tools, *needs.optional, needs.runtime):
         assert tool in text

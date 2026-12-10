@@ -131,7 +131,7 @@ def test_1379_a_server_jobs_steps_never_read_a_manifest_outside_its_folders(
     assert done is not None and done.status == "succeeded", done
     documents = [_manifest(p) for p in analysis.rglob("*.manifest.json")]
     steps = [d for d in documents if d["run"]["parent"]]
-    assert {d["command"] for d in steps} >= {"vcf chain-annotate"}
+    assert {d["command"] for d in steps} >= {"annotate chain"}
     for document in steps:
         for record in document["inputs"]:
             if record["path"] == str(vcf):
@@ -212,14 +212,14 @@ def test_1379_chain_annotate_lists_its_annotators_runs(tmp_path: Path) -> None:
     config = _clinvar_config(tmp_path, sample)
     out = tmp_path / "out"
     code, _, stderr = run_cli([
-        "--config", str(config), "vcf", "chain-annotate", "--annotations", "clinvar",
+        "--config", str(config), "annotate", "chain", "--annotations", "clinvar",
         "--input", str(calls / "snps.vcf.gz"), "--outdir", str(out),
     ])  # fmt: skip
     assert code == 0, stderr
     assert not list(out.glob("chain_step_*"))
     document = _manifest(out / "manifests" / "chain_annotated.vcf.manifest.json")
     [child] = document["run"]["children"]
-    assert child["step"] == "clinvar" and child["command"] == "vcf clinvar"
+    assert child["step"] == "clinvar" and child["command"] == "annotate clinvar"
     assert child["status"] == "ok" and child["run"]
     assert child["run"] != document["run"]["id"]
     # Annotated from the calls: still the reads' calls.
@@ -235,7 +235,7 @@ def test_1379_resumed_chain_keeps_the_annotators_original_run(tmp_path: Path) ->
     config = _clinvar_config(tmp_path, sample)
     out = tmp_path / "out"
     argv = [
-        "--config", str(config), "vcf", "chain-annotate", "--annotations", "clinvar",
+        "--config", str(config), "annotate", "chain", "--annotations", "clinvar",
         "--input", str(calls / "snps.vcf.gz"), "--outdir", str(out),
     ]  # fmt: skip
     manifest = out / "manifests" / "chain_annotated.vcf.manifest.json"
@@ -248,7 +248,7 @@ def test_1379_resumed_chain_keeps_the_annotators_original_run(tmp_path: Path) ->
     [reused] = _manifest(manifest)["run"]["children"]
     assert reused["status"] == "reused"
     assert reused["run"] and reused["run"] == original["run"]
-    assert reused["command"] == "vcf clinvar"
+    assert reused["command"] == "annotate clinvar"
     assert not list(out.glob("chain_step_*"))
 
 
@@ -284,7 +284,7 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
     [step] = result.run.children
     assert step.step.startswith("annotate:") and step.status == "cancelled"
     # Its command never started: no run did the step's work, this one included.
-    assert (step.run, step.command) == (None, "vcf chain-annotate")
+    assert (step.run, step.command) == (None, "annotate chain")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
@@ -316,7 +316,7 @@ def test_1379_a_pipe_named_like_a_manifest_never_blocks_the_result(
 
 @needs_htslib
 def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) -> None:
-    # Review of #1427: `vcf phase` writes the reads' phasing into another
+    # Review of #1427: `call phase` writes the reads' phasing into another
     # VCF's sample; that sample name isn't the reads' to vouch for.
     from wgsextract_cli.core.results import CommandResult
 
@@ -334,7 +334,7 @@ def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) ->
     run_command(["bcftools", "view", "-Oz", "-o", str(phased), str(lab)])
     named = tmp_path / "named.vcf.gz"
     run_command(["bcftools", "view", "-Oz", "-o", str(named), str(vcf)])
-    result = CommandResult(command="vcf phase")
+    result = CommandResult(command="call phase")
     result.add_input(sample.bam, "input")
     result.add_input(lab, "vcf_input")
     result.add_output(phased, "phased_vcf")
@@ -384,7 +384,7 @@ def test_1379_an_external_vcf_annotated_from_recorded_calls_stays_external(
         (external / name).write_bytes((calls / name).read_bytes())
     out = tmp_path / "out"
     code, _, stderr = run_cli([
-        "vcf", "annotate", "--vcf-input", str(external / "snps.vcf.gz"),
+        "annotate", "custom", "--vcf-input", str(external / "snps.vcf.gz"),
         "--ann-vcf", str(calls / "snps.vcf.gz"), "--cols", "ID", "--outdir", str(out),
     ])  # fmt: skip
     assert code == 0, stderr

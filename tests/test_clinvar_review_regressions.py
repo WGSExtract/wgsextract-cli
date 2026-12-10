@@ -6,11 +6,11 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.test_clinvar_matching import SEQ, annotate, records, report, vcf
-from wgsextract_cli.api.vcf import (
-    VcfCaddParams,
-    VcfChainAnnotateParams,
+from wgsextract_cli.api.annotate import (
+    AnnotateCaddParams,
+    AnnotateChainParams,
     cadd,
-    chain_annotate,
+    chain,
 )
 from wgsextract_cli.core import variant_table
 from wgsextract_cli.core.utils import WGSExtractError
@@ -308,7 +308,7 @@ def test_836_cadd_snv_indexed_subset_avoids_unrelated_resource_records(tmp_path)
     )
     out = tmp_path / "out"
     result = cadd(
-        VcfCaddParams(
+        AnnotateCaddParams(
             vcf_input=sample, ref=ref, cadd_file=scores, outdir=out, threads=1
         )
     )
@@ -363,8 +363,8 @@ def test_chain_skips_clinvar_without_fasta_and_keeps_other_annotations(tmp_path)
         "#Chr\tStart\tEnd\tRef\tAlt\tScore",
         ["1 11 11 C A 0.9"],
     )
-    result = chain_annotate(
-        VcfChainAnnotateParams(
+    result = chain(
+        AnnotateChainParams(
             vcf_input=sample,
             ref=tmp_path / "lib",
             outdir=tmp_path / "out",

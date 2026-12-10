@@ -50,18 +50,18 @@ class _ExtractParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class MitoFastaParams(_ExtractParams):
+class ConsensusMtParams(_ExtractParams):
     """The mitochondrial consensus sequence as ``<input>_MT.fasta``: chrM
     reads called haploid with bcftools and applied to the reference's chrM."""
 
-    COMMAND = "extract mito-fasta"
+    COMMAND = "consensus mt"
 
 
 @dataclass(frozen=True, kw_only=True)
-class MitoVcfParams(_ExtractParams):
+class CallMtParams(_ExtractParams):
     """Mitochondrial variants as ``<input>_MT.vcf.gz``, called haploid."""
 
-    COMMAND = "extract mito-vcf"
+    COMMAND = "call mt"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -95,13 +95,13 @@ class YdnaBamParams(_ExtractParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class YdnaVcfParams(_ExtractParams):
+class CallYParams(_ExtractParams):
     """Y-chromosome variants as ``<input>_Y.vcf.gz``, called haploid.
     ``y_scope="associated"`` also calls the reference's Y-associated contigs,
     writing ``<input>_Y_associated.vcf.gz``. ``ybrowse`` instead calls the
     installed primary-Y SNP targets as ``<input>_Y_ybrowse.vcf.gz``."""
 
-    COMMAND = "extract ydna-vcf"
+    COMMAND = "call y"
 
     ybrowse: bool = param(
         False,

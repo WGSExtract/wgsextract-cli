@@ -238,8 +238,8 @@ def _run_heavy_vcf_analysis_and_repair_steps(
             name="VCF annotation transfer",
             slug="16b-vcf-annotate",
             command_args=[
-                "vcf",
                 "annotate",
+                "custom",
                 "--input",
                 str(snp_vcf),
                 "--ref",
