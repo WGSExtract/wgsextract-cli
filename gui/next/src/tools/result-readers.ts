@@ -81,6 +81,7 @@ const recipes: Readonly<Record<string, Reader>> = {
   "bam/identify": { inspection: true },
   "fastq/info": { inspection: true },
   "vcf/info": { inspection: true },
+  "raw/info": { inspection: true },
   "info/chip": { inspection: true },
   "qc/fastqc": {
     metrics: [

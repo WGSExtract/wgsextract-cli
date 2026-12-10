@@ -33,6 +33,8 @@ from wgsextract_cli.core.paths import (
     is_cloud_offline_path,
     online_only_message,
 )
+from wgsextract_cli.core.raw._io import peek_dfna_header
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -66,6 +68,7 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
+from .preflight_dfasta import check_dfasta
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     local_reference,
@@ -118,7 +121,9 @@ _REFERENCE = _CALLERS | {
     "vcf/impute",
     "vep/run",
 }
-_SAME_BUILD = frozenset({"vcf/merge", "vcf/trio", "vcf/annotate"})
+_SAME_BUILD = frozenset(
+    {"vcf/merge", "vcf/trio", "vcf/annotate", "raw/compare", "raw/phase"}
+)
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20
 _MAX_ARTIFACTS = 12
@@ -176,11 +181,13 @@ def check_inputs(
                     continue
                 kind = _kind(path)
                 if kind is None:
-                    if isinstance(params, MicroarrayParams) and field == "input":
-                        readiness.retains_combined_kit = _dfasta_combined_kit(
-                            params, path
-                        )
                     continue
+                if (
+                    kind == "dfasta"
+                    and isinstance(params, MicroarrayParams)
+                    and field == "input"
+                ):
+                    readiness.retains_combined_kit = _dfasta_combined_kit(params, path)
                 if len(seen) == _MAX_ARTIFACTS:
                     result.append(
                         diagnostic(
@@ -268,6 +275,8 @@ def _dfasta_combined_kit(params: MicroarrayParams, path: Path) -> bool | None:
 
 
 def _kind(path: Path) -> str | None:
+    if is_dfasta_path(path):
+        return "dfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -293,6 +302,9 @@ def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
                     count += bool(sketch_sample(path))
                 except WGSExtractError:
                     continue
+            elif kind == "dfasta":
+                if peek_dfna_header(path) is not None:
+                    count += 1
             elif kind:
                 header = (
                     read_cram_header(path)
@@ -323,6 +335,19 @@ def _check_one(
     variant_verdicts: VariantVerdicts | None,
     readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
+    if kind == "dfasta":
+        return check_dfasta(
+            name,
+            field,
+            path,
+            params,
+            values,
+            guard,
+            prerequisites,
+            readiness,
+            make_diagnostic=diagnostic,
+            reference_check=_reference_diagnostics,
+        )
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
     probe = probe_vcf_header(path) if kind == "vcf" else None
@@ -817,7 +842,13 @@ def _reference_diagnostics(
         )
     else:
         probed = local_reference(
-            specified, path, header, guard, operation=name, alignment=alignment
+            specified,
+            path,
+            header,
+            guard,
+            operation=name,
+            alignment=alignment,
+            dfasta=kind == "dfasta",
         )
     (
         reference,
