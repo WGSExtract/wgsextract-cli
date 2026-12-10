@@ -131,6 +131,13 @@ def get_bam_header(
         return ""
 
 
+def bam_header_with_sequences(path: PathInput, header: str | None) -> str | None:
+    """Use HTSlib's binary reference list when BAM text lacks @SQ records."""
+    if header and header_sequences(header):
+        return header
+    return get_bam_header(path) or header
+
+
 def vcf_detection_header(vcf_path: str, header: str | None = None) -> str:
     """Prefer the on-disk text for assembly inference. Re-serializing a VCF
     with bcftools can drop nonstandard but informative assembly declarations."""

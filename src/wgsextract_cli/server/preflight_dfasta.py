@@ -10,13 +10,14 @@ from wgsextract_cli.api._params import Params
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.paths import is_cloud_offline_path
 from wgsextract_cli.core.raw._io import peek_dfna_header
 from wgsextract_cli.core.raw.reader import infer_dfasta_build
+from wgsextract_cli.core.ref_library.bounded import read_bounded_fai
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
-from .reference_probe import read_bounded_fai_lengths
 from .transport import Diagnostic
 
 _DFASTA_REFERENCE = frozenset({"raw/from-fasta", "lineage/y-private"})
@@ -106,7 +107,10 @@ def check_dfasta(
                     )
             except OSError:
                 pass
-            _, lengths = read_bounded_fai_lengths(path, guard)
+            _, lengths = read_bounded_fai(
+                path,
+                allowed=lambda p: guard.allows(p) and not is_cloud_offline_path(p),
+            )
     if not lengths and (raw_ln := meta.get("LN")):
         try:
             lengths = {header_obj.name: int(raw_ln)}

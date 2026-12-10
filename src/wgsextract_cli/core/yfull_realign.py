@@ -39,10 +39,8 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import managed_process, run_captured
-from wgsextract_cli.core.ref_library.bounded import (
-    MAX_INDEX_BYTES,
-    resolve_bounded_cram_source,
-)
+from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
+from wgsextract_cli.core.ref_library.bounded import resolve_bounded_cram_source
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.y_contigs import primary_y, select_contigs

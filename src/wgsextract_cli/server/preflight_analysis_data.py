@@ -41,6 +41,8 @@ from wgsextract_cli.core.ref_library.annotation_resolver import (
     resolve_annotation_track,
 )
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     configured_reference_library,
     fasta_index_build,
     resolve_reference_library,
@@ -422,6 +424,18 @@ def _track_missing(
 
 
 def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
+    single = next(
+        (
+            (track, option)
+            for kind, track, option in _SINGLE_ANNOTATION
+            if isinstance(params, kind)
+        ),
+        None,
+    )
+    if single is None and not isinstance(
+        params, (VcfRegulatoryParams, VcfGtexParams, VcfChainAnnotateParams)
+    ):
+        return []
     filled_params = with_config_defaults(params)
     ref = getattr(filled_params, "ref", None)
     roots = library_roots(ref if isinstance(ref, Path) else None)
@@ -429,7 +443,11 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
     resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
     effective_build = build
     if effective_build is None and roots.fasta and _present(Path(roots.fasta)):
-        effective_build = fasta_index_build(roots.fasta) or build_from_path(roots.fasta)
+        try:
+            effective_build = fasta_index_build(roots.fasta, probe=ReferenceProbe())
+        except ReferenceProbeLimit:
+            pass  # This is only a hint for choosing annotation download assets.
+        effective_build = effective_build or build_from_path(roots.fasta)
     if isinstance(filled_params, VcfRegulatoryParams):
         asset = _track_missing("regulatory", root, resource_roots, effective_build)
         return [asset] if asset else []
@@ -455,12 +473,12 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
             if asset:
                 found.append(asset)
         return found
-    for param_type, track, option in _SINGLE_ANNOTATION:
-        if isinstance(filled_params, param_type):
-            if option and getattr(filled_params, option, None) is not None:
-                return []
-            asset = _track_missing(track, root, resource_roots, effective_build)
-            return [asset] if asset else []
+    if single is not None:
+        track, option = single
+        if option and getattr(filled_params, option, None) is not None:
+            return []
+        asset = _track_missing(track, root, resource_roots, effective_build)
+        return [asset] if asset else []
     return []
 
 
