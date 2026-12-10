@@ -895,6 +895,7 @@
           details={compactActions.current ? undefined : actionDetails}
           error={message}
           diagnostic={actionDiagnostic}
+          diagnostics={plan?.diagnostics}
           {op}
           {...downloadProps}
         />
