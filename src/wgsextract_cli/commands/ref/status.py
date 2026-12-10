@@ -81,7 +81,7 @@ def run_status(params: RefStatusParams, values: bool = False) -> None:
     """``values``: print the CLI's compact JSON for GUI data sources."""
     if params.verify_resource:
         resource = verify_resource(
-            _resolve_reference_library(params.ref),
+            resolve_status_library(params.ref),
             params.verify_resource,
             params.resource_build,
             release=params.resource_release,
@@ -112,7 +112,7 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 
 
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
-    reflib = _resolve_reference_library(params.ref)
+    reflib = resolve_status_library(params.ref)
     if params.inventory_only:
         genomes_dir = Path(reference_genomes_dir(reflib))
         annotations_allowed = read_scope.may_follow(reflib)
@@ -632,7 +632,7 @@ def _index_build_active(lock: Path) -> bool:
         return True
 
 
-def _resolve_reference_library(ref: Path | None) -> str:
+def resolve_status_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
     if ref:
