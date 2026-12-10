@@ -461,12 +461,21 @@ def _run_fake_docker(
             )
 
     command = map_container_command(dv, command)
+    container_env = {
+        "PATH": f"{dv.bin}:/usr/bin:/bin",
+        **env,
+        "FAKE_DV_IN_IMAGE": "1",
+        "FAKE_CONTAINER": name,
+        "FAKE_OOM_DIR": str(docker.root / "oom"),
+        "FAKE_GPUS": "1" if "--gpus" in opts else "",
+        "FAKE_MOUNTS": os.pathsep.join(mounts),
+    }
     record = running / name
     record.write_text(
         json.dumps({"label": opts.get("--label"), "pid": 0}), encoding="utf-8"
     )
     try:
-        outcome = run_dv_command(dv, command, env, cwd=opts.get("-w"))
+        outcome = run_dv_command(dv, command, container_env, cwd=opts.get("-w"))
     finally:
         record.unlink(missing_ok=True)
     return outcome

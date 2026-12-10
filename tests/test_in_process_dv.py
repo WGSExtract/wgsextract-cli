@@ -1,13 +1,21 @@
 """Parity and isolation regressions for tests/fakes/in_process_dv.py and helpers."""
 
+import gzip
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
+from tests.fake_tool_launchers import (
+    HOST_IS_WINDOWS,
+    python_tool,
+    require_bare_name_fakes,
+)
+from tests.fakes.deepvariant import FakeDeepVariant
+from tests.fakes.docker import FakeDocker
 from tests.fakes.gpu import set_gpus
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import require_runnable, snp_sample, vcf_calls
@@ -203,6 +211,153 @@ def test_in_process_wgse_dv_and_nvidia_smi_match_subprocess_fakes(
     assert in_process_run["gvcf_exists"] and in_process_run["gvcf_tbi_exists"]
     assert "wgse-deepvariant call_variants" in in_process_run["dv_tools"]
     assert in_process_run["stage_cause_returncode"] == 137
+
+
+def test_in_process_dv_cwd_bed_and_env_propagation_match_subprocess_fakes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-process postprocess_variants resolves relative extensionless BEDs
+    under cwd and forwards the child env (e.g. TMPDIR) to every
+    samtools/bcftools child."""
+    require_bare_name_fakes()
+    require_runnable("samtools", "bcftools", "tabix")
+    real_samtools = get_tool_path("samtools")
+    real_bcftools = get_tool_path("bcftools")
+    assert real_samtools and real_bcftools
+
+    env_log = tmp_path / "child_env.jsonl"
+    wrapper_bin = tmp_path / "wrapped-tools"
+
+    def wrap_tool(name: str, target: str) -> str:
+        script = (
+            "import json, os, sys\n"
+            f"line = json.dumps({{'tool': {name!r}, 'subcmd': sys.argv[1:3], "
+            "'tmpdir': os.environ.get('TMPDIR')}) + '\\n'\n"
+            f"fd = os.open({str(env_log)!r}, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n"
+            "try:\n"
+            "    os.write(fd, line.encode('utf-8'))\n"
+            "finally:\n"
+            "    os.close(fd)\n"
+            f"os.execv({target!r}, [{target!r}, *sys.argv[1:]])\n"
+        )
+        return str(python_tool(wrapper_bin, name, script))
+
+    wrapped_samtools = wrap_tool("samtools", real_samtools)
+    wrapped_bcftools = wrap_tool("bcftools", real_bcftools)
+
+    sample = snp_sample(tmp_path / "reads")
+    fake = FakeDeepVariant(tmp_path / "deepvariant", wrapped_samtools, wrapped_bcftools)
+    docker = FakeDocker(tmp_path / "docker" / "bin", fake.bin)
+    docker.add_image(deepvariant.DEFAULT_IMAGE)
+    monkeypatch.setenv(
+        "PATH",
+        f"{docker.root.parent / 'bin'}{os.pathsep}{fake.native_bin}"
+        f"{os.pathsep}{os.environ['PATH']}",
+    )
+
+    parent_tmp = tmp_path / "parent-tmp"
+    child_tmp = tmp_path / "child-tmp"
+    parent_tmp.mkdir()
+    child_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(parent_tmp))
+    child_env = {**os.environ, "TMPDIR": str(child_tmp)}
+
+    def read_env_log() -> list[tuple[str, tuple[str, ...], str | None]]:
+        entries = [
+            json.loads(line)
+            for line in env_log.read_text(encoding="utf-8").splitlines()
+        ]
+        return sorted((e["tool"], tuple(e["subcmd"]), e["tmpdir"]) for e in entries)
+
+    def gvcf_records(path: Path) -> list[str]:
+        with gzip.open(path, "rt", encoding="utf-8") as stream:
+            return [line for line in stream if not line.startswith("#")]
+
+    def run_once(label: str) -> dict[str, Any]:
+        env_log.unlink(missing_ok=True)
+        workdir = tmp_path / f"work-{label}"
+        workdir.mkdir()
+        (workdir / "targets").write_text("chr1\t900\t1100\n", encoding="utf-8")
+        (workdir / "cvo.tfrecord").write_text(
+            json.dumps({"ref": sample.ref, "reads": sample.bam, "regions": "targets"}),
+            encoding="utf-8",
+        )
+        (workdir / "gvcf.tfrecord-00000-of-00001.gz").write_text("", encoding="utf-8")
+
+        run_command(
+            [
+                str(fake.native_bin / "wgse-deepvariant"),
+                "postprocess_variants",
+                "--infile=cvo.tfrecord",
+                f"--ref={sample.ref}",
+                "--output_vcf_outfile=native.vcf.gz",
+                "--gvcf_outfile=native.g.vcf.gz",
+            ],
+            cwd=workdir,
+            env=child_env,
+        )
+        native_log = read_env_log()
+
+        env_log.unlink(missing_ok=True)
+        uid_gid = (
+            ["-u", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+        )
+        run_command(
+            [
+                "docker",
+                "run",
+                "--rm",
+                *uid_gid,
+                "-w",
+                str(workdir),
+                "-e",
+                f"TMPDIR={child_tmp}",
+                "-v",
+                f"{tmp_path}:{tmp_path}",
+                "--entrypoint",
+                "/opt/deepvariant/bin/postprocess_variants",
+                deepvariant.DEFAULT_IMAGE,
+                f"--ref={sample.ref}",
+                "--infile=cvo.tfrecord",
+                "--outfile=docker.vcf.gz",
+                "--nonvariant_site_tfrecord_path=gvcf.tfrecord@1.gz",
+                "--gvcf_outfile=docker.g.vcf.gz",
+            ],
+        )
+        docker_log = read_env_log()
+        return {
+            "native_calls": vcf_calls(workdir / "native.vcf.gz"),
+            "native_bed": (workdir / "native.vcf.gz.bed").read_text(encoding="utf-8"),
+            "native_gvcf": gvcf_records(workdir / "native.g.vcf.gz"),
+            "native_gvcf_tbi": (workdir / "native.g.vcf.gz.tbi").is_file(),
+            "native_child_env": native_log,
+            "docker_calls": vcf_calls(workdir / "docker.vcf.gz"),
+            "docker_bed": (workdir / "docker.vcf.gz.bed").read_text(encoding="utf-8"),
+            "docker_gvcf": gvcf_records(workdir / "docker.g.vcf.gz"),
+            "docker_gvcf_tbi": (workdir / "docker.g.vcf.gz.tbi").is_file(),
+            "docker_child_env": docker_log,
+        }
+
+    subprocess_run = run_once("subprocess")
+    enable_in_process_dv(monkeypatch, docker, fake)
+    in_process_run = run_once("in-process")
+
+    assert in_process_run == subprocess_run
+    assert in_process_run["native_bed"] == "chr1\t900\t1100\n"
+    assert in_process_run["docker_bed"] == "chr1\t900\t1100\n"
+    assert [pos for _, pos, *_ in in_process_run["native_calls"]] == ["1000"]
+    assert [pos for _, pos, *_ in in_process_run["docker_calls"]] == ["1000"]
+    assert in_process_run["native_gvcf"]
+    assert in_process_run["native_gvcf_tbi"] and in_process_run["docker_gvcf_tbi"]
+    for key in ("native_child_env", "docker_child_env"):
+        entries = in_process_run[key]
+        calls_seen = [(tool, subcmd) for tool, subcmd, _ in entries]
+        assert ("samtools", ("depth", "-aa")) in calls_seen
+        assert ("bcftools", ("view", "-h")) in calls_seen
+        assert ("bcftools", ("view", "-H")) in calls_seen
+        assert ("bcftools", ("sort", "-Oz")) in calls_seen
+        assert ("bcftools", ("index", "-t")) in calls_seen
+        assert all(tmpdir == str(child_tmp) for _, _, tmpdir in entries)
 
 
 @pytest.mark.parametrize(

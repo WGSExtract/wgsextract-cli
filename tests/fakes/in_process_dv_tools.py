@@ -38,15 +38,21 @@ def _selected_intervals_in_cwd(
         bed_intervals,
         bounded_intervals,
         is_bed_selection,
+        is_region_file,
         literal_region,
         region_items,
     )
 
+    items = (
+        [selection]
+        if is_region_file(_resolve(selection, cwd))
+        else region_items(selection, commas=False, files=False)
+    )
     rows = chain.from_iterable(
-        bed_intervals(_resolve(item, cwd))
-        if is_bed_selection(item)
+        bed_intervals(resolved)
+        if is_bed_selection(resolved := _resolve(item, cwd))
         else [literal_region(item, lengths)]
-        for item in region_items(selection, commas=False)
+        for item in items
     )
     intervals = bounded_intervals(rows, lengths)
     if not intervals:
@@ -111,6 +117,8 @@ def _write_gvcf(
     ref: str,
     out: str,
     bed: str | None = None,
+    *,
+    env: dict[str, str],
     cwd: str | None = None,
 ) -> None:
     sequence: dict[str, list[str]] = {}
@@ -136,6 +144,7 @@ def _write_gvcf(
         capture_output=True,
         text=True,
         check=True,
+        env=env,
         cwd=cwd,
     ).stdout
     header = subprocess.run(
@@ -143,6 +152,7 @@ def _write_gvcf(
         capture_output=True,
         text=True,
         check=True,
+        env=env,
         cwd=cwd,
     ).stdout.splitlines()
     records = subprocess.run(
@@ -150,6 +160,7 @@ def _write_gvcf(
         capture_output=True,
         text=True,
         check=True,
+        env=env,
         cwd=cwd,
     ).stdout.splitlines()
     called = {
@@ -187,10 +198,11 @@ def _write_gvcf(
         [dv.bcftools, "sort", "-Oz", "-o", out, unsorted],
         check=True,
         capture_output=True,
+        env=env,
         cwd=cwd,
     )
     os.unlink(_resolve(unsorted, cwd))
-    subprocess.run([dv.bcftools, "index", "-t", out], check=True, cwd=cwd)
+    subprocess.run([dv.bcftools, "index", "-t", out], check=True, env=env, cwd=cwd)
 
 
 def _run_dv_run_deepvariant(
@@ -287,6 +299,7 @@ def _run_dv_make_examples(
             capture_output=True,
             text=True,
             check=True,
+            env=env,
             cwd=cwd,
         )
         _dv_log(
@@ -420,6 +433,7 @@ def _run_dv_postprocess_variants(
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env=env,
             cwd=cwd,
         )
         output = opts["outfile"] + ".haploid.vcf.gz" if ploidy else opts["outfile"]
@@ -429,6 +443,7 @@ def _run_dv_postprocess_variants(
                 stdin=mpileup.stdout,
                 stderr=subprocess.DEVNULL,
                 check=True,
+                env=env,
                 cwd=cwd,
             )
         finally:
@@ -450,12 +465,14 @@ def _run_dv_postprocess_variants(
                 ],
                 stderr=subprocess.DEVNULL,
                 check=True,
+                env=env,
                 cwd=cwd,
             )
         subprocess.run(
             [dv.bcftools, "index", "-t", opts["outfile"]],
             stderr=subprocess.DEVNULL,
             check=True,
+            env=env,
             cwd=cwd,
         )
         if opts.get("gvcf_outfile"):
@@ -473,6 +490,7 @@ def _run_dv_postprocess_variants(
                 called["ref"],
                 opts["gvcf_outfile"],
                 regions[1] if regions else None,
+                env=env,
                 cwd=cwd,
             )
 
@@ -860,6 +878,7 @@ def _run_wgse_dv_postprocess_variants(
                 called["ref"],
                 opts["gvcf_outfile"],
                 regions[1] if regions else None,
+                env=env,
                 cwd=cwd,
             )
 
