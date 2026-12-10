@@ -14,32 +14,40 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import write_fasta
-from tests.prepared_data import sparse_truncate
-from tests.test_alignment_commands import _samtools, _short_reads
+from tests.prepared_data import copy_prepared, sparse_truncate
+from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (  # noqa: F401 (fixtures)
     _align,
     _capabilities,
+    _copy_bam,
+    _copy_reference_index,
     _env_bwa_mem3,
     _install_bwa_mem3,
     _mapper,
     _mem3_reads,
+    _prepared_short_reads,
     _run,
     _run_realign,
+    _short_reads_genome,
     apple_silicon,
     linux_x86_64,
 )
 from tests.test_realign import _old_alignment
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import dense_suffix_array
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.utils import (
     MissingDependencyError,
     UsageError,
     WGSExtractError,
-    run_command,
 )
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 MAGIC = b"WGSEDSA1"
 
@@ -100,10 +108,6 @@ def _install(bindir, version="0.12.1", **capabilities):
     return python_tool(bindir, "wgse-bwa", source)
 
 
-def _index(ref):
-    run_command(["bwa", "index", ref], capture_output=True)
-
-
 def _side_file(ref, interval=16, content=MAGIC + bytes(4096)):
     path = Path(f"{ref}.wgse-sa{interval}")
     path.write_bytes(content)
@@ -114,13 +118,59 @@ def _dense_warnings(result):
     return [w for w in result.warnings if w.code == "dense_suffix_array_unused"]
 
 
+@pytest.fixture(scope="module")
+def upstream_bwa_records(tmp_path_factory):
+    """Align the shared short reads once with upstream bwa (without samblaster,
+    matching ``bwa_bin``) for parity checks."""
+    import os
+
+    from tests.fake_tool_launchers import HOST_IS_WINDOWS
+
+    if HOST_IS_WINDOWS:
+        pytest.skip("links the real tools into a bin directory")
+    root = tmp_path_factory.mktemp("dense-upstream-bwa")
+    bindir = root / "bin"
+    bindir.mkdir()
+    for tool in ("bwa", "samtools"):
+        real = shutil.which(tool)
+        if not real:
+            pytest.skip(f"{tool} missing")
+        os.symlink(real, bindir / tool)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PATH", str(bindir))
+        mp.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+        install_tool_version_cache(mp)
+        reads = _prepared_short_reads(root, index_bwa=True)
+        upstream, _ = _align(reads, root / "off", "--native-aligners", "off")
+        return _samtools("view", upstream)
+
+
+@pytest.fixture(scope="module")
+def old_realign_inputs(tmp_path_factory):
+    """Build reusable old BAMs for dense-SA realign tests (20 kb and 6 kb)."""
+    root = tmp_path_factory.mktemp("dense-old-realign")
+    full_dir, short_dir = root / "full", root / "short"
+    (full_dir / "old").mkdir(parents=True)
+    (short_dir / "old").mkdir(parents=True)
+    full_genome = _short_reads_genome()
+    short_genome = full_genome[:6_000]
+    full_source, _ = _old_alignment(full_dir, full_genome)
+    short_source, _ = _old_alignment(short_dir, short_genome)
+    short_ref = write_fasta(short_dir / "ref.fa", {"chr1": short_genome})
+    return {
+        "full_source": full_source,
+        "short_source": short_source,
+        "short_ref": short_ref,
+    }
+
+
 @pytest.mark.parametrize("machine", ["apple_silicon", "linux_x86_64"])
 @pytest.mark.parametrize("version", ["0.11.0", "0.12.0", "0.12.1"])
 def test_723_released_native_parser_without_dense_option_still_aligns(
-    tmp_path, bwa_bin, machine, version, request
+    tmp_path, bwa_bin, upstream_bwa_records, machine, version, request
 ):
     request.getfixturevalue(machine)
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(
         bwa_bin,
         version=version,
@@ -129,10 +179,9 @@ def test_723_released_native_parser_without_dense_option_still_aligns(
     )
 
     bam, result = _align(reads, tmp_path / "native")
-    upstream, _ = _align(reads, tmp_path / "upstream", "--native-aligners", "off")
 
     assert result.metrics["native_aligner_version"] == version
-    assert _samtools("view", bam) == _samtools("view", upstream)
+    assert _samtools("view", bam) == upstream_bwa_records
     # contract: old production parsers reject the option; fixed ones must
     # explicitly disable automatic side-file loading to preserve opt-in RAM use.
     assert ("--dense-sa" in _mapper(bam).split()) is (version == "0.12.1")
@@ -149,18 +198,18 @@ def test_723_released_native_parser_without_dense_option_still_aligns(
     ],
 )
 def test_723_legacy_automatic_dense_file_cannot_escape_memory_planning(
-    tmp_path, bwa_bin, version, enabled, filename, workflow
+    tmp_path, bwa_bin, old_realign_inputs, version, enabled, filename, workflow
 ):
-    reads = _short_reads(tmp_path / "reads")
+    reads = _prepared_short_reads(tmp_path / "reads")
     ref = tmp_path / filename
-    ref.write_bytes(Path(reads.ref).read_bytes())
+    ref_bytes = Path(reads.ref).read_bytes()
+    ref.write_bytes(ref_bytes)
     _install(bwa_bin, version=version)
-    _index(str(ref))
+    _copy_reference_index(ref, ref_bytes, "bwa", bwa_index.INDEX_SUFFIXES)
     side = _side_file(str(ref))
     out = tmp_path / "out"
     if workflow == "realign":
-        (tmp_path / "old").mkdir()
-        source, _ = _old_alignment(tmp_path, reads.genome)
+        source = _copy_bam(old_realign_inputs["full_source"], tmp_path / "old")
 
     with pytest.raises(UsageError) as error:
         if workflow == "realign":
@@ -179,9 +228,8 @@ def test_723_legacy_automatic_dense_file_cannot_escape_memory_planning(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_align_never_reads_a_present_file_unless_asked(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(bwa_bin)
-    _index(reads.ref)
     _side_file(reads.ref)
 
     bam, result = _align(reads, tmp_path / "out")
@@ -196,18 +244,16 @@ def test_align_never_reads_a_present_file_unless_asked(tmp_path, bwa_bin):
 @pytest.mark.parametrize("machine", ["apple_silicon", "linux_x86_64"])
 @pytest.mark.parametrize("ask", ["flag", "config"])
 def test_asked_wgse_bwa_reads_the_file_with_the_same_records(
-    tmp_path, bwa_bin, monkeypatch, ask, machine, request
+    tmp_path, bwa_bin, upstream_bwa_records, monkeypatch, ask, machine, request
 ):
     request.getfixturevalue(machine)
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(
         bwa_bin,
         metal_available=machine == "apple_silicon",
         cuda_available=machine == "linux_x86_64",
     )
-    _index(reads.ref)
     _side_file(reads.ref)
-    upstream, _ = _align(reads, tmp_path / "off", "--native-aligners", "off")
     options = ["--dense-suffix-array"] if ask == "flag" else []
     if ask == "config":
         monkeypatch.setitem(settings, "dense_suffix_array", True)
@@ -216,7 +262,7 @@ def test_asked_wgse_bwa_reads_the_file_with_the_same_records(
 
     assert _mapper(bam).startswith("wgse-bwa --backend auto --dense-sa on mem ")
     assert result.metrics["dense_suffix_array_interval"] == 16
-    assert _samtools("view", bam) == _samtools("view", upstream)
+    assert _samtools("view", bam) == upstream_bwa_records
     assert not result.warnings
 
 
@@ -270,9 +316,8 @@ def test_680_709_736_routing_keeps_dense_sa_only_for_wgse_bwa(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_the_run_flag_overrides_the_config(tmp_path, bwa_bin, monkeypatch):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(bwa_bin)
-    _index(reads.ref)
     _side_file(reads.ref)
     monkeypatch.setitem(settings, "dense_suffix_array", True)
 
@@ -295,9 +340,8 @@ def test_the_run_flag_overrides_the_config(tmp_path, bwa_bin, monkeypatch):
 def test_asked_but_unusable_warns_and_aligns_without_it(
     tmp_path, bwa_bin, setup, reason
 ):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(bwa_bin, version="0.10.0" if setup == "old wgse-bwa" else "0.12.1")
-    _index(reads.ref)
     if setup == "damaged file":
         _side_file(reads.ref, content=b"truncated")
     options = ["--native-aligners", "off"] if setup == "native off" else []
@@ -344,16 +388,24 @@ def test_asked_when_auto_picks_bwa_mem2_warns(tmp_path, mem3_bin):
 
 
 @pytest.mark.usefixtures("apple_silicon")
-def test_realign_streams_into_wgse_bwa_reading_the_file_when_asked(tmp_path, bwa_bin):
-    genome = _short_reads(tmp_path / "reads").genome[:6_000]
-    (tmp_path / "old").mkdir()
-    ref = str(write_fasta(tmp_path / "ref.fa", {"chr1": genome}))
-    source, _ = _old_alignment(tmp_path, genome)
+def test_realign_streams_into_wgse_bwa_reading_the_file_when_asked(
+    tmp_path, bwa_bin, old_realign_inputs
+):
+    ref_path = tmp_path / "ref.fa"
+    copy_prepared(old_realign_inputs["short_ref"], ref_path)
+    copy_prepared(
+        Path(f"{old_realign_inputs['short_ref']}.fai"), Path(f"{ref_path}.fai")
+    )
+    _copy_reference_index(
+        ref_path, ref_path.read_bytes(), "bwa", bwa_index.INDEX_SUFFIXES
+    )
+    source = _copy_bam(old_realign_inputs["short_source"], tmp_path / "old")
     _install(bwa_bin)
-    _index(ref)
-    _side_file(ref)
+    _side_file(str(ref_path))
 
-    result = _run_realign(source, ref, tmp_path / "out", dense_suffix_array=True)
+    result = _run_realign(
+        source, str(ref_path), tmp_path / "out", dense_suffix_array=True
+    )
 
     assert "--dense-sa on mem " in _mapper(str(tmp_path / "out" / "x_aligned.bam"))
     assert result.metrics["dense_suffix_array_interval"] == 16
@@ -361,7 +413,7 @@ def test_realign_streams_into_wgse_bwa_reading_the_file_when_asked(tmp_path, bwa
 
 
 def test_the_estimate_counts_the_file_as_index_memory(tmp_path):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path)
 
     def estimate(**extra):
         return estimate_resources(
@@ -390,9 +442,8 @@ def _ref_dense_sa(*options):
 
 
 def test_ref_dense_sa_builds_lists_and_deletes_the_file(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(bwa_bin, version="0.11.0")
-    _index(reads.ref)
 
     built = _ref_dense_sa("--ref", reads.ref, "--interval", "8")
     listed = _ref_dense_sa("--ref", reads.ref, "--list")
@@ -414,9 +465,8 @@ def test_ref_dense_sa_needs_room_beside_the_file_it_replaces(
 ):
     # #709 review: densify-sa writes a .partial before replacing the old file,
     # so the old file's space can't count as free.
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install(bwa_bin)
-    _index(reads.ref)
     old = _side_file(reads.ref, content=MAGIC + bytes(1 << 20))
     planned = dense_suffix_array.planned_bytes(reads.ref, 16)
     free = planned + (1 << 30) - 1
@@ -441,11 +491,9 @@ def test_ref_dense_sa_needs_room_beside_the_file_it_replaces(
 def test_ref_dense_sa_refuses_what_it_cannot_build_from(
     tmp_path, bwa_bin, setup, error
 ):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=(setup != "no index"))
     if setup != "no wgse-bwa":
         _install(bwa_bin, version="0.10.0" if setup == "old wgse-bwa" else "0.11.0")
-    if setup != "no index":
-        _index(reads.ref)
 
     with pytest.raises((UsageError, MissingDependencyError), match=error):
         _ref_dense_sa("--ref", reads.ref)
@@ -454,8 +502,7 @@ def test_ref_dense_sa_refuses_what_it_cannot_build_from(
 
 
 def test_ref_dense_sa_lists_the_cost_before_a_file_is_built(tmp_path, bwa_bin):
-    reads = _short_reads(tmp_path)
-    _index(reads.ref)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
 
     listed = _ref_dense_sa("--ref", reads.ref, "--list")
 
