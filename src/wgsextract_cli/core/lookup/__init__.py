@@ -20,13 +20,14 @@ from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_reference_header,
 )
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.reference_evidence import (
     ReferenceEvidence,
     companion,
 )
 from wgsextract_cli.core.utils import UsageError
 
-from . import genotypes, interpretation
+from . import dfasta_lookup, genotypes, interpretation
 from .identifiers import (
     DBSNP_RELEASE,
     DBSNP_TERMS,
@@ -63,6 +64,7 @@ class Request:
     build: str | None = None
     limit: int = DEFAULT_LIMIT
     cursor: str | None = None
+    ref: Path | None = None
 
 
 def header_build(source: genotypes.VcfSource) -> str | None:
@@ -309,7 +311,10 @@ def lookup(request: Request) -> dict[str, object]:
     if not 1 <= request.limit <= MAX_LIMIT:
         raise UsageError(f"--limit must be 1 to {MAX_LIMIT}.")
     offset = _offset(request.cursor)
-    source = genotypes.open_vcf(str(request.input.expanduser()), request.sample)
+    input_path = request.input.expanduser()
+    if is_dfasta_path(input_path):
+        return _lookup_dfasta(request, input_path, offset)
+    source = genotypes.open_vcf(str(input_path), request.sample)
     build = input_build(source, request.build)
     target = _resolve(request, build)
     document: dict[str, object] = {
@@ -367,6 +372,80 @@ def lookup(request: Request) -> dict[str, object]:
         )
     if note:
         document["reference_evidence_unused"] = note
+    document["resources"] = target.resources
+    document["thresholds"] = {
+        "min_depth": request.thresholds.min_depth,
+        "high_depth": request.thresholds.high_depth,
+        "min_gq": request.thresholds.min_gq,
+        "high_gq": request.thresholds.high_gq,
+    }
+    document["disclaimer"] = vc.DISCLAIMER
+    document["privacy"] = PRIVACY
+    document["guide"] = GUIDE
+    return document
+
+
+def _lookup_dfasta(
+    request: Request, input_path: Path, offset: int
+) -> dict[str, object]:
+    """Direct ``wgsextract.lookup/1`` document for a ``.dfna`` / ``.dfna.gz`` file."""
+    sample, _lengths, build = dfasta_lookup.open_dfasta_metadata(
+        input_path, request.sample, request.build
+    )
+    target = _resolve(request, build)
+    ref_fasta = (
+        request.ref.expanduser()
+        if request.ref is not None and request.ref.expanduser().is_file()
+        else None
+    )
+    document: dict[str, object] = {
+        "schema": SCHEMA,
+        "query": {
+            k: v
+            for k, v in (
+                ("rsid", request.rsid),
+                ("locus", request.locus),
+                ("gene", request.gene),
+            )
+            if v
+        },
+        "build": build,
+        "input": {
+            "path": str(input_path),
+            "sample": sample,
+            "kind": "dfasta",
+        },
+        "resolution": target.resolution,
+    }
+    if target.locus is not None:
+        document["reference_evidence"] = {
+            "path": str(input_path),
+            "origin": "input",
+        }
+        if target.region:
+            document["region"] = dfasta_lookup.dfasta_region_result(
+                input_path,
+                target.locus,
+                limit=request.limit,
+                offset=offset,
+                ref_fasta=ref_fasta,
+            )
+        else:
+            document["site"] = dfasta_lookup.dfasta_site_result(
+                input_path, target.locus, ref_fasta=ref_fasta
+            )
+        if target.genes and not request.gene:
+            document["genes"] = target.genes
+            target.resources.append(_gene_resource(build))
+        document["interpretation"] = interpretation.join(
+            request.report,
+            request.input,
+            [target.locus],
+            target.genes,
+            whole_genes=bool(request.gene),
+            build=build,
+            multisample=False,
+        )
     document["resources"] = target.resources
     document["thresholds"] = {
         "min_depth": request.thresholds.min_depth,

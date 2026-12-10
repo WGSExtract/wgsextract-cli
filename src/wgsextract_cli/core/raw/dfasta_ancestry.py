@@ -14,7 +14,7 @@ import subprocess
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
@@ -50,6 +50,7 @@ def extract_dfasta_admixture_dosages(
     reference: ancestry_reference.SiteReference,
     *,
     build_override: str | None = None,
+    confident: Any | None = None,
 ) -> tuple[list[int], list[int], str, int]:
     """Read ALT allele dosages at HGDP+1KG ancestry sites directly from a ``.dfna``.
 
@@ -122,6 +123,12 @@ def extract_dfasta_admixture_dosages(
             )
 
     order = sorted(called)
+    if confident is not None:
+        order = [
+            i
+            for i in order
+            if confident.contains(str(int(sites.chrom[i])), int(sites.pos[i]))
+        ]
     dosages = [called[i] for i in order]
     return order, dosages, build, available
 

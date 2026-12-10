@@ -111,6 +111,8 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
+  if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
+    return [...variants, ...dfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
@@ -119,12 +121,14 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
-  if (alignmentInputs.has(op)) return alignment;
   if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
-  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate")
+  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
     return [...alignmentOrVariants, ...dfasta];
-  if (op === "ancestry/roh") return [...variants, ...dfasta];
+  if (["extract/mito-fasta", "extract/mito-vcf", "extract/region"].includes(op)) return [...alignment, ...dfasta];
+  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
+    return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
+  if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
