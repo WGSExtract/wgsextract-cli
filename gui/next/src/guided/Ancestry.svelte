@@ -14,6 +14,7 @@
   import AncestryLineage from "./AncestryLineage.svelte";
   import AncestryEvidence from "./AncestryEvidence.svelte";
   import AncestryProportions from "./AncestryProportions.svelte";
+  import type { TaskHeading } from "../tasks/guided-state.ts";
   import SourceField from "./SourceField.svelte";
   import { localPath, type Parameters } from "./operations.ts";
   import { resultFor, useSavedResults } from "./saved-results.svelte.ts";
@@ -21,12 +22,14 @@
   import "./ancestry.css";
 
   let {
+    header,
     person,
     fileId,
     runs,
     installed,
     historyRevision,
   }: {
+    header: TaskHeading;
     person?: Person;
     fileId?: string;
     runs: Map<string, AncestryRun>;
@@ -121,36 +124,29 @@
 </script>
 
 <article class="guided guided-ancestry">
-  <header class="heading">
-    <div>
-      <h1>
-        {person
-          ? message("next.ui.guided.ancestry.ancestry-and-lineage-for-value1", { value1: person.name })
-          : message("next.ui.guided.ancestry.ancestry-and-lineage")}
-      </h1>
-      <p>
-        {source === "kit"
-          ? message("next.ui.guided.ancestry.see-how-the-dna-in-this")
-          : message("next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines")}
-      </p>
-    </div>
-  </header>
-  <section
-    class="guided-section sheet sheet-pad guided-source-card"
-    aria-label={message("next.ui.guided.ancestry.source-file")}
+  {@render header(
+    person
+      ? message("next.ui.guided.ancestry.ancestry-and-lineage-for-value1", { value1: person.name })
+      : message("next.ui.guided.ancestry.ancestry-and-lineage"),
+    source === "kit"
+      ? message("next.ui.guided.ancestry.see-how-the-dna-in-this")
+      : message("next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines")
+  )}
+  <SourceField
+    regionLabel={message("next.ui.guided.ancestry.source-file")}
+    unavailable={person && !selectableFiles.length
+      ? message("next.ui.guided.ancestry.no-ready-genome-or-dna-test")
+      : undefined}
+    person={sourcePerson}
+    bind:input={() => input, chooseInput}
+    {accepts}
+    hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
+    manualHref={taskHref("haplogroups")}
   >
-    {#if person && !selectableFiles.length}<p>{message("next.ui.guided.ancestry.no-ready-genome-or-dna-test")}</p>{/if}
-    <SourceField
-      person={sourcePerson}
-      bind:input={() => input, chooseInput}
-      {accepts}
-      hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
-      manualHref={taskHref("haplogroups")}
-    />
     {#if bcf || isVcf(input)}<p class="guided-note">
         {message("next.ui.guided.ancestry.use-a-single-sample-variant-file")}
       </p>{/if}
-  </section>
+  </SourceField>
   {#if source === "kit"}
     <aside class="notice ancestry-kit">
       <ScanLine size={18} aria-hidden="true" />

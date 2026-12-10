@@ -59,7 +59,10 @@ test(
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
-    await formats.getByRole("radio", { name: /^CRAM.*3\.5 kB/ }).waitFor();
+    const defaultFormat = formats.getByRole("radio", { name: /^CRAM.*3\.5 kB/ });
+    await defaultFormat.waitFor();
+    assert.equal(await defaultFormat.isChecked(), true);
+    await action.getByRole("button", { name: "Convert", exact: true }).click({ trial: true });
     await formats.getByRole("radio", { name: /^BAM.*5\.2 kB/ }).waitFor();
     await formats.getByRole("radio", { name: /^FASTQ.*7\.9 kB.*Under an hour/ }).waitFor();
     assert.equal(await formats.getByText(/Unknown|Select to estimate/i).count(), 0);

@@ -2342,6 +2342,7 @@
 "next.guided.convert.detail.keeps-sequences-and-qualities-in-bam" = "Mantém sequências e qualidades em BAM e remove informações de alinhamento."  # i18n-source-hash:0c0a163e
 "next.guided.convert.detail.rewrite-and-sort-a-bam-without" = "Reescreva e ordene um BAM sem alterar sua compilação."  # i18n-source-hash:49b21674
 "next.guided.convert.detail.same-aligned-reads-in-a-compact" = "A mesma leitura alinhada num formato compacto. Necessita da referência exacta para abrir."  # i18n-source-hash:0795d93e
+"next.guided.convert.personTitle" = "Converter o %{kind} de %{person}"  # i18n-source-hash:50f36268
 "next.guided.dna.personTitle" = "Arquivos de microarray para %{person}"  # i18n-source-hash:fb3ffadb
 "next.intake.addItems.one" = "Adicionar %{count} item"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "Adicionar %{count} itens"  # i18n-source-hash:a8c5a832
@@ -4781,6 +4782,7 @@
 "next.tasks.annotate.name" = "Annotate variants"  # i18n-ignore English until #2301 phase 3
 "next.tasks.annotationChain.about" = "Run several annotation sources on a VCF in one go."  # i18n-ignore English until #2301 phase 3
 "next.tasks.annotationChain.name" = "Cadeia de anotações"  # i18n-source-hash:39525747
+"next.tasks.backToTasks" = "Voltar às tarefas"  # i18n-source-hash:b9ef64c1
 "next.tasks.check.about" = "File facts, depth, quality and contamination; sort or index a file that isn’t ready."  # i18n-ignore English until #2301 phase 3
 "next.tasks.check.name" = "Check a genome file"  # i18n-ignore English until #2301 phase 3
 "next.tasks.chooseTool" = "Choose what to do"  # i18n-ignore English until #2301 phase 3
@@ -5059,7 +5061,6 @@
 "next.ui.guided.convert.after-conversion" = "Após a conversão"  # i18n-source-hash:d9265faa
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "Depois de salvar, verifique as leituras. Só então você pode optar por mover o original para a pasta de recuperação. Isto não libera espaço."  # i18n-source-hash:d092e351
 "next.ui.guided.convert.afterwards" = "depois"  # i18n-source-hash:ad61e7ac
-"next.ui.guided.convert.all-conversion-options" = "Todas as opções de conversão"  # i18n-source-hash:85ec3f38
 "next.ui.guided.convert.an-absolute-path-to-the-exact" = "Caminho completo para o arquivo FASTA de referência exato ou sua pasta de biblioteca."  # i18n-source-hash:745ba069
 "next.ui.guided.convert.bam" = "BAM"  # i18n-ignore
 "next.ui.guided.convert.call-variants" = "Variantes de chamada"  # i18n-source-hash:44e7533c

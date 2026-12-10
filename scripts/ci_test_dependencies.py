@@ -32,6 +32,7 @@ DOCS_TEST_TARGETS = (
     "tests/test_text_newlines.py",
     "tests/test_load_schema_guard.py",
     "tests/test_bump_version.py",
+    "tests/test_update_site_release.py",
     "tests/test_release_notes.py",
     "tests/test_build_mockup_previews.py",
     "tests/test_ci_changes.py",
@@ -101,6 +102,10 @@ DOCS_TARGET_INPUTS = {
         "gui/scripts/bump-wgsextract-cli.py",
         "justfile",
     ),
+    "tests/test_update_site_release.py": (
+        "scripts/update_site_release.py",
+        "gui/scripts/build_site.py",
+    ),
     "tests/test_release_notes.py": (
         "scripts/release_notes.py",
         "scripts/maintainer_git.py",
@@ -138,6 +143,7 @@ DOCS_ONLY_SCRIPTS = frozenset(
         "scripts/build_site.py",
         "scripts/regen.py",
         "scripts/bump_version.py",
+        "scripts/update_site_release.py",
         "gui/scripts/bump-wgsextract-cli.py",
         "scripts/release_notes.py",
         "scripts/build_mockup_previews.py",

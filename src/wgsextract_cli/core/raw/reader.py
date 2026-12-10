@@ -18,6 +18,7 @@ from typing import BinaryIO
 
 from wgsextract_cli.core.artifact_facts import assembly_of
 from wgsextract_cli.core.builds import build_from_reference_header
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -179,7 +180,8 @@ def parse_fai(fai_path: Path) -> dict[str, FaiEntry]:
     """Parse a ``.fai`` file preserving contig order."""
     entries: dict[str, FaiEntry] = {}
     try:
-        text = fai_path.read_text(encoding="utf-8")
+        with reference_read(fai_path):
+            text = fai_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise WGSExtractError(f"Could not read FASTA index {fai_path}: {exc}") from exc
     for lineno, line in enumerate(text.splitlines(), start=1):
@@ -225,7 +227,8 @@ class _GziIndex:
     @classmethod
     def load(cls, gzi_path: Path) -> _GziIndex:
         try:
-            data = gzi_path.read_bytes()
+            with reference_read(gzi_path):
+                data = gzi_path.read_bytes()
         except OSError as exc:
             raise WGSExtractError(
                 f"Could not read BGZF index {gzi_path}: {exc}"
