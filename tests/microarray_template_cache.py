@@ -191,7 +191,8 @@ def _file_sha256(path: Path) -> bytes:
 
 
 @cache
-def _template_code_identity() -> bytes:
+def _static_template_code_identity() -> bytes:
+    from wgsextract_cli.core import chromosomes
     from wgsextract_cli.core.microarray import formats, templates
 
     paths = (
@@ -200,6 +201,7 @@ def _template_code_identity() -> bytes:
         Path(templates.__file__),
         Path(formats.__file__),
         Path(revisions.__file__),
+        Path(chromosomes.__file__),
     )
     hasher = hashlib.sha256()
     for path in paths:
@@ -208,9 +210,22 @@ def _template_code_identity() -> bytes:
     return hasher.digest()
 
 
+def _corrections_path(packaged_root: Path | None = None) -> Path:
+    root = _PACKAGED_ROOT if packaged_root is None else packaged_root
+    return Path(root).resolve() / "corrections.tsv"
+
+
+def _template_code_identity() -> bytes:
+    hasher = hashlib.sha256()
+    hasher.update(_static_template_code_identity())
+    hasher.update(_corrections_path().read_bytes())
+    hasher.update(b"\0")
+    return hasher.digest()
+
+
 def _is_packaged_body(path: str) -> bool:
     try:
-        return Path(path).resolve().is_relative_to(_PACKAGED_ROOT)
+        return Path(path).resolve().is_relative_to(Path(_PACKAGED_ROOT).resolve())
     except OSError:
         return False
 
@@ -222,14 +237,15 @@ def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
         get_template_format,
     )
 
+    packaged_root = Path(_PACKAGED_ROOT).resolve()
     info = get_template_format(format_name)
     assert info is not None
-    _, bodies = _resolve_templates_for_format(
-        [str(_PACKAGED_TEMPLATES)], format_name, info
-    )
+    _, bodies = _resolve_templates_for_format([str(packaged_root)], format_name, info)
+    corrections = _corrections_path(packaged_root)
     tracked_files = [
         *bodies,
         *(str(base) for body in bodies for base in delta_bases(body)),
+        str(corrections),
     ]
     hasher = hashlib.sha256()
     hasher.update(_template_code_identity())
@@ -237,9 +253,11 @@ def _load_packaged_template_ids(format_name: str) -> _FastIdSet:
     hasher.update(b"\0")
     for path in tracked_files:
         resolved = Path(path).resolve()
-        hasher.update(str(resolved.relative_to(_PACKAGED_ROOT)).encode("utf-8"))
+        hasher.update(str(resolved.relative_to(packaged_root)).encode("utf-8"))
         hasher.update(b"\0")
-        hasher.update(_file_sha256(resolved))
+        hasher.update(
+            resolved.read_bytes() if resolved == corrections else _file_sha256(resolved)
+        )
     digest = hasher.hexdigest()
 
     def build(staging: Path) -> None:
@@ -324,8 +342,10 @@ def cached_packaged_raw_export(
     filename: str = "export.txt",
 ) -> Path:
     """Build and cache a synthetic raw export generated from a packaged template."""
-    body = next((_PACKAGED_TEMPLATES / "body").glob(f"{template}.*.gz"))
-    tracked = [body, *delta_bases(str(body))]
+    packaged_root = Path(_PACKAGED_ROOT).resolve()
+    body = next((packaged_root / "body").glob(f"{template}.*.gz"))
+    corrections = _corrections_path(packaged_root)
+    tracked = [body, *delta_bases(str(body)), corrections]
     hasher = hashlib.sha256()
     hasher.update(_template_code_identity())
     hasher.update(
@@ -334,9 +354,11 @@ def cached_packaged_raw_export(
     hasher.update(b"\0")
     for path in tracked:
         resolved = Path(path).resolve()
-        hasher.update(str(resolved.relative_to(_PACKAGED_ROOT)).encode("utf-8"))
+        hasher.update(str(resolved.relative_to(packaged_root)).encode("utf-8"))
         hasher.update(b"\0")
-        hasher.update(_file_sha256(resolved))
+        hasher.update(
+            resolved.read_bytes() if resolved == corrections else _file_sha256(resolved)
+        )
     digest = hasher.hexdigest()
 
     def build(staging: Path) -> None:

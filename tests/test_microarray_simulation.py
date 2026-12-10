@@ -172,7 +172,7 @@ def _base_male_default_output(
     _base_library: tuple[Path, dict[str, str]],
     _base_male_bam: Path,
 ) -> Path:
-    """Default microarray output for the standard Male BAM, reused read-only."""
+    """Serial baseline microarray output for the standard Male BAM, reused read-only."""
     from wgsextract_cli.core.microarray import targets as microarray_targets
 
     ref_root, _ = _base_library
@@ -184,6 +184,7 @@ def _base_male_default_output(
             str(_base_male_bam / "male.bam"),
             str(ref_root / "genomes" / "hg19.fa"),
             outdir,
+            "--no-parallel",
         )
     finally:
         microarray_targets._FORMATS = saved_formats

@@ -888,3 +888,79 @@ def test_info_chip_detailed_par_only_sex_unknown_and_chm13_fasta(tmp_path, cache
     assert chm13_details["totals"]["reference"] == 1
     assert chm13_details["totals"]["half_variant"] == 1
     assert chm13_details["totals"]["variant"] == 1
+
+
+def test_packaged_raw_export_cache_invalidates_on_corrections_only_change(
+    tmp_path, monkeypatch
+):
+    """Editing corrections.tsv alone must invalidate cached packaged-template fixtures."""
+    import gzip
+
+    from tests import microarray_template_cache as mtc
+
+    packaged = tmp_path / "raw_file_templates"
+    body_dir = packaged / "body"
+    body_dir.mkdir(parents=True)
+    with gzip.open(body_dir / "23andMe_V3.txt.gz", "wt", encoding="utf-8") as handle:
+        handle.write("rs1\t1\t1000\nrs2\t1\t2000\n")
+    corrections = packaged / "corrections.tsv"
+    corrections.write_text(
+        "# template\trsid\tchrom\tpos\tcorrected\n23andMe_V3\trs1\t1\t1000\t1001\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mtc, "_PACKAGED_ROOT", packaged)
+    monkeypatch.setattr(mtc, "_CACHE_ROOT", tmp_path / "cache")
+
+    calls = 0
+
+    def counting_rows(format_name: str, path: str) -> list[tuple[str, str, str]]:
+        nonlocal calls
+        calls += 1
+        fixes: dict[tuple[str, str], str] = {}
+        for line in corrections.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            tpl, rsid, _chrom, pos, corrected = line.split("\t")
+            if tpl == format_name:
+                fixes[(rsid, pos)] = corrected
+        rows: list[tuple[str, str, str]] = []
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                rsid, chrom, pos = line.rstrip("\n").split("\t")
+                rows.append((rsid, chrom, fixes.get((rsid, pos), pos)))
+        return rows
+
+    monkeypatch.setattr(mtc, "template_rows", counting_rows)
+
+    first_identity = mtc._template_code_identity()
+    first = mtc.cached_packaged_raw_export("23andMe_V3", ("# 23andMe",))
+    assert calls == 1
+    assert "rs1\t1\t1001\tAG" in first.read_text(encoding="utf-8")
+
+    # Warm hit with unchanged corrections.tsv reuses the cached export.
+    assert mtc.cached_packaged_raw_export("23andMe_V3", ("# 23andMe",)) == first
+    assert calls == 1
+
+    # Same-length corrections-only edit must invalidate both code identity and cache.
+    corrections.write_text(
+        "# template\trsid\tchrom\tpos\tcorrected\n23andMe_V3\trs1\t1\t1000\t1002\n",
+        encoding="utf-8",
+    )
+    second_identity = mtc._template_code_identity()
+    second = mtc.cached_packaged_raw_export("23andMe_V3", ("# 23andMe",))
+    assert second_identity != first_identity
+    assert second != first
+    assert calls == 2
+    assert "rs1\t1\t1002\tAG" in second.read_text(encoding="utf-8")
+
+    # Packaged template ID cache must also invalidate on a corrections-only edit.
+    id_calls_before = calls
+    assert set(mtc._load_packaged_template_ids("23andMe_V3")) == {"rs1", "rs2"}
+    assert calls == id_calls_before + 1
+    corrections.write_text(
+        "# template\trsid\tchrom\tpos\tcorrected\n23andMe_V3\trs1\t1\t1000\t1003\n",
+        encoding="utf-8",
+    )
+    assert set(mtc._load_packaged_template_ids("23andMe_V3")) == {"rs1", "rs2"}
+    assert calls == id_calls_before + 2

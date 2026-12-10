@@ -757,3 +757,25 @@ def test_ensembl_vep_is_refused_for_chm13_naming_vep_rs(tmp_path, command):
     assert result.status != "ok"
     assert "--engine vep-rs" in str(result.error)
     assert not (tmp_path / "c").exists()
+
+
+@pytest.mark.parametrize("order", [("ensembl", "vep-rs"), ("vep-rs", "ensembl")])
+def test_run_wgsextract_reads_vep_engine_from_current_config(
+    tmp_path, monkeypatch, order
+):
+    """Changing settings['vep_engine'] across calls in the same worker must not
+    reuse parser defaults captured by an earlier run_wgsextract() invocation."""
+    from wgsextract_cli.commands import vep as vep_cmd
+    from wgsextract_cli.core.config import settings
+
+    seen: list[str | None] = []
+    monkeypatch.setattr(vep_cmd, "cli_vep_run", lambda args: seen.append(args.engine))
+
+    for engine in order:
+        monkeypatch.setitem(settings, "vep_engine", engine)
+        run_wgsextract("vep", "run", "-i", str(tmp_path / "in.vcf.gz"))
+
+    monkeypatch.delitem(settings, "vep_engine", raising=False)
+    run_wgsextract("vep", "run", "-i", str(tmp_path / "in.vcf.gz"))
+
+    assert seen == [*order, None]
