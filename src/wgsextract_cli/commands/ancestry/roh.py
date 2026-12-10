@@ -39,6 +39,8 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_roh_markers
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.results import current_result, warn
@@ -416,19 +418,53 @@ def run_roh(params: AncestryRohParams) -> None:
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     vcf = expand_path(params.input)
     verify_paths_exist({"--input": vcf})
-    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
-    if is_gvcf(vcf, header):
-        raise CodedError(
-            "roh_gvcf",
-            f"{Path(vcf).name} is a gVCF; give the VCF of its calls (its reference "
-            "blocks aren't markers bcftools roh can use).",
+    is_dfasta = is_dfasta_path(vcf)
+    if is_dfasta:
+        if params.sample is not None:
+            raise UsageError("--sample requires VCF input.")
+        with DiploidFastaReader(vcf) as reader:
+            sample = reader.sample
+            if reader.indexed:
+                lengths = dict(reader.contig_lengths)
+            else:
+                lengths = {h.name: len(seq) for h, seq, _ins in reader.iter_contigs()}
+            contigs = list(lengths)
+            inferred_dfasta_build = (
+                canonical_build(reader.build) if reader.build else None
+            )
+        build = (
+            _build(params, lengths, vcf)
+            if roh_af.build_of_lengths(lengths) or params.build
+            else inferred_dfasta_build
         )
-    samples = header_samples(header)
-    sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
-    lengths = header_contig_lengths(header)
-    contigs = roh_af.header_contig_ids(header)
-    build = _build(params, lengths, vcf)
-    chr_prefix = _chr_prefix(vcf, contigs)
+        if build is None:
+            raise UsageError(
+                f"Can't tell which build {Path(vcf).name} is on (no autosome lengths "
+                "or reference tag); pass --build."
+            )
+        chr_prefix = any(
+            has_chr_prefix(c, ignore_case=True)
+            for c in contigs
+            if bare(c) in roh_af.AUTOSOMES
+        )
+        has_gq = False
+    else:
+        header = run_command(
+            ["bcftools", "view", "-h", vcf], capture_output=True
+        ).stdout
+        if is_gvcf(vcf, header):
+            raise CodedError(
+                "roh_gvcf",
+                f"{Path(vcf).name} is a gVCF; give the VCF of its calls (its reference "
+                "blocks aren't markers bcftools roh can use).",
+            )
+        samples = header_samples(header)
+        sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
+        lengths = header_contig_lengths(header)
+        contigs = roh_af.header_contig_ids(header)
+        build = _build(params, lengths, vcf)
+        chr_prefix = _chr_prefix(vcf, contigs)
+        has_gq = "##FORMAT=<ID=GQ," in header
     scope = parse_scope(params.regions, contigs, build)
     scope_text = ",".join(r.text(chr_prefix) for r in scope)
     scope_contigs = sorted({r.contig for r in scope}, key=int)
@@ -448,8 +484,7 @@ def run_roh(params: AncestryRohParams) -> None:
         if params.imprinted_regions
         else roh_regions.bundled(build)
     )
-    has_gq = "##FORMAT=<ID=GQ," in header
-    if not has_gq and params.min_gq > 0:
+    if not has_gq and not is_dfasta and params.min_gq > 0:
         raise CodedError(
             "roh_no_gq",
             f"{Path(vcf).name} has no genotype qualities (FORMAT/GQ), so "
@@ -481,7 +516,17 @@ def run_roh(params: AncestryRohParams) -> None:
                     f"{source.path.name}."
                 )
             logging.info(f"Selecting {sample}'s markers in {scope_text}...")
-            markers, counts = _select_markers(vcf, sample, scope_text, min_gq, work)
+            if is_dfasta:
+                markers, counts = extract_dfasta_roh_markers(
+                    vcf,
+                    table.path,
+                    [(r.contig, r.start, r.end) for r in scope],
+                    chr_prefix,
+                    sample,
+                    work,
+                )
+            else:
+                markers, counts = _select_markers(vcf, sample, scope_text, min_gq, work)
             logging.info("Finding runs of homozygosity with bcftools roh...")
             output = _run_roh(markers, table.path, work)
         segments, spans, covered, used = _parse_roh(output, markers_out, scope)
@@ -497,6 +542,11 @@ def run_roh(params: AncestryRohParams) -> None:
         params, vcf, sample, build, scope, chr_prefix, spans, covered, source,
         table, imprinted, counts, used, min_gq, segments, whole,
     )  # fmt: skip
+    if is_dfasta:
+        document.notes.append(
+            "Genotypes were read directly from a diploid consensus FASTA "
+            "(pre-filtered at creation time; no per-site FORMAT/GQ)."
+        )
     _write(document, outdir, stem, markers_out)
 
 

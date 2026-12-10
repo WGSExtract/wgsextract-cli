@@ -22,6 +22,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
@@ -142,9 +143,10 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
 
     input_lower = input_file.lower()
     is_vcf = is_vcf_path(input_file)
-    if not is_vcf and not input_lower.endswith((".bam", ".cram")):
+    is_dfasta = is_dfasta_path(input_file)
+    if not is_vcf and not is_dfasta and not input_lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF. "
+            "Native Yleaf accepts BAM, CRAM, dFASTA, or single-sample VCF/BCF. "
             "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
@@ -171,20 +173,28 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     )
     if not params.tree_file:
         check_tree_id(params.tree or DEFAULT_TREE)
-    tools = ["samtools", "bcftools"] if is_vcf else ["samtools"]
-    verify_dependencies(tools)
-    log_dependency_info(tools)
+    tools = [] if is_dfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
+    if tools:
+        verify_dependencies(tools)
+        log_dependency_info(tools)
 
     outdir = str(absolute_path(outdir_arg or str(Path(input_file).absolute().parent)))
     yleaf_outdir = str(Path(outdir, "yleaf"))
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
-    lib.verify_fasta()
-    build = params.build or (get_vcf_build(input_file) if is_vcf else None)
+    if not is_dfasta:
+        lib.verify_fasta()
+    dfasta_build: str | None = None
+    if is_dfasta:
+        with DiploidFastaReader(input_file) as reader:
+            dfasta_build = reader.build
+    build = (
+        params.build or (get_vcf_build(input_file) if is_vcf else None) or dfasta_build
+    )
     if not build:
         build = lib.build
-    if not is_vcf:
+    if not is_vcf and not is_dfasta:
         warn_low_depth(
             input_file,
             {CHR_Y},

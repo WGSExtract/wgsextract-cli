@@ -120,14 +120,17 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (alignmentInputs.has(op)) return alignment;
-  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
+  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
+  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate")
+    return [...alignmentOrVariants, ...dfasta];
+  if (op === "ancestry/roh") return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
-  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
+  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;
