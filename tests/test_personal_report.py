@@ -329,6 +329,16 @@ def test_y_dna_is_not_asked_for_a_female_sample(sample):
     assert "recorded sex Female" in lineage["summary"]
 
 
+def test_missing_clinvar_run_suggests_annotating_the_vcf(sample):
+    (sample / "manifests/clinvar_pathogenic.vcf.manifest.json").unlink()
+
+    clinvar = pr.build_report(sample)["sections"]["clinvar"]
+
+    assert clinvar["status"] == "not_run"
+    (hint,) = clinvar["missing"]
+    assert hint["command"] == "wgsextract annotate clinvar --vcf-input HG002.vcf.gz"
+
+
 def test_clinvar_lists_gene_list_hits_with_their_call_confidence(sample):
     clinvar = pr.build_report(sample)["sections"]["clinvar"]
     hits = {f["gene"]: f for f in clinvar["findings"]}
