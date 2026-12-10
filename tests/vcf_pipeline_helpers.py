@@ -23,7 +23,10 @@ import gzip
 import hashlib
 import io
 import logging
+import math
 import os
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -273,34 +276,242 @@ _FIXED_VCF_COLS = {
     "%ID": 2,
     "%REF": 3,
     "%ALT": 4,
-    "%QUAL": 5,
     "%FILTER": 6,
-    "%INFO": 7,
 }
+
+_BCFTOOLS_BUILTIN_QUERY_TAGS = frozenset(
+    {
+        "CHROM",
+        "POS",
+        "POS0",
+        "END",
+        "END0",
+        "ID",
+        "REF",
+        "ALT",
+        "FIRST_ALT",
+        "QUAL",
+        "FILTER",
+        "INFO",
+        "FORMAT",
+        "LINE",
+        "TYPE",
+        "MASK",
+        "N_ALT",
+        "N_SAMPLES",
+        "N_PASS",
+        "N_MISSING",
+        "AC",
+        "AN",
+        "AF",
+        "MAF",
+        "MAC",
+        "TBCSQ",
+        "BCSQ",
+        "IUPACGT",
+        "TGT",
+        "PBINOM",
+        "SAMPLE",
+    }
+)
+
+_EMULATED_INFO_TYPES = frozenset({"String", "Integer", "Float", "Flag", "Character"})
+
+
+def _parse_info_header_entry(line: str) -> tuple[str, str] | None:
+    if not line.startswith("##INFO=<"):
+        return None
+    body = line.rstrip("\r\n")
+    if not body.endswith(">"):
+        return None
+    inner = body[len("##INFO=<") : -1]
+    fields: dict[str, str] = {}
+    in_quotes = False
+    escaped = False
+    start = 0
+    for idx, ch in enumerate(inner):
+        if escaped:
+            escaped = False
+        elif ch == "\\" and in_quotes:
+            escaped = True
+        elif ch == '"':
+            in_quotes = not in_quotes
+        elif ch == "," and not in_quotes:
+            part = inner[start:idx]
+            if "=" in part:
+                key, value = part.split("=", 1)
+                fields[key] = value
+            start = idx + 1
+    part = inner[start:]
+    if "=" in part:
+        key, value = part.split("=", 1)
+        fields[key] = value
+    tag_id = fields.get("ID")
+    tag_type = fields.get("Type")
+    if not tag_id or not tag_type:
+        return None
+    return tag_id, tag_type
+
+
+def _is_canonical_bcftools_float_list(raw_val: str) -> bool:
+    for item in raw_val.split(","):
+        if item == ".":
+            continue
+        try:
+            parsed = float(item)
+            if not math.isfinite(parsed):
+                return False
+            f32 = struct.unpack("f", struct.pack("f", parsed))[0]
+        except (ValueError, OverflowError, struct.error):
+            return False
+        if item != f"{f32:g}":
+            return False
+    return True
+
+
+def _is_canonical_bcftools_int_list(raw_val: str) -> bool:
+    for item in raw_val.split(","):
+        if item == ".":
+            continue
+        try:
+            parsed = int(item)
+        except ValueError:
+            return False
+        if not (-(2**31) + 7 < parsed <= 2**31 - 1) or item != str(parsed):
+            return False
+    return True
+
+
+def _try_query_vcf_colon_format(vcf: str | Path, fmt: str) -> list[str] | None:
+    """In-process ``bcftools query -f`` emulation for provably equivalent formats.
+
+    Returns ``None`` when any format token, header declaration, or data value
+    falls outside the strictly verified subset so callers fall back to real
+    ``bcftools query``.
+    """
+    if not fmt.endswith("\n") or "\n" in fmt[:-1] or fmt == "\n":
+        return None
+    tokens = fmt[:-1].split(":")
+    info_tags: set[str] = set()
+    for tok in tokens:
+        if tok in _FIXED_VCF_COLS or tok == "[%GT]":
+            continue
+        if (
+            tok.startswith("%")
+            and tok[1:].isidentifier()
+            and tok[1:] not in _BCFTOOLS_BUILTIN_QUERY_TAGS
+        ):
+            info_tags.add(tok[1:])
+            continue
+        return None
+
+    target = str(vcf)
+    if not target.endswith((".vcf", ".vcf.gz", ".vcf.bgz")):
+        return None
+
+    opener: Callable[..., Any] = gzip.open if target.endswith((".gz", ".bgz")) else open
+    info_types: dict[str, str] = {}
+    saw_header = False
+    n_samples = 0
+    rows_out: list[str] = []
+    try:
+        with opener(target, "rt", encoding="utf-8") as stream:
+            for line in stream:
+                if not line:
+                    continue
+                if line.startswith("##"):
+                    entry = _parse_info_header_entry(line)
+                    if entry is not None:
+                        info_types[entry[0]] = entry[1]
+                    continue
+                if line.startswith("#CHROM\t"):
+                    header_cols = line.rstrip("\r\n").split("\t")
+                    if len(header_cols) < 8 or len(header_cols) == 9:
+                        return None
+                    n_samples = max(0, len(header_cols) - 9)
+                    if any(
+                        info_types.get(tag) not in _EMULATED_INFO_TYPES
+                        for tag in info_tags
+                    ):
+                        return None
+                    saw_header = True
+                    continue
+                if line.startswith("#"):
+                    continue
+                if not saw_header:
+                    return None
+                row = line.rstrip("\r\n").split("\t")
+                expected_cols = 8 if n_samples == 0 else 9 + n_samples
+                if len(row) != expected_cols:
+                    return None
+                info = read_vcf_info(row) if info_tags else {}
+                parts: list[str] = []
+                for tok in tokens:
+                    if tok in _FIXED_VCF_COLS:
+                        val = row[_FIXED_VCF_COLS[tok]]
+                        if not val:
+                            return None
+                        parts.append(val)
+                    elif tok == "[%GT]":
+                        if n_samples == 0:
+                            parts.append("")
+                        else:
+                            fmt_keys = row[8].split(":")
+                            if "GT" not in fmt_keys:
+                                parts.append("." * n_samples)
+                            else:
+                                gt_idx = fmt_keys.index("GT")
+                                gts: list[str] = []
+                                for sample_idx in range(n_samples):
+                                    sample_vals = row[9 + sample_idx].split(":")
+                                    if (
+                                        gt_idx >= len(sample_vals)
+                                        or not sample_vals[gt_idx]
+                                    ):
+                                        return None
+                                    gts.append(sample_vals[gt_idx])
+                                parts.append("".join(gts))
+                    else:
+                        tag = tok[1:]
+                        tag_type = info_types[tag]
+                        if tag_type == "Flag":
+                            if tag not in info:
+                                parts.append(".")
+                            elif info[tag] == "":
+                                parts.append("1")
+                            else:
+                                return None
+                        elif tag not in info:
+                            parts.append(".")
+                        else:
+                            raw_val = info[tag]
+                            if not raw_val:
+                                return None
+                            if (
+                                tag_type == "Float"
+                                and not _is_canonical_bcftools_float_list(raw_val)
+                            ):
+                                return None
+                            if (
+                                tag_type == "Integer"
+                                and not _is_canonical_bcftools_int_list(raw_val)
+                            ):
+                                return None
+                            parts.append(raw_val)
+                rows_out.append(":".join(parts))
+    except (OSError, EOFError, UnicodeDecodeError):
+        return None
+
+    if not saw_header:
+        return None
+    return "\n".join(rows_out).split()
 
 
 def query_vcf_colon_format(vcf: str | Path, fmt: str = "%ID\n") -> list[str]:
     """Fast drop-in for ``bcftools query -f`` on colon-separated field formats."""
-    tokens = fmt.rstrip("\n").split(":")
-    if all(
-        tok in _FIXED_VCF_COLS
-        or tok == "[%GT]"
-        or (tok.startswith("%") and tok[1:].isidentifier())
-        for tok in tokens
-    ):
-        rows_out = []
-        for row in read_vcf_rows(vcf):
-            info = read_vcf_info(row)
-            parts = []
-            for tok in tokens:
-                if tok in _FIXED_VCF_COLS:
-                    parts.append(row[_FIXED_VCF_COLS[tok]])
-                elif tok == "[%GT]":
-                    parts.append(read_vcf_gt(row))
-                else:
-                    parts.append(info.get(tok[1:], "."))
-            rows_out.append(":".join(parts))
-        return rows_out
+    emulated = _try_query_vcf_colon_format(vcf, fmt)
+    if emulated is not None:
+        return emulated
     bcftools = get_tool_path("bcftools")
     assert bcftools is not None
     res = run_command([bcftools, "query", "-f", fmt, str(vcf)], capture_output=True)
@@ -389,6 +600,49 @@ def _write_all_fd(fd: int, data: bytes) -> None:
         offset += os.write(fd, view[offset:])
 
 
+def _is_regular_file_fd(fd: int) -> bool:
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        return False
+
+
+def _file_object_fd(target: Any) -> int | None:
+    fileno = getattr(target, "fileno", None)
+    if not callable(fileno):
+        return None
+    try:
+        fd = fileno()
+    except (OSError, ValueError, io.UnsupportedOperation):
+        return None
+    return fd if isinstance(fd, int) else None
+
+
+def _start_fd_drain(fd: int, raw: bytes) -> None:
+    try:
+        duped = os.dup(fd)
+    except OSError:
+        return
+
+    def _drain() -> None:
+        try:
+            _write_all_fd(duped, raw)
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(duped)
+
+    from wgsextract_cli.core.execution_context import context_thread
+
+    try:
+        context_thread(_drain, name="in-process-cli-drain", daemon=True).start()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(duped)
+        raise
+
+
 def _deliver_stream(
     target: Any, content: str, *, text: bool, fallback_stream: Any
 ) -> tuple[Any, str | bytes | None]:
@@ -410,26 +664,28 @@ def _deliver_stream(
     if isinstance(target, int):
         if not raw:
             return None, None
-        if len(raw) <= 32_768:
+        if _is_regular_file_fd(target):
             with contextlib.suppress(OSError):
                 _write_all_fd(target, raw)
             return None, None
-        duped = os.dup(target)
-
-        def _drain() -> None:
-            try:
-                _write_all_fd(duped, raw)
-            except OSError:
-                pass
-            finally:
-                with contextlib.suppress(OSError):
-                    os.close(duped)
-
-        from wgsextract_cli.core.execution_context import context_thread
-
-        context_thread(_drain, name="in-process-cli-drain", daemon=True).start()
+        _start_fd_drain(target, raw)
         return None, None
     if hasattr(target, "write"):
+        if not content:
+            return None, None
+        fd = _file_object_fd(target)
+        if fd is not None and not _is_regular_file_fd(fd):
+            with contextlib.suppress(OSError):
+                if hasattr(target, "flush"):
+                    target.flush()
+            encoding = (
+                getattr(target, "encoding", None)
+                if isinstance(target, io.TextIOBase)
+                else None
+            )
+            payload = content.encode(encoding or "utf-8") if encoding else raw
+            _start_fd_drain(fd, payload)
+            return None, None
         is_text = isinstance(target, io.TextIOBase) or (
             text and "b" not in getattr(target, "mode", "")
         )
