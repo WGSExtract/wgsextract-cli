@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -121,6 +122,8 @@ def _download_bigwig(
         return False
     try:
         open_bigwig(dest).close()
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as e:
         target.unlink()
         manifest_path(target).unlink(missing_ok=True)

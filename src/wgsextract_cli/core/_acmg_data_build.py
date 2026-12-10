@@ -31,6 +31,7 @@ from wgsextract_cli.core.acmg_regions import (
     repeatmasker_bed,
     verified_region_bed,
 )
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
@@ -259,6 +260,8 @@ class _Build:
             verify_if_recorded(dest, url=url)
             try:
                 verify(dest)
+            except OnlineOnlyError:
+                raise
             except WGSExtractError:
                 dest.unlink()
                 manifest_path(dest).unlink(missing_ok=True)

@@ -13,6 +13,7 @@ from wgsextract_cli.api._ref_resources import (
     RefPhylopParams,
 )
 from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvParams
+from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
 from wgsextract_cli.api._specs.ref import RefBootstrapParams, RefRegulatoryParams
 from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.api.vcf_specs.annotations import (
@@ -29,6 +30,7 @@ from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
 from wgsextract_cli.core.ref_library.download_resume import partial_paths
 from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_paths
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .analysis_downloads import input_header_build
@@ -52,7 +54,7 @@ CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
         *_MANAGED_TRACKS, *_CATALOG_INSTALLERS,
-        HealthPgxParams, HealthTargetCnvParams, VcfChainAnnotateParams,
+        HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
         VcfClair3Params, VcfDeepvariantParams, VcfGerpParams, VcfPhylopParams,
         VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
     )
@@ -134,11 +136,23 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
             yield from params.implied_paths()
     elif isinstance(params, _MANAGED_TRACKS):
         yield from params.implied_paths()
+    elif isinstance(params, MethylationRegionsParams):
+        yield from (
+            entry for entry in params.implied_paths() if entry[0] == "annotation"
+        )
     elif isinstance(params, _CATALOG_INSTALLERS):
-        for _, path in resource_download_files(params):
+        for url, path in resource_download_files(params):
             yield "ref", path
             yield "ref", manifest_path(path)
-            yield from (("ref", staged) for staged in partial_paths(path))
+            partials = partial_paths(path)
+            yield from (("ref", staged) for staged in partials)
+            if not partials[0].exists() and (entry := mirror_for(url)):
+                work = Path(f"{path}.mirror")
+                yield from (
+                    ("ref", staged)
+                    for staged in mirror_staging_paths(entry, work)
+                    if staged != work
+                )
     elif isinstance(params, HealthTargetCnvParams) and params.download:
         from wgsextract_cli.api._specs._target_cnv_data import (
             ASSEMBLIES,

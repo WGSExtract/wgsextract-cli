@@ -417,7 +417,6 @@ def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Pa
             marker = Path(f"{path}.ok")
             if path.is_file() and marker.is_file():
                 paths.extend((path, marker))
-                break
     return paths
 
 

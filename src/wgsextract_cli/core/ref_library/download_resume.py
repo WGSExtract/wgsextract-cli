@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path, PurePath
 
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.pinned_folder import open_staged
 
 from .segmented import PARTIAL_LABEL, Revision
@@ -26,8 +27,10 @@ def partial_paths(destination: PurePath) -> tuple[Path, ...]:
 
 def read_source(partial: Path) -> tuple[str, Revision] | None:
     """The URL digest and version recorded beside a single-connection partial."""
+    path = Path(f"{partial}.source")
     try:
-        record = json.loads(Path(f"{partial}.source").read_text(encoding="utf-8"))
+        with reference_read(path):
+            record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     revision = Revision.from_json(record)

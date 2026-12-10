@@ -389,12 +389,10 @@ def install(
         part = parts_dir / f"{index:02d}.tsv.gz"
         parts.append(part)
         stamp = part.with_name(f"{part.name}.sha256")
-        if (
-            part.is_file()
-            and stamp.is_file()
-            and stamp.read_text(encoding="utf-8") == source.sha256
-        ):
-            continue  # done by an earlier, interrupted run
+        if part.is_file() and stamp.is_file():
+            with reference_read(stamp):
+                if stamp.read_text(encoding="utf-8") == source.sha256:
+                    continue  # done by an earlier, interrupted run
         name = source.url.rsplit("/", 1)[1]
         download = parts_dir / name
         logging.info(

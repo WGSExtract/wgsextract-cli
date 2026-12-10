@@ -20,6 +20,7 @@ from wgsextract_cli.core.download_progress import (
     redact_urls,
     retryable_http_status,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 
 from .segmented import PARTIAL_LABEL, TIMEOUT_SECONDS, Revision, user_agent
@@ -246,7 +247,10 @@ def repair_bgzf(
     """
     location = redact_urls(url)
     try:
-        with open_staged(path, os.O_RDWR, "r+b", label=PARTIAL_LABEL) as file:
+        with (
+            reference_read(path),
+            open_staged(path, os.O_RDWR, "r+b", label=PARTIAL_LABEL) as file,
+        ):
             if held is not None and not os.path.samestat(os.fstat(file.fileno()), held):
                 raise StagedPathError(
                     f"{PARTIAL_LABEL} ({path}) changed after it was checked"

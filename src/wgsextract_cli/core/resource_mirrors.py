@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import is_reparse_link
@@ -219,7 +220,7 @@ def download_mirror(
     try:
         work.mkdir(parents=True, exist_ok=True)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-        with _open_staged(staged, flags, "ab") as output:
+        with reference_read(staged), _open_staged(staged, flags, "ab") as output:
             for chunk in mirror_chunks(
                 entry,
                 work,
@@ -233,6 +234,8 @@ def download_mirror(
         if verify is not None:
             verify(staged)
         staged.replace(target)
+    except OnlineOnlyError:
+        raise
     except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(

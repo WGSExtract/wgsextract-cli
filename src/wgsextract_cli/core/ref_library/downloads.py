@@ -28,6 +28,7 @@ from wgsextract_cli.core.cancellable_http import (
     http_response,
 )
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dev_download_cache import (
     restore_cached_download,
     store_download_in_dev_cache,
@@ -408,8 +409,9 @@ def _download_file(
     dest_path = Path(dest)
     partial_path = Path(partial_dest)
     segments_path = Path(partial_dest + ".segments")
-    if partial_path.exists() and not segments_path.exists():
-        bind_single_partial(url, partial_path)
+    with reference_read(partial_path):
+        if partial_path.exists() and not segments_path.exists():
+            bind_single_partial(url, partial_path)
     use_cache = use_cache and expected_sha256 is not None and verify_checksum is None
     if (
         use_cache
@@ -447,6 +449,8 @@ def _download_file(
             if verify_checksum is not None:
                 try:
                     verify_checksum(Path(path))
+                except OnlineOnlyError:
+                    raise
                 except WGSExtractError as exc:
                     # Closed first: Windows can't remove a file open without
                     # delete sharing.
@@ -692,12 +696,15 @@ def _urllib_download(
                     )
                     initial_size = 0
                 start = os.O_TRUNC if whole else os.O_APPEND
-                with open_staged(
-                    partial_dest,
-                    os.O_WRONLY | os.O_CREAT | start,
-                    "wb" if whole else "ab",
-                    label=PARTIAL_LABEL,
-                ) as f:
+                with (
+                    reference_read(partial_path),
+                    open_staged(
+                        partial_dest,
+                        os.O_WRONLY | os.O_CREAT | start,
+                        "wb" if whole else "ab",
+                        label=PARTIAL_LABEL,
+                    ) as f,
+                ):
                     # Only once the old version's bytes are gone (#1225).
                     if whole:
                         write_source(url, partial_path, served)

@@ -21,16 +21,20 @@ from wgsextract_cli.commands import _vep_rs_cache as vep_rs
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.core import (
+    acmg_regions,
     bigwig_resources,
     execution_context,
     gnomad_sv,
+    methylation_annotations,
     native_deepvariant,
     pharmcat_resources,
 )
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
-from wgsextract_cli.core.resource_mirrors import mirror_for
+from wgsextract_cli.core.ref_library.download_resume import read_source, write_source
+from wgsextract_cli.core.ref_library.segmented import Revision, saved_revision
+from wgsextract_cli.core.resource_mirrors import download_mirror, mirror_for
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.jobs import JobManager
@@ -267,6 +271,110 @@ def test_native_deepvariant_weights_require_exact_approval(
     )
 
 
+def test_pinned_hg38_cpg_islands_require_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+    path = methylation_annotations.hg38_island_path()
+    path.parent.mkdir()
+    data = gzip.compress(b"synthetic UCSC CpG island table")
+    path.write_bytes(data)
+    monkeypatch.setattr(
+        methylation_annotations, "HG38_ISLAND_SHA256", hashlib.sha256(data).hexdigest()
+    )
+    _verify_with_consent(monkeypatch, path, methylation_annotations._hg38_islands, data)
+
+
+def test_acmg_repair_checks_retained_bed_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flag = "lcr"
+    path = tmp_path / acmg_regions.region_name(flag)
+    data = b"synthetic interval track"
+    path.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    manifest = {
+        "databases": {flag: {"file": path.name, "bytes": len(data), "sha256": digest}}
+    }
+    _verify_with_consent(
+        monkeypatch,
+        path,
+        lambda: acmg_regions.verified_region_bed(tmp_path, flag, manifest),
+        digest,
+    )
+
+
+def test_single_download_resume_reads_source_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.invalid/reference"
+    partial = tmp_path / "asset.partial"
+    revision = Revision(size=10, etag='"v1"')
+    write_source(url, partial, revision)
+    _verify_with_consent(
+        monkeypatch,
+        Path(f"{partial}.source"),
+        lambda: read_source(partial),
+        (hashlib.sha256(url.encode()).hexdigest(), revision),
+    )
+
+
+def test_segmented_download_resume_reads_state_with_exact_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.invalid/reference"
+    revision = Revision(size=10, etag='"v1"')
+    state = tmp_path / "asset.partial.segments"
+    state.write_text(
+        json.dumps(
+            {
+                "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+                **revision.to_json(),
+                "received": {"0": 10},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _verify_with_consent(
+        monkeypatch,
+        state,
+        lambda: saved_revision(str(state), url),
+        revision,
+    )
+
+
+def test_download_mirror_requires_approval_before_opening_assembled_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"synthetic completed mirror prefix"
+    digest = hashlib.sha256(data).hexdigest()
+    target = tmp_path / "asset"
+    staged = tmp_path / "asset.mirror" / "assembled"
+    staged.parent.mkdir()
+    staged.write_bytes(data)
+    entry = {
+        "size": len(data),
+        "sha256": digest,
+        "parts": [
+            {
+                "size": len(data),
+                "sha256": digest,
+                "url": "https://example.invalid/asset",
+            }
+        ],
+    }
+
+    def verify() -> bytes:
+        assert download_mirror(entry, str(target), None, None, digest)
+        installed = target.read_bytes()
+        staged.parent.mkdir()
+        target.replace(staged)
+        _offline(monkeypatch, staged)
+        return installed
+
+    _verify_with_consent(monkeypatch, staged, verify, data)
+
+
 def _review_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> tuple[dict[str, Any], Path]:
@@ -293,6 +401,16 @@ def _review_case(
             (tmp_path / name).write_bytes(b"weight")
         cloud = tmp_path / clair3_models.MODEL_FILES[0]
         params.update(input=str(tmp_path / "sample.bam"), model=str(tmp_path))
+    elif op == "methylation/regions":
+        monkeypatch.setitem(settings, "reference_library", str(tmp_path))
+        cloud = methylation_annotations.hg38_island_path()
+        cloud.parent.mkdir()
+        params.update(
+            input=str(tmp_path / "sample.bed"),
+            ref=str(tmp_path / "ref.fa"),
+            preset="cpg-islands",
+            build="hg38",
+        )
     elif op == "health/target-cnv":
         monkeypatch.setitem(settings, "reference_library", str(tmp_path))
         name, _, _ = next(giab.giab_tracks("hg38"))
@@ -328,6 +446,7 @@ def _review_case(
         "vcf/phylop",
         "health/target-cnv",
         "health/pgx",
+        "methylation/regions",
         "vcf/clair3",
         "vep/download",
         "vep/verify",
@@ -360,7 +479,10 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     assert attempts == []
 
 
-@pytest.mark.parametrize("op", ["vcf/phylop", "health/pgx", "vcf/clair3", "vep/verify"])
+@pytest.mark.parametrize(
+    "op",
+    ["vcf/phylop", "health/pgx", "methylation/regions", "vcf/clair3", "vep/verify"],
+)
 def test_offline_rerun_review_discloses_checksum_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
 ) -> None:
