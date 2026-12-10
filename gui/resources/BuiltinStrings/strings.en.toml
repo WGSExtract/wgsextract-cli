@@ -3734,6 +3734,7 @@
 "next.recipe.combineScores" = "Combine multiple scores"
 "next.recipe.compatibility" = "Input compatibility"
 "next.recipe.defaultReference" = "%{name} · Default"
+"next.recipe.directPathOnly" = "Use the file's direct path, without `..`."
 "next.recipe.fact.aligner" = "Aligner"
 "next.recipe.fact.annotations_applied" = "Applied annotations"
 "next.recipe.fact.annotations_failed" = "Failed annotations"

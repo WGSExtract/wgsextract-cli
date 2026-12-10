@@ -78,8 +78,11 @@ def current() -> ExecutionContext:
 
 
 def online_only_key(path: PathInput) -> str:
-    """How ``approved_online_only`` names a file: absolute, case-folded where
-    the platform is, without resolving links or collapsing ``..``."""
+    """Name an approved file without resolving symlinks or collapsing ``..``.
+
+    Admission rejects parent components. Keep them in worker lookups too,
+    so a path discovered during execution cannot match an approved spelling.
+    """
     return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
 
 
