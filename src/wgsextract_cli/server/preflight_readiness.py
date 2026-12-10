@@ -16,6 +16,7 @@ from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
+    HeaderLimit,
     IndexProbeLimit,
     assembly_of,
     header_lengths,
@@ -326,16 +327,23 @@ def _check_one(
     alignment = kind in {"bam", "cram"}
     bam_sequences = name == "extract/y-mt-extract" and kind == "bam"
     probe = probe_vcf_header(path) if kind == "vcf" else None
-    header = (
-        probe.text
-        if probe
-        else read_cram_header(path)
-        if kind == "cram"
-        else read_header(path, kind, bam_sequences=bam_sequences)
-    )
-    # Quickcheck also reads the BAM dictionary. Don't pass it a Y/MT BAM
-    # whose header the bounded reader couldn't inspect.
-    if alignment and (not bam_sequences or header is not None):
+    header_over_budget = False
+    if bam_sequences:
+        try:
+            header = read_header(path, kind, bam_sequences=True, raise_on_limit=True)
+        except HeaderLimit:
+            header = None
+            header_over_budget = True
+    else:
+        header = (
+            probe.text
+            if probe
+            else read_cram_header(path)
+            if kind == "cram"
+            else read_header(path, kind)
+        )
+    # Quickcheck also reads the BAM dictionary. Don't bypass the header budget.
+    if alignment and not header_over_budget:
         valid = _quickcheck(path) if guard.allows(path) else None
         if valid is False:
             return (

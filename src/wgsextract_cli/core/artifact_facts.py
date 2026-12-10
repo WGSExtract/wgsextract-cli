@@ -40,18 +40,27 @@ class ArtifactIndex:
     ]
 
 
+class HeaderLimit(ValueError):
+    """The bounded header read ran out of budget."""
+
+
 class _Budget(io.RawIOBase):
     """Reads at most ``remaining`` raw bytes, so a damaged gzip member header
     (an unterminated name or comment) can't make a header read scan a genome."""
 
-    def __init__(self, raw: BinaryIO, remaining: int) -> None:
+    def __init__(
+        self, raw: BinaryIO, remaining: int, *, raise_on_limit: bool = False
+    ) -> None:
         self._raw = raw
         self._remaining = remaining
+        self._raise_on_limit = raise_on_limit
 
     def readable(self) -> bool:
         return True
 
     def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
+        if buffer and self._remaining == 0 and self._raise_on_limit:
+            raise HeaderLimit
         size = min(len(buffer), self._remaining)
         data = self._raw.read(size) if size else b""
         buffer[: len(data)] = data
@@ -64,9 +73,14 @@ def _raw_budget(limit: int) -> int:
     return limit + limit // 8 + (1 << 20)
 
 
-def _gzip_reader(file: BinaryIO, limit: int) -> gzip.GzipFile:
+def _gzip_reader(
+    file: BinaryIO, limit: int, *, raise_on_limit: bool = False
+) -> gzip.GzipFile:
     return gzip.GzipFile(
-        fileobj=io.BufferedReader(_Budget(file, _raw_budget(limit))), mode="rb"
+        fileobj=io.BufferedReader(
+            _Budget(file, _raw_budget(limit), raise_on_limit=raise_on_limit)
+        ),
+        mode="rb",
     )
 
 
@@ -80,7 +94,7 @@ def _packed_record_stream(
 ) -> str | None:
     text_limit = limit - len(magic) - 4 if bam_sequences else limit
     if text_limit < 0:
-        return None
+        raise HeaderLimit
     if file.seekable():
         file.seek(0)
     raw = False
@@ -89,14 +103,16 @@ def _packed_record_stream(
         if file.seekable():
             file.seek(0)
     cm: AbstractContextManager[Any] = (
-        nullcontext(file) if raw else _gzip_reader(file, limit)
+        nullcontext(file) if raw else _gzip_reader(file, limit, raise_on_limit=True)
     )
     with cm as stream:
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
-        if not 0 <= length <= text_limit:
+        if length < 0:
             return None
+        if length > text_limit:
+            raise HeaderLimit
         header: bytes = stream.read(length)
         if len(header) != length:
             return None
@@ -112,22 +128,26 @@ def _packed_record_stream(
 def _bam_sequence_header(stream: BinaryIO, text: str, remaining: int) -> str | None:
     # The binary dictionary shares the budget with the BAM magic and text.
     if remaining < 4:
-        return None
+        raise HeaderLimit
     (count,) = struct.unpack("<i", stream.read(4))
     remaining -= 4
     # Each entry needs two int32s and at least a one-byte name plus NUL.
-    if not 0 <= count <= remaining // 10:
+    if count < 0:
         return None
+    if count > remaining // 10:
+        raise HeaderLimit
     with io.StringIO() as header:
         header.write(text)
         if count and text and not text.endswith("\n"):
             header.write("\n")
         for _ in range(count):
             if remaining < 10:
-                return None
+                raise HeaderLimit
             (name_size,) = struct.unpack("<i", stream.read(4))
-            if not 2 <= name_size <= remaining - 8:
+            if name_size < 2:
                 return None
+            if name_size > remaining - 8:
+                raise HeaderLimit
             name = stream.read(name_size)
             if len(name) != name_size or not name.endswith(b"\0"):
                 return None
@@ -179,10 +199,6 @@ def _text_header(path: Path, limit: int) -> str | None:
         return _text_header_stream(file, limit)
 
 
-class HeaderLimit(ValueError):
-    """The bounded header read ran out of budget."""
-
-
 def _header_lines(stream: io.TextIOWrapper, limit: int) -> str | None:
     lines: list[str] = []
     size = 0
@@ -225,11 +241,13 @@ def read_header(
     *,
     limit: int = _HEADER_LIMIT,
     bam_sequences: bool = False,
+    raise_on_limit: bool = False,
 ) -> str | None:
     """Read a bounded header, or return None when it can't be read here.
 
     With bam_sequences, fill in missing BAM @SQ lines from the binary dictionary
-    within the same decompressed byte budget.
+    within the same decompressed byte budget. For BAM budget exhaustion,
+    raise_on_limit propagates HeaderLimit instead of returning None.
     """
     file = Path(path)
     try:
@@ -242,7 +260,9 @@ def read_header(
         if kind in {"vcf", "raw"}:
             return _text_header(file, limit)
     except (OSError, EOFError, ValueError, struct.error, zlib.error) as error:
-        if dataless_read_refused(error):
+        if dataless_read_refused(error) or (
+            raise_on_limit and isinstance(error, HeaderLimit)
+        ):
             raise
         logging.debug(f"Unreadable header in {file}", exc_info=True)
     return None
