@@ -1864,7 +1864,8 @@ test(
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+    const matchesOperation = (url) => url.pathname === `/v1/ops/${op}`;
+    await page.route(matchesOperation, (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: operation });
       const query = new URL(route.request().url()).searchParams;
       const id = route.request().headers()["x-wgse-job-id"];
@@ -2121,7 +2122,8 @@ test(
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+    const matchesOperation = (url) => url.pathname === `/v1/ops/${op}`;
+    await page.route(matchesOperation, (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: operation });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, digest: new URL(route.request().url()).searchParams.get("online_only_digest") });

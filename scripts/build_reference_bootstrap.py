@@ -6,12 +6,15 @@ files and macOS Finder metadata). Every existing CombinedKit v3 file stays
 unchanged; the CLI-packaged microarray templates (``body/``, ``head/``,
 ``corrections.tsv``, ``README.md``) are added under
 ``reference/microarray/raw_file_templates/`` so CombinedKit v5 expands v3 in
-the bootstrap archive itself, and ``reference/00README.txt`` notes the
-addition. The output is byte-reproducible, and a ``SHA256SUMS`` file is
-written beside it; pin the printed checksum as ``BOOTSTRAP_SHA256``.
+the bootstrap archive itself. The builder updates ``reference/00README.txt``
+to describe the addition and show the current YBrowse command. The output is
+byte-reproducible, and a ``SHA256SUMS`` file is written beside it; pin the
+printed checksum as ``BOOTSTRAP_SHA256``. Use the original source revision to
+rebuild a published bundle.
 
     python scripts/build_reference_bootstrap.py \
-        --source wgsextract-reference-bootstrap-0.2.0.tar.gz --output out/bootstrap
+        --source wgsextract-reference-bootstrap-0.2.0.tar.gz --output out/bootstrap \
+        --version NEW_VERSION
 """
 
 import argparse
@@ -108,10 +111,14 @@ def _collect_template_files(templates_dir: Path | None) -> list[tuple[str, Path]
 def _update_readme(raw_bytes: bytes, version: str, has_templates: bool) -> bytes:
     """Update ``reference/00README.txt`` preserving CRLF line endings."""
     text = raw_bytes.decode("utf-8").replace("\r\n", "\n")
-    if "Not included since reference bootstrap v" not in text:
-        text, count = YBROWSE_SECTION.subn(YBROWSE_NOTE.format(version=version), text)
-        if count != 1:
-            raise SystemExit(f"{README}: no yBrowse section to replace")
+    # Refresh the command without changing when YBrowse was first dropped.
+    first_excluded = re.search(
+        r"^-- Not included since reference bootstrap v([^:\n]+):", text, re.MULTILINE
+    )
+    note = YBROWSE_NOTE.format(version=first_excluded[1] if first_excluded else version)
+    text, count = YBROWSE_SECTION.subn(note, text)
+    if count != 1:
+        raise SystemExit(f"{README}: no yBrowse section to replace")
     if has_templates and COMBINEDKIT_V5_MARKER not in text:
         if "Microarray/:\n" not in text:
             raise SystemExit(f"{README}: no Microarray section to update")

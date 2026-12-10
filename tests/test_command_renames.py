@@ -19,6 +19,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
+from scripts.maintainer_git import git_bytes
 from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
 from wgsextract_cli.cli import help as cli_help
@@ -48,27 +49,6 @@ REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_SKIP_DIRS = frozenset(
-    {
-        ".git",
-        ".pixi",
-        "node_modules",
-        "vendor",
-        "dist",
-        "build",
-        "target",
-        "__pycache__",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".pytest_cache",
-        ".hypothesis",
-        ".venv",
-        "venv",
-        "htmlcov",
-        "out",
-        "tmp",
-    }
-)
 _BINARY_SUFFIXES = frozenset(
     {
         ".png",
@@ -1058,56 +1038,57 @@ def _find_retired_command_references(root: Path) -> list[str]:
     retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
 
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
-        current = Path(dirpath)
-        for name in sorted(filenames):
-            path = current / name
-            if path.suffix.lower() in _BINARY_SUFFIXES or path.is_symlink():
+    # Downloaded reference bundles can contain historical command examples.
+    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
+        if not name:
+            continue
+        rel = os.fsdecode(name)
+        path = root / rel
+        if (
+            _is_allowed(rel)
+            or "vendor" in Path(rel).parts[:-1]
+            or path.suffix.lower() in _BINARY_SUFFIXES
+            or path.is_symlink()
+        ):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        hits: set[str] = set()
+        for m in cmd_rx.finditer(text):
+            hits.add(m.group(1))
+        for m in op_rx.finditer(text):
+            hits.add(m.group(1))
+        for m in phrase_rx.finditer(text):
+            hits.add(m.group(0))
+        for label, rx in pair_rxs:
+            # Both quoted words must appear for the pattern to match.
+            if not all(
+                f'"{word}"' in text or f"'{word}'" in text for word in label.split()
+            ):
                 continue
-            rel = path.relative_to(root).as_posix()
-            if _is_allowed(rel):
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            hits: set[str] = set()
-            for m in cmd_rx.finditer(text):
-                hits.add(m.group(1))
-            for m in op_rx.finditer(text):
-                hits.add(m.group(1))
-            for m in phrase_rx.finditer(text):
-                hits.add(m.group(0))
-            for label, rx in pair_rxs:
-                # Both quoted words must appear for the pattern to match.
-                if not all(
-                    f'"{word}"' in text or f"'{word}'" in text for word in label.split()
+            for m in rx.finditer(text):
+                before = text[max(0, m.start() - 40) : m.start()]
+                if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
+                    continue
+                # JSON Schema enums, like Literal types, are not argv lists.
+                if path.name.endswith(".schema.json") and re.search(
+                    r'"enum"\s*:\s*\[\s*$', before
                 ):
                     continue
-                for m in rx.finditer(text):
-                    before = text[max(0, m.start() - 40) : m.start()]
-                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
-                        continue
-                    # JSON Schema enums, like Literal types, are not argv lists.
-                    if path.name.endswith(".schema.json") and re.search(
-                        r'"enum"\s*:\s*\[\s*$', before
-                    ):
-                        continue
-                    hits.add(f"argv:{label}")
-                    break
-            if _is_cli_caller_file(rel):
-                hits.update(
-                    _scan_cli_caller_text(rel, text, retired_top, global_val_opts)
-                )
-            if hits:
-                findings.append(f"{rel}: {', '.join(sorted(hits))}")
+                hits.add(f"argv:{label}")
+                break
+        if _is_cli_caller_file(rel):
+            hits.update(_scan_cli_caller_text(rel, text, retired_top, global_val_opts))
+        if hits:
+            findings.append(f"{rel}: {', '.join(sorted(hits))}")
     return findings
 
 
 def test_no_retired_command_paths_remain_in_repository() -> None:
     """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
-    retired command path, op name or argv pair remains anywhere in the repo."""
+    retired command path, op name or argv pair remains in a tracked file."""
     assert command_migration.RENAMED_COMMANDS
     findings = _find_retired_command_references(ROOT)
     assert not findings, (
@@ -1116,6 +1097,22 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+def test_retired_name_scan_ignores_untracked_reference_bootstrap(
+    tmp_path: Path,
+) -> None:
+    git_bytes("init", "-q", cwd=tmp_path)
+    readme = tmp_path / "reference" / "00README.txt"
+    readme.parent.mkdir()
+    readme.write_text("wgsextract extract ydna-vcf --ybrowse\n", encoding="utf-8")
+
+    assert _find_retired_command_references(tmp_path) == []
+
+    git_bytes("add", "-f", "--", "reference/00README.txt", cwd=tmp_path)
+    assert _find_retired_command_references(tmp_path) == [
+        "reference/00README.txt: extract ydna-vcf"
+    ]
 
 
 def test_retired_name_scan_catches_synthetic_cli_caller_violations(
@@ -1154,6 +1151,8 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         encoding="utf-8",
     )
 
+    git_bytes("init", "-q", cwd=bad)
+    git_bytes("add", "-f", "--", ".", cwd=bad)
     findings = _find_retired_command_references(bad)
     by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in findings}
     assert set(by_file) == {
@@ -1196,6 +1195,8 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         '[tasks]\ncurrent = "wgsextract reads realign --help"\n',
         encoding="utf-8",
     )
+    git_bytes("init", "-q", cwd=good)
+    git_bytes("add", "-f", "--", ".", cwd=good)
     assert _find_retired_command_references(good) == []
 
 
@@ -1205,6 +1206,8 @@ def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
     docs = tmp_path / "roh.md"
     tabix = "tabix -p vcf gnomad.v4.1.chr15.af.vcf.gz"
     docs.write_text(f"```sh\n{tabix}\n```\n", encoding="utf-8")
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", "roh.md", cwd=tmp_path)
     assert _find_retired_command_references(tmp_path) == []
 
     docs.write_text(
@@ -1221,4 +1224,6 @@ def test_retired_name_scan_catches_encoded_operation_in_task_route(
     route.write_text(
         'const path = "/next/task/indexes?op=vcf%2Fbgzf";', encoding="utf-8"
     )
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
     assert _find_retired_command_references(tmp_path) == ["route.ts: vcf%2Fbgzf"]
