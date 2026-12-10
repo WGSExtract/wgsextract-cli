@@ -22,8 +22,9 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index as _subprocess_bgzip_index
 from wgsextract_cli.core import process_registry
-from wgsextract_cli.core.config import reload_settings, settings
+from wgsextract_cli.core.config import snapshot_config
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 
@@ -100,25 +101,23 @@ def run_cli_in_process(args: Sequence[str]) -> tuple[int, str, str]:
     from wgsextract_cli.main import main
 
     stdout, stderr = io.StringIO(), io.StringIO()
-    saved_settings = dict(settings)
     code = 0
-    try:
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            try:
-                main(list(args))
-            except SystemExit as exc:
-                raw_code = exc.code
-                if raw_code is None:
-                    code = 0
-                elif isinstance(raw_code, int):
-                    code = raw_code
-                else:
-                    stderr.write(f"{raw_code}\n")
-                    code = 1
-    finally:
-        settings.clear()
-        settings.update(saved_settings)
-        reload_settings()
+    with (
+        bound(config=snapshot_config()),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        try:
+            main(list(args))
+        except SystemExit as exc:
+            raw_code = exc.code
+            if raw_code is None:
+                code = 0
+            elif isinstance(raw_code, int):
+                code = raw_code
+            else:
+                stderr.write(f"{raw_code}\n")
+                code = 1
     return code, stdout.getvalue(), stderr.getvalue()
 
 
@@ -416,7 +415,9 @@ class InProcessVepDispatcher:
                 env = kwargs.get("env") or os.environ
                 resolved, argv = _resolve_launcher_from_cmd(cmd_list, env)
                 target = dispatcher._targets.get(resolved) if resolved else None
-                if target is not None and target.sleep == 0:
+                # Leave version probes on the real subprocess path so Windows'
+                # _read_windows_probe_pipes receives genuine TextIOWrapper pipes.
+                if target is not None and target.sleep == 0 and "-i" in argv:
                     code, out_text, err_text = _run_fake_vep_in_process(
                         target, argv, env
                     )
