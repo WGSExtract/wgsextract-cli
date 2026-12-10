@@ -42,6 +42,16 @@ test("HIrisPlex-S sends only applicable schema fields and always runs offline", 
   assert.equal(hirisplexRequest("/lab/source.bcf", { ...defaults, minDepth: "1.5" }), undefined);
 });
 
+test("HIrisPlex-S sends the API build value for T2T CHM13 v2.0", () => {
+  const input = "/lab/source.vcf";
+  assert.deepEqual(hirisplexRequest(input, { ...defaults, build: "CHM13v2.0" }), {
+    input,
+    network: "off",
+    build: "CHM13v2.0",
+  });
+  assert.equal(hirisplexRequest(input, { ...defaults, build: "T2T CHM13 v2.0" }), undefined);
+});
+
 test("HIrisPlex-S coverage separates missing and low-coverage markers without inventing data", () => {
   const metrics = { called_markers: 39, total_markers: 41 };
   const details = { missing_markers: ["rs12203592"], low_coverage_markers: ["rs12913832"] };

@@ -1,20 +1,23 @@
 import { isStringArray } from "../json.ts";
+import type { SubmissionOrigin } from "../jobs/origin.ts";
 import type { TerminalJobStatus } from "../library.ts";
 import { acceptsDna, isVcf } from "./dna-test.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export const hirisplexTask = "hirisplex-s";
 export const hirisplexOp = "extract/hirisplex-s";
-export const hirisplexBuilds = ["GRCh37", "GRCh38", "T2T CHM13 v2.0"] as const;
+export const hirisplexBuilds = ["GRCh37", "GRCh38", "CHM13v2.0"] as const;
 
 export const hirisplexVcf = (path: string) => isVcf(path) || /\.gvcf(?:\.(?:gz|bgz))?$/i.test(path.trim());
 export const hirisplexAlignment = (path: string) => /\.(?:bam|cram)$/i.test(path.trim());
 export const acceptsHirisPlex = (path: string) =>
   acceptsDna(path) || hirisplexVcf(path) || /\.(?:(?:txt|csv|tsv|raw)(?:\.gz)?|zip)$/i.test(path.trim());
 
+export type HirisPlexAttempt = { id: string; params: Parameters; origin: SubmissionOrigin };
+
 export type HirisPlexSubmission =
   | { state: "pending" }
-  | { state: "uncertain"; id: string }
+  | (HirisPlexAttempt & { state: "uncertain" | "checking" | "retryable"; checkFailed?: boolean })
   | { state: "rejected"; code?: string }
   | { state: "submitted"; id: string; terminal?: TerminalJobStatus };
 

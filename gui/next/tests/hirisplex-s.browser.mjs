@@ -99,12 +99,12 @@ test(
     assert.equal(await main.getByRole("region", { name: "Source file", exact: true }).count(), 1);
     assert.equal(await create.count(), 1);
     await main.getByRole("textbox", { name: "Output folder" }).fill("/data/exports");
-    await main.getByRole("combobox", { name: "Genome Build" }).selectOption("GRCh38");
+    await main.getByRole("combobox", { name: "Genome Build" }).selectOption({ label: "T2T CHM13 v2.0" });
     await main.getByRole("spinbutton", { name: "Minimum reads per marker" }).fill("12");
     await assertMainFits(page);
     await create.click();
 
-    const payload = { input: source, network: "off", outdir: "/data/exports", build: "GRCh38", min_dp: 12 };
+    const payload = { input: source, network: "off", outdir: "/data/exports", build: "CHM13v2.0", min_dp: 12 };
     assert.deepEqual(submissions, [payload]);
     assert.deepEqual(estimates.at(-1), payload);
     const result = main.getByRole("region", { name: "Saved HIrisPlex-S export" });
@@ -130,3 +130,72 @@ test(
     assert.deepEqual(outbound, []);
   }
 );
+
+test("HIrisPlex-S retries the original submission only after unknown_job", { timeout: 90_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(25_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  const attempts = [];
+  await page.route(`${url}/v1/ops/${op}`, (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { op, params: { properties: {} } } });
+    const id = request.headers()["x-wgse-job-id"];
+    attempts.push({ id, params: request.postDataJSON() });
+    if (attempts.length === 1) return route.abort();
+    // The server recorded the retry, but the client still did not get a receipt.
+    return route.fulfill({ status: 409, json: { error: { code: "job_id_in_use" } } });
+  });
+  const lookups = [];
+  await page.route(`${url}/v1/jobs/*`, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    lookups.push(id);
+    if (lookups.length === 1) return route.fulfill({ status: 404, json: { error: { code: "not_found" } } });
+    if (lookups.length === 2) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+    return route.fulfill({ json: { id, op, status: "running" } });
+  });
+  await page.route(`${url}/v1/jobs/*/events`, (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"running"}\n\n' })
+  );
+
+  await page.goto(`${url}/next/task/hirisplex-s`);
+  const input = page.getByRole("textbox", { name: "Input file", exact: true });
+  const outdir = page.getByRole("textbox", { name: "Output folder" });
+  const create = page.getByRole("button", { name: "Create CSV", exact: true });
+  const check = page.getByRole("button", { name: "Check submission" });
+  const retry = page.getByRole("button", { name: "Retry this submission" });
+  const source = "/data/traits.gvcf.gz";
+  await input.fill(source);
+  await page.getByText("All options", { exact: true }).click();
+  await outdir.fill("/data/original");
+  await create.click();
+  await check.waitFor();
+  assert.equal(await create.isDisabled(), true);
+  assert.equal(await retry.count(), 0);
+
+  await check.click();
+  await page.getByRole("alert").filter({ hasText: "Couldn’t refresh the job status." }).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(attempts.length, 1);
+
+  // The form can change for another source, but the retry still uses the original settings.
+  await input.fill("/data/other.vcf");
+  await outdir.fill("/data/other-output");
+  await input.fill(source);
+  await check.click();
+  await retry.click();
+  await check.click();
+  const view = page.getByRole("link", { name: "View job" });
+  await view.waitFor();
+
+  const id = attempts[0].id;
+  assert.match(id, /^[a-f0-9-]{36}$/);
+  assert.equal(await view.getAttribute("href"), `/next/jobs/${id.slice(0, 8)}`);
+  assert.deepEqual(lookups, [id, id, id]);
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  assert.deepEqual(attempts[0].params, { input: source, outdir: "/data/original", network: "off" });
+});

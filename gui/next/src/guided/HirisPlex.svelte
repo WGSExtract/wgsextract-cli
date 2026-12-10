@@ -8,7 +8,9 @@
   import type { TaskHeading } from "../tasks/guided-state.ts";
   import { taskHref } from "../tasks/routes.ts";
   import { newJobId } from "../tools/api.ts";
+  import { choiceLabel } from "../tools/choice-labels.ts";
   import { sourcePath } from "../tools/context.ts";
+  import { readJob } from "./convert-jobs.ts";
   import { isDfasta } from "./dna-test.ts";
   import HirisPlexCoverage from "./HirisPlexCoverage.svelte";
   import HirisPlexDisclosure from "./HirisPlexDisclosure.svelte";
@@ -20,6 +22,7 @@
     hirisplexRequest,
     hirisplexTask,
     hirisplexVcf,
+    type HirisPlexAttempt,
     type HirisPlexSubmission,
   } from "./hirisplex-s.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
@@ -77,16 +80,18 @@
   const locked = $derived(
     submission?.state === "pending" ||
       submission?.state === "uncertain" ||
+      submission?.state === "checking" ||
+      submission?.state === "retryable" ||
       (submission?.state === "submitted" && !submission.terminal)
   );
-  const jobId = $derived(
-    submission?.state === "submitted" || submission?.state === "uncertain" ? submission.id : undefined
-  );
+  const jobId = $derived(submission?.state === "submitted" ? submission.id : undefined);
+  const checkedParams = $derived(submission?.state === "retryable" ? submission.params : locked ? undefined : params);
   let availability = $state<"checking" | "ready" | "missing" | "error">("checking");
   let check = $state(0);
+  let retrying = $state(false);
   const checks = usePreflight(
     () => hirisplexOp,
-    () => (availability === "ready" && !locked ? params : undefined)
+    () => (availability === "ready" ? checkedParams : undefined)
   );
   const history = useSavedResults(
     () => (valid ? [input] : []),
@@ -129,32 +134,69 @@
       run.id,
       () => {},
       (terminal) => {
+        if (submissions.get(key) !== run) return;
         submissions.set(key, { state: "submitted", id: run.id, terminal });
         if (terminal === "succeeded") history.retry();
       }
     );
   });
 
-  async function submit(event: SubmitEvent) {
+  async function start(event: SubmitEvent) {
     event.preventDefault();
-    if (!params || locked || availability !== "ready" || !checks.ready) return;
+    if (availability !== "ready" || !checks.ready || retrying) return;
     const key = submissionKey;
-    const requestedId = newJobId();
+    const attempt = submission;
+    if (attempt?.state === "retryable") {
+      if (!installed) return;
+      retrying = true;
+      try {
+        if (!(await checks.verify())) return;
+        if (submissionKey !== key || submissions.get(key) !== attempt || availability !== "ready") return;
+        await submit(key, attempt, true);
+      } finally {
+        retrying = false;
+      }
+    } else if (params && !locked) {
+      await submit(key, {
+        id: newJobId(),
+        params,
+        origin: { surface: "guided", people: person ? [person.name] : undefined },
+      });
+    }
+  }
+
+  async function submit(key: string, attempt: HirisPlexAttempt, retry = false) {
+    const requestedId = installed ? attempt.id : undefined;
     submissions.set(key, { state: "pending" });
     try {
-      const id = await startOperation(hirisplexOp, params, installed ? requestedId : undefined, {
-        surface: "guided",
-        people: person ? [person.name] : undefined,
-      });
-      if (installed && id !== requestedId) throw new Error("Unexpected job ID");
+      const id = await startOperation(hirisplexOp, attempt.params, requestedId, attempt.origin);
+      if (requestedId && id !== requestedId) throw new Error("Unexpected job ID");
       submissions.set(key, { state: "submitted", id });
     } catch (error) {
+      const rejected = !retry && error instanceof RequestError && error.status < 500 && error.code !== "job_id_in_use";
       submissions.set(
         key,
-        error instanceof RequestError && error.status < 500 && error.code !== "job_id_in_use"
+        rejected
           ? { state: "rejected", code: error.code }
-          : { state: "uncertain", id: requestedId }
+          : { state: "uncertain", id: attempt.id, params: attempt.params, origin: attempt.origin }
       );
+    }
+  }
+
+  async function checkSubmission() {
+    const attempt = submission;
+    if (!installed || attempt?.state !== "uncertain") return;
+    const key = submissionKey;
+    submissions.set(key, { ...attempt, state: "checking" });
+    try {
+      const { id, op, status } = await readJob(attempt.id, AbortSignal.timeout(10_000));
+      if (op !== hirisplexOp) throw new Error("Unexpected job receipt");
+      const terminal = status === "queued" || status === "running" ? undefined : status;
+      submissions.set(key, { state: "submitted", id, terminal });
+      if (terminal === "succeeded") history.retry();
+    } catch (error) {
+      const missing = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
+      submissions.set(key, { ...attempt, state: missing ? "retryable" : "uncertain", checkFailed: !missing });
     }
   }
 </script>
@@ -199,7 +241,7 @@
     {/if}
   {/if}
 
-  <form onsubmit={submit}>
+  <form onsubmit={start}>
     {#snippet fields()}
       <fieldset class="guided-fields" disabled={locked}>
         <legend class="visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
@@ -217,7 +259,9 @@
           {message("next.ui.routes.reference.genome-build")}
           <select bind:value={build}>
             <option value="">{message("next.data.recipe.use-detected-build")}</option>
-            {#each hirisplexBuilds as assembly (assembly)}<option value={assembly}>{assembly}</option>{/each}
+            {#each hirisplexBuilds as assembly (assembly)}<option value={assembly}>
+                {choiceLabel(assembly)}
+              </option>{/each}
           </select>
         </label>
         {#if alignment}
@@ -267,7 +311,22 @@
     {@render allOptions(fields)}
 
     {#if submission?.state === "uncertain"}
-      <p role="alert">{message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")}</p>
+      <div>
+        <p role="alert">
+          {message(
+            submission.checkFailed
+              ? "next.ui.guided.guidedRun.couldn-t-refresh-the-job-status"
+              : "next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check"
+          )}
+        </p>
+        {#if installed}<button class="ui-button" data-size="small" type="button" onclick={checkSubmission}>
+            {message("next.ui.guided.convertRun.check-submission")}
+          </button>{/if}
+      </div>
+    {:else if submission?.state === "checking"}
+      <p role="status">{message("next.ui.guided.dnaTest.looking-for-the-submitted-job")}</p>
+    {:else if submission?.state === "retryable"}
+      <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
     {:else if submission?.state === "rejected"}
       <FailureNotice
         diagnostic={submission.code ? { code: submission.code } : undefined}
@@ -310,11 +369,13 @@
         class="ui-button"
         data-kind="primary"
         type="submit"
-        disabled={locked || !params || availability !== "ready" || !checks.ready}
+        disabled={retrying || !checkedParams || availability !== "ready" || !checks.ready}
       >
         {submission?.state === "pending"
           ? message("next.ui.guided.guidedRun.starting")
-          : message("next.guided.hirisplex.action")}
+          : submission?.state === "retryable"
+            ? message("next.ui.guided.convertRun.retry-this-submission")
+            : message("next.guided.hirisplex.action")}
       </button>
     </section>
   </form>
