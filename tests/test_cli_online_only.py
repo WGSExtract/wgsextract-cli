@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -93,12 +94,12 @@ def test_reference_approval_cannot_cross_a_symlink_with_parent_components(
         index.write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
     _offline(monkeypatch, approved, cloud, approved_index, cloud_index)
     alias = link / ".." / "ref.fa"
+    key = execution_context.online_only_key
+    assert key(alias) != key(approved)
 
     with execution_context.bound(
         cli_run=True,
-        approved_online_only=frozenset(
-            map(execution_context.online_only_key, (approved, approved_index))
-        ),
+        approved_online_only=frozenset(map(key, (approved, approved_index))),
     ):
         with pytest.raises(UsageError, match="must not contain"):
             cli_online_only.check_reference_inputs(RefVerifyParams(ref=alias))
@@ -111,6 +112,51 @@ def test_reference_approval_cannot_cross_a_symlink_with_parent_components(
             )
         assert read_fai_lengths(approved) == {"chr1": 4}
         assert read_fai_lengths(alias) == {}
+
+
+@needs_tools("samtools")
+def test_ref_verify_accepts_local_parent_path_on_cloud_platforms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    _offline(monkeypatch)  # Simulate placeholder support with no online-only files.
+
+    main(["ref", "verify", "--ref", "../ref.fa", "--network", "off", "--json"])
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["metrics"]["contigs"] == 1
+
+
+def test_ref_verify_refuses_parent_path_when_cloud_status_is_unconfirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    alias = work / ".." / fasta.name
+    _offline(monkeypatch)
+    stat = os.stat
+
+    def unconfirmed(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if path in (alias, str(alias)):
+            raise PermissionError("Reference metadata is unavailable")
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", unconfirmed)
+    with execution_context.bound(cli_run=True):
+        with pytest.raises(UsageError, match="must not contain"):
+            cli_online_only.check_reference_inputs(RefVerifyParams(ref=alias))
+        with (
+            pytest.raises(UsageError, match="must not contain"),
+            online_only.reference_read(alias),
+        ):
+            pytest.fail("Cannot read a parent path whose cloud status is unconfirmed")
 
 
 @pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])

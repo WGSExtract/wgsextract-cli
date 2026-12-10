@@ -321,9 +321,16 @@ def online_only_input_entries(
 
     def record(field_name: str, candidate: Path) -> None:
         if references_only:
-            candidate = online_only.reference_approval_path(candidate)
+            candidate = candidate.absolute()
         key = path_key(candidate)
-        if key not in seen and is_disclosable(candidate):
+        if key in seen or not read_scope.may_follow(candidate):
+            return
+        is_online_only = (
+            online_only.cli_reference_is_online_only
+            if references_only
+            else is_cloud_offline_path
+        )
+        if is_online_only(candidate):
             seen.add(key)
             found.append((field_name, candidate))
 
