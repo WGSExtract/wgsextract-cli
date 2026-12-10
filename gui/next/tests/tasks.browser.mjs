@@ -326,6 +326,46 @@ test(
   }
 );
 
+test("#2301: guided actions and expanded All options fit the task viewport", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided", "--mock-tool-jobs"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  const main = page.getByRole("main");
+  const options = main.locator("details.task-options");
+  const toolActions = options.getByRole("region", { name: "Tool actions" });
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const task of ["convert", "microarray", "haplogroups"]) {
+      await page.goto(`${url}/next/task/${task}`);
+      if (task === "convert") {
+        const guidedAction = main.getByRole("region", { name: "Conversion action" });
+        const [bar] = await settledBoundingBoxes(page, [guidedAction]);
+        assert.equal(bar.y + bar.height, viewport.height);
+        assert.equal(await guidedAction.getByRole("button", { name: "Make CRAM", exact: true }).isDisabled(), true);
+        assert.equal(await main.getByRole("link", { name: "All conversion options", exact: true }).count(), 0);
+      }
+      await options.getByText("All options", { exact: true }).click();
+      if (task === "convert") {
+        await main.getByRole("region", { name: "Conversion action" }).waitFor({ state: "hidden" });
+      }
+      const libraryFile = options.getByRole("combobox", { name: "Library file", exact: true });
+      await libraryFile.click({ trial: true });
+      await main.evaluate((element) => {
+        element.scrollTop = element.scrollHeight - element.clientHeight - 80;
+      });
+      const [content, bar] = await settledBoundingBoxes(page, [main, toolActions]);
+      assert.equal(bar.x, content.x, `${task} footer starts at the edge of the scrolling page`);
+      assert.equal(bar.width, content.width, `${task} footer spans the scrolling page`);
+      assert.ok(Math.abs(bar.y + bar.height - viewport.height) < 1, `${task} footer sticks to the viewport bottom`);
+      await assertMainFits(page);
+    }
+  }
+});
+
 test("#2301: a microarray link uses its file instead of another eligible source", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);

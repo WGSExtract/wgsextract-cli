@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { ResolvedAppRoute } from "../app-routing.ts";
   import Ancestry from "../guided/Ancestry.svelte";
   import Convert from "../guided/Convert.svelte";
@@ -32,7 +33,7 @@
   const section = $derived(parsed.task ?? (parsed.gene ? { id: "gene", ...parsed.gene } : undefined));
 </script>
 
-{#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">, header: TaskHeading)}
+{#snippet guidedPage(kind: Exclude<TaskPageKind, "tools">, header: TaskHeading, allOptions: Snippet)}
   {#if kind === "dna-test"}
     {#key resolved.dnaFormKey}
       <DnaTest
@@ -46,10 +47,12 @@
         demo={guided.demo}
       />
     {/key}
+    {@render allOptions()}
   {:else if kind === "convert"}
     {#key parsed.path}
       <Convert
         {header}
+        {allOptions}
         person={resolved.taskPerson}
         fileId={resolved.taskFile}
         submissions={guided.conversions}
@@ -70,6 +73,7 @@
         historyRevision={guided.historyRevision}
       />
     {/key}
+    {@render allOptions()}
   {/if}
 {/snippet}
 

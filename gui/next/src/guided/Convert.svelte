@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
@@ -39,6 +39,7 @@
 
   let {
     header,
+    allOptions,
     person,
     fileId,
     submissions,
@@ -48,6 +49,7 @@
     historyRevision,
   }: {
     header: TaskHeading;
+    allOptions: Snippet;
     fileId?: string;
     installed: boolean;
     historyRevision: string;
@@ -175,10 +177,7 @@
 
 <article class="guided guided-task convert">
   {#snippet actions()}
-    <p class="convert-tool-links">
-      <a class="ui-button" data-size="small" href={toolLink("convert-format")}>
-        {message("next.ui.guided.convert.all-conversion-options")}
-      </a>
+    <p>
       <a class="ui-button" data-size="small" href={toolLink("sort-index")}>
         {message("next.ui.guided.convert.sort-or-index-without-converting")}
       </a>
@@ -410,27 +409,56 @@
       <ConversionVerification conversionId={verificationId} {followUps} />
     {/key}
   {/if}
-  {#if choice && validPath(input) && preflight}
-    {#key JSON.stringify([input, choice.op])}
-      <ConvertRun
-        {input}
-        op={choice.op}
-        format={choice.op === "reads/sort" ? "BAM" : choice.label}
-        {params}
-        {submissions}
-        {trackConversion}
-        {followUpLocked}
-        {preflight}
-        {nextId}
-        rotateId={() => {
-          nextId = makeJobId();
-        }}
-      />
-    {/key}
-  {/if}
+  {@render allOptions()}
+  <div class="guided-conversion-run">
+    {#if choice && validPath(input) && preflight}
+      {#key JSON.stringify([input, choice.op])}
+        <ConvertRun
+          {input}
+          op={choice.op}
+          format={choice.op === "reads/sort" ? "BAM" : choice.label}
+          {params}
+          {submissions}
+          {trackConversion}
+          {followUpLocked}
+          {preflight}
+          {nextId}
+          rotateId={() => {
+            nextId = makeJobId();
+          }}
+        />
+      {/key}
+    {:else}
+      <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
+        <div class="guided-action-copy">
+          <strong>{message("next.context.conversionFormat", { format: conversions[0].label })}</strong>
+          <small>{message("next.ui.guided.convert.absolute-path-to-a-bam-or")}</small>
+        </div>
+        <button class="ui-button" data-kind="primary" type="button" disabled>
+          {message("next.data.run.bam-to-cram.action")}
+        </button>
+      </section>
+    {/if}
+  </div>
 </article>
 
 <style>
+  :global(.page):has(> .convert) {
+    display: flex;
+    flex-direction: column;
+  }
+  .convert {
+    flex: 1;
+  }
+  .convert > :global(.task-options) {
+    margin-block-start: 0;
+  }
+  .guided-conversion-run {
+    display: contents;
+  }
+  .convert:has(> :global(.task-options[open])) > .guided-conversion-run {
+    display: none;
+  }
   .convert-original small {
     display: block;
   }
@@ -441,11 +469,6 @@
     background: var(--guided-selection);
     border-start-start-radius: inherit;
     border-start-end-radius: inherit;
-  }
-  .convert-tool-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-2);
   }
   .guided-fields input[type="text"] {
     flex-grow: 0.6;

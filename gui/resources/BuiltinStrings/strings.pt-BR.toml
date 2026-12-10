@@ -5060,7 +5060,6 @@
 "next.ui.guided.convert.after-conversion" = "Após a conversão"  # i18n-source-hash:d9265faa
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "Depois de salvar, verifique as leituras. Só então você pode optar por mover o original para a pasta de recuperação. Isto não libera espaço."  # i18n-source-hash:d092e351
 "next.ui.guided.convert.afterwards" = "depois"  # i18n-source-hash:ad61e7ac
-"next.ui.guided.convert.all-conversion-options" = "Todas as opções de conversão"  # i18n-source-hash:85ec3f38
 "next.ui.guided.convert.an-absolute-path-to-the-exact" = "Caminho completo para o arquivo FASTA de referência exato ou sua pasta de biblioteca."  # i18n-source-hash:745ba069
 "next.ui.guided.convert.bam" = "BAM"  # i18n-ignore
 "next.ui.guided.convert.call-variants" = "Variantes de chamada"  # i18n-source-hash:44e7533c

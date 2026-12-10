@@ -5060,7 +5060,6 @@
 "next.ui.guided.convert.after-conversion" = "After conversion"
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "After saving, verify the reads. Only then can you choose to move the original to the recovery folder. This doesn’t free space."
 "next.ui.guided.convert.afterwards" = "afterwards"
-"next.ui.guided.convert.all-conversion-options" = "All conversion options"
 "next.ui.guided.convert.an-absolute-path-to-the-exact" = "Full path to the exact reference FASTA or its library folder."
 "next.ui.guided.convert.bam" = "BAM"
 "next.ui.guided.convert.call-variants" = "Call variants"
