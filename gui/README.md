@@ -8,7 +8,7 @@
 
 WGS Extract GUI turns a portable CLI-tool bundle into an installable desktop app for Windows, macOS, and Linux. It is one TypeScript app: a Web UI and a local Node backend, packaged as a native desktop app with [Tauri](https://tauri.app).
 
-![WGS Extract GUI running the WGS Extract example bundle (Extract page, dark mode)](docs/readme-screenshot.png)
+![WGS Extract GUI running the WGS Extract example bundle (BAM / CRAM page, dark mode)](docs/readme-screenshot.png)
 
 The first real app built with WGS Extract GUI is the WGSExtract interface in `examples/WGSExtract`. It exercises setup steps, long-running commands, dynamic data sources, localization, configuration, terminal output, file pickers, and release packaging against a realistic genomics workflow.
 

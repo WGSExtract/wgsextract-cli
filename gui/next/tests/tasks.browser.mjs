@@ -270,7 +270,7 @@ test(
 );
 
 test(
-  "#2301: task pages wrap the guided pages and tool forms, with the full form under a collapsed All options",
+  "#2301: task pages keep guided options collapsed and explicit operation links open the full form",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -278,7 +278,7 @@ test(
     const page = await openDesktop(browser);
     const main = page.getByRole("main");
 
-    // A guided task leads with its guided page; its tool form waits under All options.
+    // Guided settings wait under All options, but the conversion action does not.
     await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}`);
     await main.getByRole("heading", { level: 1, name: /^Convert/ }).waitFor();
     assert.equal(
@@ -289,8 +289,8 @@ test(
     assert.equal(await options.evaluate((details) => details.open), false);
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     await options.getByText("All options", { exact: true }).click();
-    await main.getByRole("region", { name: "Tool actions" }).waitFor();
-    await main.getByText("Output format", { exact: true }).first().waitFor();
+    await main.getByRole("region", { name: "Conversion action" }).waitFor();
+    assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     const reference = options.getByRole("textbox", { name: /^Reference/ });
     await reference.fill("/fixture/reference.fa");
     const summary = options.getByText("All options", { exact: true });
@@ -332,7 +332,6 @@ test("#2301: guided actions and expanded All options fit the task viewport", { t
   const page = await browser.newPage();
   const main = page.getByRole("main");
   const options = main.locator("details.task-options");
-  const toolActions = options.getByRole("region", { name: "Tool actions" });
 
   for (const viewport of [
     { width: 1440, height: 900 },
@@ -341,33 +340,106 @@ test("#2301: guided actions and expanded All options fit the task viewport", { t
     await page.setViewportSize(viewport);
     for (const task of ["convert", "microarray", "haplogroups"]) {
       await page.goto(`${url}/next/task/${task}`);
-      if (task === "convert") {
-        const guidedAction = main.getByRole("region", { name: "Conversion action" });
-        const [bar] = await settledBoundingBoxes(page, [guidedAction]);
-        assert.equal(bar.y + bar.height, viewport.height);
-        assert.equal(await guidedAction.getByRole("button", { name: "Make CRAM", exact: true }).isDisabled(), true);
-        assert.equal(
-          await main.getByRole("link", { name: "All conversion options", exact: true }).count(), // locator-guard: dynamic — assert that the removed shortcut stays absent
-          0
-        );
-      }
-      await options.getByText("All options", { exact: true }).click();
-      if (task === "convert") {
-        await main.getByRole("region", { name: "Conversion action" }).waitFor({ state: "hidden" });
-      }
-      const libraryFile = options.getByRole("combobox", { name: "Library file", exact: true });
-      await libraryFile.click({ trial: true });
-      await main.evaluate((element) => {
-        element.scrollTop = element.scrollHeight - element.clientHeight - 80;
+      const source = main.getByRole("textbox", { name: task === "convert" ? "From" : "Made from", exact: true });
+      await source.fill("/fixture/example.bam");
+      const action = main.getByRole("button", {
+        name: task === "convert" ? "Convert" : task === "microarray" ? "Make the files" : "Find Y-DNA haplogroup",
+        exact: true,
       });
-      const [content, bar] = await settledBoundingBoxes(page, [main, toolActions]);
-      assert.equal(bar.x, content.x, `${task} footer starts at the edge of the scrolling page`);
-      assert.equal(bar.width, content.width, `${task} footer spans the scrolling page`);
-      assert.ok(Math.abs(bar.y + bar.height - viewport.height) < 1, `${task} footer sticks to the viewport bottom`);
+      const collapsed = await action.elementHandle();
+      assert.ok(collapsed);
+      await options.getByText("All options", { exact: true }).click();
+      await options
+        .getByRole("textbox", { name: /^Reference/ })
+        .first()
+        .waitFor();
+      assert.equal(await source.count(), 1);
+      assert.equal(await options.getByRole("textbox", { name: /^Input file/ }).count(), 0);
+      assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
+      assert.equal(await action.evaluate((expanded, original) => expanded === original, collapsed), true);
+      if (task !== "haplogroups") {
+        const [content, bar] = await settledBoundingBoxes(page, [main, main.locator(".sticky-actions")]);
+        assert.equal(bar.x, content.x, `${task} footer starts at the edge of the scrolling page`);
+        assert.equal(bar.width, content.width, `${task} footer spans the scrolling page`);
+        assert.ok(Math.abs(bar.y + bar.height - viewport.height) < 1, `${task} footer sticks to the viewport bottom`);
+      }
       await assertMainFits(page);
     }
   }
 });
+
+test(
+  "#2301: one source and advanced settings feed guided preflight and submission even after closing All options",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided", "--mock-tool-jobs"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage();
+    const main = page.getByRole("main");
+    const input = "/fixture/example.bam";
+    await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+
+    for (const { task, op, label, field, role, value, expected, key, action } of [
+      {
+        task: "convert",
+        op: "bam/to-cram",
+        label: "From",
+        field: "Region",
+        role: "textbox",
+        value: "chr1:100-200",
+        expected: "chr1:100-200",
+        key: "region",
+        action: "Convert",
+      },
+      {
+        task: "microarray",
+        op: "microarray",
+        label: "Made from",
+        field: "CPU threads",
+        role: "spinbutton",
+        value: "3",
+        expected: 3,
+        key: "threads",
+        action: "Make the files",
+      },
+      {
+        task: "haplogroups",
+        op: "lineage/y",
+        label: "Made from",
+        field: "Minimum base agreement (%)",
+        role: "spinbutton",
+        value: "88",
+        expected: 88,
+        key: "base_majority",
+        action: "Find Y-DNA haplogroup",
+      },
+    ]) {
+      await page.goto(`${url}/next/task/${task}`);
+      await main.getByRole("textbox", { name: label, exact: true }).fill(input);
+      const options = main.getByText("All options", { exact: true });
+      await options.click();
+      const fieldControl = main.getByRole(role, { name: field, exact: true });
+      const check = page.waitForRequest((request) => {
+        if (!request.url().endsWith("/v1/estimate")) return false;
+        const body = request.postDataJSON();
+        return body.op === op && body.params[key] === expected;
+      });
+      await fieldControl.fill(value);
+      await options.click();
+      await fieldControl.waitFor({ state: "hidden" });
+      const estimate = (await check).postDataJSON().params;
+      assert.equal(estimate.input, input);
+      assert.equal(estimate.network, "off");
+      const started = page.waitForRequest(
+        (request) => request.method() === "POST" && request.url().endsWith(`/v1/ops/${op}`)
+      );
+      await main.getByRole("button", { name: action, exact: true }).click();
+      const params = (await started).postDataJSON();
+      assert.equal(params.input, input);
+      assert.equal(params[key], expected);
+    }
+  }
+);
 
 test("#2301: a microarray link uses its file instead of another eligible source", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t);
@@ -407,7 +479,7 @@ test(
     const format = page.getByRole("checkbox", { name: "CombinedKit v3", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await page.getByRole("button", { name: "Select none", exact: true }).click();
     await format.check();
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     const depth = page.getByRole("spinbutton", { name: "Minimum depth", exact: true });
     await depth.fill("12");
     await source.getByText("Change source", { exact: true }).click();
