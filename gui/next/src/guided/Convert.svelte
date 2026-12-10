@@ -33,10 +33,12 @@
   import { navigate } from "../router.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
+  import type { TaskHeading } from "../tasks/guided-state.ts";
   import SourceField from "./SourceField.svelte";
   import "./guided.css";
 
   let {
+    header,
     person,
     fileId,
     submissions,
@@ -45,6 +47,7 @@
     installed,
     historyRevision,
   }: {
+    header: TaskHeading;
     fileId?: string;
     installed: boolean;
     historyRevision: string;
@@ -82,7 +85,9 @@
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
   const params = $derived(requestFor(choice?.op));
-  const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
+  const heading = $derived(
+    person && kind ? message("next.guided.convert.personTitle", { person: person.name, kind }) : text.convert
+  );
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
   const history = useSavedResults(
@@ -169,34 +174,28 @@
 </script>
 
 <article class="guided guided-task convert">
-  <header class="heading">
-    <div>
-      <h1>{heading}</h1>
-      <p>{message("next.ui.guided.convert.make-a-new-file-from-your")}</p>
-      <p class="convert-tool-links">
-        <a class="ui-button" data-size="small" href={toolLink("convert-format")}>
-          {message("next.ui.guided.convert.all-conversion-options")}
-        </a>
-        <a class="ui-button" data-size="small" href={toolLink("sort-index")}>
-          {message("next.ui.guided.convert.sort-or-index-without-converting")}
-        </a>
-      </p>
-    </div>
-  </header>
+  {#snippet actions()}
+    <p class="convert-tool-links">
+      <a class="ui-button" data-size="small" href={toolLink("convert-format")}>
+        {message("next.ui.guided.convert.all-conversion-options")}
+      </a>
+      <a class="ui-button" data-size="small" href={toolLink("sort-index")}>
+        {message("next.ui.guided.convert.sort-or-index-without-converting")}
+      </a>
+    </p>
+  {/snippet}
+  {@render header(heading, message("next.ui.guided.convert.make-a-new-file-from-your"), actions)}
 
-  <section class="sheet sheet-pad guided-source-card" aria-label={message("next.ui.guided.convert.source-file")}>
-    {#if person && !sourceFiles.length}
-      <p>{message("next.ui.guided.convert.there-s-no-ready-bam-or")}</p>
-    {/if}
-    <SourceField
-      person={sourcePerson}
-      bind:input={() => input, chooseSource}
-      accepts={acceptsAlignment}
-      label={message("next.ui.guided.convert.from")}
-      hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
-      manualHref={taskHref("convert")}
-    />
-  </section>
+  <SourceField
+    regionLabel={message("next.ui.guided.convert.source-file")}
+    unavailable={person && !sourceFiles.length ? message("next.ui.guided.convert.there-s-no-ready-bam-or") : undefined}
+    person={sourcePerson}
+    bind:input={() => input, chooseSource}
+    accepts={acceptsAlignment}
+    label={message("next.ui.guided.convert.from")}
+    hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
+    manualHref={taskHref("convert")}
+  />
 
   {#snippet formatRow(item: (typeof choices)[number], group: "main" | "advanced")}
     {@const check = checks.get(item.op)?.current}

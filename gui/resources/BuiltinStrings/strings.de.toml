@@ -2342,6 +2342,7 @@
 "next.guided.convert.detail.keeps-sequences-and-qualities-in-bam" = "Behält Sequenzen und Qualitäten in BAM und entfernt Ausrichtungsinformationen."  # i18n-source-hash:0c0a163e
 "next.guided.convert.detail.rewrite-and-sort-a-bam-without" = "Schreiben und Sortieren eines BAM, ohne seinen Build zu ändern."  # i18n-source-hash:49b21674
 "next.guided.convert.detail.same-aligned-reads-in-a-compact" = "Gleich ausgerichtetes Lesen in einem kompakten Format. Erforderlich ist die genaue Referenz zum Öffnen."  # i18n-source-hash:0795d93e
+"next.guided.convert.personTitle" = "%{kind} von %{person} konvertieren"  # i18n-source-hash:50f36268
 "next.guided.dna.personTitle" = "Microarray-Dateien für %{person}"  # i18n-source-hash:fb3ffadb
 "next.intake.addItems.one" = "%{count} Eintrag hinzufügen"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "%{count} Einträge hinzufügen"  # i18n-source-hash:a8c5a832
@@ -4780,6 +4781,7 @@
 "next.tasks.annotate.name" = "Annotate variants"  # i18n-ignore English until #2301 phase 3
 "next.tasks.annotationChain.about" = "Run several annotation sources on a VCF in one go."  # i18n-ignore English until #2301 phase 3
 "next.tasks.annotationChain.name" = "Annotationskette"  # i18n-source-hash:39525747
+"next.tasks.backToTasks" = "Zurück zu den Aufgaben"  # i18n-source-hash:b9ef64c1
 "next.tasks.check.about" = "File facts, depth, quality and contamination; sort or index a file that isn’t ready."  # i18n-ignore English until #2301 phase 3
 "next.tasks.check.name" = "Check a genome file"  # i18n-ignore English until #2301 phase 3
 "next.tasks.chooseTool" = "Choose what to do"  # i18n-ignore English until #2301 phase 3

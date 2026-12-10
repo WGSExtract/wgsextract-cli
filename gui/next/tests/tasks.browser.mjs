@@ -29,8 +29,8 @@ const ops = [
   variantJob("vcf/info"),
   job("info/coverage-sample"),
   job("info/calculate-coverage"),
-  job("bam/to-cram"),
-  job("bam/to-bam"),
+  job("bam/to-cram", { ref: path }),
+  job("bam/to-bam", { ref: path }),
   job("bam/to-ubam"),
   job("bam/unalign"),
   job("microarray", { formats: { type: "string" } }),
@@ -281,12 +281,24 @@ test(
     // A guided task leads with its guided page; its tool form waits under All options.
     await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}`);
     await main.getByRole("heading", { level: 1, name: /^Convert/ }).waitFor();
+    assert.equal(
+      await main.getByRole("link", { name: "Back to Tasks" }).getAttribute("href"),
+      `/next/tasks/${gordonSlug}`
+    );
     const options = main.locator("details.task-options");
     assert.equal(await options.evaluate((details) => details.open), false);
     assert.equal(await main.getByRole("region", { name: "Tool actions" }).count(), 0);
     await options.getByText("All options", { exact: true }).click();
     await main.getByRole("region", { name: "Tool actions" }).waitFor();
     await main.getByText("Output format", { exact: true }).first().waitFor();
+    const reference = options.getByRole("textbox", { name: /^Reference/ });
+    await reference.fill("/fixture/reference.fa");
+    const summary = options.getByText("All options", { exact: true });
+    await summary.click();
+    await reference.waitFor({ state: "hidden" });
+    await summary.click();
+    await reference.waitFor();
+    assert.equal(await reference.inputValue(), "/fixture/reference.fa");
 
     // A link that names the tool opens All options on its own, one click from the guided page.
     await page.goto(`${url}/next/task/convert/${gordonSlug}/${cramSlug}?tool=convert-format&op=bam%2Fto-bam`);
@@ -294,7 +306,8 @@ test(
     assert.equal(await options.evaluate((details) => details.open), true);
     await main.getByRole("link", { name: "Show fewer options", exact: true }).click();
     await page.waitForURL(new RegExp(`/next/task/convert/${gordonSlug}/${cramSlug}$`));
-    await main.getByRole("heading", { level: 1, name: /^Convert/ }).waitFor();
+    await main.getByRole("heading", { level: 1, name: "Convert Gordon McDonald’s CRAM" }).waitFor();
+    assert.equal(await options.evaluate((details) => details.open), false);
 
     // A tool task shows its forms, one per part, with the file chosen.
     await page.goto(`${url}/next/task/check/${gordonSlug}/${cramSlug}`);
