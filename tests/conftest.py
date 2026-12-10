@@ -27,6 +27,7 @@ _POWERSHELL_TEST_MODULES = frozenset(
     {
         "test_dev_setup.py",
         "test_lab_gui_collection.py",
+        "test_powershell_helpers.py",
         "test_qualify_30x.py",
         "test_windows_native_optional_deps.py",
         "test_windows_source_archive.py",

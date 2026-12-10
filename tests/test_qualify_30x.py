@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import random
 import shutil
-import subprocess
 import zipfile
 from pathlib import Path
 
 import pytest
+
+from tests.powershell_helpers import run_powershell_file
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "qualify_30x.ps1"
@@ -23,23 +24,16 @@ def test_1024_desktop_dry_run_never_creates_workspace(
     tmp_path: Path, phase: str
 ) -> None:
     workspace = tmp_path / "space & apostrophe's"
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(SCRIPT),
-            "-Root",
-            str(workspace),
-            "-Phase",
-            phase,
-            "-Threads",
-            "2",
-            "-DryRun",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+    result = run_powershell_file(
+        str(PWSH),
+        SCRIPT,
+        "-Root",
+        str(workspace),
+        "-Phase",
+        phase,
+        "-Threads",
+        "2",
+        "-DryRun",
         check=True,
     )
     assert not workspace.exists()
@@ -55,21 +49,14 @@ def test_1024_desktop_dry_run_never_creates_workspace(
 
 def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> None:
     runner = ROOT / "tests" / "powershell" / "qualify_30x.ps1"
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(runner),
-            "-Helpers",
-            str(HELPERS),
-            "-Root",
-            str(tmp_path),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
+    result = run_powershell_file(
+        str(PWSH),
+        runner,
+        "-Helpers",
+        str(HELPERS),
+        "-Root",
+        str(tmp_path),
+        timeout=60.0,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads(
@@ -117,13 +104,13 @@ def test_1114_relative_roots_follow_powershell_location(tmp_path: Path) -> None:
         "& $Script -Root './run' -InstallDir './install' -DryRun\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [str(PWSH), "-NoProfile", "-File", str(runner), str(SCRIPT), str(target)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
+    result = run_powershell_file(
+        str(PWSH),
+        runner,
+        str(SCRIPT),
+        str(target),
         cwd=ROOT,
+        check=True,
     )
     assert str(target / "run") in result.stdout
     assert str(target / "install") in result.stdout
@@ -136,24 +123,16 @@ def test_1114_relative_roots_follow_powershell_location(tmp_path: Path) -> None:
 def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
     tmp_path: Path, unavailable_start_time: str
 ) -> None:
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(ROOT / "tests/powershell/qualify_30x.ps1"),
-            "-Helpers",
-            str(HELPERS),
-            "-Root",
-            str(tmp_path),
-            "-UnavailableStartTime",
-            unavailable_start_time,
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=60,
+    result = run_powershell_file(
+        str(PWSH),
+        ROOT / "tests/powershell/qualify_30x.ps1",
+        "-Helpers",
+        str(HELPERS),
+        "-Root",
+        str(tmp_path),
+        "-UnavailableStartTime",
+        unavailable_start_time,
+        timeout=60.0,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     evidence = tmp_path / "evidence"
@@ -226,30 +205,22 @@ def test_1114_slice_and_full_execute_real_realign_snp_indel(tmp_path: Path) -> N
     library.mkdir()
     assert install_ploidy_files(str(library))
     run = tmp_path / "run"
-    result = subprocess.run(
-        [
-            str(PWSH),
-            "-NoProfile",
-            "-File",
-            str(ROOT / "tests/powershell/qualify_30x_smoke.ps1"),
-            "-Helpers",
-            str(HELPERS),
-            "-Root",
-            str(run),
-            "-InstallDir",
-            str(ROOT),
-            "-Reference",
-            str(ref),
-            "-Bam",
-            bam,
-            "-ReferenceLibrary",
-            str(library),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-        timeout=240,
+    result = run_powershell_file(
+        str(PWSH),
+        ROOT / "tests/powershell/qualify_30x_smoke.ps1",
+        "-Helpers",
+        str(HELPERS),
+        "-Root",
+        str(run),
+        "-InstallDir",
+        str(ROOT),
+        "-Reference",
+        str(ref),
+        "-Bam",
+        str(bam),
+        "-ReferenceLibrary",
+        str(library),
+        timeout=240.0,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     summary = json.loads((run / "evidence/summary.json").read_text(encoding="utf-8"))
