@@ -163,6 +163,7 @@ def run_lookup(params: LookupParams) -> None:
             build=params.build,
             limit=params.limit,
             cursor=params.cursor,
+            ref=params.ref,
         )
     )
     _record_inputs(document)

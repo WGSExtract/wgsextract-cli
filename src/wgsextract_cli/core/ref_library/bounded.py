@@ -45,6 +45,7 @@ class ProbedReference(NamedTuple):
     unconfirmed: Path | None = None
     needs_records: Path | None = None
     needs_checksums: Path | None = None
+    build: str | None = None
 
 
 def unconfirmed_message(path: Path) -> str:

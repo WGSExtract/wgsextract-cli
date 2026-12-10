@@ -38,6 +38,11 @@ from wgsextract_cli.core.output_checks import (
     warn_if_no_reads,
     warn_if_no_variants,
 )
+from wgsextract_cli.core.raw.dfasta_evidence import (
+    extract_dfasta_consensus_fasta,
+    extract_dfasta_region_vcf,
+)
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -282,8 +287,19 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
 
 
 def run_mito_fasta(params: MitoFastaParams) -> None:
-    base = _setup(params, _CALLING_TOOLS)
     input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        out_fasta = derive_output_path(input_path, outdir, "_MT.fasta")
+        extract_dfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
+        _published(out_fasta, "mt_fasta")
+        return
+    base = _setup(params, _CALLING_TOOLS)
     ref = require_reference(base.ref, "mitochondrial extraction", input_path)
 
     print_warning("ButtonMitoFASTA", threads=base.threads)
@@ -324,8 +340,52 @@ def run_mito_fasta(params: MitoFastaParams) -> None:
 
 
 def run_mito_vcf(params: MitoVcfParams) -> None:
-    base = _setup(params, _CALLING_TOOLS)
     input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        verify_dependencies(["bcftools", "samtools", "tabix"])
+        log_dependency_info(["bcftools", "samtools", "tabix"])
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        out_vcf = derive_output_path(input_path, outdir, "_MT.vcf.gz")
+        if params.ref is not None and params.ref.expanduser().is_file():
+            with DiploidFastaReader(input_path) as reader:
+                chr_m = (
+                    reader.resolve_contig("MT")
+                    if reader.indexed
+                    else next(
+                        (
+                            h.name
+                            for h, _, _ in reader.iter_contigs()
+                            if h.name.lower() in ("chrm", "mt", "m")
+                        ),
+                        None,
+                    )
+                )
+            if chr_m is None:
+                raise WGSExtractError(
+                    f"{input_path} has no mitochondrial contig (chrM/MT)."
+                )
+            extract_dfasta_region_vcf(
+                input_path, params.ref.expanduser(), [chr_m], out_vcf, haploid=True
+            )
+        else:
+            from wgsextract_cli.commands._lineage.dfasta_mt import dfasta_mt_vcf
+            from wgsextract_cli.core.atomic_output import safe_output
+
+            with scratch_directory(outdir, prefix=".dfasta_mt_vcf_") as work:
+                raw_vcf, _mapped = dfasta_mt_vcf(
+                    input_path, params.ref, Path(work), str(Path(work, "mt.vcf.gz"))
+                )
+                with safe_output(out_vcf) as staged:
+                    run_command(["bcftools", "view", "-Oz", "-o", staged, raw_vcf])
+                ensure_vcf_indexed(out_vcf)
+        _published(out_vcf, "mt_vcf")
+        return
+    base = _setup(params, _CALLING_TOOLS)
     ref = require_reference(base.ref, "mitochondrial extraction", input_path)
 
     print_warning("ButtonMitoVCF", threads=base.threads)

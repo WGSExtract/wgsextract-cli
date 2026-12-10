@@ -218,6 +218,8 @@ class ReferenceSelection(NamedTuple):
     fasta: Path | None
     unconfirmed: Path | None = None
     needs_records: Path | None = None
+    # The worker's dispatch build, not necessarily the FASTA's own build.
+    build: str | None = None
 
 
 def resolve_metadata_reference(
@@ -260,6 +262,7 @@ def resolve_metadata_reference(
     return ReferenceSelection(
         Path(fasta) if fasta else None,
         needs_records=Path(needs_records) if needs_records else None,
+        build=None if library.build_needs_records else library.build,
     )
 
 
@@ -323,9 +326,9 @@ class ReferenceLibrary:
         self._assembly_build: str | None = None
         self._probe = probe
         self._warn_build_mismatch = probe is None or warn_build_mismatch
-        # A probe's input VCF whose header names no build: execution reads
-        # its records for one, which may swap a guessed FASTA of a known build.
-        self._vcf_needing_records: str | None = None
+        # A buildless VCF's records may change the dispatch build even when
+        # they cannot change the selected FASTA (e.g. an explicit --ref).
+        self.build_needs_records: str | None = None
         self.needs_records: str | None = None
 
         if not self.root:
@@ -353,12 +356,12 @@ class ReferenceLibrary:
         self.build = self._detect_build(header_target, root_path, header)
         if not signature_match:
             if (
-                self._vcf_needing_records
+                self.build_needs_records
                 and self.fasta
                 and not explicit_fasta
                 and _own_build(self.fasta, probe)
             ):
-                self.needs_records = self._vcf_needing_records
+                self.needs_records = self.build_needs_records
             self._reresolve_fasta_for_build(explicit_fasta)
 
         if probe is not None:
@@ -477,7 +480,7 @@ class ReferenceLibrary:
             if confidence == "high":
                 self._confirmed_input_build = build
             if self._probe is not None and is_vcf and not build:
-                self._vcf_needing_records = header_target
+                self.build_needs_records = header_target
             if sample and build:
                 sample_workspace.record(
                     "build", sample, build, method=method, confidence=confidence

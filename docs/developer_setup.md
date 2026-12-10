@@ -36,6 +36,29 @@ manifest; it never updates them automatically. If yours is older, run
 
 `deps check` marks tools in optional Pixi environments (GATK, VEP, DeepVariant, ...) as missing. That's expected: install one when you need it with the `pixi install` command `deps check` prints. When the script installs Pixi or `just`, open a new terminal before using them (or add `~/.pixi/bin`, `%USERPROFILE%\.pixi\bin` on Windows, to `PATH`). Rerun the script at any time; `just setup` does the same once `just` is installed. `--skip-tests` (`-SkipTests` on Windows) skips the smoke tests.
 
+On agent hosts only, opt in to the main-checkout reminder from the primary
+checkout:
+
+```sh
+git config --local wgsextract.mainCheckoutGuard true
+pixi run pre-commit install --hook-type post-checkout --allow-missing-config
+```
+
+The hook warns after Git leaves the primary checkout off `main`; it does not
+block the checkout. It skips file-only checkouts, linked worktrees, rebases and
+bisects. The checked-out revision must contain the hook config and script for
+the reminder to run. Ordinary contributor clones can switch branches as usual.
+
+The lint and pre-commit checks also reject new Python process-environment
+accesses under `src/` and hard-coded home paths or private hostnames in
+tracked text. The allowlists in `scripts/check_env_settings_allowlist.json`
+and `scripts/check_machine_paths_allowlist.json` count occurrences by file
+and access or matched literal. Lower or remove stale entries when the code
+changes; don't regenerate them to admit new settings or workstation details.
+Use `config.toml`, flags and portable path placeholders instead. Machine-path
+exceptions cover synthetic fixtures, docs examples and fixed test/container
+accounts.
+
 ### Pixi environments
 
 Optional tools live in separate environments. From a source checkout or the

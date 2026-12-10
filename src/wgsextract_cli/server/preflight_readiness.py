@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -32,6 +35,8 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     header_sequences,
     reference_dict_path,
     resolve_reference_library,
@@ -39,6 +44,7 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -141,6 +147,12 @@ def diagnostic(
     return value
 
 
+@dataclass
+class InputReadiness:
+    diagnostics: list[Diagnostic] = dataclass_field(default_factory=list)
+    retains_combined_kit: bool | None = None
+
+
 def check_inputs(
     name: str,
     params: Params,
@@ -149,8 +161,9 @@ def check_inputs(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
-) -> list[Diagnostic]:
-    result: list[Diagnostic] = []
+) -> InputReadiness:
+    readiness = InputReadiness()
+    result = readiness.diagnostics
     seen: set[Path] = set()
     builds: set[str] = set()
     merge_lengths: dict[str, int] = {}
@@ -159,8 +172,14 @@ def check_inputs(
             if field in _REFERENCE_FIELDS:
                 continue
             for path in paths:
+                if path in seen or not path.is_file():
+                    continue
                 kind = _kind(path)
-                if kind is None or path in seen or not path.is_file():
+                if kind is None:
+                    if isinstance(params, MicroarrayParams) and field == "input":
+                        readiness.retains_combined_kit = _dfasta_combined_kit(
+                            params, path
+                        )
                     continue
                 if len(seen) == _MAX_ARTIFACTS:
                     result.append(
@@ -170,7 +189,7 @@ def check_inputs(
                             "Not all files could be checked in one preflight.",
                         )
                     )
-                    return result
+                    return readiness
                 seen.add(path)
                 rows, build, lengths = _check_one(
                     name,
@@ -182,6 +201,7 @@ def check_inputs(
                     guard,
                     prerequisites,
                     variant_verdicts,
+                    readiness,
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -220,7 +240,31 @@ def check_inputs(
                         name, input_field, params, values, prerequisites, None
                     )
                 )
-    return result
+    return readiness
+
+
+def _dfasta_combined_kit(params: MicroarrayParams, path: Path) -> bool | None:
+    from wgsextract_cli.commands.microarray import retains_combined_kit
+    from wgsextract_cli.core.raw.dfasta_targets import resolve_dfasta_library_args
+    from wgsextract_cli.core.raw.reader import is_dfasta_file
+
+    try:
+        if not is_dfasta_file(path):
+            return None
+        probe = ReferenceProbe()
+        ref, md5_sig = resolve_dfasta_library_args(params.ref, str(path), probe=probe)
+        selection = resolve_metadata_reference(ref, md5_sig=md5_sig, probe=probe)
+    except (OSError, ReferenceProbeLimit):
+        return None
+    fasta = selection.fasta
+    if fasta is None or not fasta.is_file() or is_cloud_offline_path(fasta):
+        return None
+    if any(
+        read_scope.may_follow(sidecar) and is_cloud_offline_path(sidecar)
+        for sidecar in fasta_sidecars(fasta)
+    ):
+        return None
+    return retains_combined_kit(selection.build, params.formats)
 
 
 def _kind(path: Path) -> str | None:
@@ -277,6 +321,7 @@ def _check_one(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
+    readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
@@ -505,6 +550,7 @@ def _check_one(
             build,
             params,
             guard,
+            readiness,
             required=analysis_reference,
             selected_reference=cram_source,
         )
@@ -721,6 +767,7 @@ def _reference_diagnostics(
     build: str | None,
     params: Params,
     guard: PathGuard,
+    readiness: InputReadiness,
     *,
     required: bool = False,
     selected_reference: ProbedReference | None = None,
@@ -779,6 +826,7 @@ def _reference_diagnostics(
         unconfirmed,
         needs_records,
         needs_checksums,
+        reference_dispatch_build,
     ) = probed
     if reference is None:
         if (
@@ -893,6 +941,16 @@ def _reference_diagnostics(
         )
         if not reference_lengths:
             return rows
+    if (
+        isinstance(params, MicroarrayParams)
+        and not offline_sidecars
+        and reference.is_file()
+    ):
+        from wgsextract_cli.commands.microarray import retains_combined_kit
+
+        readiness.retains_combined_kit = retains_combined_kit(
+            reference_dispatch_build, params.formats
+        )
     missing = [
         item.name
         for item in fasta_sidecars(reference)

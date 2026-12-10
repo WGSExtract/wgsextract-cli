@@ -391,7 +391,7 @@ def online_only_input_entries(
                     header = _genomic_header(input_path, kind)
                     if not header:
                         continue
-                    for worker_ref, unconfirmed, needs_records in _worker_references(
+                    for selection in _worker_references(
                         op_name,
                         params,
                         specified,
@@ -399,14 +399,15 @@ def online_only_input_entries(
                         input_path,
                         alignment=alignment,
                     ):
-                        for candidate in (
-                            _online_only_fasta_candidates(worker_ref)
-                            if worker_ref
-                            else ()
-                        ):
-                            record(ref_field, candidate)
+                        if selection.fasta is not None:
+                            for candidate in _online_only_fasta_candidates(
+                                selection.fasta
+                            ):
+                                record(ref_field, candidate)
                         # A VCF's records may swap the guessed FASTA.
-                        if (beyond := unconfirmed or needs_records) is not None:
+                        if (
+                            beyond := selection.unconfirmed or selection.needs_records
+                        ) is not None:
                             unconfirmed_inputs.setdefault(input_path, beyond)
                 # The worker's FASTA is unknown: name every one it may use.
                 for input_path in unconfirmed_inputs:
