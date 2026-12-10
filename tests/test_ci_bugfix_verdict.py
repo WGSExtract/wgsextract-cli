@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Set
+from pathlib import Path
 
-import pytest
-
-from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, product_paths
+from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, parse_junit
 
 CI_POLICY = True
 
 PARENT_SHA = "a" * 40
+
+
+def test_2290_parse_junit_keeps_fixture_errors_that_mention_collection(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        '<testsuite><testcase classname="tests.test_pool" name="test_pool">'
+        '<error message="failed on setup with &quot;RuntimeError: empty collection&quot;"/>'
+        "</testcase></testsuite>",
+        encoding="utf-8",
+    )
+    _, failed, _, collection_errors = parse_junit(report)
+    assert failed == {("tests.test_pool", "test_pool")}
+    assert not collection_errors
 
 
 def _run(
@@ -29,7 +43,7 @@ def _run(
     )
 
 
-def test_2290_evaluate_red_green_parent_timeout_is_neutral() -> None:
+def test_2290_evaluate_red_green_parent_timeout_fails() -> None:
     head = PytestRunResult(
         passed=frozenset({("tests.test_x", "test_a")}),
         failed=frozenset(),
@@ -49,29 +63,7 @@ def test_2290_evaluate_red_green_parent_timeout_is_neutral() -> None:
     verdict = evaluate_red_green(
         head, parent, targets=["tests/test_x.py"], parent_sha="a" * 40
     )
-    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-timeout")
-
-
-# Prefixes that aren't top-level directories keep the test-input scanner
-# (scripts/ci_test_dependencies.py) from treating these paths as test inputs.
-@pytest.mark.parametrize(
-    ("paths", "product"),
-    [
-        (["app/tests/test_example.py", "app/docs/example.md"], []),
-        (["desktop/tests/example.test.mjs", "desktop/devdocs/example.md"], []),
-        (["installer/tests/example.c"], []),
-        (
-            ["example_installer.bat", "app/tests/test_example.py"],
-            ["example_installer.bat"],
-        ),
-        (["tools/test_example.py"], ["tools/test_example.py"]),
-        (["app/docs/data/example.json"], ["app/docs/data/example.json"]),
-    ],
-)
-def test_2290_product_paths_ignore_tests_and_markdown(
-    paths: list[str], product: list[str]
-) -> None:
-    assert product_paths(paths) == product
+    assert (verdict.outcome, verdict.classification) == ("fail", "parent-timeout")
 
 
 def test_2290_evaluate_red_green_needs_collection_error_in_a_head_passing_module() -> (
@@ -92,7 +84,7 @@ def test_2290_evaluate_red_green_needs_collection_error_in_a_head_passing_module
         head, unrelated, targets=["tests"], parent_sha=PARENT_SHA
     )
     assert (verdict.outcome, verdict.classification) == (
-        "neutral",
+        "fail",
         "green-green-skipped",
     )
 
@@ -104,24 +96,24 @@ def test_2290_evaluate_red_green_needs_collection_error_in_a_head_passing_module
         head, correlated, targets=["tests"], parent_sha=PARENT_SHA
     )
     assert (verdict.outcome, verdict.classification) == (
-        "pass",
+        "fail",
         "red-green-collection",
     )
     assert "where 1 test(s) passed on HEAD" in verdict.summary
     assert verdict.collection_errors == ("tests.test_ab: collection failure",)
 
 
-def test_2290_evaluate_red_green_parent_skip_of_head_pass_is_neutral() -> None:
+def test_2290_evaluate_red_green_parent_skip_of_head_pass_fails() -> None:
     head = _run(passed={("tests.test_calc", "test_add")})
     parent = _run(skipped={("tests.test_calc", "test_add")})
     verdict = evaluate_red_green(
         head, parent, targets=["tests/test_calc.py"], parent_sha=PARENT_SHA
     )
-    assert (verdict.outcome, verdict.classification) == ("neutral", "parent-skipped")
+    assert (verdict.outcome, verdict.classification) == ("fail", "parent-skipped")
     assert "tests.test_calc::test_add" in verdict.summary
 
 
-def test_2290_evaluate_red_green_head_timeout_is_neutral_only_when_widened() -> None:
+def test_2290_evaluate_red_green_head_timeout_fails() -> None:
     head = PytestRunResult(
         passed=frozenset(),
         failed=frozenset(),
@@ -130,12 +122,7 @@ def test_2290_evaluate_red_green_head_timeout_is_neutral_only_when_widened() -> 
         exit_code=-1,
         timed_out=True,
     )
-    widened = evaluate_red_green(
-        head, None, targets=["tests/test_x.py"], parent_sha=PARENT_SHA, widened=True
+    verdict = evaluate_red_green(
+        head, None, targets=["tests/test_x.py"], parent_sha=PARENT_SHA
     )
-    assert (widened.outcome, widened.classification) == ("neutral", "head-timeout")
-    assert "budget exceeded" in widened.summary
-    direct = evaluate_red_green(
-        head, None, targets=["tests/test_x.py::test_a"], parent_sha=PARENT_SHA
-    )
-    assert (direct.outcome, direct.classification) == ("fail", "head-failed")
+    assert (verdict.outcome, verdict.classification) == ("fail", "head-failed")

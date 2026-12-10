@@ -1,16 +1,11 @@
-.page:has(.guided-task),
 .guided-task,
 .guided-task form {
   display: flex;
   flex-direction: column;
+  gap: var(--section-gap);
 }
 .guided {
   --guided-selection: color-mix(in srgb, var(--c-info-soft) 65%, var(--c-surface));
-}
-.guided-task,
-.guided-task form {
-  flex: 1;
-  gap: var(--section-gap);
 }
 .guided fieldset:not(.segmented) {
   border: 0;

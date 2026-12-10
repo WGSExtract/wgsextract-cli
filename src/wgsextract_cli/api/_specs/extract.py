@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import messages
+from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.y_contigs import Y_SCOPES
 
@@ -38,6 +39,57 @@ def _ybrowse_paths(enabled: bool) -> Iterator[tuple[str, Path]]:
         from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 
         yield "ybrowse", Path(resolve_reference_library()) / "ybrowse"
+
+
+@dataclass(frozen=True, kw_only=True)
+class HirisPlexParams(Params):
+    """Export a CSV for Erasmus MC's third-party HIrisPlex-S calculator.
+    WGS Extract makes no prediction and sends nothing. Uploading the CSV
+    yourself sends these genotypes to Erasmus MC.
+    """
+
+    COMMAND = "extract hirisplex-s"
+
+    input: Path = input_param("Local BAM, CRAM, VCF/BCF, .dfna or microarray file.")
+    outdir: Path | None = outdir_param()
+    ref: Path | None = ref_param()
+    build: str | None = param(
+        None,
+        help="Input assembly: GRCh37, GRCh38 or T2T CHM13 v2.0 (default: detect).",
+        metavar="BUILD",
+    )
+    sample: str | None = param(
+        None,
+        help="Select one sample from a multi-sample VCF/BCF.",
+        sample_role="input_selector",
+    )
+    min_dp: int = param(
+        10, help="Mark sites with known depth below this as NA (0 disables the cut)."
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.build is not None and canonical_build(self.build, exact=True) is None:
+            raise UsageError("--build must be GRCh37, GRCh38 or T2T CHM13 v2.0.")
+        if self.min_dp < 0:
+            raise UsageError("--min-dp must be non-negative.")
+
+    def output_folder(self) -> Path:
+        if self.outdir is not None:
+            return self.outdir.expanduser().absolute()
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        return (
+            Path(folder).expanduser().absolute()
+            if folder
+            else self.input.expanduser().absolute().parent / "WGSEv6"
+        )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()
 
 
 @dataclass(frozen=True, kw_only=True)

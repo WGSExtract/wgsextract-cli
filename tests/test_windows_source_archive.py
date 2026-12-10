@@ -3,7 +3,6 @@
 import os
 import shutil
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 
@@ -75,9 +74,10 @@ def test_1211_windows_bootstrap_rejects_bad_archives_without_touching_user_files
     tmp_path: Path, malformed: str, reason: str
 ) -> None:
     app = tmp_path / "installed app"
-    if sys.platform == "darwin":
-        # #1829: exceed the old macOS mutex name limit even with shallow basetemp.
-        app = tmp_path / ("deep-install-" * 14) / app.name
+    if os.name != "nt":
+        # #1829: overflow the old path-encoded mutex name without long path components.
+        deep = "deep-install-" * 14
+        app = tmp_path / deep / deep / app.name
     previous_stage = app / "tmp/bootstrap"
     previous_stage.mkdir(parents=True)
     sentinel = previous_stage / "keep.txt"

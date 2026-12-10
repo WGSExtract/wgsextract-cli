@@ -207,7 +207,7 @@ individual PR's overrun.
 | Site Markdown only | Site-source validation, plus command freshness for generated CLI cards | <1–3 |
 | Site code/assets or `gui/mockups/` | Pages checks plus pytest for referenced inputs | Usually 1–3; non-light test inputs select the matrix |
 | App source | Applicable GUI CI and GUI developer setup, plus repository guards in the docs lane; installer/distribution checks are release-only | Depends on the app area |
-| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` job on `ubuntu-latest` (runs only changed Python test files/functions on head and on the parent with head's `tests/` overlaid); advisory until 2026-12-23, then gated by `required` | ~1 warm (0 when skipped, exempt or test/docs-only) |
+| Ready PR closing a `bug`-labelled issue | `bugfix-red-green` on `ubuntu-latest`, gated by `required`; the changed pytest targets must pass on head and at least one must fail on the parent | ~1 warm for replay; no replay on drafts, exemptions or groups |
 
 `package-smoke` runs in the locked `dev` Pixi environment because `dev` is the
 only locked environment that provides `uv`. On hosted `ubuntu-latest` (warm
@@ -277,66 +277,66 @@ contributor's branch.
 
 ### Bugfix red→green check (#2290)
 
-Ready PRs that close a `bug`-labelled issue in this repository should include at
-least one added or modified test that **fails** on the parent and **passes** on
-the PR head (`scripts/ci_bugfix_red_green.py`). In CI the parent is the merge
-commit's first parent, the current tip of `main`, not the PR's merge-base.
-Locally, `verify --base origin/main` uses the merge-base of `--base` and
-`--head`.
+Ready PRs closing a `bug`-labelled issue in this repository must add or change a
+pytest test that **fails** on the parent and **passes** on the PR head, or have
+an owner-approved exemption. This hosted check contributes to both `ready-gate`
+and `required`. A head-only writer certificate cannot substitute for it.
 
-- **Advisory until 2026-12-23:** the job's `continue-on-error` steps report a
-  failing verdict as an annotation, a warning and a job summary line without
-  failing the job, and neither `ready-gate` nor `required` needs it yet. The
-  `classify` step in `changes` also uses `continue-on-error`, so an API error
-  skips the check instead of failing routing. It becomes required on
-  2026-12-23, two weeks after the check merged: #2440 (make
-  bugfix-red-green required) rechecks the verdicts seen in that window,
-  removes `continue-on-error` and adds the job to both gates.
-- **Detection:** in `changes`, `classify` reads the live PR body and labels plus
-  each closing issue reference (`Fixes`/`Closes`/`Resolves #N`, same-repo
-  `owner/repo#N`, or issue URL) via the GitHub API using read-only permissions
-  (`pull-requests: read`, `issues: read`). It makes no API call when the event's
-  PR body has no closing reference, and treats a deleted issue (HTTP 404 or 410)
-  as not a bug. Non-closing references such as `Part of #N` and `Refs #N`, and
-  references inside fenced/inline code or HTML comments, do not trigger the
-  check. When no referenced issue carries the `bug` label, `bugfix-red-green` is
-  skipped with zero extra runner minutes.
-- **Base policy code:** `classify`, `preflight` and `verify` run from the base
-  commit's `scripts/` when it has `scripts/ci_bugfix_policy.py`, so a PR can't
-  loosen its own check; otherwise they fall back to the PR's copy.
-- **Execution:** when applicable, `bugfix-red-green` runs only the changed
-  pytest files and functions under `tests/` (mapped via AST diff hunks, capped
-  at 50 targets). A changed module-level statement in a test module, such as a
-  helper, fixture, assignment or parameter list, selects the whole module;
-  changed imports, comments and docstrings don't. The test modules that import
-  a changed non-test helper under `tests/` are added when there are at most
-  five of them. It checks them on the head commit (must pass), then checks out
-  the parent in a detached worktree, overlays the head's `tests/` changes onto
-  that tree, and re-runs only those targets with
-  `--continue-on-collection-errors` and a 120 s budget per side. While the
-  check is advisory, a HEAD timeout of a selection widened to whole modules or
-  helper consumers is neutral (`head-timeout`, budget exceeded). The job has a
-  15-minute timeout, enough for a cold `dev` install.
-- **Verdicts:**
+- **Detection:** `changes` reads the current PR body and manually linked
+  closing issues from the read-only GitHub API, not the event snapshot. It
+  also looks up closing references in the body (`Fixes`, `Closes`, `Resolves`,
+  etc. followed by `#N`, same-repo `owner/repo#N`, or a same-repo issue URL).
+  Non-closing references such as `Part of #N` and `Refs #N`, cross-repository
+  references, fenced/inline code and HTML comments do not trigger replay.
+  There are no issue requests if neither source closes an issue in this
+  repository. A PR reference or a confirmed issue without the `bug` label is not
+  a bug. Failed lookups (including 404/410, which cannot prove that a target
+  is not a bug), malformed metadata and missing routing evidence block
+  `required` rather than letting the job skip silently.
+- **Replay:** in CI the parent is the merge commit's first parent (the base
+  tip used to build the PR merge tree), not the tip of a queued stack.
+  Locally, `verify --base origin/main` uses the merge-base of `--base` and
+  `--head`. The job maps changes to pytest targets under `tests/` with AST
+  diff hunks (up to 50 targets). Executable module-level changes can select
+  a whole module; imports, comments and docstrings alone don't. A changed
+  helper under `tests/` can select its test consumers (up to five modules).
+  After running the selected tests on head, the job overlays head's `tests/`
+  changes on a detached parent worktree and reruns the same targets, with a
+  120 s budget per side and a 15-minute job timeout. Policy code comes from
+  the merge commit's base when it supports the required interface. The PR
+  copy only bootstraps the rollout from the advisory base.
+- **Verdict:** `red-green` requires a passing head run and a matching test
+  case that failed or errored on the parent. A collection/import error alone
+  does not count, even if it occurs in the matching module. No selected tests,
+  all available tests passing on both sides, skipped tests without a matching
+  red, and test-only, docs-only, GUI-only or native fixes with no qualifying
+  pytest case are not automatic passes. Timeouts and infrastructure errors
+  without qualifying evidence also block readiness.
+- **Exemption:** for a GUI-only, unsupported-runner or otherwise untestable
+  fix, put `No-regression-test: <reason>` in the PR body and have the
+  repository owner (`theontho`) review the rationale and apply the
+  `no-regression-test` PR label. The check verifies the most recent application
+  of that label in the PR's issue event history. A reason alone does not
+  exempt a PR. A label without a valid reason or owner application fails.
+- **Metadata edits:** `required` re-reads the live policy before passing and
+  rejects changes to the bug issue set, exemption state or reason since
+  routing. Body and label edits do not automatically start a new matrix. After
+  editing closing references, granting/revoking an exemption, or changing an
+  issue's `bug` label, re-run **all checks** before enqueueing, even on the
+  same head.
+- **Merge queue:** the all-green queue checks each entry; `changes` reads both
+  that entry's queued squash message (title and body) and the live PR policy,
+  so a closing-reference edit, issue label change or revoked exemption after
+  PR readiness cannot turn
+  a skipped PR replay into a valid result. A queued bug fix needs a current
+  owner exemption or a successful strict replay in its exact-head ready PR
+  run. Missing, skipped, advisory and failed replay evidence block the queue.
+  There is no queue replay: a stacked merge group has no single parent
+  representing the bug before an individual PR. The queue's independent
+  `required` verdict still runs the routed merged-tree guards, without
+  accepting PR results or writer certificates in their place.
 
-  | Result | Verdicts |
-  |---|---|
-  | Pass | `red-green`: a test that passed on head failed or errored on the parent. `red-green-collection` (weak): a module or package holding a test that passed on head failed to collect or import on the parent, so no assertion ran there; assertion reds take priority |
-  | Neutral pass, noted in the summary | `no-product-change` (every changed path is a test path such as `tests/` or `gui/app/tests/`, or Markdown docs), `no-tests` (no Python test under `tests/` changed, for example only GUI node, Rust or C tests), `no-head-passes` (every changed test skipped on the runner, such as Windows-only tests or tests needing tools that aren't installed), `green-green-skipped` (some changed tests skipped and the rest passed on both sides), `parent-skipped` (a test that passed on head was skipped on the parent), `head-timeout` (a widened selection exceeded the HEAD budget), `parent-timeout`, `parent-error` (pytest stopped on the parent before any test ran, for example a conftest importing a name the fix adds) |
-  | Fail | A product change whose changed tests all also pass on the parent (`green-green`), or whose changed tests fail, or time out without widening, on head (`head-failed`) |
-
-- **Explicit escape hatches:**
-  - **Draft PRs** skip the check without allocating a runner.
-  - **`no-regression-test` label + reason line:** for docs-only or untestable
-    fixes (for example `.bat` installers), apply the `no-regression-test` label
-    **and** include a non-empty `No-regression-test: <reason>` line in the PR
-    body. Having the label without a valid reason line fails the check; having
-    the line without the label does not exempt the PR.
-  - Labels and body edits don't start a new run. After adding the label or the
-    reason line, re-run the failed `Bugfix red-green` job.
-- **Routing:** the job runs for ready PRs only (skipped on drafts and merge
-  groups). Writer self-certification does not skip it, because local
-  certification validates only the head tree. Locally, check a branch with:
+Check a branch locally with:
 
 ```sh
 pixi run -e dev python -m scripts.ci_bugfix_red_green verify --base origin/main --head HEAD
@@ -1318,17 +1318,16 @@ required check as passing.
 
 | Event | Jobs `required` waits for | Not required |
 |---|---|---|
-| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), Pages checks, and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
-| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, package smoke where routed, secret scan and existing lightweight area gates | full OS suites run nightly and on release candidates |
+| Ready pull request | routing, documentation freshness, changed Python lint, CI policy, selected CI Ubuntu checks, secret scan, native CLI smoke, package smoke (when routed), Pages checks, bugfix replay (when required), and the area gate covering selected macOS, Windows and ARM64 jobs | separate CodeQL and GUI workflows; release gates do not run |
+| Merge-queue group | affected lint/type checks and policy checks, CLI import/collection and bounded Ubuntu/Windows smoke where routed, package smoke where routed, secret scan and existing lightweight area gates, plus exact-head PR replay evidence for non-exempt queued bugs | no bugfix replay; full OS suites run nightly and on release candidates |
 
-On PRs, `required` waits for the existing `ready-gate` verdict and requires it
-to succeed, so enabling auto-merge cannot bypass a failing selected OS job.
+On PRs, `required` checks the live bugfix policy and requires any routed replay
+and `ready-gate` to pass. Auto-merge cannot bypass a failing selected OS job.
 Routing/selection skips and valid self-certifications remain accepted by that
 gate. The area gate does not depend on `required`, avoiding a dependency cycle.
 Merge groups skip the area gate and retain the same smaller required set.
 Nightly OS runs cover all paths without reusing a pass on the same SHA.
-A job-level `needs:` summary in one workflow, rather than polling the
-checks API, reports exactly once per run with no extra permissions or timeout.
+A job-level `needs:` summary in one workflow reports exactly once per run.
 The queue's `merge_group` events ignore `paths:` filters, so routing uses the
 group's `base_sha...head_sha` diff for ancillary lanes; Ubuntu retains full
 test coverage even for docs-only groups.
