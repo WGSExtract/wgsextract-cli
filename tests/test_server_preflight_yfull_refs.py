@@ -850,13 +850,13 @@ def test_2228_yfull_preflight_enforces_8mib_metadata_guard_on_fai(
                         },
                     },
                 )
-                assert status == 200 and not cram_report["ready"], cram_report
+                assert status == 200 and not cram_report["ready"], (ref, cram_report)
                 assert any(
                     d["code"] == "reference_unconfirmed"
                     and d["severity"] == "error"
                     and hs38_fai.name in d["message"]
                     for d in cram_report["diagnostics"]
-                ), cram_report
+                ), (ref, cram_report)
         for ref in (None, ref_lib, hs38_gz):
             assert base_args(
                 cram,
