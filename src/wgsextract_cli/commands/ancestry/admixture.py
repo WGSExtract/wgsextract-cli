@@ -5,7 +5,8 @@ The sample's genotypes at the ancestry reference's ~187,000 LD-pruned SNPs
 ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
 
 - BAM/CRAM: reads at the sites (``bcftools mpileup``), as genotype
-  likelihoods, so low coverage widens the intervals rather than biasing them;
+  likelihoods at the sample's own read error rate, so low coverage widens the
+  intervals with little bias (#2257);
 - VCF: the sample's calls. A variants-only VCF omits hom-ref sites, so its
   missing sites are hom-ref only when it is a whole-genome call set (as `qc
   relate` decides); otherwise ancestry from it would be biased and it is
@@ -20,7 +21,8 @@ ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
 
 ``--paint`` also paints each chromosome with local ancestry (_painting.py).
 It reads a BAM/CRAM or gVCF through the sample's diploid FASTA, made first
-when missing (_dfasta.py).
+when missing (_dfasta.py), except a BAM/CRAM too shallow for diploid calls,
+which is painted from its reads' genotype likelihoods.
 
 See docs/ancestry.md.
 """
@@ -50,6 +52,7 @@ from wgsextract_cli.commands.ancestry._ancestry_card import render_card_html
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
+    genotype_qc,
     reference_evidence,
     sample_workspace,
     variant_confidence,
@@ -78,6 +81,7 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import (
+    calculate_bam_md5,
     is_vcf_path,
     vcf_header_chromosomes,
     verify_paths_exist,
@@ -106,6 +110,9 @@ GUIDE = "docs/ancestry.md"
 # they are reported with a warning (docs/ancestry.md, measured in #620).
 MIN_SITES = 2_000
 WARN_SITES = 10_000
+# Mean reads per panel site, uncovered ones included, below which the estimate
+# is at most of medium confidence: small shares fade (measured in #2257).
+HIGH_CONFIDENCE_DEPTH = 1.0
 _PASSING = (".", "PASS")
 # The regional view's `k` value, metric prefix and card section; a View is
 # (K or REGIONS_VIEW, projection, its components).
@@ -124,6 +131,7 @@ class Genotypes:
     method: str
     sites_available: int  # reference sites on the input's build
     depth: float | None = None  # mean reads per covered site (BAM/CRAM)
+    read_error: float | None = None  # the fitted rate (BAM/CRAM)
     # The gVCF that decided the sites the VCF doesn't list, and their states.
     reference_evidence: dict[str, Any] | None = None
 
@@ -217,7 +225,10 @@ def _alignment_genotypes(
     params: AncestryAdmixtureParams,
     reference: ancestry_reference.SiteReference,
     work: Path,
+    read_error: float | None = None,
 ) -> tuple[Genotypes, str, str | None]:
+    """The reads at the sites of ``reference``, as likelihoods at
+    ``read_error``; without one it is fitted, which needs the K=7 view."""
     aln = open_alignment(params, purpose="ancestry admixture", any_build=True)
     fasta = aln.require_reference()
     build = _given_build(params) or aln.build
@@ -270,13 +281,23 @@ def _alignment_genotypes(
     order = sorted(counts)
     ref_reads = np.array([counts[i][0] for i in order])
     alt_reads = np.array([counts[i][1] for i in order])
+    covered = sites.index[order]
+    if read_error is None:
+        assert isinstance(reference, ancestry_reference.AncestryReference)
+        read_error = ancestry.READ_ERROR_RANGE[1]  # too few sites: refused later
+        if len(covered) >= MIN_SITES:
+            read_error = ancestry.fit_read_error(
+                reference.frequencies(7)[covered], ref_reads, alt_reads
+            )
+            logging.info(f"Fitted read error rate: {read_error:.3%}")
     genotypes = Genotypes(
-        rows=sites.index[order],
-        likelihoods=ancestry.genotype_likelihoods(ref_reads, alt_reads),
+        rows=covered,
+        likelihoods=ancestry.genotype_likelihoods(ref_reads, alt_reads, read_error),
         build=build,
         method="read counts at the sites (bcftools mpileup), as genotype likelihoods",
         sites_available=available,
         depth=float((ref_reads + alt_reads).mean()) if order else 0.0,
+        read_error=read_error,
     )
     return genotypes, aln.path, fasta
 
@@ -547,10 +568,33 @@ def pca_projection(
     return pcs, float(have.mean())
 
 
-def _confidence(sites: int, widest: float) -> sample_workspace.Confidence:
+def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
+    """Whether the alignment's autosomes are known to be below the depth that
+    diploid calls need (qc_min_diploid_depth)."""
+    # --ref may be omitted or a library folder; decoding a CRAM needs the FASTA.
+    # Its download is checked by the route that reads it: reusing a dFASTA doesn't.
+    given = expand_path(ref) if ref else None
+    library = ReferenceLibrary(
+        given,
+        calculate_bam_md5(path),
+        skip_full_search=True,
+        input_path=path,
+        verify_download=False,
+    )
+    found = genotype_qc.target_depths(path, str(outdir), library.fasta or given)
+    return bool(
+        found and genotype_qc.low_depth_targets(found[0], [genotype_qc.AUTOSOMES])
+    )
+
+
+def _confidence(
+    sites: int, widest: float, panel_depth: float | None = None
+) -> sample_workspace.Confidence:
     if sites < WARN_SITES or widest > 0.2:
         return "low"
-    if widest > 0.1:
+    if widest > 0.1 or (
+        panel_depth is not None and panel_depth < HIGH_CONFIDENCE_DEPTH
+    ):
         return "medium"
     return "high"
 
@@ -581,7 +625,16 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
     dfasta = path
-    if params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
+    if (
+        params.paint
+        and kind == "alignment"
+        and _too_shallow_to_call(path, outdir, params.ref)
+    ):
+        logging.info(
+            "Painting from the reads' genotype likelihoods: the depth is too low "
+            "for the diploid calls of a dFASTA."
+        )
+    elif params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
         # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA.
         dfasta = _dfasta.routed_dfasta(params, path, outdir)
         kind = "dfasta"
@@ -593,9 +646,10 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
 
         def read(
             sites: ancestry_reference.SiteReference,
+            read_error: float | None = None,
         ) -> tuple[Genotypes, str, str | None]:
             if kind == "alignment":
-                return _alignment_genotypes(params, sites, work)
+                return _alignment_genotypes(params, sites, work, read_error)
             if kind == "vcf":
                 return _vcf_genotypes(params, sites, work)
             if kind == "dfasta":
@@ -620,7 +674,7 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
         genotypes, source, fasta = read(reference)
         if groups is not None and _painting.chip_density(genotypes):
             logging.info("Reading the painting reference's chip sites...")
-            chip = read(groups)[0]
+            chip = read(groups, genotypes.read_error)[0]
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:
@@ -700,12 +754,23 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.add_output(table, "ancestry_table", kind="tsv")
     k7 = projections[7]
     widest = float((k7.upper - k7.lower).max()) if params.bootstrap else 0.0
-    confidence = _confidence(n, widest)
+    panel_depth = (
+        genotypes.depth * n / genotypes.sites_available
+        if genotypes.depth is not None
+        else None
+    )
+    confidence = _confidence(n, widest, panel_depth)
     metrics: dict[str, float | int | str | None] = {
         "ancestry_sites": n,
         "ancestry_sites_available": genotypes.sites_available,
         "ancestry_depth": round(genotypes.depth, 2)
         if genotypes.depth is not None
+        else None,
+        "ancestry_panel_depth": round(panel_depth, 2)
+        if panel_depth is not None
+        else None,
+        "ancestry_read_error": round(genotypes.read_error, 6)
+        if genotypes.read_error is not None
         else None,
         "ancestry_build": genotypes.build,
         "ancestry_reference_version": reference.version,

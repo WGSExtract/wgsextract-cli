@@ -24,6 +24,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
 )
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import PathInput, expand_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
     find_liftover_chain,
@@ -43,6 +44,7 @@ from wgsextract_cli.core.ref_library.assets import (
     online_only_fasta_candidates,
     read_fai_lengths,
     reference_dict_path,
+    reference_directory_entries,
     reference_fasta_candidates,
     reference_genomes_dir,
     resolve_input_reference_fasta,
@@ -96,7 +98,9 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
     if not root:
         configured = settings.get("reference_library")
         root = expand_path(configured) if configured else None
-    if not root or not (Path(root).is_file() and is_fasta_path(root)):
+    if root and (is_network_path(root) or not read_scope.may_follow(root)):
+        return LibraryRoots(None)
+    if not root or not (is_fasta_path(root) and Path(root).is_file()):
         return LibraryRoots(root)
     fasta_dir = Path(root).parent
     # A FASTA in a library's genomes folder belongs to that library, whose root
@@ -108,7 +112,12 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
     configured = settings.get("reference_library")
     if isinstance(configured, str) and configured:
         library = expand_path(configured)
-        if Path(library).is_dir() and library != str(fasta_dir):
+        if (
+            not is_network_path(library)
+            and read_scope.may_follow(library)
+            and Path(library).is_dir()
+            and library != str(fasta_dir)
+        ):
             return LibraryRoots(library, root, str(fasta_dir))
     return LibraryRoots(str(fasta_dir), root)
 
@@ -301,11 +310,14 @@ class ReferenceLibrary:
             configured = settings.get("reference_library")
             if (
                 isinstance(configured, str)
+                and not is_network_path(configured)
+                and read_scope.may_follow(expand_path(configured))
                 and not Path(expand_path(configured)).is_dir()
             ):
                 _warn_missing_configured_library(expand_path(configured))
         library = library_roots(root_path)
         self.root: str | None = library.root
+        self.beside_fasta = library.beside_fasta
         self.md5: str | None = md5_sig
         self.input_path: str | None = input_path
         if isinstance(self.input_path, str):
@@ -343,7 +355,6 @@ class ReferenceLibrary:
         self.fasta = library.fasta
         if self.fasta and not read_scope.may_follow(self.fasta):
             self.fasta = None
-        self.beside_fasta = library.beside_fasta
 
         explicit_fasta = bool(self.fasta)
         signature_match = False
@@ -389,7 +400,7 @@ class ReferenceLibrary:
         if skip_full_search:
             return
 
-        self._resolve_ref_vcf_tab()
+        self.ref_vcf_tab = self.resolve_ref_vcf_tab()
         self._resolve_annotation_files()
 
     # --- FASTA resolution -------------------------------------------------
@@ -629,13 +640,16 @@ class ReferenceLibrary:
                 self.vep_cache = vep_sub
                 return
 
-    def _resolve_ref_vcf_tab(self) -> None:
+    def resolve_ref_vcf_tab(self, *, probe: ReferenceProbe | None = None) -> str | None:
         """Microarray target: All_SNPs_<build>_ref.tab.gz, else a generic SNP VCF.
 
         Never the bootstrap's snps_<build>.vcf.gz: it holds only Y-chromosome SNPs,
         so every kit made from it was empty. Without a genome-wide target,
         microarray builds one from the chip templates.
         """
+        if not self.fasta:
+            return None
+        probe = probe if probe is not None else self._probe
         subdirs = ["microarray", "", *DOWNLOAD_DIRS]
         tab_names: list[str] = []
         if self.build:
@@ -668,17 +682,17 @@ class ReferenceLibrary:
             dirs = [str(Path(root, d)) for d in subdirs]
             walk = [str(Path(root, d)) for d in walk_subdirs]
             yield self._first_existing_file(dirs, tab_names)
-            yield self._walk_for_file(walk, tab_names)
+            yield self._walk_for_file(walk, tab_names, probe)
             if root == self.resource_roots[0]:
-                yield resolve_input_target_tab(self.input_path)
+                yield resolve_input_target_tab(self.input_path, probe=probe)
             yield self._first_existing_file(dirs, generic_names)
-            yield find_reference_target_tab(root, self.build or "")
-            yield self._walk_for_file(walk, generic_names)
+            yield find_reference_target_tab(root, self.build or "", probe=probe)
+            yield self._walk_for_file(walk, generic_names, probe)
 
         # Every candidate in the FASTA's folder comes before the library's.
-        self.ref_vcf_tab = next(
+        return next(
             (found for root in self.resource_roots for found in search(root) if found),
-            resolve_input_target_tab(self.input_path) or None,
+            None,
         )
 
     def _resolve_annotation_files(self) -> None:
@@ -742,23 +756,44 @@ class ReferenceLibrary:
     @staticmethod
     def _first_existing_file(search_dirs: list[str], names: list[str]) -> str | None:
         for search_dir in search_dirs:
-            if not Path(search_dir).is_dir():
+            if not read_scope.may_follow(search_dir) or not Path(search_dir).is_dir():
                 continue
             for name in names:
                 potential = str(Path(search_dir, name))
-                if Path(potential).exists():
+                if read_scope.may_follow(potential) and Path(potential).exists():
                     return potential
         return None
 
     @staticmethod
-    def _walk_for_file(search_roots: list[str], names: list[str]) -> str | None:
-        for search_root in search_roots:
-            if not Path(search_root).is_dir():
-                continue
-            for current_dir, _, files in os.walk(search_root):
-                for name in names:
-                    if name in files:
-                        return str(Path(current_dir, name))
+    def _walk_for_file(
+        search_roots: list[str], names: list[str], probe: ReferenceProbe | None
+    ) -> str | None:
+        if not names:
+            return None
+        remaining = probe
+        pending = list(reversed([Path(root) for root in search_roots]))
+        while pending:
+            directory = pending.pop()
+            try:
+                entries = reference_directory_entries(directory, remaining)
+            except OSError:
+                if probe is not None:
+                    raise
+                continue  # os.walk's default for an unreadable directory
+            if remaining is not None:
+                remaining = remaining._replace(
+                    max_entries=remaining.max_entries - len(entries)
+                )
+            by_name = {path.name: path for path in entries}
+            for name in names:
+                path = by_name.get(name)
+                if path is not None and read_scope.may_follow(path) and path.is_file():
+                    return str(path)
+            pending.extend(
+                path
+                for path in reversed(entries)
+                if not path.is_symlink() and path.is_dir()
+            )
         return None
 
 

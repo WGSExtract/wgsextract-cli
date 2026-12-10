@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from wgsextract_cli.api import (
+    AnalyzeComprehensiveParams,
     BamToCramParams,
     RawInfoParams,
     RefIndexParams,
@@ -24,6 +25,9 @@ from wgsextract_cli.commands.ref.core_commands import run_verify
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_fingerprint_access,
+)
 from wgsextract_cli.core.ref_library.assets import (
     MAX_INDEX_BYTES,
     read_fai_lengths,
@@ -180,6 +184,55 @@ def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
 
     assert set(str(denied.value).splitlines()[1:]) == {f"  {path}" for path in indexes}
     assert attempts == []
+
+
+def test_analyze_cli_discloses_inferred_cadd_indel_track_index_and_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    sample = write_build_vcf(tmp_path / "sample.vcf")
+    table = library / "cadd_indel_hg38.tsv.gz"
+    index = Path(f"{table}.tbi")
+    placeholders = {table, index, manifest_path(index)}
+    for path in placeholders:
+        path.touch()
+    _offline(monkeypatch, *placeholders)
+    attempts = _forbid_reads(monkeypatch, placeholders)
+    params = AnalyzeComprehensiveParams(ref=library, vcf_inputs=(sample,))
+
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
+    ):
+        cli_online_only.check_reference_inputs(params)
+
+    assert set(str(denied.value).splitlines()[1:]) == {
+        f"  {path}" for path in placeholders
+    }
+    with execution_context.bound(
+        cli_run=True, approved_online_only=approval_keys(placeholders)
+    ):
+        cli_online_only.check_reference_inputs(params)
+    assert attempts == []
+
+
+def test_cli_annotation_fingerprint_refuses_an_index_not_named_at_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    table = tmp_path / "gnomad_hg38.vcf.gz"
+    index = table.with_suffix(".csi")
+    for path in (table, index):
+        path.touch()
+    _offline(monkeypatch, index)
+
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
+    ):
+        require_annotation_fingerprint_access(str(table))
+
+    assert str(denied.value).splitlines()[1:] == [f"  {index}"]
 
 
 def _forbid_tool_read(fasta: Path) -> Callable[[Sequence[str]], None]:

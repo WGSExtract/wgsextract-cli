@@ -79,7 +79,7 @@ def _refused(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return disclosure
 
 
-def test_2375_digest_names_the_list_not_its_order_or_spelling(
+def test_2375_digest_preserves_files_not_order_duplicates_or_home_expansion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, b = tmp_path / "a.bam", tmp_path / "b.bam"
@@ -147,15 +147,16 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
             "POST", "/estimate", {"op": "info", "params": params}
         )
         assert status == 200 and plan["online_only_digest"] == current["digest"]
-        # A parent component is not the spelling that was approved.
+        # Admission does not apply the digest to a spelling with a parent
+        # component, even if this time it happens to name the same file.
         (tmp_path / "x").mkdir()
         respelled = {**params, "input": str(tmp_path / "x" / ".." / "sample.bam")}
-        changed = _refused(
+        different = _refused(
             *client.request(
                 "POST", f"/ops/info?{_approve(current['digest'])}", respelled
             )
         )
-        assert changed["digest"] != current["digest"]
+        assert different["digest"] != current["digest"]
         status, job = client.request(
             "POST", f"/ops/info?{_approve(plan['online_only_digest'])}", params
         )
@@ -425,3 +426,9 @@ def test_2411_every_unconfirmed_reference_of_a_job_is_bound(
     submission.require_admissible(
         allow_online_only=True, online_only_digest=submission.online_only_digest
     )
+
+
+def test_online_only_approval_keeps_parent_components(tmp_path: Path) -> None:
+    direct = tmp_path / "track.tsv.gz"
+    through_parent = tmp_path / "linked-folder" / ".." / direct.name
+    assert online_only_digest([direct]) != online_only_digest([through_parent])
