@@ -9,6 +9,10 @@ export function acceptsAlignment(path: string) {
   return alignmentKind(path) !== undefined;
 }
 
+export function acceptsFastq(path: string) {
+  return /\.(?:fq|fastq)(?:\.gz)?$/i.test(path);
+}
+
 export const conversions = [
   {
     op: "bam/to-cram",
@@ -76,6 +80,7 @@ export type Conversion = (typeof conversions)[number]["op"];
 export type ConversionParameters = Parameters & { input: string; outdir?: string };
 
 export function conversionChoices(input: string) {
+  if (acceptsFastq(input)) return conversions.filter(({ op }) => op === "bam/to-ubam");
   const kind = alignmentKind(input);
   return kind ? conversions.filter((choice) => choice.for === "both" || choice.for === kind) : [];
 }

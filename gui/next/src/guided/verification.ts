@@ -5,8 +5,12 @@ import { request, RequestError, startOperation } from "./operations.ts";
 export const verifyOp = "bam/verify-conversion";
 export const moveOp = "bam/remove-source";
 
-export function isWholeAlignmentConversion(op: string) {
-  return op === "bam/to-cram" || op === "bam/to-bam";
+export function isScopedConversion(params?: Record<string, unknown>) {
+  return Boolean(params?.region || params?.gene);
+}
+
+export function isWholeAlignmentConversion(op: string, scoped = false) {
+  return !scoped && (op === "bam/to-cram" || op === "bam/to-bam");
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {

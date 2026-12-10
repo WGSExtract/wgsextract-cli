@@ -70,7 +70,7 @@ test(
     assert.equal(await action.locator(".estimate-summary").count(), 1);
     assert.equal(await action.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     assert.equal(await page.getByRole("radio", { name: /Subset reads/ }).isVisible(), false);
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     const versions = page.getByRole("group", { name: "CRAM version" });
     const estimate = page.waitForRequest(
       (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON().params.cram_version === "2.1"
@@ -103,7 +103,7 @@ test(
         .network,
       "off"
     );
-    await page.getByText(/More options · Subset reads selected/).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("textbox", { name: "From", exact: true }).focus();
     await page.keyboard.press("Tab");
     assert.equal(await formats.evaluate((group) => group.contains(document.activeElement)), true);
@@ -153,7 +153,7 @@ test(
     await page.getByText("Change source", { exact: true }).click();
     await page.getByRole("link", { name: "Use a different file" }).click();
     await source.fill("/data/fixture.bam");
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     const percent = page.getByLabel("Reads to keep (%)");
     await percent.fill("100");
@@ -241,7 +241,7 @@ test(
     await page.goBack();
     await page.getByRole("heading", { name: "Convert genome files" }).waitFor();
     await source.fill("/data/fixture.bam");
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     await viewJob.click();
     await page.reload();
@@ -301,7 +301,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
 
   await page.goto(`${url}/next/task/convert/${slugFor("alice")}/${slugFor("reads")}`);
   await page.reload();
-  await page.getByText("More options", { exact: true }).click();
+  await page.getByText("All options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
   const saved = page.getByRole("link", { name: "View saved result" });
   await saved.waitFor();
@@ -318,6 +318,38 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"),
     `/next/jobs/${sorted.id}`
   );
+});
+
+test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const r1 = "/data/reads_R1.fq.gz";
+  const summary = { id: "fastq-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route("**/v1/jobs?source=*", (route) =>
+    route.fulfill({
+      json: { jobs: new URL(route.request().url()).searchParams.get("source") === r1 ? [summary] : [] },
+    })
+  );
+  await page.route(`**/v1/jobs/${summary.id}`, (route) =>
+    route.fulfill({
+      json: {
+        ...summary,
+        params: { r1, r2: "/data/reads_R2.fq.gz" },
+        result: { outputs: [{ path: "/data/WGSEv6/reads.unaligned.bam" }] },
+      },
+    })
+  );
+
+  await page.goto(`${url}/next/task/convert`);
+  await page.reload();
+  await page.getByRole("textbox", { name: "From", exact: true }).fill(r1);
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
+  assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 });
 
 test(
