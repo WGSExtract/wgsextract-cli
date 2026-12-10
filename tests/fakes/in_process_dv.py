@@ -132,6 +132,27 @@ def _write_all(fd: int, data: bytes) -> None:
         offset += os.write(fd, view[offset:])
 
 
+def _is_text_stream(target: Any, *, default: bool) -> bool:
+    seen: set[int] = set()
+    current = target
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, io.TextIOBase):
+            return True
+        if isinstance(current, (io.BufferedIOBase, io.RawIOBase)):
+            return False
+        inner = getattr(current, "file", None)
+        if inner is None:
+            inner = getattr(current, "_file", None)
+        if inner is None:
+            break
+        current = inner
+    mode = getattr(target, "mode", None)
+    if isinstance(mode, str):
+        return "b" not in mode
+    return default
+
+
 def _deliver_stream(
     target: Any,
     content: str,
@@ -155,7 +176,7 @@ def _deliver_stream(
     if content:
         payload: str | bytes = (
             content
-            if (isinstance(target, io.TextIOBase) or text)
+            if _is_text_stream(target, default=text)
             else content.encode(encoding)
         )
         target.write(payload)
@@ -180,7 +201,12 @@ class _InProcessCommand(_FakeProcess):
         self.stdin = None
         self.stdout = None
         self.stderr = None
-        self._text = bool(kwargs.get("text", False))
+        self._text = bool(
+            kwargs.get("text")
+            or kwargs.get("universal_newlines")
+            or kwargs.get("encoding")
+            or kwargs.get("errors")
+        )
         self._encoding = str(kwargs.get("encoding") or "utf-8")
         self._stdout_target, self._stdout_owned_fd = _capture_target(
             kwargs.get("stdout")

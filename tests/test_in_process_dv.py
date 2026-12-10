@@ -1,9 +1,11 @@
 """Parity and isolation regressions for tests/fakes/in_process_dv.py and helpers."""
 
 import gzip
+import io
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,12 +14,13 @@ import pytest
 
 from tests.fake_tool_launchers import (
     HOST_IS_WINDOWS,
+    expose_tool_fakes,
     python_tool,
     require_bare_name_fakes,
 )
 from tests.fakes.deepvariant import FakeDeepVariant
 from tests.fakes.docker import FakeDocker
-from tests.fakes.gpu import set_gpus
+from tests.fakes.gpu import fake_nvidia_smi, set_gpus
 from tests.fakes.in_process_dv import (
     enable_in_process_dv,
     real_dv_subprocess,
@@ -42,7 +45,12 @@ from tests.test_deepvariant import (
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import containers, dependency_checks, parabricks
+from wgsextract_cli.core import (
+    containers,
+    dependency_checks,
+    parabricks,
+    process_registry,
+)
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import (
@@ -575,6 +583,156 @@ def test_in_process_dv_discards_devnull_output(
         stderr=subprocess.DEVNULL,
     )
     assert proc.wait() == 1
+
+
+def test_in_process_dv_delivers_to_wrapped_text_and_binary_streams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-process stdout/stderr delivery matches real subprocess behaviour for
+    tempfile wrappers (Windows TemporaryFile is _TemporaryFileWrapper) as well
+    as SpooledTemporaryFile and in-memory streams, regardless of text=."""
+    bindir = tmp_path / "bin"
+    docker = FakeDocker(bindir, tmp_path / "image")
+    gpus = tmp_path / "gpus.json"
+    fake_nvidia_smi(bindir, gpus)
+    set_gpus(gpus, (24_576, 0))
+    expose_tool_fakes(monkeypatch, bindir, "docker", "nvidia-smi")
+    enable_in_process_dv(monkeypatch, docker, gpus=gpus)
+
+    for text_flag in (False, True):
+        with (
+            tempfile.NamedTemporaryFile(
+                mode="w+t", encoding="utf-8", errors="replace"
+            ) as out_text,
+            tempfile.NamedTemporaryFile(
+                mode="w+t", encoding="utf-8", errors="replace"
+            ) as err_text,
+        ):
+            assert (
+                popen(
+                    ["docker", "info", "--format", "{{.Architecture}}"],
+                    stdout=out_text,
+                    text=text_flag,
+                ).wait()
+                == 0
+            )
+            assert (
+                popen(
+                    ["docker", "image", "inspect", "missing:tag"],
+                    stderr=err_text,
+                    text=text_flag,
+                ).wait()
+                == 1
+            )
+            out_text.seek(0)
+            err_text.seek(0)
+            assert out_text.read().strip() == "x86_64"
+            assert "No such image: missing:tag" in err_text.read()
+
+        with (
+            tempfile.NamedTemporaryFile(mode="w+b") as out_bin,
+            tempfile.NamedTemporaryFile(mode="w+b") as err_bin,
+        ):
+            assert (
+                popen(
+                    ["docker", "info", "--format", "{{.Architecture}}"],
+                    stdout=out_bin,
+                    text=text_flag,
+                ).wait()
+                == 0
+            )
+            assert (
+                popen(
+                    ["docker", "image", "inspect", "missing:tag"],
+                    stderr=err_bin,
+                    text=text_flag,
+                ).wait()
+                == 1
+            )
+            out_bin.seek(0)
+            err_bin.seek(0)
+            assert out_bin.read().decode("utf-8").strip() == "x86_64"
+            assert "No such image: missing:tag" in err_bin.read().decode("utf-8")
+
+        with (
+            tempfile.SpooledTemporaryFile(mode="w+t", encoding="utf-8") as spooled_text,
+            tempfile.SpooledTemporaryFile(mode="w+b") as spooled_bin,
+        ):
+            assert (
+                popen(
+                    ["docker", "info", "--format", "{{.Architecture}}"],
+                    stdout=spooled_text,
+                    text=text_flag,
+                ).wait()
+                == 0
+            )
+            assert (
+                popen(
+                    ["docker", "info", "--format", "{{.Architecture}}"],
+                    stdout=spooled_bin,
+                    text=text_flag,
+                ).wait()
+                == 0
+            )
+            spooled_text.seek(0)
+            spooled_bin.seek(0)
+            assert spooled_text.read().strip() == "x86_64"
+            assert spooled_bin.read().decode("utf-8").strip() == "x86_64"
+
+        text_buf = io.StringIO()
+        bin_buf = io.BytesIO()
+        assert (
+            popen(
+                ["docker", "info", "--format", "{{.Architecture}}"],
+                stdout=text_buf,
+                text=text_flag,
+            ).wait()
+            == 0
+        )
+        assert (
+            popen(
+                ["docker", "info", "--format", "{{.Architecture}}"],
+                stdout=bin_buf,
+                text=text_flag,
+            ).wait()
+            == 0
+        )
+        assert text_buf.getvalue().strip() == "x86_64"
+        assert bin_buf.getvalue().decode("utf-8").strip() == "x86_64"
+
+    # Simulate Windows where tempfile.TemporaryFile returns _TemporaryFileWrapper.
+    monkeypatch.setattr(
+        process_registry.tempfile, "TemporaryFile", tempfile.NamedTemporaryFile
+    )
+    ok = process_registry.run_captured(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,name,memory.total,memory.free",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=5.0,
+    )
+    assert ok.returncode == 0
+    assert "NVIDIA GeForce RTX 3090" in ok.stdout
+
+    set_gpus(gpus, error="NVIDIA-SMI couldn't communicate with the driver")
+    broken = process_registry.run_captured(
+        [
+            "nvidia-smi",
+            "--query-gpu=index,name,memory.total,memory.free",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=5.0,
+    )
+    assert broken.returncode == 1
+    assert "NVIDIA-SMI couldn't communicate with the driver" in broken.stderr
+
+    info = process_registry.run_captured(
+        ["docker", "info", "--format", "{{json .Runtimes}}"],
+        timeout=5.0,
+    )
+    assert info.returncode == 0
+    assert "runc" in info.stdout
 
 
 def test_snp_sample_cram_cache_preserves_per_sample_ur(tmp_path: Path) -> None:
