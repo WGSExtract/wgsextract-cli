@@ -98,7 +98,11 @@ def source_results(
             job = snapshot.view()
             op = job["op"]
             if op in seen or not available(
-                job, source, resolve, manager.history.matches_guided_alignment
+                job,
+                source,
+                resolve,
+                manager.history.matches_guided_alignment,
+                params=snapshot.params,
             ):
                 continue
             seen.add(op)

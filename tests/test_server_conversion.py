@@ -97,6 +97,45 @@ def test_1992_saved_conversion_matches_the_current_source_after_restart(
         assert http.request("GET", route(original)) == (200, {"jobs": []})
 
 
+@pytest.mark.parametrize("paired", [False, True], ids=["single-end", "paired-end"])
+def test_fastq_to_ubam_reopens_as_saved_conversion_after_restart(
+    tmp_path: Path, work: Path, paired: bool
+) -> None:
+    r1, r2 = work / "reads_R1.fq", work / "reads_R2.fq"
+    r1.write_text("@read\nACGT\n+\nIIII\n", encoding="ascii")
+    if paired:
+        r2.write_text("@read\nTGCA\n+\nIIII\n", encoding="ascii")
+    sources = [r1, r2] if paired else [r1]
+
+    def route(source: Path) -> str:
+        return f"/jobs?{urlencode({'source': str(source)})}"
+
+    with _serve(tmp_path, [work]) as http:
+        status, job = http.request(
+            "POST",
+            "/ops/bam/to-ubam?wait=60",
+            {
+                "r1": str(r1),
+                **({"r2": str(r2)} if paired else {}),
+                "outdir": str(work / "converted"),
+                "network": "off",
+                "threads": 1,
+            },
+        )
+        assert status == 200 and job["status"] == "succeeded", job
+
+    with _serve(tmp_path, [work]) as http:
+        for source in sources:
+            status, result = http.request("GET", route(source))
+            assert status == 200
+            assert [row["id"] for row in result["jobs"]] == [job["id"]]
+
+        changed = r2 if paired else r1
+        changed.write_text("@replacement\nTGCA\n+\nIIII\n", encoding="ascii")
+        for source in sources:
+            assert http.request("GET", route(source)) == (200, {"jobs": []})
+
+
 def test_1992_guided_convert_runs_offline_without_replacing_its_source(
     tmp_path: Path,
 ) -> None:

@@ -24,7 +24,7 @@ from wgsextract_cli.core.settings_schema import (
 
 from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
-from .guided_results import source_path
+from .guided_results import source_paths
 from .job_record import (
     FINISHED,
     Job,
@@ -278,7 +278,7 @@ class JobHistory:
         log = _file_stat(self.directory / f"{job.id}.log")
         rerun = _file_stat(path.with_suffix(".rerun"))
         keep_result = _keep_result(job)
-        source = source_path(job, self._resolve) if keep_result else None
+        guided_paths = source_paths(job, self._resolve) if keep_result else ()
         coverage = coverage_receipt(job.view(full=True), self._resolve)
         if coverage is not None and (
             coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
@@ -327,10 +327,13 @@ class JobHistory:
                 for result in results
             ),
         )
-        if source is not None:
-            db.execute(
+        if guided_paths:
+            db.executemany(
                 "INSERT OR REPLACE INTO guided_sources VALUES (?, ?, ?)",
-                (os.fsencode(source), job.finished or "", job.id),
+                (
+                    (os.fsencode(source), job.finished or "", job.id)
+                    for source in guided_paths
+                ),
             )
         if coverage is not None:
             evidence, summary = coverage
@@ -423,7 +426,7 @@ class JobHistory:
         candidates = [
             (job.finished or "", job.id)
             for job in pending
-            if source_path(job, self._resolve) == path
+            if path in source_paths(job, self._resolve)
         ]
         with self._lock, closing(sqlite3.connect(self.path)) as db:
             candidates.extend(

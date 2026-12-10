@@ -320,6 +320,38 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   );
 });
 
+test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const r1 = "/data/reads_R1.fq.gz";
+  const summary = { id: "fastq-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route("**/v1/jobs?source=*", (route) =>
+    route.fulfill({
+      json: { jobs: new URL(route.request().url()).searchParams.get("source") === r1 ? [summary] : [] },
+    })
+  );
+  await page.route(`**/v1/jobs/${summary.id}`, (route) =>
+    route.fulfill({
+      json: {
+        ...summary,
+        params: { r1, r2: "/data/reads_R2.fq.gz" },
+        result: { outputs: [{ path: "/data/WGSEv6/reads.unaligned.bam" }] },
+      },
+    })
+  );
+
+  await page.goto(`${url}/next/task/convert`);
+  await page.reload();
+  await page.getByRole("textbox", { name: "From", exact: true }).fill(r1);
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
+  assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
+});
+
 test(
   "the read-only preview reports unavailable conversion and never uses an unassigned file for a person",
   { timeout: 45_000 },
