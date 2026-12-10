@@ -762,11 +762,11 @@ def test_failed_atomic_alignment_index_never_publishes_partial_sidecar(
     index = Path(str(output) + suffix)
     index.write_bytes(b"previous valid index")
 
-    def interrupted(command):
-        Path(command[-1]).write_bytes(b"partial index")
+    def interrupted(_path, *, threads, index):
+        Path(index).write_bytes(b"partial index")
         raise RuntimeError("interrupted indexing")
 
-    monkeypatch.setattr(alignment_output, "run_command", interrupted)
+    monkeypatch.setattr(alignment_output, "run_sam_index", interrupted)
     with atomic_output_mode(True), pytest.raises(RuntimeError):
         align._index_output(str(output))
     assert index.read_bytes() == b"previous valid index"

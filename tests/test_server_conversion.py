@@ -656,6 +656,54 @@ def test_conversion_verification_requires_a_matching_bai_after_sambamba_crash(
     assert cram.is_file()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Uses sambamba on Linux")
+@needs_tools("sambamba")
+def test_conversion_verification_rejects_bai_from_a_different_bam(
+    tmp_path, alignment, monkeypatch
+):
+    bam, ref = alignment
+    other_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:400",
+            "other\t0\tchr1\t300\t60\t1M\t*\t0\t0\tT\tI",
+        ],
+        tmp_path / "other.bam",
+    )
+    other_index = Path(f"{other_bam}.bai")
+    sambamba = get_tool_path("sambamba")
+    assert sambamba is not None
+    use_wrong_index = tmp_path / "use-wrong-index"
+    fake_sambamba(
+        tmp_path,
+        monkeypatch,
+        f"output.write_bytes(Path({str(other_index)!r}).read_bytes())\n",
+        subcommand="index",
+        before=(
+            f"if not Path({str(use_wrong_index)!r}).exists():\n"
+            f"    os.execv({sambamba!r}, [{sambamba!r}, *sys.argv[1:]])\n"
+        ),
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        cram_job = _convert(client, bam, ref)
+        cram = Path(cram_job["result"]["outputs"][0]["path"])
+        use_wrong_index.touch()
+        conversion = _convert(client, cram, ref, "bam/to-bam")
+        use_wrong_index.unlink()
+        verification = _verify(client, conversion)
+
+    assert verification["status"] == "failed", verification
+    assert verification["error"]["code"] == "index_mismatch"
+    assert (
+        "does not match a fresh sambamba or samtools index"
+        in verification["error"]["message"]
+    )
+    details = verification["result"]["details"]["verification"]
+    assert details["removable"] is False
+    assert Path(details["index"]["path"]).read_bytes() == other_index.read_bytes()
+    assert cram.is_file()
+
+
 def test_2005_changed_original_and_failed_verification_never_authorize_removal(
     tmp_path, alignment
 ):

@@ -37,9 +37,7 @@ def test_flow_markduplicates_windows_argv_uses_native_local_paths(monkeypatch):
     monkeypatch.setattr(backends, "run_pipeline", lambda *_a, **_k: None)
     for module in (backends, alignment_output):
         monkeypatch.setattr(module, "run_command", lambda cmd: commands.append(cmd))
-    monkeypatch.setattr(
-        alignment_output, "run_sam_index", lambda *_a, **_k: None, raising=False
-    )
+    monkeypatch.setattr(alignment_output, "run_sam_index", lambda *_a, **_k: None)
     setup = align._AlignSetup(
         "1", "256M", "R:/Results", "R:/ref.fa", "sample", "reads.fq"
     )
