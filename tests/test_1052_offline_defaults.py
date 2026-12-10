@@ -18,6 +18,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __file__ as cli_package_file
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
@@ -26,6 +27,11 @@ from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _reuse_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
 
 
 @pytest.fixture

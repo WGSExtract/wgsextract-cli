@@ -1295,7 +1295,7 @@
 "next.data.field.output-r2" = "FASTQ de sortie Lecture 2"  # i18n-source-hash:d3be1f9c
 "next.data.field.pacbio" = "Lectures PacBio HiFi"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Peinture chromosomique"  # i18n-source-hash:021785df
-"next.data.field.paint-help" = "Colorer aussi chaque segment de chaque chromosome selon son ascendance probable, par continent. Un BAM/CRAM ou un gVCF est lu via son FASTA diploïde, créé d’abord s’il manque."  # i18n-source-hash:561ec619
+"next.data.field.paint-help" = "Colorer aussi chaque segment de chaque chromosome selon son ascendance probable, par continent. Un BAM/CRAM ou un gVCF est lu via son FASTA diploïde, créé d’abord s’il manque. Un BAM/CRAM trop peu profond pour des appels diploïdes est lu directement."  # i18n-source-hash:374f116a
 "next.data.field.pairs" = "Tissu GTEx pour les paires"  # i18n-source-hash:b07f5f55
 "next.data.field.pairs-help" = "Utiliser les paires significatives GTEx de ce tissu au lieu des données SuSiE à cartographie fine."  # i18n-source-hash:5d7251c1
 "next.data.field.panel-audit-vcf-help" = "Un VCF, gVCF ou BCF annoté local."  # i18n-source-hash:700713df
