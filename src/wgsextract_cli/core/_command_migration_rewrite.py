@@ -33,6 +33,11 @@ _CHECKSUM_MANIFEST_NAME = "SHA256SUMS"
 _MAX_CHECKSUM_BYTES = 10 * 1024 * 1024
 _REMOTE_SCHEME_RX = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]+:/")
 _MAX_JSON_BYTES = 50 * 1024 * 1024
+_REPORT_COMMAND_SEPARATOR = ", then "
+_REPORT_RECOMMENDATION_TOKEN_RX = re.compile(
+    r"""(?<![^\s=])(?:"(?:\\.|[^"\\])*"|'[^']*')"""
+    rf"|(?P<separator>{re.escape(_REPORT_COMMAND_SEPARATOR)})(?=wgsextract )"
+)
 _SKIP_DIR_NAMES = frozenset(
     {
         ".git",
@@ -101,6 +106,25 @@ def _rewrite_command_prefix(
     return None
 
 
+def _rewrite_report_recommendation(
+    value: str, renamed_commands: Mapping[str, str]
+) -> str | None:
+    # Report builders join commands with ", then ". Consume quoted arguments
+    # as a unit so the same text inside a path does not start a new command.
+    segments = []
+    start = 0
+    for token in _REPORT_RECOMMENDATION_TOKEN_RX.finditer(value):
+        if token["separator"] is not None:
+            segments.append(value[start : token.start()])
+            start = token.end()
+    segments.append(value[start:])
+    rewritten = _REPORT_COMMAND_SEPARATOR.join(
+        _rewrite_command_prefix(segment, renamed_commands) or segment
+        for segment in segments
+    )
+    return rewritten if rewritten != value else None
+
+
 def _rewrite_report_sections(
     sections: object, renamed_commands: Mapping[str, str]
 ) -> bool:
@@ -131,7 +155,9 @@ def _rewrite_report_sections(
                 if (
                     isinstance(command, str)
                     and (
-                        rewritten := _rewrite_command_prefix(command, renamed_commands)
+                        rewritten := _rewrite_report_recommendation(
+                            command, renamed_commands
+                        )
                     )
                     is not None
                 ):
