@@ -1,9 +1,12 @@
+import type { Snippet } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { AncestryRun } from "../guided/ancestry-jobs.ts";
 import type { ConvertSubmission, JobStatus } from "../guided/convert-jobs.ts";
 import type { DnaSubmission } from "../guided/dna-test.ts";
 import type { FollowUp } from "../guided/verification.ts";
 import type { JobsApi } from "../jobs/api.ts";
+
+export type TaskHeading = Snippet<[title: string, description: string, actions?: Snippet]>;
 
 /** Guided-page work the app keeps across navigation, so a started run stays visible. */
 export function createGuidedState() {

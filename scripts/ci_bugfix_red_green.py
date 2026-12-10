@@ -27,14 +27,15 @@ if __package__ in {None, ""}:
 
 from scripts.ci_bugfix_policy import (  # noqa: E402
     EXEMPT_LABEL,
+    check_queued_bugfix,
     issues_phrase,
     live_decision,
 )
 from scripts.ci_bugfix_verdict import (  # noqa: E402
+    RECOVERY_HINT,
     PytestRunResult,
     RedGreenVerdict,
     evaluate_red_green,
-    no_product_change_verdict,
     no_python_tests_verdict,
     parse_junit,
 )
@@ -42,13 +43,15 @@ from scripts.ci_select_tests import select_tests  # noqa: E402
 from scripts.ci_test_dependencies import is_test_filename  # noqa: E402
 from scripts.maintainer_git import git_bytes, git_text  # noqa: E402
 
+# BUGFIX_REQUIRED_POLICY_V1: pr_ci.yml uses this marker to select trusted base
+# policy code after rollout. Keep it even if the policy's CLI changes.
 MAX_TARGETS = 50
 MAX_HELPER_MODULES = 5
 DEFAULT_TIMEOUT_SECONDS = 120.0
 # Assertion reds in other modules must still run when one module fails to import.
 PARENT_PYTEST_ARGS = ("--continue-on-collection-errors",)
 OID_RE = re.compile(r"^[0-9a-f]{40}$")
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def resolve_commit(repo: Path, ref: str) -> str:
@@ -102,7 +105,8 @@ def changed_tests_entries(
 
 def _diff_changed_lines(
     repo: Path, parent_sha: str, head_sha: str, rel_path: str
-) -> set[int]:
+) -> tuple[set[int], set[int]]:
+    """Return the removed parent lines and added head lines, respectively."""
     diff = git_text(
         "diff",
         "--no-color",
@@ -114,20 +118,20 @@ def _diff_changed_lines(
         rel_path,
         cwd=repo,
     )
-    changed: set[int] = set()
+    removed: set[int] = set()
+    added: set[int] = set()
     for line in diff.splitlines():
         match = HUNK_RE.match(line)
         if not match:
             continue
-        start = int(match.group(1))
-        count = int(match.group(2)) if match.group(2) is not None else 1
-        if count > 0:
-            changed.update(range(start, start + count))
-        else:
-            changed.add(max(start, 1))
-            if start > 0:
-                changed.add(start + 1)
-    return changed
+        old_start, old_count, new_start, new_count = match.groups()
+        for start, count, lines in (
+            (old_start, old_count, removed),
+            (new_start, new_count, added),
+        ):
+            first = int(start)
+            lines.update(range(first, first + int(count or "1")))
+    return removed, added
 
 
 def _node_span(node: ast.stmt) -> set[int]:
@@ -137,10 +141,38 @@ def _node_span(node: ast.stmt) -> set[int]:
     return set(range(start, end + 1))
 
 
+def _module_node_spans(
+    rel_path: str, tree: ast.Module
+) -> Iterator[tuple[str, set[int]]]:
+    for node in tree.body:
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ) and node.name.startswith("test_"):
+            yield f"{rel_path}::{node.name}", _node_span(node)
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            class_target = f"{rel_path}::{node.name}"
+            class_span = _node_span(node)
+            for item in node.body:
+                if isinstance(
+                    item, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and item.name.startswith("test_"):
+                    span = _node_span(item)
+                    class_span.difference_update(span)
+                    yield f"{class_target}::{item.name}", span
+            yield class_target, class_span
+        elif not isinstance(node, (ast.Import, ast.ImportFrom)):
+            # Module-level helpers and fixtures can affect any test in the module.
+            yield rel_path, _node_span(node)
+
+
 def touched_nodes_in_module(
-    rel_path: str, source: str, changed_lines: set[int] | None
+    rel_path: str,
+    source: str,
+    changed_lines: set[int] | None,
+    *,
+    deleted_targets: Sequence[str] = (),
 ) -> list[str]:
-    """Map changed line numbers in a pytest module to targeted node IDs."""
+    """Map changed lines and surviving targets touched only in the parent to node IDs."""
     if changed_lines is None:
         return [rel_path]
     try:
@@ -148,40 +180,18 @@ def touched_nodes_in_module(
         code_lines = _code_lines(source, tree)
     except (SyntaxError, tokenize.TokenError):
         return [rel_path]
-    selected: list[str] = []
-    for node in tree.body:
-        if isinstance(
-            node, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and node.name.startswith("test_"):
-            if _node_span(node) & changed_lines:
-                selected.append(f"{rel_path}::{node.name}")
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            class_span = _node_span(node)
-            if not (class_span & changed_lines):
-                continue
-            method_lines: set[int] = set()
-            touched_methods: list[str] = []
-            for item in node.body:
-                if isinstance(
-                    item, (ast.FunctionDef, ast.AsyncFunctionDef)
-                ) and item.name.startswith("test_"):
-                    span = _node_span(item)
-                    method_lines.update(span)
-                    if span & changed_lines:
-                        touched_methods.append(f"{rel_path}::{node.name}::{item.name}")
-            if (class_span - method_lines) & changed_lines:
-                selected.append(f"{rel_path}::{node.name}")
-            else:
-                selected.extend(touched_methods)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            continue
-        elif _node_span(node) & changed_lines & code_lines:
-            # A changed helper, fixture, parameter list or other module-level
-            # statement can strengthen any test in the module.
-            return [rel_path]
-    if selected:
-        return list(dict.fromkeys(selected))
-    return [rel_path]
+    changed_code = changed_lines & code_lines
+    # Parent-only test IDs must still exist in head, where pytest runs them.
+    deleted = set(deleted_targets)
+    selected: dict[str, None] = {}
+    if rel_path in deleted:
+        return [rel_path]
+    for target, span in _module_node_spans(rel_path, tree):
+        if target in deleted or span & changed_code:
+            selected[target] = None
+    if rel_path in selected:
+        return [rel_path]
+    return [target for target in selected if target.rpartition("::")[0] not in selected]
 
 
 def _code_lines(source: str, tree: ast.Module) -> set[int]:
@@ -208,12 +218,6 @@ def _code_lines(source: str, tree: ast.Module) -> set[int]:
     return lines
 
 
-def targets_widened(entries: Sequence[tuple[str, str]], targets: Sequence[str]) -> bool:
-    """Return whether a modified test module or a helper consumer runs whole."""
-    added = {rel_path for status, rel_path in entries if status == "A"}
-    return any("::" not in target and target not in added for target in targets)
-
-
 def select_changed_test_targets(
     repo: Path,
     parent_sha: str,
@@ -235,8 +239,22 @@ def select_changed_test_targets(
                 source = git_bytes("show", f"{head_sha}:{rel_path}", cwd=repo).decode(
                     "utf-8", errors="replace"
                 )
-                lines = _diff_changed_lines(repo, parent_sha, head_sha, rel_path)
-                targets.extend(touched_nodes_in_module(rel_path, source, lines))
+                removed, added = _diff_changed_lines(
+                    repo, parent_sha, head_sha, rel_path
+                )
+                deleted_targets: list[str] = []
+                if removed:
+                    parent_source = git_bytes(
+                        "show", f"{parent_sha}:{rel_path}", cwd=repo
+                    ).decode("utf-8", errors="replace")
+                    deleted_targets = touched_nodes_in_module(
+                        rel_path, parent_source, removed
+                    )
+                targets.extend(
+                    touched_nodes_in_module(
+                        rel_path, source, added, deleted_targets=deleted_targets
+                    )
+                )
         else:
             helper_paths.append(rel_path)
     if helper_paths:
@@ -383,18 +401,15 @@ def _is_clean_head(repo: Path, head_sha: str) -> bool:
     )
 
 
-def neutral_before_tests(
+def plan_changed_tests(
     repo: Path,
     parent_sha: str,
     head_sha: str,
     head_tree: Path,
     bug_issues: Sequence[int],
 ) -> tuple[list[tuple[str, str]], list[str], RedGreenVerdict | None]:
-    """Return changed `tests/` entries, pytest targets and any neutral verdict."""
+    """Return changed `tests/` entries, pytest targets and any early failure verdict."""
     paths = changed_paths(repo, parent_sha, head_sha)
-    neutral = no_product_change_verdict(paths)
-    if neutral is not None:
-        return [], [], neutral
     entries = changed_tests_entries(repo, parent_sha, head_sha)
     targets = select_changed_test_targets(
         repo, parent_sha, head_sha, head_tree, entries
@@ -453,12 +468,11 @@ def _run_verification_with_head(
     timeout: float,
     bug_issues: Sequence[int],
 ) -> RedGreenVerdict:
-    entries, targets, neutral = neutral_before_tests(
+    entries, targets, failure = plan_changed_tests(
         repo, parent_sha, head_sha, head_tree, bug_issues
     )
-    if neutral is not None:
-        return neutral
-    widened = targets_widened(entries, targets)
+    if failure is not None:
+        return failure
     head_run = run_pytest(
         head_tree,
         targets,
@@ -480,7 +494,6 @@ def _run_verification_with_head(
             targets=targets,
             parent_sha=parent_sha,
             bug_issues=bug_issues,
-            widened=widened,
         )
     with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
         overlay_test_changes(repo, parent_tree, head_sha, entries)
@@ -528,6 +541,15 @@ def _parse_bug_issues_arg(raw: str) -> list[int]:
     return list(parsed)
 
 
+def _report_verdict(verdict: RedGreenVerdict, summary: Path | None) -> int:
+    line = f"Bugfix red->green ({verdict.classification}): {verdict.summary}"
+    if not verdict.passed:
+        line = f"{line} {RECOVERY_HINT}"
+    print(line if verdict.passed else f"::error::{line}")
+    _append_summary(summary, line)
+    return 0 if verdict.passed else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -537,14 +559,14 @@ def main(argv: list[str] | None = None) -> int:
     classify_cmd.add_argument("--repository", required=True)
     classify_cmd.add_argument("--output", type=Path)
     classify_cmd.add_argument("--summary", type=Path)
+    classify_cmd.add_argument("--expect-policy")
+    classify_cmd.add_argument("--queue", action="store_true")
 
     preflight_cmd = subparsers.add_parser("preflight")
-    preflight_cmd.add_argument("--event", type=Path, required=True)
-    preflight_cmd.add_argument("--repository", required=True)
+    preflight_cmd.add_argument("--bug-issues", required=True)
     preflight_cmd.add_argument("--base", required=True)
     preflight_cmd.add_argument("--head", required=True)
     preflight_cmd.add_argument("--repo", type=Path, default=Path.cwd())
-    preflight_cmd.add_argument("--output", type=Path)
     preflight_cmd.add_argument("--summary", type=Path)
 
     verify_cmd = subparsers.add_parser("verify")
@@ -558,10 +580,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "classify":
-            decision = live_decision(args.event, args.repository)
+            decision = (
+                check_queued_bugfix(args.event, args.repository)
+                if args.queue
+                else live_decision(args.event, args.repository)
+            )
+            if decision.error:
+                raise ValueError(decision.error)
+            fingerprint = decision.fingerprint()
+            if args.expect_policy is not None and args.expect_policy != fingerprint:
+                raise ValueError(
+                    "Live bugfix policy changed during this run. Re-run all checks."
+                )
             _write_outputs(
                 args.output,
                 {
+                    "fingerprint": fingerprint,
                     "required": str(decision.required).lower(),
                     "status": decision.status,
                     "bug_issues": json.dumps(list(decision.bug_issues)),
@@ -586,55 +620,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "preflight":
-            decision = live_decision(args.event, args.repository)
-            if decision.status in {"skip-draft", "not-applicable", "exempt"}:
-                _write_outputs(
-                    args.output,
-                    {
-                        "run_tests": "false",
-                        "bug_issues": json.dumps(list(decision.bug_issues)),
-                    },
+            bug_issues = _parse_bug_issues_arg(args.bug_issues)
+            if not bug_issues:
+                raise ValueError(
+                    "Bugfix preflight requires the bug issue(s) from routing"
                 )
-                note = (
-                    f"Bugfix red->green: exempt ({decision.reason})"
-                    if decision.status == "exempt"
-                    else f"Bugfix red->green: skipped ({decision.status})"
-                )
-                print(note)
-                _append_summary(args.summary, note)
-                return 0
-            if decision.status == "error-missing-reason":
-                message = decision.error or "Missing no-regression-test reason."
-                print(f"::error::{message}")
-                _append_summary(args.summary, f"Bugfix red->green failed: {message}")
-                return 1
             repo = args.repo.resolve()
             head_sha = resolve_commit(repo, args.head)
             parent_sha = resolve_merge_base(repo, args.base, head_sha)
-            _entries, targets, neutral = neutral_before_tests(
-                repo, parent_sha, head_sha, repo, decision.bug_issues
+            _entries, targets, failure = plan_changed_tests(
+                repo, parent_sha, head_sha, repo, bug_issues
             )
-            if neutral is not None:
-                _write_outputs(
-                    args.output,
-                    {
-                        "run_tests": "false",
-                        "bug_issues": json.dumps(list(decision.bug_issues)),
-                    },
-                )
-                note = (
-                    f"Bugfix red->green ({neutral.classification}): {neutral.summary}"
-                )
-                print(note)
-                _append_summary(args.summary, note)
-                return 0
-            _write_outputs(
-                args.output,
-                {
-                    "run_tests": "true",
-                    "bug_issues": json.dumps(list(decision.bug_issues)),
-                },
-            )
+            if failure is not None:
+                return _report_verdict(failure, args.summary)
             print(f"Selected {len(targets)} changed test target(s):")
             for target in targets:
                 print(f"  - {target}")
@@ -648,12 +646,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout=args.timeout,
             bug_issues=bug_issues,
         )
-        prefix = "" if verdict.passed else "::error::"
-        line = f"Bugfix red->green ({verdict.classification}): {verdict.summary}"
-        print(f"{prefix}{line}")
-        _append_summary(args.summary, line)
-        return 0 if verdict.passed else 1
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        return _report_verdict(verdict, args.summary)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"::error::Bugfix red->green check error: {exc}", file=sys.stderr)
         return 1
 

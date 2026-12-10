@@ -20,6 +20,7 @@ for exact-head gates, local checks and hosted fallback.
 2. Read PR state, checks and review threads. Fix valid feedback and proven CI
    failures in one scoped, locally validated batch. Stop for out-of-scope
    design decisions, unavailable credentials or persistent infrastructure failures.
+   Agents never apply or remove `no-regression-test`; post the reason on the PR and wait for the owner.
 3. Use GitHub GraphQL for thread IDs and resolution. Before resolving a thread,
    verify that its fix is on the remote head or reply directly with
    `(AI): Reason: <concise factual explanation>` for declining the change.

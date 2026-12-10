@@ -12,15 +12,19 @@ import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes
 import { partOps, taskSearchText, toolForOp, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
 import { catalog } from "../src/tools/catalog.ts";
-import { scoresOp } from "../src/tools/recipes.ts";
+import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
+import type { FieldSchema } from "../src/tools/schema.ts";
+import { conversions } from "../src/guided/convert.ts";
 
 const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
 
-function apiOps(): string[] {
-  const context: { WGSMSchema?: { ops: Record<string, unknown> } } = {};
+function apiSchema() {
+  const context: {
+    WGSMSchema?: { ops: Record<string, { fields: Record<string, FieldSchema>; required: string[] }> };
+  } = {};
   vm.runInNewContext(readFileSync(new URL("../dev-mock/shared/data/api-schema.js", import.meta.url), "utf8"), context);
   assert.ok(context.WGSMSchema?.ops, "api-schema.js must define WGSMSchema.ops");
-  return Object.keys(context.WGSMSchema.ops);
+  return context.WGSMSchema.ops;
 }
 
 function file(overrides: Partial<GenomeFile> & Pick<GenomeFile, "id" | "tag">): GenomeFile {
@@ -46,11 +50,40 @@ test("#2301: nothing is command-line only; every API operation has a task or its
   // A generator of small fake genomes for tests, not a person's task.
   const developerOnly = new Set(["qc/fake-data"]);
   const reachable = new Set(tasks.flatMap((task) => task.parts.flatMap(partOps)));
-  const missing = apiOps().filter(
+  const missing = Object.keys(apiSchema()).filter(
     (op) => !reachable.has(op) && !ownPage.test(op) && !callerMatrix.has(op) && !developerOnly.has(op)
   );
   assert.deepEqual(missing, []);
   assert.ok(entrySlugs.has("call-variants"), "the bcftools callers run from Find variants");
+});
+
+test("#2301: the full forms for the graduated guided tasks keep every task field", () => {
+  const api = apiSchema();
+  const guidedTasks = tasks.filter(({ page }) => page !== "tools");
+  const forms = new Map(
+    guidedTasks.flatMap(({ parts }) => parts.flatMap((part) => partOps(part).map((op) => [op, part.tool] as const)))
+  );
+  // Sort/index and read sampling also have full forms on their own tasks.
+  for (const { op } of conversions) {
+    const tool = toolForOp(op);
+    assert.ok(tool && taskForTool(tool.slug, op), `${op} needs a full form`);
+    forms.set(op, tool.slug);
+  }
+
+  // Connectivity is app policy, not a task parameter. Public-data prompts handle downloads separately.
+  const appManaged = new Set(["network", "allow_large_download", "download"]);
+  for (const [op, slug] of forms) {
+    const entry = api[op];
+    assert.ok(entry, `missing mock schema for ${op}`);
+    const fields = resolveRows({ properties: entry.fields, required: entry.required }, recipeFor(op, slug), op);
+    assert.deepEqual(
+      fields.map(({ name }) => name).sort(),
+      Object.keys(entry.fields)
+        .filter((name) => !appManaged.has(name))
+        .sort(),
+      `${op}: a task option was lost from the full form`
+    );
+  }
 });
 
 test("#2301: expert actions and capabilities that were CLI-only have tasks", () => {

@@ -393,89 +393,88 @@ test("#2187: pre-switch queued save lands in bundle A while held post-commit sav
   assert.equal(state.bundleStateStale, false, "local switch commit 412 does not mark external stale banner");
 });
 
-for (const releaseTiming of ["after-load-fails", "during-load"]) {
-  test(`#2187: failed bundle load preserves held and queued edits (${releaseTiming})`, async (t) => {
-    resetState();
-    state.networkSettings = { ...state.networkSettings, consent: "accepted" };
-    state.bundleRootPath = "/bundle-a";
-    state.sourceRootPath = "/bundle-a";
-    state.bundleGeneration = 0;
-    state.activePageID = "home";
-    state.fieldValues = { sample: "old-1" };
+test("#2187: Classic state save queue drops edits after a committed switch and preserves them after failure", async (t) => {
+  const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
+  let fetch;
+  t.mock.method(globalThis, "fetch", (...args) => fetch(...args));
 
-    const { persistBundleState, persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
-    const { loadBundleFromPicker } = await import("../dist/web/src/client/bundle-loading.js");
-    const firstSave = Promise.withResolvers();
-    const releaseFirstSave = Promise.withResolvers();
-    const loadStarted = Promise.withResolvers();
-    const releaseLoad = Promise.withResolvers();
-    const committedSamples = [];
-    const saved = { sectionExpansion: {} };
-    let transitionSection;
-    let loadInFlight = false;
-    let sentDuringLoad = false;
+  for (const outcome of ["commit", "failure"]) {
+    await exploreSchedules(({ hold }) => {
+      resetState();
+      state.networkSettings = { ...state.networkSettings, consent: "accepted" };
+      state.bundleRootPath = "/bundle-a";
+      state.activePageID = "home";
+      const firstSent = Promise.withResolvers();
+      const secondQueued = Promise.withResolvers();
+      const loadStarted = Promise.withResolvers();
+      const committedSamples = [];
+      const samplesSentAfterCommit = [];
+      const savedSections = {};
+      let serverGeneration = 0;
+      let transitionSection;
 
-    t.mock.method(globalThis, "fetch", async (url, init) => {
-      const body = init?.body ? JSON.parse(init.body) : {};
-      if (url === "/api/path/pick") {
-        return Response.json({ path: "/broken-bundle" });
-      }
-      if (url === "/api/bundle/load") {
-        loadInFlight = true;
-        transitionSection = persistSectionExpansion({ "settings/options": true });
-        loadStarted.resolve();
-        await releaseLoad.promise;
-        loadInFlight = false;
-        return Response.json({ error: "Invalid bundle manifest." }, { status: 400 });
-      }
-      assert.equal(url, "/api/state/save");
-      assert.equal(body.bundleGeneration, 0);
-      if (body.state.fieldValues?.sample === "old-1") {
-        firstSave.resolve();
-        await releaseFirstSave.promise;
-      } else if (loadInFlight) {
-        sentDuringLoad = true;
-      }
-      if (body.state.sectionExpansion) {
-        Object.assign(saved.sectionExpansion, body.state.sectionExpansion);
-      } else {
-        Object.assign(saved, body.state);
-        committedSamples.push(body.state.fieldValues?.sample);
-      }
-      return Response.json(saved);
+      fetch = async (url, init) => {
+        if (url === "/api/path/pick") return Response.json({ path: "/bundle-b" });
+        if (url === "/api/bundle/load") {
+          if (outcome === "failure") transitionSection = persistSectionExpansion({ "settings/options": true });
+          loadStarted.resolve();
+          await hold(`load:${outcome}`);
+          if (outcome === "failure") return Response.json({ error: "Invalid bundle manifest." }, { status: 400 });
+          serverGeneration = 1;
+          return Response.json({ bundleRootPath: "/bundle-b", bundleGeneration: serverGeneration });
+        }
+        assert.equal(url, "/api/state/save");
+        const { state: patch, bundleGeneration } = JSON.parse(init.body);
+        const sample = patch.fieldValues?.sample;
+        if (serverGeneration === 1) samplesSentAfterCommit.push(sample);
+        if (sample === "old-1") {
+          firstSent.resolve();
+          await loadStarted.promise;
+          await hold("old-1:reply");
+        }
+        if (bundleGeneration !== serverGeneration) {
+          return Response.json({ error: "bundleStateStale", code: "stale_bundle_generation" }, { status: 412 });
+        }
+        if (sample) committedSamples.push(sample);
+        Object.assign(savedSections, patch.sectionExpansion);
+        return Response.json({});
+      };
+      return {
+        operations: {
+          save: async () => {
+            state.fieldValues = { sample: "old-1" };
+            const first = persistBundleState();
+            await firstSent.promise;
+            state.fieldValues = { sample: "old-2" };
+            const second = persistBundleState();
+            // Start the switch only once A has an in-flight save and a queued successor.
+            secondQueued.resolve();
+            await Promise.all([first, second]);
+          },
+          replace: async () => {
+            await secondQueued.promise;
+            await loadBundleFromPicker(async () => {
+              state.bundleRootPath = "/bundle-b";
+              state.bundleGeneration = serverGeneration;
+            });
+            await transitionSection;
+          },
+        },
+        check(outcomes, trace) {
+          for (const { status, reason } of Object.values(outcomes)) assert.equal(status, "fulfilled", reason?.stack);
+          assert.deepEqual(samplesSentAfterCommit, [], "queued old state must not be sent after commit, even if the server would reject it");
+          const oldReplyFirst = trace.indexOf("old-1:reply") < trace.indexOf(`load:${outcome}`);
+          const expectedSamples = outcome === "failure" || oldReplyFirst ? ["old-1", "old-2"] : [];
+          assert.deepEqual(committedSamples, expectedSamples);
+          assert.deepEqual(savedSections, outcome === "failure" ? { "settings/options": true } : {});
+          assert.equal(state.bundleGeneration, outcome === "failure" ? 0 : 1);
+          assert.equal(state.bundleRootPath, outcome === "failure" ? "/bundle-a" : "/bundle-b");
+        },
+      };
     });
-
-    const heldSave = persistBundleState();
-    await firstSave.promise;
-    state.fieldValues = { sample: "old-2" };
-    const queuedSave = persistBundleState();
-
-    const loadAttempt = loadBundleFromPicker(async () => {
-      throw new Error("bootstrap must not run after a failed bundle load");
-    });
-    await loadStarted.promise;
-
-    if (releaseTiming === "during-load") {
-      releaseFirstSave.resolve();
-      await heldSave;
-      await queuedSave;
-      assert.equal(sentDuringLoad, true, "queued pre-switch saves continue sending to bundle A while /api/bundle/load prepares");
-      releaseLoad.resolve();
-      await loadAttempt;
-    } else {
-      releaseLoad.resolve();
-      await loadAttempt;
-      releaseFirstSave.resolve();
-    }
-
-    await Promise.all([heldSave, queuedSave, transitionSection]);
-    assert.deepEqual(committedSamples, ["old-1", "old-2"]);
-    assert.deepEqual(saved.fieldValues, { sample: "old-2" });
-    assert.deepEqual(saved.sectionExpansion, { "settings/options": true });
-    assert.equal(state.bundleGeneration, 0);
-    assert.equal(state.bundleRootPath, "/bundle-a");
-  });
-}
+  }
+});
 
 test("#2187: non-stale state save errors still reject without poisoning later saves", async (t) => {
   resetState();

@@ -6,8 +6,9 @@ output folder has at most one running writer. #2232's desktop restart gate
 process exit) is covered by gui/app/tests, not modeled here.
 
 Lifecycle: released workers end once; cancellation never queues a finished job.
-Restart interrupts active jobs without replaying them; a process kill recovers
-admitted work as interrupted and does not change already durable terminal jobs.
+Restart interrupts active jobs without replaying them. A process kill on
+opposite sides of terminal record replacement distinguishes an in-memory
+completion from a durable terminal job, even before SQLite is updated.
 
 History (#2213): list and detail agree at request boundaries. Active entries
 cannot be removed (even via a mixed bulk request); terminal entries disappear
@@ -17,16 +18,19 @@ and interrupted attempts survive, but unpinned terminal history can be dropped.
 
 This models sequential HTTP actions with a controllable worker, not overlapping
 requests. Keep the targeted startup/retention/history-delete tests for directory
-ownership during blocked admission, terminal-save timeout, crashes during
-retirement, and coverage-index fallback after removing a newer receipt.
+ownership during blocked admission, terminal-save timeout, and coverage-index fallback after removing a newer receipt.
+Crash cuts cover terminal record replacement and the single-record retirement
+rename; this is not a proof of multi-file or power-loss atomicity.
 """
 
-import os
-import subprocess
+import multiprocessing
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, ClassVar
@@ -52,14 +56,16 @@ SLOT = st.integers(0, 2)
 FOLDER = st.integers(0, 1)
 PROFILES = {
     "ci": settings(
-        max_examples=8,
-        stateful_step_count=9,
+        # Windows starts a fresh interpreter on every spawn; retain a smoke
+        # budget there and exercise the crash cuts on the POSIX test lanes.
+        max_examples=2 if sys.platform == "win32" else 4,
+        stateful_step_count=8 if sys.platform == "win32" else 9,
         deadline=None,
         derandomize=True,
         database=None,
     ),
     "long": settings(
-        max_examples=160, stateful_step_count=12, deadline=None, database=None
+        max_examples=10_000, stateful_step_count=12, deadline=None, database=None
     ),
 }
 
@@ -82,17 +88,19 @@ class Attempt:
     folder: int
     status: str
     output: Path | None = None
+    terminal_view: dict[str, Any] | None = None
 
 
 class JobServerModel(RuleBasedStateMachine):
     parent: ClassVar[Path]
+    context: ClassVar[multiprocessing.context.BaseContext]
 
     def __init__(self) -> None:
         super().__init__()
         self.directory = TemporaryDirectory(dir=self.parent)
         self.root = Path(self.directory.name)
         self.jobs = self.root / "state" / "jobs"
-        self.env = {**os.environ, **isolated_home_env(self.root / "home")}
+        self.env = isolated_home_env(self.root / "home")
         (self.root / "config.toml").write_text(
             state_directory_setting(self.root), encoding="utf-8"
         )
@@ -105,7 +113,8 @@ class JobServerModel(RuleBasedStateMachine):
         self.outputs: set[Path] = set()
         self.seed = 0
         self.generation = 0
-        self.process: subprocess.Popen[bytes] | None = None
+        self.process: BaseProcess | None = None
+        self.control: Connection | None = None
         try:
             self.start()
         except BaseException:
@@ -114,57 +123,40 @@ class JobServerModel(RuleBasedStateMachine):
 
     def start(self, *, prune: bool = False) -> None:
         self.generation += 1
-        ready = self.root / f"ready-{self.generation}"
-        stderr = self.root / "server-stderr"
-        if (process := self.process) is None:
-            assert not prune
-            with stderr.open("ab") as log:
-                process = self.process = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "-m",
-                        job_server_model_runner.__name__,
-                        "server",
-                        str(self.root),
-                        str(self.generation),
-                    ],
-                    env=self.env,
-                    stdin=subprocess.PIPE,
-                    stderr=log,
+        if self.process is None:
+            self.control, child = self.context.Pipe()
+            with child:
+                process = self.context.Process(
+                    target=job_server_model_runner.serve,
+                    args=(self.root, self.env, child),
                 )
-        else:
-            # Graceful restart closes the listener and manager, then reopens the
-            # store in the same child interpreter to avoid repeated imports.
-            assert process.stdin is not None
-            process.stdin.write(b"prune\n" if prune else b"keep\n")
-            process.stdin.flush()
-        eventually(
-            lambda: ready.is_file() or process.poll() is not None,
-            lambda: (
-                "job server did not become ready: " + stderr.read_text(encoding="utf-8")
-            ),
-        )
-        assert ready.is_file(), stderr.read_text(encoding="utf-8")
-        self.client = Client(ready.read_text(encoding="utf-8"))
+                process.start()
+                self.process = process
+        assert self.control is not None
+        self.control.send((self.generation, prune))
+        assert self.control.poll(10), "job server did not become ready"
+        self.client = Client(self.control.recv())
 
     def stop(self, *, crash: bool = False) -> None:
         if (process := self.process) is None:
             return
-        assert process.stdin is not None
+        assert self.control is not None
         try:
             if crash:
                 process.kill()
-            process.stdin.close()
-            code = process.wait(10)
+            elif process.is_alive():
+                self.control.send(None)
+            process.join(10)
+            assert process.exitcode is not None, "job server did not exit"
             if not crash:
-                assert code == 0, (self.root / "server-stderr").read_text(
-                    encoding="utf-8"
-                )
+                assert process.exitcode == 0
         finally:
-            if process.poll() is None:
+            if process.is_alive():
                 process.kill()
-                process.wait(10)
-            self.process = None
+                process.join(10)
+            process.close()
+            self.control.close()
+            self.process = self.control = None
 
     def teardown(self) -> None:
         try:
@@ -209,7 +201,7 @@ class JobServerModel(RuleBasedStateMachine):
             event(f"admitted {expected} job")
 
     def finish(self, slot: int, status: str) -> None:
-        code, body = self.request("GET", f"/jobs/{job_id(slot)}?wait=5")
+        code, body = self.request("GET", f"/jobs/{job_id(slot)}?wait=5&full=1")
         assert (code, body["status"]) == (200, status)
         attempt = self.attempts[slot]
         if attempt.status == "queued":
@@ -226,6 +218,7 @@ class JobServerModel(RuleBasedStateMachine):
             else None
         )
         attempt.status = status
+        attempt.terminal_view = body
 
     @rule(slot=SLOT)
     def cancel(self, slot: int) -> None:
@@ -314,14 +307,18 @@ class JobServerModel(RuleBasedStateMachine):
     def restart(self, crash: bool) -> None:
         event("abrupt restart" if crash else "graceful restart")
         if crash:
-            terminal = sum(
-                attempt.status not in ACTIVE for attempt in self.attempts.values()
-            )
-            eventually(
-                lambda: self.request("GET", "/job-history")[1]["jobs"] == terminal,
-                lambda: "terminal records did not become durable before the crash",
-            )
+            self.wait_for_durable_history()
             self.stop(crash=True)
+        self.recover()
+
+    def wait_for_durable_history(self) -> None:
+        terminal = sum(a.status not in ACTIVE for a in self.attempts.values())
+        eventually(
+            lambda: self.request("GET", "/job-history")[1]["jobs"] == terminal,
+            lambda: "terminal records did not become durable before the crash",
+        )
+
+    def recover(self) -> None:
         for attempt in self.attempts.values():
             if attempt.status in ACTIVE:
                 # After a crash the old worker may still read its request and
@@ -331,6 +328,95 @@ class JobServerModel(RuleBasedStateMachine):
                 )
                 attempt.status = "interrupted"
         self.start()
+
+    def kill_at_cut(self, trigger: Path) -> None:
+        ready = self.root / "crash-ready"
+        try:
+            eventually(ready.is_file, lambda: f"did not reach {trigger.name}")
+        finally:
+            self.stop(crash=True)
+            ready.unlink(missing_ok=True)
+            trigger.unlink()
+
+    @precondition(
+        lambda self: any(a.status == "running" for a in self.attempts.values())
+    )
+    @rule(data=st.data(), committed=st.booleans())
+    def crash_during_terminal_save(self, data: st.DataObject, committed: bool) -> None:
+        slot = data.draw(
+            st.sampled_from(
+                [i for i, a in self.attempts.items() if a.status == "running"]
+            ),
+            label="running slot",
+        )
+        self.wait_for_durable_history()
+        attempt = self.attempts[slot]
+        # The running record is already durable when the worker reads its request.
+        eventually(
+            lambda: any(self.root.glob(f"launch-{attempt.seed}-{self.generation}-*")),
+            lambda: "worker did not receive its request",
+        )
+        trigger = (
+            self.root
+            / f"crash-{'after' if committed else 'before'}-save-{job_id(slot)}"
+        )
+        trigger.touch()
+        try:
+            (self.root / f"finish-{attempt.seed}").write_text(
+                "output", encoding="utf-8"
+            )
+            self.finish(slot, "succeeded")
+        finally:
+            self.kill_at_cut(trigger)
+        output = self.folders[attempt.folder] / f"output-{attempt.seed}.txt"
+        self.outputs.add(output)
+        if committed:
+            attempt.output = output
+        else:
+            # Visible completion is not durable yet. Startup reads the running record.
+            attempt.status = "running"
+            attempt.terminal_view = None
+        self.recover()
+        event(
+            "crashed after terminal replace"
+            if committed
+            else "crashed before terminal replace"
+        )
+
+    @precondition(
+        lambda self: any(a.status not in ACTIVE for a in self.attempts.values())
+    )
+    @rule(data=st.data(), lock_log=st.booleans())
+    def crash_during_retirement(self, data: st.DataObject, lock_log: bool) -> None:
+        slot = data.draw(
+            st.sampled_from(
+                [i for i, a in self.attempts.items() if a.status not in ACTIVE]
+            ),
+            label="finished slot",
+        )
+        jid = job_id(slot)
+        self.wait_for_durable_history()
+        lock_log = lock_log and (self.jobs / f"{jid}.log").is_file()
+        if lock_log:
+            (self.root / f"locked-{jid}").touch()
+        trigger = self.root / f"crash-retire-{jid}"
+        trigger.touch()
+        with ThreadPoolExecutor(max_workers=1) as requests:
+            pending = requests.submit(self.request, "DELETE", f"/job-history/{jid}")
+            self.kill_at_cut(trigger)
+            with pytest.raises(ConnectionError):
+                pending.result(timeout=5)
+        del self.attempts[slot]
+        if lock_log:
+            self.retired.add(slot)
+        self.recover()
+        self.agrees_with_server()
+        self.submit(slot, folder=0, allowed=True)
+        event(
+            "crashed after retirement rename with locked log"
+            if lock_log
+            else "crashed after retirement rename"
+        )
 
     @precondition(
         lambda self: (
@@ -370,8 +456,20 @@ class JobServerModel(RuleBasedStateMachine):
                 assert self.request("GET", f"/jobs/{jid}")[0] == 404, jid
             else:
                 assert record.is_file()
-                code, body = self.request("GET", f"/jobs/{jid}")
-                assert (code, body["status"]) == (200, attempt.status)
+                code, body = self.request("GET", f"/jobs/{jid}?full=1")
+                assert (code, body["status"], body["params"]["seed"]) == (
+                    200,
+                    attempt.status,
+                    attempt.seed,
+                )
+                if attempt.status not in ACTIVE:
+                    assert body.get("finished")
+                    # These fields describe the attempt, not an in-memory queue
+                    # or a freshly reconstructed event stream.
+                    if attempt.terminal_view is None:
+                        attempt.terminal_view = body
+                    for key in ("started", "finished", "exit_code", "error", "result"):
+                        assert body.get(key) == attempt.terminal_view.get(key), key
                 if attempt.output is not None:
                     assert any(
                         Path(output["path"]) == attempt.output
@@ -395,6 +493,12 @@ def job_server_model_profile(
     tmp_path_factory: pytest.TempPathFactory, pytestconfig: pytest.Config
 ) -> None:
     JobServerModel.parent = tmp_path_factory.mktemp("job-server-model")
+    # Preload once in a clean process, not by forking pytest with its threads.
+    if sys.platform == "win32":
+        JobServerModel.context = multiprocessing.get_context("spawn")
+    else:
+        multiprocessing.set_forkserver_preload(["tests.server_helpers"])
+        JobServerModel.context = multiprocessing.get_context("forkserver")
     TestJobServerModel.settings = PROFILES[
         pytestconfig.getoption("--job-server-model-profile")
     ]
