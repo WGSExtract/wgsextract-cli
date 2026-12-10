@@ -299,7 +299,7 @@ def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
 
 
 def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
-    """Resolve installed ancestry and PGS assets for exact-file cloud approval."""
+    """Resolve the ancestry and PGS reference files an analysis may read."""
     if isinstance(params, AncestryAdmixtureParams):
         return _ancestry_reference_files(params)
     if isinstance(params, HealthPgsParams):

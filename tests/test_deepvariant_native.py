@@ -12,6 +12,7 @@ import pytest
 
 from tests.disk_volumes import GIB
 from tests.fakes.gpu import set_gpus
+from tests.fakes.in_process_dv import real_dv_subprocess
 from tests.fakes.parabricks import FakeParabricks
 from tests.fakes.pixi import FakePixi
 from tests.htslib_helpers import (
@@ -242,6 +243,7 @@ def test_wgse_deepvariant_gets_a_selection_as_one_bed_of_its_intervals_647(
     assert (mac_native.out / "deepvariant.vcf.gz").exists()
 
 
+@real_dv_subprocess
 def test_wgse_deepvariant_calls_a_selection_too_big_for_a_command_line_647(
     mac_native,
 ):

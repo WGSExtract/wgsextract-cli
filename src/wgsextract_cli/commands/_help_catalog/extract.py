@@ -39,6 +39,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract extract custom --input sample.cram --region chr17:43044295-43125483",
         "wgsextract extract custom --input sample.cram --gene BRCA1",
     ),
+    "extract hirisplex-s": _h(
+        "{name}_hirisplex-s.csv (41 allele counts; no sample name or path).",
+        "wgsextract extract hirisplex-s --input sample.vcf.gz",
+    ),
     "extract region": _h(
         "Per chosen format: <input stem>_mtDNA|Y|Y_MT|autosomes_X.bam (+ .bai), "
         "<input stem>_MT|Y|Y_MT|autosomes_X.vcf.gz (+ .tbi) and .fasta.",

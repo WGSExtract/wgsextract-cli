@@ -1295,7 +1295,7 @@
 "next.data.field.output-r2" = "Read-2-Ausgabe-FASTQ"  # i18n-source-hash:d3be1f9c
 "next.data.field.pacbio" = "PacBio-HiFi-Reads"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Chromosomen-Painting"  # i18n-source-hash:021785df
-"next.data.field.paint-help" = "Zusätzlich jeden Abschnitt jedes Chromosoms nach seiner wahrscheinlichen Herkunft färben, nach Kontinent. Eine BAM/CRAM- oder gVCF-Datei wird über ihr diploides FASTA gelesen, das bei Bedarf zuerst erstellt wird."  # i18n-source-hash:561ec619
+"next.data.field.paint-help" = "Zusätzlich jeden Abschnitt jedes Chromosoms nach seiner wahrscheinlichen Herkunft färben, nach Kontinent. Eine BAM/CRAM- oder gVCF-Datei wird über ihr diploides FASTA gelesen, das bei Bedarf zuerst erstellt wird. Eine BAM/CRAM-Datei mit zu geringer Tiefe für diploide Aufrufe wird direkt gelesen."  # i18n-source-hash:374f116a
 "next.data.field.pairs" = "GTEx-Gewebe für Paare"  # i18n-source-hash:b07f5f55
 "next.data.field.pairs-help" = "Die signifikanten GTEx-Paare dieses Gewebes statt der fein kartierten SuSiE-Daten verwenden."  # i18n-source-hash:5d7251c1
 "next.data.field.panel-audit-vcf-help" = "Ein lokales annotiertes VCF, gVCF oder BCF."  # i18n-source-hash:700713df
@@ -2344,6 +2344,8 @@
 "next.guided.convert.detail.same-aligned-reads-in-a-compact" = "Gleich ausgerichtetes Lesen in einem kompakten Format. Erforderlich ist die genaue Referenz zum Öffnen."  # i18n-source-hash:0795d93e
 "next.guided.convert.personTitle" = "%{kind} von %{person} konvertieren"  # i18n-source-hash:50f36268
 "next.guided.dna.personTitle" = "Microarray-Dateien für %{person}"  # i18n-source-hash:fb3ffadb
+"next.guided.hirisplex.minReads" = "Mindestzahl an Reads pro Marker"  # i18n-source-hash:a2c6a2bc
+"next.guided.hirisplex.minReadsHelp" = "Die Vorgabe ist 10. Mit 0 schalten Sie die Mindestgrenze aus."  # i18n-source-hash:38056ab1
 "next.intake.addItems.one" = "%{count} Eintrag hinzufügen"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "%{count} Einträge hinzufügen"  # i18n-source-hash:a8c5a832
 "next.intake.addItemsFor" = "%{items} (%{people})"  # i18n-source-hash:e4762923
@@ -4816,6 +4818,7 @@
 "next.tasks.health.body" = "These tasks look for health-related findings and how genes may affect medicines. Results can be wrong or incomplete, and some can be upsetting. Talk to a doctor or genetic counsellor before acting on anything you find."  # i18n-ignore English until #2301 phase 3
 "next.tasks.health.once" = "You only need to confirm this once."  # i18n-ignore English until #2301 phase 3
 "next.tasks.health.title" = "Health tasks are for research, not diagnosis"  # i18n-ignore English until #2301 phase 3
+"next.tasks.hirisplex.name" = "Augen-, Haar- und Hautfarbe (HIrisPlex-S)"  # i18n-source-hash:d04c6604
 "next.tasks.impute.about" = "Phase a VCF, or impute genotypes the sequencing didn’t read."  # i18n-ignore English until #2301 phase 3
 "next.tasks.impute.name" = "Fill in missing genotypes"  # i18n-ignore English until #2301 phase 3
 "next.tasks.intro" = "Everything WGS Extract can do, grouped by what you want to achieve. Search also finds Classic page names."  # i18n-ignore English until #2301 phase 3

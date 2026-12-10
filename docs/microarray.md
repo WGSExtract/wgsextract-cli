@@ -5,6 +5,9 @@ Start with `wgsextract help microarray` for options and examples; use
 `--help-all` for advanced controls. These are selected markers, not a complete
 genome or a clinical test.
 
+To use a microarray file with Erasmus MC's third-party eye, hair and skin
+colour calculator, see the [HIrisPlex-S CSV export](hirisplex-s.md).
+
 ## Formats and chip identification
 
 Supported vendors include 23andMe, AncestryDNA, FTDNA (including separate

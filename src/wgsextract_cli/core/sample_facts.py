@@ -98,7 +98,8 @@ FACTS: dict[str, FactSpec] = {
             "Shares of the 7 continental HGDP+1KG reference components "
             "(ancestry admixture; reference proportions, not ethnicity).",
             # 3: #1900 does not store per-person facts for a shared VCF.
-            version=3,
+            # 4: shallow reads' shares use the sample's own error rate (#2257).
+            version=4,
         ),
     )
 }

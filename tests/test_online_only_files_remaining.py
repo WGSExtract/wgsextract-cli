@@ -15,8 +15,11 @@ from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _CloudStatKey,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
@@ -107,11 +110,11 @@ def test_2253_viewer_region_skips_online_only_cytobands_and_genes(
     _patch_cloud_stats(
         monkeypatch,
         {
-            cyto.stat().st_ino: (
+            _cloud_stat_key(cyto.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
-            genes.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+            _cloud_stat_key(genes.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
         },
     )
     chrom_len = 248_956_422
@@ -171,7 +174,7 @@ def test_2253_vcf_reference_skips_online_only_fasta_and_retains_local_fallback(
     _patch_cloud_stats(
         monkeypatch,
         {
-            online_fa.stat().st_ino: (
+            _cloud_stat_key(online_fa.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
@@ -252,7 +255,7 @@ def test_2253_vcf_reference_skips_online_only_dbsnp_sqlite(
 
     _patch_cloud_stats(
         monkeypatch,
-        {db_path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        {_cloud_stat_key(db_path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {db_path})
 
@@ -320,7 +323,7 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
         _patch_cloud_stats(
             mp,
             {
-                fasta.stat().st_ino: (
+                _cloud_stat_key(fasta.stat()): (
                     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                     _CLOUD_REPARSE_TAG,
                 )
@@ -337,7 +340,13 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
     # 2. Local FASTA with online-only .download.json manifest: must NOT read manifest.
     with monkeypatch.context() as mp:
         _patch_cloud_stats(
-            mp, {manifest.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+            mp,
+            {
+                _cloud_stat_key(manifest.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
         )
         attempts = _forbid_reads(mp, {manifest})
         assert module.resolve_reference(str(bam), str(config)) == {
@@ -354,7 +363,13 @@ def test_2253_viewer_reference_defers_manifest_verification_until_available(
 
     with monkeypatch.context() as mp:
         _patch_cloud_stats(
-            mp, {fasta.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+            mp,
+            {
+                _cloud_stat_key(fasta.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
         )
         with pytest.raises(WGSExtractError, match="does not match the SHA-256"):
             module.resolve_reference(
@@ -388,7 +403,7 @@ def test_2253_bam_to_cram_blocks_metadata_resolved_online_only_fasta(
     _patch_cloud_stats(
         monkeypatch,
         {
-            fasta.stat().st_ino: (
+            _cloud_stat_key(fasta.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
@@ -458,7 +473,7 @@ def test_2253_library_sex_excludes_online_only_cram_ur_reference(
     _patch_cloud_stats(
         monkeypatch,
         {
-            ref.stat().st_ino: (
+            _cloud_stat_key(ref.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
@@ -549,7 +564,7 @@ def test_2253_preflight_does_not_open_online_only_fa_gz_before_warning(
     _patch_cloud_stats(
         monkeypatch,
         {
-            ref_gz.stat().st_ino: (
+            _cloud_stat_key(ref_gz.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
@@ -606,14 +621,13 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
 
     _patch_cloud_stats(
         monkeypatch,
-        {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
 
     # 1. Without allow_online_only, read_fai_lengths does NOT open the online-only .fai.
-    with monkeypatch.context() as mp:
-        attempts = _forbid_reads(mp, {fai})
+    with record_consent_access() as access:
         assert read_fai_lengths(fasta) == {}
-        assert attempts == []
+    access.assert_disclosed()
 
     # 2. With the .fai approved in ExecutionContext, read_fai_lengths and
     # validate_calling_reference succeed on the local FASTA + online-only .fai.
@@ -701,19 +715,11 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
         lambda *_a, **_kw: None,
     )
 
-    out_buf = io.StringIO()
-    exit_code = server_worker._run(
-        {
-            "op": "bam/to-cram",
-            "params": {},
-            "config": str(tmp_path / "config.toml"),
-            "allowed": [str(tmp_path)],
-            "approved_online_only": sorted(approved),
-        },
-        io.StringIO(""),
-        out_buf,
-    )
+    with record_consent_access() as access:
+        exit_code = server_worker._run(worker_req, io.StringIO(""), io.StringIO())
     assert exit_code == 0
+    access.assert_disclosed(paths=submission.online_only)
+    assert access.opened_paths == {fai.resolve()}
     assert observed == {
         "approved_online_only": approved,
         "lengths": {"chr1": 248956422},
@@ -751,11 +757,14 @@ def test_2253_ancestry_roh_online_only_af_file_gets_preflight_warning_and_dedup(
     _patch_cloud_stats(
         monkeypatch,
         {
-            af_file.stat().st_ino: (
+            _cloud_stat_key(af_file.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
-            af_tbi.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+            _cloud_stat_key(af_tbi.stat()): (
+                FILE_ATTRIBUTE_OFFLINE,
+                _CLOUD_REPARSE_TAG,
+            ),
         },
     )
     attempts = _forbid_reads(monkeypatch, {af_file, af_tbi})
@@ -846,19 +855,19 @@ def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitte
     _patch_cloud_stats(
         monkeypatch,
         {
-            bam.stat().st_ino: (
+            _cloud_stat_key(bam.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
-            vcf.stat().st_ino: (
+            _cloud_stat_key(vcf.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
-            cyto.stat().st_ino: (
+            _cloud_stat_key(cyto.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
-            genes.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+            _cloud_stat_key(genes.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
         },
     )
     attempts = _forbid_reads(monkeypatch, {cyto, genes})
@@ -938,7 +947,7 @@ def test_2253_identify_vcf_reference_checks_online_only_before_header_detection(
     _patch_cloud_stats(
         monkeypatch,
         {
-            vcf.stat().st_ino: (
+            _cloud_stat_key(vcf.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
@@ -1012,20 +1021,20 @@ def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input
     outdir.mkdir()
 
     monkeypatch.setitem(settings, "reference_library", str(reflib))
-    offline_inodes: dict[int, tuple[int, int]] = {
-        library_fasta.stat().st_ino: (
+    offline: dict[_CloudStatKey, tuple[int, int]] = {
+        _cloud_stat_key(library_fasta.stat()): (
             FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
             _CLOUD_REPARSE_TAG,
         )
     }
     forbidden = {library_fasta}
     if fai_online_only:
-        offline_inodes[library_fai.stat().st_ino] = (
+        offline[_cloud_stat_key(library_fai.stat())] = (
             FILE_ATTRIBUTE_OFFLINE,
             _CLOUD_REPARSE_TAG,
         )
         forbidden.add(library_fai)
-    _patch_cloud_stats(monkeypatch, offline_inodes)
+    _patch_cloud_stats(monkeypatch, offline)
     attempts = _forbid_reads(monkeypatch, forbidden)
 
     # Verify the worker's ReferenceLibrary (called by base_args) actually selects the
@@ -1079,7 +1088,7 @@ def test_2269_cloud_stat_patch_keeps_windows_tree_removal_working(
     cloud.write_bytes(b"bam")
     _patch_cloud_stats(
         monkeypatch,
-        {cloud.stat().st_ino: (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, 0)},
+        {_cloud_stat_key(cloud.stat()): (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, 0)},
         windows_entry_ids=True,
     )
     # shutil.rmtree's descriptor-free path, the only one Windows has.

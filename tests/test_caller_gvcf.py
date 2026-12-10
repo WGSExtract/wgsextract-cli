@@ -8,16 +8,18 @@ import shutil
 import stat
 import sys
 from collections import Counter
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import expose_tool_fakes, python_tool
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
     soft_mask_reference,
     vcf_body,
@@ -30,6 +32,7 @@ from tests.test_clair3 import gpu_call, make_model
 from tests.test_gatk_scatter import gatk as gatk
 from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params, VcfGatkParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
@@ -47,25 +50,43 @@ from wgsextract_cli.core.variant_confidence import Thresholds
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    from wgsextract_cli.cli.parser import build_parser
+
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    from wgsextract_cli.cli.parser import parse_args
+
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
 
 # bcftools' GRCh38 rules: a man's chrX is haploid up to 9,999.
 PAR_START = 10000
 LENGTH = 12000
 
 
-@pytest.fixture
-def sample(tmp_path):
-    """GRCh38 chr20, chrX and chrY (no reads on chrY), and a chrM no
-    caller is asked about; a het SNP at chr20:1000, a hom-alt SNP at
-    chrX:9,999 (the last haploid base) and a het SNP at chrX:10,000."""
+@pytest.fixture(scope="module")
+def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    root = tmp_path_factory.mktemp("gvcf-sample")
     rng = random.Random(863)
     sequences = {
         chrom: "".join(rng.choice("ACGT") for _ in range(LENGTH))
         for chrom in ("chr20", "chrX", "chrY")
     }
     sequences["chrM"] = "".join(rng.choice("ACGT") for _ in range(500))
-    ref = write_fasta(tmp_path / "hg38.fa", sequences, assembly="GRCh38")
+    ref = write_fasta(root / "hg38.fa", sequences, assembly="GRCh38")
     rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
     rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
     alt = {
@@ -85,8 +106,25 @@ def sample(tmp_path):
                 f"{chrom}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
                 f"\t{''.join(bases)}\t{'I' * 150}\tRG:Z:r"
             )
-    bam = sam_to_bam(rows, tmp_path / "sample.bam")
-    return SimpleNamespace(ref=ref, bam=Path(bam), root=tmp_path, sequences=sequences)
+    bam = Path(sam_to_bam(rows, root / "sample.bam"))
+    return SimpleNamespace(ref=ref, bam=bam, sequences=sequences)
+
+
+@pytest.fixture
+def sample(tmp_path: Path, _sample_template: SimpleNamespace) -> SimpleNamespace:
+    """GRCh38 chr20, chrX and chrY (no reads on chrY), and a chrM no
+    caller is asked about; a het SNP at chr20:1000, a hom-alt SNP at
+    chrX:9,999 (the last haploid base) and a het SNP at chrX:10,000."""
+    ref = tmp_path / "hg38.fa"
+    bam = tmp_path / "sample.bam"
+    shutil.copyfile(_sample_template.ref, ref)
+    shutil.copyfile(Path(f"{_sample_template.ref}.fai"), Path(f"{ref}.fai"))
+    shutil.copyfile(_sample_template.ref.with_suffix(".dict"), ref.with_suffix(".dict"))
+    shutil.copyfile(_sample_template.bam, bam)
+    shutil.copyfile(Path(f"{_sample_template.bam}.bai"), Path(f"{bam}.bai"))
+    return SimpleNamespace(
+        ref=ref, bam=bam, root=tmp_path, sequences=_sample_template.sequences
+    )
 
 
 def call(sample, caller, request, sex, region=None, **extra):
@@ -331,11 +369,21 @@ def test_partitioned_gvcf_is_cut_at_the_par_edge_and_records_excluded_bases_863(
     ]
 
 
+@pytest.fixture(scope="module")
+def _initial_1125_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[bool, Path]:
+    return {
+        True: tmp_path_factory.mktemp("initial-1125-gvcf"),
+        False: tmp_path_factory.mktemp("initial-1125-none"),
+    }
+
+
 @pytest.mark.parametrize(
     ("stage", "evidence"), [("concat", True), ("sort", True), ("sort", False)]
 )
 def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
-    sample, gatk, monkeypatch, stage, evidence
+    sample, gatk, monkeypatch, _initial_1125_cache, stage, evidence
 ):
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
     out = sample.root / "calls"
@@ -344,10 +392,24 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
         region="chr20:500-1500,chrX:9000-11000",
         reference_evidence="gvcf" if evidence else "none",
     )  # fmt: skip
-    api.vcf.gatk(params)
     names = ["gatk.vcf.gz"]
     if evidence:
         names.append("gatk.g.vcf.gz")
+    cached_dir = _initial_1125_cache[evidence]
+    if all(
+        (cached_dir / (name + suffix)).is_file()
+        for name in names
+        for suffix in ("", ".tbi")
+    ):
+        out.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            for suffix in ("", ".tbi"):
+                shutil.copyfile(cached_dir / (name + suffix), out / (name + suffix))
+    else:
+        api.vcf.gatk(params)
+        for name in names:
+            for suffix in ("", ".tbi"):
+                shutil.copyfile(out / (name + suffix), cached_dir / (name + suffix))
     old = {out / (name + suffix): (out / (name + suffix)).read_bytes()
            for name in names for suffix in ("", ".tbi")}  # fmt: skip
 

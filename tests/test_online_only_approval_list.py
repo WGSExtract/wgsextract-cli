@@ -17,6 +17,8 @@ from tests.htslib_helpers import needs_tools
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _CloudStatKey,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
@@ -46,12 +48,12 @@ class _Cloud:
     """Turns files online-only, as Windows cloud placeholders, mid-test."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.offline: dict[int, tuple[int, int]] = {}
+        self.offline: dict[_CloudStatKey, tuple[int, int]] = {}
         _patch_cloud_stats(monkeypatch, self.offline)
 
     def evict(self, *paths: Path) -> None:
         for path in paths:
-            self.offline[path.stat().st_ino] = (
+            self.offline[_cloud_stat_key(path.stat())] = (
                 FILE_ATTRIBUTE_OFFLINE,
                 _CLOUD_REPARSE_TAG,
             )
