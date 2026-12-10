@@ -359,14 +359,11 @@ def get_sam_index_cmd(
 ) -> list[str]:
     """Build an index command, preferring sambamba for BAM when allowed."""
     file = fspath(file_path)
+    output = [] if index is None else [fspath(index)]
     if prefer_sambamba and file.lower().endswith(".bam") and _use_sambamba():
-        return ["sambamba", "index", "-t", threads, file] + (
-            [] if index is None else [fspath(index)]
-        )
-    # After a crash the destination may already exist. Without -o, samtools
-    # can interpret an existing second positional argument as another input.
-    output = [] if index is None else ["-o", fspath(index)]
-    return ["samtools", "index", "-@", threads, *output, file]
+        return ["sambamba", "index", "-t", threads, file, *output]
+    # samtools 1.10 accepts a positional output but not index -o.
+    return ["samtools", "index", "-@", threads, file, *output]
 
 
 def get_sam_view_cmd(

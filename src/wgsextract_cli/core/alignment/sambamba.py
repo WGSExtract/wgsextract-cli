@@ -2,6 +2,7 @@
 
 import signal
 from os import fspath
+from pathlib import Path
 
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -31,7 +32,12 @@ def sambamba_crash_signal(returncode: int) -> str | None:
     return signal.Signals(-returncode).name
 
 
-def _run_with_fallback(command: list[str], fallback: list[str]) -> str:
+def _run_with_fallback(
+    command: list[str],
+    fallback: list[str],
+    *,
+    remove_before_retry: PathInput | None = None,
+) -> str:
     try:
         run_command(command)
     except ToolExecutionError as error:
@@ -47,6 +53,8 @@ def _run_with_fallback(command: list[str], fallback: list[str]) -> str:
             subcommand=subcommand,
             signal=crash_signal,
         )
+        if remove_before_retry is not None:
+            Path(remove_before_retry).unlink(missing_ok=True)
         run_command(fallback)
         return fallback[0]
     return command[0]
@@ -63,6 +71,8 @@ def run_sam_index(
     return _run_with_fallback(
         get_sam_index_cmd(file, threads, index=index, prefer_sambamba=prefer_sambamba),
         get_sam_index_cmd(file, threads, index=index, prefer_sambamba=False),
+        # Newer samtools can mistake a partial positional index for another input.
+        remove_before_retry=index,
     )
 
 

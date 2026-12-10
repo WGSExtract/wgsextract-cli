@@ -149,6 +149,18 @@ def test_samtools_pathlike_commands_and_alternate_index(
     ]
 
 
+def test_samtools_index_positional_output_works_with_samtools_1_10(
+    tmp_path: Path,
+) -> None:
+    bam = FilePath(tmp_path / "sample.bam")
+    index = FilePath(tmp_path / "staged.bai")
+    cmd = samtools_commands.get_sam_index_cmd(
+        bam, "2", index=index, prefer_sambamba=False
+    )
+    # contract: samtools 1.10 accepts a positional output, not index -o.
+    assert cmd == ["samtools", "index", "-@", "2", os.fspath(bam), os.fspath(index)]
+
+
 @pytest.mark.parametrize("link", ["hardlink", "symlink"])
 def test_output_guard_rejects_aliases(tmp_path: Path, link: str) -> None:
     source = tmp_path / "sample.bam"

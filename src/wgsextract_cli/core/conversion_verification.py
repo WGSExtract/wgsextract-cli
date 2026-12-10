@@ -222,6 +222,7 @@ def _check_index(output: Path, index: Path) -> None:
             # Both tools can write valid BAIs with different bytes (e.g. gaps in
             # the linear index). Keep byte verification, checking both encodings.
             checkpoint()
+            rebuilt.unlink()
             tool = run_sam_index(output, index=rebuilt, prefer_sambamba=False)
             if _index_matches(index, rebuilt):
                 logging.info(
