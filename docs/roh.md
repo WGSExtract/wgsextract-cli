@@ -47,7 +47,7 @@ stream one through bcftools once:
 bcftools view -G -m2 -M2 -v snps \
   https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/genomes/gnomad.genomes.v4.1.sites.chr15.vcf.bgz \
   | bcftools annotate -x '^INFO/AF,INFO/AF_nfe' -Oz -o gnomad.v4.1.chr15.af.vcf.gz
-tabix -p annotate gnomad.v4.1.chr15.af.vcf.gz
+tabix -p vcf gnomad.v4.1.chr15.af.vcf.gz
 ```
 
 Use `bcftools concat` to join chromosomes into one file for a whole-genome run.

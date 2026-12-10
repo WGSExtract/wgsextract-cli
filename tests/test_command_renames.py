@@ -836,6 +836,9 @@ def _retired_patterns() -> tuple[
         # e.g. "health panel bed" contains "panel bed" — don't flag the new command.
         if token.startswith(f"panel{sep}"):
             return rf"(?<!health{re.escape(sep)}){re.escape(token)}"
+        # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
+        if token.startswith("vcf "):
+            return rf"(?<!tabix -p ){re.escape(token)}"
         return re.escape(token)
 
     cmd_rx = _AnchoredPattern(
@@ -1194,6 +1197,21 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         encoding="utf-8",
     )
     assert _find_retired_command_references(good) == []
+
+
+def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
+    tmp_path: Path,
+) -> None:
+    docs = tmp_path / "roh.md"
+    tabix = "tabix -p vcf gnomad.v4.1.chr15.af.vcf.gz"
+    docs.write_text(f"```sh\n{tabix}\n```\n", encoding="utf-8")
+    assert _find_retired_command_references(tmp_path) == []
+
+    docs.write_text(
+        f"```sh\n{tabix} && wgsextract vcf gnomad --input sample.vcf.gz\n```\n",
+        encoding="utf-8",
+    )
+    assert _find_retired_command_references(tmp_path) == ["roh.md: vcf gnomad"]
 
 
 def test_retired_name_scan_catches_encoded_operation_in_task_route(
