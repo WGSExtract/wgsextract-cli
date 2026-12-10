@@ -932,16 +932,19 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     _offline(monkeypatch, fasta)
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[fasta])
+    request_path = "/ops/vcf/annotate?wait=30"
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
     ):
         status, job = client.request(
             "POST",
-            "/ops/vcf/annotate?wait=30",
+            request_path,
             {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
         )
     read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
     assert status == 200 and job["status"] == "succeeded", job
     with gzip.open(
         tmp_path / "out" / "annotated.vcf.gz", "rt", encoding="utf-8"
@@ -995,24 +998,17 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     reads.write_text(f"@r1\n{sequence}\n+\n{'I' * len(sequence)}\n", encoding="utf-8")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, manifest)
-    hashed: list[Path] = []
-    real_file_digest = download_manifest.file_digest
-
-    def record_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
-        hashed.append(path)
-        return real_file_digest(path, cancel)
-
-    monkeypatch.setattr(download_manifest, "file_digest", record_digest)
-
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[manifest])
+    request_path = "/ops/reads/align?wait=30&full=1"
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
     ):
         status, job = client.request(
             "POST",
-            "/ops/reads/align?wait=30&full=1",
+            request_path,
             {
                 "r1": str(reads),
                 "ref": str(tmp_path / "reflib"),
@@ -1023,11 +1019,19 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
             },
         )
     read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
     assert status == 200 and job["status"] == "succeeded", job
     assert job["result"]["provenance"]["reference"]["path"] == str(fasta)
-    assert hashed == []
 
     # Outside a server job, the CLI keeps verifying the managed FASTA.
+    hashed: list[Path] = []
+    real_file_digest = download_manifest.file_digest
+
+    def record_digest(path: Path, cancel: Any = None) -> tuple[str, int]:
+        hashed.append(path)
+        return real_file_digest(path, cancel)
+
+    monkeypatch.setattr(download_manifest, "file_digest", record_digest)
     cli_library = ReferenceLibrary(tmp_path / "reflib", None)
     assert cli_library.fasta == str(fasta)
     assert hashed == [fasta]
