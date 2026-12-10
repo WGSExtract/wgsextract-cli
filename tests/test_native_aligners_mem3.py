@@ -4,10 +4,11 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
+import psutil
 import pytest
 
-from tests.fakes.pixi import fake_pixi as fake_pixi
-from tests.test_alignment_commands import _samtools, _short_reads
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
+from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
     _GENOME_SIZED,
     GIB,
@@ -22,6 +23,7 @@ from tests.test_native_aligners import (
     _mem3_reads,
     _mem3_realign_source,
     _native,
+    _prepared_short_reads,
     _run_realign,
 )
 from tests.test_native_aligners import (
@@ -43,11 +45,38 @@ from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
 from tests.test_realign import _old_alignment
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import native_aligners
 from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory,
 )
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _upstream_baselines(tmp_path_factory):
+    """Build each upstream ``--native-aligners off`` baseline once per module."""
+    root = tmp_path_factory.mktemp("mem3-aligner-baselines")
+    cache: dict[str, Namespace] = {}
+
+    def get(aligner: str) -> Namespace:
+        if aligner in cache:
+            return cache[aligner]
+        slot = root / aligner
+        reads = _mem3_reads(slot)
+        memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(psutil, "virtual_memory", lambda: memory)
+            bam, _ = _align(
+                reads, slot / "off", "--aligner", aligner, "--native-aligners", "off"
+            )
+        entry = Namespace(bam=bam, records=_samtools("view", bam))
+        cache[aligner] = entry
+        return entry
+
+    return get
 
 
 @pytest.mark.usefixtures("apple_silicon")
@@ -55,21 +84,19 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
     ("aligner", "compat"), [("bwa", "bwa-mem"), ("bwa-mem2", "bwa-mem2")]
 )
 def test_wgse_bwa_mem3_stands_in_with_the_requested_aligners_records(
-    tmp_path, mem3_bin, aligner, compat
+    tmp_path, mem3_bin, _upstream_baselines, aligner, compat
 ):
     reads = _mem3_reads(tmp_path)
     _install_bwa_mem3(mem3_bin)
 
     native_bam, native = _align(reads, tmp_path / "auto", "--aligner", aligner)
-    upstream_bam, _ = _align(
-        reads, tmp_path / "off", "--aligner", aligner, "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines(aligner)
 
     # contract: --compat=<target> is what makes bwa-mem3 write the target's records.
     assert _mapper(native_bam, aligner).startswith(
         f"wgse-bwa-mem3 --backend auto mem --compat={compat} "
     )
-    assert _samtools("view", native_bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", native_bam) == upstream.records
     assert native.metrics["aligner"] == aligner
     assert native.metrics["bwa_mem3_mode"] == f"compat={compat}"
     assert _native(native) == {
@@ -83,7 +110,7 @@ def test_wgse_bwa_mem3_stands_in_with_the_requested_aligners_records(
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_without_bwa_mem2s_index_wgse_bwa_aligns_in_bwas_place(tmp_path, mem3_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_bwa_mem3(mem3_bin)
     _install_build(mem3_bin, "bwa")
 
@@ -135,18 +162,16 @@ def test_an_unusable_wgse_bwa_mem3_warns_and_bwa_aligns(tmp_path, mem3_bin):
 
 
 @pytest.mark.usefixtures("apple_silicon")
-def test_aligner_bwa_mem3_writes_bwas_records(tmp_path, mem3_bin):
+def test_aligner_bwa_mem3_writes_bwas_records(tmp_path, mem3_bin, _upstream_baselines):
     reads = _mem3_reads(tmp_path)
     _install_bwa_mem3(mem3_bin)
 
     bam, result = _align(reads, tmp_path / "mem3", "--aligner", "bwa-mem3")
-    bwa_bam, _ = _align(
-        reads, tmp_path / "bwa", "--aligner", "bwa", "--native-aligners", "off"
-    )
+    bwa = _upstream_baselines("bwa")
 
     # contract: bwa-mem3 stands for bwa's exact records unless --fast.
     assert _mapper(bam).startswith("wgse-bwa-mem3 --backend auto mem --compat=bwa-mem ")
-    assert _samtools("view", bam) == _samtools("view", bwa_bam)
+    assert _samtools("view", bam) == bwa.records
     assert result.metrics["aligner"] == "bwa-mem3"
     assert result.metrics["bwa_mem3_mode"] == "compat=bwa-mem"
     assert not result.warnings
@@ -194,7 +219,7 @@ def test_fast_aligns_with_bwa_mem3s_preset_and_warns(
     ],
 )
 def test_fast_is_refused_for_other_aligners(tmp_path, options):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path)
 
     with pytest.raises(UsageError, match="--fast"):
         _align(reads, tmp_path / "out", *options)
@@ -232,7 +257,7 @@ def test_native_aligners_off_names_the_installed_wgse_bwa_mem3(tmp_path, mem3_bi
 
 @pytest.mark.usefixtures("apple_silicon")
 def test_aligner_bwa_mem3_without_bwa_mem2s_index_fails_clearly(tmp_path, mem3_bin):
-    reads = _short_reads(tmp_path)
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     _install_bwa_mem3(mem3_bin)
 
     with pytest.raises(UsageError, match="ref index --aligner bwa-mem2"):

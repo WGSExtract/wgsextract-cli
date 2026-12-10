@@ -129,8 +129,8 @@ def _verify_with_consent(
         with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
             verify()
         assert attempts == []
-    # Some verifiers recreate the retained input. Drop the inode-based cloud
-    # metadata between attempts so a new output cannot inherit a stale flag.
+    # Some verifiers recreate the retained input. Mark its current generation
+    # separately for each attempt.
     for scope in ("cli_run", "server_job"):
         with (
             monkeypatch.context() as patch,

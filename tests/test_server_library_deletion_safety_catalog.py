@@ -511,7 +511,11 @@ def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
     import builtins
     import os
 
-    from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+    from tests.test_online_only_files import (
+        _CLOUD_REPARSE_TAG,
+        _cloud_stat_key,
+        _patch_cloud_stats,
+    )
     from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 
     mg_root = tmp_path / "mygenomes"
@@ -575,7 +579,7 @@ def test_2269_online_only_catalog_blocks_deletion_without_opening_config(
     _patch_cloud_stats(
         monkeypatch,
         {
-            alice_cfg_stat.st_ino: (
+            _cloud_stat_key(alice_cfg_stat): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             )
