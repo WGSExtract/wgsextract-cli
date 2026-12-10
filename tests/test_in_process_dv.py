@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from tests.fake_tool_launchers import HOST_IS_WINDOWS, python_tool
+from tests.fakes.gpu import set_gpus
 from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import require_runnable, snp_sample, vcf_calls
 from tests.test_deepvariant import (
@@ -20,12 +21,15 @@ from tests.test_deepvariant import (
     fake_pixi as fake_pixi,
 )
 from tests.test_deepvariant import (
+    linux_native as linux_native,
+)
+from tests.test_deepvariant import (
     linux_x86 as linux_x86,
 )
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import containers, dependency_checks
+from wgsextract_cli.core import containers, dependency_checks, parabricks
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import (
@@ -34,6 +38,10 @@ from wgsextract_cli.core.utils import (
     popen,
     run_command,
 )
+
+# Opt out of automatic in-process DV in the shared dv fixture so parity tests
+# can compare the real subprocess fakes against enable_in_process_dv().
+IN_PROCESS_DV = False
 
 
 def test_in_process_dv_matches_subprocess_fakes(
@@ -133,6 +141,68 @@ def test_in_process_dv_matches_subprocess_fakes(
         assert msg.endswith(
             ".deepvariant.work; rerun the same command to resume from them."
         )
+
+
+def test_in_process_wgse_dv_and_nvidia_smi_match_subprocess_fakes(
+    linux_native: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In-process wgse-deepvariant and nvidia-smi match the subprocess fakes
+    on calls, gVCF output, logs, GPU queries, and stage failures."""
+
+    def run_once(label: str) -> dict[str, Any]:
+        clear_tool_caches()
+        linux_native.docker.clear()
+        linux_native.deepvariant.clear()
+        linux_native.deepvariant.fail(None)
+        set_gpus(linux_native.gpus, (24_576, 1_024), None)
+        gpus = parabricks.gpu_memory()
+        driver = parabricks.gpu_driver_version()
+        set_gpus(linux_native.gpus, error="driver offline")
+        failed_gpus = parabricks.gpu_memory()
+        set_gpus(linux_native.gpus, (24_576, 0))
+        out = linux_native.tmp / f"native-parity-{label}"
+        result = api.vcf.deepvariant(
+            api.VcfDeepvariantParams(
+                input=Path(linux_native.sample.bam),
+                ref=Path(linux_native.sample.ref),
+                outdir=out,
+                threads=2,
+                gpu=True,
+                region="chr1:900-1100",
+                reference_evidence="gvcf",
+            )
+        )
+        linux_native.deepvariant.fail("call_variants")
+        with pytest.raises(WGSExtractError) as stage_err:
+            call(linux_native, "--gpu", out=linux_native.tmp / f"native-fail-{label}")
+        linux_native.deepvariant.fail(None)
+        assert result.manifest is not None
+        manifest = json.loads(Path(result.manifest).read_text(encoding="utf-8"))
+        return {
+            "calls": vcf_calls(out / "deepvariant.vcf.gz"),
+            "gvcf_exists": (out / "deepvariant.g.vcf.gz").is_file(),
+            "gvcf_tbi_exists": (out / "deepvariant.g.vcf.gz.tbi").is_file(),
+            "provenance_tools": sorted(manifest["provenance"]["tools"]),
+            "dv_tools": [r["tool"] for r in linux_native.deepvariant.runs(None)],
+            "gpus": [(g.index, g.total_bytes, g.free_bytes) for g in gpus],
+            "driver": driver,
+            "failed_gpus": failed_gpus,
+            "stage_exc_type": type(stage_err.value),
+            "stage_cause_returncode": (
+                stage_err.value.__cause__.returncode
+                if isinstance(stage_err.value.__cause__, ToolExecutionError)
+                else None
+            ),
+        }
+
+    subprocess_run = run_once("subprocess")
+    enable_in_process_dv(monkeypatch, linux_native.docker, linux_native.deepvariant)
+    in_process_run = run_once("in-process")
+
+    assert in_process_run == subprocess_run
+    assert in_process_run["gvcf_exists"] and in_process_run["gvcf_tbi_exists"]
+    assert "wgse-deepvariant call_variants" in in_process_run["dv_tools"]
+    assert in_process_run["stage_cause_returncode"] == 137
 
 
 @pytest.mark.parametrize(

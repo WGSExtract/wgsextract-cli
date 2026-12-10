@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.fakes.in_process_dv import enable_in_process_dv
 from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
@@ -64,13 +63,6 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
-
-
-@pytest.fixture(autouse=True)
-def _fast_dv(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    if "dv" in request.fixturenames:
-        instance = request.getfixturevalue("dv")
-        enable_in_process_dv(monkeypatch, instance.docker, instance.deepvariant)
 
 
 @needs_tools("samtools")
