@@ -586,7 +586,9 @@ def _copy_reference_index(
     fasta: Path, content: bytes, tool: str, suffixes: tuple[str, ...]
 ) -> None:
     executable = shutil.which(tool)
-    assert executable is not None, f"{tool} missing from the fixture PATH"
+    if executable is None or not cacheable_tool(executable):
+        _run_tool([tool, "index", str(fasta)])
+        return
 
     def build(root: Path) -> None:
         cached_fasta = root / "ref.fa"
