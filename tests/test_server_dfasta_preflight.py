@@ -232,7 +232,10 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     source = _write_plain_dfna(tmp_path / "consensus.txt")
     fai = Path(f"{source}.fai")
     placeholders = (source, fai) if source_online_only else (fai,)
-    with _serve(tmp_path, [tmp_path], network="off") as client:
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=placeholders)
+    params = {"input": str(source)}
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
             monkeypatch,
             {
@@ -242,17 +245,27 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         )
         route = "/ops/raw/info"
         with record_consent_access() as access:
-            status, refused = client.request("POST", route, {"input": str(source)})
+            status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
-        assert status == 409, refused
-        assert refused["error"]["code"] == "file_online_only"
-        assert refused["online_only"]["files"] == [
-            source.name if source_online_only else fai.name
-        ]
+        assert (status, refused["error"]["code"]) == (409, "file_online_only")
+        review = refused["online_only"]
+        disclosed = {source.parent / name for name in review["files"]}
+        assert disclosed == set(placeholders)
+        assert not trace.exists()
+
+        status, done = client.request(
+            "POST",
+            f"{route}?wait=15&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+        access = read_worker_access(trace)
+        access.assert_disclosed(paths=disclosed)
+        assert access.opened_paths == {path.resolve() for path in placeholders}
 
 
 @needs_tools("bgzip", "samtools")
-@pytest.mark.parametrize("filename", ["sample.dfna.gz", "sample.dfna"])
+@pytest.mark.parametrize("filename", ["sample.dfna.gz", "sample.dfna", "sample.fa"])
 def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
 ) -> None:

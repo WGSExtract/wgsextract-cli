@@ -151,6 +151,14 @@ def _t2t_reference_files(
 # when online-only, refuse_unapproved_online_only_reference().)
 _ALIGNMENT_OPERATIONS = frozenset({"reads/align", "reads/realign"})
 
+# Inputs that can use dFASTA indexes even without a dFASTA suffix.
+_DFASTA_INPUT_FIELDS = {
+    "microarray": ("input",),
+    "raw/compare": ("input", "input2"),
+    "raw/info": ("input",),
+    "raw/phase": ("input", "mother", "father"),
+}
+
 
 # Admission retries a selection a folder's size stopped with every entry
 # listed, as before #2291 (islice() takes one more than the bound); it still
@@ -324,18 +332,25 @@ def online_only_input_entries(
             seen.add(key)
             found.append((field_name, candidate))
 
+    dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
+
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
+        source_online_only = absolute_path(path) in seen
         # Only read an unfamiliar input's header if it may add to disclosure.
-        if not is_dfasta_path(path) and not (
-            absolute_path(path) not in seen
-            and any(map(is_disclosable, indexes))
+        identified = is_dfasta_path(path) or (
+            not source_online_only
+            and any(
+                absolute_path(idx) not in seen and is_disclosable(idx)
+                for idx in indexes
+            )
             and _has_local_dfasta_header(path)
-        ):
-            return False
-        for index in indexes:
-            record(field_name, index)
-        return True
+        )
+        # Can't classify an online-only input by its header at admission.
+        if identified or (source_online_only and field_name in dfasta_fields):
+            for index in indexes:
+                record(field_name, index)
+        return identified
 
     fields = param_fields(type(params))
     field_names = {field.name for field in fields}
@@ -381,6 +396,8 @@ def online_only_input_entries(
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
+                    if field.name in dfasta_fields:
+                        record_dfasta_indexes(field.name, path)
                 else:
                     if record_dfasta_indexes(field.name, path):
                         continue
