@@ -911,6 +911,34 @@ def _run_fake_pbrun(
     return 0, "", ""
 
 
+_CONTAINER_BIN_PREFIXES = ("/opt/deepvariant/bin/", "/opt/bin/")
+
+
+def _resolve_container_tool(dv_bin: Path, exe: str) -> tuple[str, Path] | None:
+    if not exe or exe in (".", "..") or exe.endswith(("/", "\\")):
+        return None
+    if "/" not in exe and "\\" not in exe:
+        return exe, dv_bin / exe
+    for prefix in _CONTAINER_BIN_PREFIXES:
+        if exe.startswith(prefix):
+            rel = exe[len(prefix) :]
+            if rel and "/" not in rel and "\\" not in rel and rel not in (".", ".."):
+                return rel, dv_bin / rel
+            return None
+    candidate = Path(exe)
+    if not candidate.is_absolute() or candidate.name in ("", ".", ".."):
+        return None
+    try:
+        resolved_dv_bin = dv_bin.resolve()
+        resolved_parent = candidate.parent.resolve()
+    except OSError:
+        return None
+    if resolved_parent != resolved_dv_bin:
+        return None
+    name = candidate.stem if candidate.suffix.lower() == ".cmd" else candidate.name
+    return name, candidate
+
+
 def _run_fake_docker(
     script_text: str, args: list[str], *, bcftools: str, samtools: str
 ) -> tuple[int, str, str] | None:
@@ -989,12 +1017,53 @@ def _run_fake_docker(
             opts[args[i].split("=")[0]] = args[i]
             i += 1
         elif args[i] in ("-e", "-v", "--mount"):
+            if i + 1 >= len(args):
+                return None
             opts[args[i]].append(args[i + 1])
             i += 2
         else:
+            if i + 1 >= len(args):
+                return None
             opts[args[i]] = args[i + 1]
             i += 2
+    if i >= len(args):
+        return None
     image, command = args[i], list(args[i + 1 :])
+    effective_command = (
+        [opts["--entrypoint"], *command] if opts.get("--entrypoint") else list(command)
+    )
+    if not effective_command:
+        return None
+    resolved_tool = _resolve_container_tool(dv_bin, effective_command[0])
+    if resolved_tool is None:
+        return None
+    tool_name, tool_path = resolved_tool
+    tool_script = _read_tool_script(tool_path)
+    if tool_script is None:
+        return None
+    clair3_meta: dict[str, Any] | None = None
+    cuda_match: re.Match[str] | None = None
+    if tool_name == "pbrun":
+        if (
+            len(effective_command) < 2
+            or effective_command[1] not in ("deepvariant", "haplotypecaller")
+            or _parse_header_var(tool_script, "LOG") is None
+            or _parse_header_var(tool_script, "GPUS") is None
+        ):
+            return None
+    elif tool_name == "run_clair3.sh":
+        clair3_meta = _parse_clair3_meta(tool_script)
+        if clair3_meta is None:
+            return None
+    elif tool_name == "python" and "torch.cuda.is_available()" in " ".join(
+        effective_command
+    ):
+        cuda_match = re.search(r"print\((True|False) and", tool_script)
+        if cuda_match is None:
+            return None
+    else:
+        return None
+
     env = dict(e.split("=", 1) for e in opts["-e"])
     mounts = [v.split(":")[0] for v in opts["-v"]]
     for mount in opts["--mount"]:
@@ -1043,8 +1112,6 @@ def _run_fake_docker(
             "",
             "fake docker: would run as root and leave root-owned outputs\n",
         )
-    if opts.get("--entrypoint"):
-        command = [opts["--entrypoint"], *command]
 
     def visible(path: str) -> bool:
         return any(os.path.commonpath([path, m]) == m for m in mounts) and (
@@ -1056,7 +1123,11 @@ def _run_fake_docker(
             )
         )
 
-    words = shlex.split(command[2]) if command[:2] == ["/bin/bash", "-c"] else command
+    words = (
+        shlex.split(effective_command[2])
+        if effective_command[:2] == ["/bin/bash", "-c"]
+        else effective_command
+    )
     paths: list[str | None] = []
     for word in words:
         value = (
@@ -1079,8 +1150,6 @@ def _run_fake_docker(
                 "",
                 f"{path}: No such file or directory (not mounted in the container)\n",
             )
-    if command[0].startswith(("/opt/deepvariant/bin/", "/opt/bin/")):
-        command[0] = str(dv_bin / os.path.basename(command[0]))
     container_env = {
         "PATH": f"{dv_bin}:/usr/bin:/bin",
         **env,
@@ -1090,33 +1159,22 @@ def _run_fake_docker(
         "FAKE_GPUS": "1" if "--gpus" in opts else "",
         "FAKE_MOUNTS": os.pathsep.join(mounts),
     }
-    tool_name = os.path.basename(command[0])
-    tool_script = _read_tool_script(dv_bin / tool_name)
-    if tool_script is None:
-        return None
     if tool_name == "pbrun":
-        return _run_fake_pbrun(tool_script, command[1:], container_env)
+        return _run_fake_pbrun(tool_script, effective_command[1:], container_env)
     if tool_name == "run_clair3.sh":
-        meta = _parse_clair3_meta(tool_script)
-        if meta is None:
-            return None
+        assert clair3_meta is not None
         return _run_fake_clair3(
             dv_bin,
-            command[1:],
-            meta,
+            effective_command[1:],
+            clair3_meta,
             container_env,
             subprocess.DEVNULL,
             bcftools=bcftools,
             samtools=samtools,
         )
-    if tool_name == "python" and "torch.cuda.is_available()" in " ".join(command):
-        cuda_match = re.search(r"print\((True|False) and", tool_script)
-        if cuda_match:
-            has_cuda = cuda_match.group(1) == "True" and bool(
-                container_env["FAKE_GPUS"]
-            )
-            return 0, f"{has_cuda}\n", ""
-    return None
+    assert cuda_match is not None
+    has_cuda = cuda_match.group(1) == "True" and bool(container_env["FAKE_GPUS"])
+    return 0, f"{has_cuda}\n", ""
 
 
 def _read_tool_script(path: Path) -> str | None:
