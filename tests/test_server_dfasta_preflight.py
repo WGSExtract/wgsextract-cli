@@ -17,8 +17,12 @@ from tests.test_server_contracts import validate
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
+from wgsextract_cli.core.raw._io import iter_reference_fasta
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
+from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_paths import online_only_input_paths
+from wgsextract_cli.server.operations import PathGuard, find, params_from_json
 
 
 def _write_plain_dfna(
@@ -29,10 +33,13 @@ def _write_plain_dfna(
     reference: str = "GRCh38",
     sample: str = "S1",
     make_fai: bool = True,
+    ref_md5: str | None = None,
 ) -> Path:
     header = (
         f">{chrom} [name={sample}] [reference={reference}] [LN={len(seq)}]"
-        f" [format=wgse-diploid-fasta/1.0]\n{seq}\n"
+        " [format=wgse-diploid-fasta/1.0]"
+        + (f" [M5={ref_md5}]" if ref_md5 else "")
+        + f"\n{seq}\n"
     )
     path.write_text(header, encoding="utf-8")
     if make_fai:
@@ -225,11 +232,15 @@ def test_dfasta_preflight_microarray_no_ref_and_relate_pair(tmp_path: Path) -> N
         )
 
 
+@pytest.mark.parametrize("filename", ["consensus.txt", "consensus.vcf"])
 @pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
 def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_online_only: bool,
+    filename: str,
 ) -> None:
-    source = _write_plain_dfna(tmp_path / "consensus.txt")
+    source = _write_plain_dfna(tmp_path / filename)
     fai = Path(f"{source}.fai")
     placeholders = (source, fai) if source_online_only else (fai,)
     trace = tmp_path / "consent-access.json"
@@ -247,7 +258,8 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         access.assert_disclosed(urls=[f"{client.url}{route}"])
-        assert (status, refused["error"]["code"]) == (409, "file_online_only")
+        assert status == 409, refused
+        assert refused["error"]["code"] == "file_online_only"
         review = refused["online_only"]
         disclosed = {source.parent / name for name in review["files"]}
         assert disclosed == set(placeholders)
@@ -262,6 +274,144 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         access = read_worker_access(trace)
         access.assert_disclosed(paths=disclosed)
         assert access.opened_paths == {path.resolve() for path in placeholders}
+
+
+@pytest.mark.parametrize(
+    ("op", "options", "offline_file"),
+    [
+        ("raw/info", {"verify_md5": True}, "hg38.fa"),
+        ("raw/from-fasta", {}, "hg38.fa"),
+        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai"),
+        ("lineage/y-private", {}, "hg38.fa"),
+    ],
+)
+def test_dfasta_discloses_header_selected_library_reference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    options: dict[str, str | bool],
+    offline_file: str,
+) -> None:
+    source = _write_plain_dfna(
+        tmp_path / "sample.dfna",
+        reference="hg38",
+        ref_md5="45aff2fecf7615d56bc0567dffab9fa8",
+    )
+    library = tmp_path / "ref"
+    library.mkdir()
+    (library / "first.fa").write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
+    (library / "hg38.fa").write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    (library / "hg38.fa.fai").write_text("chr1\t10\t6\t10\t11\n", encoding="utf-8")
+    placeholder = library / offline_file
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=(placeholder,))
+    route = f"/ops/{op}"
+    params = {"input": str(source), "ref": str(library), **options}
+
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        _patch_cloud_stats(
+            monkeypatch,
+            {placeholder.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        )
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, params)
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert status == 409, refused
+        assert refused["error"]["code"] == "file_online_only"
+        assert refused["online_only"]["files"] == [offline_file]
+        assert not trace.exists()
+
+        if op == "raw/info":
+            digest = refused["online_only"]["digest"]
+            status, done = client.request(
+                "POST",
+                f"{route}?wait=15&allow_online_only=1&online_only_digest={digest}",
+                params,
+            )
+            assert status == 200 and done["status"] == "succeeded", done
+            access = read_worker_access(trace)
+            access.assert_disclosed(paths=(placeholder,))
+            assert access.opened_paths == {placeholder.resolve()}
+
+
+def test_microarray_keeps_vcf_precedence_over_dfasta_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write_plain_dfna(tmp_path / "consensus.vcf")
+    fai = Path(f"{source}.fai")
+    _patch_cloud_stats(
+        monkeypatch, {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+    )
+    values = {"input": str(source), "formats": "combined_v5"}
+    op = find("microarray")
+    assert (
+        online_only_input_paths(
+            op.name, params_from_json(op, values), values, PathGuard([str(tmp_path)])
+        )
+        == ()
+    )
+
+
+def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
+    _patch_cloud_stats(
+        monkeypatch,
+        {source.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+    )
+    route = "/ops/raw/info?allow_online_only=1&online_only_digest=stale"
+    params = {"input": str(source), "ref": str(tmp_path), "verify_md5": True}
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        with record_consent_access() as access:
+            status, refused = client.request("POST", route, params)
+        access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert status == 409, refused
+        assert refused["online_only"]["files"] == [source.name]
+        assert refused["online_only"]["references"] == [source.name]
+
+
+def test_dfasta_reference_probe_limit_requires_approval(tmp_path: Path) -> None:
+    source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
+    library = tmp_path / "ref"
+    library.mkdir()
+    ref = library / "hg38.fa"
+    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    with (library / "hg38.fa.fai").open("wb") as index:
+        index.truncate(MAX_INDEX_BYTES + 1)
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, refused = client.request(
+            "POST",
+            "/ops/raw/info",
+            {"input": str(source), "ref": str(library), "verify_md5": True},
+        )
+        assert status == 409, refused
+        assert refused["error"]["code"] == "reference_unconfirmed"
+        assert refused["online_only"]["references"] == ["hg38.fa.fai"]
+
+
+def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = _write_plain_dfna(tmp_path / "hg38.fa")
+    with DiploidFastaReader(ref) as reader:
+        _patch_cloud_stats(
+            monkeypatch,
+            {ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        )
+        entry = reader.main_contigs["chr1"]
+        with (
+            execution_context.bound(server_job=True),
+            record_consent_access() as access,
+        ):
+            with pytest.raises(OnlineOnlyError, match=ref.name):
+                next(iter_reference_fasta(str(ref)))
+            with pytest.raises(OnlineOnlyError, match=ref.name):
+                DiploidFastaReader(ref)
+            with pytest.raises(OnlineOnlyError, match=ref.name):
+                reader.fetch_raw_slice(entry, 0, 1)
+        access.assert_disclosed()
 
 
 @needs_tools("bgzip", "samtools")

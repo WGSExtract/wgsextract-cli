@@ -24,6 +24,7 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
+from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
     ReferenceProbe,
@@ -118,14 +119,16 @@ _NO_VCF_REFERENCE_OPERATIONS = frozenset(
 )
 
 
-def _online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+def _online_only_fasta_candidates(
+    fasta: Path, *, include_gzi: bool = False
+) -> tuple[Path, ...]:
     candidates = [
         fasta,
         Path(f"{fasta}.fai"),
         Path(reference_dict_path(fasta)),
         manifest_path(fasta),
     ]
-    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+    if include_gzi or fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
     return tuple(candidates)
 
@@ -267,6 +270,34 @@ def _worker_references(
     ]
 
 
+def _dfasta_worker_reference(
+    op_name: str, specified: Path | None, input_path: Path
+) -> ReferenceSelection:
+    with online_only.local_reads_only():
+        if op_name == "lineage/y-private":
+            # Y-private prefers its screening library's FASTA, if it found one.
+            selection = _disclosed_reference(specified, None, "", input_path)
+            if selection.fasta is not None or selection.unconfirmed is not None:
+                return selection
+        if not online_only.may_read(input_path) and (
+            specified is None or not specified.is_file()
+        ):
+            return ReferenceSelection(None, input_path)
+        try:
+            resolved = resolve_ref_for_dfna(
+                specified, str(input_path), probe=_DISCLOSURE_PROBE
+            )
+        except ReferenceProbeLimit as limit:
+            return ReferenceSelection(None, limit.path)
+        except OnlineOnlyError:
+            return ReferenceSelection(None, input_path)
+        except OSError as error:
+            return ReferenceSelection(
+                None, Path(error.filename or specified or input_path)
+            )
+    return ReferenceSelection(Path(resolved) if resolved else None)
+
+
 def _has_local_dfasta_header(path: Path) -> bool:
     if is_network_path(str(path)) or not read_scope.may_follow(path):
         return False
@@ -333,20 +364,20 @@ def online_only_input_entries(
             found.append((field_name, candidate))
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
+    verify_dfasta_md5 = op_name == "raw/info" and getattr(params, "verify_md5", False)
 
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
+        # BGZF data can have any suffix; the reader checks gzip magic bytes.
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
-        source_online_only = absolute_path(path) in seen
-        # Only read an unfamiliar input's header if it may add to disclosure.
-        identified = is_dfasta_path(path) or (
-            not source_online_only
-            and any(
-                absolute_path(idx) not in seen and is_disclosable(idx)
-                for idx in indexes
-            )
-            and _has_local_dfasta_header(path)
-        )
-        # Can't classify an online-only input by its header at admission.
+        identified = is_dfasta_path(path)
+        source_online_only = is_cloud_offline_path(path)
+        if (
+            not identified
+            and not source_online_only
+            and (op_name == "microarray" or any(map(is_disclosable, indexes)))
+        ):
+            identified = _has_local_dfasta_header(path)
+        # Can't classify a placeholder by its header at admission.
         if identified or (source_online_only and field_name in dfasta_fields):
             for index in indexes:
                 record(field_name, index)
@@ -372,6 +403,38 @@ def online_only_input_entries(
                 if not isinstance(path, Path):
                     continue
                 record(field.name, path)
+                from_dfasta = op_name == "raw/from-fasta" and field.name == "input"
+                # Microarray dispatches VCF/BCF inputs by suffix, before
+                # checking for a dFASTA header.
+                check_dfasta = field.name in dfasta_fields and not (
+                    op_name == "microarray" and is_vcf_path(path)
+                )
+                dfasta = from_dfasta or (
+                    (check_dfasta or is_dfasta_path(path))
+                    and record_dfasta_indexes(field.name, path)
+                )
+                needs_dfasta_ref = field.name == "input" and (
+                    from_dfasta
+                    or verify_dfasta_md5
+                    or (dfasta and op_name in {"microarray", "lineage/y-private"})
+                )
+                if (
+                    needs_dfasta_ref
+                    and not is_network_path(str(path))
+                    and read_scope.may_follow(path)
+                ):
+                    selection = _dfasta_worker_reference(
+                        op_name, getattr(params, "ref", None), path
+                    )
+                    if selection.unconfirmed is not None:
+                        unconfirmed_references.setdefault(selection.unconfirmed)
+                    if selection.fasta is not None:
+                        for candidate in _online_only_fasta_candidates(
+                            selection.fasta, include_gzi=True
+                        ):
+                            record("ref", candidate)
+                if dfasta:
+                    continue
                 suffix = path.suffix.casefold()
                 if suffix in {".bam", ".cram", ".bcf"}:
                     kind = suffix[1:]
@@ -396,10 +459,8 @@ def online_only_input_entries(
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
-                    if field.name in dfasta_fields:
-                        record_dfasta_indexes(field.name, path)
                 else:
-                    if record_dfasta_indexes(field.name, path):
+                    if not check_dfasta and record_dfasta_indexes(field.name, path):
                         continue
                     if path.name.casefold().endswith(
                         (".tsv.gz", ".tab.gz", ".txt.gz", ".bed.gz")
@@ -602,7 +663,11 @@ def prepare_submission(
         op.name, effective, values, guard
     )
     if location_guard is not None and (allow_online_only or not online_only_entries):
-        location_guard.check_implied_locations(checked)
+        if op.name in {"raw/info", "raw/from-fasta"}:
+            with read_scope.limited_to(location_guard.allows):
+                location_guard.check_implied_locations(checked)
+        else:
+            location_guard.check_implied_locations(checked)
     require_output_folder(op, values, default_outdir)
     try:
         if guard is None:

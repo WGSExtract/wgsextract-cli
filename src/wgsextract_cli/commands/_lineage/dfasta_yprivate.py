@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna, sanitize_vcf_sample
 from wgsextract_cli.core.raw.diploid_codes import INSERTION_FLAG_LOWER
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
@@ -43,7 +44,8 @@ def select_dfasta_y_calls(
         ref_p.name.lower().endswith((".gz", ".bgz"))
         and not Path(f"{ref_p}.gzi").is_file()
     ):
-        build_fasta_indexes(ref_p)
+        with reference_read(ref_p):
+            build_fasta_indexes(ref_p)
 
     with (
         DiploidFastaReader(dfna_path) as dfna_reader,

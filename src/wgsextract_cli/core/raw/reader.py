@@ -337,7 +337,7 @@ class DiploidFastaReader:
         if not self.path.is_file():
             raise WGSExtractError(f"Diploid consensus FASTA not found: {self.path}")
 
-        with self.path.open("rb") as probe:
+        with reference_read(self.path), self.path.open("rb") as probe:
             magic = probe.read(2)
         self.compressed = magic == b"\x1f\x8b"
 
@@ -430,7 +430,8 @@ class DiploidFastaReader:
                 f"Build indexes with 'samtools faidx {self.path.name}'."
             )
         if self._fh is None:
-            self._fh = self.path.open("rb")
+            with reference_read(self.path):
+                self._fh = self.path.open("rb")
         return self._fh
 
     def _read_uncompressed(self, offset: int, length: int) -> bytes:
