@@ -97,6 +97,9 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                 path for member in members for path in member.unconfirmed_references
             )
         ),
+        unconfirmed_annotations={
+            path for member in members for path in member.unconfirmed_annotations
+        },
         allow_online_only=allow_online_only,
         digest=job_api.online_only_digest(query),
     )

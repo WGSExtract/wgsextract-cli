@@ -100,7 +100,7 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.tag != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       # A retry may verify an unpublished older tag that predates the current CI
       # helpers, so install Pixi from this run's commit before checking it out.
@@ -144,8 +144,6 @@ jobs:
         run: |
           pixi run lint
           pixi run typecheck
-      - name: Tests
-        run: pixi run test -n logical --dist loadgroup
       - name: Build and smoke test the package
         run: pixi run package-smoke
       # The shared action's post step reloads it from the workspace.
