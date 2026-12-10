@@ -25,13 +25,13 @@ test("delegates path picking to the Tauri native picker bridge", async () => {
     assert.equal(url.searchParams.get("defaultPath"), path.resolve(defaultPath));
     assert.equal(request.headers["x-gfc-token"], "picker-token");
     response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
-    response.end(JSON.stringify({ path: "C:\\Users\\mac\\Documents", kind: "directory", cancelled: false }));
+    response.end(JSON.stringify({ path: "C:\\Users\\fixture\\Documents", kind: "directory", cancelled: false }));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   try {
     assert.deepEqual(await pickPath({ kind: "directory", title: "Choose output", defaultPath, nativePicker: { port: address.port, token: "picker-token" } }), {
-      path: "C:\\Users\\mac\\Documents",
+      path: "C:\\Users\\fixture\\Documents",
       kind: "directory",
       cancelled: false,
     });
@@ -131,7 +131,7 @@ test("bundle picker remembers its last directory separately from normal path def
   rememberBundlePickerPath("/downloads/GitHelper.zip", storage);
   assert.equal(bundlePickerDefaultPath("", storage), "/downloads");
   assert.equal(storage.getItem("wgsextractGui.pathPicker.lastDirectory"), "/ordinary/files");
-  assert.equal(parentDirectory("C:\\Users\\mac\\Bundles\\CurlWorkbench"), "C:\\Users\\mac\\Bundles");
+  assert.equal(parentDirectory("C:\\Users\\fixture\\Bundles\\CurlWorkbench"), "C:\\Users\\fixture\\Bundles");
 });
 
 class MemoryStorage {

@@ -74,9 +74,9 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
             )
             submission.require_valid()
             if mixed and name in CALLER_OPERATIONS:
-                diagnostics, _, _ = preflight.inspect_submission(
+                diagnostics = preflight.inspect_submission(
                     name, submission, server.guard, caller_checks=True
-                )
+                ).diagnostics
                 if issue := next(
                     (row for row in diagnostics if row["severity"] == "error"), None
                 ):

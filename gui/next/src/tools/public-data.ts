@@ -15,6 +15,18 @@ export function downloadTarget(diagnostic?: Partial<Diagnostic>): PublicDownload
   return target;
 }
 
+export function blocksDownloadAndRun(target: PublicDownloadTarget, diagnostics: readonly Diagnostic[]): boolean {
+  return (
+    target.kind === "analysis" &&
+    diagnostics.some((diagnostic) => {
+      if (diagnostic.severity !== "error") return false;
+      const blocker = downloadTarget(diagnostic);
+      // A run can only resolve missing assets disclosed for that same analysis.
+      return blocker?.kind !== "analysis" || blocker.id !== target.id;
+    })
+  );
+}
+
 export function cleanAnalysisParams(params?: Params): Record<string, unknown> {
   if (!params) return {};
   return Object.fromEntries(Object.entries(params).filter(([key]) => !networkKeys.has(key)));

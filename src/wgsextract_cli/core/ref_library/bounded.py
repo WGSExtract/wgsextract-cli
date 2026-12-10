@@ -42,6 +42,7 @@ class ProbedReference(NamedTuple):
     unconfirmed: Path | None = None
     needs_records: Path | None = None
     needs_checksums: Path | None = None
+    build: str | None = None
 
 
 def _read_bounded_text(

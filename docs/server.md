@@ -16,7 +16,7 @@ $ wgsextract serve --allow ~/wgs
 WGS Extract server on http://127.0.0.1:41873/v1
 Token: 3q2Kx...
   (also in ~/.../state/server/server.json, readable by you only)
-Allowed folders: /home/me/wgs
+Allowed folders: /home/<user>/wgs
 Try: curl -H 'Authorization: Bearer 3q2Kx...' http://127.0.0.1:41873/v1/ops
 Stop with Ctrl-C.
 ```
@@ -235,7 +235,7 @@ are the API's Params fields, for example:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  "$URL/ops/vcf/snp" -d '{"input": "/home/me/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
+  "$URL/ops/vcf/snp" -d '{"input": "/home/<user>/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
 # 202 {"id":"20260105-100425-986af7","op":"vcf/snp","kind":"job","status":"running",...}
 curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/events"
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
@@ -353,9 +353,11 @@ use. `reads align` and `reads realign` stop with an error rather than align to
 an online-only FASTA from a library folder, which admission can't name; choose
 that FASTA as `ref` instead.
 
-The approval doesn't yet cover other files a job reads from the reference
-library, such as annotation files or a VEP cache: an online-only one is
-downloaded when the job reads it.
+The approval also names installed ancestry and PGS calibration assets that the
+job may use. Their verification and parsing, and verification of some other
+pinned library assets such as Haplogrep trees, refuse unapproved online-only
+files. Other library reads, such as those for annotation files or a VEP cache,
+aren't covered and may still download the file.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
@@ -993,7 +995,7 @@ collisions).
 
 ```sh
 curl -H "Authorization: ******" \
-  "$URL/variants?path=/home/me/wgs/HG002/HG002_variants.sqlite&clinvar=Pathogenic&min_confidence=high"
+  "$URL/variants?path=/home/<user>/wgs/HG002/HG002_variants.sqlite&clinvar=Pathogenic&min_confidence=high"
 # 200 {"path": "...", "rows": [{"chrom": "chr17", "pos": 43094464, "gene": "BRCA1", ...}], "next_cursor": null}
 ```
 
@@ -1057,6 +1059,9 @@ curl -H "Authorization: ******" \
 - **Guarded download plan.** HTTP discovery and `--ready-json` advertise
   `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
   public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  For an offline ancestry or PGS retry, GET can instead return 409
+  `file_online_only` or `reference_unconfirmed`, with the same approval
+  disclosure as an unapproved offline POST.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
   transfers. After disclosing the plan and obtaining fresh consent, add its
@@ -1337,7 +1342,7 @@ example:
   "mcpServers": {
     "wgsextract": {
       "command": "wgsextract",
-      "args": ["serve", "--mcp", "--allow", "/home/me/wgs"]
+      "args": ["serve", "--mcp", "--allow", "/home/<user>/wgs"]
     }
   }
 }
@@ -1386,7 +1391,7 @@ $ wgsextract serve --mcp-transport http --allow ~/wgs
 WGS Extract MCP server (streamable HTTP) on http://127.0.0.1:41874/mcp (read-only queries)
 Token: 9fJw2...
   (also in ~/.../state/server/mcp.json, readable by you only)
-Allowed folders: /home/me/wgs
+Allowed folders: /home/<user>/wgs
 ```
 
 Point your client at the URL and send the token as a bearer token, for

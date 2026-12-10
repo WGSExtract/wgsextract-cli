@@ -107,7 +107,10 @@
     () => "microarray",
     () => preflightParams
   );
-  const outputPreview = $derived(microarrayOutputPreview(activeSelected));
+  const retainsCombinedKit = $derived(
+    preflight.current?.state === "checked" ? preflight.current.estimate.retains_combined_kit : undefined
+  );
+  const outputPreview = $derived(microarrayOutputPreview(activeSelected, retainsCombinedKit));
   const previewText = $derived(
     outputPreview.items.length <= 5
       ? outputPreview.items.join(" · ")
@@ -324,7 +327,7 @@
         describedBy={formatsError ? "dna-test-formats-error" : undefined}
         invalid={Boolean(formatsError)}
         selected={options.selected}
-        sourceBuild={options.reference?.trim() ? undefined : selectableFiles.find((file) => file.path === input)?.build}
+        {retainsCombinedKit}
         disabled={locked}
         {resources}
         showOfflineLink

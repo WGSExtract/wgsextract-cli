@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import IO, TypeVar
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.region_selection import comma_region_items
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
@@ -478,10 +479,10 @@ def dfasta_temp_gvcf_in_scratch(
 
 
 def resolve_dfasta_library_args(
-    ref: Path | None, input_path: str
+    ref: Path | None, input_path: str, *, probe: ReferenceProbe | None = None
 ) -> tuple[str | None, None]:
     """Return ``(ref_hint, md5_sig)`` for ``ReferenceLibrary`` from a ``.dfna`` header."""
-    dfna_ref = resolve_ref_for_dfna(ref, input_path)
+    dfna_ref = resolve_ref_for_dfna(ref, input_path, probe=probe)
     return dfna_ref or (str(ref) if ref else None), None
 
 

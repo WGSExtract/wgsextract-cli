@@ -122,6 +122,30 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
 
 
+def _aadr_panels(formats: str) -> list[str]:
+    return [panel for key in formats.split(",") if (panel := aadr_panel(key))]
+
+
+def _legacy_calls_in_scratch(aadr_panels: list[str]) -> bool:
+    return bool(aadr_panels)
+
+
+def _supports_aadr_2m(build: str) -> bool:
+    return is_hg37_build(build) or is_hg38_build(build)
+
+
+def retains_combined_kit(build: str | None, formats: str) -> bool | None:
+    """Whether a successful run registers its CombinedKit as a saved output."""
+    if not build:
+        return None
+    panels = _aadr_panels(formats)
+    if "2m" in panels and not _supports_aadr_2m(build):
+        return None
+    # run_chm13 registers its kit explicitly; legacy calling with AADR works
+    # in scratch, whose kit record_kept excludes even with a genotype table.
+    return is_t2t_build(build) or not _legacy_calls_in_scratch(panels)
+
+
 def run_microarray(params: MicroarrayParams) -> None:
     """``microarray``."""
     with contextlib.ExitStack() as cleanup:
@@ -189,14 +213,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         raise WGSExtractError(f"--ref-vcf-tab not found: {params.ref_vcf_tab}")
     ploidy_file = str(params.ploidy_file) if params.ploidy_file else lib.ploidy_file
     requested = params.formats.split(",")
-    aadr_panels = [panel for key in requested if (panel := aadr_panel(key))]
+    aadr_panels = _aadr_panels(params.formats)
     legacy_requested = any(aadr_panel(key) is None for key in requested)
     lifter = None
     aadr_chain_file = None
     if aadr_panels:
         validate_aadr_sample_id(params.aadr_sample_id)
         if "2m" in aadr_panels:
-            if not (is_hg37_build(lib.build or "") or is_hg38_build(lib.build or "")):
+            if not _supports_aadr_2m(lib.build or ""):
                 raise WGSExtractError(
                     "AADR 2M requires GRCh37 or GRCh38; its CHM13/T2T "
                     "projection is not supported."
@@ -460,7 +484,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         return
     check_depth()
 
-    if aadr_panels:
+    if _legacy_calls_in_scratch(aadr_panels):
         calling_outdir, ref_vcf_tab, legacy_target, legacy_workdir = _aadr_targets(
             aadr_panels,
             outdir,

@@ -845,13 +845,13 @@ test("#2223: desktop rerun forwards allowOnlineOnly only when confirmed and prop
   assert.deepEqual(seen, ["?offline=1", "?offline=1&allow_online_only=1"]);
 });
 
-test("#2375: desktop rerun forwards the digest of the online-only list the person approved", async (t) => {
+test("#2516: guarded desktop rerun confirms the exact online-only list (#2375)", async (t) => {
   const shown = "a".repeat(64);
   const current = "b".repeat(64);
   const seen = [];
   const { baseURL, address } = await bridgeServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");
-    seen.push(url.search);
+    if (request.method === "POST") seen.push(url.search);
     if (url.searchParams.get("online_only_digest") !== current) {
       response.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({
         error: { code: "file_online_only", message: "Make cloud.bam, cloud.bam.bai available on this device first." },
@@ -861,7 +861,7 @@ test("#2375: desktop rerun forwards the digest of the online-only list the perso
     }
     response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "cloud-rerun" }));
   });
-  address.offlineJobRerun = true;
+  address.offlineJobRerun = address.guardedJobRerun = true;
   const path = "/v1/jobs/cloud-job/rerun";
   const rerun = (body) => apiFetch(baseURL, path, { body: { resume: false, ...body } });
   for (const invalid of [{ onlineOnlyDigest: current }, { allowOnlineOnly: true, onlineOnlyDigest: "bad" }]) {
