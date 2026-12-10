@@ -35,6 +35,7 @@ from .operations import (
     job_deletes_data,
     params_from_json,
 )
+from .reference_checksum_paths import CHECKSUM_OPERATIONS
 from .reference_resources import (
     resource_download_files,
     resource_extra_folders,
@@ -45,7 +46,12 @@ from .transport import DownloadRerun, OfflineRerun
 
 
 def describe_rerun(
-    job: JobSnapshot, guard: PathGuard, *, review: bool = False
+    job: JobSnapshot,
+    guard: PathGuard,
+    *,
+    review: bool = False,
+    allow_online_only: bool = False,
+    online_only_digest: str | None = None,
 ) -> DownloadRerun | OfflineRerun:
     check_finished(job)
     values = job.params
@@ -56,17 +62,19 @@ def describe_rerun(
             ):
                 raise _original_tool()
             return public_download_plan(params_from_json(find(job.op), values), guard)
-        if job.op in {"ancestry/admixture", "health/pgs"}:
-            offline_values = {**values, "network": "off", "download": False}
-            params = with_config_defaults(
-                params_from_json(find(job.op), offline_values)
-            )
-            inputs = online_only_input_entries(job.op, params, values, guard)
-            require_online_only_approval(
-                tuple(path for _, path in inputs.entries),
-                inputs.unconfirmed_references,
-                allow_online_only=False,
-                digest=None,
+        if job.op in CHECKSUM_OPERATIONS or job.op in {
+            "ancestry/admixture",
+            "health/pgs",
+        }:
+            offline_values = {**values, "network": "off"}
+            if "download" in values or job.op in {"ancestry/admixture", "health/pgs"}:
+                offline_values["download"] = False
+            _check_online_only(
+                job.op,
+                offline_values,
+                guard,
+                allow_online_only=allow_online_only,
+                digest=online_only_digest,
             )
         return OfflineRerun(kind="offline")
     if (
@@ -76,7 +84,33 @@ def describe_rerun(
         or values.get("force")
     ):
         raise _original_tool()
+    if job.op in CHECKSUM_OPERATIONS:
+        _check_online_only(
+            job.op,
+            values,
+            guard,
+            allow_online_only=allow_online_only,
+            digest=online_only_digest,
+        )
     return public_download_plan(params_from_json(find(job.op), values), guard)
+
+
+def _check_online_only(
+    op: str,
+    values: dict[str, object],
+    guard: PathGuard,
+    *,
+    allow_online_only: bool = False,
+    digest: str | None = None,
+) -> None:
+    params = with_config_defaults(params_from_json(find(op), values))
+    inputs = online_only_input_entries(op, params, values, guard)
+    require_online_only_approval(
+        tuple(path for _, path in inputs.entries),
+        inputs.unconfirmed_references,
+        allow_online_only=allow_online_only,
+        digest=digest,
+    )
 
 
 @local_reads_only()

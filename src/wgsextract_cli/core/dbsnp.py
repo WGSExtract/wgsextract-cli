@@ -20,6 +20,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     verify_indexed_download,
@@ -322,7 +323,7 @@ def build_rsid_sqlite(
 def _verify_md5(path: Path, expected_md5: str, filename: str) -> None:
     logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as handle:
+    with reference_read(path), path.open("rb") as handle:
         while chunk := handle.read(8 << 20):
             digest.update(chunk)
     actual = digest.hexdigest().lower()

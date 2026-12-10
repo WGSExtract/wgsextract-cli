@@ -890,6 +890,42 @@ test("#2516: guarded desktop rerun confirms the exact online-only list (#2375)",
   ]);
 });
 
+test("#2524: public download resume discloses staged cloud files before asking for network consent", async (t) => {
+  const digest = "f".repeat(64);
+  const disclosure = {
+    error: { code: "file_online_only", message: "Make staged.fa.gz available on this device first." },
+    online_only: { files: ["staged.fa.gz"], digest },
+  };
+  const plan = {
+    kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
+    files: ["staged.fa.gz"], folders: ["/fixtures/cache"],
+  };
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const query = new URL(request.url, "http://localhost").searchParams;
+    const approved = query.get("allow_online_only") === "1" && query.get("online_only_digest") === digest;
+    if (request.method === "GET") {
+      response.writeHead(approved ? 200 : 409, { "content-type": "application/json" })
+        .end(JSON.stringify(approved ? plan : disclosure));
+      return;
+    }
+    assert.ok(approved && query.get("plan") === plan.plan && query.get("download") === "1");
+    response.writeHead(202, { "content-type": "application/json" }).end('{"id":"resumed"}');
+  });
+  address.offlineJobRerun = address.guardedJobRerun = true;
+  const rerun = (options = {}) => apiFetch(baseURL, "/v1/jobs/download/rerun", { body: { resume: true, ...options } });
+  await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+  await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "accepted", networkMode: "low" }));
+  const denied = await rerun();
+  assert.equal(denied.status, 409);
+  assert.deepEqual(await denied.json(), disclosure);
+  const cloud = { allowOnlineOnly: true, onlineOnlyDigest: digest };
+  const review = await rerun(cloud);
+  assert.equal(review.status, 409);
+  const { consent } = await review.json();
+  assert.deepEqual(consent.origins, plan.origins);
+  assert.equal((await rerun({ ...cloud, approval: consent.approval })).status, 202);
+});
+
 test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {
   const plan = {
     kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],

@@ -35,6 +35,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, format_bytes
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import NetworkRestricted
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.operation_signals import Cancelled
 from wgsextract_cli.core.ref_library import download_file
 from wgsextract_cli.core.ref_library.download_manifest import (
@@ -94,7 +95,7 @@ def _http_date(headers: Any) -> str:
 
 def _sha256(path: Path, cancel: CancelEvent | None = None) -> str:
     sha = hashlib.sha256()
-    with path.open("rb") as f:
+    with reference_read(path), path.open("rb") as f:
         while chunk := f.read(8 << 20):
             if cancel and cancel.is_set():
                 raise WGSExtractError("Cancelled.")
@@ -491,7 +492,8 @@ class _Build:
             packed = Path(work) / main.name
             index = Path(work) / tbi.name
             if digest:
-                shutil.copyfile(main, packed)
+                with reference_read(main):
+                    shutil.copyfile(main, packed)
                 if _sha256(packed, self.cancel) != digest:
                     raise WGSExtractError(
                         f"{main} changed during repair; rerun the build."

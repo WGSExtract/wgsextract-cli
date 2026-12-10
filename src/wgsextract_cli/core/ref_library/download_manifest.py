@@ -17,6 +17,7 @@ from wgsextract_cli.core.atomic_output import (
 )
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -42,7 +43,8 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
             f"Download manifest {path} is outside the allowed folders."
         )
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        with reference_read(path):
+            record = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, RecursionError) as exc:
@@ -70,7 +72,7 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
 
 
 def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
-    with path.open("rb") as stream:
+    with reference_read(path), path.open("rb") as stream:
         return stream_digest(stream, cancel, name=path.name)
 
 
@@ -216,7 +218,9 @@ def stage_installed_manifest(
     source_key: Path, installed: Path, cancel: CancelEvent | None
 ) -> None:
     """Derive a record for installed bytes that differ from the raw download."""
-    record = json.loads(manifest_path(source_key).read_text(encoding="utf-8"))
+    receipt = manifest_path(source_key)
+    with reference_read(receipt):
+        record = json.loads(receipt.read_text(encoding="utf-8"))
     record["sha256"], record["size"] = file_digest(installed, cancel)
     record["etag"] = None
     _write_staged_record(installed, record)

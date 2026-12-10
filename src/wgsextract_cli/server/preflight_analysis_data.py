@@ -344,6 +344,14 @@ def _annotation_urls(track: str, build: str) -> tuple[str, ...]:
     return ()
 
 
+def _cloud_track(paths: tuple[Path, ...]) -> bool:
+    # Admission names the files for approval; do not interpret an unverified
+    # cloud placeholder as permission to fetch another copy from its publisher.
+    return all(
+        read_scope.may_follow(path) and path.is_file() for path in paths
+    ) and any(not online_only.may_read(path) for path in paths)
+
+
 def _track_missing(
     track: str,
     root: str,
@@ -359,11 +367,9 @@ def _track_missing(
         from wgsextract_cli.core import regulatory_data
 
         table = regulatory_data.path(root)
-        if (
-            _present(table)
-            and _present(regulatory_data.index(table))
-            and _present(regulatory_data.marker(table))
-            and regulatory_data.provenance(table) is not None
+        paths = (table, regulatory_data.index(table), regulatory_data.marker(table))
+        if _cloud_track(paths) or (
+            all(map(_present, paths)) and regulatory_data.provenance(table) is not None
         ):
             return None
         return Asset(
@@ -382,10 +388,9 @@ def _track_missing(
         from wgsextract_cli.core.resource_releases import pinned_resource
 
         table = gtex_data.path(root, pairs)
-        if (
-            _present(table)
-            and _present(gtex_data.receipt_path(table))
-            and gtex_data.installed(table, pairs=pairs)
+        gtex_paths = (table, gtex_data.receipt_path(table))
+        if _cloud_track(gtex_paths) or (
+            all(map(_present, gtex_paths)) and gtex_data.installed(table, pairs=pairs)
         ):
             return None
         release = pinned_resource(gtex_data.resource(pairs), gtex_data.BUILD)
@@ -407,7 +412,14 @@ def _track_missing(
     if resolved_build is not None and resolved_build not in builds:
         return None
     target_build = resolved_build or ("hg38" if "hg38" in builds else builds[0])
-    if resolve_annotation_track(track, resource_roots, resolved_build, exists=_present):
+
+    def present(path: Path) -> bool:
+        if track in {"phylop", "gerp"} and path.suffix.casefold() in {".bw", ".bigwig"}:
+            # Admission separately discloses the selected track for cloud approval.
+            return read_scope.may_follow(path) and path.is_file()
+        return _present(path)
+
+    if resolve_annotation_track(track, resource_roots, resolved_build, exists=present):
         return None
     options = _resource_options(root, (("build", target_build),) if per_build else ())
     return Asset(

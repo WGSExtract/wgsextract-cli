@@ -18,6 +18,7 @@ from wgsextract_cli.core import gtex_pairs, read_scope, resource_releases
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import sqlite_readonly_uri
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -137,7 +138,7 @@ def _generation(path: Path) -> tuple[int, int, int, int, int]:
 
 def _sha256(path: Path, cancel: CancelEvent | None = None) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with reference_read(path), path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(4 << 20), b""):
             if cancel and cancel.is_set():
                 raise WGSExtractError("Cancelled.")
@@ -168,7 +169,8 @@ def open_track(
         try:
             generation = generations()
             source = _source(pairs)
-            document = json.loads(receipt.read_text(encoding="utf-8"))
+            with reference_read(receipt):
+                document = json.loads(receipt.read_text(encoding="utf-8"))
             digest = (
                 document.get("database_sha256") if isinstance(document, dict) else None
             )
@@ -181,7 +183,8 @@ def open_track(
             ):
                 raise WGSExtractError(error)
             uri = sqlite_readonly_uri(table.absolute(), immutable=True)
-            db = connection.enter_context(closing(sqlite3.connect(uri, uri=True)))
+            with reference_read(table):
+                db = connection.enter_context(closing(sqlite3.connect(uri, uri=True)))
             db.execute("PRAGMA trusted_schema=OFF")
             fields = (
                 "cs, pip, afc" if pairs is None else ", ".join(gtex_pairs.TSV_COLUMNS)

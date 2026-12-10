@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import logging
 import os
@@ -43,6 +42,7 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.pinned_folder import (
     StagedPathError,
     open_staged,
@@ -327,11 +327,7 @@ def _download_with_policy(
         and (entry := mirror_for(url))
         and entry.get("upstream_mutable", False)
     ):
-        digest = hashlib.sha256()
-        with open(dest, "rb") as source:
-            for chunk in iter(lambda: source.read(1 << 20), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != entry["sha256"]:
+        if reference_sha256(Path(dest)) != entry["sha256"]:
             logging.warning(
                 "UPSTREAM_VERSION_DRIFT: %s upstream differs from the mirrored "
                 "snapshot; accepting current upstream bytes from %s.",
@@ -432,6 +428,7 @@ def _download_file(
         # caller can remove a temporary destination folder on Windows.
         with (
             output_publication_scope(),
+            reference_read(path),
             open_staged(path, os.O_RDONLY, "rb", label=PARTIAL_LABEL) as staged,
         ):
             held = os.fstat(staged.fileno())

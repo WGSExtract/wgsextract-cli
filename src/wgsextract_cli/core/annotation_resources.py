@@ -27,6 +27,7 @@ from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.gnomad_af import build_gnomad_af
 from wgsextract_cli.core.network_policy import require_network
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.pharmgkb import download_pharmgkb
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -217,7 +218,7 @@ def annotation_download_urls(command: str, library: str) -> list[str] | None:
 
 
 def _has_gzip_magic(path: str) -> bool:
-    with open(path, "rb") as f:
+    with reference_read(path), open(path, "rb") as f:
         return f.read(2) == b"\x1f\x8b"
 
 

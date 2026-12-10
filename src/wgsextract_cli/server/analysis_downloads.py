@@ -84,7 +84,7 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     return False
 
 
-def _input_header_build(path: Path) -> str | None:
+def input_header_build(path: Path) -> str | None:
     """The input's build from its header, or None when unknown. An online-only
     input stays unknown: opening it would download it from the user's cloud."""
     from wgsextract_cli.core import read_scope
@@ -142,7 +142,7 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
         return []
     build = canonical_build(params.build)
     if build not in trees.BUILDS and params.input is not None:
-        build = canonical_build(_input_header_build(Path(params.input)))
+        build = canonical_build(input_header_build(Path(params.input)))
     if build not in trees.BUILDS and params.ref is not None:
         ref_path = Path(params.ref)
         if read_scope.may_follow(ref_path) and ref_path.is_file():
