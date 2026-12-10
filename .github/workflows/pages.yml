@@ -54,6 +54,8 @@ concurrency:
 jobs:
   build:
     needs: screenshot
+    # The site publishes with or without a new screenshot.
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       pages: read
@@ -136,7 +138,8 @@ jobs:
 
   deploy:
     needs: build
-    if: needs.build.outputs.artifact-id != '' && needs.build.outputs.artifact-name != ''
+    # Without !cancelled(), a failed screenshot job would skip this job too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.artifact-id != '' && needs.build.outputs.artifact-name != '' }}
     permissions:
       pages: write
       id-token: write
@@ -181,7 +184,7 @@ jobs:
   # Pages once project Pages on this repository is turned off.
   sync-main-site:
     needs: screenshot
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: main-site
@@ -257,8 +260,8 @@ jobs:
           git commit -qm "docs: sync rendered CLI and app HTML from wgsextract-cli"
           git push origin HEAD
 
-  # Every step may fail without stopping the site: the pages then keep the
-  # committed screenshot. The cache keeps it to one capture per release.
+  # This may fail without stopping the site: the pages then keep the committed
+  # screenshot. The cache keeps it to one capture per release.
   screenshot:
     permissions:
       contents: read
