@@ -317,10 +317,10 @@ def _dfasta_worker_reference(
 
 
 def _dfasta_reference_candidates(
-    op_name: str, specified: Path | None, input_path: Path, *, probe: ReferenceProbe
+    op_name: str, specified: Path | None, input_path: Path
 ) -> tuple[tuple[Path, ...], Path | None]:
-    # A worker may select any reference in these folders when admission
-    # cannot finish selection from local metadata.
+    # List every candidate when a metadata bound leaves the worker's reference
+    # unknown, without relaxing the byte limit on metadata reads.
     root = library_roots(specified).root
     if root is None:
         return (), None
@@ -330,7 +330,7 @@ def _dfasta_reference_candidates(
         folders = list(dict.fromkeys([*folders, str(Path(root, "genomes"))]))
     with online_only.local_reads_only():
         return _online_only_reference_files(
-            folders, beside_input, include_gzi=True, probe=probe
+            folders, beside_input, include_gzi=True, probe=_DISCLOSURE_PROBE
         )
 
 
@@ -490,16 +490,8 @@ def online_only_input_entries(
                         ):
                             record("ref", candidate)
                     elif selection.unconfirmed is not None:
-                        # Keep the existing listing retry for an online-only input;
-                        # a metadata-bound selection gets a bounded candidate scan.
-                        probe = (
-                            _DISCLOSURE_PROBE
-                            if selection.unconfirmed == path
-                            and is_cloud_offline_path(path)
-                            else ReferenceProbe()
-                        )
                         candidates, unlisted = _dfasta_reference_candidates(
-                            op_name, specified, path, probe=probe
+                            op_name, specified, path
                         )
                         for candidate in candidates:
                             record("ref", candidate)
