@@ -1,17 +1,20 @@
 """Shared reference-library lookup for annotation tracks and their liftOver chain."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.builds import (
     HG37_BUILD_ALIASES,
     HG38_BUILD_ALIASES,
     is_hg37_build,
     is_hg38_build,
 )
+from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
+from wgsextract_cli.core.utils import UsageError
 
 # Annotation track -> (config_key, filename prefix, preferred extensions).
 ANNOTATION_TRACK_SPECS: dict[str, tuple[str, str, tuple[str, ...]]] = {
@@ -55,7 +58,7 @@ def _first_existing(
             continue
         for name in names:
             potential = Path(search_dir, name)
-            if exists(potential):
+            if read_scope.may_follow(potential) and exists(potential):
                 return str(potential)
     return None
 
@@ -73,7 +76,11 @@ def resolve_annotation_file(
     group by group, the best-ranked name in any folder of a group."""
     if isinstance(configured_path, str) and configured_path:
         expanded = expand_path(configured_path)
-        if exists(Path(expanded)):
+        if (
+            not is_network_path(expanded)
+            and read_scope.may_follow(expanded)
+            and exists(Path(expanded))
+        ):
             return expanded
 
     if not build:
@@ -130,3 +137,25 @@ def find_liftover_chain(
         for sub in ("", *DOWNLOAD_DIRS, "microarray")
     ]
     return _first_existing(dirs, ["hg38ToHg19.over.chain.gz"], exists=exists)
+
+
+def annotation_index_paths(table: Path) -> Iterator[Path]:
+    """Both index spellings HTSlib may consume beside a compressed track."""
+    if table.suffix.lower() in {".gz", ".bgz", ".bgzf"}:
+        for suffix in (".tbi", ".csi"):
+            yield Path(f"{table}{suffix}")
+            yield table.with_suffix(suffix)
+
+
+def require_annotation_access(table: str) -> str:
+    """Refuse undisclosed tracks and indexes before Python or native readers."""
+    if execution_context.current().server_job:
+        path = Path(table)
+        for candidate in (path, *annotation_index_paths(path)):
+            if is_network_path(str(candidate)) or not read_scope.may_follow(candidate):
+                raise UsageError(
+                    f"Annotation resource {candidate} is outside the allowed folders."
+                )
+            with reference_read(candidate):
+                pass
+    return table
