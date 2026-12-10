@@ -123,7 +123,8 @@ def reference_for_vcf(path: Path, vcf: str | Path, *resources: str | Path) -> Pa
                 chrom, pos, _, ref, *_ = line.split("\t")
                 chrom = match_chromosome_name(chrom, lengths) or chrom
                 for offset, base in enumerate(ref):
-                    edits[chrom][int(pos) - 1 + offset] = base
+                    if base != "A":
+                        edits[chrom][int(pos) - 1 + offset] = base
     bgzip = get_tool_path("bgzip")
     samtools = get_tool_path("samtools")
     assert bgzip is not None and samtools is not None

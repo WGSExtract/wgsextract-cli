@@ -2,25 +2,27 @@
 
 import csv
 import gzip
+import io
 import json
 import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
-from tests.smoke_utils import run_cli, state_directory_setting
+from tests.smoke_utils import state_directory_setting
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfCaddParams, VcfClinvarParams, cadd, clinvar
 from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
 from wgsextract_cli.core import personal_report, variant_table
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.main import main
 
 pytestmark = needs_htslib
 SEQ = "ACAAAAAAGTCCGTACGTACGTACGTACGTACGT"
@@ -98,16 +100,91 @@ def report(folder: Path) -> dict:
     return personal_report.build_report(folder, gene_list=str(genes))
 
 
-@pytest.mark.parametrize("table_format", ["tsv", "parquet"])
-def test_1882_clinvar_table_provenance_matches_normalized_ref_alt(
-    tmp_path: Path, table_format: str
+def _run_cli_in_process(args: list[str]) -> tuple[int, str, str]:
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code = 0
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        try:
+            main(args)
+        except SystemExit as exc:
+            code = int(exc.code or 0)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+@pytest.fixture(scope="module")
+def _matching_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("matching-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_matching_cache(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    _matching_cache_dir: Path,
 ) -> None:
-    parquet = (
-        pytest.importorskip("pyarrow.parquet") if table_format == "parquet" else None
+    if (
+        request.node.name
+        == "test_1251_cold_clinvar_build_does_not_leave_a_text_resource"
+    ):
+        return
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_matching_cache_dir))
+
+
+@pytest.fixture(scope="module")
+def _shared_matching_inputs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("matching-shared")
+    ref_1 = write_fasta(root / "ref_1.fa", {"1": SEQ})
+    ref_chr1 = write_fasta(root / "ref_chr1.fa", {"chr1": SEQ})
+    mnv_mutyh = vcf(
+        root / "clinvar_mnv_mutyh.vcf",
+        [
+            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+        ],
+        resource=True,
     )
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    mnv_mutyh_gz = Path(
+        bgzip_index(
+            vcf(
+                root / "clinvar_mnv_mutyh_bgz.vcf",
+                [
+                    "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                ],
+                resource=True,
+            )
+        )
+    )
+    del_mutyh = vcf(
+        root / "clinvar_del_mutyh.vcf",
+        ["5 VCVdel AA A . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"],
+        resource=True,
+    )
+    gap = vcf(
+        root / "clinvar_gap.vcf",
+        ["11 VCVgap CCG ACA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1"],
+        resource=True,
+    )
+    return {
+        "ref_1": ref_1,
+        "ref_chr1": ref_chr1,
+        "mnv_mutyh": mnv_mutyh,
+        "mnv_mutyh_gz": mnv_mutyh_gz,
+        "del_mutyh": del_mutyh,
+        "gap": gap,
+    }
+
+
+@pytest.fixture(scope="module")
+def _provenance_annotated_vcf(
+    tmp_path_factory: pytest.TempPathFactory,
+    _shared_matching_inputs: dict[str, Path],
+    _matching_cache_dir: Path,
+) -> Path:
+    root = tmp_path_factory.mktemp("matching-provenance")
+    ref = _shared_matching_inputs["ref_chr1"]
     sample = vcf(
-        tmp_path / "sample.vcf",
+        root / "sample.vcf",
         [
             "2 . CA G 99 PASS . GT 0/1",
             "6 . AA A 99 PASS . GT 0/1",
@@ -118,12 +195,24 @@ def test_1882_clinvar_table_provenance_matches_normalized_ref_alt(
         ),
     )
     resource = vcf(
-        tmp_path / "clinvar.vcf",
+        root / "clinvar.vcf",
         ["5 123 AA A . PASS CLNSIG=Benign GT 0/1"],
         resource=True,
     )
-    annotate(tmp_path / "annotated", sample, resource, ref)
-    annotated = tmp_path / "annotated" / "clinvar_annotated.vcf.gz"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("XDG_CACHE_HOME", str(_matching_cache_dir))
+        annotate(root / "annotated", sample, resource, ref)
+    return root / "annotated" / "clinvar_annotated.vcf.gz"
+
+
+@pytest.mark.parametrize("table_format", ["tsv", "parquet"])
+def test_1882_clinvar_table_provenance_matches_normalized_ref_alt(
+    tmp_path: Path, table_format: str, _provenance_annotated_vcf: Path
+) -> None:
+    parquet = (
+        pytest.importorskip("pyarrow.parquet") if table_format == "parquet" else None
+    )
+    annotated = _provenance_annotated_vcf
     out = tmp_path / "variants"
     api.vcf.table(
         api.VcfTableParams(input=annotated, outdir=out, table_format=table_format)
@@ -230,18 +319,14 @@ def test_1882_atomized_components_do_not_inherit_the_mnv_match(tmp_path: Path) -
     ("pos", "ref_allele", "alt"), [(3, "AA", "A"), (6, "AA", "A"), (3, "AAA", "AA")]
 )
 def test_836_equivalent_indels_recover_identical_report_findings(
-    tmp_path, pos, ref_allele, alt
+    tmp_path, pos, ref_allele, alt, _shared_matching_inputs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    ref = _shared_matching_inputs["ref_chr1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [f"{pos} sample {ref_allele} {alt} 99 PASS . GT:DP:GQ:AD 0/1:30:99:15,15"],
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        ["5 VCVdel AA A . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["del_mutyh"]
     originals = (sample.read_bytes(), resource.read_bytes())
     out = tmp_path / "out"
     result = annotate(out, sample, resource, ref)
@@ -356,9 +441,9 @@ def test_1251_cold_clinvar_build_does_not_leave_a_text_resource(tmp_path: Path) 
     ],
 )
 def test_837_phased_snvs_recover_mnv_only_with_cis_phase(
-    tmp_path, second_gt, second_ps, expected
+    tmp_path, second_gt, second_ps, expected, _shared_matching_inputs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -366,13 +451,7 @@ def test_837_phased_snvs_recover_mnv_only_with_cis_phase(
             f"12 component2 C A 99 PASS . GT:PS:DP:GQ:AD {second_gt}:{second_ps}:30:99:15,15",
         ],
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        [
-            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-        ],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["mnv_mutyh"]
     out = tmp_path / "out"
     result = annotate(out, sample, resource, ref)
     found = records(result)
@@ -390,8 +469,10 @@ def test_837_phased_snvs_recover_mnv_only_with_cis_phase(
         assert (gene["heterozygous"], gene["status"]) == (1, "carrier")
 
 
-def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
+    tmp_path, _shared_matching_inputs
+):
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "family.vcf",
         [
@@ -400,13 +481,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
         ],
         samples=("MOTHER", "CHILD"),
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        [
-            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-        ],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["mnv_mutyh_gz"]
     out = tmp_path / "out"
     clinvar(
         VcfClinvarParams(
@@ -458,7 +533,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n",
+        + f"clinvar_vcf_path = {json.dumps(str(_shared_matching_inputs['mnv_mutyh_gz']))}\n",
         encoding="utf-8",
     )
     complete = tmp_path / "complete"
@@ -467,11 +542,11 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
         str(sample), "--sample", "CHILD", "--ref", str(ref),
         "--outdir", str(complete), "--threads", "1",
     ]  # fmt: skip
-    code, stdout, stderr = run_cli(args)
+    code, stdout, stderr = _run_cli_in_process(args)
     assert code == 0, stdout + stderr
     (discovery,) = complete.glob("significant_*.vcf.gz")
     assert [row[3:5] for row in records(discovery)] == [["CC", "AA"]]
-    code, stdout, stderr = run_cli(args)
+    code, stdout, stderr = _run_cli_in_process(args)
     assert code == 0, stdout + stderr
     manifest = json.loads(
         (complete / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")
@@ -632,9 +707,9 @@ def test_837_report_does_not_count_pathogenic_components_and_mnv_twice(tmp_path)
     ],
 )
 def test_837_composition_never_promotes_weak_or_imputed_component_calls(
-    tmp_path, info, header, expected
+    tmp_path, info, header, expected, _shared_matching_inputs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -643,13 +718,7 @@ def test_837_composition_never_promotes_weak_or_imputed_component_calls(
         ],
         info_headers=(header,),
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        [
-            "11 VCVmnv CC AA . PASS CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1",
-        ],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["mnv_mutyh"]
     out = tmp_path / "out"
     annotate(out, sample, resource, ref)
     calls = table(out / "clinvar_pathogenic.confidence.tsv")
@@ -691,9 +760,9 @@ def test_836_unavailable_resource_alt_contigs_do_not_block_primary_findings(tmp_
 
 @pytest.mark.parametrize(("extra_gt", "expected"), [("0|1", 0), ("1|0", 0), ("0/1", 0)])
 def test_837_intervening_variant_must_not_invent_a_different_pathogenic_mnv(
-    tmp_path, extra_gt, expected
+    tmp_path, extra_gt, expected, _shared_matching_inputs
 ):
-    ref = write_fasta(tmp_path / "ref.fa", {"1": SEQ})
+    ref = _shared_matching_inputs["ref_1"]
     sample = vcf(
         tmp_path / "sample.vcf",
         [
@@ -702,13 +771,7 @@ def test_837_intervening_variant_must_not_invent_a_different_pathogenic_mnv(
             "13 . G A 99 PASS . GT:PS 0|1:11",
         ],
     )
-    resource = vcf(
-        tmp_path / "clinvar.vcf",
-        [
-            "11 VCVgap CCG ACA . PASS CLNSIG=Pathogenic;CLNDN=MAP GT 0/1",
-        ],
-        resource=True,
-    )
+    resource = _shared_matching_inputs["gap"]
     assert len(records(annotate(tmp_path / "out", sample, resource, ref))) == expected
 
 
