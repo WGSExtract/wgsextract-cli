@@ -80,8 +80,9 @@ def current() -> ExecutionContext:
 def online_only_key(path: PathInput) -> str:
     """Name an approved file without resolving symlinks or collapsing ``..``.
 
-    Keep parent components distinct: a path reached through a symlink and
-    ``..`` may name a different file from the flattened spelling.
+    Server admission rejects parent components, but the CLI may inspect local
+    paths that contain them. A path through a symlink and ``..`` may name a
+    different file from the flattened spelling, so lookups keep them distinct.
     """
     return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
 

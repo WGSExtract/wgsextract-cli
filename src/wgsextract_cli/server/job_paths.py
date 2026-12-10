@@ -308,7 +308,11 @@ def online_only_input_entries(
     # Every one is bound to the approval, not just the first.
     unconfirmed_references: dict[Path, None] = {}
     unconfirmed_annotations: dict[Path, None] = {}
-    path_key = execution_context.online_only_key
+    path_key = (
+        execution_context.online_only_key
+        if references_only
+        else online_only_approval.approval_path_key
+    )
 
     def is_disclosable(candidate: Path) -> bool:
         return read_scope.may_follow(candidate) and is_cloud_offline_path(candidate)
@@ -327,6 +331,10 @@ def online_only_input_entries(
         if is_online_only(candidate):
             seen.add(key)
             found.append((field_name, candidate))
+
+    def record_unconfirmed_annotation(path: Path) -> None:
+        path_key(path)
+        unconfirmed_annotations.setdefault(path)
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
 
@@ -439,7 +447,7 @@ def online_only_input_entries(
 
         with online_only.local_reads_only():
             for field_name, candidate in reference_checksum_paths(
-                params, report_unconfirmed=unconfirmed_annotations.setdefault
+                params, report_unconfirmed=record_unconfirmed_annotation
             ):
                 record(field_name, candidate)
 

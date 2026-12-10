@@ -10,6 +10,7 @@
   import { choiceLabel } from "./recipe-copy.ts";
   let {
     field,
+    idPrefix = "",
     op,
     value,
     retainsCombinedKit,
@@ -18,6 +19,7 @@
     update,
   }: {
     field: PresentedField;
+    idPrefix?: string;
     op: string;
     value?: Draft;
     retainsCombinedKit?: boolean;
@@ -25,7 +27,7 @@
     disabled: boolean;
     update: (value: Draft) => void;
   } = $props();
-  const id = $derived(`tool-field-${field.name}`);
+  const id = $derived(`${idPrefix}tool-field-${field.name}`);
   const schema = $derived(field.schema);
   const type = $derived(fieldType(schema));
   const help = $derived(field.presentation?.help ?? field.help);

@@ -1,4 +1,4 @@
-import { localPath } from "../guided/operations.ts";
+import { localPathProblem } from "../guided/operations.ts";
 import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
 import { ApiError, type Diagnostic, type Estimate } from "./api.ts";
@@ -117,11 +117,16 @@ export function nonLocalFields(schema: InputSchema, params: Params) {
   return Object.fromEntries(
     groupedFields(schema)
       .flatMap(({ fields }) => fields)
-      .filter(
-        (field) =>
-          pathField(field) && [params[field.name]].flat().some((path) => typeof path === "string" && !localPath(path))
-      )
-      .map(({ name }) => [name, message("next.recipe.localPathsOnly")])
+      .filter(pathField)
+      .flatMap(({ name }) => {
+        const problem = [params[name]]
+          .flat()
+          .map((path) => (typeof path === "string" ? localPathProblem(path) : undefined))
+          .find((problem) => problem !== undefined);
+        if (problem === "parentComponent") return [[name, message("next.recipe.directPathOnly")]];
+        if (problem === "notLocal") return [[name, message("next.recipe.localPathsOnly")]];
+        return [];
+      })
   );
 }
 

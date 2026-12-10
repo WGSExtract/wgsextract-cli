@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { conversionJobParams } from "../src/guided/convert-jobs.ts";
 import { conversionChoices, convertRequest, outputParent, runFolder } from "../src/guided/convert.ts";
 import {
   canRetryMove,
+  isScopedConversion,
+  isWholeAlignmentConversion,
   keepFollowUpVisible,
   moveOp,
   readEvidence,
@@ -39,6 +42,29 @@ test("guided Convert puts each run in a new child folder without nesting WGSEv6"
   assert.equal(runFolder(outputParent("/WGSEv6/fixture.cram"), "one"), "/WGSEv6/convert-one");
   assert.equal(runFolder(outputParent("C:\\fixture.bam"), "two"), "C:\\WGSEv6\\convert-two");
   assert.equal(runFolder("D:\\", "three"), "D:\\convert-three");
+});
+
+test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", () => {
+  const input = "/samples/reads_R1.fq.gz";
+  const op = "bam/to-ubam";
+  assert.deepEqual(
+    conversionChoices(input).map(({ op }) => op),
+    [op]
+  );
+  const request = convertRequest({ input, op });
+  assert.ok(request);
+  const plan = conversionJobParams(op, { ...request, r2: "/samples/reads_R2.fq.gz" }, "one");
+  assert.equal(plan.input, undefined);
+  assert.equal(plan.r1, input);
+  assert.equal(plan.r2, "/samples/reads_R2.fq.gz");
+  assert.equal(plan.outdir, "/samples/WGSEv6/convert-one");
+});
+
+test("guided Convert does not treat a region or gene conversion as the whole alignment", () => {
+  for (const scope of [{ region: "chr1:100-200" }, { gene: "BRCA1" }]) {
+    assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion(scope)), false);
+  }
+  assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion({})), true);
 });
 
 test("guided Convert only treats matching, complete, successful verification as evidence", () => {

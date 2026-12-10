@@ -9,9 +9,10 @@
     statusText,
     submitConversion,
     type ConvertSubmission,
-    type JobStatus,
+    type TrackConversion,
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
+  import { isScopedConversion } from "./verification.ts";
   import Preflight from "./Preflight.svelte";
   import { usePreflight, type Preflight as EstimateCheck } from "./preflight.svelte.ts";
 
@@ -31,7 +32,7 @@
     op: Conversion;
     params?: ConversionParameters;
     submissions: Map<string, ConvertSubmission>;
-    trackConversion: (key: string, id: string, status?: JobStatus) => void;
+    trackConversion: TrackConversion;
     followUpLocked: boolean;
     format: string;
     preflight: EstimateCheck;
@@ -84,7 +85,7 @@
     submissions.set(requestKey, { state: "pending" });
     try {
       const submittedId = await submitConversion(op, values, id);
-      trackConversion(requestKey, submittedId);
+      trackConversion(requestKey, submittedId, undefined, isScopedConversion(values));
     } catch (cause) {
       const rejected =
         !retrying &&
@@ -138,7 +139,7 @@
     recoveryMessage = "";
     try {
       const status = await readConversionStatus(id, AbortSignal.timeout(10_000));
-      trackConversion(requestKey, id, status);
+      trackConversion(requestKey, id, status, isScopedConversion(submission.params));
     } catch (error) {
       const missing = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
       retryFor = missing ? id : "";
@@ -156,7 +157,7 @@
     {#if jobId && submission?.state === "submitted" && submission.statusUnavailable}
       <p>
         {message("next.ui.guided.convertRun.couldn-t-refresh-the-job-status")}
-        <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>
+        <button type="button" onclick={() => trackConversion(key, jobId, jobStatus, submission.scoped)}>
           {message("next.ui.guided.convertRun.refresh-status")}
         </button>
       </p>
