@@ -37,6 +37,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     parse_raw_file,
     raw_stem,
 )
+from wgsextract_cli.core.raw.diploid_codes import decode_insertion_seq
 from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
@@ -200,6 +201,9 @@ def _dfasta_calls(params: HirisPlexParams, path: Path) -> tuple[str, dict[str, C
                     alleles = tuple(
                         allele[1:] for allele in anchors if allele[0] == base
                     )
+                elif inserted.alleles is None and inserted.seq in {"A", "B"}:
+                    # Only A/A and A/gap can establish this single-A insertion.
+                    alleles = decode_insertion_seq(inserted.seq)
                 insertion = _dosage(marker, alleles)
                 if not insertion.dosage:
                     insertion = _MISSING

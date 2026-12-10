@@ -336,7 +336,18 @@ def mini_panel(monkeypatch):
     return projected, "".join(sequence)
 
 
-def test_dfasta_exports_snvs_and_sequence_defined_insertion(tmp_path, mini_panel):
+@pytest.mark.parametrize(
+    ("modifier", "inserted", "insertion_dosage"),
+    [
+        (" [anchor_alleles=C,CA]", "B", "1"),
+        ("", "B", "1"),
+        ("", "A", "2"),
+        ("", "RW", "NA"),  # AA/GT or AT/GA; neither resolves to the target alleles.
+    ],
+)
+def test_dfasta_exports_snvs_and_sequence_defined_insertion(
+    tmp_path, mini_panel, modifier, inserted, insertion_dosage
+):
     panel, reference = mini_panel
     sequence = list(reference)
     for m, copies in zip(panel, DOSAGES, strict=True):
@@ -349,19 +360,21 @@ def test_dfasta_exports_snvs_and_sequence_defined_insertion(tmp_path, mini_panel
             )
     fasta = tmp_path / "personal-name.dfna"
     header = ">chr16 [reference=hg38]\n"
-    insertion_header = ">chr16_60 [anchor_alleles=C,CA]\n"
+    insertion_header = f">chr16_60{modifier}\n"
     fasta.write_text(
-        header + "".join(sequence) + "\n" + insertion_header + "B\n",
+        header + "".join(sequence) + "\n" + insertion_header + inserted + "\n",
         encoding="ascii",
         newline="\n",
     )
     length = len(sequence)
     insertion_offset = len(header) + length + 1 + len(insertion_header)
+    insertion_length = len(inserted)
     Path(str(fasta) + ".fai").write_text(
-        f"chr16\t{length}\t{len(header)}\t{length}\t{length + 1}\nchr16_60\t1\t{insertion_offset}\t1\t2\n",
+        f"chr16\t{length}\t{len(header)}\t{length}\t{length + 1}\n"
+        f"chr16_60\t{insertion_length}\t{insertion_offset}\t{insertion_length}\t{insertion_length + 1}\n",
         encoding="ascii",
     )
-    assert _rows(_run(fasta, tmp_path)) == DOSAGES
+    assert _rows(_run(fasta, tmp_path)) == [insertion_dosage, *DOSAGES[1:]]
 
 
 def _write_alignment(tmp_path, fmt, ref, reference, lines):
