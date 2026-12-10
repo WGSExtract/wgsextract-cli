@@ -1,0 +1,161 @@
+"""Unit tests for atomic realign fixture caches."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.realign_fixtures import (
+    atomic_prepared_dir,
+    copy_prepared_tree,
+    realign_session_cache_root,
+)
+
+
+def test_atomic_prepared_dir_caches_and_copies_writable_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = tmp_path / "fake-tool"
+    tool.write_bytes(b"tool-v1")
+    monkeypatch.setattr("tests.realign_fixtures.get_tool_path", lambda name: str(tool))
+    cache_root = tmp_path / "cache"
+    builds = 0
+
+    def build(root: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (root / "sub").mkdir()
+        (root / "sub" / "data.txt").write_text("hello", encoding="utf-8")
+
+    first = atomic_prepared_dir(
+        [b"case"], ["tool"], ("sub/data.txt",), build, cache_root=cache_root
+    )
+    second = atomic_prepared_dir(
+        [b"case"], ["tool"], ("sub/data.txt",), build, cache_root=cache_root
+    )
+    assert first is not None and first == second
+    assert builds == 1
+    assert (first / "complete").is_file()
+
+    workspace = tmp_path / "work"
+    copy_prepared_tree(first, workspace)
+    assert (workspace / "sub" / "data.txt").read_text(encoding="utf-8") == "hello"
+    assert not (workspace / "complete").exists()
+
+
+def test_atomic_prepared_dir_recovers_from_leftover_staging_and_half_built_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = tmp_path / "fake-tool"
+    tool.write_bytes(b"tool-v1")
+    monkeypatch.setattr("tests.realign_fixtures.get_tool_path", lambda name: str(tool))
+    cache_root = tmp_path / "cache"
+    fail_once = True
+
+    def build(root: Path) -> None:
+        nonlocal fail_once
+        # Deliberately omit exist_ok to verify leftover staging dirs are cleared.
+        (root / "ref").mkdir()
+        (root / "ref" / "ref.fa").write_text(">chr1\nACGT\n", encoding="utf-8")
+        if fail_once:
+            fail_once = False
+            raise RuntimeError("simulated interruption")
+
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        atomic_prepared_dir(
+            [b"recover"], ["tool"], ("ref/ref.fa",), build, cache_root=cache_root
+        )
+    # Failed build cleans up its staging dir and publishes nothing.
+    assert not any(cache_root.glob("*.staging"))
+
+    # Simulate an unclean crash that left both a staging dir and a half-built target.
+    built = atomic_prepared_dir(
+        [b"recover"], ["tool"], ("ref/ref.fa",), build, cache_root=cache_root
+    )
+    assert built is not None
+    (built / "complete").unlink()
+    leftover_staging = built.with_name(f".{built.name}.staging")
+    (leftover_staging / "ref").mkdir(parents=True)
+    (leftover_staging / "ref" / "stale.fa").write_text("stale", encoding="utf-8")
+
+    rebuilt = atomic_prepared_dir(
+        [b"recover"], ["tool"], ("ref/ref.fa",), build, cache_root=cache_root
+    )
+    assert rebuilt == built
+    assert (rebuilt / "complete").is_file()
+    assert (rebuilt / "ref" / "ref.fa").read_text(encoding="utf-8") == ">chr1\nACGT\n"
+    assert not (rebuilt / "ref" / "stale.fa").exists()
+    assert not leftover_staging.exists()
+
+
+def test_atomic_prepared_dir_returns_none_for_wrapper_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "tests.realign_fixtures.get_tool_path",
+        lambda _name: "pixi run --no-install -e bio bwa",
+    )
+    called = False
+
+    def build(root: Path) -> None:
+        nonlocal called
+        called = True
+
+    result = atomic_prepared_dir(
+        [b"wrapper"], ["bwa"], ("out.txt",), build, cache_root=tmp_path / "cache"
+    )
+    assert result is None
+    assert not called
+
+
+def test_atomic_prepared_dir_rebuilds_when_expected_file_missing_or_path_is_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = tmp_path / "fake-tool"
+    tool.write_bytes(b"tool-v1")
+    monkeypatch.setattr("tests.realign_fixtures.get_tool_path", lambda _name: str(tool))
+    cache_root = tmp_path / "cache"
+    builds = 0
+
+    def build(root: Path) -> None:
+        nonlocal builds
+        builds += 1
+        (root / "a.txt").write_text("a", encoding="utf-8")
+        (root / "b.txt").write_text("b", encoding="utf-8")
+
+    built = atomic_prepared_dir(
+        [b"missing-file"], ["tool"], ("a.txt", "b.txt"), build, cache_root=cache_root
+    )
+    assert built is not None and builds == 1
+
+    # Remove an expected file while leaving the completion marker behind.
+    (built / "b.txt").unlink()
+    rebuilt = atomic_prepared_dir(
+        [b"missing-file"], ["tool"], ("a.txt", "b.txt"), build, cache_root=cache_root
+    )
+    assert rebuilt == built and builds == 2
+    assert (rebuilt / "b.txt").read_text(encoding="utf-8") == "b"
+
+    # Replace the published directory with a stale regular file and rebuild.
+    for child in rebuilt.iterdir():
+        child.unlink()
+    rebuilt.rmdir()
+    rebuilt.write_text("corrupt", encoding="utf-8")
+    recovered = atomic_prepared_dir(
+        [b"missing-file"], ["tool"], ("a.txt", "b.txt"), build, cache_root=cache_root
+    )
+    assert recovered == built and builds == 3
+    assert recovered.is_dir() and (recovered / "complete").is_file()
+
+
+def test_realign_session_cache_root_shares_parent_under_xdist(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    serial = realign_session_cache_root(tmp_path_factory)
+    assert serial == tmp_path_factory.getbasetemp() / "realign-session-baselines"
+
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
+    xdist = realign_session_cache_root(tmp_path_factory)
+    assert xdist == tmp_path_factory.getbasetemp().parent / "realign-session-baselines"

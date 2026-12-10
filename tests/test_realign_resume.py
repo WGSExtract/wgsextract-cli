@@ -4,12 +4,23 @@ import json
 import os
 import platform
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
+from tests.realign_fixtures import (
+    prepare_realign_clean_bam,
+    prepare_realign_sample,
+    realign_session_cache_root,
+    run_realign_in_process,
+)
+from tests.realign_fixtures import (
+    reuse_realign_tool_versions as reuse_realign_tool_versions,
+)
 from tests.test_realign import (
     _args as _args,
 )
@@ -20,9 +31,6 @@ from tests.test_realign import (
     _Fakes as _Fakes,
 )
 from tests.test_realign import (
-    _old_alignment as _old_alignment,
-)
-from tests.test_realign import (
     _realign_cli as _realign_cli,
 )
 from tests.test_realign import (
@@ -30,9 +38,6 @@ from tests.test_realign import (
 )
 from tests.test_realign import (
     _view as _view,
-)
-from tests.test_realign import (
-    _write_realign_reference as _write_realign_reference,
 )
 from tests.test_realign import (
     genome_and_ref as genome_and_ref,
@@ -48,14 +53,15 @@ from wgsextract_cli.commands.realignment import mapping as realign_mapping
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core.utils import WGSExtractError
 
+pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
+
 
 @pytest.fixture(scope="module")
 def resume_input(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[Path, str, str]:
     root = tmp_path_factory.mktemp("realign-resume")
-    genome, ref = _write_realign_reference(root)
-    source, _ = _old_alignment(root, genome)
+    _, ref, source, _ = prepare_realign_sample(root)
     return root, source, ref
 
 
@@ -69,15 +75,15 @@ def _resume_argv(source: str, ref: str, out: Path) -> list[str]:
 @pytest.fixture(scope="module")
 def clean_resume_records(
     resume_input: tuple[Path, str, str],
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> tuple[list[str], str]:
-    root, source, ref = resume_input
-    baseline = root / "keep-fastq"
-    baseline.mkdir()
-    shims = _dying_tools(baseline, baseline / "calls.log")
-    out = baseline / "out"
-    clean = _realign_cli([*_resume_argv(source, ref, out), "--keep-fastq"], shims)
-    assert clean.returncode == 0, clean.stderr
-    return _records(out / "x_aligned.bam")
+    root, _, _ = resume_input
+    return _records(
+        prepare_realign_clean_bam(
+            root / "keep-fastq",
+            cache_root=realign_session_cache_root(tmp_path_factory),
+        )
+    )
 
 
 def _retained_fastq_argv(source: str, ref: str, out: Path, scratch: Path) -> list[str]:
@@ -90,22 +96,30 @@ def _retained_fastq_argv(source: str, ref: str, out: Path, scratch: Path) -> lis
 
 @pytest.fixture(scope="module")
 def clean_retained_fastq_records(
-    resume_input: tuple[Path, str, str],
+    clean_resume_records: tuple[list[str], str],
 ) -> tuple[list[str], str]:
+    return clean_resume_records
+
+
+@pytest.fixture(scope="module")
+def killed_retained_fastq_snapshot(
+    resume_input: tuple[Path, str, str],
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     root, source, ref = resume_input
-    baseline = root / "retained-fastq"
-    baseline.mkdir()
-    scratch = baseline / "scratch"
+    snap = root / "killed-retained-fastq"
+    snap.mkdir()
+    scratch = snap / "scratch"
     scratch.mkdir()
-    shims = _dying_tools(baseline, baseline / "calls.log")
-    out = baseline / "out"
-    clean = _realign_cli(
+    out = snap / "out"
+    shims = _dying_tools(snap, snap / "calls.log")
+    stopped = _realign_cli(
         _retained_fastq_argv(source, ref, out, scratch),
         shims,
+        "bwa mem",
+        "INT",
         available_memory=1024**3,
     )
-    assert clean.returncode == 0, clean.stderr
-    return _records(out / "x_aligned.bam")
+    return stopped, out, scratch
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -162,12 +176,9 @@ def test_failed_realign_retains_selected_workspace_fastqs_for_recovery(
 
 
 @needs_tools("bwa", "samtools")
-def test_issue1724_repeated_realign_preflight_refusals_keep_the_previous_bam(
-    tmp_path, genome_and_ref
-):
+def test_issue1724_repeated_realign_preflight_refusals_keep_the_previous_bam(tmp_path):
     resource = pytest.importorskip("resource")
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    genome, ref, source, _ = prepare_realign_sample(tmp_path)
     r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
     write_read_pairs(genome, r1, r2, range(10, 1000, 20))
     out = tmp_path / "out"
@@ -228,7 +239,7 @@ def test_force_step_index_reindexes_an_alignment_its_aligner_indexed(
      ("samtools sort", "INT")],
 )  # fmt: skip
 def test_a_run_killed_mid_step_resumes_there_with_identical_output(
-    tmp_path, resume_input, clean_resume_records, die, signal
+    tmp_path, resume_input, clean_resume_records, monkeypatch, die, signal
 ):
     _, source, ref = resume_input
     log = tmp_path / "calls.log"
@@ -237,7 +248,10 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
     def realign_to(outdir, die=None):
         log.write_text("", encoding="utf-8")
         argv = [*_resume_argv(source, ref, outdir), "--keep-fastq"]
-        done = _realign_cli(argv, shims, die, signal)
+        if die is not None:
+            done = _realign_cli(argv, shims, die, signal)
+        else:
+            done = run_realign_in_process(argv, monkeypatch, shims=shims)
         calls = [
             c
             for c in log.read_text(encoding="utf-8").splitlines()
@@ -297,31 +311,38 @@ def test_a_run_killed_mid_step_resumes_there_with_identical_output(
     ],
 )
 def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
-    tmp_path, resume_input, clean_retained_fastq_records, cache_state, temp_alias
+    tmp_path,
+    resume_input,
+    clean_retained_fastq_records,
+    killed_retained_fastq_snapshot,
+    monkeypatch,
+    cache_state,
+    temp_alias,
 ):
     _, source, ref = resume_input
+    stopped, snapshot_out, snapshot_scratch = killed_retained_fastq_snapshot
     scratch = tmp_path / "scratch"
-    scratch.mkdir()
+    out = tmp_path / "out"
+    shutil.copytree(snapshot_scratch, scratch)
+    shutil.copytree(snapshot_out, out)
+    # Rebase the retained temp FASTQ paths to this test's isolated scratch tree.
+    journal_path = out / "x_aligned.bam.steps.json"
+    journal_data = json.loads(journal_path.read_text(encoding="utf-8"))
+    old_root = snapshot_scratch.resolve()
+    new_root = scratch.resolve()
+    for item in journal_data["steps"]["extract"]["outputs"]:
+        relative = Path(item["path"]).resolve().relative_to(old_root)
+        item["path"] = str(new_root / relative)
+    journal_path.write_text(json.dumps(journal_data, indent=2), encoding="utf-8")
+
+    scratch_arg = scratch
     if temp_alias:
         alias = tmp_path / "scratch-alias"
         alias.symlink_to(scratch, target_is_directory=True)
-        scratch = alias
+        scratch_arg = alias
     shims = _dying_tools(tmp_path, tmp_path / "calls.log")
 
-    def run(outdir, die=None, effective_uid=None):
-        return _realign_cli(
-            _retained_fastq_argv(source, ref, outdir, scratch),
-            shims,
-            die,
-            "INT",
-            available_memory=1024**3,
-            effective_uid=effective_uid,
-        )
-
-    out = tmp_path / "out"
-    stopped = run(out, die="bwa mem")
     assert stopped.returncode == 130, stopped.stderr
-    journal_path = out / "x_aligned.bam.steps.json"
     extraction = json.loads(journal_path.read_text(encoding="utf-8"))["steps"][
         "extract"
     ]
@@ -339,8 +360,11 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
     elif cache_state == "sticky-temp-root":
         scratch.chmod(0o1777)
 
-    resumed = run(
-        out,
+    resumed = run_realign_in_process(
+        _retained_fastq_argv(source, ref, out, scratch_arg),
+        monkeypatch,
+        shims=shims,
+        available_memory=1024**3,
         effective_uid=os.geteuid() + 1 if cache_state == "foreign-owner" else None,
     )
     assert resumed.returncode == 0, resumed.stderr
@@ -356,11 +380,8 @@ def test_722_sigint_resume_reuses_valid_retained_temp_fastqs(
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("bwa", "samtools")
-def test_truncated_outputs_and_changed_settings_redo_their_steps(
-    tmp_path, genome_and_ref
-):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+def test_truncated_outputs_and_changed_settings_redo_their_steps(tmp_path, monkeypatch):
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     log = tmp_path / "calls.log"
     shims = _dying_tools(tmp_path, log)
     out = tmp_path / "out"
@@ -370,7 +391,7 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
         log.write_text("", encoding="utf-8")
         argv = ["--input", str(source), "--ref", ref, "--outdir", str(out),
                 "--threads", "2", "--keep-fastq", *extra]  # fmt: skip
-        done = _realign_cli(argv, shims)
+        done = run_realign_in_process(argv, monkeypatch, shims=shims)
         assert done.returncode == 0, done.stderr
         return done.stderr, log.read_text(encoding="utf-8").splitlines()
 
@@ -399,11 +420,10 @@ def test_truncated_outputs_and_changed_settings_redo_their_steps(
 
 
 @needs_tools("bwa", "samtools")
-def test_a_second_run_into_the_same_output_is_refused(tmp_path, genome_and_ref):
+def test_a_second_run_into_the_same_output_is_refused(tmp_path):
     from wgsextract_cli.core.steps import ResumePolicy, StepJournal
 
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     out = tmp_path / "out"
     journal = out / "x_aligned.bam.steps.json"
     with StepJournal(journal, "realign", ResumePolicy()):
@@ -422,15 +442,14 @@ def _tree(folder: Path) -> dict[str, tuple[int, int]]:
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("signal", ["9", "INT"])
 def test_fastqs_staged_in_the_output_survive_a_kill_and_go_after_the_resume(
-    tmp_path, genome_and_ref, signal
+    tmp_path, monkeypatch, signal
 ):
     """The staged-command rule: without --tmp-dir, realign's FASTQs (stage 1)
     wait in the output folder. A run killed while aligning keeps them; the
     rerun resumes at the alignment and, once it succeeds, removes them, so
     only the files the user keeps are left. The input's folder is never
     written."""
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     inputs = _tree(Path(source).parent)
     log = tmp_path / "calls.log"
     shims = _dying_tools(tmp_path, log)
@@ -442,7 +461,12 @@ def test_fastqs_staged_in_the_output_survive_a_kill_and_go_after_the_resume(
                 "--threads", "2", "--memory", "64M", "--native-aligners", "off",
                 "--sample", "Ann"]  # fmt: skip
         # 1 GiB available forces FASTQ files instead of streaming them.
-        done = _realign_cli(argv, shims, die, signal, available_memory=1024**3)
+        if die is not None:
+            done = _realign_cli(argv, shims, die, signal, available_memory=1024**3)
+        else:
+            done = run_realign_in_process(
+                argv, monkeypatch, shims=shims, available_memory=1024**3
+            )
         return done, log.read_text(encoding="utf-8").splitlines()
 
     killed, calls = run(die="bwa mem")
