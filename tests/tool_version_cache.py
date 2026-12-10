@@ -25,6 +25,25 @@ def _platform_key() -> tuple[str, str]:
     return (dependency_checks.sys.platform, platform.machine())
 
 
+def _worker_cache_key(
+    cmd_key: tuple[str, ...],
+    fingerprint: tuple[object, ...],
+    current_platform: tuple[str, str],
+) -> tuple[tuple[str, ...], tuple[object, ...], tuple[str, str]]:
+    """Normalize direct tool symlinks (such as ``only_tools`` host bins) to
+    their resolved executable so identical real binaries share cached probes."""
+    if len(cmd_key) == 2:
+        executable = Path(cmd_key[1])
+        if executable.is_symlink():
+            resolved = executable.resolve()
+            return (
+                (cmd_key[0], str(resolved)),
+                (resolved, file_stamp(resolved), *fingerprint[2:]),
+                current_platform,
+            )
+    return (cmd_key, fingerprint, current_platform)
+
+
 def _seed_tool_versions(current_platform: tuple[str, str]) -> None:
     """Populate production's per-process cache with entries for this platform."""
     for (cmd_key, fingerprint, cached_platform), version in _CACHE.items():
@@ -47,7 +66,7 @@ def cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
         return f"Error: {reason}"
     cmd_base = dependency_checks.get_tool_path(tool)
     if not cmd_base:
-        return None
+        return _REAL_GET_TOOL_VERSION(tool, full_banner=full_banner)
     full_cmd = _tool_command_parts(cmd_base)
     try:
         dependency_checks.assert_native_windows_command(full_cmd)
@@ -77,11 +96,11 @@ def cached_tool_version(tool: str, *, full_banner: bool = False) -> str | None:
         ),
     )
     current_platform = _platform_key()
-    worker_key = (cmd_key, fingerprint, current_platform)
+    worker_key = _worker_cache_key(cmd_key, fingerprint, current_platform)
     cached = _CACHE.get(worker_key)
     if cached is not None:
         tool_versions[cmd_key] = fingerprint, cached
-        return cached if full_banner else cached.partition("\n")[0]
+        return _REAL_GET_TOOL_VERSION(tool, full_banner=full_banner)
     tool_versions.pop(cmd_key, None)
     version = _REAL_GET_TOOL_VERSION(tool, full_banner=True)
     if version is None or version.startswith("Error:"):
@@ -107,4 +126,6 @@ def reuse_tool_versions(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         if _platform_key() == start_platform:
             for cmd_key, (fingerprint, version) in tool_versions.items():
                 if not version.startswith("Error:"):
-                    _CACHE[(cmd_key, fingerprint, start_platform)] = version
+                    _CACHE[_worker_cache_key(cmd_key, fingerprint, start_platform)] = (
+                        version
+                    )

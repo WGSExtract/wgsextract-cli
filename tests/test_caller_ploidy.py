@@ -25,12 +25,18 @@ from tests.test_deepvariant import dv as dv
 from tests.test_deepvariant import linux_x86 as linux_x86
 from tests.test_deepvariant import mac_native as mac_native
 from tests.test_gatk_scatter import gatk as gatk
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params, VcfDeepvariantParams, VcfGatkParams
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 
 pytestmark = needs_htslib
+
+
+@pytest.fixture(autouse=True)
+def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
 
 
 @pytest.fixture(params=["hg38", "hg19"])

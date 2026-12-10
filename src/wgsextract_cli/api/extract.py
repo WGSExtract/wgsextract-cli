@@ -33,6 +33,7 @@ from ._specs.extract import REGION_TARGETS as REGION_TARGETS
 from ._specs.extract import SHARED_CLI_HELP as SHARED_CLI_HELP
 from ._specs.extract import CustomParams as CustomParams
 from ._specs.extract import ExtractRegionParams as ExtractRegionParams
+from ._specs.extract import HirisPlexParams as HirisPlexParams
 from ._specs.extract import MitoFastaParams as MitoFastaParams
 from ._specs.extract import MitoVcfParams as MitoVcfParams
 from ._specs.extract import MtBamParams as MtBamParams
@@ -173,8 +174,26 @@ def region(
     return execute(params, run_region, progress=progress, cancel=cancel, check=check)
 
 
+def hirisplex_s(
+    params: HirisPlexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write a local calculator input CSV (output role ``hirisplex_s_csv``).
+
+    Result details report missing/low-coverage markers and explain what a
+    manual upload would share with Erasmus MC. Nothing is sent by this call.
+    """
+    from wgsextract_cli.commands._extract_hirisplex import run_hirisplex
+
+    return execute(params, run_hirisplex, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
     "CustomParams",
+    "HirisPlexParams",
     "MitoFastaParams",
     "MitoVcfParams",
     "MtBamParams",
@@ -184,6 +203,7 @@ __all__ = [
     "YdnaBamParams",
     "YdnaVcfParams",
     "custom",
+    "hirisplex_s",
     "mito_fasta",
     "mito_vcf",
     "mt_bam",

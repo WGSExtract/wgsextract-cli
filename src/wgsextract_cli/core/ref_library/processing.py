@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import logging
 import os
 import re
@@ -30,6 +29,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
+    genome_restart_target,
     n_count_paths,
     read_fai_lengths,
     reference_dict_path,
@@ -62,7 +62,7 @@ from wgsextract_cli.core.ref_library.bootstrap_scope import (
 )
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.ref_library.download_manifest import (
-    genome_source_manifest_folder,
+    genome_source_manifest_key,
     manifest_path,
     recorded_sha256,
     verify_if_recorded,
@@ -341,7 +341,8 @@ def _prepare_genome_checked(
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
         if staging is not None:
-            source_dir = staging / hashlib.sha256(url.encode()).hexdigest()
+            replacement = genome_restart_target(Path(final_path), url)
+            source_dir = replacement.parent
             if (
                 staging.is_symlink()
                 or source_dir.is_symlink()
@@ -352,8 +353,8 @@ def _prepare_genome_checked(
                 )
             staging.mkdir(exist_ok=True, mode=0o700)
             source_dir.mkdir(exist_ok=True, mode=0o700)
-            target = str(source_dir / Path(final_path).name)
-            if Path(target).is_symlink():
+            target = str(replacement)
+            if replacement.is_symlink():
                 raise WGSExtractError(
                     f"Cannot use a symlink as restart staging: {target}"
                 )
@@ -367,9 +368,7 @@ def _prepare_genome_checked(
             and verify_download_sha256(target, expected)
         )
         manifest_for = (
-            genome_source_manifest_folder(Path(reflib_dir), Path(final_path).name)
-            / hashlib.sha256(url.encode()).hexdigest()
-            / Path(final_path).name
+            genome_source_manifest_key(Path(reflib_dir), Path(final_path).name, url)
             if expected is None
             else None
         )

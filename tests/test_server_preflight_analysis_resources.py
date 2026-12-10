@@ -9,7 +9,8 @@ from uuid import uuid4
 
 import pytest
 
-from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
+from tests.consent_downloads import assert_reviewed_download
+from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.http_server import serving
 from tests.server_helpers import _serve
@@ -183,7 +184,7 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
         }
         for build_id, url in urls.items():
             monkeypatch.setitem(annotation_resources.CLINVAR_URLS, build_id, url)
-        worker = recorded_download_worker(
+        worker = recorded_worker(
             trace,
             "from wgsextract_cli.core.annotation_resources import CLINVAR_URLS\n"
             f"CLINVAR_URLS.update({urls!r})",

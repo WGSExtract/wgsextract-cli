@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
@@ -25,6 +26,7 @@ from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifacts import edge, input_artifact
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.result_files import FileRecord, fingerprint
@@ -119,7 +121,20 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
     original = Path(bam).read_bytes()
     samtools = get_tool_path("samtools")
     assert samtools is not None
-    with _serve(tmp_path, [tmp_path]) as client:
+    library = tmp_path / "library"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    other_ref = write_fasta(genomes / "hg38.fa", {"chr1": "A" * 200})
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[other_ref, Path(f"{other_ref}.fai")])
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], worker_command=worker) as client,
+    ):
 
         def convert(
             op: str, source: str = bam, **options: str | float
@@ -149,6 +164,8 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
             assert status == 202 and queued["id"] == job_id, queued
             status, job = client.request("GET", f"/jobs/{job_id}?wait=30")
             assert status == 200 and job["status"] == "succeeded", job
+            read_worker_access(trace).assert_disclosed()
+            trace.unlink()  # The next conversion must supply its own trace.
             return {
                 item["role"]: Path(item["path"]) for item in job["result"]["outputs"]
             }
