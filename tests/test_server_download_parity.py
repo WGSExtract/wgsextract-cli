@@ -226,6 +226,51 @@ def test_ancestry_paint_download_review_includes_all_reference_assets(
         assert install_plan["download_bytes"] == plan["download_bytes"]
 
 
+def test_2539_ancestry_preflight_requires_painting_reference_only_when_painting(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    base = ancestry_reference.path(str(library))
+    base.parent.mkdir(parents=True)
+    base.touch()
+    ancestry_reference.regions_path(str(library)).touch()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+    params = {"input": str(calls)}
+    painting_params = {**params, "paint": "continental"}
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, body = client.request(
+            "POST", "/estimate", {"op": "ancestry/admixture", "params": params}
+        )
+        assert status == 200 and body["ready"], body
+
+        status, body = client.request(
+            "POST", "/estimate", {"op": "ancestry/admixture", "params": painting_params}
+        )
+        assert status == 200 and not body["ready"], body
+        missing = next(
+            item
+            for item in body["diagnostics"]
+            if item["code"] == "analysis_data_missing"
+        )
+        assert ancestry_reference.PAINTING_NAME in missing["message"]
+        assert missing["download"] == {
+            "kind": "analysis",
+            "id": "ancestry/admixture",
+            "label": "Chromosome painting reference",
+        }
+
+        ancestry_reference.painting_path(str(library)).touch()
+        status, body = client.request(
+            "POST", "/estimate", {"op": "ancestry/admixture", "params": painting_params}
+        )
+        assert status == 200 and body["ready"], body
+
+
 @needs_htslib
 def test_2224_pgs_calibrated_id_with_cached_non_pinned_weights_plans_calibration_for_refresh(
     tmp_path: Path,

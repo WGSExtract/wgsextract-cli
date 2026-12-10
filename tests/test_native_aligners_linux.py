@@ -3,9 +3,10 @@
 from argparse import Namespace
 from pathlib import Path
 
+import psutil
 import pytest
 
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.test_alignment_commands import _samtools
 from tests.test_native_aligners import (
     _CRASHING_BWA_MEM3,
@@ -45,8 +46,41 @@ from tests.test_native_aligners import (
 from tests.test_native_aligners import (
     mem3_bin as mem3_bin,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import native_aligners
 from wgsextract_cli.core.utils import WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _upstream_baselines(tmp_path_factory):
+    """Build each upstream ``--native-aligners off`` baseline once per module."""
+    root = tmp_path_factory.mktemp("linux-aligner-baselines")
+    cache: dict[tuple[str, int], Namespace] = {}
+
+    def get(aligner: str, comment: int = 0) -> Namespace:
+        key = (aligner, comment)
+        if key in cache:
+            return cache[key]
+        slot = root / f"{aligner}-c{comment}"
+        reads = _mem3_reads(slot, comment=comment)
+        memory = psutil.virtual_memory()._replace(total=64 * GIB, available=64 * GIB)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(psutil, "virtual_memory", lambda: memory)
+            bam, result = _align(
+                reads, slot / "off", "--aligner", aligner, "--native-aligners", "off"
+            )
+        entry = Namespace(
+            bam=bam,
+            result=result,
+            records=_samtools("view", bam),
+            mapper=_mapper(bam, aligner),
+        )
+        cache[key] = entry
+        return entry
+
+    return get
 
 
 @pytest.mark.usefixtures("linux")
@@ -54,20 +88,18 @@ from wgsextract_cli.core.utils import WGSExtractError
     ("aligner", "compat"), [("bwa", "bwa-mem"), ("bwa-mem2", "bwa-mem2")]
 )
 def test_linux_bwa_mem3_from_its_environment_stands_in_with_the_same_records(
-    tmp_path, mem3_bin, fake_pixi, aligner, compat
+    tmp_path, mem3_bin, fake_pixi, _upstream_baselines, aligner, compat
 ):
     reads = _mem3_reads(tmp_path)
     _env_bwa_mem3(fake_pixi, mem3_bin)
 
     bam, result = _align(reads, tmp_path / "auto", "--aligner", aligner)
-    upstream_bam, upstream = _align(
-        reads, tmp_path / "off", "--aligner", aligner, "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines(aligner)
 
     # contract: --compat=<target> is what makes bwa-mem3 write the target's records.
     assert _mapper(bam, aligner).startswith(f"bwa-mem3 mem --compat={compat} ")
-    assert _mapper(upstream_bam, aligner).startswith(f"{aligner} mem ")
-    assert _samtools("view", bam) == _samtools("view", upstream_bam)
+    assert upstream.mapper.startswith(f"{aligner} mem ")
+    assert _samtools("view", bam) == upstream.records
     assert result.metrics["aligner"] == aligner
     assert result.metrics["bwa_mem3_mode"] == f"compat={compat}"
     assert _native(result) == {
@@ -76,7 +108,7 @@ def test_linux_bwa_mem3_from_its_environment_stands_in_with_the_same_records(
         "native_aligner_backend": "cpu",
     }
     assert result.provenance.tools["bwa-mem3"] == "0.16.0"
-    assert "bwa_mem3_mode" not in upstream.metrics
+    assert "bwa_mem3_mode" not in upstream.result.metrics
     assert not result.warnings
 
 
@@ -84,7 +116,7 @@ def test_linux_bwa_mem3_from_its_environment_stands_in_with_the_same_records(
 @pytest.mark.parametrize("cuda", [True, False])
 @pytest.mark.parametrize("options", [("--aligner", "bwa"), ()])
 def test_736_linux_prefers_bwa_mem3_to_wgse_bwa_on_cuda(
-    tmp_path, mem3_bin, fake_pixi, cuda, options
+    tmp_path, mem3_bin, fake_pixi, _upstream_baselines, cuda, options
 ):
     # #736: on an RTX 3090, bwa-mem3 --compat=bwa-mem on the CPU (98 s) beat
     # wgse-bwa --cuda (131 s) with the same records, yet the GPU went first.
@@ -95,13 +127,11 @@ def test_736_linux_prefers_bwa_mem3_to_wgse_bwa_on_cuda(
     _env_bwa_mem3(fake_pixi, mem3_bin)
 
     bam, result = _align(reads, tmp_path / "auto", *options)
-    upstream_bam, _ = _align(
-        reads, tmp_path / "off", "--aligner", "bwa", "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines("bwa")
 
     # contract: --compat=bwa-mem is what makes bwa-mem3 write bwa's records.
     assert _mapper(bam).startswith("bwa-mem3 mem --compat=bwa-mem ")
-    assert _samtools("view", bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", bam) == upstream.records
     assert result.metrics["aligner"] == "bwa"
     assert result.metrics["native_aligner"] == "bwa-mem3"
     assert result.metrics["native_aligner_backend"] == "cpu"
@@ -111,7 +141,7 @@ def test_736_linux_prefers_bwa_mem3_to_wgse_bwa_on_cuda(
 @pytest.mark.usefixtures("linux_x86_64")
 @pytest.mark.parametrize("why", ["crashes", "does not fit"])
 def test_736_wgse_bwa_on_cuda_aligns_when_bwa_mem3_cannot(
-    tmp_path, mem3_bin, fake_pixi, ram, why
+    tmp_path, mem3_bin, fake_pixi, ram, _upstream_baselines, why
 ):
     # #736 keeps wgse-bwa --cuda next, for a bwa-mem3 that crashes (#727) or
     # whose pipeline doesn't fit the RAM available.
@@ -125,12 +155,10 @@ def test_736_wgse_bwa_on_cuda_aligns_when_bwa_mem3_cannot(
         ram(64 * GIB, available=(bwa + stand_in) // 2)
 
     bam, result = _align(reads, tmp_path / "out", "--aligner", "bwa")
-    upstream_bam, _ = _align(
-        reads, tmp_path / "off", "--aligner", "bwa", "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines("bwa", _GENOME_SIZED["comment"])
 
     assert _mapper(bam).startswith("wgse-bwa --backend auto mem ")
-    assert _samtools("view", bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", bam) == upstream.records
     assert result.metrics["native_aligner"] == "wgse-bwa"
     assert result.metrics["native_aligner_backend"] == "cuda"
     if why == "crashes":
@@ -175,7 +203,15 @@ def test_linux_bwa_mem3_that_fails_its_check_warns_and_bwa_aligns(
     ],
 )
 def test_linux_x86_64_wgse_bwa_mem3_stands_in_before_biocondas_on_its_gpu(
-    tmp_path, mem3_bin, fake_pixi, monkeypatch, ram, machine, mapper, native
+    tmp_path,
+    mem3_bin,
+    fake_pixi,
+    monkeypatch,
+    ram,
+    _upstream_baselines,
+    machine,
+    mapper,
+    native,
 ):
     # #674: the Linux package, found on PATH as wgse-bwa does, runs its CUDA
     # backend in Bioconda's bwa-mem3's place, with the same records.
@@ -190,12 +226,10 @@ def test_linux_x86_64_wgse_bwa_mem3_stands_in_before_biocondas_on_its_gpu(
     _env_bwa_mem3(fake_pixi, mem3_bin)
 
     bam, result = _align(reads, tmp_path / "auto", "--aligner", "bwa-mem2")
-    upstream_bam, _ = _align(
-        reads, tmp_path / "off", "--aligner", "bwa-mem2", "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines("bwa-mem2")
 
     assert _mapper(bam, "bwa-mem2").startswith(mapper)
-    assert _samtools("view", bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", bam) == upstream.records
     assert _native(result) == dict(
         zip(
             ("native_aligner", "native_aligner_version", "native_aligner_backend"),
@@ -209,7 +243,7 @@ def test_linux_x86_64_wgse_bwa_mem3_stands_in_before_biocondas_on_its_gpu(
 @pytest.mark.usefixtures("linux_x86_64")
 @pytest.mark.parametrize("options", [("--aligner", "bwa"), ()])
 def test_linux_wgse_bwa_mem3_goes_ahead_of_wgse_bwa_on_cuda(
-    tmp_path, mem3_bin, fake_pixi, options
+    tmp_path, mem3_bin, fake_pixi, _upstream_baselines, options
 ):
     # #742 review: with both packages installed, bwa's records come from
     # wgse-bwa-mem3 (#736's order), on its own GPU.
@@ -221,13 +255,11 @@ def test_linux_wgse_bwa_mem3_goes_ahead_of_wgse_bwa_on_cuda(
     _env_bwa_mem3(fake_pixi, mem3_bin)
 
     bam, result = _align(reads, tmp_path / "auto", *options)
-    upstream_bam, _ = _align(
-        reads, tmp_path / "off", "--aligner", "bwa", "--native-aligners", "off"
-    )
+    upstream = _upstream_baselines("bwa")
 
     # contract: --compat=bwa-mem is what makes bwa-mem3 write bwa's records.
     assert _mapper(bam).startswith("wgse-bwa-mem3 --backend auto mem --compat=bwa-mem ")
-    assert _samtools("view", bam) == _samtools("view", upstream_bam)
+    assert _samtools("view", bam) == upstream.records
     assert result.metrics["aligner"] == "bwa"
     assert result.metrics["native_aligner"] == "wgse-bwa-mem3"
     assert result.metrics["native_aligner_backend"] == "cuda"

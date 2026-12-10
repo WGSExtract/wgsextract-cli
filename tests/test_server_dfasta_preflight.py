@@ -13,7 +13,11 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
-from tests.test_online_only_files import _CLOUD_REPARSE_TAG, _patch_cloud_stats
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _patch_cloud_stats,
+)
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.core import execution_context
@@ -253,7 +257,10 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
         _patch_cloud_stats(
             monkeypatch,
             {
-                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(path.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in placeholders
             },
         )
@@ -280,12 +287,13 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
 
 
 @pytest.mark.parametrize(
-    ("op", "options", "offline_file"),
+    ("op", "options", "offline_file", "input_name"),
     [
-        ("raw/info", {"verify_md5": True}, "hg38.fa"),
-        ("raw/from-fasta", {}, "hg38.fa"),
-        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai"),
-        ("lineage/y-private", {}, "hg38.fa"),
+        ("raw/info", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
+        ("raw/from-fasta", {}, "hg38.fa", "sample.dfna"),
+        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
+        ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
+        ("lineage/y-private", {}, "hg38.fa", "sample.dfna"),
     ],
 )
 def test_dfasta_discloses_header_selected_library_reference(
@@ -294,9 +302,10 @@ def test_dfasta_discloses_header_selected_library_reference(
     op: str,
     options: dict[str, str | bool],
     offline_file: str,
+    input_name: str,
 ) -> None:
     source = _write_plain_dfna(
-        tmp_path / "sample.dfna",
+        tmp_path / input_name,
         reference="hg38",
         ref_md5="45aff2fecf7615d56bc0567dffab9fa8",
     )
@@ -314,7 +323,12 @@ def test_dfasta_discloses_header_selected_library_reference(
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
             monkeypatch,
-            {placeholder.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+            {
+                _cloud_stat_key(placeholder.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
         )
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
@@ -343,7 +357,8 @@ def test_microarray_keeps_vcf_precedence_over_dfasta_header(
     source = _write_plain_dfna(tmp_path / "consensus.vcf")
     fai = Path(f"{source}.fai")
     _patch_cloud_stats(
-        monkeypatch, {fai.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(fai.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     values = {"input": str(source), "formats": "combined_v5"}
     op = find("microarray")
@@ -370,7 +385,7 @@ def test_relate_discloses_reference_for_each_dfasta_input(
     _patch_cloud_stats(
         monkeypatch,
         {
-            ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for ref in refs
         },
     )
@@ -393,7 +408,8 @@ def test_relate_does_not_decompress_unapproved_dfasta_reference(
         stream.write(">chr1\nACGTACGTAC\n")
     source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
     _patch_cloud_stats(
-        monkeypatch, {ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     with (
         contextlib.ExitStack() as stack,
@@ -430,7 +446,7 @@ def test_cloud_dfasta_and_header_selected_reference_complete_after_approval(
         _patch_cloud_stats(
             monkeypatch,
             {
-                p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
                 for p in placeholders
             },
         )
@@ -464,7 +480,7 @@ def test_microarray_discloses_reference_candidates_without_reading_cloud_header(
     _patch_cloud_stats(
         monkeypatch,
         {
-            p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for p in (source, ref)
         },
     )
@@ -492,7 +508,7 @@ def test_raw_info_and_compare_do_not_disclose_vcf_assets_for_cloud_dfasta(
     _patch_cloud_stats(
         monkeypatch,
         {
-            p.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(p.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for p in (source, ref, vcsi)
         },
     )
@@ -516,7 +532,8 @@ def test_extract_region_discloses_library_reference_for_dfasta_vcf(
     ref = library / "hg38.fa"
     ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
     _patch_cloud_stats(
-        monkeypatch, {ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     values = {
         "input": str(source),
@@ -537,7 +554,8 @@ def test_extract_dfasta_region_does_not_index_unapproved_reference(
     ref = tmp_path / "hg38.fa"
     ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
     _patch_cloud_stats(
-        monkeypatch, {ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     with execution_context.bound(server_job=True), record_consent_access() as access:
         with pytest.raises(OnlineOnlyError, match=ref.name):
@@ -551,7 +569,7 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
     source = _write_plain_dfna(tmp_path / "sample.dfna", reference="hg38")
     _patch_cloud_stats(
         monkeypatch,
-        {source.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        {_cloud_stat_key(source.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     route = "/ops/raw/info?allow_online_only=1&online_only_digest=stale"
     params = {"input": str(source), "ref": str(tmp_path), "verify_md5": True}
@@ -591,7 +609,10 @@ def test_dfasta_reference_probe_limit_requires_approval(
         _patch_cloud_stats(
             monkeypatch,
             {
-                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(path.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in placeholders
             },
         )
@@ -625,7 +646,7 @@ def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
     with DiploidFastaReader(ref) as reader:
         _patch_cloud_stats(
             monkeypatch,
-            {ref.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+            {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
         )
         entry = reader.main_contigs["chr1"]
         with (
@@ -667,7 +688,10 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
         _patch_cloud_stats(
             monkeypatch,
             {
-                path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+                _cloud_stat_key(path.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
                 for path in indexes
             },
         )

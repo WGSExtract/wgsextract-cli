@@ -17,6 +17,7 @@ import pytest
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
     _forbid_reads,
     _patch_cloud_stats,
     _write_minimal_bam,
@@ -169,8 +170,8 @@ def test_2253_panel_audit_approved_submission_and_guard_do_not_read_online_only_
     _patch_cloud_stats(
         monkeypatch,
         {
-            panel.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
-            outside_panel.stat().st_ino: (
+            _cloud_stat_key(panel.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+            _cloud_stat_key(outside_panel.stat()): (
                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
                 _CLOUD_REPARSE_TAG,
             ),
@@ -243,7 +244,7 @@ def test_2253_library_scan_lists_online_only_genomic_files_without_opening(
     _patch_cloud_stats(
         monkeypatch,
         {
-            path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for path in online_files
         },
     )
@@ -303,7 +304,8 @@ def test_2253_library_import_refuses_online_only_file_by_scan_id(
     intake = tmp_path / "intake"
     vcf = _write_vcf(intake / "Alice" / "LAB1234_calls.vcf", sample="LAB1234")
     _patch_cloud_stats(
-        monkeypatch, {vcf.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(vcf.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {vcf})
 
@@ -372,7 +374,7 @@ def test_2253_library_scan_never_opens_online_only_text_and_zip_candidates(
     _patch_cloud_stats(
         monkeypatch,
         {
-            path.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+            _cloud_stat_key(path.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
             for path in online_candidates
         },
     )
@@ -433,7 +435,8 @@ def test_2309_library_scan_with_origin_marks_never_opens_online_only_files(
         encoding="utf-8",
     )
     _patch_cloud_stats(
-        monkeypatch, {cloud.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)}
+        monkeypatch,
+        {_cloud_stat_key(cloud.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     attempts = _forbid_reads(monkeypatch, {cloud})
 

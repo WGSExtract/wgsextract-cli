@@ -10,6 +10,11 @@ three diploid genotypes. Hard calls also use error-smoothed likelihoods.
 Unlike the exact hard-genotype log-likelihood, this marginal log-likelihood
 need not be concave in q, even for error-smoothed hard calls.
 
+Read counts need the rate at which a read shows the other allele by mistake.
+It is fitted to the sample with q (fit_read_error): at a few reads per site a
+fixed rate above the true one discounts real rare alleles as errors, and the
+proportions drift toward one component as the depth falls (#2257).
+
 Fitting uses projected Newton steps on a curvature-shifted local quadratic
 model and a backtracking line search, not EM. Accepted steps satisfy an
 increase condition on the likelihood. The point estimate starts at uniform proportions
@@ -36,6 +41,9 @@ _P_FLOOR = 1e-5
 _TOLERANCE = 1e-6  # log-likelihood units
 _INNER_ITERATIONS = 1000
 _MAX_ITERATIONS = 100
+# The range fit_read_error searches, and its precision (a ratio).
+READ_ERROR_RANGE = (1e-5, 0.05)
+_READ_ERROR_RATIO = 1.1
 
 
 @dataclass(frozen=True)
@@ -49,16 +57,25 @@ class Projection:
 
 
 def genotype_likelihoods(
-    ref_reads: np.ndarray, alt_reads: np.ndarray, error: float = 0.01
+    ref_reads: np.ndarray, alt_reads: np.ndarray, error: float
 ) -> np.ndarray:
     """(n, 3) likelihoods of 0, 1 and 2 copies of the alt allele, from read
-    counts, scaled so each row's largest is 1."""
+    counts, scaled so each row's largest is 1. ``error`` is the chance that a
+    read of one allele shows the other (see fit_read_error)."""
+    return _scaled_read_likelihoods(ref_reads, alt_reads, error)[0]
+
+
+def _scaled_read_likelihoods(
+    ref_reads: np.ndarray, alt_reads: np.ndarray, error: float
+) -> tuple[np.ndarray, float]:
+    """genotype_likelihoods and the log of the scale taken out of all its rows,
+    which fits at different ``error`` need to be comparable."""
     ref = np.asarray(ref_reads, dtype=np.float64)[:, None]
     alt = np.asarray(alt_reads, dtype=np.float64)[:, None]
     p_alt = np.array([error, 0.5, 1.0 - error])[None, :]
     log = alt * np.log(p_alt) + ref * np.log1p(-p_alt)
-    scaled: np.ndarray = np.exp(log - log.max(axis=1, keepdims=True))
-    return scaled
+    largest = log.max(axis=1, keepdims=True)
+    return np.exp(log - largest), float(largest.sum())
 
 
 def hard_call_likelihoods(dosage: np.ndarray, error: float = 1e-3) -> np.ndarray:
@@ -158,6 +175,41 @@ def _maximise(
         if value - log_likelihood < _TOLERANCE:
             break
     return q, model.log_likelihood(q), iterations
+
+
+def fit_read_error(
+    p: np.ndarray, ref_reads: np.ndarray, alt_reads: np.ndarray
+) -> float:
+    """The sample's read error rate, for genotype_likelihoods: the rate whose
+    best-fitting proportions explain the read counts best, by a golden-section
+    search on its logarithm over READ_ERROR_RANGE. ``p`` is as for project."""
+    p = np.clip(np.asarray(p, dtype=np.float64), _P_FLOOR, 1 - _P_FLOOR)
+    k = p.shape[1]
+    q = np.full(k, 1.0 / k)
+
+    def fit(log_error: float) -> float:
+        nonlocal q
+        likelihoods, scale = _scaled_read_likelihoods(
+            ref_reads, alt_reads, float(np.exp(log_error))
+        )
+        start = np.clip(q, 1e-3, None)
+        q, value, _ = _maximise(p, likelihoods, start / start.sum(), None)
+        return value + scale
+
+    golden = (np.sqrt(5.0) - 1) / 2
+    low, high = (float(np.log(e)) for e in READ_ERROR_RANGE)
+    left, right = high - golden * (high - low), low + golden * (high - low)
+    at_left, at_right = fit(left), fit(right)
+    while high - low > np.log(_READ_ERROR_RATIO):
+        if at_left >= at_right:
+            high, right, at_right = right, left, at_left
+            left = high - golden * (high - low)
+            at_left = fit(left)
+        else:
+            low, left, at_left = left, right, at_right
+            right = low + golden * (high - low)
+            at_right = fit(right)
+    return float(np.exp((low + high) / 2))
 
 
 def _block_sizes(n: int, block_size: int) -> np.ndarray:

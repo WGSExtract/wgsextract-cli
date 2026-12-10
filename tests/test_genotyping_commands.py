@@ -2,18 +2,25 @@
 with T1K, Cyrius and ExpansionHunter replaced by scripts that log their command
 line and write output in each tool's format."""
 
+import atexit
 import csv
 import json
 import logging
 import random
+import shutil
 import sys
+import tempfile
 import textwrap
 from argparse import Namespace
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.fakes.in_process_callers import install_in_process_scripts
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
 from wgsextract_cli.commands.health import common, hla, repeats
 from wgsextract_cli.commands.info.cache import input_signature
@@ -21,11 +28,46 @@ from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.personal_report import build_report
 from wgsextract_cli.core.pixi_tools import _join_command, pixi_env_prefix
+from wgsextract_cli.core.run_log import active_run_log
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
 
-pytestmark = needs_tools("samtools")
+pytestmark = [needs_tools("samtools"), pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    from wgsextract_cli.cli.parser import build_parser
+
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    from wgsextract_cli.cli.parser import parse_args
+
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
+
+_REAL_EXTRACT_READS = hla.extract_reads
+_HLA_EXTRACT_CACHE: dict[
+    tuple[bytes, str, tuple[tuple[str, int], ...], str | None, bool],
+    tuple[bytes, bytes],
+] = {}
+_BAM_CACHE_ROOT: Path | None = None
+_BAM_CACHE: dict[
+    tuple[tuple[str, ...], tuple[tuple[str, int], ...]], tuple[Path, Path, Path]
+] = {}
+
+
+def _bam_cache_dir() -> Path:
+    global _BAM_CACHE_ROOT
+    if _BAM_CACHE_ROOT is None:
+        _BAM_CACHE_ROOT = Path(tempfile.mkdtemp(prefix="wgse-genotyping-bams-"))
+        atexit.register(shutil.rmtree, _BAM_CACHE_ROOT, ignore_errors=True)
+    return _BAM_CACHE_ROOT
+
 
 HG38 = {
     "chr1": 248_956_422,
@@ -52,14 +94,16 @@ def fake_tools(monkeypatch, tmp_path, scripts):
     Pixi environment's; returns a function listing the logged command lines."""
     log = tmp_path / "tool_calls.jsonl"
     commands = {}
+    script_sources: dict[str, str] = {}
     for tool, body in scripts.items():
         script = tmp_path / "fake_bin" / f"{tool}.py"
         script.parent.mkdir(exist_ok=True)
-        script.write_text(
-            _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body), encoding="utf-8"
-        )  # fmt: skip
+        source = _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body)
+        script.write_text(source, encoding="utf-8")
         commands[tool] = _join_command([sys.executable, str(script)])
+        script_sources[str(script)] = source
     monkeypatch.setattr(common, "pixi_env_tool", commands.get)
+    install_in_process_scripts(monkeypatch, script_sources)
 
     def calls(tool=None):
         if not log.exists():
@@ -90,9 +134,22 @@ def pair(
 
 def bam(path: Path, reads, contigs=HG38) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
-    header = ["@HD\tVN:1.6\tSO:unsorted"]
-    header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs.items()]
-    return sam_to_bam(header + list(reads), path)
+    read_tuple = tuple(reads)
+    contig_tuple = tuple(contigs.items())
+    key = (read_tuple, contig_tuple)
+    cached = _BAM_CACHE.get(key)
+    if cached is None:
+        slot = _bam_cache_dir() / f"b{len(_BAM_CACHE)}"
+        slot.mkdir(parents=True, exist_ok=True)
+        header = ["@HD\tVN:1.6\tSO:unsorted"]
+        header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contig_tuple]
+        built = Path(sam_to_bam(header + list(read_tuple), slot / "s.bam"))
+        cached = (built, Path(f"{built}.bai"), built.with_suffix(".sam"))
+        _BAM_CACHE[key] = cached
+    shutil.copyfile(cached[0], path)
+    shutil.copyfile(cached[1], Path(f"{path}.bai"))
+    shutil.copyfile(cached[2], path.with_suffix(".sam"))
+    return str(path)
 
 
 def outputs(directory: Path) -> set[str]:
@@ -236,6 +293,25 @@ def mhc_bam(tmp_path):
     return bam(tmp_path / "in" / "NA12878.bam", reads, contigs)
 
 
+def _cached_extract_reads(aln: common.Alignment, work: str) -> tuple[str, str]:
+    key = (
+        Path(aln.path).read_bytes(),
+        aln.build,
+        tuple(sorted(aln.lengths.items())),
+        aln.reference,
+        bool(active_run_log()),
+    )
+    cached = _HLA_EXTRACT_CACHE.get(key)
+    if cached is not None:
+        r1, r2 = Path(work, "r1.fq"), Path(work, "r2.fq")
+        r1.write_bytes(cached[0])
+        r2.write_bytes(cached[1])
+        return str(r1), str(r2)
+    r1_path, r2_path = _REAL_EXTRACT_READS(aln, work)
+    _HLA_EXTRACT_CACHE[key] = (Path(r1_path).read_bytes(), Path(r2_path).read_bytes())
+    return r1_path, r2_path
+
+
 @pytest.fixture
 def hla_setup(tmp_path, monkeypatch):
     index_dir = tmp_path / "t1k_hla"
@@ -251,6 +327,7 @@ def hla_setup(tmp_path, monkeypatch):
         tmp_path,
         {"run-t1k": FAKE_T1K.format(reads=str(reads), genotype=str(genotype))},
     )
+    monkeypatch.setattr(hla, "extract_reads", _cached_extract_reads)
     return Namespace(index=index, genotype=genotype, reads=reads, calls=calls)
 
 

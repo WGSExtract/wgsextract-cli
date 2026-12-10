@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -121,6 +122,11 @@ def _open_reference_metadata(
 
 def genome_restart_dir(fasta: Path) -> Path:
     return fasta.with_name(f".{fasta.name}.restart")
+
+
+def genome_restart_target(fasta: Path, url: str) -> Path:
+    source = hashlib.sha256(url.encode()).hexdigest()
+    return genome_restart_dir(fasta) / source / fasta.name
 
 
 @contextmanager
@@ -265,7 +271,10 @@ GENOMES_DIR_NAME = "genomes"
 
 def _has_entries(folder: Path) -> bool:
     try:
-        return folder.is_dir() and any(folder.iterdir())
+        if not read_scope.may_follow(folder) or not online_only.may_read(folder):
+            return False
+        with os.scandir(folder) as listing:
+            return next(listing, None) is not None
     except OSError:
         return False
 
@@ -322,7 +331,11 @@ def _default_library_of_genomes_dir(path: Path) -> str | None:
     if path.name.lower() != GENOMES_DIR_NAME:
         return None
     sibling = path.parent / STANDARD_LIBRARY_NAME
-    if sibling.is_dir() and _path_key(default_genomes_dir(sibling)) == _path_key(path):
+    if (
+        read_scope.may_follow(sibling)
+        and sibling.is_dir()
+        and _path_key(default_genomes_dir(sibling)) == _path_key(path)
+    ):
         return str(sibling)
     return str(path.parent)
 
@@ -597,24 +610,26 @@ def resolve_input_reference_fasta(
 def reference_fasta_candidates(
     directory: PathInput, *, probe: ReferenceProbe | None = None
 ) -> list[str]:
-    root = Path(directory)
-    if not read_scope.may_follow(root) or not root.is_dir():
-        return []
-    if probe is None:
-        entries = list(root.iterdir())
-    else:
-        # Path.iterdir() lists the whole folder before yielding its first entry.
-        with os.scandir(root) as listing:
-            entries = [
-                Path(entry.path) for entry in islice(listing, probe.max_entries + 1)
-            ]
-        if len(entries) > probe.max_entries:
-            raise ReferenceProbeLimit(root)
     return [
         str(file)
-        for file in sorted(entries)
+        for file in sorted(reference_directory_entries(Path(directory), probe))
         if is_fasta_path(file) and read_scope.may_follow(file) and file.is_file()
     ]
+
+
+def reference_directory_entries(root: Path, probe: ReferenceProbe | None) -> list[Path]:
+    if not read_scope.may_follow(root) or not root.is_dir():
+        return []
+    if not online_only.may_read(root):
+        raise ReferenceProbeLimit(root)
+    if probe is None:
+        return list(root.iterdir())
+    # Path.iterdir() lists the whole folder before yielding its first entry.
+    with os.scandir(root) as listing:
+        entries = [Path(entry.path) for entry in islice(listing, probe.max_entries + 1)]
+    if len(entries) > probe.max_entries:
+        raise ReferenceProbeLimit(root)
+    return entries
 
 
 def select_reference_fasta(candidates: list[str], *hints: PathInput | None) -> str:
@@ -677,11 +692,13 @@ def find_annotation_resource(
     return first_matching_file(directories, patterns)
 
 
-def resolve_input_target_tab(input_path: PathInput | None) -> str:
+def resolve_input_target_tab(
+    input_path: PathInput | None, *, probe: ReferenceProbe | None = None
+) -> str:
     if not input_path:
         return ""
     directory = Path(input_path).parent
-    if not directory.is_dir():
+    if not read_scope.may_follow(directory) or not directory.is_dir():
         return ""
     stem = input_stem(input_path)
     exact = first_existing_file(
@@ -696,10 +713,13 @@ def resolve_input_target_tab(input_path: PathInput | None) -> str:
     return first_matching_file(
         [directory],
         ["*.targets.tab.gz", "*.target.tab.gz", "*.snps.tab.gz", *TARGET_PATTERNS],
+        probe=probe,
     )
 
 
-def find_reference_target_tab(reflib: PathInput, build: str) -> str:
+def find_reference_target_tab(
+    reflib: PathInput, build: str, *, probe: ReferenceProbe | None = None
+) -> str:
     directories = [
         reflib,
         *map(str, download_dirs(reflib)),
@@ -711,7 +731,7 @@ def find_reference_target_tab(reflib: PathInput, build: str) -> str:
     named = first_existing_named_file(directories, names)
     if named or build:
         return named
-    return first_matching_file(directories, list(TARGET_PATTERNS))
+    return first_matching_file(directories, list(TARGET_PATTERNS), probe=probe)
 
 
 def input_stem(path: PathInput) -> str:
@@ -739,7 +759,7 @@ def input_stem(path: PathInput) -> str:
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:
     for path in paths:
-        if Path(path).is_file():
+        if read_scope.may_follow(path) and Path(path).is_file():
             return fspath(path)
     return ""
 
@@ -748,22 +768,23 @@ def first_existing_named_file(
     directories: Iterable[PathInput], names: list[str]
 ) -> str:
     for directory in directories:
-        if not Path(directory).is_dir():
+        if not read_scope.may_follow(directory) or not Path(directory).is_dir():
             continue
-        for name in names:
-            path = Path(directory) / name
-            if path.is_file():
-                return str(path)
+        found = first_existing_file(Path(directory, name) for name in names)
+        if found:
+            return found
     return ""
 
 
-def first_matching_file(directories: Iterable[PathInput], patterns: list[str]) -> str:
+def first_matching_file(
+    directories: Iterable[PathInput],
+    patterns: list[str],
+    *,
+    probe: ReferenceProbe | None = None,
+) -> str:
     for directory in directories:
-        if not Path(directory).is_dir():
-            continue
-        for path in sorted(Path(directory).iterdir()):
-            for pattern in patterns:
-                if fnmatch(path.name.lower(), pattern.lower()):
-                    if path.is_file():
-                        return str(path)
+        for path in sorted(reference_directory_entries(Path(directory), probe)):
+            if any(fnmatch(path.name.lower(), pattern.lower()) for pattern in patterns):
+                if read_scope.may_follow(path) and path.is_file():
+                    return str(path)
     return ""

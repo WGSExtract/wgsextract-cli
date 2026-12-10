@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.acmg_test_helpers import fastvep_bin_dir, put_fastvep_on_path
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import bgzip_index, needs_htslib, needs_tools
 from wgsextract_cli import api
@@ -45,6 +46,73 @@ SOURCES = {
 }
 
 
+_BASE_SA: Path | None = None
+_BASE_INPUTS: Path | None = None
+
+
+@pytest.fixture(autouse=True)
+def _fastvep_on_path(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if request.node.name == "test_issue_629_packaged_fastvep_classifies_through_cli":
+        return
+    put_fastvep_on_path(monkeypatch)
+
+
+def _direct_fastvep() -> str:
+    bin_dir = fastvep_bin_dir()
+    if bin_dir:
+        found = shutil.which("fastvep", path=bin_dir)
+        if found:
+            return found
+    return get_tool_path("fastvep") or "fastvep"
+
+
+def _build_source(
+    fastvep: str,
+    sa: Path,
+    source: str,
+    src: Path,
+    assembly: str = "GRCh38",
+) -> None:
+    run_command(
+        [fastvep, "sa-build", "--source", source, "-i", str(src),
+         "-o", str(sa / source), "--assembly", assembly, "--no-progress"],
+        capture_output=True,
+    )  # fmt: skip
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _module_acmg_templates(tmp_path_factory: pytest.TempPathFactory):
+    global _BASE_SA, _BASE_INPUTS
+    base = tmp_path_factory.mktemp("acmg-base")
+    inputs_dir = base / "inputs"
+    inputs_dir.mkdir()
+    for name in ("genome.fa", "genes.gff3"):
+        shutil.copy(GENE / name, inputs_dir / name)
+    plain = inputs_dir / "in_vep.vcf"
+    plain.write_text(
+        (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    bgzip_index(plain)
+    _BASE_INPUTS = inputs_dir
+
+    if get_tool_path("fastvep"):
+        sa = base / "sa"
+        sa.mkdir()
+        fastvep = _direct_fastvep()
+        for source, name in SOURCES.items():
+            _build_source(fastvep, sa, source, FIXTURES / name)
+        _BASE_SA = sa
+    try:
+        yield
+    finally:
+        _BASE_SA = None
+        _BASE_INPUTS = None
+
+
 def _sa_dir(
     tmp_path: Path,
     skip: str | tuple[str, ...] = (),
@@ -53,9 +121,33 @@ def _sa_dir(
     repeatmasker: bool = False,
 ) -> Path:
     sa = tmp_path / "sa"
-    sa.mkdir()
     skips = (skip,) if isinstance(skip, str) else skip
     fastvep = get_tool_path("fastvep") or "fastvep"
+    if _BASE_SA is not None and assembly == "GRCh38":
+        shutil.copytree(_BASE_SA, sa)
+        for skipped in skips:
+            for existing in sa.glob(f"{skipped}.*"):
+                existing.unlink()
+        if gnomad_contig != "1" and "gnomad" not in skips:
+            for existing in sa.glob("gnomad.*"):
+                existing.unlink()
+            src = tmp_path / SOURCES["gnomad"]
+            text = (FIXTURES / SOURCES["gnomad"]).read_text(encoding="utf-8")
+            src.write_text(
+                text.replace("\n1\t", f"\n{gnomad_contig}\t"), encoding="utf-8"
+            )
+            _build_source(fastvep, sa, "gnomad", src, assembly)
+        if repeatmasker:
+            bed = tmp_path / "repeats.bed"
+            bed.write_text("1\t1100\t1200\tAluY\n", encoding="utf-8")
+            run_command(
+                [fastvep, "sa-build", "--source", "custom_bed", "--name", "repeatmasker",
+                 "-i", str(bed), "-o", str(sa / "repeatmasker"), "--no-progress"],
+                capture_output=True,
+            )  # fmt: skip
+        return sa
+
+    sa.mkdir()
     if repeatmasker:
         bed = tmp_path / "repeats.bed"
         bed.write_text("1\t1100\t1200\tAluY\n", encoding="utf-8")
@@ -74,15 +166,19 @@ def _sa_dir(
             src.write_text(
                 text.replace("\n1\t", f"\n{gnomad_contig}\t"), encoding="utf-8"
             )
-        run_command(
-            [fastvep, "sa-build", "--source", source, "-i", str(src),
-             "-o", str(sa / source), "--assembly", assembly, "--no-progress"],
-            capture_output=True,
-        )  # fmt: skip
+        _build_source(fastvep, sa, source, src, assembly)
     return sa
 
 
 def _inputs(tmp_path: Path, vcf_text: str | None = None) -> dict[str, Path]:
+    if vcf_text is None and _BASE_INPUTS is not None:
+        for name in ("genome.fa", "genes.gff3", "in_vep.vcf.gz", "in_vep.vcf.gz.tbi"):
+            shutil.copyfile(_BASE_INPUTS / name, tmp_path / name)
+        return {
+            "input": tmp_path / "in_vep.vcf.gz",
+            "ref": tmp_path / "genome.fa",
+            "gff3": tmp_path / "genes.gff3",
+        }
     for name in ("genome.fa", "genes.gff3"):
         shutil.copy(GENE / name, tmp_path / name)
     plain = tmp_path / "in_vep.vcf"

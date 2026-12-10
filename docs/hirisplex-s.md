@@ -48,6 +48,9 @@ of at least 13. VCF site filters other than `PASS` or `.` and sample-level
 `FORMAT/FT` values other than `PASS` make a genotype `NA` (the `FT` field
 may be absent). Absent SNPs, ambiguous calls and unsupported alleles are
 also `NA`; the exporter does not expand gVCF blocks into SNP genotypes.
+A gVCF reference block used to assess the insertion needs `MIN_DP` when
+`--min-dp` is greater than zero. Filtered blocks and blocks without a required
+minimum depth are missing/unusable, not low coverage.
 
 ## Panel sources and allele orientation
 
