@@ -243,7 +243,7 @@
 
 <section class="utility-section" aria-labelledby="remote-access-title">
   <h2 id="remote-access-title">{t.title}</h2>
-  <div class="utility-sheet utility-pad remote-access-card">
+  <div class="settings-rows">
     {#if loadFailed}
       <p role="alert">{t.loadError}</p>
     {:else}
@@ -391,10 +391,6 @@
 </section>
 
 <style>
-  .remote-access-card {
-    display: grid;
-    gap: 14px;
-  }
   .remote-password-form {
     display: grid;
     gap: 12px;

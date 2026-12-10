@@ -27,9 +27,10 @@ from pathlib import Path
 
 from pyliftover import LiftOver
 
-from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import build_lock as _build_lock
 from wgsextract_cli.core.microarray.coordinates import sole_placement
 from wgsextract_cli.core.microarray.formats import resolve_format_key
@@ -54,12 +55,14 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 @dataclass(frozen=True)
 class ChainSource:
     """A UCSC liftOver chain: its library file name, its URLs (UCSC first, then
-    mirrors, tried in order) and the SHA-256 every copy must have."""
+    mirrors, tried in order), the SHA-256 every copy must have and its size in
+    bytes, which a download disclosure shows."""
 
     name: str
     urls: tuple[str, ...]
     sha256: str
     notice: str = ""
+    size: int | None = None
 
 
 # UCSC chain files are free only for non-commercial use by independent researchers
@@ -78,6 +81,7 @@ HG19_TO_HG38_CHAIN = ChainSource(
     ),
     "5c0598e500ceb5a78c73086929e8ef993aec309bcafb595139b53d440b125a1d",
     "assets/resource_terms/ucsc-liftover/hg19-README.txt",
+    227_698,
 )
 HG18_TO_HG19_CHAIN = ChainSource(
     "hg18ToHg19.over.chain.gz",
@@ -87,6 +91,7 @@ HG18_TO_HG19_CHAIN = ChainSource(
     ),
     "f1e57673d8f306ea4ed1553ea5fc2001b3cc3d149eef501fc97305b3b3e2a9d6",
     "assets/resource_terms/ucsc-liftover/hg18-README.txt",
+    140_346,
 )
 # Only microarray liftover lifts to NCBI36; no mirror carries this chain.
 HG19_TO_HG18_CHAIN = ChainSource(
@@ -94,12 +99,14 @@ HG19_TO_HG18_CHAIN = ChainSource(
     (_UCSC_LIFTOVER.format("hg19", "hg19ToHg18.over.chain.gz"),),
     "fc312e924e970dee936a69972768c6f84591d3a6daddbe598e49321c5fb1d253",
     "assets/resource_terms/ucsc-liftover/hg19-README.txt",
+    225_973,
 )
 HG38_TO_HG19_CHAIN = ChainSource(
     "hg38ToHg19.over.chain.gz",
     (_UCSC_LIFTOVER.format("hg38", "hg38ToHg19.over.chain.gz"),),
     "14a712e8e147d9fc8e9d87d51977b46f6f8ddb93efbe5d0843d86b6205f587b1",
     "ydna/yleaf_native/UCSC-liftOver-README.txt",
+    1_246_411,
 )
 # The chain lifting a template's build to GRCh37.
 _CHAINS_TO_GRCH37 = {"NCBI36": HG18_TO_HG19_CHAIN, "GRCh38": HG38_TO_HG19_CHAIN}
@@ -294,25 +301,12 @@ def _lift_to_hg38(
     return lifted
 
 
-def build_genome_wide_target(
+def _target_plan(
     reflib_dir: str,
-    build: str,
+    target_build: str,
     template_roots: Sequence[str | None],
     chain_roots: Sequence[str] = (),
-) -> str:
-    """Write and index microarray/All_SNPs_<build>_ref.tab.gz unless it's
-    current; return its path. Liftover chains are looked for in chain_roots,
-    then in reflib_dir, where missing chains are downloaded only for rebuilds.
-
-    Runs that start together on one library take turns (a lock file), and a run
-    that finds the target already built by another uses it. Current-version
-    targets predating resource sidecars remain usable in read-only libraries;
-    their sidecars are added opportunistically when writable."""
-    target_build = canonical_build(build)
-    if target_build not in ("hg19", "hg38"):
-        raise WGSExtractError(
-            f"Microarray targets can only be built for hg19 or hg38, not {build}."
-        )
+) -> tuple[str, list[str], bool, dict[str, str | None], dict[str, object]]:
     out = genome_wide_target_path(reflib_dir, target_build)
     roots = _resolve_templates_roots(list(template_roots))
     template_files = [
@@ -368,6 +362,31 @@ def build_genome_wide_target(
         if chain38_needed
         else None,
     }
+    return out, builds, chain38_needed, lifts, inputs
+
+
+def build_genome_wide_target(
+    reflib_dir: str,
+    build: str,
+    template_roots: Sequence[str | None],
+    chain_roots: Sequence[str] = (),
+) -> str:
+    """Write and index microarray/All_SNPs_<build>_ref.tab.gz unless it's
+    current; return its path. Liftover chains are looked for in chain_roots,
+    then in reflib_dir, where missing chains are downloaded only for rebuilds.
+
+    Runs that start together on one library take turns (a lock file), and a run
+    that finds the target already built by another uses it. Current-version
+    targets predating resource sidecars remain usable in read-only libraries;
+    their sidecars are added opportunistically when writable."""
+    target_build = canonical_build(build)
+    if target_build not in ("hg19", "hg38"):
+        raise WGSExtractError(
+            f"Microarray targets can only be built for hg19 or hg38, not {build}."
+        )
+    out, builds, chain38_needed, lifts, inputs = _target_plan(
+        reflib_dir, target_build, template_roots, chain_roots
+    )
     # Before taking the lock, so a current target in a read-only library is used.
     if _is_current(out, inputs):
         if not Path(out + ".inputs.json").exists():
@@ -461,20 +480,89 @@ def lifted_chain(
         return None
 
 
+def requested_chain_builds(format_keys: Iterable[str]) -> list[str]:
+    """Non-GRCh37 builds of requested templates whose chain ``fetch_requested_chains`` installs."""
+    return sorted(
+        {
+            fmt["build"]
+            for key in format_keys
+            if (name := resolve_format_key(key))
+            and (fmt := get_template_format(name))
+            and fmt.get("build") in _OPTIONAL_CHAINS
+        }
+    )
+
+
+@online_only.local_reads_only()
+def missing_target_chains(
+    reflib_dir: str,
+    build: str,
+    format_keys: Iterable[str],
+    template_roots: Sequence[str | None],
+    chain_roots: Sequence[str] = (),
+) -> list[ChainSource]:
+    """Chains that ``fetch_requested_chains`` and ``build_genome_wide_target``
+    must download for a legacy microarray run on ``build``."""
+    target_build = canonical_build(build)
+    if target_build not in ("hg19", "hg38"):
+        return []
+    needed: list[ChainSource] = []
+
+    def add_if_missing(source: ChainSource) -> None:
+        if (
+            source not in needed
+            and _installed_chain(reflib_dir, source, chain_roots) is None
+        ):
+            needed.append(source)
+
+    for template_build in requested_chain_builds(format_keys):
+        add_if_missing(_CHAINS_TO_GRCH37[template_build])
+
+    out = genome_wide_target_path(reflib_dir, target_build)
+    out_path = Path(out)
+    tbi_path = Path(out + ".tbi")
+    inputs_path = Path(out + ".inputs.json")
+    # Both _target_plan and _is_current can read the sidecar; a missing
+    # sidecar is fine, but an online-only one can't confirm currency.
+    has_local_target = (
+        all(
+            read_scope.may_follow(path) and online_only.may_read(path)
+            for path in (out_path, tbi_path, inputs_path)
+        )
+        and out_path.is_file()
+        and tbi_path.is_file()
+    )
+    if has_local_target:
+        _, builds, chain38_needed, _, inputs = _target_plan(
+            reflib_dir, target_build, template_roots, chain_roots
+        )
+        current = _is_current(out, inputs)
+    else:
+        roots = _resolve_templates_roots(list(template_roots))
+        builds = sorted(lifted_builds(template_roots))
+        chain38_needed = target_build == "hg38" and any(
+            paths for _name, _build, paths in _template_paths(roots)
+        )
+        current = False
+    if not current:
+        for template_build in builds:
+            if template_build not in _OPTIONAL_CHAINS:
+                add_if_missing(_CHAINS_TO_GRCH37[template_build])
+        if chain38_needed:
+            add_if_missing(HG19_TO_HG38_CHAIN)
+    return needed
+
+
 def fetch_requested_chains(
     reflib_dir: str, format_keys: Iterable[str], search: Sequence[str] = ()
 ) -> dict[str, str]:
     """Install the chains of requested templates whose chain a target build
     doesn't fetch itself (FTDNA's GRCh38 Y files), so their markers join it;
     returns each one's path by build."""
-    builds = {
-        fmt["build"]
-        for key in format_keys
-        if (name := resolve_format_key(key))
-        and (fmt := get_template_format(name))
-        and fmt.get("build") in _OPTIONAL_CHAINS
+    return {
+        build: chain_to_grch37(reflib_dir, build, search)
+        for build in requested_chain_builds(format_keys)
     }
-    return {build: chain_to_grch37(reflib_dir, build, search) for build in builds}
 
 
 def output_chain_key(build: str) -> str:
@@ -535,7 +623,8 @@ def installed_chain_copy(
     microarray/ subdirectories (as ReferenceLibrary finds them), with its
     pinned SHA-256, else the first copy by that name (warned): a different
     chain places markers elsewhere, so a pinned copy later in the search order
-    wins."""
+    wins. Offline planning and server jobs skip copies they cannot read."""
+    server_job = execution_context.current().server_job
     copies = [
         path
         for directory in directories
@@ -543,6 +632,7 @@ def installed_chain_copy(
         if read_scope.may_follow(path := Path(directory, sub, source.name))
         and path.is_file()
         and online_only.may_read(path)
+        and not (server_job and execution_context.is_unapproved_online_only(path))
     ]
     for path in copies:
         stat = path.stat()
@@ -556,11 +646,7 @@ def installed_chain_copy(
 
 @lru_cache(maxsize=32)
 def _chain_sha256(path: str, _size: int, _mtime_ns: int) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return online_only.reference_sha256(Path(path))
 
 
 @cache
@@ -573,7 +659,9 @@ def _warn_unpinned_chain(path: str, name: str) -> None:
 
 
 def _installed_chain(
-    reflib_dir: str, source: ChainSource, search: Sequence[str] = ()
+    reflib_dir: str,
+    source: ChainSource,
+    search: Sequence[str] = (),
 ) -> str | None:
     found = installed_chain_copy(source, (*search, reflib_dir))
     return str(found) if found else None
@@ -586,6 +674,11 @@ def _chain(reflib_dir: str, source: ChainSource, search: Sequence[str] = ()) -> 
     chain = str(Path(reflib_dir, source.name))
     if not read_scope.may_follow(chain):
         raise WGSExtractError(f"LiftOver chain {chain} is outside the allowed folders.")
+    if (
+        execution_context.current().server_job
+        and execution_context.is_unapproved_online_only(chain)
+    ):
+        raise OnlineOnlyError(chain)
     if not Path(chain).is_file():
         Path(chain).parent.mkdir(parents=True, exist_ok=True)
         with _build_lock(chain + ".lock"):

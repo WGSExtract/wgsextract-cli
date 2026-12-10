@@ -37,6 +37,17 @@ def bgzip_index(plain_vcf: str | Path, out: str | Path | None = None) -> str:
     return out
 
 
+def write_build_vcf(path: Path, build: str = "GRCh38") -> Path:
+    length = 248956422 if build == "GRCh38" else 249250621
+    path.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length},assembly={build}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def write_fasta(
     path: Path, seqs: Mapping[str, str], *, assembly: str | None = None
 ) -> Path:

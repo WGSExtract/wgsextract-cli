@@ -409,7 +409,7 @@
           preferred={alignment}
         />
       {:else}
-        <div class="sheet sheet-pad person-empty">
+        <div class="person-empty">
           <p>{text.personNoFiles}</p>
           {#if edit}<a class="ui-button" href={addHref(person)}>
               <Plus size={16} aria-hidden="true" />{text.add}
@@ -518,11 +518,9 @@
     }
   }
   .person-empty {
-    min-height: 145px;
     display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 6px;
+    justify-items: start;
+    gap: var(--sp-2);
   }
   .person-empty p {
     margin: 0;

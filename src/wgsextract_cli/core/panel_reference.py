@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import csv
 import gzip
-import hashlib
 from collections.abc import Iterator
 from pathlib import Path
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.network_policy import require_download
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.resolver import library_roots
@@ -50,7 +50,10 @@ def mane_model(ref: Path | None) -> Path:
 def expected_syn(ref: Path | None) -> tuple[Path, dict[str, float]]:
     """The exact-transcript gnomAD v4.1 synonymous expectations (CC0 1.0)."""
     path = _pinned(ref, EXPECTED_NAME, EXPECTED_SHA256, "gnomAD v4.1 expected counts")
-    with gzip.open(path, "rt", encoding="utf-8", newline="") as source:
+    with (
+        reference_read(path),
+        gzip.open(path, "rt", encoding="utf-8", newline="") as source,
+    ):
         rows = csv.DictReader(
             (line for line in source if not line.startswith("#")), delimiter="\t"
         )
@@ -78,11 +81,7 @@ def _pinned(ref: Path | None, name: str, sha256: str, label: str) -> Path:
             use_mirrors=False,
         ):
             raise WGSExtractError(f"Could not download {label}: {name}.")
-    with path.open("rb") as stream:
-        digest = hashlib.sha256()
-        for data in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(data)
-    if digest.hexdigest() != sha256:
+    if reference_sha256(path) != sha256:
         raise WGSExtractError(
             f"{path} does not match its pinned SHA-256. Remove it and rerun "
             "with --download to fetch the verified public model."

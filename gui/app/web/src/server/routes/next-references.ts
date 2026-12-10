@@ -69,10 +69,11 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
         },
         "/api/next/references/download": async (request, response) => {
             const route = jsonRoute(context, async (body) => {
-                if (["ancestry", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
+                if (["ancestry", "analysis", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
                     assertLocalResultRequest(request, "These downloads are only available on this computer.");
                 }
                 const jobServer = requireJobServer();
+                const origin = typeof request.headers["x-wgse-origin"] === "string" ? request.headers["x-wgse-origin"] : undefined;
                 let ancestryInfo: { file: string; installed: boolean } | undefined;
                 if (body.kind === "ancestry") {
                     const status = await referenceJob(jobServer, "ref/status", { inventory_only: true });
@@ -83,7 +84,7 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                     }
                     ancestryInfo = { file: ancestry.file, installed: ancestry.installed };
                 }
-                const run = async () => reviewReferenceDownload(await address(jobServer), body, ancestryInfo);
+                const run = async () => reviewReferenceDownload(await address(jobServer), body, ancestryInfo, origin);
                 return typeof body.approval === "string" ? withJobSubmission(jobServer, run) : run();
             });
             await withCurrentWorkspace(context, () => route(request, response), request);

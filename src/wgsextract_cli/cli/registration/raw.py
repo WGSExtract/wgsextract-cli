@@ -4,6 +4,7 @@ import argparse
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.raw import (
+    RawCompareParams,
     RawFromFastaParams,
     RawInfoParams,
     RawToFastaParams,
@@ -29,6 +30,11 @@ CERTIFICATION = {
         "test_raw_dfasta_info.py",
         "Fast header/index summary and detailed per-contig composition, sex inference, integrity checks, and M5 verification checked on synthetic .dfna and .dfna.gz files.",
     ),
+    "raw compare": tested(
+        "2026-12-07",
+        "test_raw_dfasta_compare.py",
+        "Pairwise dFASTA-vs-dFASTA (SNVs, deletions, insertion contigs, regions) and dFASTA-vs-microarray concordance and mismatch reporting checked on synthetic fixtures.",
+    ),
 }
 
 NEEDS = {
@@ -42,6 +48,7 @@ NEEDS = {
     ),
     "raw from-fasta": _n(MINUTES, "bgzip", "samtools", "tabix"),
     "raw info": _n(SECONDS, scale=" (minutes with --detailed on whole genomes)"),
+    "raw compare": _n(SECONDS, scale=" (minutes for two whole-genome .dfna files)"),
 }
 
 cmd_to_fasta = command_handler("wgsextract_cli.commands.raw_consensus", "cmd_to_fasta")
@@ -49,6 +56,7 @@ cmd_from_fasta = command_handler(
     "wgsextract_cli.commands.raw_consensus", "cmd_from_fasta"
 )
 cmd_info = command_handler("wgsextract_cli.commands.raw_info", "cmd_info")
+cmd_compare = command_handler("wgsextract_cli.commands.raw_compare", "cmd_compare")
 
 
 def register(
@@ -85,3 +93,11 @@ def register(
     )
     add_arguments(info_parser, RawInfoParams)
     info_parser.set_defaults(func=cmd_info)
+
+    compare_parser = subs.add_parser(
+        "compare",
+        parents=[base_parser],
+        help=CLI_HELP["cmd_raw-compare"],
+    )
+    add_arguments(compare_parser, RawCompareParams)
+    compare_parser.set_defaults(func=cmd_compare)

@@ -37,7 +37,6 @@ chip reference can be built, and painting uses v1 for every input.
 from __future__ import annotations
 
 import functools
-import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -49,6 +48,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -82,6 +82,13 @@ PAINTING_URL = (
     f"ancestry-painting-1/{PAINTING_NAME}"
 )
 PAINTING_SHA256 = "ba3e6e23f37c21cec0428804d31f495af92a1cbd9abc72962aecf07c6ec5a96a"
+# Rounded release-asset sizes advertised by docs/ancestry.md.
+APPROX_DOWNLOAD_SIZES = {
+    URL: 16_000_000,
+    REGIONS_URL: 10_000_000,
+    PAINTING_REGIONS_URL: 11_000_000,
+    PAINTING_URL: 83_000_000,
+}
 # The reference's coordinate sets, by the CLI's canonical build names.
 BUILDS = {"hg38": "GRCh38", "hg19": "GRCh37", "t2t": "CHM13"}
 SOURCE = (
@@ -115,7 +122,7 @@ class SiteReference:
     def __init__(self, path: Path) -> None:
         import numpy as np
 
-        with np.load(path, allow_pickle=False) as data:
+        with reference_read(path), np.load(path, allow_pickle=False) as data:
             self._arrays = {name: data[name] for name in data.files}
         self.info: dict[str, Any] = json.loads(str(self._arrays.pop("info")))
         self.path = path
@@ -208,7 +215,7 @@ class RegionalReference:
     def __init__(self, path: Path) -> None:
         import numpy as np
 
-        with np.load(path, allow_pickle=False) as data:
+        with reference_read(path), np.load(path, allow_pickle=False) as data:
             self._p = data["P"]
             self.info: dict[str, Any] = json.loads(str(data["info"]))
             # v1 matches the base reference row for row. From v2 the file holds
@@ -282,14 +289,6 @@ def path(reflib: str | None = None) -> Path:
     return folder(reflib) / NAME
 
 
-def _sha256(file: Path) -> str:
-    digest = hashlib.sha256()
-    with file.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def installed(reflib: str | None = None) -> bool:
     return path(reflib).is_file()
 
@@ -325,7 +324,7 @@ def install(
 ) -> Path:
     """Download the reference if it isn't there; returns its path."""
     dest = path(reflib)
-    if dest.is_file() and _sha256(dest) == SHA256:
+    if dest.is_file() and reference_sha256(dest) == SHA256:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not download_file(
@@ -387,7 +386,7 @@ def _fetch(
     progress: ProgressCallback | None,
     cancel: CancelEvent | None,
 ) -> Path:
-    if dest.is_file() and _sha256(dest) == sha256:
+    if dest.is_file() and reference_sha256(dest) == sha256:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not download_file(
@@ -428,7 +427,7 @@ def load(
                 "'wgsextract ref ancestry --install'."
             )
         install(reflib, progress, cancel)
-    if _sha256(file) != SHA256:
+    if reference_sha256(file) != SHA256:
         raise WGSExtractError(
             f"The ancestry reference {file} doesn't match its pinned SHA-256; "
             "delete it ('wgsextract ref ancestry --delete') and run again."
@@ -503,7 +502,7 @@ def _load_view(
                 raise
             logging.warning(f"{error} Continuing without {use}.")
             return None
-    if _sha256(file) != sha256:
+    if reference_sha256(file) != sha256:
         raise WGSExtractError(
             f"The {what} {file} doesn't match its pinned SHA-256; delete it "
             "('wgsextract ref ancestry --delete') and run again."
@@ -561,7 +560,7 @@ def load_painting(
                 raise
             logging.warning(f"{error} Painting from the base sites instead.")
             return None
-    if _sha256(file) != PAINTING_SHA256:
+    if reference_sha256(file) != PAINTING_SHA256:
         raise WGSExtractError(
             f"The chromosome painting reference {file} doesn't match its pinned "
             "SHA-256; delete it ('wgsextract ref ancestry --delete') and run again."

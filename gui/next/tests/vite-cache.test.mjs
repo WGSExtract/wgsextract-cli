@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { exploreSchedules } from "../../app/tests/support/schedule.mjs";
 import {
   cacheSeedPath,
   cloneSeedToRunDir,
@@ -319,173 +320,71 @@ test("publishStagingSeed backs off across transient Windows busy errors and thro
   assert.ok(exhaustedAttempts >= 2, `Expected multiple retries before failing, got ${exhaustedAttempts}`);
 });
 
+test("#2156: competing warmers publish one complete seed even if a pruner visits while they are warming", async (t) => {
+  // The pruner must rely on on-disk ownership, not the warmers’ process-local staging map.
+  const { pruneStaleEntries } = await import("./vite-cache.mjs?pruner");
+  const root = mkdtempSync(path.join(tmpdir(), "wgse-vite-schedule-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  await exploreSchedules(({ hold }) => {
+    const seedDir = cacheSeedPath(root);
+    rmSync(path.dirname(seedDir), { force: true, recursive: true });
+    mkdirSync(path.dirname(seedDir), { recursive: true });
+    const winners = [];
+    const readWinner = (dir) => {
+      const metadata = JSON.parse(readFileSync(path.join(dir, "deps", "_metadata.json"), "utf8"));
+      const svelte = JSON.parse(readFileSync(path.join(dir, "_svelte_metadata.json"), "utf8"));
+      assert.equal(metadata.warmedBy, svelte.warmedBy);
+      return metadata.warmedBy;
+    };
+    const warm = (name) => async () => {
+      const clone = await preparePreviewCache(root, t.signal, {
+        seedDir,
+        async warmSeed(stagingDir) {
+          mkdirSync(path.join(stagingDir, "deps"), { recursive: true });
+          writeFileSync(path.join(stagingDir, "deps", "_metadata.json"), JSON.stringify({ warmedBy: name }));
+          const aged = new Date(Date.now() - 25 * 60 * 60 * 1000);
+          utimesSync(stagingDir, aged, aged);
+          await hold(`${name}:finish-warming`);
+          writeFileSync(path.join(stagingDir, "_svelte_metadata.json"), JSON.stringify({ warmedBy: name }));
+        },
+      });
+      try {
+        winners.push(readWinner(clone.dir));
+      } finally {
+        clone.cleanup();
+      }
+    };
+    const readPublished = () => {
+      if (!existsSync(seedDir)) return;
+      assert.equal(isSeedReady(seedDir), true, "readers must not see a partially written seed");
+      winners.push(readWinner(seedDir));
+    };
+    return {
+      operations: {
+        warmA: warm("A"),
+        warmB: warm("B"),
+        pruneAndRead() {
+          pruneStaleEntries(root, seedDir, { force: true });
+          readPublished();
+        },
+      },
+      check(outcomes) {
+        for (const { status, reason } of Object.values(outcomes)) assert.equal(status, "fulfilled", reason?.stack);
+        readPublished();
+        assert.equal(new Set(winners).size, 1, "warmers and readers must keep using the first published seed");
+        assert.deepEqual(readdirSync(path.dirname(seedDir)), [path.basename(seedDir)]);
+      },
+    };
+  });
+});
+
 test(
-  "separate processes racing on a cold seed publish one complete seed, never expose a partial seed, and start previews (#2156)",
+  "separate processes racing on a cold seed all start previews from the published winner (#2156)",
   { timeout: 60_000 },
   async (t) => {
     const nodeModules = path.join(nextRoot, "node_modules");
     const cacheHelper = new URL("./vite-cache.mjs", import.meta.url).href;
     const previewHelper = new URL("./preview.mjs", import.meta.url).href;
-
-    // Part A: 6 separate processes race simultaneously on a cold synthetic seed while a continuous reader
-    // polls the seed path to verify that no partial seed (missing .ready or mismatched files) is ever observed.
-    const synthName = `.vite-test-race-synth-${process.pid}-${Date.now()}`;
-    const synthSeed = path.join(nodeModules, synthName);
-    t.after(() => cleanupMatchingEntries(nodeModules, synthName));
-
-    const readerScript = `
-      import { existsSync, readFileSync } from "node:fs";
-      import path from "node:path";
-      import { SEED_READY_FILE } from ${JSON.stringify(cacheHelper)};
-
-      const seedDir = ${JSON.stringify(synthSeed)};
-      let stopping = false;
-      let readyObservations = 0;
-      const partialErrors = [];
-      let firstWinner = null;
-
-      process.once("message", () => {
-        stopping = true;
-      });
-      process.send({ type: "ready" });
-
-      while (!stopping) {
-        if (existsSync(seedDir)) {
-          try {
-            if (!existsSync(path.join(seedDir, SEED_READY_FILE))) {
-              partialErrors.push("Observed seedDir without completion file " + SEED_READY_FILE);
-            } else {
-              const ready = JSON.parse(readFileSync(path.join(seedDir, SEED_READY_FILE), "utf8"));
-              const meta = JSON.parse(readFileSync(path.join(seedDir, "deps", "_metadata.json"), "utf8"));
-              const svelte = JSON.parse(readFileSync(path.join(seedDir, "_svelte_metadata.json"), "utf8"));
-              if (ready.pid !== meta.warmedBy || meta.warmedBy !== svelte.warmedBy) {
-                partialErrors.push("Inconsistent seed files: " + JSON.stringify({ ready, meta, svelte }));
-              } else {
-                if (firstWinner === null) firstWinner = meta.warmedBy;
-                else if (firstWinner !== meta.warmedBy) {
-                  partialErrors.push("Published seed changed winner from " + firstWinner + " to " + meta.warmedBy);
-                }
-                readyObservations++;
-              }
-            }
-          } catch (error) {
-            partialErrors.push("Error reading published seed: " + String(error));
-          }
-        }
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      process.send({ type: "summary", readyObservations, partialErrors, firstWinner }, () => process.exit(0));
-    `;
-
-    const warmerScript = `
-      import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-      import path from "node:path";
-      import { hasSeedArtifacts, preparePreviewCache } from ${JSON.stringify(cacheHelper)};
-
-      const root = ${JSON.stringify(nextRoot)};
-      let clone = null;
-      process.on("message", async (msg) => {
-        if (msg.type === "stop") {
-          clone?.cleanup();
-          process.exit(0);
-        }
-        if (msg.type !== "run") return;
-        try {
-          clone = await preparePreviewCache(root, new AbortController().signal, {
-            seedDir: msg.seedDir,
-            async warmSeed(stagingDir) {
-              mkdirSync(path.join(stagingDir, "deps"), { recursive: true });
-              writeFileSync(path.join(stagingDir, "deps", "_metadata.json"), JSON.stringify({ warmedBy: process.pid }));
-              await new Promise((resolve) => setTimeout(resolve, 25));
-              writeFileSync(path.join(stagingDir, "_svelte_metadata.json"), JSON.stringify({ warmedBy: process.pid }));
-            },
-          });
-          const meta = JSON.parse(readFileSync(path.join(clone.dir, "deps", "_metadata.json"), "utf8"));
-          process.send({
-            type: "done",
-            pid: process.pid,
-            runDir: clone.dir,
-            cloneReady: hasSeedArtifacts(clone.dir),
-            observedWinner: meta.warmedBy,
-          });
-        } catch (error) {
-          process.send({ type: "error", pid: process.pid, message: error?.stack || String(error) });
-        }
-      });
-      process.send({ type: "ready", pid: process.pid });
-    `;
-
-    const workerCount = 6;
-    const reader = spawn(process.execPath, ["--input-type=module", "-e", readerScript], {
-      stdio: ["ignore", "ignore", "pipe", "ipc"],
-    });
-    let readerStderr = "";
-    reader.stderr.on("data", (chunk) => {
-      readerStderr += chunk;
-    });
-    const workers = [];
-    const stderrByPid = new Map();
-    t.after(async () => {
-      for (const child of [reader, ...workers]) {
-        if (child.exitCode === null && child.signalCode === null) {
-          try {
-            child.send({ type: "stop" });
-          } catch {
-            child.kill("SIGKILL");
-          }
-        }
-      }
-      await Promise.all([reader, ...workers].map(waitForExit));
-    });
-
-    for (let i = 0; i < workerCount; i++) {
-      const worker = spawn(process.execPath, ["--input-type=module", "-e", warmerScript], {
-        stdio: ["ignore", "ignore", "pipe", "ipc"],
-      });
-      stderrByPid.set(worker.pid, "");
-      worker.stderr.on("data", (chunk) => {
-        stderrByPid.set(worker.pid, stderrByPid.get(worker.pid) + chunk);
-      });
-      workers.push(worker);
-    }
-    await Promise.all([nextMessage(reader), ...workers.map((worker) => nextMessage(worker))]);
-
-    const repliesPromise = Promise.all(workers.map((worker) => nextMessage(worker)));
-    for (const worker of workers) {
-      worker.send({ type: "run", seedDir: synthSeed });
-    }
-    const replies = await repliesPromise;
-
-    const readerSummaryPromise = nextMessage(reader);
-    reader.send({ type: "stop" });
-    const readerSummary = await readerSummaryPromise;
-
-    assert.equal(readerSummary.type, "summary", readerStderr);
-    assert.deepEqual(readerSummary.partialErrors, [], `Reader observed partial/corrupt seed: ${readerStderr}`);
-    assert.ok(readerSummary.readyObservations > 0, "Reader must have observed the published seed");
-
-    const publishedReady = JSON.parse(readFileSync(path.join(synthSeed, SEED_READY_FILE), "utf8"));
-    const publishedMeta = JSON.parse(readFileSync(path.join(synthSeed, "deps", "_metadata.json"), "utf8"));
-    assert.equal(publishedReady.pid, publishedMeta.warmedBy);
-    assert.equal(readerSummary.firstWinner, publishedMeta.warmedBy);
-    assert.deepEqual(
-      readdirSync(nodeModules).filter((name) => name.startsWith(synthName)),
-      [synthName],
-      "Only the single published seed directory must remain"
-    );
-
-    for (const reply of replies) {
-      assert.equal(reply.type, "done", `Worker ${reply.pid} failed: ${reply.message || stderrByPid.get(reply.pid)}`);
-      assert.equal(reply.cloneReady, true);
-      assert.equal(reply.observedWinner, publishedMeta.warmedBy, "All clones must come from the one published seed");
-    }
-    assert.equal(new Set(replies.map((reply) => reply.runDir)).size, workerCount);
-
-    const workerExits = workers.map(waitForExit);
-    for (const worker of workers) worker.send({ type: "stop" });
-    await Promise.all(workerExits);
-
-    // Part B: 3 separate processes race on a fresh real cold seed and each starts a live preview that reuses it.
     const realName = `.vite-test-race-real-${process.pid}-${Date.now()}`;
     const realSeed = path.join(nodeModules, realName);
     t.after(() => cleanupMatchingEntries(nodeModules, realName));

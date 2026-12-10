@@ -36,7 +36,10 @@ export async function guardedRerun(
     const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${onlineOnly}`;
     if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
     const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
-    if (plan.kind === "offline" && approval === undefined && !review) return dispatch(offline);
+    if ((plan.kind === "offline" || plan.kind === "online-only") && approval === undefined && !review) {
+        // POST rechecks the current list, returning its disclosure or accepting the digest.
+        return dispatch(offline);
+    }
     if (plan.kind !== "public-download" || (!resume && !review)) {
         throw new HttpError(409, "Open the original tool to review this job.", "job_rerun_original_tool");
     }
@@ -63,9 +66,9 @@ export async function guardedRerun(
     });
 }
 
-type Plan = { kind: "offline" } | {
+type Plan = { kind: "offline" | "online-only" } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
-    downloadBytes: number | null;
+    downloadBytes: number | null; licences?: string[];
 };
 
 function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-download" }>,
@@ -77,7 +80,11 @@ function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-dow
             code: blocked ? "job_network_blocked" : "job_network_consent_required",
             message: blocked ? "Current network settings do not allow this transfer." : "Review the public download before continuing.",
         },
-        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: plan.downloadBytes },
+        consent: {
+            mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders,
+            downloadBytes: plan.downloadBytes,
+            ...(plan.licences?.length ? { licences: plan.licences } : {}),
+        },
     }, blocked ? 403 : 409);
 }
 
@@ -94,6 +101,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
         const plan: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (upstream.statusCode !== 200) {
             if (upstream.statusCode === 404) throw new HttpError(404, "Job not found.", "unknown_job");
+            if (upstream.statusCode === 409 && plan && typeof plan === "object" && "error" in plan &&
+                plan.error && typeof plan.error === "object" && "code" in plan.error &&
+                (plan.error.code === "file_online_only" || plan.error.code === "reference_unconfirmed")) {
+                return { kind: "online-only" };
+            }
             if (upstream.statusCode === 403 || upstream.statusCode === 409) {
                 throw new HttpError(upstream.statusCode, "Open the original tool to review this job.", "job_rerun_original_tool");
             }
@@ -106,7 +118,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
                 "files" in plan && list(plan.files) && "folders" in plan && list(plan.folders)) {
                 const bytes = "download_bytes" in plan && typeof plan.download_bytes === "number" && plan.download_bytes > 0
                     ? plan.download_bytes : null;
-                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: bytes };
+                const licences = "licences" in plan && list(plan.licences) ? plan.licences : undefined;
+                return {
+                    kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders,
+                    downloadBytes: bytes, ...(licences ? { licences } : {}),
+                };
             }
         }
         throw badPlan();

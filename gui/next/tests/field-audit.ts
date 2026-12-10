@@ -29,6 +29,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   include_filtered: "Include non-PASS records",
   input: "Primary input file",
   input_ref: "FASTA that decodes an input CRAM",
+  input2: "Second file to compare",
   inputs: "Input files to combine or compare",
   layout: "My Genomes folder layout",
   mask: "BED regions to write as N",

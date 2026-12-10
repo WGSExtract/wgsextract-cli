@@ -148,6 +148,46 @@ def shared_qc_rules(profile: str, library: Path | None = None) -> QcRules:
     return qc_rules(profile, ensure_data(None, library))
 
 
+@dataclass(frozen=True)
+class TreeDownloadAsset:
+    """One pinned archive or data module that ``ensure_tree`` may fetch."""
+
+    label: str
+    url: str
+    archive: Path
+    extract_root: Path
+    files: dict[str, Any]
+    size: int | None
+    licenses: tuple[str, ...] = ()
+
+
+def _archive_licenses(
+    files: dict[str, Any],
+    third_party: dict[str, Any],
+    *,
+    build: str | None = None,
+) -> tuple[str, ...]:
+    """Notices for registered datasets present in this shared Yleaf archive."""
+    terms: list[str] = []
+    for meta in MANIFEST["trees"].values():
+        if meta["data"] != "yleaf" or not meta.get("license"):
+            continue
+        if meta["tree"] in files or (
+            build is not None
+            and any(
+                meta[key].format(build=build) in files
+                for key in ("positions", "positions_ancient")
+            )
+        ):
+            terms.append(f"{meta['name']} {meta['version']}: {meta['license']}")
+    for name in files:
+        entry = third_party.get(name)
+        licence = entry.get("license") if isinstance(entry, dict) else None
+        if licence:
+            terms.append(str(licence))
+    return tuple(dict.fromkeys(terms))
+
+
 def module_root(tree_id: str, module: str, library: Path | None = None) -> Path:
     """Where a built-in tree's data ``module`` lives in the reference library."""
     meta = tree_metadata(tree_id)
@@ -155,6 +195,94 @@ def module_root(tree_id: str, module: str, library: Path | None = None) -> Path:
     key = spec["sha256"] if module == "polarity" else meta["version"]
     base = Path(library or resolve_reference_library())
     return base / "yleaf" / "modules" / str(spec["folder"]) / str(key)
+
+
+def module_archive_path(tree_id: str, module: str, library: Path | None = None) -> Path:
+    """Staging archive path ``ensure_module`` writes while downloading."""
+    meta = tree_metadata(tree_id)
+    spec = meta["modules"][module]
+    root = module_root(tree_id, module, library)
+    return root.parent / f"{spec['folder']}-{root.name}.tar.gz"
+
+
+def required_modules(tree_id: str, *, use_panel: bool = True) -> tuple[str, ...]:
+    """Built-in module keys that ``ensure_tree`` fetches for ``tree_id``."""
+    meta = tree_metadata(tree_id)
+    modules = meta.get("modules", {})
+    needed: list[str] = []
+    if meta["data"] == "modules":
+        needed.append("tree")
+        if use_panel and "positions" in modules:
+            needed.append("positions")
+    if use_panel and "polarity" in modules:
+        needed.append("polarity")
+    return tuple(needed)
+
+
+def tree_download_assets(
+    tree_id: str,
+    build: str | None,
+    library: Path | None = None,
+    *,
+    use_panel: bool = True,
+) -> list[TreeDownloadAsset]:
+    """Pinned archives and modules that ``ensure_tree`` may fetch for a built-in tree.
+
+    When ``build`` is None for a legacy Yleaf archive tree, all supported builds
+    are included so offline disclosures cover whichever build the sample uses.
+    """
+    from .data import archive_root, manifest
+
+    meta = tree_metadata(tree_id)
+    modular = meta["data"] == "modules"
+    base = Path(library or resolve_reference_library())
+    assets = manifest()
+    archives = assets["archives"]
+    third_party = assets.get("third_party", {})
+    data_root = archive_root(assets, base)
+    prediction = archives["hg_prediction_tables"]
+    found: list[TreeDownloadAsset] = [
+        TreeDownloadAsset(
+            label="Yleaf prediction tables",
+            url=str(prediction["url"]),
+            archive=data_root / Path(prediction["url"]).name,
+            extract_root=data_root,
+            files=prediction["files"],
+            size=prediction["size"]
+            if isinstance(prediction.get("size"), int)
+            else None,
+            licenses=_archive_licenses(prediction["files"], third_party),
+        )
+    ]
+    if not modular:
+        builds = (build,) if build in BUILDS else BUILDS
+        for key in builds:
+            asset = archives[key]
+            found.append(
+                TreeDownloadAsset(
+                    label=f"Yleaf {key} tables",
+                    url=str(asset["url"]),
+                    archive=data_root / Path(asset["url"]).name,
+                    extract_root=data_root,
+                    files=asset["files"],
+                    size=asset["size"] if isinstance(asset.get("size"), int) else None,
+                    licenses=_archive_licenses(asset["files"], third_party, build=key),
+                )
+            )
+    for module in required_modules(tree_id, use_panel=use_panel):
+        spec = meta["modules"][module]
+        found.append(
+            TreeDownloadAsset(
+                label=f"{tree_id} {module}",
+                url=str(spec["url"]),
+                archive=module_archive_path(tree_id, module, base),
+                extract_root=module_root(tree_id, module, base),
+                files=spec["files"],
+                size=spec["size"] if isinstance(spec.get("size"), int) else None,
+                licenses=(str(spec["license"]),) if spec.get("license") else (),
+            )
+        )
+    return found
 
 
 def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Path:
@@ -182,7 +310,7 @@ def ensure_module(tree_id: str, module: str, library: Path | None = None) -> Pat
         if verified(root, files):
             return root
         logging.info(spec["notice"])
-        archive = root.parent / f"{spec['folder']}-{root.name}.tar.gz"
+        archive = module_archive_path(tree_id, module, library)
         try:
             if not download_file(
                 spec["url"],
@@ -238,12 +366,12 @@ def ensure_tree(
     modular = meta["data"] == "modules"
     # Modules carry the tree and marker tables; Yleaf's archive supplies QC1's.
     data = ensure_data(None if modular else build, library)
-    root: Path | None = data
-    tree_root = data
-    if modular:
-        tree_root = ensure_module(tree_id, "tree", library)
-        # The share-alike marker module is fetched only when a table is used.
-        root = ensure_module(tree_id, "positions", library) if panel else None
+    resolved_modules = {
+        module: ensure_module(tree_id, module, library)
+        for module in required_modules(tree_id, use_panel=bool(panel))
+    }
+    tree_root = resolved_modules["tree"] if modular else data
+    root: Path | None = resolved_modules.get("positions") if modular else data
     tables = {
         key: {b: root / meta[key].format(build=b) for b in meta["builds"]}
         if root
@@ -265,8 +393,8 @@ def ensure_tree(
         origin="data-module" if modular else "yleaf-data",
         root=root,
         polarity_file=(
-            ensure_module(tree_id, "polarity", library) / "polarity.json"
-            if panel and "polarity" in meta.get("modules", {})
+            resolved_modules["polarity"] / "polarity.json"
+            if "polarity" in resolved_modules
             else None
         ),
     )

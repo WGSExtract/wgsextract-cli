@@ -2,9 +2,11 @@
   import { formText } from "./form-text.ts";
   import { message as uiText } from "../locale.ts";
   import { onMount, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
   import ToolInstructions from "./ToolInstructions.svelte";
   import ToolActionSummary from "./ToolActionSummary.svelte";
+  import UnassignedReadsNotice from "./UnassignedReadsNotice.svelte";
   import FieldControl from "./FieldControl.svelte";
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -14,6 +16,7 @@
     estimate,
     lookupJob,
     newJobId,
+    toolOrigin,
     toolStarter,
     system,
     type Capabilities,
@@ -100,6 +103,7 @@
   let checkRequest: AbortController | undefined;
   let lastChecked: ToolValidation | undefined;
   let confirmPending = $state<{ params: Params; removalTargets?: readonly string[] }>();
+  let pendingDownloads = $state(0);
   let selectedRegion = $state<RegionMode>();
   let chromosomeDraft = $state("");
   let sourceEditing = $state<boolean>();
@@ -155,7 +159,7 @@
       : []
   );
   const { pending, pendingParams, canReplay, checked, job, dryRunJob } = $derived(submission);
-  const busy = $derived(phase !== "idle" || Boolean(pending));
+  const busy = $derived(phase !== "idle" || Boolean(pending) || pendingDownloads > 0);
   const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(
     operation
@@ -199,6 +203,7 @@
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
   const hasSourceError = $derived(sourceRows.some((field) => field !== mate && errors[field.name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
+  const compactActions = new MediaQuery("(max-width: 600px)");
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(toolOutputPreview(op, recipe, drafts));
   const readiness = $derived(readinessConfig(op, slug, source?.file.build, drafts));
@@ -236,6 +241,17 @@
   const incomplete = $derived(Object.values(pending ? pendingProblems : (validation?.problems ?? {}))[0]);
   const replayBlocked = $derived(toolSubmission.isReplayBlocked(submission, { blocked, incomplete, preflightError }));
   const estimates = $derived(plan && estimateSummary(plan));
+  const actionDetail = $derived(blocked || message || incomplete || estimates);
+  const actionDiagnostic = $derived(blockingDiagnostic ?? preflightError);
+  const downloadProps = $derived({
+    params: validation?.params,
+    origin: validation && toolOrigin(person, file, library?.people, multiSelected, validation.params),
+    api: jobsApi,
+    disabled: phase !== "idle" || Boolean(pending) || checking || !!blocked,
+    onStarted: (id: string) => submitted(id, false),
+    onDownloaded: () => void (validation && !job && phase === "idle" && !pending && checkInputs(validation, false)),
+    onPendingChange: (active: boolean) => void (pendingDownloads = Math.max(0, pendingDownloads + (active ? 1 : -1))),
+  });
   async function load() {
     loadError = "";
     try {
@@ -634,6 +650,7 @@
     {field}
     {op}
     value={drafts[field.name]}
+    sourceBuild={drafts.ref ? undefined : source?.file.build}
     error={errors[field.name]}
     disabled={inputsLocked}
     update={(value: Draft) => update(field.name, value)}
@@ -764,16 +781,7 @@
       <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={inputsLocked} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
-    {#if op === "reads/align" && source && !source.person}
-      <div class="notice tool-caveat unassigned">
-        <div>
-          <strong>{formText.theseReadsAreUnassigned}</strong><span>
-            {formText.youCanAssignThemToA}
-          </span>
-        </div>
-        <a class="ui-button" data-size="small" href="/next/">{formText.openLibrary}</a>
-      </div>
-    {/if}
+    {#if op === "reads/align" && source && !source.person}<UnassignedReadsNotice />{/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
     {#if op === "microarray" && source?.file.coverage}
       <p class="source-note">{uiText("next.coverage.markerCaveat")}</p>
@@ -844,9 +852,23 @@
         onlineFiles={onlineOnlyFiles}
         bind:confirmed={confirmedOnline}
       />
-      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
+      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} {...downloadProps} />
     </div>
-    <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
+    {#snippet actionDetails()}
+      <div class="action-details">
+        <div>{output}{typeof outdir === "string" && outdir ? ` · ${outdir}` : ""}</div>
+        {#if actionDetail}<div>{actionDetail}</div>{/if}
+      </div>
+    {/snippet}
+    {#if compactActions.current && !job}
+      <div class="action-context">{@render actionDetails()}</div>
+    {/if}
+    <section
+      class="sticky-actions actionbar"
+      class:compact-actions={compactActions.current}
+      class:in-flow={compactActions.current && Boolean(job || actionDiagnostic)}
+      aria-label={formText.toolActions}
+    >
       {#if job}
         {#key job}<ToolRunStrip
             id={job}
@@ -870,12 +892,11 @@
             message,
             incomplete,
           })}
-          {output}
-          location={typeof outdir === "string" ? outdir : undefined}
-          detail={blocked || message || incomplete || estimates || undefined}
+          details={compactActions.current ? undefined : actionDetails}
           error={message}
-          diagnostic={blockingDiagnostic ?? preflightError}
+          diagnostic={actionDiagnostic}
           {op}
+          {...downloadProps}
         />
         <div class="actions">
           {#if pending}
@@ -988,21 +1009,31 @@
   .tool-caveat {
     max-width: none;
   }
-  .unassigned {
-    justify-content: space-between;
-    color: var(--c-info);
-    background: var(--c-info-soft);
-    border-color: var(--c-border-strong);
-  }
-  .unassigned a {
-    text-decoration: none;
-  }
   .actionbar {
     justify-content: space-between;
     margin-block-start: var(--sp-4);
     margin-inline: 0;
     padding-inline: var(--sp-4);
     box-shadow: none;
+  }
+  .action-details {
+    color: var(--c-text-3);
+    font-size: var(--fs-sm);
+    overflow-wrap: anywhere;
+  }
+  .action-context {
+    margin-block-start: var(--sp-3);
+  }
+  .compact-actions {
+    gap: var(--sp-1);
+    padding-block-start: var(--sp-2);
+  }
+  .compact-actions:not(.in-flow) {
+    display: grid;
+    justify-content: stretch;
+  }
+  .actionbar.in-flow {
+    position: static;
   }
   .actions {
     display: flex;

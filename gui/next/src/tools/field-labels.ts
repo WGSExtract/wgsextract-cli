@@ -86,6 +86,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   list_presets: "next.data.field.list-presets",
   locus: "next.data.field.locus",
   manifests: "next.data.field.manifests",
+  max_mismatches: "next.data.field.max-mismatches",
   memory: "next.data.field.memory",
   merge: "next.data.recipe.one-merged-vcf",
   merge_lanes: "next.data.recipe.join-sequencing-lanes",

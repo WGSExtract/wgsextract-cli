@@ -1244,6 +1244,7 @@
 "next.data.field.manifests" = "Manifestos de resultados"  # i18n-source-hash:b28047d1
 "next.data.field.map" = "Mapa de mapeabilidade (descontinuado)"  # i18n-source-hash:2a43dc4d
 "next.data.field.map-help" = "Não é mais usado: o Delly 2 ignora mapas de mapeabilidade."  # i18n-source-hash:f9f03df4
+"next.data.field.max-mismatches" = "Máximo de discordâncias"  # i18n-source-hash:c674b9f9
 "next.data.field.memory" = "Memória por thread"  # i18n-source-hash:ece90dc3
 "next.data.field.method" = "Método de transferência"  # i18n-source-hash:a7c355a9
 "next.data.field.methylation-build-help" = "O build da entrada e do FASTA de referência."  # i18n-source-hash:b0a5f0c8
@@ -2371,6 +2372,7 @@
 "next.jobs.downloadFiles" = "Arquivos públicos (%{count})"  # i18n-source-hash:e5e1cd9b
 "next.jobs.downloadFolders" = "Os arquivos são salvos neste computador em"  # i18n-source-hash:f376e8b8
 "next.jobs.downloadHosts" = "Pedidos para"  # i18n-source-hash:04fe3438
+"next.jobs.downloadLicence" = "Licença"  # i18n-source-hash:fef8e889
 "next.jobs.downloadLow" = "O modo de rede está baixo. Permita esta transferência uma vez sem alterar a sua preferência."  # i18n-source-hash:6fdb52bb
 "next.jobs.downloadResumeHelp" = "Abra a ferramenta original para rever e autorizar este trabalho novamente."  # i18n-source-hash:41aaaf7c
 "next.jobs.downloadTitle" = "Retomar este download público?"  # i18n-source-hash:e1c01acf
@@ -2571,6 +2573,7 @@
 "next.jobs.task.mygenomesSet" = "Atualizar entrada da Biblioteca"  # i18n-source-hash:86d0544a
 "next.jobs.task.mygenomesShow" = "Exibir entrada da Biblioteca"  # i18n-source-hash:be807c66
 "next.jobs.task.qcFakeData" = "Gerar genoma de teste"  # i18n-source-hash:5fe7a66e
+"next.jobs.task.rawCompare" = "Comparar dFASTA"  # i18n-source-hash:9821e6b6
 "next.jobs.task.rawInfo" = "Inspecionar dFASTA"  # i18n-source-hash:6746f00f
 "next.jobs.task.readsArchive" = "Arquivar leituras FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurar arquivo FASTQ"  # i18n-source-hash:bd90ccff
@@ -4836,6 +4839,7 @@
 "next.tasks.variants.name" = "Find variants"  # i18n-ignore English until #2301 phase 3
 "next.tasks.yfull.about" = "A Y and mtDNA BAM on T2T CHM13 to upload to YFull."  # i18n-ignore English until #2301 phase 3
 "next.tasks.yfull.name" = "Upload to YFull"  # i18n-ignore English until #2301 phase 3
+"next.tools.allowDownloadAndRun" = "Permitir o download e executar"  # i18n-source-hash:f8ecd1ff
 "next.tools.confirm.alignmentIndexesLead" = "Qualquer um destes arquivos de índice de alinhamento ao lado do arquivo selecionado será excluído:"  # i18n-source-hash:d8285090
 "next.tools.confirm.alignmentIndexesNote" = "O arquivo de alinhamento em si não é alterado."  # i18n-source-hash:bdc66f21
 "next.tools.confirm.cancel" = "Cancelar"  # i18n-source-hash:77dfd213
@@ -4854,6 +4858,11 @@
 "next.tools.confirm.variantIndexesLead" = "Qualquer um destes arquivos de índice de variantes ao lado do arquivo selecionado será excluído:"  # i18n-source-hash:504276bc
 "next.tools.confirm.variantIndexesNote" = "O arquivo de variantes em si não é alterado."  # i18n-source-hash:c2c9e278
 "next.tools.confirm.willRemove" = "O que será removido"  # i18n-source-hash:7b64f322
+"next.tools.downloadFailed" = "O download não foi concluído. Verifique o registro da tarefa ou tente novamente."  # i18n-source-hash:a74945b4
+"next.tools.downloadReviewFailed" = "Não foi possível revisar o download público necessário."  # i18n-source-hash:4f376235
+"next.tools.downloadUnavailable" = "Não foi possível preparar um download público para estas entradas. Verifique as opções selecionadas e tente novamente."  # i18n-source-hash:4c8800bc
+"next.tools.downloadUncertain" = "Não foi possível confirmar o download. Verifique Trabalhos antes de tentar novamente."  # i18n-source-hash:16426339
+"next.tools.downloadingData" = "Baixando %{label}…"  # i18n-source-hash:09d13763
 "next.tools.errors.bed" = "Escolha um painel BED."  # i18n-source-hash:0bb82308
 "next.tools.errors.chooseBuild" = "Escolha a construção do alvo."  # i18n-source-hash:52a06072
 "next.tools.errors.chooseDnaFile" = "Escolha um arquivo de microarray."  # i18n-source-hash:54be3bcc
@@ -4891,6 +4900,8 @@
 "next.tools.groups.longReads" = "Leituras longas"  # i18n-source-hash:8f84a4cd
 "next.tools.groups.quality" = "Qualidade"  # i18n-source-hash:a60f2c73
 "next.tools.groups.reports" = "Relatórios"  # i18n-source-hash:88bc3fe3
+"next.tools.reviewDownloadAndRun" = "Revisar download e executar…"  # i18n-source-hash:ed34ba71
+"next.tools.reviewDownloadAndRunTitle" = "Revisar download e executar"  # i18n-source-hash:117962da
 "next.tools.track.indexed" = "Indexado"  # i18n-source-hash:ec8be482
 "next.tools.track.needsIndex" = "Necessita de índice"  # i18n-source-hash:640d8259
 "next.tools.track.notListed" = "Não listado localmente"  # i18n-source-hash:ab395257
@@ -5096,10 +5107,14 @@
 "next.ui.guided.dnaTest.absolute-path-to-a-bam-cram" = "Escolha um arquivo BAM, CRAM ou VCF"  # i18n-source-hash:8c2fdb8e
 "next.ui.guided.dnaTest.automatic-unless-specified" = "Automático, a menos que especificado"  # i18n-source-hash:0a8fc764
 "next.ui.guided.dnaTest.blank-call-table" = " · tabela de chamada em branco"  # i18n-source-hash:7afed82f
-"next.ui.guided.dnaTest.build-footnotes" = "A maioria dos formatos RAW usa o Build 37. * Build 36 (NCBI36). † Build 38 (GRCh38). Os arquivos gerados não especificam o build."  # i18n-source-hash:8077fdee
+"next.ui.guided.dnaTest.build-36" = "Build 36 (NCBI36)"  # i18n-ignore
+"next.ui.guided.dnaTest.build-38" = "Build 38 (GRCh38)"  # i18n-ignore
+"next.ui.guided.dnaTest.build-footnotes" = "A maioria dos arquivos de microarray usa o Build 37."  # i18n-source-hash:6e00f425
+"next.ui.guided.dnaTest.build-omitted" = "Alguns arquivos não especificam o build."  # i18n-source-hash:2d71e37b
 "next.ui.guided.dnaTest.check-the-source-and-settings-before" = "Verifique a origem e as configurações antes de iniciar."  # i18n-source-hash:bdc532ae
 "next.ui.guided.dnaTest.checking-export-availability" = "Verificando disponibilidade de exportação..."  # i18n-source-hash:d88e19a0
 "next.ui.guided.dnaTest.choose-at-least-one-format" = "Escolha pelo menos um formato"  # i18n-source-hash:6c4e23a0
+"next.ui.guided.dnaTest.combined-kit-omitted" = "Com um painel AADR, o arquivo CombinedKit v5 não é salvo, exceto para entradas CHM13/T2T."  # i18n-source-hash:526faf43
 "next.ui.guided.dnaTest.couldn-t-check-whether-dna-test" = "Não foi possível verificar se a exportação de microarray está disponível."  # i18n-source-hash:33d41bdf
 "next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check" = "Não foi possível confirmar a submissão. Verifique esta execução antes de começar outra."  # i18n-source-hash:61a7f232
 "next.ui.guided.dnaTest.default" = "Padrão"  # i18n-source-hash:808d7dca
@@ -5123,13 +5138,13 @@
 "next.ui.guided.dnaTest.open-jobs" = "Abrir Trabalhos"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Visualização do resultado"  # i18n-source-hash:26e3c9dc
 "next.ui.guided.dnaTest.preset-controls" = "Predefinições de seleção de formatos"  # i18n-source-hash:67cf4653
-"next.ui.guided.dnaTest.recommended-summary" = "Recomendados: CombinedKit v5, 23andMe v5, 23andMe v3+v5"  # i18n-source-hash:4051d1ba
+"next.ui.guided.dnaTest.recommended-summary" = "Recomendados: %{formats}"  # i18n-source-hash:d99466c0
 "next.ui.guided.dnaTest.reference-fasta" = "Referência FASTA"  # i18n-source-hash:3ebd4053
 "next.ui.guided.dnaTest.required-for-multi-sample-files" = "Necessário para arquivos multi-amostra"  # i18n-source-hash:423db8b9
 "next.ui.guided.dnaTest.resend-export" = "Reenviar exportação"  # i18n-source-hash:fd85dde1
-"next.ui.guided.dnaTest.select-all" = "Selecionar tudo"  # i18n-source-hash:86a599ef
-"next.ui.guided.dnaTest.select-none" = "Desmarcar tudo"  # i18n-source-hash:d8c06303
-"next.ui.guided.dnaTest.select-recommended" = "Selecionar recomendados"  # i18n-source-hash:ec648a08
+"next.ui.guided.dnaTest.select-all" = "Selecionar tudo"  # i18n-source-hash:913afff1
+"next.ui.guided.dnaTest.select-none" = "Desmarcar tudo"  # i18n-source-hash:618cfb0a
+"next.ui.guided.dnaTest.select-recommended" = "Selecionar recomendados"  # i18n-source-hash:d1e5805d
 "next.ui.guided.dnaTest.source-file" = "Arquivo de código"  # i18n-source-hash:f0504d68
 "next.ui.guided.dnaTest.start-a-new-export" = "Iniciar uma nova exportação"  # i18n-source-hash:3f624c2b
 "next.ui.guided.dnaTest.starting" = "A começar..."  # i18n-source-hash:e5f58095

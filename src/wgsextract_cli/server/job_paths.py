@@ -51,6 +51,7 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
+from .analysis_downloads import analysis_reference_files
 from .download_jobs import bind_destination, is_download
 from .operations import (
     Operation,
@@ -356,6 +357,9 @@ def online_only_input_entries(
                 ):
                     for ext in (".tbi", ".csi"):
                         record(field.name, Path(f"{path}{ext}"))
+
+        for _, candidate in analysis_reference_files(params):
+            record("ref", candidate)
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (

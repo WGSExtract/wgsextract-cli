@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import csv
 import gzip
-import hashlib
 import json
 import logging
 from collections.abc import Iterable, Mapping
@@ -24,6 +23,7 @@ from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import DownloadRequired, NetworkRestricted
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.report_documents import ReportGeneListDocument
@@ -241,7 +241,7 @@ def ensure_builtin(list_id: str, library: Path | None = None) -> Path:
 def _verified(path: Path, sha256: str) -> bool:
     if not path.is_file():
         return False
-    return hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+    return reference_sha256(path) == sha256
 
 
 def _read_tsv(text: str, path: Path) -> tuple[Gene, ...]:
