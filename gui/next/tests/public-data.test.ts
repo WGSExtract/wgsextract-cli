@@ -3,7 +3,9 @@ import test from "node:test";
 import { JobRequestError, type Job, type JobsApi } from "../src/jobs/api.ts";
 import { readDownloadConsent } from "../src/jobs/consent.ts";
 import { ReferenceRequestError } from "../src/references/api.ts";
+import type { Diagnostic, PublicDownloadTarget } from "../src/tools/api.ts";
 import {
+  blocksDownloadAndRun,
   checkPendingDownload,
   cleanAnalysisParams,
   downloadTarget,
@@ -38,6 +40,28 @@ test("#2202: downloadTarget accepts only missing-data diagnostics with valid tar
     }),
     { kind: "analysis", id: "health/pgs", label: "Polygenic score data" }
   );
+});
+
+test("#2463: only errors covered by the selected analysis can be bypassed for download and run", () => {
+  const analysis: PublicDownloadTarget = { kind: "analysis", id: "microarray", label: "LiftOver chains" };
+  const resource: PublicDownloadTarget = { kind: "resource", id: "aadr", label: "AADR metadata" };
+  const missing = (download: PublicDownloadTarget): Diagnostic => ({
+    code: "analysis_data_missing",
+    severity: "error",
+    message: "Missing public data",
+    download,
+  });
+  const unsorted: Diagnostic = { code: "alignment_not_coordinate_sorted", severity: "error", message: "Sort first" };
+  const sameAnalysis = missing({ ...analysis, label: "Other chains" });
+  const differentAnalysis = missing({ ...analysis, id: "microarray/liftover" });
+  assert.equal(
+    blocksDownloadAndRun(analysis, [missing(analysis), sameAnalysis, { ...unsorted, severity: "warning" }]),
+    false
+  );
+  assert.equal(blocksDownloadAndRun(analysis, [sameAnalysis, differentAnalysis]), true);
+  assert.equal(blocksDownloadAndRun(analysis, [sameAnalysis, missing(resource)]), true);
+  assert.equal(blocksDownloadAndRun(analysis, [sameAnalysis, unsorted]), true);
+  assert.equal(blocksDownloadAndRun(resource, [sameAnalysis, unsorted]), false);
 });
 
 test("#2177: selectionFor strips network flags from analysis params and keeps resource options", () => {

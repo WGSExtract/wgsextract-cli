@@ -21,6 +21,7 @@ export const opLabels: Readonly<Record<string, string>> = {
   "qc/fake-data": "next.jobs.task.qcFakeData",
   "raw/compare": "next.jobs.task.rawCompare",
   "raw/info": "next.jobs.task.rawInfo",
+  "raw/phase": "next.jobs.task.rawPhase",
   "reads/archive": "next.jobs.task.readsArchive",
   "reads/restore": "next.jobs.task.readsRestore",
   "ref/aadr": "next.jobs.task.refAadr",

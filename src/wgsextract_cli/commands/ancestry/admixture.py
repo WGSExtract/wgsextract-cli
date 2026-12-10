@@ -60,6 +60,7 @@ from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
@@ -558,6 +559,8 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     path = expand_path(params.input)
     verify_paths_exist({"--input": path})
     kind = _input_kind(path)
+    if kind == "dfasta" and params.sample is not None:
+        raise WGSExtractError("--sample requires VCF input.")
     reflib = ancestry_reference.library_for(
         expand_path(params.ref) if params.ref else None
     )
@@ -596,10 +599,22 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             if kind == "vcf":
                 return _vcf_genotypes(params, sites, work)
             if kind == "dfasta":
-                found = _dfasta.dfasta_genotypes(
-                    dfasta, sites, work, build=_given_build(params)
+                order, dosages, rb, avail = extract_dfasta_admixture_dosages(
+                    dfasta, sites, build_override=_given_build(params)
                 )
-                return found, path, None
+                lks = ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64))
+                method = f"diploid consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"
+                return (
+                    Genotypes(
+                        rows=sites.sites(rb).index[order],
+                        likelihoods=lks,
+                        build=rb,
+                        method=method,
+                        sites_available=avail,
+                    ),
+                    path,
+                    None,
+                )
             return microarray_genotypes(params, sites)
 
         genotypes, source, fasta = read(reference)

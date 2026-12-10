@@ -12,7 +12,7 @@
     field,
     op,
     value,
-    sourceBuild,
+    retainsCombinedKit,
     error,
     disabled,
     update,
@@ -20,7 +20,7 @@
     field: PresentedField;
     op: string;
     value?: Draft;
-    sourceBuild?: string | null;
+    retainsCombinedKit?: boolean;
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
@@ -84,7 +84,7 @@
         presentation={custom}
         {id}
         {value}
-        {sourceBuild}
+        {retainsCombinedKit}
         {disabled}
         {update}
         description={describedBy}

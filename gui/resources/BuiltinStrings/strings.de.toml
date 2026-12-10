@@ -1839,6 +1839,7 @@
 "next.data.recipe.primary-chromosome" = "Primärchromosom"  # i18n-source-hash:ac956257
 "next.data.recipe.published-drug-response-annotations" = "Veröffentlichte Drug-Response Annotations."  # i18n-source-hash:620494d9
 "next.data.recipe.rare-predicted-damaging-variants" = "Seltene vorhergesagte schädliche Varianten"  # i18n-source-hash:317b9ced
+"next.data.recipe.raw-phase-unphased" = "Nicht phasbare heterozygote Positionen"  # i18n-source-hash:211d36e3
 "next.data.recipe.read" = "Lesen Sie 1"  # i18n-source-hash:70396473
 "next.data.recipe.read-2" = "Lesen Sie 2"  # i18n-source-hash:649b071a
 "next.data.recipe.read-fastq-filename" = "Lesen Sie 1 FASTQ Dateiname"  # i18n-source-hash:430d6d74
@@ -2575,6 +2576,7 @@
 "next.jobs.task.qcFakeData" = "Testgenom erzeugen"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.rawCompare" = "dFASTA vergleichen"  # i18n-source-hash:9821e6b6
 "next.jobs.task.rawInfo" = "dFASTA untersuchen"  # i18n-source-hash:6746f00f
+"next.jobs.task.rawPhase" = "dFASTA phasen"  # i18n-source-hash:c1c7778e
 "next.jobs.task.readsArchive" = "FASTQ-Reads archivieren"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "FASTQ-Archiv wiederherstellen"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "%{person} ausrichten"  # i18n-source-hash:fb431cb3
@@ -5115,6 +5117,7 @@
 "next.ui.guided.dnaTest.checking-export-availability" = "Exportverfügbarkeit prüfen..."  # i18n-source-hash:d88e19a0
 "next.ui.guided.dnaTest.choose-at-least-one-format" = "Wählen Sie mindestens ein Format"  # i18n-source-hash:6c4e23a0
 "next.ui.guided.dnaTest.combined-kit-omitted" = "Mit einem AADR-Panel wird CombinedKit v5 nicht gespeichert, außer bei CHM13/T2T-Eingaben."  # i18n-source-hash:526faf43
+"next.ui.guided.dnaTest.combined-kit-omitted-confirmed" = "CombinedKit v5 wird bei diesem AADR-Export nicht gespeichert."  # i18n-source-hash:c3ad7d01
 "next.ui.guided.dnaTest.couldn-t-check-whether-dna-test" = "Es konnte nicht geprüft werden, ob der Microarray-Export verfügbar ist."  # i18n-source-hash:33d41bdf
 "next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check" = "Konnte die Einreichung nicht bestätigen. Überprüfen Sie diesen Lauf, bevor Sie einen anderen starten."  # i18n-source-hash:61a7f232
 "next.ui.guided.dnaTest.default" = "Standard"  # i18n-source-hash:808d7dca

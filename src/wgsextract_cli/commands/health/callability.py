@@ -18,6 +18,8 @@ from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.panel_reference import mane_model
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.raw.dfasta_evidence import DfastaReferenceEvidence
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.specialist_callers import specialist_callers
 from wgsextract_cli.core.table_writer import provenance, write_table
@@ -157,32 +159,26 @@ def run_callability(params: HealthCallabilityParams) -> None:
     from wgsextract_cli.core.vcf_samples import header_samples, vcf_sample_index
 
     params.preflight()
-    verify_dependencies(["bcftools"])
     vcf = require_vcf_input(params)
+    is_dfasta = is_dfasta_path(vcf)
+    if not is_dfasta:
+        verify_dependencies(["bcftools"])
     outdir = Path(expand_path(params.outdir or absolute_path(vcf).parent))
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
     result.expect_output(outdir / JSON_NAME)
-    vcf_header = _header(vcf)
-    samples = header_samples(vcf_header)
-    sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
-    gvcf = _find_gvcf(vcf, vcf_header)
     thresholds = thresholds_from(params)
-    with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".wgse_callability_"
-    ) as work:
-        read = evidence.readable(gvcf, sample, Path(work))
-        if read is None:
-            raise UsageError(
-                f"The gVCF {gvcf} holds another sample than {vcf} ({sample})."
-            )
-        header = _header(read)
-        source = evidence.ReferenceEvidence(
-            read, header_text=header, check_variant_quality=True
-        )
-        model, names = _initial_model(params, source.lengths)
+    if is_dfasta:
+        if params.sample is not None:
+            raise UsageError("--sample requires VCF input.")
+        dfasta_source = DfastaReferenceEvidence(vcf)
+        sample = dfasta_source.sample
+        samples = [sample]
+        gvcf = vcf
+        header = ""
+        model, names = _initial_model(params, dfasta_source.lengths)
         described, symbols = (
-            _selected_genes(params, model, source.lengths)
+            _selected_genes(params, model, dfasta_source.lengths)
             if params.has_gene_selection
             else _legacy_genes(params.gene_list)
         )
@@ -191,15 +187,61 @@ def run_callability(params: HealthCallabilityParams) -> None:
             and model.build == "hg38"
             and any(symbol.upper() not in model.genes for symbol in symbols)
         ):
-            model, names = _mane(params.ref, source.lengths)
+            model, names = _mane(params.ref, dfasta_source.lengths)
         exons = [e for s in symbols for e in model.genes.get(s.upper(), ())]
         logging.info(
-            f"Classifying {len(exons):,} exons of {len(symbols)} genes from {gvcf}"
+            f"Classifying {len(exons):,} exons of {len(symbols)} genes from {vcf}"
         )
-        results = ec.assess(source, exons, names, thresholds, params.flank)
+        results = ec.assess(
+            dfasta_source,  # type: ignore[arg-type]
+            exons,
+            names,
+            thresholds,
+            params.flank,
+        )
+        source_lengths = dfasta_source.lengths
+        source_quality_model = dfasta_source.quality_model
+        provenance_ = dfasta_source.provenance
+    else:
+        vcf_header = _header(vcf)
+        samples = header_samples(vcf_header)
+        sample = samples[vcf_sample_index(samples, params.sample, path=vcf)]
+        gvcf = _find_gvcf(vcf, vcf_header)
+        with tempfile.TemporaryDirectory(
+            dir=scratch_parent(outdir), prefix=".wgse_callability_"
+        ) as work:
+            read = evidence.readable(gvcf, sample, Path(work))
+            if read is None:
+                raise UsageError(
+                    f"The gVCF {gvcf} holds another sample than {vcf} ({sample})."
+                )
+            header = _header(read)
+            source = evidence.ReferenceEvidence(
+                read, header_text=header, check_variant_quality=True
+            )
+            model, names = _initial_model(params, source.lengths)
+            described, symbols = (
+                _selected_genes(params, model, source.lengths)
+                if params.has_gene_selection
+                else _legacy_genes(params.gene_list)
+            )
+            if (
+                params.exons is None
+                and model.build == "hg38"
+                and any(symbol.upper() not in model.genes for symbol in symbols)
+            ):
+                model, names = _mane(params.ref, source.lengths)
+            exons = [e for s in symbols for e in model.genes.get(s.upper(), ())]
+            logging.info(
+                f"Classifying {len(exons):,} exons of {len(symbols)} genes from {gvcf}"
+            )
+            results = ec.assess(source, exons, names, thresholds, params.flank)
+            source_lengths = source.lengths
+            source_quality_model = source.quality_model
+            provenance_ = source.provenance
     if gvcf != vcf:
         result.add_input(gvcf, evidence.ROLE)
-    build = model.build or canonical_build(build_from_chr1_length(source.lengths))
+    build = model.build or canonical_build(build_from_chr1_length(source_lengths))
     specialists = specialist_callers(build)
     genes = [g.document(specialists) for g in ec.genes(symbols, model, results)]
     states = {
@@ -208,7 +250,6 @@ def run_callability(params: HealthCallabilityParams) -> None:
     exon_counts = {
         status: sum(r.status == status for r in results) for status in ec.EXON_STATUSES
     }
-    provenance_ = source.provenance
     document = {
         "schema": ec.SCHEMA,
         "wgsextract_version": __version__,
@@ -223,9 +264,11 @@ def run_callability(params: HealthCallabilityParams) -> None:
         },
         "evidence": {
             "file": _relative(gvcf, outdir),
-            "engine": provenance_.engine if provenance_ else None,
+            "engine": provenance_.engine
+            if provenance_
+            else ("dfasta" if is_dfasta else None),
             "engine_version": provenance_.version if provenance_ else None,
-            "quality_model": source.quality_model,
+            "quality_model": source_quality_model,
             "min_mapping_quality": provenance_.min_mapping_quality
             if provenance_
             else None,

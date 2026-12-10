@@ -21,7 +21,7 @@ import {
   unavailableFormats,
   type DnaOptions,
 } from "../src/guided/dna-test.ts";
-import { recommendedMicroarraySummary, showCombinedKitOmission } from "../src/guided/microarray-formats.ts";
+import { combinedKitOmission, recommendedMicroarraySummary } from "../src/guided/microarray-formats.ts";
 
 const options: DnaOptions = {
   input: "/samples/input.vcf.gz",
@@ -59,15 +59,26 @@ test("recommendedMicroarraySummary names the recommended formats in preset order
   assert.equal(recommendedMicroarraySummary(), "Recommended: CombinedKit v5, 23andMe · v5, and 23andMe · v3+v5");
 });
 
-test("showCombinedKitOmission distinguishes CHM13 from other and unknown source builds", () => {
+test("#2526: combinedKitOmission uses the matching estimate and qualifies unknown retention", () => {
   const formats = ["all", "aadr_1240k"];
-  assert.equal(showCombinedKitOmission(formats, "GRCh38"), true);
-  assert.equal(showCombinedKitOmission(formats, "T2T HG002"), true);
-  assert.equal(showCombinedKitOmission(formats), true);
-  assert.equal(showCombinedKitOmission(formats, " CHM13v2.0 "), false);
-  assert.equal(showCombinedKitOmission(formats, "T2T"), false);
-  assert.equal(showCombinedKitOmission(["all"], "GRCh38"), false);
-  assert.equal(showCombinedKitOmission(["aadr_1240k"], "GRCh38"), false);
+  assert.equal(combinedKitOmission(formats, true), undefined);
+  assert.equal(combinedKitOmission(formats, false), "CombinedKit v5 won’t be saved in this AADR export.");
+  assert.equal(
+    combinedKitOmission(formats),
+    "CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs."
+  );
+  assert.equal(combinedKitOmission(["all"], false), undefined);
+  assert.equal(combinedKitOmission(["aadr_1240k"], false), undefined);
+});
+
+test("#2526: microarrayOutputPreview includes the implicit CombinedKit only when retained beside AADR", () => {
+  const formats = ["aadr_ho"];
+  const retained = microarrayOutputPreview(formats, true);
+  assert.equal(retained.retainsCombinedKit, true);
+  assert.deepEqual(retained.kitFiles, ["CombinedKit v5"]);
+  assert.equal(retained.totalFiles, 7);
+  assert.equal(microarrayOutputPreview(formats, false).totalFiles, 6);
+  assert.equal(microarrayOutputPreview(formats).totalFiles, 6);
 });
 
 test("#2201: presets select Recommended, All (excluding uninstalled AADR 2M), and None", () => {

@@ -878,6 +878,61 @@ function microarrayReferencesFixture(aadrState) {
 }
 
 test(
+  "#2526: ToolForm refreshes CombinedKit retention for a manual source and explicit ref",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const operation = {
+      ...microarrayOpFixture,
+      params: {
+        ...microarrayOpFixture.params,
+        properties: { ...microarrayOpFixture.params.properties, ref: { type: "string", format: "path" } },
+      },
+    };
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route("**/v1/ops/microarray", (route) => route.fulfill({ json: operation }));
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferencesFixture("missing") })
+    );
+    const explicitRef = Promise.withResolvers();
+    await page.route("**/v1/estimate", async (route) => {
+      const { params } = route.request().postDataJSON();
+      if (params.ref) await explicitRef.promise;
+      return route.fulfill({
+        json: { ready: true, steps: [], diagnostics: [], uncertainty: [], retains_combined_kit: !params.ref },
+      });
+    });
+
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.locator("#tool-field-input").fill("/allowed/manual.bam");
+    const start = page.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).waitFor();
+    const qualified = formats.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
+      exact: true,
+    });
+    const omitted = formats.getByText("CombinedKit v5 won’t be saved in this AADR export.", { exact: true });
+    assert.equal(await qualified.count(), 0);
+
+    await page.getByText("More options", { exact: true }).click();
+    await page.locator("#tool-field-ref").fill("/allowed/alternate.fa");
+    try {
+      await qualified.waitFor();
+      assert.equal(await omitted.count(), 0);
+    } finally {
+      explicitRef.resolve();
+    }
+    await omitted.waitFor();
+    assert.equal(await qualified.count(), 0);
+  }
+);
+
+test(
   "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
   { timeout: 45_000 },
   async (t) => {

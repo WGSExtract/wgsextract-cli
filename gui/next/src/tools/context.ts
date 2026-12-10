@@ -111,6 +111,9 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   }
   if (op === "microarray/compare" && field === "input2") return kit;
   if (op === "raw/compare" && field === "input2") return [...dfasta, ...kit];
+  if (op === "raw/phase" && ["mother", "father"].includes(field)) return dfasta;
+  if (["health/callability", "health/pgx"].includes(op) && ["input", "vcf_input"].includes(field))
+    return [...variants, ...dfasta];
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
@@ -119,15 +122,20 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...dfasta, ...reads];
   if (field !== "input" && field !== "inputs") return [];
-  if (alignmentInputs.has(op)) return alignment;
-  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF"];
+  if (op === "lineage/mt") return [...alignment, "VCF", "GVCF", ...dfasta];
+  if (op === "lineage/y" || op === "lineage/y-private" || op === "ancestry/relate" || op === "report")
+    return [...alignmentOrVariants, ...dfasta];
+  if (["extract/mito-fasta", "extract/mito-vcf", "extract/region"].includes(op)) return [...alignment, ...dfasta];
+  if (["ancestry/roh", "health/callability", "health/pgs", "health/pgx", "lookup"].includes(op))
+    return [...variants, ...dfasta];
   if (op === "microarray") return [...alignmentOrVariants, ...dfasta];
+  if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
-  if (["raw/from-fasta", "raw/info"].includes(op)) return dfasta;
+  if (["raw/from-fasta", "raw/info", "raw/phase"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
-  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit];
+  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;

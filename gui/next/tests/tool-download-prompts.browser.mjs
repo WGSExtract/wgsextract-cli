@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { jobHref } from "../src/jobs/format.ts";
 import { taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -17,7 +18,14 @@ const vcfLibrary = {
 
 const fixtureToolHref = (tool) => toolTaskHref(tool, { person: "fixture", file: "calls" });
 
-async function routePgsMissing(page, op) {
+const unrelatedBlocker = {
+  code: "variant_header_unreadable",
+  field: "input",
+  severity: "error",
+  message: "The VCF or BCF header could not be read.",
+};
+
+async function routePgsMissing(page, op, extraDiagnostics = () => []) {
   await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
   await page.route("**/v1/ops/health/pgs", (route) => route.fulfill({ json: op }));
@@ -34,6 +42,7 @@ async function routePgsMissing(page, op) {
             message: "Missing local analysis data: PGS Catalog metadata PGS000297.",
             download: { kind: "analysis", id: "health/pgs", label: "Polygenic score data" },
           },
+          ...extraDiagnostics(),
         ],
         steps: [],
         uncertainty: [],
@@ -85,6 +94,7 @@ test(
                   message: "Missing local analysis data: NCBI ClinVar.",
                   download: { kind: "resource", id: "clinvar", label: "NCBI ClinVar" },
                 },
+                unrelatedBlocker,
               ],
               steps: [],
               uncertainty: [],
@@ -122,6 +132,7 @@ test(
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download…" });
     await review.waitFor();
+    assert.equal(await review.isEnabled(), true, "An unrelated blocker must not prevent a resource-only install");
     const startButton = actions.getByRole("button", { name: "Annotate with ClinVar" });
     assert.equal(await startButton.isDisabled(), true);
     assert.equal(downloadCalls.length, 0, "Never downloads or reviews on page load");
@@ -162,7 +173,7 @@ test(
 );
 
 test(
-  "#2177: first Polygenic scores run offers Review download and run, honours offline mode, and starts after consent",
+  "#2177 and #2463: first PGS run offers download and run only after unrelated errors clear",
   { timeout: 60_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -191,7 +202,8 @@ test(
     const downloadCalls = [];
     const approvedCalls = [];
 
-    await routePgsMissing(page, op);
+    let inputBlocked = true;
+    await routePgsMissing(page, op, () => (inputBlocked ? [unrelatedBlocker] : []));
     await page.route("**/api/next/references/download", async (route) => {
       const body = route.request().postDataJSON();
       downloadCalls.push(body);
@@ -234,7 +246,10 @@ test(
     const actions = page.getByRole("region", { name: "Tool actions" });
     const review = actions.getByRole("button", { name: "Review download and run…" });
     await review.waitFor();
+    assert.equal(await review.isDisabled(), true);
     assert.equal(downloadCalls.length, 0, "Never downloads on page load");
+    inputBlocked = false;
+    await actions.getByRole("button", { name: "Recheck" }).click();
 
     // Decline sends nothing.
     await review.click();
@@ -681,9 +696,10 @@ test(
   }
 );
 
-test("DNA-test keeps a download review open during background preflight refreshes", { timeout: 60_000 }, async (t) => {
+test("#2463: DNA-test gates analysis downloads and keeps the review open", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-guided"]);
   const page = await (await launchBrowser(t)).newPage();
+  let inputBlocked = true;
   await page.route("**/v1/estimate", (route) =>
     route.fulfill({
       json: {
@@ -696,6 +712,7 @@ test("DNA-test keeps a download review open during background preflight refreshe
             message: "Missing local analysis data: microarray templates.",
             download: { kind: "analysis", id: "microarray", label: "Microarray templates" },
           },
+          ...(inputBlocked ? [unrelatedBlocker] : []),
         ],
       },
     })
@@ -717,7 +734,12 @@ test("DNA-test keeps a download review open during background preflight refreshe
 
   await page.goto(`${url}${taskHref("microarray")}`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/calls.vcf.bgz");
-  await page.getByRole("button", { name: "Review download and run…" }).click();
+  const review = page.getByRole("button", { name: "Review download and run…" });
+  await review.waitFor();
+  assert.equal(await review.isDisabled(), true);
+  inputBlocked = false;
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgse:dependency-recheck")));
+  await review.click();
   const dialog = page.getByRole("dialog", { name: "Review download and run" });
   await dialog.waitFor();
   await page.evaluate(async () => {
@@ -727,3 +749,100 @@ test("DNA-test keeps a download review open during background preflight refreshe
   await dialog.getByRole("button", { name: "Allow download and run" }).waitFor();
   assert.equal(await dialog.isVisible(), true);
 });
+
+test(
+  "#2463: returning to Guided ancestry recovers the approved run even after preflight clears",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await (await launchBrowser(t)).newPage();
+    page.setDefaultTimeout(12_000);
+    const id = "7e80215c-ff08-47dd-8bb8-80cb36413d8b";
+    const posted = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    t.after(release.resolve);
+    let admitted = false;
+    const requests = [];
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: admitted,
+          diagnostics: admitted
+            ? []
+            : [
+                {
+                  code: "analysis_data_missing",
+                  severity: "error",
+                  message: "Missing local analysis data: ancestry reference.",
+                  download: { kind: "analysis", id: "ancestry/admixture", label: "Ancestry reference" },
+                },
+              ],
+        },
+      })
+    );
+    await page.route("**/api/next/references/download", async (route) => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      if (body.approval) {
+        posted.resolve();
+        await release.promise;
+        await route.fulfill({ json: { job: { id } } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          consent: {
+            mode: "full",
+            approval: id,
+            origins: ["https://example.com"],
+            folders: ["/references"],
+            files: ["ancestry.npz"],
+            downloadBytes: null,
+          },
+        },
+      });
+    });
+    await page.route(`**/v1/jobs/${id}`, (route) =>
+      route.fulfill({ json: { id, op: "ancestry/admixture", status: "running" } })
+    );
+
+    const path = taskHref("haplogroups");
+    await page.goto(`${url}${path}`);
+    const source = page.getByLabel("Made from");
+    await source.fill("/data/fixture.txt");
+    const start = page.getByRole("button", { name: "Estimate Mixture" });
+    await page.getByRole("button", { name: "Review download and run…" }).click();
+    await page.getByRole("button", { name: "Allow download and run" }).click();
+    await posted.promise;
+
+    async function navigate(href) {
+      await page.evaluate((next) => {
+        globalThis.history.pushState(null, "", next);
+        globalThis.dispatchEvent(new globalThis.PopStateEvent("popstate"));
+      }, href);
+    }
+    await navigate(tasksHref());
+    await start.waitFor({ state: "detached" });
+    admitted = true;
+    const reply = page.waitForResponse((response) => response.url().endsWith("/references/download"));
+    release.resolve();
+    await reply;
+    await navigate(path);
+    await source.fill("/data/fixture.txt");
+    const recovery = page.getByRole("button", { name: "Find submitted job" });
+    await recovery.waitFor();
+    assert.equal(await start.isDisabled(), true);
+    const lookup = page.waitForRequest(`**/v1/jobs/${id}`);
+    await recovery.click();
+    await lookup;
+    const job = page.getByRole("link", { name: "View job" });
+    await job.waitFor();
+    assert.equal(await job.getAttribute("href"), jobHref(id));
+    assert.deepEqual(
+      requests.map(({ approval }) => approval),
+      [undefined, id]
+    );
+    assert.match(requests[0].options.outdir, /\/WGSEv6\/ancestry-[a-f0-9-]+$/);
+    assert.equal(requests[1].options.outdir, requests[0].options.outdir);
+  }
+);

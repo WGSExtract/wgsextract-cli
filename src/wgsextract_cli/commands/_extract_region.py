@@ -12,6 +12,11 @@ from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
 from wgsextract_cli.core.output_checks import warn_if_no_variants
+from wgsextract_cli.core.raw.dfasta_evidence import (
+    extract_dfasta_consensus_fasta,
+    extract_dfasta_region_vcf,
+)
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
@@ -75,6 +80,10 @@ def run_region(params: ExtractRegionParams) -> None:
     )
 
     target = _TARGETS[params.target]
+    input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        _run_dfasta_region(params, target, input_path)
+        return
     keep_vcf = params.vcf and not params.ybrowse  # --ybrowse writes its own
     calls = params.fasta or keep_vcf
     tools = _CALLING_TOOLS if calls or params.ybrowse else _SAMTOOLS
@@ -153,6 +162,82 @@ def run_region(params: ExtractRegionParams) -> None:
         from ._extract_ybrowse import call_ybrowse
 
         call_ybrowse(input_path, base)
+
+
+def _run_dfasta_region(
+    params: ExtractRegionParams, target: _Target, input_path: str
+) -> None:
+    """``extract region`` on a ``.dfna`` / ``.dfna.gz`` file (FASTA and/or VCF)."""
+    from wgsextract_cli.core.chromosomes import match_chromosome_name
+    from wgsextract_cli.core.dependency_checks import (
+        log_dependency_info,
+        verify_dependencies,
+    )
+    from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+    from wgsextract_cli.core.utils import UsageError
+
+    from .extract import _published, _scope_suffix, require_reference
+
+    if params.bam or params.ybrowse:
+        raise UsageError(
+            "dFASTA inputs contain consensus sequences, not alignment reads; "
+            "use --fasta and/or --vcf instead of --bam or --ybrowse."
+        )
+    if not params.fasta and not params.vcf:
+        raise UsageError("Choose --fasta and/or --vcf when extracting from a dFASTA.")
+
+    outdir = str(
+        (params.outdir or Path(input_path).expanduser().absolute().parent)
+        .expanduser()
+        .absolute()
+    )
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    with DiploidFastaReader(input_path) as reader:
+        available = (
+            list(reader.contig_lengths)
+            if reader.indexed
+            else [h.name for h, _, _ in reader.iter_contigs()]
+        )
+    wanted_keys = (
+        ["MT"]
+        if params.target == "mt"
+        else ["Y"]
+        if params.target == "y"
+        else ["Y", "MT"]
+        if params.target == "ymt"
+        else list(_AUTOSOMES_X)
+    )
+    contigs = [
+        matched
+        for key in wanted_keys
+        if (matched := match_chromosome_name(key, available)) is not None
+    ]
+    if not contigs:
+        raise WGSExtractError(
+            f"{input_path} contains none of the contigs for target '{params.target}'."
+        )
+
+    label = target.label + _scope_suffix(params.y_scope)
+    if params.fasta:
+        out_fasta = derive_output_path(input_path, outdir, f"_{label}.fasta")
+        extract_dfasta_consensus_fasta(input_path, contigs, out_fasta)
+        _published(out_fasta, f"{target.role}_fasta")
+    if params.vcf:
+        verify_dependencies(["bcftools", "samtools", "tabix"])
+        log_dependency_info(["bcftools", "samtools", "tabix"])
+        lib = ReferenceLibrary(
+            str(params.ref) if params.ref else None, None, input_path=input_path
+        )
+        ref = require_reference(lib.fasta, "region VCF extraction", input_path)
+        out_vcf = derive_output_path(input_path, outdir, f"_{label}.vcf.gz")
+        extract_dfasta_region_vcf(
+            input_path,
+            ref,
+            contigs,
+            out_vcf,
+            haploid=params.target != "autox",
+        )
+        _published(out_vcf, f"{target.role}_vcf")
 
 
 def _write_bam(

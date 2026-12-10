@@ -35,6 +35,18 @@ _POWERSHELL_TEST_MODULES = frozenset(
 )
 
 
+try:
+    from hypothesis.configuration import set_hypothesis_home_dir
+except ImportError:  # pragma: no cover - Hypothesis is a dev dependency
+    pass
+else:
+    # Keep Hypothesis's cache out of the repository tree, where repository-wide
+    # scanners would read it.
+    set_hypothesis_home_dir(
+        str(Path(__file__).resolve().parents[1] / "out" / ".hypothesis")
+    )
+
+
 @pytest.fixture(params=["native", "windows-polling"])
 def cancellable_socket_mode(monkeypatch, request) -> None:
     if request.param == "windows-polling":
@@ -96,6 +108,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("wgsextract", "WGS Extract real-data test inputs")
+    group.addoption(
+        "--job-server-model-profile",
+        choices=("ci", "long"),
+        default="ci",
+        help="Select the job-server state machine's example budget.",
+    )
     group.addoption(
         "--ci-tier",
         choices=("all", "core", "integration"),
