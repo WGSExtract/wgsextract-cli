@@ -1,6 +1,7 @@
 """Preflight and review of installable analysis reference resources."""
 
 import json
+import os
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +10,7 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, write_build_vcf, write_fasta
 from tests.server_helpers import _serve
+from wgsextract_cli.api.vcf_specs.annotations import VcfCaddParams
 from wgsextract_cli.core import (
     aadr_resources,
     gnomad_af,
@@ -16,6 +18,23 @@ from wgsextract_cli.core import (
     resource_mirrors,
 )
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.server.preflight_analysis_data import missing_analysis_data
+
+
+def test_2270_annotation_build_hint_ignores_oversized_fai(tmp_path: Path) -> None:
+    fasta = write_fasta(tmp_path / "hs38.fa", {"chr1": "ACGT"})
+    fai = Path(f"{fasta}.fai")
+    fai.write_text("chr1\t249250621\t6\t4\t5\n", encoding="utf-8")
+    params = VcfCaddParams(vcf_input=tmp_path / "sample.vcf", ref=fasta)
+    (tmp_path / "downloads").mkdir()
+    (tmp_path / "downloads" / "cadd_hg38.tsv.gz").touch()
+
+    # The normal index takes precedence over the name. Once it exceeds 8 MiB,
+    # the filename hint identifies the already installed hg38 track instead.
+    (missing,) = missing_analysis_data(params, build=None)
+    assert dict(missing.download_options)["build"] == "hg19"
+    os.truncate(fai, (8 << 20) + 1)
+    assert missing_analysis_data(params, build=None) == []
 
 
 @needs_htslib

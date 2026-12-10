@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -73,14 +74,16 @@ GENOME_SIDECARS = (
 )  # fmt: skip
 
 
-class ReferenceProbe(NamedTuple):
-    """Preflight's bounds on the shared reference selection: it opens no index
-    or manifest that is larger than ``max_index_bytes`` or not a regular file,
-    and lists at most ``max_entries`` of a folder. Reaching a bound raises
-    :class:`ReferenceProbeLimit` rather than skipping the file, because
-    execution, which reads it, may select it."""
+MAX_INDEX_BYTES = 8 << 20
 
-    max_index_bytes: int = 8 << 20
+
+class ReferenceProbe(NamedTuple):
+    """Metadata bounds: open no oversized or nonregular index or manifest,
+    and select only from complete listings of up to ``max_entries`` entries.
+    Raise :class:`ReferenceProbeLimit` rather than skipping a candidate.
+    ``max_index_bytes=None`` keeps execution's streaming metadata reads."""
+
+    max_index_bytes: int | None = MAX_INDEX_BYTES
     max_entries: int = 256
 
 
@@ -93,18 +96,27 @@ class ReferenceProbeLimit(Exception):
         self.path = path
 
 
-def _check_probe_bounds(path: Path, probe: ReferenceProbe | None) -> None:
-    """Raise :class:`ReferenceProbeLimit` if ``probe`` may not open ``path``."""
-    if probe is None:
+@contextmanager
+def _open_reference_metadata(
+    path: Path, probe: ReferenceProbe | None
+) -> Iterator[io.TextIOBase]:
+    max_bytes = probe.max_index_bytes if probe is not None else None
+    if max_bytes is None:
+        with path.open(encoding="utf-8") as stream:
+            yield stream
         return
-    try:
-        info = path.stat()
-    except OSError:
-        return  # opening it fails for execution too
-    if not stat.S_ISDIR(info.st_mode) and (
-        not stat.S_ISREG(info.st_mode) or info.st_size > probe.max_index_bytes
-    ):
+    info = path.stat()
+    if stat.S_ISDIR(info.st_mode):
+        raise IsADirectoryError(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
         raise ReferenceProbeLimit(path)
+    # The file may grow after stat(); bound the actual read too.
+    with path.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ReferenceProbeLimit(path)
+    with io.StringIO(raw.decode("utf-8"), newline=None) as text:
+        yield text
 
 
 def genome_restart_dir(fasta: Path) -> Path:
@@ -353,9 +365,8 @@ def read_fai_lengths(
         )
     ):
         return lengths
-    _check_probe_bounds(index, probe)
     try:
-        with index.open(encoding="utf-8") as fai:
+        with _open_reference_metadata(index, probe) as fai:
             for line in fai:
                 cols = line.split("\t")
                 if len(cols) >= 2:
@@ -434,11 +445,10 @@ def fasta_index_build(
             and not execution_context.is_unapproved_online_only(dict_path)
             and dict_path.is_file()
         )
+        dictionary = []
         if readable:
-            _check_probe_bounds(dict_path, probe)
-        dictionary = (
-            header_sequences(dict_path.read_text(encoding="utf-8")) if readable else []
-        )
+            with _open_reference_metadata(dict_path, probe) as stream:
+                dictionary = header_sequences(stream.read())
     except (OSError, UnicodeDecodeError):
         dictionary = []
     lengths = lengths or {
@@ -566,9 +576,8 @@ def resolve_input_reference_fasta(
         and manifest_path.is_file()
         and not execution_context.is_unapproved_online_only(manifest_path)
     ):
-        _check_probe_bounds(manifest_path, probe)
         try:
-            with manifest_path.open(encoding="utf-8") as manifest_file:
+            with _open_reference_metadata(manifest_path, probe) as manifest_file:
                 manifest: dict[str, Any] = json.load(manifest_file)
             ref_file = manifest.get("files", {}).get("ref")
             if ref_file:

@@ -6,20 +6,17 @@ from pathlib import Path
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import is_cloud_offline_path
-from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe, reference_dict_path
 from wgsextract_cli.core.ref_library.bounded import (
-    IndexStatus,
     ProbedReference,
+    YMtReferenceSelection,
     local_metadata,
-    read_bounded_fai,
-    resolve_bounded_cram_source,
     resolve_bounded_realign_source,
+    select_y_mt_reference,
 )
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
-from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
 from wgsextract_cli.core.variant_files import (
     calculate_bam_md5,
-    is_vcf_path,
     match_chromosome_name,
 )
 
@@ -70,7 +67,7 @@ def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
 _VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
 # Operations whose worker selects its FASTA with base_args(), whose
 # resolve_reference() passes no input path: nothing beside the input, no build
-# from its header or name. (cram_source_reference confirms y-mt-extract's CRAM.)
+# from its header or name.
 _BASE_ARGS_OPERATIONS = frozenset(
     {
         "bam/to-bam",
@@ -88,7 +85,6 @@ _BASE_ARGS_OPERATIONS = frozenset(
                 "mt-bam",
                 "region",
                 "unmapped",
-                "y-mt-extract",
                 "ydna-bam",
                 "ydna-vcf",
             )
@@ -143,43 +139,14 @@ def local_reference(
     )
 
 
-def read_bounded_fai_lengths(
-    reference: Path, guard: PathGuard
-) -> tuple[IndexStatus, dict[str, int]]:
-    """Read a FASTA's .fai contig lengths only when allowed, local (an
-    online-only one would download) and within 8 MiB."""
-    return read_bounded_fai(
-        reference,
-        allowed=lambda path: guard.allows(path) and not is_cloud_offline_path(path),
-    )
-
-
-def unconfirmed_message(path: Path) -> str:
-    """Why preflight could not confirm the worker's FASTA: ``path`` is beyond
-    the probe's bounds, or is an input VCF whose build only its records tell."""
-    if path.is_dir():
-        return f"Reference folder {path.name} has too many files or can't be listed"
-    if is_vcf_path(path):
-        return (
-            f"The header of {path.name} names no build, and finding it needs "
-            "the VCF's records"
-        )
-    if path.name == WORKSPACE_FILE:
-        return (
-            f"Sample facts file {path.name} is linked, too large or outside the "
-            "allowed folders, so the input's build can't be inspected"
-        )
-    return f"Reference index {path.name} is too large or unreadable to inspect"
-
-
-def cram_source_reference(
-    specified: Path | None, header: str, guard: PathGuard
-) -> ProbedReference:
-    """``base_args()``'s CRAM source FASTA within ``guard``, confirmed when it
-    matches every input contig in length and M5 (a Y/MT-only CRAM may use a
-    full GRCh38 FASTA); see ``resolve_bounded_cram_source``."""
+def y_mt_reference(
+    specified: Path | None, header: str, guard: PathGuard, *, cram: bool
+) -> YMtReferenceSelection:
+    """Y/MT extraction's source FASTA within the request's allowed folders."""
     with _guarded(guard):
-        return resolve_bounded_cram_source(specified, header)
+        return select_y_mt_reference(
+            specified, header, probe=ReferenceProbe(), cram_evidence=cram
+        )
 
 
 def realign_source_reference(

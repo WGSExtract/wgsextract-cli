@@ -1839,6 +1839,7 @@
 "next.data.recipe.primary-chromosome" = "cromossomo primário"  # i18n-source-hash:ac956257
 "next.data.recipe.published-drug-response-annotations" = "Anotações publicadas sobre a resposta à droga."  # i18n-source-hash:620494d9
 "next.data.recipe.rare-predicted-damaging-variants" = "Variantes nocivas previstas raras"  # i18n-source-hash:317b9ced
+"next.data.recipe.raw-phase-unphased" = "Sítios heterozigotos não faseáveis"  # i18n-source-hash:211d36e3
 "next.data.recipe.read" = "Ler 1"  # i18n-source-hash:70396473
 "next.data.recipe.read-2" = "Ler 2"  # i18n-source-hash:649b071a
 "next.data.recipe.read-fastq-filename" = "Leia 1 nome de arquivo FASTQ"  # i18n-source-hash:430d6d74
@@ -2575,6 +2576,7 @@
 "next.jobs.task.qcFakeData" = "Gerar genoma de teste"  # i18n-source-hash:5fe7a66e
 "next.jobs.task.rawCompare" = "Comparar dFASTA"  # i18n-source-hash:9821e6b6
 "next.jobs.task.rawInfo" = "Inspecionar dFASTA"  # i18n-source-hash:6746f00f
+"next.jobs.task.rawPhase" = "Fasear dFASTA"  # i18n-source-hash:c1c7778e
 "next.jobs.task.readsArchive" = "Arquivar leituras FASTQ"  # i18n-source-hash:ff144069
 "next.jobs.task.readsRestore" = "Restaurar arquivo FASTQ"  # i18n-source-hash:bd90ccff
 "next.jobs.task.realignPerson" = "Realinhar %{person}"  # i18n-source-hash:fb431cb3

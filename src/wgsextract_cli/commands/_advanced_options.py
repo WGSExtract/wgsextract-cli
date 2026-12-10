@@ -124,6 +124,11 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--max-mismatches",
         "--no-html",
     ),
+    "raw phase": (
+        "--unphased",
+        "--no-compress",
+        "--no-html",
+    ),
     **{
         f"mygenomes {name}": ("--mygenomes-library",)
         for name in ("list", "show", "scan", "import", "remove", "set")

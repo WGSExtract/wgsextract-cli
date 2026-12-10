@@ -6,6 +6,7 @@ CLI_HELP = {
     "cmd_raw-from-fasta": "Convert diploid consensus FASTA (.dfna) to gVCF.",
     "cmd_raw-info": "Inspect a diploid consensus FASTA (.dfna) file.",
     "cmd_raw-compare": "Compare two .dfna files, or a .dfna against a microarray RAW file.",
+    "cmd_raw-phase": "Phase a child .dfna into maternal and paternal haploid FASTAs.",
 }
 
 LOG_MESSAGES = {
