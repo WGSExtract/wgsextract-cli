@@ -1,7 +1,8 @@
 import { jobHref } from "../jobs/format.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 
-export type Parameters = Record<string, string | number | boolean>;
+export type { Params as Parameters } from "../tools/schema.ts";
+import type { Params as Parameters } from "../tools/schema.ts";
 
 export function guidedRoute(route: string): { personId?: string } | undefined {
   const [task, personId, extra] = route.split("/");

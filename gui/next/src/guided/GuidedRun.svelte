@@ -12,6 +12,7 @@
   import type { PublicDownloadTarget } from "../tools/api.ts";
   import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
   import { selectionFor, selectionKey, unresolvedDownload } from "../tools/public-data.ts";
+  import { childPath } from "./convert.ts";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
@@ -46,7 +47,14 @@
   });
   const planned = $derived(
     typeof params?.input === "string"
-      ? { ...params, outdir: runFolder(params.input, nextId), network: "off" }
+      ? {
+          ...params,
+          outdir:
+            typeof params.outdir === "string"
+              ? childPath(params.outdir, `ancestry-${nextId}`)
+              : runFolder(params.input, nextId),
+          network: "off",
+        }
       : undefined
   );
   const downloadTarget = $derived<PublicDownloadTarget>({ kind: "analysis", id: op, label });

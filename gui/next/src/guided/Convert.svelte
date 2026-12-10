@@ -1,12 +1,13 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { untrack, type Snippet } from "svelte";
+  import { untrack } from "svelte";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import {
     acceptsAlignment,
+    acceptsFastq,
     alignmentKind,
     conversionChoices,
     conversions,
@@ -24,9 +25,14 @@
     makeJobId,
     runKey,
     type ConvertSubmission,
-    type JobStatus,
+    type TrackConversion,
   } from "./convert-jobs.ts";
-  import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
+  import {
+    isScopedConversion,
+    isWholeAlignmentConversion,
+    keepFollowUpVisible,
+    type FollowUp,
+  } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
   import { taskHref, toolTaskHref } from "../tasks/routes.ts";
@@ -34,12 +40,16 @@
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
   import type { TaskHeading } from "../tasks/guided-state.ts";
+  import type { Draft } from "../tools/schema.ts";
+  import AllOptions from "./AllOptions.svelte";
+  import GuidedOptionFields from "./GuidedOptionFields.svelte";
+  import { useGuidedOptions } from "./guided-options.svelte.ts";
+  import { conversionControls } from "./guided-options.ts";
   import SourceField from "./SourceField.svelte";
   import "./guided.css";
 
   let {
     header,
-    allOptions,
     person,
     fileId,
     submissions,
@@ -49,13 +59,12 @@
     historyRevision,
   }: {
     header: TaskHeading;
-    allOptions: Snippet;
     fileId?: string;
     installed: boolean;
     historyRevision: string;
     person?: Person;
     submissions: Map<string, ConvertSubmission>;
-    trackConversion: (key: string, id: string, status?: JobStatus) => void;
+    trackConversion: TrackConversion;
     followUps: Map<string, FollowUp>;
   } = $props();
   const fieldId = $props.id();
@@ -69,6 +78,8 @@
   const assignedFile = $derived(sourceFiles.find((file) => file.path === source));
   const input = $derived(person ? (assignedFile?.path ?? "") : source);
   const kind = $derived(alignmentKind(input));
+  const fastq = $derived(acceptsFastq(input));
+  const accepts = (path: string) => acceptsAlignment(path) || acceptsFastq(path);
 
   let selected = $state<Conversion>();
   const choices = $derived(conversionChoices(input));
@@ -86,6 +97,23 @@
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
+  let optionsOpen = $state(false);
+  let drafts = $state<Partial<Record<Conversion, Record<string, Draft>>>>({});
+  const optionOp = $derived(choice?.op ?? conversions[0].op);
+  const advancedByOp = new Map(
+    conversions.map(({ op }) => [
+      op,
+      useGuidedOptions({
+        op,
+        slug: op === "reads/sort" ? "sort-index" : op === "reads/subset" ? "read-subset" : "convert-format",
+        enabled: () => optionsOpen && optionOp === op,
+        curated: () => conversionControls(op),
+        drafts: () => drafts[op] ?? {},
+        visible: (name) => op !== "bam/to-ubam" || name !== "r2" || fastq,
+      }),
+    ])
+  );
+  const advancedOptions = $derived(advancedByOp.get(optionOp));
   const params = $derived(requestFor(choice?.op));
   const heading = $derived(
     person && kind ? message("next.guided.convert.personTitle", { person: person.name, kind }) : text.convert
@@ -93,7 +121,7 @@
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
   const history = useSavedResults(
-    () => (validPath(input) && kind ? [input] : []),
+    () => (validPath(input) && (kind || fastq) ? [input] : []),
     () => historyRevision,
     () => installed
   );
@@ -112,6 +140,11 @@
         : undefined
       : saved?.id
   );
+  const scoped = $derived(
+    submission?.state === "submitted"
+      ? submission.scoped
+      : isScopedConversion(saved?.params ?? saved?.result?.provenance?.params)
+  );
   let lastCompleted = $state<{ input: string; op: Conversion; id: string }>();
   const heldId = $derived(
     lastCompleted &&
@@ -123,7 +156,7 @@
   );
   const followUpLocked = $derived(Boolean(heldId || (completedId && keepFollowUpVisible(completedId, followUps))));
   const verificationId = $derived(
-    heldId ?? (choice && isWholeAlignmentConversion(choice.op) ? completedId : undefined)
+    heldId ?? (choice && isWholeAlignmentConversion(choice.op, scoped) ? completedId : undefined)
   );
   let nextId = $state(makeJobId());
   const preflightLocked = $derived(
@@ -149,13 +182,15 @@
   const preflight = $derived(choice && checks.get(choice.op));
 
   function requestFor(op?: Conversion) {
-    return convertRequest({ input, op, reference, outdir, version, percent, threads });
+    const request = convertRequest({ input, op, reference, outdir, version, percent, threads });
+    return op ? advancedByOp.get(op)?.extend(request) : undefined;
   }
 
   function chooseSource(path: string) {
     source = path;
     selected = undefined;
     referenceOverride = undefined;
+    if (drafts["bam/to-ubam"]) delete drafts["bam/to-ubam"].r2;
     const file = sourceFiles.find((item) => item.path === path);
     if (person && file) navigate(taskHref("convert", { person, file }));
   }
@@ -169,7 +204,7 @@
     if (first && !untrack(() => source)) source = first;
   });
   $effect(() => {
-    if (completedId && choice && isWholeAlignmentConversion(choice.op)) {
+    if (completedId && choice && isWholeAlignmentConversion(choice.op, scoped)) {
       lastCompleted = { input, op: choice.op, id: completedId };
     }
   });
@@ -190,7 +225,7 @@
     unavailable={person && !sourceFiles.length ? message("next.ui.guided.convert.there-s-no-ready-bam-or") : undefined}
     person={sourcePerson}
     bind:input={() => input, chooseSource}
-    accepts={acceptsAlignment}
+    {accepts}
     label={message("next.ui.guided.convert.from")}
     hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
     manualHref={taskHref("convert")}
@@ -226,17 +261,17 @@
   {/snippet}
 
   {#if choice && validPath(input)}
-    <fieldset>
-      <legend>{message("next.ui.guided.convert.convert-to")}</legend>
-      <div class="sheet guided-choices">
-        {#each basic as item (item.op)}{@render formatRow(item, "main")}{/each}
-      </div>
-      <p class="guided-note">
-        {message("next.ui.guided.convert.need-a-vcf")}
-        <a href={toolLink("call-variants")}>{message("next.ui.guided.convert.call-variants")}</a>
-        {message("next.ui.guided.convert.instead")}
-      </p>
-    </fieldset>
+    {#if basic.length}<fieldset>
+        <legend>{message("next.ui.guided.convert.convert-to")}</legend>
+        <div class="sheet guided-choices">
+          {#each basic as item (item.op)}{@render formatRow(item, "main")}{/each}
+        </div>
+        <p class="guided-note">
+          {message("next.ui.guided.convert.need-a-vcf")}
+          <a href={toolLink("call-variants")}>{message("next.ui.guided.convert.call-variants")}</a>
+          {message("next.ui.guided.convert.instead")}
+        </p>
+      </fieldset>{/if}
 
     <details class="guided-more">
       <summary>{message("next.ui.guided.convert.what-changes-when-you-convert")}</summary>
@@ -251,7 +286,7 @@
     <section aria-labelledby={`${fieldId}-original`}>
       <h2 id={`${fieldId}-original`}>
         {message("next.ui.guided.convert.the-original")}
-        {kind}
+        {kind ?? "FASTQ"}
         {message("next.ui.guided.convert.afterwards")}
       </h2>
       <div class="sheet sheet-rows convert-original">
@@ -265,105 +300,110 @@
         </div>
         <div class="sheet-row">
           <div class="sheet-row-main">
-            {#if isWholeAlignmentConversion(choice.op)}
+            {#if isWholeAlignmentConversion(choice.op, isScopedConversion(params))}
               <strong>{message("next.ui.guided.convert.check-the-new-file-before-moving")}</strong>
               <small>
                 {message("next.ui.guided.convert.after-saving-verify-the-reads-only")}
               </small>
             {:else}
-              <small>{verificationText.ineligible[choice.op]}</small>
+              <small>{verificationText.ineligible[isScopedConversion(params) ? "reads/subset" : choice.op]}</small>
             {/if}
           </div>
-          {#if isWholeAlignmentConversion(choice.op)}<small>
+          {#if isWholeAlignmentConversion(choice.op, isScopedConversion(params))}<small>
               {message("next.ui.guided.convert.after-conversion")}
             </small>{/if}
         </div>
       </div>
     </section>
+  {/if}
 
-    <details class="guided-more">
-      <summary>
-        {message("next.ui.guided.convert.more-options")}{!basic.includes(choice)
-          ? message("next.ui.guided.convert.value1-selected", { value1: choice.label })
-          : ""}
-      </summary>
-      <div class="guided-fields">
-        <fieldset>
-          <legend class="visually-hidden">{message("next.ui.guided.convert.advanced-formats")}</legend>
+  <AllOptions bind:open={optionsOpen}>
+    <div class="guided-fields">
+      {#if advanced.length > 1 || (advanced.length && basic.length)}<fieldset>
+          <legend>{message("next.ui.guided.convert.advanced-formats")}</legend>
           <div class="sheet guided-choices">
             {#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}
           </div>
-        </fieldset>
-        {#if choice.op === "reads/subset"}
-          <label>
-            {message("next.ui.guided.convert.reads-to-keep")}
-            <input
-              type="number"
-              min="0.01"
-              max="99.99"
-              step="any"
-              bind:value={percent}
-              aria-describedby={`${fieldId}-percent-hint`}
-              aria-invalid={!validPercent(percent)}
-            />
-          </label>
-          <small id={`${fieldId}-percent-hint`}>{message("next.ui.guided.convert.enter-to-the-number-of-reads")}</small>
-        {/if}
+        </fieldset>{/if}
+      {#if choice?.op === "reads/subset"}
         <label>
-          {message("next.ui.guided.convert.reference")}
+          {message("next.ui.guided.convert.reads-to-keep")}
           <input
-            type="text"
-            value={reference}
-            placeholder={message("next.ui.guided.convert.use-the-server-s-reference")}
-            spellcheck="false"
-            aria-invalid={Boolean(reference && !validPath(reference))}
-            oninput={(event) => {
-              referenceOverride = { input, path: event.currentTarget.value };
+            type="number"
+            min="0.01"
+            max="99.99"
+            step="any"
+            bind:value={percent}
+            aria-describedby={`${fieldId}-percent-hint`}
+            aria-invalid={!validPercent(percent)}
+          />
+        </label>
+        <small id={`${fieldId}-percent-hint`}>{message("next.ui.guided.convert.enter-to-the-number-of-reads")}</small>
+      {/if}
+      <label>
+        {message("next.ui.guided.convert.reference")}
+        <input
+          type="text"
+          value={reference}
+          placeholder={message("next.ui.guided.convert.use-the-server-s-reference")}
+          spellcheck="false"
+          aria-invalid={Boolean(reference && !validPath(reference))}
+          oninput={(event) => {
+            referenceOverride = { input, path: event.currentTarget.value };
+          }}
+        />
+      </label>
+      <p class="guided-note">
+        {message("next.ui.guided.convert.an-absolute-path-to-the-exact")}
+      </p>
+      {#if optionOp === "bam/to-cram"}
+        <div class="guided-segment">
+          <span>{message("next.ui.guided.convert.cram-version")}</span>
+          <Segmented
+            label={message("next.ui.guided.convert.cram-version")}
+            options={cramVersions}
+            value={version}
+            change={(next: string) => {
+              version = next;
             }}
           />
-        </label>
-        <p class="guided-note">
-          {message("next.ui.guided.convert.an-absolute-path-to-the-exact")}
-        </p>
-        {#if choice.op === "bam/to-cram"}
-          <div class="guided-segment">
-            <span>{message("next.ui.guided.convert.cram-version")}</span>
-            <Segmented
-              label={message("next.ui.guided.convert.cram-version")}
-              options={cramVersions}
-              value={version}
-              change={(next: string) => {
-                version = next;
-              }}
-            />
-          </div>
-        {/if}
-        <label>
-          {message("next.ui.guided.convert.threads")}
-          <input
-            type="text"
-            inputmode="numeric"
-            bind:value={threadsText}
-            placeholder={message("next.ui.guided.convert.server-default")}
-            aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}
-          />
-        </label>
-        <label>
-          {message("next.ui.guided.convert.save-under")}
-          <input
-            type="text"
-            bind:value={outdir}
-            placeholder={outputHint}
-            spellcheck="false"
-            aria-invalid={Boolean(outdir && !validPath(outdir))}
-          />
-        </label>
-        <p class="guided-note">
-          {message("next.ui.guided.convert.each-run-gets-its-own-folder")}
-        </p>
-      </div>
-    </details>
-  {/if}
+        </div>
+      {/if}
+      <label>
+        {message("next.ui.guided.convert.threads")}
+        <input
+          type="text"
+          inputmode="numeric"
+          bind:value={threadsText}
+          placeholder={message("next.ui.guided.convert.server-default")}
+          aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}
+        />
+      </label>
+      <label>
+        {message("next.ui.guided.convert.save-under")}
+        <input
+          type="text"
+          bind:value={outdir}
+          placeholder={outputHint}
+          spellcheck="false"
+          aria-invalid={Boolean(outdir && !validPath(outdir))}
+        />
+      </label>
+      <p class="guided-note">
+        {message("next.ui.guided.convert.each-run-gets-its-own-folder")}
+      </p>
+    </div>
+    {#if advancedOptions}
+      <GuidedOptionFields
+        options={advancedOptions}
+        drafts={drafts[optionOp] ?? {}}
+        disabled={preflightLocked}
+        update={(name: string, value: Draft) => {
+          drafts[optionOp] = { ...drafts[optionOp], [name]: value };
+        }}
+      />
+    {/if}
+  </AllOptions>
 
   {#if choice && validPath(input)}
     <details class="guided-more" open={Boolean(saved)}>
@@ -409,37 +449,35 @@
       <ConversionVerification conversionId={verificationId} {followUps} />
     {/key}
   {/if}
-  {@render allOptions()}
-  <div class="guided-conversion-run">
-    {#if choice && validPath(input) && preflight}
-      {#key JSON.stringify([input, choice.op])}
-        <ConvertRun
-          {input}
-          op={choice.op}
-          format={choice.op === "reads/sort" ? "BAM" : choice.label}
-          {params}
-          {submissions}
-          {trackConversion}
-          {followUpLocked}
-          {preflight}
-          {nextId}
-          rotateId={() => {
-            nextId = makeJobId();
-          }}
-        />
-      {/key}
-    {:else}
-      <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
-        <div class="guided-action-copy">
-          <strong>{message("next.context.conversionFormat", { format: conversions[0].label })}</strong>
-          <small>{message("next.ui.guided.convert.absolute-path-to-a-bam-or")}</small>
-        </div>
-        <button class="ui-button" data-kind="primary" type="button" disabled>
-          {message("next.data.run.bam-to-cram.action")}
-        </button>
-      </section>
-    {/if}
-  </div>
+
+  {#if choice && validPath(input) && preflight}
+    {#key JSON.stringify([input, choice.op])}
+      <ConvertRun
+        {input}
+        op={choice.op}
+        format={choice.op === "reads/sort" ? "BAM" : choice.label}
+        {params}
+        {submissions}
+        {trackConversion}
+        {followUpLocked}
+        {preflight}
+        {nextId}
+        rotateId={() => {
+          nextId = makeJobId();
+        }}
+      />
+    {/key}
+  {:else}
+    <section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
+      <div class="guided-action-copy">
+        <strong>{message("next.context.conversionFormat", { format: conversions[0].label })}</strong>
+        <small>{message("next.ui.guided.convert.absolute-path-to-a-bam-or")}</small>
+      </div>
+      <button class="ui-button" data-kind="primary" type="button" disabled>
+        {message("next.data.run.bam-to-cram.action")}
+      </button>
+    </section>
+  {/if}
 </article>
 
 <style>
@@ -449,15 +487,6 @@
   }
   .convert {
     flex: 1;
-  }
-  .convert > :global(.task-options) {
-    margin-block-start: 0;
-  }
-  .guided-conversion-run {
-    display: contents;
-  }
-  .convert:has(> :global(.task-options[open])) > .guided-conversion-run {
-    display: none;
   }
   .convert-original small {
     display: block;
