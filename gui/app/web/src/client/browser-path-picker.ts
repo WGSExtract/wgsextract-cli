@@ -122,7 +122,7 @@ export function openBrowserPathPicker(picker: NonNullable<PathPickResponse["pick
             const input = document.createElement(multiple ? "textarea" : "input");
             label.append(input);
             const use = button(text("desktop.picker.useSelection"), () => {
-                if (input.value.trim()) accept(multiple ? input.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : input.value);
+                if (input.value.trim()) accept(multiple ? input.value.split(/\r?\n/).filter((line) => line.trim()) : input.value);
             });
             content.append(paragraph(text("desktop.picker.manualHelp")), label);
             actions.append(use);

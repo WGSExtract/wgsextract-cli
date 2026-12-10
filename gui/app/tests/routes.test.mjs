@@ -15,6 +15,7 @@ const { createRequestHandler } = await import("../dist/web/src/server/routes.js"
 const { bundleStateIO, loadBundleState, replaceBundleContext } = await import("../dist/web/src/server/bundle-state.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
+const { hasUnsafeLocalPathComponents } = await import("../dist/web/src/server/next-local-path.js");
 const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/server/request-guard.js");
 const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
@@ -1904,8 +1905,9 @@ test("#1992: Next folder edits preserve other settings and need no restart when 
   await mkdir(folder);
   await writeFile(config, "threads = 8\n");
   const initial = await read();
-  const change = (action, selected, expected) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
-    body: { action, folder: selected, expected, path: initial.path, target: initial.target },
+  const change = async (action, selected, expected) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action, folder: selected, ...(action === "add" ? { confirmedCanonicalPath: await realpath(selected) } : {}),
+      expected, path: initial.path, target: initial.target },
   });
   assert.equal((await change("add", config, initial.allowedRoots)).status, 400);
   assert.equal((await change("add", folder, initial.allowedRoots)).status, 200);
@@ -1970,7 +1972,7 @@ test("#2197: allowed-roots restarts an idle job server immediately and defers wh
 
   // Idle server (only terminal jobs): adding restarts immediately.
   const firstAddress = current;
-  const addedResponse = await send({ action: "add", folder, expected: initial.allowedRoots });
+  const addedResponse = await send({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots });
   assert.equal(addedResponse.status, 200);
   const added = await addedResponse.json();
   assert.deepEqual(added.allowedRoots, [await realpath(folder)]);
@@ -1991,7 +1993,7 @@ test("#2197: allowed-roots restarts an idle job server immediately and defers wh
 
   // Active running job: change is saved, but restart is deferred without interrupting the job.
   listedJobs = [{ id: "run-1", status: "running" }];
-  const deferredResponse = await send({ action: "add", folder, expected: [] });
+  const deferredResponse = await send({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: [] });
   assert.equal(deferredResponse.status, 200);
   const deferred = await deferredResponse.json();
   assert.deepEqual(deferred.allowedRoots, [await realpath(folder)]);
@@ -2184,7 +2186,7 @@ test("#2197: job admission gate serializes submissions against allowed-roots res
   await inFlightEntered.promise;
   const readsBefore = activeAddressReads;
   const rootsA = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
-    body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
+    body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
   // A zero-wait probe submission is refused exactly while a restart is queued or running. Wait, in
   // event-loop turns, until the restart is queued or has started its idle check.
@@ -2288,7 +2290,7 @@ test("#2197: failed replacement start or stop timeout reports restart failure an
   });
 
   // Replacement returns undefined: folder is saved, but failure is reported explicitly and rootsRestartRequired stays set.
-  const failedAdd = await (await send({ action: "add", folder, expected: initial.allowedRoots })).json();
+  const failedAdd = await (await send({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots })).json();
   assert.deepEqual(failedAdd.allowedRoots, [await realpath(folder)]);
   assert.equal(failedAdd.rootsRestartRequired, true);
   assert.equal(failedAdd.rootsRestartFailed, true);
@@ -4502,7 +4504,7 @@ test("#2301: the health task acknowledgement defaults to false, persists once vi
   assert.equal(after.healthTasksAcknowledged, true);
 });
 
-test("#2603: browser path picking does not treat arbitrary paths as browse selections", async (t) => {
+test("#2603: manual bundle picking validates raw paths and takes explicit local input", async (t) => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
   t.after(() => Object.defineProperty(process, "platform", platform));
@@ -4512,8 +4514,94 @@ test("#2603: browser path picking does not treat arbitrary paths as browse selec
   const selected = path.join(tempRoot, "manifest.json");
   await writeFile(selected, "{}");
   assert.equal((await pick({ kind: "bundle", selection: ".\\manifest.json" })).status, 400);
+  const homeToken = process.platform === "win32" ? "%USERPROFILE%" : "~";
+  const traversal = `${homeToken}/../${path.basename(homedir())}`;
+  assert.equal((await pick({ kind: "directory", selection: traversal })).status, 400);
+  const forwarded = await apiFetch(baseURL, "/api/path/pick", {
+    headers: { "x-forwarded-for": "192.0.2.1" },
+    body: { kind: "bundle", selection: selected },
+  });
+  assert.equal(forwarded.status, 401);
   assert.deepEqual(await (await pick({ kind: "bundle", selection: selected })).json(), {
     kind: "bundle", path: selected, cancelled: false,
   });
   assert.equal((await apiFetch(baseURL, "/api/bundle/load", { body: { path: selected } })).status, 200);
+});
+
+test("#2603: raw Windows picker paths reject aliases before normalization", () => {
+  for (const invalid of ["C:/Lab./Genomes", "C:/Lab /Genomes", "C:/Lab/Genomes ", "C:/Lab/Genomes.",
+    "%USERPROFILE%/../Lab", "\\\\server\\share", "\\\\?\\C:\\Lab", "\\\\.\\C:\\Lab", "C:/Lab/Genomes:stream"]) {
+    assert.equal(hasUnsafeLocalPathComponents(invalid, "win32"), true, invalid);
+  }
+  assert.equal(hasUnsafeLocalPathComponents("C:/Lab/Genomes", "win32"), false);
+});
+
+test("#2603: scoped bundle picks are rejected after the browse root is removed", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  let roots;
+  let root;
+  const address = await mockJobServer(t, (request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/v1") return response.end(JSON.stringify({ allowed_paths: roots }));
+    if (new URL(request.url, "http://localhost").pathname !== "/v1/browse") return response.writeHead(404).end();
+    if (!roots.length) return response.writeHead(403).end("{}");
+    return response.end(JSON.stringify({ entries: [{ root, path: "manifest.json", name: "manifest.json", kind: "file" }], truncated: false }));
+  });
+  const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    manifest: keepAwakeSettingsManifest(),
+    jobServer: { address: async () => address, activeAddress: () => address },
+  });
+  const folder = await realpath(tempRoot);
+  const selected = path.join(folder, "manifest.json");
+  await writeFile(selected, "{}");
+  roots = [folder];
+  root = createHash("sha256").update(folder).digest("hex");
+  const picked = await apiFetch(baseURL, "/api/path/pick", { body: { kind: "bundle", selection: { root, path: "manifest.json" } } });
+  assert.equal(picked.status, 200);
+  assert.equal((await picked.json()).path, selected);
+
+  roots = [];
+  const load = await apiFetch(baseURL, "/api/bundle/load", { body: { path: selected, mode: "manual" } });
+  assert.equal(load.status, 403);
+  assert.deepEqual(calls.loadBundle, []);
+});
+
+test("#2603: Allow Folder returns the canonical target and rejects a retargeted alias", async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: keepAwakeSettingsManifest(), jobServer: { activeAddress: () => undefined, stop: () => {} },
+  });
+  const config = path.join(tempRoot, "config.toml");
+  const alias = path.join(tempRoot, "alias");
+  const original = path.join(tempRoot, "first");
+  const changed = path.join(tempRoot, "second");
+  await mkdir(original);
+  await mkdir(changed);
+  await symlink(original, alias, "junction");
+  await writeFile(config, "threads = 8\n");
+  const settings = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const pick = await apiFetch(baseURL, "/api/path/pick", { body: { kind: "directory", newRoot: true, selection: alias } });
+  assert.equal(pick.status, 200);
+  const picked = await pick.json();
+  assert.equal(picked.path, alias);
+  assert.equal(picked.canonicalPath, await realpath(original));
+  assert.equal(await readFile(config, "utf8"), "threads = 8\n");
+
+  await unlink(alias);
+  await symlink(changed, alias, "junction");
+  const add = (confirmedCanonicalPath) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action: "add", folder: picked.path, confirmedCanonicalPath, expected: settings.allowedRoots,
+      path: settings.path, target: settings.target },
+  });
+  assert.equal((await add(undefined)).status, 400);
+  assert.equal((await add(picked.canonicalPath)).status, 409);
+  assert.equal(await readFile(config, "utf8"), "threads = 8\n");
+  const confirmedTarget = await realpath(changed);
+  const added = await add(confirmedTarget);
+  assert.equal(added.status, 200);
+  assert.deepEqual((await added.json()).allowedRoots, [confirmedTarget]);
 });

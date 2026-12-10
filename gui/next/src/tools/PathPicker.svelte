@@ -77,7 +77,7 @@
     listing = undefined;
     const target: Location | undefined = next.at(-1);
     try {
-      listing = await browsePicker(target, request.signal);
+      listing = await browsePicker(target, request.signal, mode === "output");
     } catch (e) {
       if (!request.signal.aborted)
         error =

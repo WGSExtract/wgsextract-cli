@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -166,7 +166,7 @@ test("#2254: allowed-roots gates /v1/library/suggest comparisons while keeping D
   await entered.promise;
 
   const rootsReq = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
-    body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
+    body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
   await giveRestartAChance();
   assert.equal(jobsChecked, false, "allowed-roots must not inspect/stop the server mid-comparison");
@@ -281,7 +281,7 @@ test("#2254: allowed-roots waits for runJob, referenceJob and checkNextTools res
     const folder = path.join(tempRoot, name);
     await mkdir(folder);
     const res = await apiFetch(baseURL, "/api/next/settings/allowed-roots", {
-      body: { action: "add", folder, expected: expectedRoots, path: initial.path, target: initial.target },
+      body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: expectedRoots, path: initial.path, target: initial.target },
     });
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -432,7 +432,7 @@ test("#2254: renderer disconnect during submission POST keeps admission gate hel
   await giveRestartAChance();
 
   const roots1 = apiFetch(baseURL, "/api/next/settings/allowed-roots", {
-    body: { action: "add", folder, expected: initial.allowedRoots, path: initial.path, target: initial.target },
+    body: { action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: initial.allowedRoots, path: initial.path, target: initial.target },
   });
   await giveRestartAChance();
   assert.equal(jobsCheckedEarly, false, "gate must stay held after client disconnect until CLI replies");

@@ -12,10 +12,11 @@ export type RemoteViewerResult = RemoteViewerStatus | LibraryViewerSession;
 export async function postViewerRemote(
     action: RemoteViewerAction, body: Record<string, unknown>, signal?: AbortSignal, bundleGeneration?: number,
 ): Promise<RemoteViewerResult> {
-    const request = (data: Record<string, unknown>) => api<RemoteViewerResult & PathPickResponse>(`/api/viewer/remote/${action}`, {
-        body: data, ...(signal ? { signal } : {}), ...(bundleGeneration === undefined ? {} : { bundleGeneration }),
-    });
-    const result = await request(body);
+    const request = (operation: RemoteViewerAction, data: Record<string, unknown>) =>
+        api<RemoteViewerResult & PathPickResponse>(`/api/viewer/remote/${operation}`, {
+            body: data, ...(signal ? { signal } : {}), ...(bundleGeneration === undefined ? {} : { bundleGeneration }),
+        });
+    const result = await request(action, body);
     if (action !== "import" || !result.picker) return result;
     const selection = await openBrowserPathPicker(result.picker, {
         title: typeof body.title === "string" ? body.title : desktopText("desktop.picker.file"),
@@ -24,7 +25,8 @@ export async function postViewerRemote(
         matchesFile: viewerConnectionFile,
         signal,
     });
-    return selection && !signal?.aborted ? request({ ...body, selection }) : { cancelled: true };
+    if (signal?.aborted) return { cancelled: true };
+    return selection ? request(action, { ...body, selection }) : request("status", {});
 }
 
 /** The parent brokers a fixed set of operations; neither frame receives server credentials. */

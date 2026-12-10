@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -444,7 +444,7 @@ test("#2263: allowed-roots responses clear removalsRestartRequired after a resta
 
   // Enable allow_removals, then add an allowed folder on an idle server: restart succeeds and clears the warning.
   assert.equal((await save({ allow_removals: true })).json.removalsRestartRequired, true);
-  const liveAdd = await roots({ action: "add", folder, expected: [] });
+  const liveAdd = await roots({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: [] });
   assert.equal(liveAdd.status, 200);
   assert.equal(liveAdd.json.rootsRestartRequired, false);
   assert.equal(liveAdd.json.removalsRestartRequired, false);
@@ -453,7 +453,7 @@ test("#2263: allowed-roots responses clear removalsRestartRequired after a resta
 
   // Disabling allow_removals sets the warning; a no-op add does not restart and keeps the warning set.
   assert.equal((await save({ allow_removals: false })).json.removalsRestartRequired, true);
-  const noopAdd = await roots({ action: "add", folder, expected: liveAdd.json.allowedRoots });
+  const noopAdd = await roots({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: liveAdd.json.allowedRoots });
   assert.equal(noopAdd.status, 200);
   assert.equal(noopAdd.json.removalsRestartRequired, true);
   assert.equal(fixture.current()?.destructiveAllowed, true);
@@ -504,7 +504,7 @@ test("#2263: allowed-roots responses clear removalsRestartRequired after a resta
   await writeFile(config, "threads = 4\n\n[server]\nallow_removals = true\n");
   assert.equal((await read()).json.removalsRestartRequired, true);
   fixture.setFailStart(true);
-  const externalFailed = await roots({ action: "add", folder: secondFolder, expected: [] });
+  const externalFailed = await roots({ action: "add", folder: secondFolder, confirmedCanonicalPath: await realpath(secondFolder), expected: [] });
   assert.equal(externalFailed.status, 200);
   assert.equal(externalFailed.json.rootsRestartFailed, true);
   assert.equal(externalFailed.json.removalsRestartRequired, true);
@@ -535,7 +535,7 @@ test("#2263: timed-out stop that clears activeAddress keeps removalsRestartRequi
       await new Promise((done) => { releaseStop = done; });
     });
   });
-  const timedOutAddPromise = roots({ action: "add", folder, expected: [] });
+  const timedOutAddPromise = roots({ action: "add", folder, confirmedCanonicalPath: await realpath(folder), expected: [] });
   await stopStarted;
   try {
     // While stop is awaiting exit with activeAddress cleared, concurrent settings reads still show the warning.
@@ -569,7 +569,7 @@ test("#2263: timed-out stop that clears activeAddress keeps removalsRestartRequi
   fixture.setOnStopWait(async () => {
     await writeFile(config, "threads = 4\n\n[server]\nallow_removals = false\n");
   });
-  const editedDuringStop = await roots({ action: "add", folder: secondFolder, expected: recovered.json.allowedRoots });
+  const editedDuringStop = await roots({ action: "add", folder: secondFolder, confirmedCanonicalPath: await realpath(secondFolder), expected: recovered.json.allowedRoots });
   fixture.setOnStopWait(undefined);
   assert.equal(editedDuringStop.status, 200);
   assert.equal(editedDuringStop.json.rootsRestartRequired, true);

@@ -9,10 +9,10 @@ import re
 import stat
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
@@ -285,6 +285,18 @@ def _fingerprint(stream: BinaryIO, info: os.stat_result) -> str:
     return digest.hexdigest()
 
 
+class BrowseFileOpener(Protocol):
+    def __call__(
+        self,
+        directory: int | Path,
+        root: Path,
+        parts: tuple[str, ...],
+        info: os.stat_result,
+        *,
+        cloud_reparse: bool = False,
+    ) -> AbstractContextManager[BinaryIO]: ...
+
+
 def _file_kind(
     directory: int | Path,
     root: Path,
@@ -292,6 +304,7 @@ def _file_kind(
     info: os.stat_result,
     *,
     cloud_reparse: bool = False,
+    open_file: BrowseFileOpener = _open_file,
 ) -> GenomeKind | None:
     if not stat.S_ISREG(info.st_mode) or _disallowed_link(
         info, cloud_reparse=cloud_reparse
@@ -301,7 +314,7 @@ def _file_kind(
         return _kind(Path(parts[-1]), allow_read=False)
 
     def read_head(path: Path) -> bytes:
-        with _open_file(
+        with open_file(
             directory, root, parts, info, cloud_reparse=cloud_reparse
         ) as stream:
             return stream.read(_SAMPLE)
@@ -475,7 +488,12 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
 
 @without_dataless_materialization()
 def browse(
-    guard: PathGuard, root_id: str, relative: str, *, all_files: bool = False
+    guard: PathGuard,
+    root_id: str,
+    relative: str,
+    *,
+    all_files: bool = False,
+    open_file: BrowseFileOpener = _open_file,
 ) -> LibraryBrowse:
     if not root_id:
         if relative:
@@ -545,10 +563,11 @@ def browse(
                             child,
                             info,
                             cloud_reparse=item_cloud_reparse,
+                            open_file=open_file,
                         )
                         if kind is None:
                             continue
-                        with _open_file(
+                        with open_file(
                             directory,
                             root,
                             child,

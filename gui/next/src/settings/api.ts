@@ -153,10 +153,32 @@ export function saveUIPreference(ui: DesktopSettings["ui"]) {
   return write;
 }
 
-export async function pickFolder(title: string, defaultPath?: string, newRoot = false, signal?: AbortSignal) {
+export async function pickFolder(title: string, defaultPath?: string) {
+  return (await requestFolderPick(title, defaultPath, false))?.path;
+}
+
+export type AllowedFolderPick = { folder: string; confirmedCanonicalPath: string };
+
+export async function pickAllowedFolder(
+  title: string,
+  defaultPath?: string,
+  signal?: AbortSignal
+): Promise<AllowedFolderPick | undefined> {
+  const picked = await requestFolderPick(title, defaultPath, true, signal);
+  if (!picked?.path) return;
+  if (!picked.canonicalPath) throw new Error("Folder to confirm is missing");
+  return { folder: picked.path, confirmedCanonicalPath: picked.canonicalPath };
+}
+
+async function requestFolderPick(
+  title: string,
+  defaultPath: string | undefined,
+  newRoot: boolean,
+  signal?: AbortSignal
+) {
   const body = { kind: "directory", title, defaultPath, ...(newRoot ? { newRoot } : {}) };
   const result = await desktop<PathPickResponse>("path/pick", body, signal);
-  if (!result.picker) return result.cancelled ? undefined : result.path;
+  if (!result.picker) return result.cancelled ? undefined : result;
   const selection = await openBrowserPathPicker(result.picker, {
     title,
     text: (key) => message(`app.${key}`),
@@ -165,7 +187,8 @@ export async function pickFolder(title: string, defaultPath?: string, newRoot = 
     signal,
   });
   if (!selection || signal?.aborted) return;
-  return (await desktop<PathPickResponse>("path/pick", { ...body, selection }, signal)).path;
+  const picked = await desktop<PathPickResponse>("path/pick", { ...body, selection }, signal);
+  return picked.cancelled ? undefined : picked;
 }
 
 export async function candidatePlacement(candidate: string, revision?: string) {

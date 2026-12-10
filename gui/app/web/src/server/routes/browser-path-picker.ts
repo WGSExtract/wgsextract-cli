@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { HttpError } from "../errors.js";
-import { resolveNextLocalPath } from "../next-local-path.js";
+import { hasUnsafeLocalPathComponents, resolveNextLocalPath } from "../next-local-path.js";
 import type { PathPickerKind } from "../path-picker.js";
 import { isLocalDesktopRequest } from "../request-guard.js";
 import { localAbsolute } from "./next-job-results.js";
@@ -33,9 +33,9 @@ export async function selectedBrowsePath(context: RequestHandlerContext, selecti
 
 /** No directory listing in bundles without a job server, or when adding a new explicit root. */
 export async function typedPickerPath(value: string, kind: PathPickerKind) {
-    const selected = resolveNextLocalPath(value.trim());
-    if (!localAbsolute(selected) || selected.split(/[\\/]/).includes("..") ||
-        (process.platform === "win32" && selected.slice(2).includes(":"))) {
+    if (hasUnsafeLocalPathComponents(value)) throw new HttpError(400, "Enter an absolute local path.");
+    const selected = resolveNextLocalPath(value);
+    if (!localAbsolute(selected)) {
         throw new HttpError(400, "Enter an absolute local path.");
     }
     const info = await stat(selected).catch(() => undefined);

@@ -1171,9 +1171,15 @@
               ]
             },
             {
-              "const": "directory"
+              "enum": [
+                "directory",
+                "file"
+              ]
             }
           ]
+        },
+        "size_bytes": {
+          "type": "integer"
         },
         "file_version": {
           "type": "string",

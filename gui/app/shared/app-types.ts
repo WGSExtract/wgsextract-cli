@@ -220,6 +220,7 @@ export interface PathPickResponse {
     cancelled?: boolean;
     path?: string;
     paths?: string[];
+    canonicalPath?: string;
 }
 
 export interface FileStateResponse {
