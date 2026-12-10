@@ -475,9 +475,15 @@ class ReferenceLibrary:
             if fact.confidence == "high":
                 self._confirmed_input_build = build
         elif header_target:
-            build, method, confidence = self._build_from_header(
-                header_target, is_vcf, header, probe=self._probe is not None
-            )
+            # With no sample input, the header probe opens the explicit reference.
+            with (
+                online_only.reference_read(header_target)
+                if sample is None and header is None
+                else nullcontext()
+            ):
+                build, method, confidence = self._build_from_header(
+                    header_target, is_vcf, header, probe=self._probe is not None
+                )
             if confidence == "high":
                 self._confirmed_input_build = build
             if self._probe is not None and is_vcf and not build:

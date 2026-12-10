@@ -15,7 +15,7 @@ from wgsextract_cli.commands.registry import (
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.network_options import NETWORK_MODES
-from wgsextract_cli.core.paths import ONLINE_ONLY_APPROVAL_FLAG, expand_path
+from wgsextract_cli.core.paths import ONLINE_ONLY_APPROVAL_FLAG
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
@@ -754,11 +754,14 @@ def add_shared_arguments(
 
 
 def _online_only_approval_path(value: str) -> str:
-    if ".." in Path(expand_path(value)).parts:
-        raise argparse.ArgumentTypeError(
-            "approval paths must not contain '..' components"
-        )
-    return value
+    from wgsextract_cli.core.online_only import reference_approval_path
+    from wgsextract_cli.core.paths import expand_path
+    from wgsextract_cli.core.utils import UsageError
+
+    try:
+        return str(reference_approval_path(expand_path(value)))
+    except UsageError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def _thread_count_arg(value: str) -> int | None:

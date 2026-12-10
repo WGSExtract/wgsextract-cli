@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import online_only
 from .atomic_output import publish_output_set
 from .bgzf import is_bgzf
 from .operation_signals import checkpoint
@@ -16,7 +17,10 @@ def build_fasta_indexes(
     source: PathInput, *, run: Callable[[list[str]], bool] | None = None
 ) -> bool:
     source = Path(source)
-    with TemporaryDirectory(dir=source.parent, prefix=".wgse_faidx_") as folder:
+    with (
+        online_only.reference_read(source),
+        TemporaryDirectory(dir=source.parent, prefix=".wgse_faidx_") as folder,
+    ):
         fai = Path(folder, "genome.fai")
         command = ["samtools", "faidx", "--fai-idx", str(fai)]
         outputs = {fai: append_suffix(source, ".fai")}

@@ -293,7 +293,7 @@ def online_only_input_entries(
 
     def record(field_name: str, candidate: Path) -> None:
         if references_only:
-            candidate = Path(expand_path(candidate))
+            candidate = online_only.reference_approval_path(candidate)
         key = absolute_path(candidate)
         if key in seen:
             return

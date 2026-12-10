@@ -94,7 +94,7 @@ def run_index(params: RefIndexParams) -> None:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
     verify_paths_exist({"--ref": ref})
-    with reference_work_lock(Path(ref)):
+    with online_only.reference_read(ref), reference_work_lock(Path(ref)):
         _index_reference(ref, aligner, bool(params.download))
 
 

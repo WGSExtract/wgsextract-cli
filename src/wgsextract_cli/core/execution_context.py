@@ -20,6 +20,7 @@ import contextvars
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core._context_state import ConfigState, execution
@@ -83,13 +84,22 @@ def online_only_key(path: PathInput) -> str:
     return os.path.normcase(os.fspath(absolute_path(expand_path(path))))
 
 
+def has_online_only_approval(path: PathInput) -> bool:
+    """Match CLI approvals only for paths without ambiguous parent components."""
+    context = current()
+    if context.cli_run and not context.server_job:
+        path = Path(path).absolute()
+        if ".." in path.parts:
+            # Discovery can see a candidate that admission never validated.
+            return False
+    return online_only_key(path) in context.approved_online_only
+
+
 def is_unapproved_online_only(path: PathInput) -> bool:
     """True when ``path`` is an online-only file that this operation's
     admission did not disclose and the user did not approve: reading it would
     download it. Reference discovery must skip such files."""
-    return is_cloud_offline_path(path) and (
-        online_only_key(path) not in current().approved_online_only
-    )
+    return is_cloud_offline_path(path) and not has_online_only_approval(path)
 
 
 @contextlib.contextmanager

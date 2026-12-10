@@ -2,6 +2,7 @@
 
 import gzip
 import json
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,15 @@ from wgsextract_cli.cli import online_only as cli_online_only
 from wgsextract_cli.commands.ref.core_commands import run_verify
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
-from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
+from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
+    read_fai_lengths,
+    sequence_dictionary,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.run_log import tool_hook
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server import job_paths
 from wgsextract_cli.server.online_only_approval import approval_keys
@@ -57,6 +64,94 @@ def test_allow_online_only_rejects_parent_components(
     error = capsys.readouterr().err
     assert "--allow-online-only" in error
     assert "must not contain '..' components" in error
+
+
+def test_reference_approval_cannot_cross_a_symlink_with_parent_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    subdir = tmp_path / "cloud" / "subdir"
+    subdir.mkdir(parents=True)
+    link = refs / "link"
+    try:
+        link.symlink_to(subdir, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"Directory symlinks are unavailable: {error}")
+    approved, cloud = refs / "ref.fa", subdir.parent / "ref.fa"
+    approved_index, cloud_index = Path(f"{approved}.fai"), Path(f"{cloud}.fai")
+    for fasta in (approved, cloud):
+        fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    for index in (approved_index, cloud_index):
+        index.write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    _offline(monkeypatch, approved, cloud, approved_index, cloud_index)
+    alias = link / ".." / "ref.fa"
+
+    with execution_context.bound(
+        cli_run=True,
+        approved_online_only=frozenset(
+            map(execution_context.online_only_key, (approved, approved_index))
+        ),
+    ):
+        with pytest.raises(UsageError, match="must not contain"):
+            cli_online_only.check_reference_inputs(RefVerifyParams(ref=alias))
+        with (
+            pytest.raises(UsageError, match="must not contain"),
+            online_only.reference_read(alias),
+        ):
+            pytest.fail(
+                "Approval of refs/ref.fa must not authorize reading through link/.."
+            )
+        assert read_fai_lengths(approved) == {"chr1": 4}
+        assert read_fai_lengths(alias) == {}
+
+
+def _forbid_tool_read(fasta: Path) -> Callable[[Sequence[str]], None]:
+    def check(argv: Sequence[str]) -> None:
+        if str(fasta) in argv[1:]:
+            pytest.fail(f"Unexpected subprocess read of online-only FASTA: {argv}")
+
+    return check
+
+
+@needs_tools("samtools")
+def test_reference_library_guards_explicit_fasta_before_header_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    with monkeypatch.context() as admission:
+        _offline(admission)  # Simulate cloud-aware admission while the FASTA is local.
+        cli_online_only.check_reference_inputs(RefVerifyParams(ref=fasta))
+    _offline(monkeypatch, fasta)
+
+    with (
+        execution_context.bound(cli_run=True),
+        tool_hook(_forbid_tool_read(fasta)),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"),
+    ):
+        ReferenceLibrary(fasta)
+
+
+@pytest.mark.parametrize("read_fasta", [sequence_dictionary, build_fasta_indexes])
+@needs_tools("samtools")
+def test_samtools_reference_helpers_refuse_unapproved_fasta(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read_fasta: Callable[[Path], object],
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+
+    with (
+        execution_context.bound(cli_run=True),
+        tool_hook(_forbid_tool_read(fasta)),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"),
+    ):
+        read_fasta(fasta)
+    assert not attempts
 
 
 @needs_tools("samtools")

@@ -187,10 +187,12 @@ def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     dict_path = Path(reference_dict_path(fasta))
     try:
         if dict_path.is_file():
-            text = dict_path.read_text(encoding="utf-8")
+            with online_only.reference_read(dict_path):
+                text = dict_path.read_text(encoding="utf-8")
         else:
-            cmd = ["samtools", "dict", fspath(fasta)]
-            text = run_command(cmd, capture_output=True).stdout
+            with online_only.reference_read(fasta):
+                cmd = ["samtools", "dict", fspath(fasta)]
+                text = run_command(cmd, capture_output=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return header_sequences(text) or None

@@ -16,10 +16,10 @@ from .dataless_io import (
 from .paths import (
     ONLINE_ONLY_APPROVAL_FLAG,
     PathInput,
-    absolute_path,
     dataless_read_refused,
     is_cloud_offline_path,
 )
+from .utils import UsageError
 
 _LOCAL_READS_ONLY: ContextVar[bool] = ContextVar("local_reads_only", default=False)
 
@@ -47,11 +47,22 @@ def guards_reference_reads() -> bool:
     return context.cli_run or context.server_job
 
 
+def reference_approval_path(path: PathInput) -> Path:
+    """Use the same path spelling for CLI discovery, approval and reads."""
+    absolute = Path(path).absolute()
+    if ".." in absolute.parts:
+        raise UsageError(
+            f"Reference paths must not contain '..' components: {absolute}. "
+            "Use a path to the intended file without '..'."
+        )
+    return absolute
+
+
 def refuse_cli_reference_reads(paths: Iterable[PathInput]) -> None:
     """Report the exact paths that still need approval, once each."""
     unapproved = {
-        execution_context.online_only_key(path): absolute_path(path)
-        for path in paths
+        execution_context.online_only_key(path): path
+        for path in map(reference_approval_path, paths)
         if execution_context.is_unapproved_online_only(path)
     }
     if unapproved:
@@ -73,24 +84,25 @@ def reference_read(path: PathInput) -> Iterator[None]:
     """Guard reference content reads in CLI runs, server jobs and planning."""
     planning = _LOCAL_READS_ONLY.get()
     context = execution_context.current()
+    if context.cli_run:
+        path = reference_approval_path(path)
     if not planning:
         if not (context.cli_run or context.server_job):
             yield
             return
-        if execution_context.online_only_key(path) in context.approved_online_only:
+        if execution_context.has_online_only_approval(path):
             with with_dataless_materialization():
                 yield
             return
     flag = ONLINE_ONLY_APPROVAL_FLAG if context.cli_run and not planning else None
-    reported_path = absolute_path(path) if flag else path
     with without_dataless_materialization():
         if is_cloud_offline_path(path):
-            raise OnlineOnlyError(reported_path, approval_flag=flag)
+            raise OnlineOnlyError(path, approval_flag=flag)
         try:
             yield
         except OSError as error:
             if dataless_read_refused(error):
-                raise OnlineOnlyError(reported_path, approval_flag=flag) from error
+                raise OnlineOnlyError(path, approval_flag=flag) from error
             raise
 
 

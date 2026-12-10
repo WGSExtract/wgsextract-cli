@@ -51,8 +51,10 @@ The CLI refuses to open online-only reference files or their sidecars on macOS
 and Windows without approval. Make the named files available on this device
 first, or pass `--allow-online-only PATH` once for each file you want to let the
 cloud provider download during that run. On macOS, pass the path exactly as
-listed in the refusal. A folder or a FASTA approval does not also approve the
-files in the folder or the FASTA's indexes and checksum receipt. This does
+listed in the refusal. Use reference and approval paths without `..` components:
+those components can point at a different file when a folder is a symbolic link.
+A folder or a FASTA approval does not also approve the files in the folder or
+the FASTA's indexes and checksum receipt. This does
 not change how the CLI handles ordinary sample inputs you select, or approve
 separate downloads from a public reference site.
 
