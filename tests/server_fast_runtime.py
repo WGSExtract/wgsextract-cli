@@ -382,19 +382,31 @@ class _ZygoteProcess:
         self._status_r: int | None = status_r
         self._buf = b""
         self._lock = threading.Lock()
+        self._waiters = 0
 
-    def _read_exit(self, timeout: float | None) -> int | None:
+    def _maybe_close_status_locked(self) -> None:
+        if (
+            self.returncode is not None
+            and self._waiters == 0
+            and self._status_r is not None
+        ):
+            fd = self._status_r
+            self._status_r = None
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def _try_read_exit_locked(self) -> int | None:
         if self.returncode is not None:
+            self._maybe_close_status_locked()
             return self.returncode
         fd = self._status_r
         if fd is None:
             return self.returncode
-        deadline = None if timeout is None else time.monotonic() + timeout
         while b"\n" not in self._buf:
-            remaining = (
-                None if deadline is None else max(0.0, deadline - time.monotonic())
-            )
-            ready, _, _ = select.select([fd], [], [], remaining)
+            try:
+                ready, _, _ = select.select([fd], [], [], 0.0)
+            except InterruptedError:
+                continue
             if not ready:
                 return None
             chunk = os.read(fd, 64)
@@ -403,21 +415,36 @@ class _ZygoteProcess:
             self._buf += chunk
         line = self._buf.split(b"\n", 1)[0].strip()
         self.returncode = int(line) if line else -1
-        with contextlib.suppress(OSError):
-            os.close(fd)
-        self._status_r = None
+        self._maybe_close_status_locked()
         return self.returncode
 
     def poll(self) -> int | None:
         with self._lock:
-            return self._read_exit(0.0)
+            return self._try_read_exit_locked()
 
     def wait(self, timeout: float | None = None) -> int:
-        with self._lock:
-            code = self._read_exit(timeout)
-            if code is None:
-                raise subprocess.TimeoutExpired(self.args, timeout or 0.0)
-            return code
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            with self._lock:
+                code = self._try_read_exit_locked()
+                if code is not None:
+                    return code
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise subprocess.TimeoutExpired(self.args, timeout or 0.0)
+                fd = self._status_r
+                if fd is None:
+                    assert self.returncode is not None
+                    return self.returncode
+                self._waiters += 1
+            try:
+                select.select([fd], [], [], remaining)
+            except InterruptedError:
+                pass
+            finally:
+                with self._lock:
+                    self._waiters -= 1
+                    self._maybe_close_status_locked()
 
     def send_signal(self, sig: int) -> None:
         if self.poll() is None:
@@ -934,8 +961,24 @@ class _JsonLineWriter(io.StringIO):
         pass
 
 
-def _cleanup_mcp_state_dir(state_dir: Path, thread: threading.Thread) -> None:
-    if not thread.is_alive():
+def _mcp_shutdown_complete(
+    thread: threading.Thread,
+    closed_event: threading.Event,
+    server: McpServer,
+) -> bool:
+    if thread.is_alive() or not closed_event.is_set():
+        return False
+    with server._calls_lock:
+        return not any(call_thread.is_alive() for call_thread in server._threads)
+
+
+def _cleanup_mcp_state_dir(
+    state_dir: Path,
+    thread: threading.Thread,
+    closed_event: threading.Event,
+    server: McpServer,
+) -> None:
+    if _mcp_shutdown_complete(thread, closed_event, server):
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
@@ -977,7 +1020,12 @@ class InProcessMcp:
         )
         self._thread = threading.Thread(target=self._run_server, daemon=True)
         self._finalizer = weakref.finalize(
-            self, _cleanup_mcp_state_dir, self._state_dir, self._thread
+            self,
+            _cleanup_mcp_state_dir,
+            self._state_dir,
+            self._thread,
+            self._manager._shutdown._closed,
+            self._server,
         )
         self._thread.start()
         self.next_id = 0
@@ -1016,12 +1064,35 @@ class InProcessMcp:
         return reply.get("result") or reply
 
     def close(self, timeout: float = 60.0) -> int:
+        deadline = time.monotonic() + timeout
         self._in_stream.finish()
-        self._thread.join(timeout=timeout)
+
+        remaining = max(0.0, deadline - time.monotonic())
+        self._thread.join(timeout=remaining)
         if self._thread.is_alive():
             raise TimeoutError(
                 f"InProcessMcp server thread did not stop within {timeout}s"
             )
+
+        if not self._manager._shutdown.requested.is_set():
+            self._manager.begin_shutdown()
+        closed_event = self._manager._shutdown._closed
+        remaining = max(0.0, deadline - time.monotonic())
+        if not closed_event.wait(timeout=remaining):
+            raise TimeoutError(
+                f"InProcessMcp manager shutdown did not finish within {timeout}s"
+            )
+
+        with self._server._calls_lock:
+            call_threads = tuple(self._server._threads)
+        for call_thread in call_threads:
+            remaining = max(0.0, deadline - time.monotonic())
+            call_thread.join(timeout=remaining)
+            if call_thread.is_alive():
+                raise TimeoutError(
+                    f"InProcessMcp tool call thread did not stop within {timeout}s"
+                )
+
         self._finalizer.detach()
         shutil.rmtree(self._state_dir, ignore_errors=True)
         if self._serve_error is not None:
