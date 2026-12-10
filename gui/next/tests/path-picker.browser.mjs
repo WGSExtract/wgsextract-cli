@@ -39,18 +39,13 @@ async function listen(t, handler) {
 const apiToken = "browser-picker-fixture-token-not-secret";
 const outputName = "fixture.html";
 const pickedManifest = "manifest.json";
+const alternateManifest = "Manifest.json";
 const connectionConfig = "config.toml";
 const rootName = "picker-fixtures";
 const jobId = "saved-qc";
 const fullLog = "Complete job log\nSecond line\n";
 
 async function pickerPage(t) {
-  // Use the browser server without a launcher endpoint, exercising the same branch on macOS CI.
-  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
-  if (process.platform === "darwin") {
-    Object.defineProperty(process, "platform", { ...descriptor, value: "linux" });
-    t.after(() => Object.defineProperty(process, "platform", descriptor));
-  }
   const temp = await mkdtemp(path.join(tmpdir(), "wgse-browser-picker-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   for (const [key, value] of Object.entries(dataEnvironment(temp))) {
@@ -110,7 +105,7 @@ async function pickerPage(t) {
       return send({
         entries:
           url.searchParams.get("files") === "all"
-            ? [pickedManifest, connectionConfig, outputName].map((name) => entry(name))
+            ? [pickedManifest, alternateManifest, connectionConfig, outputName].map((name) => entry(name))
             : [],
         truncated: false,
       });
@@ -141,6 +136,7 @@ async function pickerPage(t) {
     webRoot: path.join(app, "web"),
     jobServer: { address: async () => address, activeAddress: () => address },
     nativePicker: takeNativePickerEndpoint(apiToken, {}),
+    macPickerAvailable: false,
     dynamicActions: new Map(),
     localizedBundleLoader: { load },
     remoteViewerConfigFile: path.join(temp, "viewer", "config.toml"),
@@ -165,8 +161,11 @@ test("#2603: Classic loads a bundle chosen from the browser picker", { timeout: 
   await page.getByRole("button", { name: "Load Bundle...", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Choose Bundle" });
   await picker.getByRole("button", { name: rootName }).click();
+  const manifest = picker.getByRole("button", { name: pickedManifest, exact: true });
+  await manifest.waitFor();
+  assert.equal(await picker.getByRole("button", { name: alternateManifest, exact: true }).count(), 0);
   const loaded = page.waitForResponse((response) => response.url().endsWith("/api/bundle/load") && response.ok());
-  await picker.getByRole("button", { name: pickedManifest }).click();
+  await manifest.click();
   await loaded;
   assert.deepEqual(bundleLoads, [path.join(fixture, pickedManifest)]);
 });

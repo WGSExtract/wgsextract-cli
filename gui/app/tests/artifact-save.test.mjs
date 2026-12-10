@@ -30,16 +30,16 @@ test("#2603: saveArtifact refuses a parent replaced between the destination chec
   assert.deepEqual(await readdir(moved), []);
 });
 
+const unsupportedLink = () => Object.assign(new Error("Hard links are not supported"), { code: "ENOTSUP" });
 
 test("#2603: saveArtifact publishes without hard links and refuses an occupied final path", async (t) => {
   const temp = await mkdtemp(path.join(tmpdir(), "wgse-save-no-links-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const folder = await realpath(temp);
   const signal = AbortSignal.timeout(5_000);
-  const unsupported = () => Object.assign(new Error("Hard links are not supported"), { code: "ENOTSUP" });
   const destination = path.join(folder, "artifact.html");
   await saveArtifact(destination, Readable.from(["complete new file"]), signal, true, {
-    publishLink: async () => { throw unsupported(); },
+    publishLink: async () => { throw unsupportedLink(); },
   });
   assert.equal(await readFile(destination, "utf8"), "complete new file");
 
@@ -47,9 +47,46 @@ test("#2603: saveArtifact publishes without hard links and refuses an occupied f
   await assert.rejects(saveArtifact(occupied, Readable.from(["must not overwrite"]), signal, true, {
     publishLink: async () => {
       await writeFile(occupied, "original file");
-      throw unsupported();
+      throw unsupportedLink();
     },
   }), { status: 409, code: "save_destination_exists" });
   assert.equal(await readFile(occupied, "utf8"), "original file");
   assert.deepEqual((await readdir(folder)).sort(), ["artifact.html", "occupied.html"]);
+});
+
+test("#2603: saveArtifact publishes one concurrent save to the same path and recovers after the conflict", { timeout: 5_000 }, async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "wgse-save-concurrent-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const folder = await realpath(temp);
+  const destination = path.join(folder, "artifact.html");
+  const signal = AbortSignal.timeout(5_000);
+  const publishing = Promise.withResolvers();
+  const competitorCheckedDestination = Promise.withResolvers();
+  const publishLink = async () => { throw unsupportedLink(); };
+  const first = saveArtifact(destination, Readable.from(["first copy"]), signal, true, {
+    publishLink: async () => {
+      publishing.resolve();
+      await competitorCheckedDestination.promise;
+      await publishLink();
+    },
+  });
+  // Let both saves pass the initial absence check before either publishes.
+  const second = Promise.race([publishing.promise, first]).then(() => saveArtifact(
+    destination, Readable.from(["second copy"]), signal, true, {
+      beforeOpen: async () => competitorCheckedDestination.resolve(),
+      publishLink,
+    },
+  )).finally(competitorCheckedDestination.resolve);
+
+  const [winner, loser] = await Promise.allSettled([first, second]);
+  assert.equal(winner.status, "fulfilled");
+  assert.equal(loser.status, "rejected");
+  assert.equal(loser.reason.status, 409);
+  assert.equal(loser.reason.code, "save_destination_exists");
+  assert.equal(await readFile(destination, "utf8"), "first copy");
+
+  const later = path.join(folder, "later.html");
+  await saveArtifact(later, Readable.from(["later copy"]), signal, true, { publishLink });
+  assert.equal(await readFile(later, "utf8"), "later copy");
+  assert.deepEqual((await readdir(folder)).sort(), ["artifact.html", "later.html"]);
 });

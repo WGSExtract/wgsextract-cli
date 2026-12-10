@@ -4505,10 +4505,7 @@ test("#2301: the health task acknowledgement defaults to false, persists once vi
 });
 
 test("#2603: manual bundle picking validates raw paths and takes explicit local input", async (t) => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
-  t.after(() => Object.defineProperty(process, "platform", platform));
-  const { baseURL, tempRoot } = await withTestServer(t);
+  const { baseURL, tempRoot } = await withTestServer(t, { macPickerAvailable: false });
   const pick = (body) => apiFetch(baseURL, "/api/path/pick", { body });
   assert.deepEqual(await (await pick({ kind: "file" })).json(), { kind: "file", picker: "manual" });
   const selected = path.join(tempRoot, "manifest.json");
@@ -4536,29 +4533,43 @@ test("#2603: raw Windows picker paths reject aliases before normalization", () =
   assert.equal(hasUnsafeLocalPathComponents("C:/Lab/Genomes", "win32"), false);
 });
 
-test("#2603: scoped bundle picks are rejected after the browse root is removed", async (t) => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
-  t.after(() => Object.defineProperty(process, "platform", platform));
+test("#2603: scoped bundle picks require the literal manifest.json and a current browse root", async (t) => {
   let roots;
   let root;
+  let alternatePath = "Manifest.json";
   const address = await mockJobServer(t, (request, response) => {
     response.setHeader("content-type", "application/json");
     if (request.url === "/v1") return response.end(JSON.stringify({ allowed_paths: roots }));
-    if (new URL(request.url, "http://localhost").pathname !== "/v1/browse") return response.writeHead(404).end();
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname !== "/v1/browse") return response.writeHead(404).end();
     if (!roots.length) return response.writeHead(403).end("{}");
-    return response.end(JSON.stringify({ entries: [{ root, path: "manifest.json", name: "manifest.json", kind: "file" }], truncated: false }));
+    const entries = ["manifest.json", alternatePath]
+      .filter((file) => path.posix.dirname(file) === (url.searchParams.get("path") || "."))
+      .map((file) => ({ root, path: file, name: path.posix.basename(file), kind: "file" }));
+    return response.end(JSON.stringify({ entries, truncated: false }));
   });
   const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    macPickerAvailable: false,
     manifest: keepAwakeSettingsManifest(),
     jobServer: { address: async () => address, activeAddress: () => address },
   });
   const folder = await realpath(tempRoot);
   const selected = path.join(folder, "manifest.json");
   await writeFile(selected, "{}");
+  await writeFile(path.join(folder, alternatePath), '{"id":"alternate"}', { flag: "wx" }).catch(async (error) => {
+    if (error.code !== "EEXIST") throw error;
+    // Keep distinct files on filesystems that fold case.
+    await mkdir(path.join(folder, "alternate"));
+    alternatePath = "alternate/Manifest.json";
+    await writeFile(path.join(folder, alternatePath), '{"id":"alternate"}');
+  });
   roots = [folder];
   root = createHash("sha256").update(folder).digest("hex");
-  const picked = await apiFetch(baseURL, "/api/path/pick", { body: { kind: "bundle", selection: { root, path: "manifest.json" } } });
+  const pick = (file) => apiFetch(baseURL, "/api/path/pick", { body: { kind: "bundle", selection: { root, path: file } } });
+  const alternate = await pick(alternatePath);
+  assert.equal(alternate.status, 400);
+  assert.equal((await alternate.json()).error, "Choose a bundle manifest or archive.");
+  const picked = await pick("manifest.json");
   assert.equal(picked.status, 200);
   assert.equal((await picked.json()).path, selected);
 
@@ -4569,10 +4580,8 @@ test("#2603: scoped bundle picks are rejected after the browse root is removed",
 });
 
 test("#2603: Allow Folder returns the canonical target and rejects a retargeted alias", async (t) => {
-  const platform = Object.getOwnPropertyDescriptor(process, "platform");
-  if (process.platform === "darwin") Object.defineProperty(process, "platform", { ...platform, value: "linux" });
-  t.after(() => Object.defineProperty(process, "platform", platform));
   const { baseURL, tempRoot } = await withTestServer(t, {
+    macPickerAvailable: false,
     manifest: keepAwakeSettingsManifest(), jobServer: { activeAddress: () => undefined, stop: () => {} },
   });
   const config = path.join(tempRoot, "config.toml");

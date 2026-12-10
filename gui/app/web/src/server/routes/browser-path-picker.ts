@@ -14,6 +14,7 @@ export function browserPathOptions(context: RequestHandlerContext, request: Inco
     return {
         nativePicker: localDesktop ? context.nativePicker : undefined,
         localDesktop,
+        macPickerAvailable: context.macPickerAvailable,
         manualOnly: newRoot || !context.jobServer || context.manifest.id !== "wgs-extract",
     };
 }

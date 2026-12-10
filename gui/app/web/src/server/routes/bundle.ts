@@ -54,12 +54,12 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
                         }
                     }
                     const selected = paths.join("\n");
-                    if (kind === "bundle" && !isBundleFile(selected)) throw new HttpError(400, "Choose a bundle manifest or archive.");
+                    if (kind === "bundle" && !isBundleFile(selected, bundlePick.mode)) throw new HttpError(400, "Choose a bundle manifest or archive.");
                     return { kind, path: selected, cancelled: false as const, ...(body.multiple === true ? { paths } : {}) };
                 }, request);
             if ("picker" in result || result.cancelled) return result;
             if (newRoot) return { ...result, canonicalPath: await canonicalAllowedFolder(result.path) };
-            if ((bundlePick.mode === "native" && result.kind === "directory") || (result.kind === "bundle" && isBundleFile(result.path))) {
+            if ((bundlePick.mode === "native" && result.kind === "directory") || (result.kind === "bundle" && isBundleFile(result.path, bundlePick.mode))) {
                 pickedBundlePaths.set(result.path, bundlePick);
                 for (const stale of [...pickedBundlePaths.keys()].slice(0, -maxRememberedPicks)) {
                     pickedBundlePaths.delete(stale);
@@ -84,8 +84,10 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
     };
 }
 
-function isBundleFile(file: string) {
-    return path.basename(file).toLowerCase() === "manifest.json" || bundleArchiveFormat(file) !== null;
+function isBundleFile(file: string, mode: BundlePick["mode"]) {
+    const name = path.basename(file);
+    // The loader opens the literal manifest.json, which must be the file checked by the browse guard.
+    return (mode === "scoped" ? name : name.toLowerCase()) === "manifest.json" || bundleArchiveFormat(file) !== null;
 }
 
 /** Captures the active bundle context before async reads and rejects with 409 if a switch starts or completes. */

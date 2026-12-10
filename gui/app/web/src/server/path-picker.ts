@@ -23,6 +23,7 @@ export interface PathPickerOptions {
     bundleRoot?: string;
     nativePicker?: NativePickerEndpoint | undefined;
     localDesktop?: boolean;
+    macPickerAvailable?: boolean | undefined;
     manualOnly?: boolean;
 }
 
@@ -101,7 +102,7 @@ export function hasLocalMacPicker(localDesktop = false, hostPlatform = process.p
 }
 
 export function browserPicker(options: PathPickerOptions): PathPickerOffer["picker"] | undefined {
-    if (options.nativePicker || hasLocalMacPicker(options.localDesktop)) return;
+    if (options.nativePicker || (options.localDesktop && (options.macPickerAvailable ?? hasLocalMacPicker(true)))) return;
     return options.manualOnly ? "manual" : "browse";
 }
 
