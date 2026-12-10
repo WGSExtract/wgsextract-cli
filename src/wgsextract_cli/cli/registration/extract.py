@@ -82,7 +82,7 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "extract hirisplex-s": _n(SECONDS, optional="bcftools samtools"),
+    "extract hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),
     "extract mito-fasta": _n(MINUTES, *_CALL, optional="sambamba"),
     "extract mito-vcf": _n(MINUTES, *_CALL, optional="sambamba"),
     "extract mt-bam": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
