@@ -23,13 +23,15 @@ export type BundleState = {
     iconSet: "emoji" | "platform";
     colorTheme: "light" | "dark" | "system";
     useNamesInLinks: boolean;
+    /** The New UI shows health and medicine tasks once this is acknowledged. */
+    healthTasksAcknowledged: boolean;
     webUIFont: "sfPro" | "system";
     uiMode: UIMode;
 };
 
 /** A partial state update; appearance values are normalized and setup runs are stored as given. */
 export type BundleStateUpdate = {
-    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
+    [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "useNamesInLinks" | "healthTasksAcknowledged" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory" | "dismissedJobIDs">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
     /** Saved Run history entries to remove (the Jobs list's Delete). */
@@ -39,6 +41,7 @@ export type BundleStateUpdate = {
     iconSet?: unknown;
     colorTheme?: unknown;
     useNamesInLinks?: unknown;
+    healthTasksAcknowledged?: unknown;
     webUIFont?: unknown;
     uiMode?: unknown;
 };
@@ -75,6 +78,7 @@ export function emptyBundleState(): BundleState {
         iconSet: "platform",
         colorTheme: "system",
         useNamesInLinks: true,
+        healthTasksAcknowledged: false,
         webUIFont: "system",
         uiMode: "basic",
     };
@@ -218,6 +222,7 @@ async function loadBundleStateFile(statePath: string, bundleRoot: string): Promi
         iconSet: normalizeIconSet(state.iconSet),
         colorTheme: normalizeColorTheme(state.colorTheme),
         useNamesInLinks: normalizeUseNamesInLinks(state.useNamesInLinks),
+        healthTasksAcknowledged: state.healthTasksAcknowledged === true,
         webUIFont: normalizeWebUIFont(state.webUIFont),
         uiMode: normalizeUIMode(state.uiMode),
     };
@@ -299,6 +304,7 @@ export async function saveBundleState(
                     useNamesInLinks: Object.hasOwn(partialState, "useNamesInLinks")
                         ? normalizeUseNamesInLinks(partialState.useNamesInLinks)
                         : current.useNamesInLinks,
+                    healthTasksAcknowledged: partialState.healthTasksAcknowledged === true || current.healthTasksAcknowledged,
                     webUIFont: Object.hasOwn(partialState, "webUIFont") ? normalizeWebUIFont(partialState.webUIFont) : current.webUIFont,
                     uiMode: Object.hasOwn(partialState, "uiMode") ? normalizeUIMode(partialState.uiMode) : current.uiMode,
                 };

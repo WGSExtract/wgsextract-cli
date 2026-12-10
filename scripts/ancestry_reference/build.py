@@ -26,9 +26,29 @@ Steps:
   Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
   Supply the local FASTA paths in the configuration file's
   ``[ancestry_reference.fasta]`` table (keys ``GRCh38``, ``GRCh37``, ``CHM13``).
+- ``regions --base FILE``: the regional view's file (regions.py): each named
+  region's allele frequencies over its training samples, aligned with the
+  base reference FILE (the package step's .npz) and pinned to its SHA-256.
+  Prints its SHA-256 for src/wgsextract_cli/core/ancestry_reference.py.
+- ``validate-regions``: leave-one-out and held-out fits against the regions,
+  written to ``regions-validation.json``.
+- ``regions-v2 --base FILE --regions-v1 FILE --aadr DIR --sgdp-metadata FILE``:
+  the wider regional view (regions.py). Keeps v1's regions with their
+  published frequencies and adds the ones the AADR Human Origins present-day
+  samples support, at the sites the two panels share, so the file names its
+  own rows into the base reference. ``--sgdp-metadata`` is needed for that
+  release's per-individual access gate.
+- ``validate-regions-v2 --regions-v2 FILE ...``: leave-one-out fits for the
+  new regions, written to ``regions-v2-validation.json``. Add ``--bootstrap``
+  for interval widths.
+- ``dense --phased DIR --sites FILE --regions-file FILE --config FILE``:
+  chromosome painting's chip reference (dense.py): each region's frequencies at
+  the chip templates' sites, from gnomAD's phased HGDP+1KG genotypes.
 
-The data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
-released by gnomAD without access restrictions under CC0 1.0.
+The base data are gnomAD v3.1 HGDP+1KG (Koenig et al. 2024, Genome Research),
+released by gnomAD without access restrictions under CC0 1.0. The v2 view also
+uses the AADR Human Origins release; which of its contributing studies the
+panel may use, and why, is recorded in ``docs/ancestry-regions-sources.md``.
 """
 
 from __future__ import annotations
@@ -158,22 +178,22 @@ def read_metadata(work: Path) -> dict[str, dict[str, str]]:
         return {row["s"]: row for row in csv.DictReader(f, delimiter="\t")}
 
 
-def prepare(work: Path) -> None:
-    plink = work / "plink"
-    meta = read_metadata(work)
+def split_samples(
+    work: Path, samples: list[str], meta: dict[str, dict[str, str]]
+) -> tuple[list[str], list[str], list[str]]:
+    """(kept, train, holdout) of ``samples``, as Koenig et al.'s PCA: no gnomAD
+    hard filter, unrelated, not a PCA outlier, with a genetic region; a seeded
+    tenth of each 1000 Genomes population held out for validation. The dense
+    step reuses it, so its frequencies come from the same training samples."""
     outliers = set(
         (work / "data" / "pca_outliers.txt").read_text(encoding="utf-8").split()
     )
     related = set(
         (work / "data" / "related_sample_ids.txt").read_text(encoding="utf-8").split()
     )
-    fam = [
-        line.split()[1]
-        for line in (plink / "hgdp1kg.fam").read_text(encoding="utf-8").splitlines()
-    ]
     kept = [
         s
-        for s in fam
+        for s in samples
         if s in meta
         and meta[s]["sample_filters.hard_filtered"] == "false"
         and s not in related
@@ -187,15 +207,26 @@ def prepare(work: Path) -> None:
     rng = random.Random(SEED)
     holdout: set[str] = set()
     for population in sorted(by_population):
-        samples = sorted(by_population[population])
-        holdout.update(rng.sample(samples, round(len(samples) * HOLDOUT_FRACTION)))
+        members = sorted(by_population[population])
+        holdout.update(rng.sample(members, round(len(members) * HOLDOUT_FRACTION)))
     holdout |= {s for s in FORCED_HOLDOUT if s in kept}
     train = [s for s in kept if s not in holdout]
+    return kept, train, sorted(holdout)
+
+
+def prepare(work: Path) -> None:
+    plink = work / "plink"
+    meta = read_metadata(work)
+    fam = [
+        line.split()[1]
+        for line in (plink / "hgdp1kg.fam").read_text(encoding="utf-8").splitlines()
+    ]
+    kept, train, holdout = split_samples(work, fam, meta)
     sets = work / "sets"
     sets.mkdir(exist_ok=True)
     for name, samples in (
         ("train", train),
-        ("holdout", sorted(holdout)),
+        ("holdout", holdout),
         ("all", kept),
     ):
         (sets / f"{name}.txt").write_text(
@@ -284,13 +315,42 @@ def reference_fastas(config: Path) -> dict[str, str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "step", choices=("fetch", "export", "prepare", "train", "package")
-    )
+        "step",
+        choices=(
+            "fetch", "export", "prepare", "train", "package", "regions",
+            "validate-regions", "regions-v2", "validate-regions-v2", "dense",
+        ),
+    )  # fmt: skip
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--k", type=int, nargs="+", default=[7, 12])
     parser.add_argument("--sets", nargs="+", default=["train", "all"])
     parser.add_argument("--config", type=Path, help="Local FASTA config for package")
+    parser.add_argument(
+        "--base", type=Path, help="The package step's .npz, for the regions step"
+    )
+    parser.add_argument(
+        "--regions-v1", type=Path, help="The published v1 regions .npz, for regions-v2"
+    )
+    parser.add_argument(
+        "--aadr", type=Path, help="Directory holding the AADR Human Origins release"
+    )
+    parser.add_argument(
+        "--sgdp-metadata", type=Path, help="SGDP_metadata.txt, for its access gate"
+    )
+    parser.add_argument(
+        "--regions-v2", type=Path, help="The regions-v2 step's .npz, to validate"
+    )
+    parser.add_argument(
+        "--bootstrap", type=int, default=0, help="Bootstrap replicates for intervals"
+    )
+    parser.add_argument("--phased", type=Path, help="Phased BCFs, for the dense step")
+    parser.add_argument(
+        "--sites", type=Path, help="All_SNPs_GRCh38_ref.tab.gz, for the dense step"
+    )
+    parser.add_argument(
+        "--regions-file", type=Path, help="The regions step's .npz, for the dense step"
+    )
     args = parser.parse_args()
     if args.step == "fetch":
         fetch(args.work)
@@ -300,6 +360,72 @@ def main() -> None:
         prepare(args.work)
     elif args.step == "train":
         train(args.work, args.k, args.threads, args.sets)
+    elif args.step == "regions":
+        if args.base is None or not args.base.is_file():
+            parser.error("regions requires --base with the package step's .npz")
+        from scripts.ancestry_reference.regions import build_regions
+
+        build_regions(args.work, args.base)
+    elif args.step == "regions-v2":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--regions-v1", args.regions_v1),
+                ("--aadr", args.aadr),
+                ("--sgdp-metadata", args.sgdp_metadata),
+            )
+            if value is None or not value.exists()
+        ]
+        if missing:
+            parser.error(f"regions-v2 requires {', '.join(missing)}")
+        from scripts.ancestry_reference.regions import build_regions_v2
+
+        build_regions_v2(
+            args.base, args.regions_v1, args.aadr, args.sgdp_metadata, args.work
+        )
+    elif args.step == "validate-regions-v2":
+        missing = [
+            flag
+            for flag, value in (
+                ("--base", args.base),
+                ("--regions-v2", args.regions_v2),
+                ("--aadr", args.aadr),
+                ("--sgdp-metadata", args.sgdp_metadata),
+            )
+            if value is None or not value.exists()
+        ]
+        if missing:
+            parser.error(f"validate-regions-v2 requires {', '.join(missing)}")
+        from scripts.ancestry_reference.regions import validate_regions_v2
+
+        validate_regions_v2(
+            args.regions_v2,
+            args.base,
+            args.aadr,
+            args.sgdp_metadata,
+            args.threads,
+            args.bootstrap,
+        )
+    elif args.step == "validate-regions":
+        from scripts.ancestry_reference.regions import validate_regions
+
+        validate_regions(args.work, args.threads)
+    elif args.step == "dense":
+        if None in (args.phased, args.sites, args.regions_file, args.config):
+            parser.error(
+                "dense requires --phased, --sites, --regions-file and --config"
+            )
+        from scripts.ancestry_reference.dense import build_dense
+
+        build_dense(
+            args.work,
+            args.phased,
+            args.sites,
+            args.regions_file,
+            reference_fastas(args.config),
+            args.threads,
+        )
     else:
         if args.config is None:
             parser.error(

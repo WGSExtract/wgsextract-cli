@@ -13,6 +13,8 @@ import pytest
 
 from scripts.ci_pr_metadata import main
 
+CI_POLICY = True
+
 HEAD = "b" * 40
 PR_EVENT = {"pull_request": {"number": 27, "head": {"sha": HEAD}}}
 QUEUE_EVENT = {
@@ -341,3 +343,44 @@ def test_2068_verbose_commit_ignores_scissors_and_git_comments(
         subprocess.check_output([*git, "log", "-1", "--format=%B"], text=True).strip()
         == "Record fixture"
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "title", "error"),
+    [
+        ("Correct file loading.\n\nFixes #17", "Fix loading", "start with (AI):"),
+        ("(AI): Correct file loading; see #17.", "Fix loading", "issue reference"),
+        ("(AI): Fixes #17\n\nGenerated with Claude Code", "Fix loading", "PR body"),
+        ("(AI): Fixes #17", "Generated with Codex", "PR title"),
+    ],
+)
+def test_pr_body_command_rejects_draft_bodies_the_ready_check_rejects(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    body: str,
+    title: str,
+    error: str,
+) -> None:
+    draft = tmp_path / "body.md"
+    draft.write_text(body, encoding="utf-8")
+    assert main(["pr-body", str(draft), "--title", title]) == 1
+    assert error in capsys.readouterr().err
+    assert run_pr(tmp_path, pr(body=body, title=title)) == 1
+
+
+def test_pr_body_command_checks_branch_commits_since_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    git = ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid"]
+    git += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run([*git, "commit", "-qm", "Base", "--allow-empty"], check=True)
+    draft = tmp_path / "body.md"
+    draft.write_text("(AI): Correct file loading.\n\nFixes #17\n", encoding="utf-8")
+    assert main(["pr-body", str(draft), "--base", "HEAD"]) == 0
+    credit = "Co-authored-by: Copilot <copilot@github.com>"
+    message = f"Prepare loader\n\n{credit}"
+    subprocess.run([*git, "commit", "-qm", message, "--allow-empty"], check=True)
+    assert main(["pr-body", str(draft), "--base", "HEAD~1"]) == 1
+    assert "line 3: remove AI-tool co-author" in capsys.readouterr().err

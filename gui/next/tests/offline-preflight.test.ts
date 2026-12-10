@@ -2,17 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GenomeFile, Library } from "../src/library.ts";
 import { activeToolDrafts } from "../src/tools/form-validation.ts";
-import { onlineOnlyInputs } from "../src/tools/offline-preflight.ts";
+import {
+  coveringOnlineOnlyConfirmation,
+  onlineOnlyConfirmation,
+  onlineOnlyInputs,
+} from "../src/tools/offline-preflight.ts";
 import type { InputSchema } from "../src/tools/schema.ts";
 
-const file = (name: string, extra: Partial<GenomeFile> = {}): GenomeFile => ({
+type LocatedGenomeFile = GenomeFile & { location: string };
+
+const file = (name: string, extra: Partial<GenomeFile> = {}): LocatedGenomeFile => ({
   id: name,
   name,
-  location: `/cloud/${name}`,
   tag: "FASTQ",
   status: "ready",
   size_gb: 1,
   ...extra,
+  location: extra.location ?? `/cloud/${name}`,
 });
 
 const alignSchema: InputSchema = {
@@ -38,7 +44,7 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
   const library: Library = { people: [{ id: "p1", name: "Alice", files: [r1, r2] }], unassigned: [], unlisted: [] };
 
   const pairedValues = activeToolDrafts({
-    drafts: { r1: r1.location!, r2: r2.location!, outdir: "/cloud/out" },
+    drafts: { r1: r1.location, r2: r2.location, outdir: "/cloud/out" },
     inactive: [],
     hasMate: true,
     paired: true,
@@ -56,7 +62,7 @@ test("#2223: onlineOnlyInputs detects online-only R2 mate when paired and ignore
   ]);
 
   const singleValues = activeToolDrafts({
-    drafts: { r1: r1.location!, r2: r2.location!, outdir: "/cloud/out" },
+    drafts: { r1: r1.location, r2: r2.location, outdir: "/cloud/out" },
     inactive: [],
     hasMate: true,
     paired: false,
@@ -85,7 +91,7 @@ test("#2223: onlineOnlyInputs detects online-only mother/father in TrioSources w
   assert.deepEqual(
     onlineOnlyInputs({
       schema: trioSchema,
-      values: { proband: proband.location!, mother: mother.location!, father: father.location! },
+      values: { proband: proband.location, mother: mother.location, father: father.location },
       library,
       multi: [],
     }),
@@ -107,7 +113,7 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
   assert.deepEqual(
     onlineOnlyInputs({
       schema: trioSchema,
-      values: { mother: mother.location! },
+      values: { mother: mother.location },
       library,
       multi: [],
       diagnostics: [
@@ -116,7 +122,7 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
           field: "mother",
           severity: "warning",
           message: "Make mother.vcf.gz available on this device first.",
-          path: mother.location!,
+          path: mother.location,
         },
         {
           code: "input_online_only",
@@ -132,4 +138,28 @@ test("#2223: onlineOnlyInputs incorporates preflight input_online_only diagnosti
       { id: "path:/external/local.bam.bai", name: "local.bam.bai" },
     ]
   );
+});
+
+test("#2411: coveringOnlineOnlyConfirmation binds the confirmation to the estimate digest the person saw", () => {
+  const bam = [{ id: "reads", name: "reads.bam" }];
+  const first = { online_only_digest: "a".repeat(64), online_only_references: ["manifest.json"] };
+  // A re-estimate swapped /one/manifest.json for /two/manifest.json: same names, new digest.
+  const swapped = { online_only_digest: "b".repeat(64), online_only_references: ["manifest.json"] };
+  const confirmed = onlineOnlyConfirmation(bam, first);
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, first, confirmed), confirmed);
+  assert.equal(coveringOnlineOnlyConfirmation(bam, swapped, confirmed), undefined);
+
+  // Confirmed before any estimate: the same files with no reference carry forward with the estimate's digest.
+  const early = onlineOnlyConfirmation(bam);
+  const filesOnly = { online_only_digest: "c".repeat(64), online_only_references: [] };
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, undefined, early), { files: "reads", digest: undefined });
+  assert.deepEqual(coveringOnlineOnlyConfirmation(bam, filesOnly, early), {
+    files: "reads",
+    digest: filesOnly.online_only_digest,
+  });
+  // A reference, or a changed file set, asks again.
+  assert.equal(coveringOnlineOnlyConfirmation(bam, first, early), undefined);
+  const withIndex = [...bam, { id: "path:/cloud/reads.bam.bai", name: "reads.bam.bai" }];
+  assert.equal(coveringOnlineOnlyConfirmation(withIndex, filesOnly, early), undefined);
+  assert.equal(coveringOnlineOnlyConfirmation(withIndex, first, confirmed), undefined);
 });

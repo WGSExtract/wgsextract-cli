@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { active, fraction, type Job, type JobsApi } from "../jobs/api.ts";
-  import { numberReported } from "../jobs/details.ts";
+  import { getProgressClaims } from "../jobs/progress-claims.svelte.ts";
+  import { jobTitle, numberReported } from "../jobs/details.ts";
   import { bytes, duration, jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import { jobsText as j, statusLabel } from "../jobs/text.ts";
@@ -41,6 +42,14 @@
     )
   );
 
+  const progressClaims = getProgressClaims();
+  $effect(() => {
+    const releases = jobs.filter((job) => job.status === "running").map((job) => progressClaims.claim(job.id));
+    return () => {
+      for (const release of releases) release();
+    };
+  });
+
   async function stop(job: Job) {
     confirmation?.close();
     if (store.disconnected || !jobs.some(({ id, cancel_requested }) => id === job.id && !cancel_requested)) return;
@@ -70,24 +79,25 @@
     <ul class="sheet sheet-rows">
       {#each jobs as job (job.id)}
         {@const progress = store.progress(job)}
-        {@const name = job.reference_download?.code ?? job.op}
+        {@const name = job.reference_download?.code ?? jobTitle(job)}
         <li class="sheet-row">
           <div class="sheet-row-main">
             <a href={jobHref(job.id)}><strong>{name}</strong></a>
             <small>{job.cancel_requested ? j.stopping : statusLabel[job.status]}</small>
             {#if job.status === "running"}
-              <progress aria-label={j.progressFor(name)} max="1" value={fraction(progress)}></progress>
-              <small>
-                {#if numberReported(progress?.bytes_done)}
-                  {j.transferred(
-                    bytes(progress.bytes_done),
-                    numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
-                  )} ·
-                {/if}
-                {numberReported(progress?.eta_s) && !store.disconnected
+              {@const transferFacts = [
+                numberReported(progress?.bytes_done)
+                  ? j.transferred(
+                      bytes(progress.bytes_done),
+                      numberReported(progress.bytes_total) ? bytes(progress.bytes_total) : undefined
+                    )
+                  : "",
+                numberReported(progress?.eta_s) && !store.disconnected
                   ? j.estimate(duration(progress.eta_s), progress.fraction_scope === "job")
-                  : j.etaUnknown}
-              </small>
+                  : "",
+              ].filter(Boolean)}
+              <progress aria-label={j.progressFor(name)} max="1" value={fraction(progress)}></progress>
+              {#if transferFacts.length}<small>{transferFacts.join(" · ")}</small>{/if}
             {/if}
           </div>
           <button
@@ -108,7 +118,7 @@
   {#if requested}
     {@const job = requested}
     <h2>{t.stopTransfer}</h2>
-    <p>{job.reference_download?.code ?? job.op}</p>
+    <p>{job.reference_download?.code ?? jobTitle(job)}</p>
     <div class="job-row job-dialog-actions">
       <button type="button" class="job-button" onclick={() => confirmation?.close()}>{j.keepRunning}</button>
       <button type="button" class="job-button job-danger" disabled={store.disconnected} onclick={() => stop(job)}>

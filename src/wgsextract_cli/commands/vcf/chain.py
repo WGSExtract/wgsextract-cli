@@ -68,6 +68,9 @@ from .table import run_table
 
 _JOURNAL = "chain_annotate.steps.json"
 _GTEX_SIDECARS = ("chain_" + GTEX_TSV, "chain_" + GTEX_PAIRS_TSV)
+# Tracks that fail `vcf chain-annotate` when missing unless --continue-on-error
+# is set; ordinary annotation tracks are skipped without --continue-on-error.
+MANDATORY_CHAIN_TRACKS: frozenset[str] = frozenset({"regulatory", "gtex"})
 
 
 class _AnnotationStepError(WGSExtractError):

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -63,6 +64,23 @@ SCORES: dict[str, str] = {
     "3472bfce02685c1de9cb34bdccc07efcb0c5560b50cbbc5f049bb952bc173204": "PGS000070",
     "e08b794c10f1ca4628c7f8de4082d8ac0182079f72f8138ef19052eaa0b4e358": "PGS000087",
 }
+CALIBRATED_IDS: frozenset[str] = frozenset(SCORES.values())
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 hex digest of a local scoring file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for data in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(data)
+    return digest.hexdigest()
+
+
+def calibrated_score_id(sha256: str, build: str) -> str | None:
+    """The calibrated PGS ID for this exact scoring-file checksum and build."""
+    return SCORES.get(sha256) if build == BUILD else None
+
+
 # The Catalog ancestry categories each score was developed in (its
 # ``ancestry_distribution``: development samples, else GWAS; ``multi`` entries
 # by their second part), pinned with the files above so a copied scoring file
@@ -152,7 +170,7 @@ class PgsReference:
     def __init__(self, path: Path) -> None:
         import numpy as np
 
-        with np.load(path, allow_pickle=False) as data:
+        with reference_read(path), np.load(path, allow_pickle=False) as data:
             self._arrays = {name: data[name] for name in data.files}
         self.info: dict[str, Any] = json.loads(str(self._arrays.pop("info")))
         self.path = path
@@ -319,14 +337,6 @@ def path(reflib: str | None = None) -> Path:
     return folder(reflib) / NAME
 
 
-def _sha256(file: Path) -> str:
-    digest = hashlib.sha256()
-    with file.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 @functools.lru_cache(maxsize=2)
 def _load(file: str, mtime: float) -> PgsReference:
     return PgsReference(Path(file))
@@ -340,7 +350,7 @@ def load(
 ) -> PgsReference:
     """The verified reference, downloaded first when missing."""
     file = path(reflib)
-    if not (file.is_file() and _sha256(file) == SHA256):
+    if not (file.is_file() and reference_sha256(file) == SHA256):
         from wgsextract_cli.core.network_policy import require_download
 
         require_download(f"PGS calibration reference {NAME}")
@@ -354,7 +364,7 @@ def load(
             resolve_release_digest=False,
         ):
             raise WGSExtractError(f"Could not download the PGS reference {NAME}.")
-        if _sha256(file) != SHA256:
+        if reference_sha256(file) != SHA256:
             raise WGSExtractError(
                 f"The PGS reference {file} doesn't match its pinned SHA-256; "
                 "delete it and run again."

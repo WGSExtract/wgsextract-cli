@@ -3,7 +3,7 @@ import { platform } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 import type { ProcessResult, ProcessRunOptions, RunProcess } from "../../../shared/types.js";
 import { platformCommand } from "./platform-command.js";
-import { terminateProcessTree } from "./process-tree.js";
+import { isProcessGroupAlive, terminateProcessTree } from "./process-tree.js";
 import { TailBuffer } from "./tail-buffer.js";
 import { cleanupElevated, windowsAdminCommand } from "./windows-admin.js";
 import { errorMessage } from "./errors.js";
@@ -17,6 +17,10 @@ export interface ProcessManagerOptions {
     exitDrainMs?: number;
     /** Overrides process-tree termination (defaults to `terminateProcessTree`); intended for tests. */
     terminateTree?: (pid: number, graceMs: number, signal: AbortSignal) => Promise<void>;
+    /** Overrides process-tree liveness checks (defaults to `isProcessGroupAlive`); intended for tests. */
+    isTreeAlive?: (pid: number) => boolean;
+    /** Poll interval for confirming tree exit after a failed stop; intended for tests. */
+    treeExitPollMs?: number;
 }
 
 export interface ProcessManager {
@@ -26,13 +30,17 @@ export interface ProcessManager {
 
 const defaultTerminationGraceMs = 3000;
 const defaultExitDrainMs = 200;
+const defaultTreeExitPollMs = 50;
 // Leave time after escalation to observe the child exit, within the desktop close budget.
 const terminationExitMs = 1000;
 
 export function createProcessManager(options: ProcessManagerOptions): ProcessManager {
     const terminationGraceMs = options.terminationGraceMs ?? defaultTerminationGraceMs;
     const exitDrainMs = options.exitDrainMs ?? defaultExitDrainMs;
+    const treeExitPollMs = options.treeExitPollMs ?? defaultTreeExitPollMs;
     const terminateTree = options.terminateTree ?? terminateProcessTree;
+    const isTreeAlive = options.isTreeAlive ?? isProcessGroupAlive;
+    const canConfirmTreeByLiveness = options.isTreeAlive !== undefined || platform() !== "win32";
     // Keep tracking children while descendants hold their pipes or a requested tree stop
     // remains unconfirmed.
     const active = new Set<() => Promise<void>>();
@@ -42,6 +50,7 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
         const exited = new Promise<void>((resolve) => {
             resolveExited = resolve;
         });
+        let retryTerminate: (() => Promise<void>) | undefined;
         const run = (async () => {
             let spawned = false;
             let elevated: Awaited<ReturnType<typeof windowsAdminCommand>> | undefined;
@@ -54,20 +63,29 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                     throw new Error("Process cancelled.");
                 }
                 spawned = true;
-                return await spawnAndCollect(elevated?.command ?? baseCommand, runOptions, resolveExited);
+                return await spawnAndCollect(
+                    elevated?.command ?? baseCommand,
+                    runOptions,
+                    resolveExited,
+                    (retry) => { retryTerminate = retry; },
+                );
             }
             finally {
                 if (!spawned) resolveExited();
                 await cleanupElevated(elevated);
             }
         })();
-        return Object.assign(run, { exited });
+        return Object.assign(run, {
+            exited,
+            terminate: () => (retryTerminate ? retryTerminate() : Promise.resolve()),
+        });
     };
 
     function spawnAndCollect(
         command: { executable: string; args: string[] },
         runOptions: ProcessRunOptions,
         confirmExited: () => void,
+        registerRetryTerminate: (retry: () => Promise<void>) => void,
     ): Promise<ProcessResult> {
         return new Promise((resolve, reject) => {
             const child = spawn(command.executable, command.args, {
@@ -88,29 +106,64 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             let closed = false;
             let finished = false;
             let drainTimer: NodeJS.Timeout | undefined;
+            let treeExitTimer: NodeJS.Timeout | undefined;
             const childExited = new Promise<void>((done) => child.once("exit", () => done()));
 
-            const terminate = () => {
+            const clearTreeExitTimer = () => {
+                clearTimeout(treeExitTimer);
+                treeExitTimer = undefined;
+            };
+            const confirmTreeExit = () => {
+                clearTreeExitTimer();
+                confirmExited();
+            };
+            const watchFailedTreeExit = () => {
+                if (terminationState !== "failed" || !exit || !closed || pid == null) return;
+                if (!isTreeAlive(pid)) {
+                    if (canConfirmTreeByLiveness) active.delete(terminate);
+                    confirmTreeExit();
+                    return;
+                }
+                if (treeExitTimer) return;
+                const poll = () => {
+                    treeExitTimer = undefined;
+                    if (terminationState !== "failed") return;
+                    if (!isTreeAlive(pid)) {
+                        if (canConfirmTreeByLiveness) active.delete(terminate);
+                        confirmTreeExit();
+                        return;
+                    }
+                    treeExitTimer = setTimeout(poll, treeExitPollMs);
+                    treeExitTimer.unref();
+                };
+                treeExitTimer = setTimeout(poll, treeExitPollMs);
+                treeExitTimer.unref();
+            };
+
+            const terminate = (): Promise<void> => {
                 if (pid == null) {
-                    confirmExited();
+                    confirmTreeExit();
                     return Promise.resolve();
                 }
-                // Once the child has exited, its PID may have been reused. Keep a failed
+                // On Windows, once the child has exited its PID may have been reused; keep a failed
                 // tree stop visible to later callers rather than retrying against that PID.
-                if (!termination || (terminationState === "failed" && !exit)) {
+                // On POSIX, the process group ID stays reserved while any member is alive.
+                if (!termination || (terminationState === "failed" && (!exit || (canConfirmTreeByLiveness && isTreeAlive(pid))))) {
+                    clearTreeExitTimer();
                     terminationState = "pending";
                     termination = terminateAndWait(pid).then(() => {
                         terminationState = "confirmed";
-                        confirmExited();
+                        confirmTreeExit();
                         if (closed) active.delete(terminate);
                     }, (error: unknown) => {
                         terminationState = "failed";
-                        if (closed) confirmExited();
+                        watchFailedTreeExit();
                         throw error;
                     });
                 }
                 return termination;
             };
+            registerRetryTerminate(() => (terminationState === "failed" ? terminate() : (termination ?? Promise.resolve())));
             async function terminateAndWait(pid: number) {
                 const controller = new AbortController();
                 let timer: NodeJS.Timeout | undefined;
@@ -181,7 +234,9 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             child.once("exit", (code, signal) => {
                 exit = { code, signal };
                 if (!termination && !stopReason) {
-                    confirmExited();
+                    confirmTreeExit();
+                } else if (terminationState === "failed") {
+                    watchFailedTreeExit();
                 }
                 if (stopReason) {
                     return;
@@ -194,8 +249,12 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                 if (!termination || terminationState === "confirmed") {
                     active.delete(terminate);
                 }
-                if (terminationState !== "pending") {
-                    confirmExited();
+                if (!termination && !stopReason) {
+                    confirmTreeExit();
+                } else if (terminationState === "confirmed") {
+                    confirmTreeExit();
+                } else if (terminationState === "failed") {
+                    watchFailedTreeExit();
                 }
                 if (!stopReason) {
                     finish();
@@ -203,7 +262,7 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             });
             child.on("error", (error) => {
                 if (exit == null && pid == null) {
-                    confirmExited();
+                    confirmTreeExit();
                     finish(error);
                     return;
                 }

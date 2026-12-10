@@ -34,7 +34,12 @@ from wgsextract_cli.cli.registration.examples import register as register
 from wgsextract_cli.core.atomic_output import publication_lock
 from wgsextract_cli.core.config import configured_mygenomes_library
 from wgsextract_cli.core.download_progress import redact_urls, report_transfer
-from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.genome_library import (
+    GENOME_CONFIG_NAME,
+    genome_config_stamp,
+    read_genome_config,
+    write_genome_config,
+)
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     verify_if_recorded,
@@ -177,18 +182,25 @@ def _download_file(
 
 
 def _write_genome_config(example: GenomeExample, example_dir: Path) -> None:
-    """Write only primary input roles defined in CONFIG_ROLES."""
-    lines = [
-        "# WGS Extract per-genome configuration",
-        "# Downloaded from the 1000 Genomes Project example catalog.",
-        f"# Example: {example.example_id} ({example.label})",
-        "",
-    ]
-    for file in example.files:
-        if file.role in CONFIG_ROLES:
-            lines.append(f'{file.role} = "{_filename(file.url_path)}"')
-    (example_dir / GENOME_CONFIG_NAME).write_text(
-        "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+    """Record the example's primary inputs (only the roles in CONFIG_ROLES)
+    in its genome-config.toml, keeping every key already there: a re-run
+    never drops the entry and files My Genomes recorded, nor an input someone
+    chose. Saved under the catalog lock, and refused if the catalog changes
+    while this runs."""
+    config_path = example_dir / GENOME_CONFIG_NAME
+    # Taken before reading, so a save in between is refused, not overwritten.
+    stamp = genome_config_stamp(config_path)
+    existing = read_genome_config(config_path)
+    inputs = {
+        file.role: _filename(file.url_path)
+        for file in example.files
+        if file.role in CONFIG_ROLES
+    }
+    write_genome_config(
+        config_path,
+        {**inputs, **existing},
+        expected_stamp=stamp,
+        check_stamp=True,
     )
 
 

@@ -195,6 +195,7 @@ test(
     await passwordInput.fill("correct-horse-battery");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+    await page.getByRole("banner").getByRole("status").getByText("Connected to the app", { exact: true }).waitFor();
     await page.getByRole("link", { name: /Alice/ }).first().waitFor();
     await assertMainFits(page);
 
@@ -203,17 +204,17 @@ test(
     await page.getByRole("button", { name: "Menu" }).click();
     const drawer = page.getByRole("dialog");
     await drawer.getByRole("button", { name: "Sign out", exact: true }).waitFor();
-    assert.equal(await drawer.getByRole("link", { name: "All tools" }).count(), 0);
+    assert.equal(await drawer.getByRole("link", { name: "Tasks" }).count(), 0);
     assert.equal(await drawer.getByRole("link", { name: "Genome viewer" }).count(), 0);
     assert.equal(await drawer.getByRole("button", { name: "Switch to classic" }).count(), 0);
     await drawer.getByRole("button", { name: "Close" }).click();
 
     // Open Alice's person page: files visible, path URL used (no '#'), no task runner sidebar, and single-column layout on wide viewports.
     await page.getByRole("link", { name: /Alice/ }).first().click();
-    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, `/next/people/alice-${slugFor("alice")}`);
     assert.equal(new URL(page.url()).hash, "");
-    await page.getByText("alice.vcf.gz").waitFor();
+    await page.getByText("alice.vcf.gz").waitFor(); // locator-guard: dynamic — fixture filename
     await assertMainFits(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     const wideLayout = await page.locator(".person-body").evaluate((el) => {
@@ -427,14 +428,14 @@ test(
       .getByRole("status")
       .getByText(/Remote access is on/)
       .waitFor();
-    await section.getByText("http://studio-mac.tail1234.ts.net:8788/").waitFor();
-    await section.getByText("http://192.168.1.42:8788/").waitFor();
+    await section.getByText("http://studio-mac.tail1234.ts.net:8788/").waitFor(); // locator-guard: dynamic — runtime URL
+    await section.getByText("http://192.168.1.42:8788/").waitFor(); // locator-guard: dynamic — runtime URL
     await section.getByText(/unencrypted HTTP.*Tailscale/i).waitFor();
-    await section.getByText("iPhone · Safari").waitFor();
+    await section.getByText("iPhone · Safari").waitFor(); // locator-guard: dynamic — fixture metadata
     assert.equal(configCalls[0].action, "enable");
 
     // Revoking the session removes it from the list.
-    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).click();
+    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).click(); // locator-guard: dynamic — composed fixture device and browser
     await section.getByText("No other devices are signed in.").waitFor();
     assert.deepEqual(revokeCalls, [{ id: "a".repeat(32) }]);
 
@@ -511,12 +512,12 @@ test(
     await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
     await page.getByLabel("Password").fill("valid-password");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.waitForURL((u) => u.pathname === aliceCanonical && u.hash === "");
 
     // 2. Signed-in reload on the deep link loads Alice's page directly.
     await page.reload();
-    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     assert.equal(new URL(page.url()).pathname, aliceCanonical);
 
     // 3. /sign-in?next=/next/<path> returns to the requested path after signing in.
@@ -525,7 +526,7 @@ test(
     await page.getByRole("heading", { name: "Sign in to WGS Extract" }).waitFor();
     await page.getByLabel("Password").fill("valid-password");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Alice", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
     await page.waitForURL((u) => u.pathname === aliceCanonical && u.hash === "");
 
     // 4. Untrusted ?next= values fall back safely to /next/.
@@ -553,11 +554,11 @@ test("#2273: the remote sign-in page uses the browser's language before sign-in"
   );
 
   await page.goto(`${url}/next/`);
-  await page.getByRole("heading", { name: "Bei WGS Extract anmelden" }).waitFor();
+  await page.getByRole("heading", { name: "Bei WGS Extract anmelden" }).waitFor(); // locator-guard: dynamic — translation under test
   assert.equal(await page.evaluate(() => document.documentElement.lang), "de");
-  await page.getByLabel("Passwort").fill("wrong-password");
-  await page.getByRole("button", { name: "Anmelden", exact: true }).click();
-  await page.getByRole("alert").getByText("Falsches Passwort. Versuchen Sie es erneut.").waitFor();
+  await page.getByLabel("Passwort").fill("wrong-password"); // locator-guard: dynamic — translation under test
+  await page.getByRole("button", { name: "Anmelden", exact: true }).click(); // locator-guard: dynamic — translation under test
+  await page.getByRole("alert").getByText("Falsches Passwort. Versuchen Sie es erneut.").waitFor(); // locator-guard: dynamic — translation under test
 });
 
 test(
@@ -625,7 +626,7 @@ test(
     const toggle = section.getByLabel(/Allow signing in from other devices/);
     await toggle.waitFor();
     await toggle.check();
-    await section.getByText("Use 8 to 256 characters.", { exact: false }).waitFor();
+    await section.getByText("Use 8 to 256 characters.", { exact: false }).waitFor(); // locator-guard: dynamic — interpolated password limits
     const passwordInput = section.getByLabel("Password", { exact: true });
     const confirmInput = section.getByLabel("Confirm password", { exact: true });
     assert.equal(await passwordInput.getAttribute("maxlength"), "256");
@@ -664,7 +665,7 @@ test(
       },
     ];
     await page.clock.fastForward(10_000);
-    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor();
+    await section.getByRole("button", { name: "Sign out iPhone · Safari" }).waitFor(); // locator-guard: dynamic — composed fixture device and browser
 
     // A double failure leaves config.toml on with the listener stopped: Settings says so and asks to turn it off.
     await section.getByRole("button", { name: "Change password" }).click();
@@ -683,7 +684,7 @@ test(
       .getByText(/Could not start the remote access listener/)
       .waitFor();
     assert.equal(await toggle.isChecked(), true);
-    assert.equal(await section.getByText("http://192.168.1.42:8788/").count(), 0);
+    assert.equal(await section.getByText("http://192.168.1.42:8788/").count(), 0); // locator-guard: dynamic — runtime URL
 
     // When the rollback could only turn remote access off, Settings says it is off now. The form stays open after an error.
     await section.getByLabel("New password", { exact: true }).fill("rolled-back-off-pw");
@@ -749,7 +750,7 @@ test(
 
     await page.goto(`${url}/next/settings`);
     const section = page.getByRole("region", { name: "Remote access" });
-    await section.getByRole("button", { name: "Sign out iPad · Safari" }).click();
+    await section.getByRole("button", { name: "Sign out iPad · Safari" }).click(); // locator-guard: dynamic — composed fixture device and browser
     await section
       .getByRole("alert")
       .getByText(/Could not update remote access settings/)
@@ -764,5 +765,53 @@ test(
     assert.equal(await pendingWarning.count(), 0);
     assert.equal(await section.getByRole("button", { name: "Sign out all devices" }).count(), 0);
     assert.deepEqual(revokeCalls, [{ id: "f".repeat(32) }, { all: true }]);
+  }
+);
+
+test(
+  "#2377: desktop Settings warns when the signed-in devices file can't be read and offers Sign out all",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+    await routeDesktopSettingsPage(page);
+
+    // The server can't read its sessions file, so it lists no devices until Sign out all replaces it.
+    let sessionsUnreadable = true;
+    const revokeCalls = [];
+    await page.route("**/api/remote-access/status", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          hasPassword: true,
+          remote: false,
+          hostName: "studio-mac",
+          sessions: [],
+          pendingRevocations: false,
+          sessionsUnreadable,
+          remoteListening: true,
+          remotePort: 8788,
+          remoteUrls: [{ url: "http://192.168.1.42:8788/", kind: "lan" }],
+        },
+      })
+    );
+    await page.route("**/api/remote-access/sessions/revoke", (route) => {
+      revokeCalls.push(route.request().postDataJSON());
+      sessionsUnreadable = false;
+      return route.fulfill({ json: { sessions: [], pendingRevocations: false, sessionsUnreadable } });
+    });
+
+    await page.goto(`${url}/next/settings`);
+    const section = page.getByRole("region", { name: "Remote access" });
+    const warning = section.getByRole("alert").getByText(/The list of signed-in devices can’t be read/);
+    await warning.waitFor();
+    assert.equal(await section.getByText("No other devices are signed in.").count(), 0);
+
+    await section.getByRole("button", { name: "Sign out all devices" }).click();
+    await section.getByRole("status").getByText("All signed-in devices have been signed out.").waitFor();
+    assert.equal(await warning.count(), 0);
+    await section.getByText("No other devices are signed in.").waitFor();
+    assert.deepEqual(revokeCalls, [{ all: true }]);
   }
 );

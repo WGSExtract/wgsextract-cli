@@ -167,6 +167,10 @@ external locations or replace config values.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
+| `POST /v1/library/scan` | Loopback only. Scan a folder into proposed people and file origins; `depth` is `quick` (default) or `deep` |
+| `GET /v1/library/scan/{id}` | Loopback only. A deep scan's progress and, once it finishes, its plan |
+| `DELETE /v1/library/scan/{id}` | Loopback only. Cancel a deep scan |
+| `POST /v1/library/import` | Loopback only. Add a reviewed scan plan to the My Genomes library |
 | `POST /v1/library/people/{id}` | Rename a person or edit their note, relationship, or `first_tested` metadata |
 | `GET /v1/library/people/{id}/removable-outputs` | Loopback only. List verified generated outputs (and sidecar indexes) that would be deleted with a person |
 | `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files, or delete explicitly confirmed generated outputs when `allow_destructive` is enabled |
@@ -302,6 +306,58 @@ For local BAM/CRAM input, preflight runs a bounded `samtools quickcheck`
 and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
+
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed. For a VCF whose header names no build, preflight
+checks the FASTA the job would guess and warns (`reference_unconfirmed`),
+since the job reads the VCF's records for its build and may use another.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA, it names
+the online-only files of every FASTA the job may use. Only if it can't list a
+folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
+file, does it refuse the job (409 `reference_unconfirmed`) until the
+unconfirmed reference is approved as described below.
+
+A job that would read online-only files is refused with 409
+`file_online_only`. Its body adds `online_only`, with the file names in
+`files` and a `digest` of the list; `POST /v1/estimate` returns the same
+digest as `online_only_digest`. To approve, send `allow_online_only=1` with
+`online_only_digest` set to that digest. Admission lists the files again for
+the approving request and refuses it with the new list and digest unless the
+list is unchanged, so a file that went online-only in between, a different
+FASTA or a moved file is never approved without being shown
+([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375)). Reruns,
+alternate output folders and analysis batches take the same parameters; a
+batch's digest covers the online-only files of all its jobs.
+
+The digest also covers every folder or manifest that left one of a job's
+FASTAs unconfirmed. `online_only` names them in `references`, and the
+estimate returns the same names as `online_only_references`. A job with only
+that issue is refused with 409 `reference_unconfirmed`, whose `online_only`
+has no `files`. A job with both is refused with one `file_online_only` that
+names its files and references under one digest, and its message also
+explains the unconfirmed FASTA. So `allow_online_only=1` without the digest
+approves nothing, and a reference that became unconfirmed after the person
+approved the list is shown again before the job runs
+([#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
+
+The approval covers only the files admission named. Reference discovery during the job skips other online-only
+FASTAs and indexes and doesn't check their download checksums. When admission
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user approved
+it anyway, a tool may still read the FASTA the job selects
+([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
+admission doesn't read, admission names every online-only FASTA the job may
+use. `reads align` and `reads realign` stop with an error rather than align to
+an online-only FASTA from a library folder, which admission can't name; choose
+that FASTA as `ref` instead.
+
+The approval also names installed ancestry and PGS calibration assets that the
+job may use. Their verification and parsing, and verification of some other
+pinned library assets such as Haplogrep trees, refuse unapproved online-only
+files. Other library reads, such as those for annotation files or a VEP cache,
+aren't covered and may still download the file.
 
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
@@ -685,6 +741,10 @@ beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
 
+On Windows and macOS, library scans don't open files marked online-only by
+the filesystem. Library imports refuse a selected online-only file; make it
+available on this device before adding it.
+
 The local view includes a `selection` on a listed file if it can be
 registered through an explicit browse root. It has the same root ID,
 root-relative path and file version as a browse result; pass them with the
@@ -744,6 +804,28 @@ without making another edit.
 - To remove a person, send `{version, confirmed: true}` to their removal
   route. Their files become unassigned, and the same folder group doesn't
   recreate the person automatically. No genome files or results are deleted.
+- To also delete a person's generated outputs, the server must allow
+  destructive requests. Preview them with `removable-outputs`, then send
+  `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
+  removal route. Lab files are never deleted. Each output is first moved
+  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
+  the file you reviewed is deleted; a file swapped in meanwhile is put back
+  under its name (409 `library_changed`). If that name has been taken again,
+  the file stays in the quarantine folder and the error
+  (500 `delete_restore_failed`) says where it is. If the server stops
+  mid-deletion, the next deletion in that folder puts leftovers back, or
+  logs a warning naming any it can't. A deletion still running in another
+  server process holds a lock on its slot (`<id>.lock` beside it), and its
+  file is never put back. You can also move them back yourself
+  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
+  only to the user running the server (mode 0700, or on Windows an
+  owner-only access list that inherits nothing from the output folder).
+  Nothing is put back from a quarantine folder that another user owns or
+  can change, and deletions in that folder fail (500 `delete_failed`,
+  naming it) until you check and remove it. On a drive that can't restrict
+  folder access, such as a FAT or exFAT drive on Windows, each output is
+  checked once more and deleted by name instead, with a warning in the
+  server log; there, a file swapped in at that moment can still be deleted.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
@@ -776,6 +858,63 @@ cancelled/interrupted) jobs do not reserve space; leftover partials still
 count toward filesystem use. Restart recovery does not restore reservations
 for interrupted jobs. Both endpoints require the server token; the
 responses may reveal private names and metadata.
+
+On loopback only, `POST /v1/library/scan` scans one local folder in an
+allowed folder (`path`), grouped by `layout` and `origin_mode` as
+`mygenomes scan` groups it, and changes nothing. The plan it returns goes to
+`POST /v1/library/import` once the user has reviewed it. A scan never follows
+a symbolic link or junction and counts the ones it skips in `skipped_links`.
+The scanned folder must still resolve into an allowed folder once the scan
+holds it open. On macOS and Linux every file is opened beneath its held
+folder, so a link swapped in mid-scan fails the open. Windows names folders
+by path: a file opened through a junction swapped in mid-scan must still be
+in an allowed folder, but a folder swapped for one after its check is
+listed, so names and sizes from outside can reach the plan. That needs a
+concurrent local writer in the scanned folder. The allowlist checks paths,
+not every name for an inode: a hard link inside an allowed folder is a regular
+file there and can be scanned and imported even if another name for it is
+outside the allowlist. Only allow folders whose writers you trust.
+On Windows and macOS, if a file is online-only or its read is refused to
+prevent a download, the scan uses its name to propose it with `online_only`
+and leaves it unticked; other files are still scanned. A scan skips the
+My Genomes library, reference libraries and the DNA-test header templates.
+
+- **`quick`** (the default) stops 8 folders deep, after 10,000 folder entries
+  or after 500 genome files, and answers 200 with the plan and `scan_id`. When it stops
+  early, `limited` names the `reason` (`depth`, `entries` or `files`) and the
+  `limit`.
+- **`deep`** has no file limit and stops 64 folders deep or after 2,000,000
+  folder entries. It runs in
+  the background: the request answers 202 with a `scan_id`, `state` and
+  `progress` (folders, entries and genome files so far).
+  `GET /v1/library/scan/{scan_id}` reports the same, with the `plan` once
+  `state` is `done` (or `error` once it is `failed`), and `DELETE` cancels it.
+  One deep scan runs at a time; starting another cancels it, and the new one
+  waits for the cancelled one to stop. None survives a server restart.
+
+Both quick and deep plans can exceed the 1 MiB request limit. The server
+retains one completed quick plan independently of the deep scan. A retained
+plan is released on import, discarded with `DELETE /v1/library/scan/{scan_id}`,
+or replaced by the next successful quick scan or, for a deep plan, the next
+started deep scan. Completed plans expire after 30 minutes and are dropped
+on the next scan access. Import by `scan_id` sends only the user's `decisions`.
+Each decision names a proposal by `key`, the person by `person_id` (or `name`
+for a new one), and the files it gets by the `id` each file has in the plan,
+listed under `lab` or `generated`. A file moved to another proposal is listed
+under that one. One import names at most 50,000 files; more is a 400. The
+server checks that selected files in a retained plan still match the files
+it found at scan time, including those identified by suffix alone. Legacy
+clients can still send an inline `plan`, subject to the same request cap.
+
+For **either depth**, take `version` from `GET /v1/library` **before** the
+scan POST and keep that exact version through review. Send it with the import.
+Under its library lock, the server checks that the submitted version matches
+both the current library and the version recorded when the retained scan
+started. A library refresh does not change the version of a plan already
+made or in progress. On 409 `library_changed`, refresh the library, then scan
+and review again; do not retry the old plan with the new version. Also scan
+again on 404 `not_found` (a retained plan expired or was imported, discarded
+or replaced) or 409 `conflict` (the deep scan has no plan to import).
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
@@ -920,6 +1059,9 @@ curl -H "Authorization: ******" \
 - **Guarded download plan.** HTTP discovery and `--ready-json` advertise
   `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
   public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  For an offline ancestry or PGS retry, GET can instead return 409
+  `file_online_only` or `reference_unconfirmed`, with the same approval
+  disclosure as an unapproved offline POST.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
   transfers. After disclosing the plan and obtaining fresh consent, add its

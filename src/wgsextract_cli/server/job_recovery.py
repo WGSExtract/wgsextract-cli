@@ -75,6 +75,7 @@ def alternate_output(
     check: bool,
     job_id: str | None,
     allow_online_only: bool = False,
+    online_only_digest: str | None = None,
 ) -> tuple[int, Estimate | Job]:
     if (
         job.status not in {"failed", "interrupted"}
@@ -126,4 +127,5 @@ def alternate_output(
         rerun_of=job.id,
         origin=job.origin,
         allow_online_only=allow_online_only,
+        online_only_digest=online_only_digest,
     ).view()

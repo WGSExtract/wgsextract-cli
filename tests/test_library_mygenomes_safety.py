@@ -484,14 +484,18 @@ def test_shared_catalog_routes_refuse_a_remote_server(tmp_path: Path) -> None:
     try:
         client = Client(server.url)
         file_route = f"/library/files/{'0' * 64}"
-        for route, body in (
+        cases = (
             ("/library/scan", {"path": str(mygenomes)}),
             ("/library/import", {"version": "0" * 64, "plan": {}}),
             (f"{file_route}/origin", {"version": "0" * 64, "origin": "lab"}),
             (f"{file_route}/person", {"version": "0" * 64, "name": "Remote"}),
-        ):
-            status, reply = client.request("POST", route, body)
-            assert (status, reply["error"]["code"]) == (403, "library_read_only")
+        )
+        # Repeat across connections so unread POST bodies cannot trigger TCP RST
+        # on Windows before the client reads the 403 (#2336).
+        for _ in range(8):
+            for route, body in cases:
+                status, reply = client.request("POST", route, body)
+                assert (status, reply["error"]["code"]) == (403, "library_read_only")
     finally:
         server.shutdown()
         server.server_close()

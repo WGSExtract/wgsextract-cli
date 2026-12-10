@@ -3,6 +3,8 @@
 from scripts.ci_impact_scopes import ChangedScopes, shadow_candidates
 from scripts.ci_impact_wide import command_groups, sample_callers
 
+CI_POLICY = True
+
 
 def test_wide_body_edit_samples_each_command_group_and_retains_other_evidence() -> None:
     path = "src/wgsextract_cli/core/publisher.py"

@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import ExamplePanel from "../../ExamplePanel.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
-<aside class="v2-sheet v2-sheet__pad v2-section">
+<aside class="v2-section">
   <strong>{message("next.ui.routes.health.before-acting-on-anything-health-related")}</strong>
   <p>
     {message("next.ui.routes.health.wgs-extract-runs-research-tools-on")}
@@ -240,9 +241,9 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.health.try-it")} />
   <p>
     {message("next.ui.routes.health.open")}
-    <a class="v2-link" href="/next/tools/clinvar">{message("next.ui.routes.health.clinvar-lookup")}</a>
+    <a class="v2-link" href={toolTaskHref("clinvar")}>{message("next.ui.routes.health.clinvar-lookup")}</a>
     {message("next.ui.routes.health.to-compare-a-local-vcf-with")}
-    <a class="v2-link" href="/next/tools/report">{message("next.ui.routes.health.personal-report")}</a>
+    <a class="v2-link" href={toolTaskHref("report")}>{message("next.ui.routes.health.personal-report")}</a>
     {message("next.ui.routes.health.to-see-the-inputs-for-a")}
     <a class="v2-link" href="/next/references/data">{message("next.ui.routes.health.reference-data")}</a>
     {message("next.ui.routes.health.for-installed-clinvar-releases")}

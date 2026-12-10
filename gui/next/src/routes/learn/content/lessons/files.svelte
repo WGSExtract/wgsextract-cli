@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { taskHref, toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -245,10 +246,10 @@
   <p>
     <a class="v2-link" href="/next/add">{message("next.ui.routes.files.add-files")}</a>
     {message("next.ui.routes.files.from-your-lab-or-choose-an")}
-    <a class="v2-link" href="/next/convert">{message("next.ui.routes.files.convert")}</a>
+    <a class="v2-link" href={taskHref("convert")}>{message("next.ui.routes.files.convert")}</a>
     {message("next.ui.routes.files.to-compare-bam-and")}
     <TermLink term="cram" />{message("next.ui.routes.files.open")}
-    <a class="v2-link" href="/next/tools/call-variants">{message("next.ui.routes.files.variant-calling")}</a>
+    <a class="v2-link" href={toolTaskHref("call-variants")}>{message("next.ui.routes.files.variant-calling")}</a>
     {message("next.ui.routes.files.to-inspect-caller-inputs")}
   </p>
   <h2>{message("next.ui.routes.files.key-terms")}</h2>

@@ -22,6 +22,7 @@ from wgsextract_cli.core.microarray.targets import (
     ChainSource,
     installed_chain_copy,
 )
+from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.utils import UsageError
 
 # Builds in the order they are offered, by build_key().
@@ -41,25 +42,29 @@ _T2T_CHAINS = (
 )
 
 
-def _t2t_chain(name: str, sha256: str) -> ChainSource:
-    return ChainSource(name, (_T2T_CHAINS.format(name),), sha256)
+def _t2t_chain(name: str, sha256: str, size: int) -> ChainSource:
+    return ChainSource(name, (_T2T_CHAINS.format(name),), sha256, size=size)
 
 
 HG19_TO_CHM13_CHAIN = _t2t_chain(
     "hg19-chm13v2.chain",
     "63516480fe3b752c35b9e9e08df550c4e595975104a83ccae4716db4cade8b5c",
+    6_249_927,
 )
 CHM13_TO_HG19_CHAIN = _t2t_chain(
     "chm13v2-hg19.chain",
     "c498d65fda77a6df62aeee9d1e99966614fa8631f06b85ce36dcb481920a25ce",
+    6_249_876,
 )
 GRCH38_TO_CHM13_CHAIN = _t2t_chain(
     "grch38-chm13v2.chain",
     "2a4086a9fda2cbc035ac354b5034dd5fd89f45c1213e046b55ab1b9aaf7b5d2b",
+    6_288_201,
 )
 CHM13_TO_GRCH38_CHAIN = _t2t_chain(
     "chm13v2-grch38.chain",
     "f5bd06d6d1ab4e44b22ee150bcd75ee8f1d6709ecb111a9029b64647e0cba8bf",
+    6_288_151,
 )
 
 CHAINS: dict[tuple[str, str], ChainSource] = {
@@ -203,6 +208,7 @@ def target_status(
     return first or TargetStatus(target, "unavailable")
 
 
+@local_reads_only()
 def all_target_statuses(
     source: str | None, directories: Sequence[str]
 ) -> list[TargetStatus]:

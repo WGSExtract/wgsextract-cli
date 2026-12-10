@@ -23,6 +23,8 @@ from scripts.ci_test_usefulness import summarize
 from scripts.ci_test_usefulness_inputs import Case, Report, artifact_rows, junit
 from scripts.ci_test_usefulness_report import measure, publish
 
+CI_POLICY = True
+
 REPOSITORY = "owner/repo"
 TEST_FILE = "tests/test_fast.py"
 SOURCE = "src/wgsextract_cli/feature.py"

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { readPanel } from "../scripts/ancestry-region-colours.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
@@ -91,10 +92,10 @@ test(
       );
     const european = [];
     for (const { person, file } of profiles) {
-      await page.goto(`${url}/next/ancestry/${slugFor(person.id)}/${slugFor(file.id)}`);
+      await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`);
       await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
       await page.getByText("Continental", { exact: true }).click();
-      const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) });
+      const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) }); // locator-guard: dynamic — fixture result value
       const first = page.getByRole("rowheader").first();
       const dominant = person.id === "alex" ? "european" : "middle eastern";
       assert.equal((await first.textContent()).trim(), dominant);
@@ -106,8 +107,8 @@ test(
       await capture(page, `${person.id}-k7`, directory);
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
-      await page.getByText("Regional", { exact: true }).click();
-      const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true });
+      await page.getByText("Sub-continental", { exact: true }).click();
+      const northernEuropean = page.getByRole("rowheader", { name: "northern european", exact: true }); // locator-guard: dynamic — fixture result value
       assert.equal(await colourOf(northernEuropean.locator(".ancestry-swatch")), swatch);
       await capture(page, `${person.id}-k12`, directory);
       await page.emulateMedia({ colorScheme: "light" });
@@ -140,7 +141,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
     if (!request.url().startsWith(`${url}/`)) outbound.push(request.url());
   });
 
-  await page.goto(`${url}/next/ancestry`);
+  await page.goto(`${url}/next/task/haplogroups`);
   const source = page.getByLabel("Made from");
   await source.fill("/data/fixture.txt");
   await page.getByText("From a microarray, so less exact than from a genome").waitFor();
@@ -161,12 +162,12 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   assert.equal(submitted.request().postDataJSON().download, false);
   assert.match(submitted.request().postDataJSON().outdir, /^\/data\/WGSEv6\/ancestry-[a-f0-9-]+$/);
   await page.getByRole("link", { name: "View job" }).waitFor();
-  await page.getByRole("cell", { name: "70%–90%" }).waitFor();
+  await page.getByRole("cell", { name: "70%–90%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
-  await page.getByText("Synthetic preview result").waitFor();
+  await page.getByText("Synthetic sample result").waitFor();
   await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
-  assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
+  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).count(), 0);
   await page
     .getByRole("region", { name: "Ancestral Roots (an Admixture calculator)", exact: true })
     .getByText("From a microarray:")
@@ -185,22 +186,27 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0);
   await page.getByRole("button", { name: "Estimate Mixture" }).click();
-  await page.getByRole("radio", { name: "Continental" }).press("ArrowRight");
-  assert.equal(await page.getByRole("radio", { name: "Regional" }).isChecked(), true);
-  await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
+  await page.getByRole("radio", { name: "Continental", exact: true }).press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Sub-continental" }).isChecked(), true);
+  await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor(); // locator-guard: dynamic — fixture result value
+  await page.getByRole("radio", { name: "Sub-continental" }).press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Regions" }).isChecked(), true);
+  await page.getByRole("rowheader", { name: "region e", exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+  assert.equal(await page.getByRole("rowheader", { name: "version", exact: true }).count(), 0); // locator-guard: dynamic — fixture metadata must not render as a row
+  await page.getByRole("radio", { name: "Regions" }).press("ArrowLeft");
   await capture(page, "ancestry");
 
   const library = await (await fetch(`${url}/v1/library`)).json();
   const assigned = library.people.find((person) =>
     person.files.some((file) => file.status === "ready" && file.tag === "BAM" && file.path.startsWith("/"))
   );
-  await page.goto(`${url}/next/ancestry/${slugFor(assigned.id)}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor(assigned.id)}`);
   await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
   await page.getByText("Change source", { exact: true }).click();
   await page.getByRole("link", { name: "Use a different file" }).click();
   await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
-  await page.goto(`${url}/next/ancestry/not-in-library`);
+  await page.goto(`${url}/next/task/haplogroups/not-in-library`);
   await page.getByText("This person isn’t available in the library.").waitFor();
   assert.equal(await source.count(), 0);
   assert.deepEqual(outbound, []);
@@ -262,14 +268,14 @@ test(
         },
       })
     );
-    await page.goto(`${url}/next/ancestry/${slugFor("alex")}/${slugFor("kit")}`);
+    await page.goto(`${url}/next/task/haplogroups/${slugFor("alex")}/${slugFor("kit")}`);
     await page
       .getByRole("row", { name: /fixture component/i })
-      .getByRole("cell", { name: "Fixture population" })
+      .getByRole("cell", { name: "Fixture population" }) // locator-guard: dynamic — fixture result value
       .waitFor();
     assert.equal(await page.getByRole("button", { name: "Use BAM for lineage" }).count(), 0);
     await page.getByRole("link", { name: "Fix the genome" }).click();
-    await page.waitForURL(/\/next\/tools\/sort-index\/alex-[0-9a-z]{6}\/[^/?#]+\?op=reads%2Findex$/);
+    await page.waitForURL(/\/next\/task\/check\/alex-[0-9a-z]{6}\/[^/?#]+\?tool=sort-index&op=reads%2Findex$/);
   }
 );
 
@@ -314,13 +320,13 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
     })
   );
 
-  await page.goto(`${url}/next/ancestry/${slugFor("alice")}/${slugFor("mixed")}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("mixed")}`);
   const maternal = page.getByRole("heading", { name: /Maternal line/ }).locator("..");
   await maternal.getByText("No saved lineage result matches this source.").waitFor();
   await maternal.getByRole("button", { name: "Find mtDNA haplogroup" }).click();
-  await maternal.getByText("succeeded", { exact: true }).waitFor();
+  await maternal.getByText("succeeded", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await maternal.getByText("No saved lineage result matches this source.").waitFor();
-  assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0);
+  assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
   assert.equal(await maternal.getByRole("link", { name: "View job" }).getAttribute("href"), `/next/jobs/${id}`);
 });
 
@@ -390,10 +396,10 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
   await result.getByText("Marker: ZS241").waitFor();
   await result.getByText("Few supporting markers").waitFor();
   assert.doesNotMatch(await result.innerText(), /Reported quality|Conflicting markers|Supported by|QC1/);
-  assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0);
-  assert.equal(await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).count(), 0);
-  await page.locator("main").getByText("alice", { exact: true }).waitFor();
-  assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0);
+  assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0); // locator-guard: dynamic — fixture filename
+  assert.equal(await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).count(), 0);
+  await page.locator("main").getByText("alice", { exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0); // locator-guard: dynamic — fixture path
 });
 
 test("#2102: prefer attributable Y results and keep a forced call visible", { timeout: 90_000 }, async (t) => {
@@ -519,7 +525,7 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
     });
   });
   await page.goto(`${url}/next/people/${slugFor("alice")}`, { waitUntil: "domcontentloaded" });
-  await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor();
+  await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor(); // locator-guard: dynamic — fixture result value
   const history = page.getByRole("region", { name: "Ancestry and lineage results" });
   await history.getByText(/Not meaningful: no Y chromosome detected/).waitFor();
   assert.equal(await history.getByRole("link", { name: "View anyway" }).getAttribute("href"), "/next/jobs/old-y");
@@ -528,10 +534,10 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await page.getByText(/sample\.bam: Female.*medium confidence/).waitFor();
   const correction = page.getByRole("link", { name: "Correct sample sex" });
   await correction.click();
-  await page.getByRole("heading", { name: "Sample facts", exact: true }).waitFor();
+  await page.getByRole("heading", { level: 1, name: "Sample sex and platform", exact: true }).waitFor();
   assert.equal(new URL(page.url()).searchParams.get("op"), "sample/set");
 
-  await page.goto(`${url}/next/ancestry/${slugFor("alice")}/${slugFor("sample")}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}`);
   const lineage = page.getByRole("region", { name: "Lineage", exact: true });
   await lineage.getByText(/not meaningful: no Y chromosome detected.*chrX\/chrY depth/i).waitFor();
   await lineage.getByRole("link", { name: "View anyway" }).waitFor();
@@ -549,43 +555,43 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await mkdir(output, { recursive: true });
   await capture(page, "2102-y-dna-unavailable");
 
-  await page.goto(`${url}/next/tools/y-haplogroup/${slugFor("alice")}/${slugFor("sample")}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor("alice")}/${slugFor("sample")}?tool=y-haplogroup`);
   await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
   await page.getByText("More options", { exact: true }).click();
-  await page.getByRole("combobox", { name: /Force/ }).selectOption("true");
+  await page.getByRole("combobox", { name: /Bypass the female-sample safeguard/ }).selectOption("true");
   assert.equal((await forced.promise).input, "/data/sample.bam");
-  await page.getByText("Continuing because --force was set.", { exact: true }).waitFor();
+  await page.getByText("Continuing because --force was set.", { exact: true }).waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
   assert.equal(submittedForce, false);
   await page.getByRole("button", { name: "Find Y haplogroup", disabled: false }).click();
   const strip = page.getByRole("region", { name: "Tool actions" });
-  await strip.getByText("I-M253", { exact: true }).waitFor();
+  await strip.getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   const forceNote = "Run with Force (sex check overridden)";
   await strip.getByText(forceNote, { exact: true }).waitFor();
   assert.equal(await strip.getByText(/Not meaningful/).count(), 0);
 
   await page.goto(`${url}/next/people/${slugFor("alice")}`);
-  await history.getByText("I-M253", { exact: true }).waitFor();
+  await history.getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await history.getByText(forceNote, { exact: true }).waitFor();
   await page.goto(`${url}/next/people/${slugFor("dad")}`);
-  await history.getByText("R1b-L21", { exact: true }).waitFor();
+  await history.getByText("R1b-L21", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   assert.equal(await history.getByText(/Not attributed/).count(), 0);
   await page.goto(`${url}/next/`);
   const library = page.getByRole("table", { name: "Library", exact: true });
   const libraryRow = (name) => library.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
-  await libraryRow("Dad").getByText("R1b-L21", { exact: true }).waitFor();
-  await libraryRow("Alice").getByText("I-M253", { exact: true }).waitFor();
+  await libraryRow("Dad").getByText("R1b-L21", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
+  await libraryRow("Alice").getByText("I-M253", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
   await libraryRow("Alice").getByText(forceNote, { exact: true }).waitFor();
   assert.equal(await library.getByText(/Not attributed/).count(), 0);
   await capture(page, "2102-y-dna-forced");
 
-  await page.goto(`${url}/next/ancestry/${slugFor("other")}/${slugFor("uncertain")}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor("other")}/${slugFor("uncertain")}`);
   await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
   await lineage.getByText("Low confidence: basal call").waitFor();
   await lineage.getByText("Excluded subclades", { exact: true }).click();
   await lineage.getByText(excluded.join(", "), { exact: true }).waitFor();
 
-  await page.goto(`${url}/next/tools/y-haplogroup/${slugFor("other")}/${slugFor("discordant")}`);
+  await page.goto(`${url}/next/task/haplogroups/${slugFor("other")}/${slugFor("discordant")}?tool=y-haplogroup`);
   await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
 });
 
@@ -707,8 +713,8 @@ test(
 
     // Guided Ancestry view displays long-form Y haplogroup (R1b1) while links prefer
     // the terminal marker (M-leaf), disclose destination + data before click, and fetch nothing until clicked.
-    await page.goto(`${url}/next/ancestry/${slugFor("reginald")}/${slugFor("genome")}`);
-    await page.getByText("R1b1", { exact: true }).waitFor();
+    await page.goto(`${url}/next/task/haplogroups/${slugFor("reginald")}/${slugFor("genome")}`);
+    await page.getByText("R1b1", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     const yGroup = page.getByRole("group", { name: "External links for M-leaf" });
     const mtGroup = page.getByRole("group", { name: "External links for H1a+152" });
     const yYfull = yGroup.getByRole("button", { name: "Open on YFull" });
@@ -736,7 +742,7 @@ test(
     ]);
 
     // Unknown/missing haplogroups render no external links.
-    await page.goto(`${url}/next/ancestry/${slugFor("reginald")}/${slugFor("empty")}`);
+    await page.goto(`${url}/next/task/haplogroups/${slugFor("reginald")}/${slugFor("empty")}`);
     await page.getByRole("heading", { name: /Paternal line/ }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Open on YFull" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Where it’s found (HRAS)" }).count(), 0);
@@ -756,7 +762,7 @@ test(
     opened.length = 0;
     await page.goto(`${url}/next/jobs/mt-res`);
     const mtSaved = page.getByRole("region", { name: "Saved mtDNA haplogroup" });
-    await mtSaved.getByText("H1a+152", { exact: true }).waitFor();
+    await mtSaved.getByText("H1a+152", { exact: true }).waitFor(); // locator-guard: dynamic — fixture result value
     await mtSaved.getByRole("button", { name: "Open on YFull" }).click();
     await mtSaved.getByRole("button", { name: "Where it’s found (HRAS)" }).click();
     assert.deepEqual(opened, [
@@ -766,3 +772,168 @@ test(
     assert.deepEqual(unexpectedExternal, []);
   }
 );
+
+test(
+  "#2285: unknown or zero run estimates render nothing, and known estimates render once per action without Recheck buttons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+
+    let mode = "unknown";
+    await page.route("**/v1/estimate", (route) => {
+      if (mode === "unknown") {
+        return route.fulfill({
+          json: {
+            ready: true,
+            diagnostics: [],
+            steps: [],
+            output_bytes: 0,
+            temp_bytes: 0,
+            memory_bytes: 0,
+            download_bytes: null,
+            wall_time_class: null,
+            disk: [],
+            uncertainty: [],
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          steps: [],
+          output_bytes: 24_000_000,
+          temp_bytes: 0,
+          memory_bytes: null,
+          download_bytes: null,
+          wall_time_class: "under_hour",
+          disk: [{ paths: ["/data"], estimated_bytes: 24_000_000, available_bytes: 50_000_000_000 }],
+          uncertainty: [],
+        },
+      });
+    });
+
+    // Unknown / zero estimates on Ancestry render nothing and offer no Recheck estimate buttons.
+    await page.goto(`${url}/next/task/haplogroups`);
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/unknown.bam");
+    await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).and(page.locator(":enabled")).waitFor();
+    await page.getByRole("button", { name: "Find mtDNA haplogroup" }).and(page.locator(":enabled")).waitFor();
+    await page.getByRole("button", { name: "Estimate Mixture" }).and(page.locator(":enabled")).waitFor();
+    assert.equal(await page.locator(".estimate-summary").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    assert.equal(await page.getByText(/0 bytes|Time: Unknown|Output: Unknown|Temporary space:/i).count(), 0);
+
+    // Known estimates render once per action strip, omitting zero temporary space.
+    mode = "known";
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam");
+    await page.locator(".estimate-summary").nth(2).waitFor();
+    assert.equal(await page.locator(".estimate-summary").count(), 3);
+    assert.equal(await page.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    for (let i = 0; i < 3; i++) {
+      const text = (await page.locator(".estimate-summary").nth(i).innerText()).replace(/\s+/g, " ").trim();
+      assert.match(text, /^Output: 24 MB · Time: Under an hour · Disk 50 GB available · 24 MB needed$/);
+      assert.doesNotMatch(text, /Unknown|0 bytes|Temporary space/i);
+    }
+
+    // DNA-test action strip also renders nothing before a source is chosen, and exactly one estimate when known.
+    await page.goto(`${url}/next/task/microarray`);
+    const preview = page.getByRole("region", { name: "Output preview" });
+    await preview.getByText("Check the source and settings before starting.").waitFor();
+    assert.equal(await preview.locator(".estimate-summary").count(), 0);
+    assert.equal(await preview.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
+
+    await page.getByRole("textbox", { name: "Made from" }).fill("/data/known.bam");
+    await preview.locator(".estimate-summary").waitFor();
+    assert.equal(await preview.locator(".estimate-summary").count(), 1);
+    assert.equal(await preview.getByRole("button", { name: /Recheck estimate/i }).count(), 0);
+    assert.match(
+      (await preview.locator(".estimate-summary").innerText()).replace(/\s+/g, " ").trim(),
+      /^Output: 24 MB · Time: Under an hour · Disk 50 GB available · 24 MB needed$/
+    );
+
+    // Running jobs without ETA render no "Time remaining unknown" placeholder.
+    await page.route("**/v1/jobs?detail=1", (route) =>
+      route.fulfill({
+        json: {
+          jobs: [
+            {
+              id: "job-no-eta",
+              op: "info/coverage-sample",
+              status: "running",
+              created: "2026-01-01T10:00:00Z",
+              started: "2026-01-01T10:00:02Z",
+              progress: { stage: "sampling", message: "Sampling reads" },
+            },
+          ],
+        },
+      })
+    );
+    await page.goto(`${url}/next/jobs`);
+    await page.getByText("Sampling reads", { exact: true }).waitFor(); // locator-guard: dynamic — mocked job progress message
+    assert.equal(await page.getByText(/Time remaining unknown/i).count(), 0);
+  }
+);
+
+test("#2355: every region of the reference panel draws its own colour", { timeout: 90_000 }, async (t) => {
+  // The panel's own table decides which regions exist; the palette is
+  // generated from it, so a region added to the panel without regenerating
+  // the palette shows up here as a repeated or fallback colour.
+  const panel = readPanel();
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1600 }, colorScheme: "light" });
+  page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  const weights = panel.map((_, index) => 1 / (index + 1.4) ** 1.1);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const metrics = { ancestry_regions_version: 2, ancestry_k7_european: 1, synthetic_preview: true };
+  panel.forEach((region, index) => {
+    metrics[`ancestry_regions_${region.slug}`] = Math.round((weights[index] / total) * 10000) / 10000;
+  });
+  const file = {
+    id: "reads",
+    location: "/data/sam.cram",
+    name: "sam.cram",
+    kind: "CRAM",
+    size_bytes: 300,
+    status: "ready",
+  };
+  const person = { id: "sam", name: "Sam", files: [file] };
+  const summary = { id: "sam-ancestry", op: "ancestry/admixture", status: "succeeded" };
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({ json: { people: [person], unassigned: [] } })
+  );
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [summary] } }));
+  await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: { ...summary, result: { metrics } } }));
+
+  await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`);
+  await page.getByText("Regions", { exact: true }).click();
+  await page.locator(".ancestry-swatch").first().waitFor();
+  const read = (selector) =>
+    page
+      .locator(selector)
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.ownerDocument.defaultView.getComputedStyle(node).backgroundColor)
+      );
+  const labels = await page.getByRole("rowheader").evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+  const swatches = await read(".ancestry-swatch");
+  assert.equal(swatches.length, panel.length, "every region of the panel should have a row");
+  const seen = new Map();
+  for (const [index, colour] of swatches.entries()) {
+    assert.ok(!seen.has(colour), `${labels[index]} and ${seen.get(colour)} share ${colour}`);
+    assert.notEqual(colour, "rgb(98, 98, 98)", `${labels[index]} fell back to the unknown colour`);
+    seen.set(colour, labels[index]);
+  }
+  // The bar and the table must agree, region for region, in both themes.
+  assert.deepEqual(await read(".ancestry-chart > span"), swatches);
+  const directory = fileURLToPath(new URL("../../../out/ancestry-regions/", import.meta.url));
+  await mkdir(directory, { recursive: true });
+  await capture(page, "regions", directory);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(new Set(await read(".ancestry-swatch")).size, panel.length, "the dark theme repeats a colour");
+});

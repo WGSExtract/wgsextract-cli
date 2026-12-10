@@ -333,6 +333,10 @@ def _check_download(path: Path, expected: _Sum, filename: str) -> None:
         )
 
 
+# The first retry's wait; each later retry waits twice as long.
+CHECKSUM_RETRY_DELAY_SECONDS = 1.0
+
+
 def _read_checksum_listing(url: str) -> str:
     from wgsextract_cli.core.network_policy import require_network
 
@@ -351,7 +355,7 @@ def _read_checksum_listing(url: str) -> str:
                     raise
             if attempt == attempts:
                 raise
-            time.sleep(2 ** (attempt - 1))
+            time.sleep(CHECKSUM_RETRY_DELAY_SECONDS * 2 ** (attempt - 1))
     raise AssertionError("Checksum listing retry loop did not run")
 
 

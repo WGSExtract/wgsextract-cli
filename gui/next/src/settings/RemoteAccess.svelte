@@ -20,6 +20,8 @@
   let sessions = $state<RemoteSessionInfo[]>([]);
   // A sign-out the server couldn't save yet; it stays shown and retryable until Sign out all saves it.
   let pendingRevocations = $state(false);
+  // The server can't read its signed-in devices file, so devices in it aren't listed; Sign out all empties it.
+  let sessionsUnreadable = $state(false);
   let remoteListening = $state(false);
   let remoteUrls = $state<RemoteAccessUrl[]>([]);
   let remoteError = $state("");
@@ -39,6 +41,7 @@
     enabled: boolean;
     sessions: RemoteSessionInfo[];
     pendingRevocations?: boolean;
+    sessionsUnreadable?: boolean;
     remoteListening?: boolean;
     remoteUrls?: RemoteAccessUrl[];
     remoteError?: string;
@@ -46,6 +49,7 @@
     enabled = data.enabled;
     sessions = data.sessions;
     pendingRevocations = data.pendingRevocations ?? false;
+    sessionsUnreadable = data.sessionsUnreadable ?? false;
     remoteListening = data.remoteListening ?? false;
     remoteUrls = data.remoteUrls ?? [];
     remoteError = data.remoteError ?? "";
@@ -200,6 +204,7 @@
       const result = await revokeRemoteSession({ id });
       sessions = result.sessions;
       pendingRevocations = result.pendingRevocations ?? false;
+      sessionsUnreadable = result.sessionsUnreadable ?? false;
       statusNotice = t.signedOutNotice;
     } catch {
       errorMessage = t.saveError;
@@ -219,6 +224,7 @@
       const result = await revokeRemoteSession({ all: true });
       sessions = result.sessions;
       pendingRevocations = result.pendingRevocations ?? false;
+      sessionsUnreadable = result.sessionsUnreadable ?? false;
       statusNotice = t.signedOutAllNotice;
     } catch {
       errorMessage = t.saveError;
@@ -237,7 +243,7 @@
 
 <section class="utility-section" aria-labelledby="remote-access-title">
   <h2 id="remote-access-title">{t.title}</h2>
-  <div class="utility-sheet utility-pad remote-access-card">
+  <div class="settings-rows">
     {#if loadFailed}
       <p role="alert">{t.loadError}</p>
     {:else}
@@ -344,7 +350,7 @@
         <div class="remote-sessions">
           <div class="remote-sessions-head">
             <h3>{t.sessionsTitle}</h3>
-            {#if sessions.length > 1 || pendingRevocations}
+            {#if sessions.length > 1 || pendingRevocations || sessionsUnreadable}
               <button class="utility-button" type="button" disabled={busy} onclick={() => void signOutAll()}>
                 {t.signOutAll}
               </button>
@@ -353,7 +359,9 @@
           {#if pendingRevocations}
             <p role="alert" class="remote-warning">{t.pendingSignOuts}</p>
           {/if}
-          {#if sessions.length === 0}
+          {#if sessionsUnreadable}
+            <p role="alert" class="remote-warning">{t.sessionsUnreadable}</p>
+          {:else if sessions.length === 0}
             <p class="remote-empty">{t.noSessions}</p>
           {:else}
             <ul class="remote-session-list">
@@ -383,10 +391,6 @@
 </section>
 
 <style>
-  .remote-access-card {
-    display: grid;
-    gap: 14px;
-  }
   .remote-password-form {
     display: grid;
     gap: 12px;

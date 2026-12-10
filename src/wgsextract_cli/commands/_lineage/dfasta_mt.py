@@ -7,7 +7,6 @@ from pathlib import Path
 
 from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.command_messages.lineage import SYSTEM_MESSAGES
-from wgsextract_cli.core.fasta_index import build_fasta_indexes
 from wgsextract_cli.core.raw._io import InsertionContig, write_wrapped_sequence
 from wgsextract_cli.core.raw.diploid_codes import (
     DIPLOID_FASTA_FORMAT_VERSION,
@@ -121,7 +120,7 @@ def dfasta_mt_vcf(
     )
     mt_ref_fa = tmp / "mt_ref.fa"
     mt_ref_fa.write_text(f">{chr_m}\n{mt_ref_seq}\n", encoding="utf-8", newline="\n")
-    build_fasta_indexes(mt_ref_fa)
+    run_command(["samtools", "faidx", str(mt_ref_fa)], capture_output=True)
 
     # Materialize only chrM (+ its anchored insertions) so diploid_fasta_to_gvcf
     # never rescans the nuclear chromosomes or emits contigs_skipped warnings.

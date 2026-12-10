@@ -44,7 +44,7 @@
           if (event.type === "output") log = appendLog(log, event.text);
           if (event.type === "step-start") {
             step = event.step.id;
-            log = appendLog(log, `\n${event.step.label ?? step}\n`);
+            log = appendLog(log, `\n${event.step.label || t.setupStepFallback}\n`);
           }
           if (event.type === "step-complete") {
             steps[event.result.id] = event.result.status;
@@ -63,6 +63,10 @@
       active = undefined;
       step = "";
     }
+  }
+
+  export function retryPlan() {
+    if (!checking && !setup && error) void load();
   }
 
   onMount(() => void load());
@@ -95,7 +99,7 @@
       <ul>
         {#each setup.steps as item (item.id)}
           <li>
-            {item.label ?? item.id}
+            {item.label || t.setupStepFallback}
             {#if step === item.id}<strong> · {t.installRunning}</strong>
             {:else if steps[item.id]}<span> · {t.setupStepStatus(steps[item.id])}</span>{/if}
           </li>
@@ -111,8 +115,6 @@
         </button>
       {/if}
     </div>
-  {:else if error}
-    <button class="utility-button" type="button" onclick={load}>{t.check}</button>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />

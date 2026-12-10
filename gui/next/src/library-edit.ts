@@ -1,6 +1,5 @@
 import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
-import type { ScanResult } from "./routes/library/scan-model.ts";
 
 export interface Location {
   root: string;
@@ -48,6 +47,7 @@ export type ScanLayoutMode = "auto" | "single-tester" | "multi-tester" | "subfol
 export type ScanOriginMode = "auto" | "top-lab-subfolders-generated" | "mixed";
 
 export interface ScanFile {
+  id: number;
   path: string;
   name: string;
   role: string;
@@ -55,6 +55,7 @@ export interface ScanFile {
   size: number;
   folder: string;
   include: boolean;
+  online_only?: boolean;
 }
 
 export interface ScanProposal {
@@ -72,13 +73,31 @@ export interface ScanProposal {
   files: ScanFile[];
 }
 
+export type ScanDepth = "quick" | "deep";
+
+export interface ScanLimited {
+  reason: "depth" | "entries" | "files";
+  limit: number;
+}
+
 export interface ScanPlan {
   schema: string;
   scanned: string[];
   layout: ScanLayoutMode;
   origin_mode: ScanOriginMode;
+  depth: ScanDepth;
+  limited?: ScanLimited;
+  skipped_links?: number;
   entries: ScanProposal[];
   singlets: ScanProposal[];
+}
+
+export interface DeepScan {
+  scan_id: string;
+  state: "running" | "done" | "cancelled" | "failed";
+  progress: { folders: number; entries: number; files: number };
+  plan?: ScanPlan;
+  error?: { code: string; message: string };
 }
 
 export interface ImportItem {
@@ -125,10 +144,6 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
 export type Registration = { person_id: string; file_id: string; version?: string };
 
 export type PersonCreated = { person_id: string; version: string };
-
-export function scanFolderTree({ root, path }: Location, signal: AbortSignal) {
-  return request<ScanResult>("/v1/library/folder-scan", signal, { root, path });
-}
 
 export function createPerson(name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
   return request<PersonCreated>("/v1/library/people", signal, {
@@ -263,11 +278,54 @@ export function moveFilePerson(
 }
 
 export function scanFolder(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode, signal: AbortSignal) {
-  return request<ScanPlan>("/v1/library/scan", signal, { path, layout, origin_mode: originMode });
+  return request<ScanPlan & { scan_id: string }>("/v1/library/scan", signal, {
+    path,
+    layout,
+    origin_mode: originMode,
+    depth: "quick",
+  });
 }
 
-export function importFolderPlan(plan: ScanPlan, version: string, signal: AbortSignal) {
-  return request<{ version: string; imported: ImportItem[] }>("/v1/library/import", signal, { plan, version });
+export function startDeepScan(path: string, layout: ScanLayoutMode, originMode: ScanOriginMode) {
+  // Wait for the ID even if the panel closes, so it can cancel the scan.
+  return request<DeepScan>("/v1/library/scan", AbortSignal.timeout(30_000), {
+    path,
+    layout,
+    origin_mode: originMode,
+    depth: "deep",
+  });
+}
+
+export function deepScanStatus(id: string, signal: AbortSignal) {
+  return request<DeepScan>(`/v1/library/scan/${encodeURIComponent(id)}`, signal);
+}
+
+// Cancels a running deep scan or discards a retained plan. A scan the server
+// no longer has needs neither (undefined); any other failure throws.
+export async function cancelFolderScan(id: string): Promise<DeepScan | undefined> {
+  const response = await desktopFetch(`/v1/library/scan/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    signal: AbortSignal.timeout(3_000),
+  });
+  if (response.status === 404) return undefined;
+  if (!response.ok) {
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
+  }
+  return (await response.json().catch(() => undefined)) as DeepScan | undefined;
+}
+
+// What the user decided for one proposal of a retained plan: its
+// person, and the IDs of the files it gets by origin.
+export type ScanDecision = { key: string; lab: number[]; generated: number[] } & (
+  { person_id: string } | { name: string }
+);
+
+type ImportResult = { version: string; imported: ImportItem[] };
+
+// A scan plan can be too large to send back, so it is imported by its scan ID.
+export function importScannedPlan(scanId: string, decisions: ScanDecision[], version: string, signal: AbortSignal) {
+  return request<ImportResult>("/v1/library/import", signal, { scan_id: scanId, decisions, version });
 }
 
 export function suggest({ root, path }: Location, id: string, signal: AbortSignal) {

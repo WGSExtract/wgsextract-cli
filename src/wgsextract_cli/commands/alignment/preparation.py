@@ -36,7 +36,11 @@ from wgsextract_cli.core.native_aligners import (
     AlignerCommand,
 )
 from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_genomes_dir
+from wgsextract_cli.core.ref_library.assets import (
+    is_fasta_path,
+    reference_genomes_dir,
+    refuse_unapproved_online_only_reference,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.resource_estimates import (
@@ -105,7 +109,7 @@ def _require_unambiguous_library(ref: str | None, task: str) -> None:
     known name, e.g. hg19 for hg38 reads)."""
     if ref and Path(ref).is_file():
         return
-    root = ReferenceLibrary(ref, skip_full_search=True).root
+    root = ReferenceLibrary(ref, skip_full_search=True, verify_download=False).root
     if not root or not Path(root).is_dir():
         return
     fastas = sorted(
@@ -190,6 +194,8 @@ def _prepare_alignment(
     resolved_ref = resolve_reference(job.ref, md5_sig)
     if not resolved_ref or not Path(resolved_ref).is_file():
         raise UsageError(LOG_MESSAGES["ref_required_for"].format(task=task))
+    # Admission discloses an explicit --ref, not a FASTA chosen from a library.
+    refuse_unapproved_online_only_reference(resolved_ref)
     guard_alignment_output(output, resolved_ref)
     warn_workload_storage(outdir, resolved_ref)
     logging.info(f"Aligning to {resolved_ref}")

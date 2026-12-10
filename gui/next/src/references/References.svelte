@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
+  import { jobTitle } from "../jobs/details.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
   import { jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
@@ -471,7 +472,7 @@
   {#if stopTarget}
     {@const job = stopTarget}
     <h2>{t.stopTransfer}</h2>
-    <p>{job.reference_download?.code ?? job.op}</p>
+    <p>{job.reference_download?.code ?? jobTitle(job)}</p>
     <div class="job-row job-dialog-actions">
       <button type="button" class="job-button" onclick={() => stopDialog?.close()}>{j.keepRunning}</button>
       <button

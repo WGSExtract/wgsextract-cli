@@ -12,14 +12,22 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
-from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    online_only_message,
+)
 
 from .library import _id, _kind, _linked, _visible, file_stamp
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
+
+if TYPE_CHECKING:
+    from .http_api import Handler, Server
 
 if sys.platform == "win32":
     from ._viewer_windows import open_windows_viewer, windows_directory
@@ -310,6 +318,17 @@ def _file_version(
 
 
 @contextmanager
+def _report_dataless_read_refusal(name: str) -> Iterator[None]:
+    # Report a refused read before the directory scope maps it to a path error.
+    try:
+        yield
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise _online_only(name) from error
+        raise
+
+
+@contextmanager
 def opened_genome(
     guard: PathGuard,
     root_id: str,
@@ -323,7 +342,10 @@ def opened_genome(
         raise RequestError(400, "usage", "Choose a supported genome file.")
     if allowed_storage is not None and not allowed_storage(root.joinpath(*parts)):
         raise _denied()
-    with _directory(root, parts[:-1]) as directory:
+    with (
+        _directory(root, parts[:-1]) as directory,
+        _report_dataless_read_refusal(parts[-1]),
+    ):
         info = _entry_info(directory, parts[-1])
         if stat.S_ISLNK(info.st_mode):
             raise _denied()
@@ -421,8 +443,16 @@ def genome_selection(
         offline = _resolve_online_only(guard, root_id, relative, durable=durable)
         if offline is not None:
             return offline
-    with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
-        return selection
+    try:
+        with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
+            return selection
+    except RequestError as error:
+        if allow_online_only and error.code == "file_online_only":
+            # Recheck the placeholder without retrying the content open.
+            offline = _resolve_online_only(guard, root_id, relative, durable=durable)
+            if offline is not None:
+                return offline
+        raise
 
 
 @contextmanager
@@ -443,6 +473,7 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
             yield stream
 
 
+@without_dataless_materialization()
 def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
     if not root_id:
         if relative:
@@ -492,36 +523,49 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                     )
                     continue
                 online_only = is_cloud_offline(item_info) or is_cloud_offline(info)
-                if online_only:
-                    kind = _kind(Path(item.name), allow_read=False)
-                    if kind:
+                if not online_only:
+                    try:
+                        kind = _file_kind(
+                            directory,
+                            root,
+                            child,
+                            info,
+                            cloud_reparse=item_cloud_reparse,
+                        )
+                        if kind is None:
+                            continue
+                        with _open_file(
+                            directory,
+                            root,
+                            child,
+                            info,
+                            cloud_reparse=item_cloud_reparse,
+                        ) as stream:
+                            fingerprint = _fingerprint(stream, info)
+                    except OSError as error:
+                        if not dataless_read_refused(error):
+                            raise
+                        online_only = True
+                    else:
                         entries.append(
                             {
                                 "root": root_id,
                                 "path": path,
                                 "name": item.name,
                                 "kind": kind,
-                                "online_only": True,
+                                "file_version": _file_version(
+                                    root, child, info, fingerprint
+                                ),
                             }
                         )
-                    continue
-                kind = _file_kind(
-                    directory, root, child, info, cloud_reparse=item_cloud_reparse
-                )
-                if kind:
-                    with _open_file(
-                        directory, root, child, info, cloud_reparse=item_cloud_reparse
-                    ) as stream:
-                        fingerprint = _fingerprint(stream, info)
+                if online_only and (kind := _kind(Path(item.name), allow_read=False)):
                     entries.append(
                         {
                             "root": root_id,
                             "path": path,
                             "name": item.name,
                             "kind": kind,
-                            "file_version": _file_version(
-                                root, child, info, fingerprint
-                            ),
+                            "online_only": True,
                         }
                     )
             except (OSError, ValueError, RequestError):
@@ -530,3 +574,43 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
         key=lambda entry: (entry["kind"] != "directory", entry["name"].casefold())
     )
     return {"entries": entries, "truncated": truncated}
+
+
+def state_dir_in_library_roots(server: Server) -> bool:
+    """Return True when the server state directory is inside a genome or browse root."""
+    state = canonical_library_scope(
+        PathGuard([server.library_registry.path.parent])
+    ).roots[0]
+    return any(
+        canonical_library_scope(guard).allows(state)
+        for guard in (server.guard, server.browse_guard)
+    )
+
+
+def require_local_library_edit(
+    http: Handler,
+    query: dict[str, list[str]],
+    *,
+    subject: str = "Library edits",
+    query_message: str | None = None,
+) -> None:
+    """Enforce loopback, bearer token, isolated state dir, and empty query for edits."""
+    server = http.server
+    if not server.loopback:
+        raise RequestError(
+            403, "library_read_only", f"{subject} require a local server."
+        )
+    if not server.token:
+        raise RequestError(401, "unauthorized", f"{subject} require a server token.")
+    if state_dir_in_library_roots(server):
+        raise RequestError(
+            403,
+            "library_read_only",
+            f"{subject} need state outside the genome folders.",
+        )
+    if query:
+        raise RequestError(
+            400,
+            "usage",
+            query_message or f"{subject} do not accept query parameters.",
+        )

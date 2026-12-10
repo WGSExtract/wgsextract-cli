@@ -426,6 +426,37 @@ it under `## Deprecated` in a release-note fragment in
 command keeps working, warns `deprecated_command` when run, and is listed apart
 in the help and docs.
 
+### Merging BuiltinStrings locale tables locally
+
+`just setup` registers a repository-local Git driver for the four flat,
+key-sorted tables in `gui/resources/BuiltinStrings`. In an existing Pixi dev
+checkout, install the same driver without rerunning setup:
+
+```bash
+git config --local merge.builtin-strings.name "Merge BuiltinStrings by key"
+git config --local merge.builtin-strings.driver 'pixi run --locked --no-install -e dev python scripts/merge_builtin_strings.py "%O" "%A" "%B"'
+```
+
+The driver runs code from the local checkout: use it only in trusted developer
+checkouts. Keep one quoted string assignment per line, sorted by key. The
+three-way merge keeps independent key changes and their inline comments,
+including translation source hashes. If both sides change the same key
+differently, the driver writes conflict markers around that key and leaves the
+file unmerged. If the layout is unsupported, it leaves the file unmerged
+without writing markers. To recreate the file from the index using a text
+merge instead, override the driver for this command (this discards any edits
+made while resolving the conflict):
+
+```bash
+git -c 'merge.builtin-strings.driver=git merge-file -L ours -L base -L theirs "%A" "%O" "%B"' checkout --conflict=merge -- <path>
+```
+
+Resolve the key and its translations before staging. Run `just gui-lint` after
+resolving locale conflicts; do not refresh hashes to hide stale translations.
+
+GitHub does not run this driver. If GitHub reports a conflict, merge locally
+with the driver configured and push the resulting merge commit after review.
+
 ### Running state and worker threads
 
 What a running command reads (its result, progress callback, cancel token,
@@ -494,41 +525,6 @@ module level. Runners, CLI registration and API facades import parameter types
 from the shared specification modules. Keep specifications independent of
 runners, including path helpers used by parameter methods. Put help text and
 other runner-consumed declarations in a shared module, not a dispatch facade.
-
-### Python module size ratchet
-
-`pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
-More than 800 physical lines triggers a non-blocking `python_size_warning`.
-Review whether the module still has one clear responsibility rather than
-splitting it just to silence the warning. The default hard ceiling is 1,000
-lines for `src/` and `scripts/`, and 1,200 for `tests/`. The desktop app
-(`gui/`) keeps its own policy; generated run outputs, scratch work and
-environments are not scanned.
-
-Larger legacy files retain their per-file ceilings in
-`scripts/python_size_baseline.json`. Exceeding the applicable hard ceiling fails
-with `python_size_exceeded`. Split responsibilities rather than add or raise a
-baseline entry. The remaining entries preserve any headroom already reserved
-for pinned, open pre-policy PRs.
-
-After shortening, splitting or deleting an outlier, run
-`pixi run python scripts/check_python_size.py --refresh` and commit the reduced
-baseline. Refresh only lowers/removes existing ceilings: it cannot grandfather
-a new megafile or increase a budget, and refuses to write while a new/growing
-module violates its ceiling. Removed files emit a non-blocking
-`python_size_stale_baseline` warning rather than failing CI; clean them up with
-`--refresh` in periodic maintenance or remove only that entry if other budgets
-still reserve in-flight work. Global refresh also removes exemptions for files
-at or below their scope's default hard ceiling.
-Wait for reserved pre-policy versions to land before globally refreshing their
-budgets; individual ceilings may be edited downward in the meantime.
-
-The same guard runs in pre-commit, PR, merge-group and nightly lint, and
-exact-head generic certification. Before enqueueing, check the prospective
-merged tree for warnings and files close to their hard ceiling; the merge
-group enforces the hard ceilings on the actual merged tree. The checker uses
-no network, extra dependencies or environment settings. To scan a separate
-checkout, use the run-specific `--root`/`--baseline` arguments.
 
 ## Network access in new features
 
@@ -626,6 +622,28 @@ tests never removes their checks from readiness or certification.
 - **Name the bug in each regression test** (`#123` or a short description), and check the symptom the user saw.
 - **Keep the PR fast tier small.** Reserve it for regressions that guard security, data correctness, or code changed in roughly the last 30 days. Put other regressions in the nightly tier. CI marks whole modules in `NIGHTLY_ONLY_MODULES` in `scripts/ci_test_tiers.py`; don't move a shared module out of the fast tier if it contains tests that need to stay there. Directly affected tests still run on the relevant PR.
 - **Don't restate constants, defaults or re-exports.**
+
+### Sampled mutation check
+
+`scripts/mutation_sample.py` checks that tests still catch small bugs after a
+change to the tests, such as a speed-up that shares or fakes work. It needs no
+mutation tool. For each module in its fixed sample it applies a seeded set of
+mutants (flipped comparisons, `and`/`or` swaps, a dropped `not`, inverted
+constants and dropped return values), runs only that module's covering tests
+against each one and reports how many mutants they kill:
+
+```bash
+pixi run -e dev python scripts/mutation_sample.py --json out/mutants.json
+pixi run -e dev python scripts/mutation_sample.py --baseline scripts/mutation_baseline.json
+pixi run -e dev python scripts/mutation_sample.py \
+  --module src/wgsextract_cli/core/file_lock.py --tests tests/test_file_lock_shared.py
+```
+
+`--baseline` exits 1 when a module's tests kill fewer mutants than the
+committed baseline: fewer kills of the same mutants, or a lower kill rate once
+the module or sample changed. A speed-up PR runs it on its base and its head and
+reports both. The script writes each mutant over the module and restores the
+original afterwards, so run it in a worktree where nothing else is running.
 
 `pixi run test-smells --check` fails on private-internal patches or whole-argv asserts on added or changed lines under `tests/`, compared with the merge base with `origin/main`. Without `--check` it only reports findings. PR lint runs in blocking mode on the PR's changes; it ignores untouched files and existing findings on untouched lines.
 

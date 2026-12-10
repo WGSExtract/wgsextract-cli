@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -96,20 +97,12 @@ def _hint(reflib: Path) -> str:
     return f"Run 'wgsextract ref somalier --install --ref {reflib}'."
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _verified(path: Path, resource: Resource, what: str) -> Path:
     hint = _hint(path.parent.parent)
     if not path.is_file():
         raise WGSExtractError(f"{what} is not installed: {path}. {hint}")
     try:
-        digest = _sha256(path)
+        digest = reference_sha256(path)
     except OSError as e:
         raise WGSExtractError(f"Cannot read {what}: {path}.") from e
     if digest != resource.sha256:
@@ -166,7 +159,7 @@ def _sketch_problem(sketches: Path) -> str | None:
     if found != set(digests) or len(found) != SKETCH_COUNT:
         return "are incomplete or have extra files"
     for name in sorted(found):
-        if _sha256(sketches / name) != digests[name]:
+        if reference_sha256(sketches / name) != digests[name]:
             return f"have a changed file, {name}"
     return None
 
@@ -185,7 +178,7 @@ def _fetch(
     progress: ProgressCallback | None,
     cancel: CancelEvent | None,
 ) -> None:
-    if dest.is_file() and _sha256(dest) == resource.sha256:
+    if dest.is_file() and reference_sha256(dest) == resource.sha256:
         return
     if not download_file(
         resource.url,
@@ -218,7 +211,7 @@ def _unpack_sketches(archive: Path, target: Path) -> None:
                 assert source is not None
                 with source, (staging / name).open("wb") as out:
                     shutil.copyfileobj(source, out)
-                digests[name] = _sha256(staging / name)
+                digests[name] = reference_sha256(staging / name)
     except tarfile.TarError as e:
         raise WGSExtractError(f"Could not unpack {archive}: {e}") from e
     if content_digest(digests) != SKETCHES_CONTENT_SHA256:

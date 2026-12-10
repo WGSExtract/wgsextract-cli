@@ -808,3 +808,137 @@ def test_a_client_resetting_its_connection_prints_no_traceback(client, capfd):
     stderr = capfd.readouterr().err
     assert client.request("GET", "/health", token=None)[0] == 200
     assert "Traceback" not in stderr
+
+
+def test_2336_early_refused_posts_with_unread_bodies_return_403_reliably(
+    client: Client,
+) -> None:
+    payload = {"input": "/tmp/sample.bam", "padding": "x" * 256}
+    for _ in range(32):
+        status, reply = client.request(
+            "POST",
+            "/ops/info",
+            payload,
+            headers={"Origin": "https://evil.example"},
+        )
+        assert (status, reply["error"]["code"]) == (403, "bad_origin")
+
+    # Draining the unread body must keep the connection closed and never parse
+    # drained bytes (even a valid HTTP request) as a follow-up request.
+    host, port = client.url.removeprefix("http://").removesuffix("/v1").split(":")
+    smuggled = (
+        f"GET /v1/health HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
+    ).encode()
+    raw_request = (
+        f"POST /v1/ops/info HTTP/1.1\r\n"
+        f"Host: {host}:{port}\r\n"
+        f"Authorization: Bearer {TOKEN}\r\n"
+        f"Origin: https://evil.example\r\n"
+        f"Content-Type: application/json\r\n"
+        f"Content-Length: {len(smuggled)}\r\n"
+        f"\r\n"
+    ).encode() + smuggled
+    with socket.create_connection((host, int(port)), timeout=5) as peer:
+        peer.sendall(raw_request)
+        chunks: list[bytes] = []
+        while chunk := peer.recv(4096):
+            chunks.append(chunk)
+    response = b"".join(chunks)
+    assert response.startswith(b"HTTP/1.1 403 ")
+    assert response.count(b"HTTP/1.1 ") == 1
+    assert b'"code":"bad_origin"' in response
+
+
+def test_2336_error_drain_skips_chunked_oversized_and_consumed_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import http_request
+
+    def _wait_health(server: Server) -> None:
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                if request(server, "/v1/health", origin=None)[0] == 200:
+                    return
+            except (ConnectionError, http.client.RemoteDisconnected):
+                pass
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+
+    def _send_and_read_status(
+        server: Server, raw: bytes
+    ) -> tuple[socket.socket, bytes]:
+        # With max_connections=1, the previous health check's thread can still
+        # be releasing its semaphore slot for a few microseconds after EOF.
+        deadline = time.monotonic() + 2.0
+        while True:
+            peer = socket.create_connection(
+                ("127.0.0.1", server.server_port), timeout=5
+            )
+            try:
+                peer.sendall(raw)
+                with peer.makefile("rb") as stream:
+                    first_line = stream.readline()
+                if first_line:
+                    return peer, first_line
+            except OSError:
+                pass
+            peer.close()
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+
+    with remote_server(
+        tmp_path, enabled=False, listen="127.0.0.1", max_connections=1
+    ) as server:
+        host = f"127.0.0.1:{server.server_port}"
+        auth = f"Authorization: Bearer {server.token}\r\n"
+
+        # With a long drain timeout, cases that must not drain release the lone
+        # connection slot immediately even while the client stays connected.
+        monkeypatch.setattr(http_request, "ERROR_DRAIN_TIMEOUT_SECONDS", 5.0)
+        for raw, expected_status in (
+            (
+                (
+                    f"POST /v1/ops/info HTTP/1.1\r\nHost: {host}\r\n{auth}"
+                    "Origin: https://evil.example\r\n"
+                    "Transfer-Encoding: chunked\r\n\r\n"
+                ).encode(),
+                b"HTTP/1.1 403 ",
+            ),
+            (
+                (
+                    f"POST /v1/ops/info HTTP/1.1\r\nHost: {host}\r\n{auth}"
+                    "Origin: https://evil.example\r\n"
+                    f"Content-Length: {http_request.ERROR_DRAIN_MAX_BYTES + 1}\r\n\r\n"
+                ).encode(),
+                b"HTTP/1.1 403 ",
+            ),
+            (
+                (
+                    f"POST /v1/estimate HTTP/1.1\r\nHost: {host}\r\n{auth}"
+                    "Content-Type: application/json\r\n"
+                    "Content-Length: 1\r\n\r\n{"
+                ).encode(),
+                b"HTTP/1.1 400 ",
+            ),
+        ):
+            started = time.monotonic()
+            peer, first_line = _send_and_read_status(server, raw)
+            with peer:
+                assert first_line.startswith(expected_status), first_line
+                _wait_health(server)
+                assert time.monotonic() - started < 2.0
+
+        # A stalled small unread body stops draining after the short timeout.
+        monkeypatch.setattr(http_request, "ERROR_DRAIN_TIMEOUT_SECONDS", 0.15)
+        stalled, first_line = _send_and_read_status(
+            server,
+            (
+                f"POST /v1/ops/info HTTP/1.1\r\nHost: {host}\r\n{auth}"
+                "Origin: https://evil.example\r\n"
+                "Content-Length: 16\r\n\r\n"
+            ).encode(),
+        )
+        with stalled:
+            assert first_line.startswith(b"HTTP/1.1 403 "), first_line
+            _wait_health(server)

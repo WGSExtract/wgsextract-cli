@@ -29,7 +29,7 @@
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
-  import { guidedFileHref, toolHrefFor } from "../routes/library/model.ts";
+  import { taskHref, toolTaskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import { estimatedBytes, estimatedTime, usePreflight } from "./preflight.svelte.ts";
@@ -74,10 +74,10 @@
   const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
   let outdir = $state("");
   let version = $state("");
-  const cramVersions = [
-    { value: "", label: "Server default" },
+  const cramVersions = $derived([
+    { value: "", label: message("next.ui.guided.convert.server-default") },
     ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
-  ];
+  ]);
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
@@ -150,11 +150,11 @@
     selected = undefined;
     referenceOverride = undefined;
     const file = sourceFiles.find((item) => item.path === path);
-    if (person && file) navigate(guidedFileHref("convert", person, file));
+    if (person && file) navigate(taskHref("convert", { person, file }));
   }
 
   function toolLink(slug: string) {
-    return person && assignedFile ? toolHrefFor(slug, { person, file: assignedFile }) : `/next/tools/${slug}`;
+    return toolTaskHref(slug, person && assignedFile ? { person, file: assignedFile } : undefined);
   }
 
   $effect(() => {
@@ -194,15 +194,16 @@
       accepts={acceptsAlignment}
       label={message("next.ui.guided.convert.from")}
       hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
-      manualHref="/next/convert"
+      manualHref={taskHref("convert")}
     />
   </section>
 
   {#snippet formatRow(item: (typeof choices)[number], group: "main" | "advanced")}
     {@const check = checks.get(item.op)?.current}
     {@const estimate = check?.state === "checked" ? check.estimate : undefined}
-    {@const output = estimatedBytes(estimate?.output_bytes)}
-    {@const time = estimatedTime(estimate?.wall_time_class)}
+    {@const parts = [estimatedBytes(estimate?.output_bytes), estimatedTime(estimate?.wall_time_class)].filter(
+      (value): value is string => Boolean(value)
+    )}
     <label class="guided-choice">
       <input
         type="radio"
@@ -218,14 +219,10 @@
           {item.detail}
         </small>
       </span>
-      {#if group === "main" || item.op === choice?.op}
+      {#if (group === "main" || item.op === choice?.op) && parts.length}
         <small class="choice-meta">
-          {output === "Unknown" ? message("next.ui.guided.convert.unknown-size") : output}<br />{time === "Unknown"
-            ? message("next.ui.guided.convert.unknown-time")
-            : time}
+          {#each parts as part, index (part)}{#if index > 0}<br />{/if}{part}{/each}
         </small>
-      {:else}
-        <small class="choice-meta">{message("next.ui.guided.convert.select-to-estimate")}</small>
       {/if}
     </label>
   {/snippet}

@@ -60,7 +60,6 @@ from wgsextract_cli.core.microarray.targets import (
 )
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
-    _resolve_templates_roots,
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
@@ -73,6 +72,7 @@ from wgsextract_cli.core.raw.dfasta_targets import (
 )
 from wgsextract_cli.core.raw.reader import is_dfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import FileRecord, current_result
@@ -105,6 +105,7 @@ from ._microarray.outputs import (
 )
 from ._microarray.outputs import _export_genotypes as _export_genotypes
 from ._microarray.outputs import _template_search_roots as _template_search_roots
+from ._microarray.outputs import target_root as _microarray_target_root
 from ._microarray.vcf import (
     _alignment_chromosomes,
     _prepare_microarray_vcf,
@@ -118,14 +119,7 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     """Where the genome-wide target is built: beside a FASTA kept outside the
     library when chip templates are found from there (the target is built from
     those), else in the library."""
-    if lib.beside_fasta and lib.root:
-        library = absolute_path(lib.root)
-        if any(
-            not absolute_path(t).is_relative_to(library)
-            for t in _resolve_templates_roots(lib.beside_fasta)
-        ):
-            return lib.beside_fasta
-    return lib.root
+    return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
 
 
 def run_microarray(params: MicroarrayParams) -> None:

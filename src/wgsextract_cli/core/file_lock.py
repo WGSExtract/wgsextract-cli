@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import json
 import logging
 import os
@@ -43,10 +44,13 @@ else:
 
 
 @contextlib.contextmanager
-def try_local_lock(path: Path) -> Iterator[bool]:
-    """Try a local kernel lock; the caller must serialize inode creation/removal."""
+def try_local_lock(path: str | Path, *, dir_fd: int | None = None) -> Iterator[bool]:
+    """Try a local kernel lock; the caller must serialize inode creation/removal.
+
+    ``dir_fd`` opens ``path`` relative to that held directory.
+    """
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     try:
         try:
             _try_lock(fd)
@@ -125,12 +129,84 @@ def exclusive_lock(
         yield
 
 
+# Where Linux keeps the ID it gives this installation; containers may lack both.
+MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+
+
+def _machine_id() -> str | None:
+    for source in MACHINE_ID_FILES:
+        try:
+            text = Path(source).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text.strip():
+            return text.strip()
+    return None
+
+
+@functools.cache
+def _process_identity() -> tuple[str | None, str] | None:
+    """Which machine and process table this process's ID is in: on Linux,
+    the machine ID, or None where the machine has none, and this boot and PID
+    namespace; None where the boot or namespace can't be told. Machines, or
+    containers, that share this computer's name and a library number their
+    processes apart, so a lock record carries these and a process ID from
+    another table is never checked here.
+    gui/app/web/src/server/settings-lock.ts reads the same values."""
+    if sys.platform != "linux":
+        return None
+    try:
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
+        namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+    if not boot_id.strip():
+        return None
+    return _machine_id(), f"{boot_id.strip()}/{namespace}"
+
+
+def _same_process_table(owner: dict[str, object]) -> bool:
+    """Whether ``owner``'s process ID can be checked here. A record without
+    a machine ID or PID namespace, from an older release or a computer that
+    can't tell them, is taken to be from this table. One with them is checked
+    when its machine ID matches this process's, or neither has one, and it is
+    from this PID namespace. One naming this machine ID is also checked when
+    it is from before the machine's last reboot: a process from before a
+    reboot has exited, or its ID was reused, which the process ID check tells
+    apart. Without a machine ID, another boot may be another machine's. Where
+    this process can't tell its own boot and namespace, such as on Windows
+    reading a lock from WSL, no record that names them is checked."""
+    machine_id = owner.get("machine_id")
+    namespace = owner.get("pid_namespace")
+    if machine_id is None and namespace is None:
+        return True
+    ours = _process_identity()
+    if ours is None or machine_id != ours[0] or not isinstance(namespace, str):
+        return False
+    if namespace == ours[1]:
+        return True
+    if machine_id is None:
+        return False
+    boot_id, slash, _ = namespace.partition("/")
+    return bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]
+
+
+def _with_process_identity(record: dict[str, object]) -> dict[str, object]:
+    identity = _process_identity()
+    if identity is None:
+        return record
+    machine_id, namespace = identity
+    if machine_id is None:
+        return {**record, "pid_namespace": namespace}
+    return {**record, "machine_id": machine_id, "pid_namespace": namespace}
+
+
 def _abandoned(path: Path, timeout: float) -> bool:
     import psutil
 
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record["host"] != socket.gethostname():
+        if record["host"] != socket.gethostname() or not _same_process_table(record):
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
         try:
             process = psutil.Process(record["pid"])
@@ -165,6 +241,10 @@ def _heartbeat(path: Path, record: str, stop: threading.Event) -> None:
             logging.warning("Could not refresh builder lock %s", path, exc_info=True)
 
 
+# How often a waiting builder checks whether another run released its lock.
+BUILD_LOCK_POLL_SECONDS = 5.0
+
+
 @contextlib.contextmanager
 def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     """Reclaim dead local owners without expiring live local builders.
@@ -178,11 +258,13 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     path = Path(lock)
     deadline = time.monotonic() + timeout
     record = json.dumps(
-        {
-            "pid": os.getpid(),
-            "created": psutil.Process().create_time(),
-            "host": socket.gethostname(),
-        }
+        _with_process_identity(
+            {
+                "pid": os.getpid(),
+                "created": psutil.Process().create_time(),
+                "host": socket.gethostname(),
+            }
+        )
     )
     while True:
         acquired = False
@@ -212,7 +294,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
             "Waiting for another run to finish building %s...",
             lock.removesuffix(".lock"),
         )
-        time.sleep(min(5, max(0, deadline - time.monotonic())))
+        time.sleep(min(BUILD_LOCK_POLL_SECONDS, max(0, deadline - time.monotonic())))
     stop = threading.Event()
     body_failed = False
     try:
@@ -251,19 +333,28 @@ _HELD: set[bytes] = set()
 
 def _shared_lock_record() -> bytes:
     return json.dumps(
-        {"pid": os.getpid(), "host": socket.gethostname(), "token": uuid.uuid4().hex}
+        _with_process_identity(
+            {
+                "pid": os.getpid(),
+                "host": socket.gethostname(),
+                "token": uuid.uuid4().hex,
+            }
+        )
     ).encode()
 
 
 def _owner_exited(record: bytes) -> bool:
     """Whether the process that wrote ``record`` has provably exited, or is
     this one and no longer holds the lock (its removal failed). An owner on
-    another computer, or whose process ID is in use, keeps its lock until it
-    is released, so a slow save is never overtaken. Raises ValueError,
-    KeyError or TypeError for a record that is not one."""
+    another computer or machine, in another PID namespace, or whose process
+    ID is in use, keeps its lock until it is released, so a slow save is never
+    overtaken. Raises ValueError, KeyError or TypeError for a record that is
+    not one."""
     owner = json.loads(record)
     pid, host = int(owner["pid"]), str(owner["host"])
     if host.casefold() != socket.gethostname().casefold():
+        return False
+    if not _same_process_table(owner):
         return False
     if pid == os.getpid():
         return record not in _HELD

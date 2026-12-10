@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../tasks/routes.ts";
   import { File } from "@lucide/svelte";
   import { tick } from "svelte";
   import Logo from "../logo.svg";
@@ -21,6 +22,7 @@
     hasAlignment: boolean;
     recovered: (core: boolean) => void;
   } = $props();
+  let coreSetup = $state<{ retryPlan: () => void }>();
   let toolCheck: { check: () => Promise<void> } | undefined;
   let continueLink = $state<HTMLAnchorElement>();
   async function applyNetwork(network: NetworkChoice) {
@@ -63,15 +65,16 @@
       <h2>{t.analysisTools}</h2>
       <p>{t.toolsHelp}</p>
       {#if settings.setupRevision !== undefined}
-        <CoreSetup {settings} finished={refreshAfterSetup} />
+        <CoreSetup bind:this={coreSetup} {settings} finished={refreshAfterSetup} />
       {/if}
       <ToolCheck
         bind:this={toolCheck}
         auto={settings.setupRevision !== undefined && settings.network.consent !== "pending"}
         revision={settings.workspaceRevision}
-        class="setup-tool-check"
+        class="setup-program-summary"
+        retryPlan={() => coreSetup?.retryPlan()}
       >
-        <a class="ui-button" data-size="small" href="/next/tools/programs">{t.manageOptionalTools}</a>
+        <a class="ui-button" data-size="small" href="/next/programs">{t.manageOptionalTools}</a>
       </ToolCheck>
     </li>
     <li>
@@ -87,7 +90,7 @@
         bind:this={continueLink}
         class="ui-button"
         data-kind="primary"
-        href={hasAlignment ? "/next/tools/file-info" : "/next/"}
+        href={hasAlignment ? toolTaskHref("file-info") : "/next/"}
       >
         {#if hasAlignment}<File size={16} aria-hidden="true" />{t.continueAlignment}{:else}{t.library}{/if}
       </a>

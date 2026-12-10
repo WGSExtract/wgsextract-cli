@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -10,8 +11,10 @@ import {
   toolIcon,
   type WgseIconName,
 } from "../src/icons/wgse-icons.ts";
+import { jobIcon } from "../src/jobs/details.ts";
 import { catalog, groupOrder } from "../src/tools/catalog.ts";
 
+const srcDir = fileURLToPath(new URL("../src/", import.meta.url));
 const svgDir = fileURLToPath(new URL("../src/icons/wgse/", import.meta.url));
 const allowedRoot =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">';
@@ -100,4 +103,69 @@ test("tool and category icon mappings cover real catalog entries and finalized i
     const icon = toolIcon(entry.slug);
     if (icon !== undefined) assert.ok(validNames.has(icon), `Invalid tool icon ${icon} for ${entry.slug}`);
   }
+});
+
+test("#2289: jobIcon maps job ops to finalized WGSE icons and leaves unknown ops undefined", () => {
+  assert.equal(jobIcon("reads/realign"), "reference-genome");
+  assert.equal(jobIcon("vcf/call"), "vcf");
+  assert.equal(jobIcon("vcf/snp"), "vcf");
+  assert.equal(jobIcon("ancestry/admixture"), "ancestry");
+  assert.equal(jobIcon("lineage/y"), "haplogroup");
+  assert.equal(jobIcon("lineage/ystr"), "y-chromosome");
+  assert.equal(jobIcon("microarray"), "microarray");
+  assert.equal(jobIcon("unknown/op"), undefined);
+  assert.equal(jobIcon(undefined), undefined);
+});
+
+test("#2289: New UI enforces fixed icon metaphors and two icon sizes (16 and 18)", () => {
+  const svelteFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".svelte")) svelteFiles.push(full);
+    }
+  };
+  walk(srcDir);
+
+  const allowedSizes = new Set(["16", "18"]);
+  const badSizes: string[] = [];
+  const badImports: string[] = [];
+
+  for (const file of svelteFiles) {
+    const rel = file.slice(srcDir.length);
+    const source = readFileSync(file, "utf8");
+    const lucideLocals = new Set<string>();
+    for (const match of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']@lucide\/svelte["']/gs)) {
+      const specs = match[1]
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const imported = specs.map((spec) => spec.split(/\s+as\s+/)[0]?.trim()).filter(Boolean);
+      for (const spec of specs) {
+        const local = spec
+          .split(/\s+as\s+/)
+          .pop()
+          ?.trim();
+        if (local) lucideLocals.add(local);
+      }
+      for (const forbidden of ["Terminal", "Server"]) {
+        if (imported.includes(forbidden)) badImports.push(`${rel}: ${forbidden}`);
+      }
+      if (rel === "Sidebar.svelte" && imported.includes("Wrench")) {
+        badImports.push(`${rel}: Wrench (reserved for fix actions)`);
+      }
+    }
+    for (const match of source.matchAll(/<([A-Za-z][A-Za-z0-9_.]*)[^>]*\bsize=\{(\d+)\}/g)) {
+      const [, tag, size] = match;
+      const isIcon = lucideLocals.has(tag) || tag === "WgseIcon" || /icon$/i.test(tag);
+      if (isIcon && !allowedSizes.has(size)) badSizes.push(`${rel}: <${tag} size={${size}}>`);
+    }
+    for (const match of source.matchAll(/catalogIcon\([^)]*,\s*(\d+)\)/g)) {
+      if (!allowedSizes.has(match[1])) badSizes.push(`${rel}: catalogIcon size ${match[1]}`);
+    }
+  }
+
+  assert.deepEqual(badImports, [], `Forbidden Lucide icon imports: ${badImports.join(", ")}`);
+  assert.deepEqual(badSizes, [], `Icons must use size 16 or 18 only: ${badSizes.join(", ")}`);
 });

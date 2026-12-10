@@ -12,6 +12,7 @@ from wgsextract_cli.core.report_documents import (
     ReportAncestryComponentDocument,
     ReportAncestryDocument,
     ReportAncestryFields,
+    ReportAncestryRegionDocument,
     ReportFactDocument,
     ReportMetricDocument,
     ReportMicroarrayDocument,
@@ -262,21 +263,27 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
             rows = list(csv.DictReader(stream, delimiter="\t"))
     except (OSError, csv.Error):
         rows = []
+    regions: list[ReportAncestryRegionDocument] = []
     for row in rows:
         try:
-            section["components"].append(
-                ReportAncestryComponentDocument(
-                    k=int(row["k"]),
-                    name=row["component"],
-                    region=row["region"],
-                    proportion=float(row["proportion"]),
-                    lower=float(row["lower_95"]),
-                    upper=float(row["upper_95"]),
-                    reference_populations=row["reference_populations"],
-                )
+            share = ReportAncestryRegionDocument(
+                name=row["component"],
+                region=row["region"],
+                proportion=float(row["proportion"]),
+                lower=float(row["lower_95"]),
+                upper=float(row["upper_95"]),
+                reference_populations=row["reference_populations"],
             )
+            if row["k"] == "regions":
+                regions.append(share)
+            else:
+                section["components"].append(
+                    ReportAncestryComponentDocument(k=int(row["k"]), **share)
+                )
         except (KeyError, ValueError):
             continue
+    if regions:
+        section["regions"] = sorted(regions, key=lambda r: -r["proportion"])
     section["metrics"] = {
         k: source.metrics[k]
         for k in ("ancestry_sites", "ancestry_depth", "ancestry_confidence")

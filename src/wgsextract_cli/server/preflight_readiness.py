@@ -57,12 +57,14 @@ from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
-from .preflight_analysis_data import Asset, missing_analysis_data
+from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
     cram_source_reference,
     local_reference,
+    realign_source_reference,
     reference_incompatible,
+    unconfirmed_message,
 )
 from .repair_hints import (
     bgzf_hint,
@@ -202,6 +204,21 @@ def check_inputs(
                     builds.add(build)
                 if name == "vcf/merge":
                     merge_lengths.update(lengths)
+        if not seen:
+            input_field = next(
+                (
+                    field
+                    for field, paths in checked.items()
+                    if field not in _REFERENCE_FIELDS and paths
+                ),
+                None,
+            )
+            if input_field is not None:
+                result.extend(
+                    check_analysis_data(
+                        name, input_field, params, values, prerequisites, None
+                    )
+                )
     return result
 
 
@@ -471,7 +488,11 @@ def _check_one(
             required=analysis_reference,
         )
         rows.extend(reference_rows)
-        if any(row["code"] == "reference_unconfirmed" for row in reference_rows):
+        # A row naming a FASTA (its build needs the VCF's records) has one.
+        if any(
+            row["code"] == "reference_unconfirmed" and row.get("path") == str(path)
+            for row in reference_rows
+        ):
             match = (
                 match_catalog(sequence_signature(lengths), header)
                 if alignment
@@ -497,29 +518,7 @@ def _check_one(
                 rows,
             )
         )
-    missing = missing_analysis_data(params, build)
-    if missing:
-        prerequisites.update(missing)
-        names = ", ".join(asset.describe() for asset in missing)
-        can_download = values.get("download") and (
-            values.get("network") == "full"
-            or (values.get("network") == "low" and values.get("allow_large_download"))
-        )
-        if values.get("download") and not can_download:
-            hint = "The effective network policy blocks bulk downloads."
-        else:
-            hint = (
-                "Install it first, or explicitly allow public data downloads with "
-                f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
-            )
-        rows.append(
-            diagnostic(
-                "analysis_data_missing",
-                field,
-                f"Missing local analysis data: {names}. {hint}",
-                severity="warning" if can_download else "error",
-            )
-        )
+    rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
     return rows, build, lengths
 
 
@@ -739,29 +738,24 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    uninspectable_index: Path | None = None
     if name == "extract/y-mt-extract" and kind == "cram":
-        probe = cram_source_reference(
-            specified,
-            lengths,
-            sequences,
-            guard,
+        probed = cram_source_reference(specified, header, guard)
+    elif name == "reads/realign":
+        probed = realign_source_reference(
+            specified, getattr(params, "ref", None), header, guard
         )
-        reference, reference_lengths, dictionary = (
-            probe.fasta,
-            probe.lengths,
-            probe.dictionary,
-        )
-        uninspectable_index = probe.uninspectable_index
     else:
-        reference, reference_lengths, dictionary = local_reference(
-            specified,
-            path,
-            lengths,
-            sequences,
-            guard,
-            allow_subset=reference_subset,
+        probed = local_reference(
+            specified, path, header, guard, operation=name, alignment=alignment
         )
+    (
+        reference,
+        reference_lengths,
+        dictionary,
+        unconfirmed,
+        needs_records,
+        needs_checksums,
+    ) = probed
     if reference is None:
         if (
             required
@@ -769,10 +763,10 @@ def _reference_diagnostics(
             or name in _CALLERS | {"bam/to-cram", "microarray"}
             or (alignment and name == "vep/run")
         ):
-            if uninspectable_index is not None:
+            if unconfirmed is not None:
                 message = (
-                    f"Reference index {uninspectable_index.name} is too large or "
-                    "unreadable to inspect; no matching local FASTA was confirmed."
+                    f"{unconfirmed_message(unconfirmed)}; "
+                    "no matching local FASTA was confirmed."
                 )
             elif kind == "cram":
                 message = "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
@@ -800,11 +794,34 @@ def _reference_diagnostics(
                     path=path,
                     repair=repair or repair_hint("ref/library-list", path),
                     severity="error"
-                    if (required or uninspectable_index is not None)
+                    if (required or unconfirmed is not None)
                     else "warning",
                 )
             )
         return rows
+    if needs_records is not None:
+        # Still checked below: a FASTA that can't fit the VCF is an error.
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{unconfirmed_message(needs_records)}, so the job may use "
+                f"another FASTA than {reference.name}, which is checked here.",
+                path=reference,
+            )
+        )
+    if needs_checksums is not None:
+        rows.append(
+            diagnostic(
+                "reference_unconfirmed",
+                field,
+                f"{reference.name} has no local {needs_checksums.name}, so "
+                f"whether it encodes {path.name} needs the sequence checksums "
+                "the job computes by reading it; if they differ, the job "
+                "decodes with a reference library FASTA instead.",
+                path=reference,
+            )
+        )
     ref_field = "input_ref" if name == "reads/realign" else "ref"
     if guard.allows(reference) and is_cloud_offline_path(reference):
         rows.append(

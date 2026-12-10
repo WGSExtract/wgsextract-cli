@@ -15,6 +15,8 @@ from tests.test_github_actions_policy import (
     matches_workflow_condition,
 )
 
+CI_POLICY = True
+
 REPO = "WGSExtract/wgsextract-cli"
 TAG = "v1.2.3"
 SHA = "a" * 40
@@ -86,9 +88,57 @@ def test_existing_tag_can_publish_only_after_green_preflight(
     before_publication = publish.split("gh release edit", 1)[0]
     before_notes_handoff = before_publication.split("::notice::Preflight passed.", 1)[0]
     assert '--verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT"' in before_notes_handoff
+    assert '--local-macos-builds "$LOCAL_MACOS_BUILDS"' in before_notes_handoff
     assert event_path_filters(WORKFLOWS / "release.yml", "push") == {
         "branches": ["main"],
         "paths": ["pyproject.toml"],
+    }
+
+
+# Fake tree paths under the gates' own input folders; no native file is read.
+ALIGNERS, DEEPVARIANT, CLAIR3 = (
+    gate.MACOS_BUILD_INPUTS[name].paths for name in gate.MACOS_BUILD_GATES
+)
+NATIVE_DOCS = f"{ALIGNERS[0]}FIXTURE.md"
+ALIGNER_SOURCE = f"{ALIGNERS[0]}bwa/fixture.c"
+SHARED_NATIVE_TEST = f"{DEEPVARIANT[1]}fixture.sh"
+CLAIR3_SOURCE = f"{CLAIR3[1]}fixture.py"
+BUILD_TREE = dict.fromkeys(
+    (
+        "LICENSE",
+        f"{ALIGNERS[0]}fixture.cmake",
+        NATIVE_DOCS,
+        ALIGNER_SOURCE,
+        SHARED_NATIVE_TEST,
+        f"{DEEPVARIANT[0]}fixture.cpp",
+        CLAIR3_SOURCE,
+        f"{CLAIR3[0]}recipe.yaml",
+        ".github/actions/compiler-cache/action.yml",
+        ".github/actions/setup-pixi/action.yml",
+        "scripts/macos-build/common.sh",
+        *(
+            f"scripts/macos-build/{gate}.sh"
+            for gate in ("aligners", "deepvariant", "clair3")
+        ),
+        *(f".github/workflows/{name}" for name in gate.MACOS_BUILD_GATES),
+    ),
+    "1" * 40,
+)
+
+
+def release_artifact_id(run_id: int) -> int:
+    """Each fake GUI run has its own artifact, so tests see which one publishes."""
+    return 10_000 + run_id
+
+
+def tree(files: dict[str, str], truncated: bool = False) -> dict[str, Any]:
+    entries = [
+        {"path": path, "mode": "100644", "type": "blob", "sha": blob}
+        for path, blob in files.items()
+    ]
+    return {
+        "truncated": truncated,
+        "tree": [{"path": ALIGNERS[0].rstrip("/"), "type": "tree"}, *entries],
     }
 
 
@@ -97,22 +147,63 @@ class PreflightAPI:
         self.bad_workflow = bad_workflow
         self.bad_run = bad_run
         self.runs: dict[int, dict[str, Any]] = {}
+        self.prior: list[dict[str, Any]] = []
+        self.trees: dict[str, dict[str, Any]] = {}
+        self.expired: set[int] = set()
+        self.dispatched: list[str] = []
         self.app_input: str | None = None
         self.gui_completed = False
         self.lab_checked = False
+
+    def add_prior(self, run_id: int, workflow: str, **changes: Any) -> None:
+        run = {
+            "id": run_id,
+            "path": f".github/workflows/{workflow}",
+            "head_repository": {"full_name": REPO},
+            "head_branch": TAG,
+            "head_sha": SHA,
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "display_title": gate.FULL_SUITE_TITLES.get(workflow, workflow),
+            "created_at": "2026-01-01T00:00:00Z",
+            "run_started_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T01:00:00Z",
+            **changes,
+        }
+        self.prior.append(run)
+        self.runs[run_id] = run
 
     def request(
         self, endpoint: str, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         if payload is None:
             if "/actions/runs?" in endpoint:
-                return {"workflow_runs": []}
+                return {
+                    "workflow_runs": [
+                        run for run in self.prior if run["head_sha"] == SHA
+                    ]
+                }
+            if "/actions/workflows/" in endpoint:
+                path = ".github/workflows/" + endpoint.split("/")[-2]
+                return {
+                    "workflow_runs": [run for run in self.prior if run["path"] == path]
+                }
+            if "/git/trees/" in endpoint:
+                commit = endpoint.split("/")[-1].split("?")[0]
+                return self.trees.get(commit, tree(BUILD_TREE))
             if "/attempts/" in endpoint:
                 return {"jobs": [], "total_count": 0}
             if endpoint.endswith("/artifacts?name=gui-release-assets"):
+                run_id = int(endpoint.split("/")[-2])
                 return {
                     "artifacts": [
-                        {"id": 42, "name": "gui-release-assets", "expired": False}
+                        {
+                            "id": release_artifact_id(run_id),
+                            "name": "gui-release-assets",
+                            "expired": run_id in self.expired,
+                        }
                     ]
                 }
             run = self.runs[int(endpoint.rsplit("/", 1)[1])]
@@ -123,6 +214,7 @@ class PreflightAPI:
             return run
         assert payload["ref"] == TAG
         workflow = endpoint.split("/")[-2]
+        self.dispatched.append(workflow)
         inputs = payload["inputs"]
         run_id = len(self.runs) + 1
         if workflow == gate.GUI:
@@ -165,7 +257,10 @@ def test_candidate_requires_gui_artifacts_and_full_install_lab(
     monkeypatch.setattr(gate, "api", api.request)
     monkeypatch.setattr(time, "sleep", lambda _: None)
     result = gate.preflight(REPO, TAG, SHA)
-    assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
+    assert (str(result.gui_run), result.gui_artifact) == (
+        api.app_input,
+        release_artifact_id(result.gui_run),
+    )
     assert api.lab_checked
     assert len(api.runs) == len(gate.FULL_OS_GATES) + len(gate.BUILD_GATES) + 2
 
@@ -365,7 +460,7 @@ def test_install_lab_retries_only_verified_runner_loss_once(
                 "jobs": [
                     {
                         "id": 100,
-                        "labels": ["macos-latest"],
+                        "labels": ["macos-26"],
                         "runner_name": "",
                         "steps": [],
                         "conclusion": "cancelled",
@@ -407,7 +502,10 @@ def test_install_lab_retries_only_verified_runner_loss_once(
             gate.preflight(REPO, TAG, SHA)
     elif retry_succeeds:
         result = gate.preflight(REPO, TAG, SHA)
-        assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
+        assert (str(result.gui_run), result.gui_artifact) == (
+            api.app_input,
+            release_artifact_id(result.gui_run),
+        )
     else:
         with pytest.raises(
             ValueError, match="install_lab.yml run .* concluded failure"
@@ -467,7 +565,10 @@ def test_retry_reuses_only_stable_successful_smoke_for_the_release_tag(
             gate.preflight(REPO, TAG, SHA)
     else:
         result = gate.preflight(REPO, TAG, SHA)
-        assert (str(result.gui_run), result.gui_artifact) == (api.app_input, 42)
+        assert (str(result.gui_run), result.gui_artifact) == (
+            api.app_input,
+            release_artifact_id(result.gui_run),
+        )
         assert api.lab_checked
         publish_started = True
         with pytest.raises(ValueError, match="changed since validation"):
