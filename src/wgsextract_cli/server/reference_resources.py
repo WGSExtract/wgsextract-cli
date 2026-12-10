@@ -133,10 +133,6 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
             (ancestry_reference.URL, ancestry_reference.path(library)),
             (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
             (
-                ancestry_reference.PAINTING_REGIONS_URL,
-                ancestry_reference.painting_regions_path(library),
-            ),
-            (
                 ancestry_reference.PAINTING_URL,
                 ancestry_reference.painting_path(library),
             ),
@@ -299,16 +295,14 @@ def resource_licences(params: Params, files: list[tuple[str, Path]]) -> list[str
 
 def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
     from wgsextract_cli.commands._vep_resources import VEP_MIRRORS
-    from wgsextract_cli.commands._vep_rs_cache import _sources
+    from wgsextract_cli.commands._vep_rs_cache import _sources, staging_dir
     from wgsextract_cli.core.vep_engines import require_assembly
 
     engine = params.resolved_engine()
     require_assembly(engine, params.assembly)
     mirror = VEP_MIRRORS[params.mirror]
     if engine.name == "vep-rs":
-        version = params.version_dir()
-        work = version.parent.parent / f".download-{params.species}-{version.name}"
-        _, sources = _sources(mirror, params, work)
+        _, sources = _sources(mirror, params, staging_dir(params))
         return [(source.url, source.dest) for source in sources]
     filename = f"{params.species}_vep_{params.vep_version}_{params.assembly}.tar.gz"
     return [

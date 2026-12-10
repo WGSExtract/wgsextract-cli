@@ -25,6 +25,7 @@ from wgsextract_cli.core.alignment.metadata import cram_encoded_with
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
 from wgsextract_cli.core.ref_library import resolver
 from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
     ReferenceProbe,
     ReferenceProbeLimit,
     fasta_index_build,
@@ -33,7 +34,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_genomes_dir,
     resolve_reference_library,
 )
-from wgsextract_cli.core.ref_library.bounded import ProbedReference
+from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
     ReferenceSelection,
@@ -47,10 +48,9 @@ from wgsextract_cli.server.job_paths import Submission, prepare_submission
 from wgsextract_cli.server.operations import PathGuard, RequestError, operations
 from wgsextract_cli.server.preflight import inspect_submission
 from wgsextract_cli.server.reference_probe import (
-    cram_source_reference,
     local_reference,
     realign_source_reference,
-    unconfirmed_message,
+    y_mt_reference,
 )
 
 
@@ -188,7 +188,7 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
     )
     dict_path = Path(reference_dict_path(fasta))
     dict_path.write_text("@HD\tVN:1.0\n", encoding="utf-8")
-    os.truncate(dict_path, ReferenceProbe().max_index_bytes + 1)
+    os.truncate(dict_path, MAX_INDEX_BYTES + 1)
     monkeypatch.setitem(config.settings, "reference_library", str(library))
     header = "".join(
         f"@SQ\tSN:{name}\tLN:{length}\tM5:{'a' * 32}\n"
@@ -206,9 +206,8 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
         )
         assert reference == ProbedReference(None, {}, [], dict_path)
     # Nor for an explicit CRAM --ref: preflight_yfull checks only a null FASTA.
-    assert cram_source_reference(
-        fasta, header, PathGuard([tmp_path])
-    ) == ProbedReference(None, {}, [], dict_path)
+    source = y_mt_reference(fasta, header, PathGuard([tmp_path]), cram=True)
+    assert source.cram_source(header) == ProbedReference(None, {}, [], dict_path)
 
 
 @needs_tools("bcftools")
@@ -354,7 +353,7 @@ def _admission_library(
             encoding="utf-8",
         )
         if state == "oversized":
-            os.truncate(fai, ReferenceProbe().max_index_bytes + 1)
+            os.truncate(fai, MAX_INDEX_BYTES + 1)
         elif state == "online":
             offline.add((fasta.stat().st_dev, fasta.stat().st_ino))
     monkeypatch.setattr(core_paths, "sys", SimpleNamespace(platform="win32"))
@@ -413,9 +412,9 @@ def test_2291_an_unconfirmed_reference_names_every_online_only_fasta_it_may_use(
     # The estimate warns before submission, and the GUI's consent dialog
     # handles the 409 that names the file.
     submission = _submission(tmp_path, bam)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "bam/to-cram", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert {(row["code"], row["field"], row.get("path")) for row in diagnostics} >= {
         ("input_online_only", "ref", str(genomes / "b.fa"))
     }
@@ -440,13 +439,13 @@ def test_2291_admission_refuses_when_an_input_manifest_hides_the_fasta(
     )
     manifest = tmp_path / "manifest.json"
     manifest.write_text("{}", encoding="utf-8")
-    os.truncate(manifest, ReferenceProbe().max_index_bytes + 1)
+    os.truncate(manifest, MAX_INDEX_BYTES + 1)
 
     # It may name any file, so its online-only files can't be named either.
     submission = _submission(tmp_path, bam)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "bam/to-cram", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert ("reference_unconfirmed", "warning", str(manifest)) in {
         (row["code"], row["severity"], row.get("path")) for row in diagnostics
     }
@@ -541,9 +540,9 @@ def test_2291_realign_discloses_the_default_library_fasta_decoding_its_cram(
     assert readiness.fasta == fasta
     submission = _submission(tmp_path, cram, "reads/realign")
     assert ("input_ref", fasta) in submission.online_only_fields
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "reads/realign", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     assert "reference_unconfirmed" not in {row["code"] for row in diagnostics}
     with pytest.raises(RequestError) as refused:
         submission.require_admissible()
@@ -643,9 +642,9 @@ def test_2291_realign_warns_and_discloses_both_fastas_when_its_ref_has_no_dict(
     assert readiness.needs_checksums == Path(reference_dict_path(source))
     submission = _submission(tmp_path, cram, "reads/realign", ref=str(source))
     assert {("ref", source), ("input_ref", fasta)} <= set(submission.online_only_fields)
-    diagnostics, _, _ = inspect_submission(
+    diagnostics = inspect_submission(
         "reads/realign", submission, PathGuard([tmp_path])
-    )
+    ).diagnostics
     unconfirmed = [row for row in diagnostics if row["code"] == "reference_unconfirmed"]
     assert [row["severity"] for row in unconfirmed] == ["warning"]
 

@@ -25,6 +25,7 @@
     derivedFiles,
     fileIssue,
     isAlignment,
+    isDfasta,
     isGeneratedFile,
     isVariant,
     toolFileHref,
@@ -85,10 +86,10 @@
     })
   );
   const outputIds = $derived(new Set(outputs.map(({ id }) => id)));
-  // Keep alignments and calls available as inputs, even when they are also results.
+  // Keep alignments, calls and dFASTAs available as inputs, even when they are also results.
   const files = $derived(
     person.files
-      .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file))
+      .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file) || isDfasta(file))
       .sort(
         (left, right) =>
           Number(isGeneratedFile(left)) - Number(isGeneratedFile(right)) ||
@@ -152,6 +153,7 @@
   const sourceTypes = $derived([
     ...(files.some(isAlignment) ? [text.alignmentSource] : []),
     ...(files.some(isVariant) ? [text.callsSource] : []),
+    ...(files.some(isDfasta) ? ["dFASTA"] : []),
     ...(kinds.has("RAW") ? [text.chipSource] : []),
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
@@ -409,7 +411,7 @@
           preferred={alignment}
         />
       {:else}
-        <div class="sheet sheet-pad person-empty">
+        <div class="person-empty">
           <p>{text.personNoFiles}</p>
           {#if edit}<a class="ui-button" href={addHref(person)}>
               <Plus size={16} aria-hidden="true" />{text.add}
@@ -518,11 +520,9 @@
     }
   }
   .person-empty {
-    min-height: 145px;
     display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 6px;
+    justify-items: start;
+    gap: var(--sp-2);
   }
   .person-empty p {
     margin: 0;

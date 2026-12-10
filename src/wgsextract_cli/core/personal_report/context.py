@@ -101,6 +101,7 @@ SECTIONS = {
 }
 _ALIGNMENT_SUFFIXES = (".bam", ".cram")
 _VCF_SUFFIXES = (".vcf.gz", ".vcf.bgz", ".vcf", ".bcf")
+_DFASTA_SUFFIXES = (".dfna.gz", ".dfna.bgz", ".dfna")
 # Manifest input roles naming the sample's own files
 SAMPLE_ROLES = ("input", "vcf_input", "proband")
 CONTAMINATION_LABEL = "Contamination (FREEMIX)"
@@ -303,7 +304,9 @@ def _selection_paths(group: Sequence[Source]) -> list[Path]:
             path
             for source in group
             for path in source.files("outputs")
-            if path.name.lower().endswith(_ALIGNMENT_SUFFIXES + _VCF_SUFFIXES)
+            if path.name.lower().endswith(
+                _ALIGNMENT_SUFFIXES + _VCF_SUFFIXES + _DFASTA_SUFFIXES
+            )
         }
     )
 

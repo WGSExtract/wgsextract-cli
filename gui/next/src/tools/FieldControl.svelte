@@ -12,6 +12,7 @@
     field,
     op,
     value,
+    retainsCombinedKit,
     error,
     disabled,
     update,
@@ -19,6 +20,7 @@
     field: PresentedField;
     op: string;
     value?: Draft;
+    retainsCombinedKit?: boolean;
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
@@ -82,6 +84,7 @@
         presentation={custom}
         {id}
         {value}
+        {retainsCombinedKit}
         {disabled}
         {update}
         description={describedBy}

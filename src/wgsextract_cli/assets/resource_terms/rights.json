@@ -529,11 +529,11 @@
     },
     {
       "catalog": "release",
-      "entries": ["ancestry-painting-1"],
+      "entries": ["ancestry-painting-1", "ancestry-painting-2"],
       "source_url": "https://storage.googleapis.com/gcp-public-data--gnomad/resources/hgdp_1kg/phased_haplotypes_v2/",
       "license": "CC0-1.0 (gnomAD primary data); terms for all derived components unspecified",
       "license_url": "https://gnomad.broadinstitute.org/terms",
-      "attribution": "gnomAD HGDP+1KG phased haplotypes v2 (SHAPEIT5), Human Genome Diversity Project and 1000 Genomes/IGSR; site positions from WGSE's chip templates. WGSE derives regional allele frequencies.",
+      "attribution": "gnomAD HGDP+1KG phased haplotypes v2 (SHAPEIT5), Human Genome Diversity Project and 1000 Genomes/IGSR; site positions from WGSE's chip templates and the HGDP+1KG ancestry reference. WGSE derives regional and continental allele frequencies.",
       "restrictions": "Observe cohort-specific use policies; see the HGDP Fort Lauderdale data reuse statement. UCSC chains used in coordinate conversion carry separate terms.",
       "reason": "The gnomAD policy covers primary data, not third-party inputs; no single grant was identified for all derived components."
     },

@@ -382,7 +382,7 @@
     {/key}
   {/if}
   {#if session}
-    <section class="sheet viewer-guide" aria-labelledby="viewer-guide-title">
+    <section class="viewer-guide" aria-labelledby="viewer-guide-title">
       <h2 id="viewer-guide-title" tabindex="-1" bind:this={guide}>{t.readTitle}</h2>
       <p>
         {t.read}
@@ -519,8 +519,7 @@
     width: 100%;
   }
   .viewer-guide {
-    margin-block: 12px;
-    padding: 14px 20px;
+    margin-block: var(--section-gap);
   }
   .viewer-guide h2 {
     font-size: 17px;

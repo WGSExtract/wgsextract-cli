@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
+    HeaderLimit,
     IndexProbeLimit,
     assembly_of,
     header_lengths,
@@ -29,14 +33,20 @@ from wgsextract_cli.core.paths import (
     is_cloud_offline_path,
     online_only_message,
 )
+from wgsextract_cli.core.raw._io import peek_dfna_header
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     header_sequences,
     reference_dict_path,
     resolve_reference_library,
     sequence_signature,
 )
+from wgsextract_cli.core.ref_library.bounded import ProbedReference, unconfirmed_message
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
@@ -58,13 +68,13 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
+from .preflight_dfasta import check_dfasta
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
-    cram_source_reference,
     local_reference,
     realign_source_reference,
     reference_incompatible,
-    unconfirmed_message,
+    y_mt_reference,
 )
 from .repair_hints import (
     bgzf_hint,
@@ -111,7 +121,9 @@ _REFERENCE = _CALLERS | {
     "vcf/impute",
     "vep/run",
 }
-_SAME_BUILD = frozenset({"vcf/merge", "vcf/trio", "vcf/annotate"})
+_SAME_BUILD = frozenset(
+    {"vcf/merge", "vcf/trio", "vcf/annotate", "raw/compare", "raw/phase"}
+)
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20
 _MAX_ARTIFACTS = 12
@@ -140,6 +152,12 @@ def diagnostic(
     return value
 
 
+@dataclass
+class InputReadiness:
+    diagnostics: list[Diagnostic] = dataclass_field(default_factory=list)
+    retains_combined_kit: bool | None = None
+
+
 def check_inputs(
     name: str,
     params: Params,
@@ -148,8 +166,9 @@ def check_inputs(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
-) -> list[Diagnostic]:
-    result: list[Diagnostic] = []
+) -> InputReadiness:
+    readiness = InputReadiness()
+    result = readiness.diagnostics
     seen: set[Path] = set()
     builds: set[str] = set()
     merge_lengths: dict[str, int] = {}
@@ -158,9 +177,17 @@ def check_inputs(
             if field in _REFERENCE_FIELDS:
                 continue
             for path in paths:
-                kind = _kind(path)
-                if kind is None or path in seen or not path.is_file():
+                if path in seen or not path.is_file():
                     continue
+                kind = _kind(path)
+                if kind is None:
+                    continue
+                if (
+                    kind == "dfasta"
+                    and isinstance(params, MicroarrayParams)
+                    and field == "input"
+                ):
+                    readiness.retains_combined_kit = _dfasta_combined_kit(params, path)
                 if len(seen) == _MAX_ARTIFACTS:
                     result.append(
                         diagnostic(
@@ -169,7 +196,7 @@ def check_inputs(
                             "Not all files could be checked in one preflight.",
                         )
                     )
-                    return result
+                    return readiness
                 seen.add(path)
                 rows, build, lengths = _check_one(
                     name,
@@ -181,6 +208,7 @@ def check_inputs(
                     guard,
                     prerequisites,
                     variant_verdicts,
+                    readiness,
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -219,10 +247,36 @@ def check_inputs(
                         name, input_field, params, values, prerequisites, None
                     )
                 )
-    return result
+    return readiness
+
+
+def _dfasta_combined_kit(params: MicroarrayParams, path: Path) -> bool | None:
+    from wgsextract_cli.commands.microarray import retains_combined_kit
+    from wgsextract_cli.core.raw.dfasta_targets import resolve_dfasta_library_args
+    from wgsextract_cli.core.raw.reader import is_dfasta_file
+
+    try:
+        if not is_dfasta_file(path):
+            return None
+        probe = ReferenceProbe()
+        ref, md5_sig = resolve_dfasta_library_args(params.ref, str(path), probe=probe)
+        selection = resolve_metadata_reference(ref, md5_sig=md5_sig, probe=probe)
+    except (OSError, ReferenceProbeLimit):
+        return None
+    fasta = selection.fasta
+    if fasta is None or not fasta.is_file() or is_cloud_offline_path(fasta):
+        return None
+    if any(
+        read_scope.may_follow(sidecar) and is_cloud_offline_path(sidecar)
+        for sidecar in fasta_sidecars(fasta)
+    ):
+        return None
+    return retains_combined_kit(selection.build, params.formats)
 
 
 def _kind(path: Path) -> str | None:
+    if is_dfasta_path(path):
+        return "dfasta"
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
@@ -248,6 +302,9 @@ def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
                     count += bool(sketch_sample(path))
                 except WGSExtractError:
                     continue
+            elif kind == "dfasta":
+                if peek_dfna_header(path) is not None:
+                    count += 1
             elif kind:
                 header = (
                     read_cram_header(path)
@@ -276,18 +333,42 @@ def _check_one(
     guard: PathGuard,
     prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
+    readiness: InputReadiness,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
+    if kind == "dfasta":
+        return check_dfasta(
+            name,
+            field,
+            path,
+            params,
+            values,
+            guard,
+            prerequisites,
+            readiness,
+            make_diagnostic=diagnostic,
+            reference_check=_reference_diagnostics,
+        )
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
+    bam_sequences = name == "extract/y-mt-extract" and kind == "bam"
     probe = probe_vcf_header(path) if kind == "vcf" else None
-    header = (
-        probe.text
-        if probe
-        else read_cram_header(path)
-        if kind == "cram"
-        else read_header(path, kind)
-    )
-    if alignment:
+    header_over_budget = False
+    if bam_sequences:
+        try:
+            header = read_header(path, kind, bam_sequences=True, raise_on_limit=True)
+        except HeaderLimit:
+            header = None
+            header_over_budget = True
+    else:
+        header = (
+            probe.text
+            if probe
+            else read_cram_header(path)
+            if kind == "cram"
+            else read_header(path, kind)
+        )
+    # Quickcheck also reads the BAM dictionary. Don't bypass the header budget.
+    if alignment and not header_over_budget:
         valid = _quickcheck(path) if guard.allows(path) else None
         if valid is False:
             return (
@@ -312,6 +393,7 @@ def _check_one(
                     path=path,
                 )
             )
+    if alignment:
         if header is None:
             rows.append(
                 diagnostic(
@@ -470,7 +552,17 @@ def _check_one(
             )
         )
     )
-    if (
+    y_mt = (
+        y_mt_reference(getattr(params, "ref", None), header, guard, cram=kind == "cram")
+        if name == "extract/y-mt-extract" and alignment
+        else None
+    )
+    cram_source = (
+        y_mt.cram_source(header) if y_mt is not None and kind == "cram" else None
+    )
+    # The Y/MT diagnostic reports an explicit length clash with the same
+    # evidence as the worker. Don't also report a missing CRAM FASTA.
+    if (y_mt is None or not (y_mt.explicit and y_mt.clash)) and (
         analysis_reference
         or needs_reference
         or (kind == "cram" and name != "reads/index")
@@ -485,7 +577,9 @@ def _check_one(
             build,
             params,
             guard,
+            readiness,
             required=analysis_reference,
+            selected_reference=cram_source,
         )
         rows.extend(reference_rows)
         # A row naming a FASTA (its build needs the VCF's records) has one.
@@ -502,7 +596,7 @@ def _check_one(
             prerequisites.add(
                 Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
             )
-    if name == "extract/y-mt-extract" and alignment:
+    if y_mt is not None:
         rows.extend(
             yfull_diagnostics(
                 path,
@@ -516,6 +610,8 @@ def _check_one(
                 guard,
                 prerequisites,
                 rows,
+                y_mt,
+                cram_source,
             )
         )
     rows.extend(check_analysis_data(name, field, params, values, prerequisites, build))
@@ -698,8 +794,10 @@ def _reference_diagnostics(
     build: str | None,
     params: Params,
     guard: PathGuard,
+    readiness: InputReadiness,
     *,
     required: bool = False,
+    selected_reference: ProbedReference | None = None,
 ) -> list[Diagnostic]:
     alignment = kind in {"bam", "cram"}
     requested = (
@@ -738,15 +836,21 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt" and alignment
     reference_subset = required and not alignment
-    if name == "extract/y-mt-extract" and kind == "cram":
-        probed = cram_source_reference(specified, header, guard)
+    if selected_reference is not None:
+        probed = selected_reference
     elif name == "reads/realign":
         probed = realign_source_reference(
             specified, getattr(params, "ref", None), header, guard
         )
     else:
         probed = local_reference(
-            specified, path, header, guard, operation=name, alignment=alignment
+            specified,
+            path,
+            header,
+            guard,
+            operation=name,
+            alignment=alignment,
+            dfasta=kind == "dfasta",
         )
     (
         reference,
@@ -755,6 +859,7 @@ def _reference_diagnostics(
         unconfirmed,
         needs_records,
         needs_checksums,
+        reference_dispatch_build,
     ) = probed
     if reference is None:
         if (
@@ -869,6 +974,16 @@ def _reference_diagnostics(
         )
         if not reference_lengths:
             return rows
+    if (
+        isinstance(params, MicroarrayParams)
+        and not offline_sidecars
+        and reference.is_file()
+    ):
+        from wgsextract_cli.commands.microarray import retains_combined_kit
+
+        readiness.retains_combined_kit = retains_combined_kit(
+            reference_dispatch_build, params.formats
+        )
     missing = [
         item.name
         for item in fasta_sidecars(reference)

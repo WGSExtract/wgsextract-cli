@@ -176,6 +176,7 @@
                 {origin}
                 {api}
                 {disabled}
+                diagnostics={plan.diagnostics}
                 {onStarted}
                 {onDownloaded}
                 {onPendingChange}

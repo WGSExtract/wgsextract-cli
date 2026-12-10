@@ -22,4 +22,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract raw info --input sample.dfna.gz",
         "wgsextract raw info --input sample.dfna.gz --detailed",
     ),
+    "raw phase": _h(
+        "Maternal & paternal haploid FASTAs (.hfna.gz) from child + parent .dfna.",
+        "wgsextract raw phase --input child.dfna.gz --mother mom.dfna.gz --father dad.dfna.gz",
+    ),
 }

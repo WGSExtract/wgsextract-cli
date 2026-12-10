@@ -567,7 +567,7 @@ def test_2202_download_plans_show_pinned_sizes_and_only_missing_chains(
             ancestry_reference.NAME,
             ancestry_reference.REGIONS_NAME,
         }
-        assert admixture["download_bytes"] == 26_000_000
+        assert admixture["download_bytes"] == 17_500_000
 
         regulatory = review("resource", "regulatory", {})
         assert regulatory["download_bytes"] == regulatory_data.SIZE

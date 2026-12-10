@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -169,7 +170,7 @@ class PgsReference:
     def __init__(self, path: Path) -> None:
         import numpy as np
 
-        with np.load(path, allow_pickle=False) as data:
+        with reference_read(path), np.load(path, allow_pickle=False) as data:
             self._arrays = {name: data[name] for name in data.files}
         self.info: dict[str, Any] = json.loads(str(self._arrays.pop("info")))
         self.path = path
@@ -336,14 +337,6 @@ def path(reflib: str | None = None) -> Path:
     return folder(reflib) / NAME
 
 
-def _sha256(file: Path) -> str:
-    digest = hashlib.sha256()
-    with file.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 @functools.lru_cache(maxsize=2)
 def _load(file: str, mtime: float) -> PgsReference:
     return PgsReference(Path(file))
@@ -357,7 +350,7 @@ def load(
 ) -> PgsReference:
     """The verified reference, downloaded first when missing."""
     file = path(reflib)
-    if not (file.is_file() and _sha256(file) == SHA256):
+    if not (file.is_file() and reference_sha256(file) == SHA256):
         from wgsextract_cli.core.network_policy import require_download
 
         require_download(f"PGS calibration reference {NAME}")
@@ -371,7 +364,7 @@ def load(
             resolve_release_digest=False,
         ):
             raise WGSExtractError(f"Could not download the PGS reference {NAME}.")
-        if _sha256(file) != SHA256:
+        if reference_sha256(file) != SHA256:
             raise WGSExtractError(
                 f"The PGS reference {file} doesn't match its pinned SHA-256; "
                 "delete it and run again."

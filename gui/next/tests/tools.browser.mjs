@@ -4,6 +4,24 @@ import { assertMainFits, launchBrowser, settledBoundingBoxes, slugFor } from "./
 import { startPreview } from "./preview.mjs";
 import { toolTaskHref } from "../src/tasks/routes.ts";
 
+test("the mobile tool action strip leaves output details in the page and fits one row of buttons", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${url}${toolTaskHref("coverage")}`);
+  const actions = page.getByRole("region", { name: "Tool actions" });
+  const status = actions.getByRole("status");
+  const check = actions.getByRole("button", { name: "Check inputs" });
+  const run = actions.getByRole("button", { name: "Calculate coverage" });
+  await page.getByText("Coverage table", { exact: true }).waitFor();
+  assert.equal(await actions.getByText("Coverage table", { exact: true }).count(), 0);
+
+  const [stripBox, statusBox, checkBox, runBox] = await settledBoundingBoxes(page, [actions, status, check, run]);
+  assert.ok(statusBox.y + statusBox.height <= checkBox.y, "Status sits above the buttons");
+  assert.equal(checkBox.y, runBox.y, "Both buttons fit on one row");
+  assert.ok(stripBox.height < 100, `The action strip should be compact, not ${stripBox.height}px tall`);
+  await assertMainFits(page);
+});
+
 test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
@@ -860,6 +878,61 @@ function microarrayReferencesFixture(aadrState) {
 }
 
 test(
+  "#2526: ToolForm refreshes CombinedKit retention for a manual source and explicit ref",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+    });
+    const operation = {
+      ...microarrayOpFixture,
+      params: {
+        ...microarrayOpFixture.params,
+        properties: { ...microarrayOpFixture.params.properties, ref: { type: "string", format: "path" } },
+      },
+    };
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+    await page.route("**/v1/ops/microarray", (route) => route.fulfill({ json: operation }));
+    await page.route("**/api/next/references", (route) =>
+      route.fulfill({ json: microarrayReferencesFixture("missing") })
+    );
+    const explicitRef = Promise.withResolvers();
+    await page.route("**/v1/estimate", async (route) => {
+      const { params } = route.request().postDataJSON();
+      if (params.ref) await explicitRef.promise;
+      return route.fulfill({
+        json: { ready: true, steps: [], diagnostics: [], uncertainty: [], retains_combined_kit: !params.ref },
+      });
+    });
+
+    await page.goto(`${url}/next/task/microarray?tool=microarray`);
+    const formats = page.getByRole("group", { name: "Which files" });
+    await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+    await page.locator("#tool-field-input").fill("/allowed/manual.bam");
+    const start = page.getByRole("button", { name: "Make microarray files", exact: true });
+    await start.and(page.locator(":enabled")).waitFor();
+    const qualified = formats.getByText("CombinedKit v5 isn’t saved with an AADR panel, except for CHM13/T2T inputs.", {
+      exact: true,
+    });
+    const omitted = formats.getByText("CombinedKit v5 won’t be saved in this AADR export.", { exact: true });
+    assert.equal(await qualified.count(), 0);
+
+    await page.getByText("More options", { exact: true }).click();
+    await page.locator("#tool-field-ref").fill("/allowed/alternate.fa");
+    try {
+      await qualified.waitFor();
+      assert.equal(await omitted.count(), 0);
+    } finally {
+      explicitRef.resolve();
+    }
+    await omitted.waitFor();
+    assert.equal(await qualified.count(), 0);
+  }
+);
+
+test(
   "#2201: removing AADR 2M after preflight clears stale ToolForm parameters and disables Start until reinstalled",
   { timeout: 45_000 },
   async (t) => {
@@ -906,7 +979,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
@@ -1295,7 +1368,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");
@@ -1425,7 +1498,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     await page.locator("#tool-field-input").fill("/allowed/sample.bam");
@@ -1516,7 +1589,7 @@ test(
     const formats = page.getByRole("group", { name: "Which files" });
     const aadr2m = formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.and(page.locator(":enabled")).waitFor();
-    await formats.getByRole("button", { name: "Select None" }).click();
+    await formats.getByRole("button", { name: "Select none" }).click();
     await formats.getByRole("checkbox", { name: "23andMe · v5", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
     await aadr2m.check();
     const input = page.locator("#tool-field-input");

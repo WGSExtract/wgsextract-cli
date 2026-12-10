@@ -5,7 +5,7 @@ import { message } from "../locale.ts";
 // page, the person page and every task link read this list.
 
 export type TaskGroupId = "share" | "lineage" | "health" | "check" | "make" | "specialist" | "advanced";
-export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5";
+export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5" | "DFASTA";
 /** Which page leads a task: a guided page, the Gene page, or the wrapped tool forms. */
 export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "tools";
 
@@ -178,7 +178,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "microarray",
       group: "share",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "dna-test",
       parts: [{ tool: "microarray" }],
       top: 1,
@@ -228,7 +228,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "haplogroups",
       group: "lineage",
-      kinds: [...genomes, "RAW"],
+      kinds: [...genomes, "RAW", "DFASTA"],
       page: "ancestry",
       parts: [{ tool: "y-haplogroup" }, { tool: "mt-haplogroup" }, { tool: "y-str" }, { tool: "ancestry-proportions" }],
       top: 2,
@@ -241,7 +241,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "relatives",
       group: "lineage",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "relatedness" }],
       multiPerson: true,
@@ -255,7 +255,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "personal-report",
       group: "health",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "report" }],
       health: true,
@@ -281,7 +281,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "medicines",
       group: "health",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pharmacogenomics" }, { tool: "pharmgkb" }],
       health: true,
@@ -295,7 +295,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "gene",
       group: "health",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "gene" }, { tool: "lookup" }],
       health: true,
@@ -332,7 +332,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "pgs",
       group: "health",
-      kinds: variants,
+      kinds: [...variants, "DFASTA"],
       page: "tools",
       parts: [{ tool: "pgs" }],
       health: true,
@@ -358,7 +358,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "check",
       group: "check",
-      kinds: [...genomes, "FASTQ"],
+      kinds: [...genomes, "FASTQ", "DFASTA"],
       page: "tools",
       parts: [
         { tool: "file-info" },
@@ -397,7 +397,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "signatures",
       group: "check",
-      kinds: [...genomes, "FASTQ", "RAW"],
+      kinds: [...genomes, "FASTQ", "RAW", "DFASTA"],
       page: "tools",
       parts: [{ tool: "sign-verify" }],
       aliases: "File Signatures checksum sha256",
@@ -456,11 +456,16 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "dfasta",
       group: "make",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
-      parts: [{ tool: "diploid-consensus" }, { tool: "consensus" }],
+      parts: [
+        { tool: "diploid-consensus" },
+        { tool: "consensus" },
+        { tool: "dfasta-compare" },
+        { tool: "dfasta-phase" },
+      ],
       top: 8,
-      aliases: "Generate dFASTA dfna diploid consensus fasta",
+      aliases: "Generate dFASTA dfna diploid consensus fasta compare phase",
     },
     "next.tasks.dfasta.name",
     "next.tasks.dfasta.about"
@@ -640,7 +645,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "private-y",
       group: "advanced",
-      kinds: genomes,
+      kinds: [...genomes, "DFASTA"],
       page: "tools",
       parts: [{ tool: "y-private" }],
       aliases: "private y variants novel snps",
@@ -652,7 +657,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "roh",
       group: "advanced",
-      kinds: variants,
+      kinds: [...variants, "DFASTA"],
       page: "tools",
       parts: [{ tool: "roh" }],
       aliases: "runs of homozygosity roh",
@@ -664,7 +669,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "sample-facts",
       group: "advanced",
-      kinds: [...genomes, "RAW"],
+      kinds: [...genomes, "RAW", "DFASTA"],
       page: "tools",
       parts: [{ tool: "sample-facts" }],
       aliases: "Workflows Sample Overrides sex platform",

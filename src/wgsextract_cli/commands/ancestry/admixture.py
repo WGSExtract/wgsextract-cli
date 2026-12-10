@@ -60,6 +60,7 @@ from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.raw.dfasta_ancestry import extract_dfasta_admixture_dosages
 from wgsextract_cli.core.ref_library.assets import (
     input_stem,
 )
@@ -558,21 +559,23 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     path = expand_path(params.input)
     verify_paths_exist({"--input": path})
     kind = _input_kind(path)
+    if kind == "dfasta" and params.sample is not None:
+        raise WGSExtractError("--sample requires VCF input.")
     reflib = ancestry_reference.library_for(
         expand_path(params.ref) if params.ref else None
     )
     reference = ancestry_reference.load(reflib, cancel=cancel_event())
     regions = ancestry_reference.load_regions(reflib, cancel=cancel_event())
-    # Painting keeps v1's 37 regions; see ancestry_reference's docstring.
-    paint_regions = (
-        ancestry_reference.load_painting_regions(reflib, cancel=cancel_event())
+    # Painting has its own file; see ancestry_reference's docstring.
+    groups = (
+        ancestry_reference.load_painting(reflib, cancel=cancel_event())
         if params.paint
         else None
     )
-    if params.paint and paint_regions is None:
+    if params.paint and groups is None:
         raise WGSExtractError(
-            "--paint needs the regions it paints with; run 'wgsextract ref "
-            "ancestry --install' (or add --download) to add them."
+            "--paint needs the chromosome painting reference; run 'wgsextract ref "
+            "ancestry --install' (or add --download) to add it."
         )
     outdir = Path(expand_path(params.outdir or absolute_path(path).parent))
     outdir.mkdir(parents=True, exist_ok=True)
@@ -596,25 +599,34 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
             if kind == "vcf":
                 return _vcf_genotypes(params, sites, work)
             if kind == "dfasta":
-                found = _dfasta.dfasta_genotypes(
-                    dfasta, sites, work, build=_given_build(params)
+                order, dosages, rb, avail = extract_dfasta_admixture_dosages(
+                    dfasta, sites, build_override=_given_build(params)
                 )
-                return found, path, None
+                lks = ancestry.hard_call_likelihoods(np.array(dosages, dtype=np.int64))
+                method = f"diploid consensus FASTA calls (positions on {ancestry_reference.BUILDS[rb]})"
+                return (
+                    Genotypes(
+                        rows=sites.sites(rb).index[order],
+                        likelihoods=lks,
+                        build=rb,
+                        method=method,
+                        sites_available=avail,
+                    ),
+                    path,
+                    None,
+                )
             return microarray_genotypes(params, sites)
 
         genotypes, source, fasta = read(reference)
-        if params.paint and _painting.chip_density(genotypes):
-            dense = ancestry_reference.load_painting(reflib, cancel=cancel_event())
-            if dense is not None:
-                logging.info("Reading the chip painting reference's sites...")
-                chip = (dense, read(dense)[0])
-                result.add_input(dense.path, "ancestry_painting_reference")
+        if groups is not None and _painting.chip_density(genotypes):
+            logging.info("Reading the painting reference's chip sites...")
+            chip = read(groups)[0]
     result.add_input(source, "input")
     result.add_input(reference.path, "ancestry_reference")
     if regions is not None:
         result.add_input(regions.path, "ancestry_regions_reference")
-    if paint_regions is not None:
-        result.add_input(paint_regions.path, "ancestry_painting_regions_reference")
+    if groups is not None:
+        result.add_input(groups.path, "ancestry_painting_reference")
     if fasta:
         result.set_reference(fasta)
     n = len(genotypes.rows)
@@ -725,12 +737,12 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     result.set_details({"reference_populations": populations})
     _report(views, genotypes, n)
     painted = ""
-    if params.paint and paint_regions is not None:
+    if params.paint and groups is not None:
         painted = _painting.run(
             params.paint,
             genotypes,
             reference,
-            paint_regions,
+            groups,
             outdir / f"{stem}.painting.tsv",
             chip,
         )

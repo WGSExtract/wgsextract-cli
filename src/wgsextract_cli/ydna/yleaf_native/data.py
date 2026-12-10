@@ -6,7 +6,6 @@
 # Modified 2026-11-01 by WGS Extract contributors: pinned release cache.
 """Download only the selected build's tables and the prediction trees."""
 
-import hashlib
 import json
 import logging
 import shutil
@@ -16,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -52,11 +52,7 @@ def manifest() -> dict[str, Any]:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return reference_sha256(path)
 
 
 def verified(root: Path, files: dict[str, Any]) -> bool:

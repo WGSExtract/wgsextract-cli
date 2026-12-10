@@ -3,23 +3,40 @@ import logging
 import math
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from os import devnull, fspath
 from pathlib import Path
 from typing import IO, Literal, NamedTuple
 
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
 )
+from wgsextract_cli.core.alignment.metadata import (
+    bam_header_with_sequences,
+    get_bam_header,
+)
 from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import parse_memory
+from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import PathInput, absolute_path
-from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    input_stem,
+    read_fai_lengths,
+)
+from wgsextract_cli.core.ref_library.bounded import (
+    reference_length_clash,
+    select_y_mt_reference,
+    unconfirmed_message,
+)
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.ref_library.resolver import verify_reference_fasta
 from wgsextract_cli.core.region_selection import (
     is_region_file,
     normalized_regions,
@@ -42,6 +59,11 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 
+# islice() takes one more than the entry bound.
+_Y_MT_EXECUTION_PROBE = ReferenceProbe(
+    max_index_bytes=None, max_entries=sys.maxsize - 1
+)
+
 
 class BaseArgs(NamedTuple):
     threads: str
@@ -61,6 +83,7 @@ def base_args(
     region: str | None = None,
     stage: Literal["sort", "compression"] = "compression",
     budget_memory: bool = True,
+    y_mt_reference: bool = False,
 ) -> BaseArgs:
     """Validate the input, create the output directory and resolve the reference."""
     if not input_path:
@@ -78,6 +101,11 @@ def base_args(
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
     ref_arg = os.path.expanduser(fspath(ref)) if ref else None
+    if y_mt_reference:
+        resolved_ref = _resolve_y_mt_reference(input_path, ref_arg)
+        cram_opt = ["-T", resolved_ref] if resolved_ref else []
+        return BaseArgs(threads, memory, outdir, cram_opt, resolved_ref)
+
     try:
         resolved_ref = resolve_reference(ref_arg, calculate_bam_md5(input_path, None))
     except (OSError, RuntimeError, ValueError) as e:
@@ -101,6 +129,52 @@ def base_args(
     return BaseArgs(threads, memory, outdir, cram_opt, resolved_ref)
 
 
+def _resolve_y_mt_reference(input_path: str, ref_arg: str | None) -> str | None:
+    cram = input_path.lower().endswith(".cram")
+    path = Path(input_path)
+    header = (
+        read_cram_header(path) or get_bam_header(input_path)
+        if cram
+        else bam_header_with_sequences(path, read_header(path, "bam"))
+    )
+    try:
+        selection = select_y_mt_reference(
+            ref_arg,
+            header or "",
+            probe=_Y_MT_EXECUTION_PROBE,
+            use_online_approvals=True,
+            warn_build_mismatch=True,
+        )
+        reference = selection.reference
+        if reference.unconfirmed is not None:
+            raise WGSExtractError(
+                f"{unconfirmed_message(reference.unconfirmed)}. "
+                "Pass --ref <FASTA> with readable indexes."
+            )
+        if reference.fasta is not None:
+            verify_reference_fasta(reference.fasta)
+    except (OSError, RuntimeError, ValueError) as e:
+        raise WGSExtractError(f"Failed to resolve the reference: {e}") from e
+
+    fasta = reference.fasta
+    if fasta is None:
+        if ref_arg and Path(ref_arg).is_dir():
+            logging.warning(
+                f"No reference matching {input_path} was found in {ref_arg}; "
+                "continuing without one."
+            )
+        elif ref_arg:
+            verify_paths_exist({"--ref": ref_arg})
+        return None
+    verify_paths_exist({"--ref": fasta})
+    if selection.clash is not None:
+        _reject_reference_clash(
+            selection.clash.detail(fasta, input_path), explicit=selection.explicit
+        )
+        return None
+    return str(fasta)
+
+
 def _alignment_contigs(path: str) -> dict[str, int]:
     """A BAM/CRAM's @SQ lengths (empty for other inputs or an unreadable one)."""
     if not str(path).lower().endswith((".bam", ".cram")):
@@ -118,19 +192,20 @@ def _matching_reference(
     """The reference, unless its contigs contradict the alignment's: CRAM
     encoded against the wrong genome only fails when it's decoded."""
     lengths = read_fai_lengths(ref) if ref else {}
-    clash = next(
-        (n for n, ln in contigs.items() if n in lengths and lengths[n] != ln), None
-    )
+    clash = reference_length_clash(contigs, lengths)
     if not ref or not clash:
         return ref
-    detail = (
-        f"{ref} doesn't match {input_path}: {clash} is {lengths[clash]:,} bp there "
-        f"and {contigs[clash]:,} bp in the alignment."
+    _reject_reference_clash(
+        clash.detail(ref, input_path),
+        explicit=bool(ref_arg and Path(ref_arg).is_file()),
     )
-    if ref_arg and Path(ref_arg).is_file():
+    return None
+
+
+def _reject_reference_clash(detail: str, *, explicit: bool) -> None:
+    if explicit:
         raise WGSExtractError(detail)
     logging.warning(f"{detail} Continuing without a reference; pass --ref.")
-    return None
 
 
 def _check_region(region: str | None, contigs: dict[str, int], path: str) -> None:

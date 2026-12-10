@@ -2,6 +2,7 @@ import { microarrayFormatChoices } from "../guided/microarray-formats.ts";
 import type { MockupOperation } from "./catalog.ts";
 import { message } from "../locale.ts";
 import { pgsRecipe } from "./pgs-recipe.ts";
+import { rawRecipes } from "./raw-recipes.ts";
 import { sortIndexRecipes } from "./sort-index-recipes.ts";
 import { yHaplogroupRecipe } from "./lineage-recipes.ts";
 
@@ -475,25 +476,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     ),
     summary: "next.data.recipe.measure-how-deeply-and-how-evenly",
   },
-  "raw/to-fasta": recipe(
-    "next.data.run.raw-to-fasta.action",
-    "next.data.run.raw-to-fasta.output",
-    "next.data.run.raw-to-fasta.lesson",
-    "output",
-    region,
-    "sample",
-    "uncalled",
-    "compress"
-  ),
-  "raw/from-fasta": recipe(
-    "next.data.run.raw-from-fasta.action",
-    "next.data.run.raw-from-fasta.output",
-    "next.data.run.raw-from-fasta.lesson",
-    "input",
-    "output",
-    "sample",
-    "emit_nocall_blocks"
-  ),
+  ...rawRecipes,
   info: recipe(
     "next.data.run.info.action",
     "next.data.run.info.output",

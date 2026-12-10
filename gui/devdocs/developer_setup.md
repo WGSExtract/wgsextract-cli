@@ -95,14 +95,14 @@ sccache's config file (`~/.config/sccache/config` on Linux,
 [sccache's configuration](https://github.com/mozilla/sccache/blob/main/docs/Configuration.md)):
 
 ```toml
-basedirs = ['/home/me/src']
+basedirs = ['/home/<user>/src']
 ```
 
 On Windows, write the path in single quotes, which TOML takes literally; in double
 quotes each backslash must be doubled:
 
 ```toml
-basedirs = ['C:\Users\me\src']
+basedirs = ['C:\Users\<user>\src']
 ```
 
 `SCCACHE_BASEDIRS`, if set, replaces this list. Setup prints an advisory with the

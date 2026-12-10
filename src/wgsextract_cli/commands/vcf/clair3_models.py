@@ -2,7 +2,6 @@
 and checking it against its pinned SHA-256 digests (``vcf clair3`` and
 ``deps ready``)."""
 
-import hashlib
 import json
 import logging
 import os
@@ -13,6 +12,7 @@ from pathlib import Path
 
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_prefix
 from wgsextract_cli.core.results import current_result
@@ -185,14 +185,6 @@ def resolve_model(value: str, bundled: Path | None) -> Path:
     return model
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def model_evidence(model: Path) -> dict[str, object]:
     """What can be known offline of a model directory: each weight file's
     SHA-256, the pinned digests and download source of a known model, and
@@ -203,7 +195,9 @@ def model_evidence(model: Path) -> dict[str, object]:
 
     pin = pinned_models().get(model.name)
     found = {
-        name: _sha256(model / name) for name in MODEL_FILES if (model / name).is_file()
+        name: reference_sha256(model / name)
+        for name in MODEL_FILES
+        if (model / name).is_file()
     }
     expected = pin["files"] if pin else None
     assert expected is None or isinstance(expected, dict)

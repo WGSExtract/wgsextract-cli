@@ -9,7 +9,10 @@ from uuid import uuid4
 
 import pytest
 
+from tests.ancestry_helpers import build, painting_file, raw_23andme, regions_file
+from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf
+from tests.http_server import serving
 from tests.server_helpers import _serve
 from wgsextract_cli.core import (
     ancestry_reference,
@@ -184,7 +187,7 @@ def test_ancestry_paint_download_review_includes_all_reference_assets(
     )
     reload_settings()
     calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
-    options = {"input": str(calls), "paint": "regions"}
+    options = {"input": str(calls), "paint": "continental"}
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
         status, body = client.request(
@@ -210,10 +213,9 @@ def test_ancestry_paint_download_review_includes_all_reference_assets(
         assert set(plan["files"]) == {
             ancestry_reference.NAME,
             ancestry_reference.REGIONS_NAME,
-            ancestry_reference.PAINTING_REGIONS_NAME,
             ancestry_reference.PAINTING_NAME,
         }
-        assert plan["download_bytes"] == 120_000_000
+        assert plan["download_bytes"] == 50_500_000
 
         status, install_plan = client.request(
             "POST", "/downloads", {"kind": "resource", "id": "ancestry"}
@@ -482,30 +484,68 @@ def test_2224_analysis_download_empty_plan_uses_analysis_message(
 
 
 @needs_htslib
+@pytest.mark.parametrize("paint", [False, True], ids=["global", "continental-paint"])
 def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paint: bool
 ) -> None:
+    sample = build(
+        tmp_path / "fixture", [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0], sites_per_contig=1100
+    )
+    base = ancestry_reference.path(str(sample["reflib"]))
+    regions = ancestry_reference.regions_path(str(sample["reflib"]))
+    regional_pin = regions_file(sample, regions)
     library = tmp_path / "reference"
-    library.mkdir()
+    painting = ancestry_reference.painting_path(str(library))
+    painting.parent.mkdir(parents=True)
+    # The old v1 regional view is not used by continental painting. Without
+    # painting, even the current painting file must not be read.
+    decoys = [painting.with_name(name) for name in ancestry_reference.OBSOLETE_NAMES]
+    if not paint:
+        decoys.append(painting)
+    for decoy in decoys:
+        decoy.touch()
     get_config_path().write_text(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
     reload_settings()
-    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
-    selector = {
-        "kind": "analysis",
-        "id": "ancestry/admixture",
-        "options": {"input": str(calls)},
+    calls = raw_23andme(sample, tmp_path / "calls.txt")
+    options = {
+        "input": str(calls),
+        "bootstrap": 0,
+        "threads": 1,
+        "outdir": str(tmp_path),
     }
-    worker = [
-        sys.executable,
-        "-c",
-        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
-    ]
-
-    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+    assets = [("", base, sample["sha256"]), ("REGIONS_", regions, regional_pin)]
+    if paint:
+        options["paint"] = "continental"
+        fixture_painting = ancestry_reference.painting_path(str(sample["reflib"]))
+        pin = painting_file(regions, fixture_painting, base)
+        assets.append(("PAINTING_", fixture_painting, pin))
+    selector = {"kind": "analysis", "id": "ancestry/admixture", "options": options}
+    trace = tmp_path / "consent-access.json"
+    files = {path.name: path.read_bytes() for _, path, _ in assets}
+    with contextlib.ExitStack() as stack:
+        source = stack.enter_context(serving(data=None, files=files))
+        urls = [source.url_for(path.name) for _, path, _ in assets]
+        setup = ["from wgsextract_cli.core import ancestry_reference"]
+        for (prefix, _, pin), url in zip(assets, urls, strict=True):
+            monkeypatch.setattr(ancestry_reference, f"{prefix}URL", url)
+            setup.append(f"ancestry_reference.{prefix}URL = {url!r}")
+            setup.append(f"ancestry_reference.{prefix}SHA256 = {pin!r}")
+        worker = recorded_download_worker(trace, "\n".join(setup), online_only=decoys)
+        client = stack.enter_context(
+            _serve(tmp_path, [tmp_path], worker_command=worker)
+        )
         status, plan = client.request("POST", "/downloads", selector)
         assert status == 200 and plan["kind"] == "public-download"
+        assert set(plan["files"]) == files.keys()
+        with monkeypatch.context() as changed_url:
+            changed_url.setattr(
+                ancestry_reference, "URL", source.url_for(f"other/{base.name}")
+            )
+            status, changed_plan = client.request("POST", "/downloads", selector)
+        assert status == 200 and changed_plan["plan"] != plan["plan"]
+        assert {**changed_plan, "plan": plan["plan"]} == plan
 
         entered = threading.Event()
         release = threading.Event()
@@ -527,7 +567,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
                     "/downloads",
                     {
                         **selector,
-                        "plan": "0" * 64,
+                        "plan": changed_plan["plan"],
                         "network": "full",
                         "allow_large_download": False,
                     },
@@ -571,6 +611,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
         missing_status, missing_body = client.request("GET", f"/jobs/{job_id}")
         assert (missing_status, missing_body["error"]["code"]) == (404, "unknown_job")
 
+        assert not source.raw_requests
         ok_status, launched = client.request(
             "POST",
             "/downloads",
@@ -583,8 +624,11 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
             headers={"X-WGSE-Job-ID": job_id},
         )
         assert ok_status == 202 and launched["id"] == job_id
-        _, done = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
-        assert done["status"] == "succeeded"
+        _, done = client.request("GET", f"/jobs/{job_id}?wait=15&full=1")
+        assert done["status"] == "succeeded", done
+        assert_reviewed_download(trace, origins=plan["origins"], fixture_urls=urls)
+        if paint:
+            assert (tmp_path / "calls.ancestry.painting.tsv").is_file()
 
 
 def test_2224_job_lookup_during_admission_never_reports_unknown_job(

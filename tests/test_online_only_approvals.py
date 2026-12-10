@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import os
@@ -16,6 +17,7 @@ import pytest
 from tests.consent_disclosure import record_consent_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools
+from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _forbid_reads,
@@ -25,8 +27,17 @@ from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli import api
 from wgsextract_cli.api import VcfGraniteQcParams
-from wgsextract_cli.core import execution_context, vcf_reference
+from wgsextract_cli.core import (
+    ancestry_reference,
+    execution_context,
+    haplogrep_trees,
+    online_only,
+    pgs_reference,
+    vcf_reference,
+)
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
+from wgsextract_cli.core.microarray import targets, templates
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
@@ -40,10 +51,11 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import worker as server_worker
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.preflight import estimate
-from wgsextract_cli.server.reference_probe import read_bounded_fai_lengths
+from wgsextract_cli.server.reference_probe import y_mt_reference
 
 _HG38_CHR1 = 248_956_422
 _HG19_CHR1 = 249_250_621
@@ -180,6 +192,239 @@ def run_approved_job(
     return submission.online_only, observed[0]
 
 
+def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reflib = tmp_path / "ref"
+    reference = ancestry_reference.path(str(reflib))
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b"synthetic ancestry reference")
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    job = Job(
+        id="interrupted-ancestry",
+        op="ancestry/admixture",
+        kind="job",
+        status="interrupted",
+        params={
+            "input": str(sample),
+            "ref": str(reflib),
+            "outdir": str(tmp_path),
+            "network": "off",
+            "download": False,
+        },
+    )
+    save_record(records, job.record())
+    opened = tmp_path / "reference-opened.txt"
+    worker = [
+        sys.executable,
+        "-c",
+        """
+import os, sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.test_online_only_approvals import _offline
+from wgsextract_cli.server.worker import main
+
+reference = Path(sys.argv[1])
+opened = Path(sys.argv[2])
+
+def audit(event, args):
+    if event == 'open' and isinstance(args[0], (str, bytes)):
+        if Path(os.fsdecode(args[0])) == reference:
+            with opened.open('a', encoding='utf-8') as log:
+                log.write('open\\n')
+
+with MonkeyPatch.context() as patch:
+    _offline(patch, reference)
+    sys.addaudithook(audit)
+    raise SystemExit(main())
+""",
+        str(reference),
+        str(opened),
+    ]
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        route = f"/jobs/{job.id}/rerun"
+        # Only the worker sees the placeholder: it can go online-only after
+        # admission. The real worker must still refuse before the first open.
+        assert client.request("GET", route) == (200, {"kind": "offline"})
+        status, retry = client.request("POST", f"{route}?offline=1")
+        assert status == 202
+        _, refused = client.request("GET", f"/jobs/{retry['id']}?wait=20")
+        assert refused["status"] == "failed", refused
+        assert (
+            f"Make {reference.name} available on this device first."
+            in refused["result"]["error"]["message"]
+        )
+        assert not opened.exists()
+
+        # Now admission and review also see it. Only approval of the exact
+        # disclosed file gets as far as hashing its (deliberately invalid) pin.
+        _offline(monkeypatch, reference)
+        attempts = _forbid_reads(monkeypatch, {reference})
+        status, review = client.request("GET", route)
+        assert (status, review["error"]["code"]) == (409, "file_online_only")
+        assert review["online_only"]["files"] == [reference.name]
+        assert client.request("POST", f"{route}?offline=1") == (409, review)
+        digest = review["online_only"]["digest"]
+        status, approved = client.request(
+            "POST", f"{route}?offline=1&allow_online_only=1&online_only_digest={digest}"
+        )
+        assert status == 202
+        _, done = client.request("GET", f"/jobs/{approved['id']}?wait=20")
+        assert done["status"] == "failed", done
+        assert "pinned SHA-256" in done["result"]["error"]["message"]
+        assert opened.read_text(encoding="utf-8").splitlines() == ["open"]
+        assert attempts == []
+
+
+def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reflib = tmp_path / "ref"
+    reference = pgs_reference.path(str(reflib))
+    reference.parent.mkdir(parents=True)
+    reference.touch()
+    _use_library(tmp_path, monkeypatch, reflib)
+    scoring = tmp_path / "custom.txt"
+    scoring.write_text("custom uncalibrated weights", encoding="utf-8")
+    sample = tmp_path / "sample.vcf"
+    sample.write_text(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    job = Job(
+        id="interrupted-pgs",
+        op="health/pgs",
+        kind="job",
+        status="interrupted",
+        params={
+            "input": str(sample),
+            "build": "GRCh38",
+            "scoring_file": str(scoring),
+            "outdir": str(tmp_path),
+            "network": "off",
+            "download": False,
+        },
+    )
+    save_record(records, job.record())
+    with _serve(tmp_path, [tmp_path]) as client:
+        route = f"/jobs/{job.id}/rerun"
+        with monkeypatch.context() as patch:
+            _offline(patch, reference)
+            attempts = _forbid_reads(patch, {reference})
+            assert client.request("GET", route) == (200, {"kind": "offline"})
+            assert attempts == []
+
+        # An online-only scoring file has an unknown pin, not a known absence
+        # of calibration. Review and admission stay conservative without reading it.
+        _offline(monkeypatch, reference, scoring)
+        attempts = _forbid_reads(monkeypatch, {reference, scoring})
+        status, review = client.request("GET", route)
+        assert (status, review["error"]["code"]) == (409, "file_online_only")
+        assert set(review["online_only"]["files"]) == {scoring.name, reference.name}
+        assert client.request("POST", f"{route}?offline=1") == (409, review)
+        assert attempts == []
+
+
+def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree_id = haplogrep_trees.DEFAULT_TREE
+    tree = haplogrep_trees.tree_location(tree_id, tmp_path)
+    content = b"synthetic tree.yaml"
+    tree.path.parent.mkdir(parents=True)
+    tree.path.write_bytes(content)
+    monkeypatch.setitem(
+        haplogrep_trees.MANIFEST["trees"][tree_id],
+        "files",
+        {
+            tree.path.name: {
+                "size": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        },
+    )
+    _offline(monkeypatch, tree.path)
+
+    assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
+    approved = frozenset({execution_context.online_only_key(tree.path)})
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {tree.path})
+        with pytest.raises(OnlineOnlyError, match="Make tree.yaml available"):
+            haplogrep_trees.ensure_tree(tree_id, tmp_path)
+        with (
+            execution_context.bound(approved_online_only=approved),
+            online_only.local_reads_only(),
+            pytest.raises(OnlineOnlyError, match="Make tree.yaml available"),
+        ):
+            haplogrep_trees.ensure_tree(tree_id, tmp_path)
+        assert attempts == []
+
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
+
+
+def test_2516_template_discovery_skips_an_unapproved_delta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud_root = tmp_path / "cloud" / "raw_file_templates"
+    local_root = tmp_path / "local" / "raw_file_templates"
+    cloud = cloud_root / "body" / "Ancestry_V2ab.txt.delta.gz"
+    base = cloud_root / "body" / "Ancestry_V2cd.txt"
+    local = local_root / "body" / "Ancestry_V2ab.txt"
+    cloud.parent.mkdir(parents=True)
+    local.parent.mkdir(parents=True)
+    cloud.write_bytes(gzip.compress(b"#base\tAncestry_V2cd\n=1\n"))
+    base.write_bytes(b"rs1\t1\t100\n")
+    local.write_bytes(b"rs1\t1\t100\n")
+    _offline(monkeypatch, cloud)
+    roots = (cloud_root, local_root)
+
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {cloud})
+        assert local in templates.template_resource_paths(roots, "Ancestry_V2ab")
+        assert templates.delta_bases(cloud) == []
+        assert attempts == []
+
+    approved = frozenset({execution_context.online_only_key(cloud)})
+    with execution_context.bound(server_job=True, approved_online_only=approved):
+        selected = templates.template_resource_paths(roots, "Ancestry_V2ab")
+        assert cloud in selected
+        assert base in selected
+
+
+def test_2516_chain_lookup_uses_the_local_pin_after_an_unapproved_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud = tmp_path / "cloud" / targets.HG19_TO_HG38_CHAIN.name
+    local = tmp_path / "local" / "downloads" / cloud.name
+    cloud.parent.mkdir(parents=True)
+    local.parent.mkdir(parents=True)
+    content = b"synthetic pinned chain"
+    cloud.write_bytes(content)
+    local.write_bytes(content)
+    source = targets.ChainSource(cloud.name, (), hashlib.sha256(content).hexdigest())
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+
+    with execution_context.bound(server_job=True):
+        assert (
+            targets.installed_chain_copy(source, (cloud.parent, tmp_path / "local"))
+            == local
+        )
+        with pytest.raises(OnlineOnlyError, match="Make .* available"):
+            targets.hg19_to_hg38_chain(str(cloud.parent))
+    assert attempts == []
+
+
 def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,14 +519,17 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
 def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """y-mt-extract's explicit --ref check (read_bounded_fai_lengths) treats an
+    """y-mt-extract's explicit --ref check treats an
     online-only .fai as absent instead of downloading it."""
     fasta = _fasta(tmp_path, "hg38.fa", _HG38_CHR1)
     fai = Path(f"{fasta}.fai")
     _offline(monkeypatch, fai)
     attempts = _forbid_reads(monkeypatch, {fai})
 
-    assert read_bounded_fai_lengths(fasta, PathGuard([tmp_path])) == ("missing", {})
+    header = f"@SQ\tSN:chr1\tLN:{_HG38_CHR1 + 1}\n"
+    source = y_mt_reference(fasta, header, PathGuard([tmp_path]), cram=False)
+    assert source.reference.fasta == fasta
+    assert not source.reference.lengths and source.clash is None
     assert attempts == []
 
 

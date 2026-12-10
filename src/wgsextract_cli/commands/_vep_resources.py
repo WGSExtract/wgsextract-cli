@@ -21,6 +21,7 @@ from wgsextract_cli.core.chromosomes import (
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import redact_url
 from wgsextract_cli.core.network_policy import require_download, require_network
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.ref_library import download_file
 from wgsextract_cli.core.results import current_result, human_output, warn
@@ -48,7 +49,7 @@ VEP_MIRRORS = {
 
 def _python_bsd_sum(file_path: str) -> int:
     checksum = 0
-    with open(file_path, "rb") as f:
+    with reference_read(file_path), open(file_path, "rb") as f:
         while chunk := f.read(1 << 20):
             checkpoint()
             for byte in chunk:
@@ -78,7 +79,8 @@ def calculate_bsd_sum(file_path: str) -> tuple[int, int]:
     The checksum is an inherently sequential rotate-and-add over every byte, so
     the native tool (~GB/s) is preferred; pure Python manages ~10 MB/s.
     """
-    native = _native_bsd_sum(file_path)
+    with reference_read(file_path):
+        native = _native_bsd_sum(file_path)
     if native is not None:
         return native
     checkpoint()  # a cancelled sum fails as a missing one

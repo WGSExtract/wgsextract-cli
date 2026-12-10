@@ -13,6 +13,7 @@ from scripts.ci_changes import documentation_targets, queue_test_targets, routes
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
+    ci_path,
     ci_policy_tests,
     ci_test_targets,
     import_graph,
@@ -857,12 +858,6 @@ def test_2292_gui_neighbour_module_selects_readers_of_its_loader(
 @pytest.mark.parametrize(
     ("path", "readers"),
     [
-        (
-            ".pre-commit-config.yaml",
-            ["tests/test_check_agent_text.py"]
-            if (ROOT / "tests/test_check_agent_text.py").is_file()
-            else [],
-        ),
         (".git-blame-ignore-revs", []),
         (
             "justfile",
@@ -900,10 +895,12 @@ def test_2393_pre_commit_config_selects_agent_text_test(
             "tests/test_unrelated.py": "import json\n",
         },
     )
-    assert select_tests([".pre-commit-config.yaml"], repository=present) == [
+    paths = [".pre-commit-config.yaml"]
+    assert ci_path(paths[0], repository=present)
+    assert ci_test_targets(paths, repository=present) == [
         "tests/test_check_agent_text.py"
     ]
-    assert routes([".pre-commit-config.yaml"], repository=present)["cli"] is True
+    assert routes(paths, repository=present)["cli"] is False
 
     absent = repository(
         tmp_path / "without-test",

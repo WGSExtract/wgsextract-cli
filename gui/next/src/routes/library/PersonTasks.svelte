@@ -13,7 +13,7 @@
   import type { TaskDefinition } from "../../tasks/registry.ts";
   import { tasksHref, toolTaskHref } from "../../tasks/routes.ts";
   import { taskText } from "../../tasks/text.ts";
-  import { derivedFiles, fileIssue } from "./model.ts";
+  import { derivedFiles, fileIssue, isDfasta } from "./model.ts";
 
   type Icon = WgseIconName | typeof ListChecks;
 
@@ -51,14 +51,16 @@
     !alignments.length && person.files.some((file) => (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file))
   );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
+  const dfastaSources = $derived(sources.filter(isDfasta));
   const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
   const exports = $derived(
     derivedFiles(person, inventory)
       .map((file) => (file.job ? jobs.get(file.job) : undefined))
       .find((job) => job?.op === "microarray" && job.status === "succeeded")
   );
-  const callsOnly = $derived(calls.length > 0 && !alignments.length);
-  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0]).blocked);
+  const callsOnly = $derived(calls.length > 0 && !alignments.length && !dfastaSources.length);
+  const dfastaOnly = $derived(dfastaSources.length > 0 && !alignments.length && !calls.length);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", alignmentInputs[0] ?? calls[0] ?? dfastaSources[0]).blocked);
   const ready = (task: TaskDefinition) => {
     if (task.id === "microarray" || task.id === "dfasta" || task.id === "yfull") {
       return sources.some((file) => canStartTask(task, file));
@@ -113,23 +115,55 @@
     <h2>
       {callsOnly
         ? "Do with this VCF"
-        : reads.length && !sources.length && !blockedAlignment
-          ? "What you can do"
-          : text.doWithGenome}
+        : dfastaOnly
+          ? message("next.personTasks.doWithDfasta")
+          : reads.length && !sources.length && !blockedAlignment
+            ? "What you can do"
+            : text.doWithGenome}
     </h2>
   </div>
   <div class="sheet sheet-rows person-options">
     {#if exports}
       {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, "microarray")}
     {/if}
+    {#if dfastaSources.length}
+      {@const singleDfasta = dfastaSources.length === 1 ? dfastaSources[0] : undefined}
+      {@render item(
+        toolTaskHref("file-info", { person, file: singleDfasta, op: "raw/info" }),
+        message("next.personTasks.dfastaInfo"),
+        message("next.personTasks.dfastaInfoNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolTaskHref("dfasta-compare", { person, file: singleDfasta }),
+        message("next.personTasks.dfastaCompare"),
+        message("next.personTasks.dfastaCompareNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolTaskHref("dfasta-phase", { person, file: singleDfasta }),
+        message("next.personTasks.dfastaPhase"),
+        message("next.personTasks.dfastaPhaseNote"),
+        "dfasta"
+      )}
+      {@render item(
+        toolTaskHref("diploid-consensus", { person, file: singleDfasta, op: "raw/from-fasta" }),
+        message("next.personTasks.dfastaToGvcf"),
+        message("next.personTasks.dfastaToGvcfNote"),
+        "vcf"
+      )}
+    {/if}
     {#each shortList as task (task.id)}
       {@render item(href(task), label(task), note(task), icons[task.id] ?? ListChecks)}
-      {#if task.id === "haplogroups" && yBlocked && (alignments.length || calls.length)}
+      {#if task.id === "haplogroups" && yBlocked && (alignments.length || calls.length || dfastaSources.length)}
         {@render afterFix("Y-DNA unavailable", yBlocked, "y-chromosome")}
         {@render item(
           toolTaskHref("mt-haplogroup", {
             person,
-            file: [...alignmentInputs, ...calls].length === 1 ? [...alignmentInputs, ...calls][0] : undefined,
+            file:
+              [...alignmentInputs, ...calls, ...dfastaSources].length === 1
+                ? [...alignmentInputs, ...calls, ...dfastaSources][0]
+                : undefined,
           }),
           "Find mtDNA haplogroup",
           "Use mitochondrial DNA instead",
@@ -137,6 +171,14 @@
         )}
       {/if}
     {/each}
+    {#if dfastaOnly && healthTasks.acknowledged}
+      {@render item(
+        toolTaskHref("pgs", { person, file: dfastaSources.length === 1 ? dfastaSources[0] : undefined }),
+        message("next.personTasks.dfastaPgs"),
+        message("next.personTasks.dfastaPgsNote"),
+        HeartPulse
+      )}
+    {/if}
     {#if transition && !exports}
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
       {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", "genome")}

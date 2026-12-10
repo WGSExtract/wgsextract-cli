@@ -23,6 +23,7 @@ from urllib.request import Request
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -228,7 +229,7 @@ def _stream_gnomad_contig(
         require_network("gnomAD allele-frequency contig")
     reported = 0
     download_error: list[str] = []
-    restriction: NetworkRestricted | None = None
+    restriction: NetworkRestricted | OnlineOnlyError | None = None
 
     def cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
@@ -287,7 +288,7 @@ def _stream_gnomad_contig(
                 pass  # bcftools exited; its status says why
             except DownloadCancelled:
                 pass
-            except NetworkRestricted as error:
+            except (NetworkRestricted, OnlineOnlyError) as error:
                 restriction = error
             except (OSError, HTTPException) as e:
                 if not cancelled():

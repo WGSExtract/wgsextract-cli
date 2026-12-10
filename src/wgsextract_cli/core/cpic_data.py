@@ -11,7 +11,6 @@ pair, guideline, publication and recommendation tables are parsed.
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import logging
 from collections.abc import Iterator, Mapping
@@ -21,8 +20,10 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_download
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -138,7 +139,7 @@ def ensure(library: Path | None = None) -> Path:
                 expected_sha256=PIN["sha256"],
                 resolve_release_digest=False,
             )
-        except NetworkRestricted:
+        except (NetworkRestricted, OnlineOnlyError):
             raise
         except (OSError, WGSExtractError) as error:
             ok = False
@@ -154,7 +155,7 @@ def ensure(library: Path | None = None) -> Path:
 def _verified(path: Path) -> bool:
     if not path.is_file():
         return False
-    return bool(hashlib.sha256(path.read_bytes()).hexdigest() == PIN["sha256"])
+    return bool(reference_sha256(path) == PIN["sha256"])
 
 
 def load(library: Path | None = None) -> CpicData:

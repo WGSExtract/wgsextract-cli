@@ -1,0 +1,473 @@
+"""Discover the library files a checksum check can read, without verifying them."""
+
+import os
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+from wgsextract_cli.api._params import Params
+from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
+from wgsextract_cli.api._ref_resources import (
+    RefAlphamissenseParams,
+    RefCaddParams,
+    RefClinvarParams,
+    RefDbsnpParams,
+    RefGerpParams,
+    RefGnomadParams,
+    RefGtexParams,
+    RefPharmgkbParams,
+    RefPhylopParams,
+    RefRevelParams,
+    RefSpliceaiParams,
+)
+from wgsextract_cli.api._specs.health import HealthPgxParams, HealthTargetCnvParams
+from wgsextract_cli.api._specs.methylation import MethylationRegionsParams
+from wgsextract_cli.api._specs.ref import (
+    RefBootstrapParams,
+    RefGnomadSvParams,
+    RefRegulatoryParams,
+)
+from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    VcfAlphamissenseParams,
+    VcfCaddParams,
+    VcfChainAnnotateParams,
+    VcfClinvarParams,
+    VcfGerpParams,
+    VcfGnomadParams,
+    VcfGtexParams,
+    VcfPharmgkbParams,
+    VcfPhylopParams,
+    VcfRegulatoryParams,
+    VcfRevelParams,
+    VcfSpliceaiParams,
+    VcfSvFreqParams,
+)
+from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariantParams
+from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.dataless_io import (
+    OnlineOnlyError,
+    without_dataless_materialization,
+)
+from wgsextract_cli.core.ref_library.download_manifest import (
+    indexed_download_files,
+    manifest_path,
+)
+from wgsextract_cli.core.ref_library.download_resume import partial_paths
+from wgsextract_cli.core.ref_library.resolver import library_roots
+from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_paths
+from wgsextract_cli.core.utils import WGSExtractError
+
+from .analysis_downloads import input_header_build
+from .reference_resources import resource_download_files
+
+_MANAGED_TRACKS = (
+    RefGtexParams,
+    RefRegulatoryParams,
+    VcfGtexParams,
+    VcfRegulatoryParams,
+)
+_STAGED_ANNOTATION_INSTALLERS = (
+    RefAlphamissenseParams,
+    RefClinvarParams,
+    RefRevelParams,
+)
+_CATALOG_INSTALLERS = (
+    *_STAGED_ANNOTATION_INSTALLERS,
+    RefBootstrapParams,
+    RefCaddParams,
+    RefDbsnpParams,
+    RefGerpParams,
+    RefPharmgkbParams,
+    RefPhylopParams,
+    RefSpliceaiParams,
+)
+
+INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
+    (VcfClinvarParams, "clinvar", "clinvar_file"),
+    (VcfRevelParams, "revel", "revel_file"),
+    (VcfAlphamissenseParams, "alphamissense", "am_file"),
+    (VcfSpliceaiParams, "spliceai", "spliceai_file"),
+    (VcfPhylopParams, "phylop", "phylop_file"),
+    (VcfGerpParams, "gerp", "gerp_file"),
+    (VcfCaddParams, "cadd", "cadd_file"),
+    (VcfGnomadParams, "gnomad", "gnomad_file"),
+    (VcfPharmgkbParams, "pharmgkb", "pharmgkb_file"),
+)
+
+
+_INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
+
+CHECKSUM_OPERATIONS = frozenset(
+    cls.COMMAND.replace(" ", "/")
+    for cls in (
+        *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
+        RefGnomadSvParams,
+        HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
+        VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
+    )
+) | frozenset(f"vcf/{track}" for _, track, _ in INDEXED_ANNOTATIONS)  # fmt: skip
+
+
+def _candidate(path: Path) -> bool:
+    try:
+        return read_scope.may_follow(path) and path.is_file()
+    except OSError:
+        return False
+
+
+def _indexed_annotation_paths(params: Params) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.ref_library.annotation_resolver import (
+        resolve_annotation_track,
+    )
+    from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+
+    tracks: dict[str, str | None]
+    if isinstance(params, VcfChainAnnotateParams):
+        if params.dry_run:
+            return
+        names = {value.strip().lower() for value in params.annotations.split(",")}
+        tracks = {track: None for _, track, _ in INDEXED_ANNOTATIONS if track in names}
+    else:
+        tracks = {
+            track: field
+            for cls, track, field in INDEXED_ANNOTATIONS
+            if isinstance(params, cls)
+        }
+    if "cadd" in tracks:
+        tracks["cadd_indel"] = None if tracks["cadd"] is None else "cadd_indel_file"
+    if not tracks:
+        return
+    roots = library_roots(getattr(params, "ref", None))
+    folders = [
+        p for p in (roots.beside_fasta, resolve_reference_library(roots.root)) if p
+    ]
+    sample = getattr(params, "vcf_input", None) or getattr(params, "input", None)
+    build = canonical_build(input_header_build(sample)) if sample else None
+    for track, field in tracks.items():
+        if field is not None and isinstance(explicit := getattr(params, field), Path):
+            yield from _indexed_verification_paths(field, explicit)
+            continue
+        # Without a decisive header, execution can infer the build from records.
+        for candidate_build in (build,) if build else ("hg38", "hg19", "t2t"):
+            selected = resolve_annotation_track(
+                track, folders, candidate_build, exists=_candidate
+            )
+            if selected:
+                yield from _indexed_verification_paths("ref", Path(selected))
+
+
+def _indexed_verification_paths(field: str, dest: Path) -> Iterator[tuple[str, Path]]:
+    for path in indexed_download_files(dest, is_file=_candidate):
+        yield field, path
+        yield field, manifest_path(path)
+
+
+def _clair3_paths(params: VcfClair3Params) -> Iterator[Path]:
+    from wgsextract_cli.commands.vcf.clair3_models import (
+        MODEL_FILES,
+        bundled_models_dir,
+        choose_model,
+        model_chemistry,
+        resolve_model,
+    )
+    from wgsextract_cli.commands.vcf.clair3_runtime import MPS_CLAIR3
+    from wgsextract_cli.core.alignment.cram_header import read_cram_header
+    from wgsextract_cli.core.artifact_facts import read_header
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    sample = params.input
+    header = ""
+    offline_header = _candidate(sample) and not online_only.may_read(sample)
+    if not params.model and not offline_header and _candidate(sample):
+        header = (
+            read_cram_header(sample)
+            if sample.suffix.casefold() == ".cram"
+            else read_header(sample, "bam")
+        ) or ""
+    launcher = (
+        get_tool_path(MPS_CLAIR3) if params.gpu and sys.platform == "darwin" else None
+    )
+    if offline_header and not (params.model or settings.get("clair3_model")):
+        # The header can select a bundled model or an installed folder with
+        # the same name in the working directory. Disclose candidates unread.
+        bundled = bundled_models_dir(launcher)
+        names = {
+            path.name
+            for folder in (Path.cwd(), bundled)
+            if folder is not None
+            for path in _directory_entries(folder)
+            if model_chemistry(path.name)
+        }
+        for name in sorted(names):
+            try:
+                model = resolve_model(name, bundled)
+            except WGSExtractError:
+                continue
+            yield from (model / weight for weight in MODEL_FILES)
+        return
+    try:
+        model = choose_model(params.model, header, launcher)
+    except WGSExtractError:
+        return  # Missing or unresolvable models are diagnosed by caller readiness.
+    yield from (model / name for name in MODEL_FILES)
+
+
+def _metadata_directory(path: Path) -> bool:
+    return read_scope.may_follow(path) and online_only.may_read(path)
+
+
+def _directory_entries(path: Path) -> Iterator[Path]:
+    if _metadata_directory(path):
+        with without_dataless_materialization():
+            try:
+                yield from path.iterdir()
+            except OSError:
+                return  # Missing or unlistable folders supply no candidates.
+
+
+def _download_paths(path: Path, url: str | None = None) -> Iterator[Path]:
+    yield path
+    yield manifest_path(path)
+    partials = partial_paths(path)
+    yield from partials
+    if url and not partials[0].exists() and (entry := mirror_for(url)):
+        work = Path(f"{path}.mirror")
+        yield from (
+            staged for staged in mirror_staging_paths(entry, work) if staged != work
+        )
+
+
+def _acmg_paths(params: RefAcmgDataParams) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core import _acmg_data_plan as plan
+    from wgsextract_cli.core.acmg_regions import REGION_FLAGS, region_name
+
+    library, databases = params.library(), params.databases()
+    root = plan.folder(library)
+    gff3 = root / plan.GFF3_NAME.format(release=params.ensembl_release)
+    yield from (("ref", path) for path in _download_paths(gff3))
+    sources = root / "sources"
+    targets = {
+        sources / Path(plan.source_url(key)).name
+        for key in (
+            "clinvar_protein",
+            "gnomad_genes",
+            "repeatmasker",
+            "revel",
+            *REGION_FLAGS,
+        )
+    }
+    targets.add(sources / "clingen_gene_validity.csv")
+    # The publisher's metadata supplies the dated ClinVar filename. Resolve
+    # existing candidates from names, not by contacting the publisher in review.
+    for member in _directory_entries(sources):
+        name = member.name.split(".vcf.gz", 1)[0]
+        if name.startswith("clinvar") and ".vcf.gz" in member.name:
+            targets.add(sources / f"{name}.vcf.gz")
+    for target in sorted(targets):
+        yield from (("ref", path) for path in _download_paths(target))
+    for chrom in plan.parse_chromosomes(params.chromosomes):
+        target = databases / ".building" / Path(plan.source_url("phylop", chrom)).name
+        yield from (("sa_dir", path) for path in _download_paths(target))
+    for flag in REGION_FLAGS:
+        yield "sa_dir", databases / region_name(flag)
+    spliceai = params.spliceai_file or plan.library_spliceai_path(library)
+    field = "spliceai_file" if params.spliceai_file else "ref"
+    for target in (spliceai, Path(f"{spliceai}.tbi"), Path(f"{spliceai}.csi")):
+        yield from ((field, path) for path in _download_paths(target))
+
+
+def _vep_checksum_paths(version: Path) -> Iterator[Path]:
+    from wgsextract_cli.commands._vep_rs_cache import checksum_entries
+
+    manifest = version / "CHECKSUMS.sha256"
+    yield version / "info.json"
+    yield manifest
+    if not _candidate(manifest):
+        return
+    try:
+        entries = checksum_entries(manifest, max_bytes=1024 * 1024)
+    except OnlineOnlyError:
+        # Without the manifest, any existing cache file could be listed in it.
+        # Walk directory metadata only; don't follow symlinked directories.
+        if _metadata_directory(version):
+            with without_dataless_materialization():
+                for root, dirs, files in os.walk(version):
+                    base = Path(root)
+                    dirs[:] = [
+                        name for name in dirs if _metadata_directory(base / name)
+                    ]
+                    yield from (base / name for name in files)
+    except (WGSExtractError, OSError, ValueError):
+        return  # Verification itself diagnoses an unreadable or malformed manifest.
+    else:
+        yield from (version / name for _, name in entries)
+
+
+def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
+    """Pairs of approval field and exact path; callers still apply path scope."""
+    if isinstance(params, VcfChainAnnotateParams):
+        yield from _indexed_annotation_paths(params)
+        yield from params.implied_paths()
+    elif isinstance(params, _INDEXED_ANNOTATION_TYPES):
+        yield from _indexed_annotation_paths(params)
+    elif isinstance(params, _MANAGED_TRACKS):
+        yield from params.implied_paths()
+    elif isinstance(params, MethylationRegionsParams):
+        yield from (
+            entry for entry in params.implied_paths() if entry[0] == "annotation"
+        )
+    elif isinstance(params, _CATALOG_INSTALLERS):
+        from wgsextract_cli.core.annotation_resources import annotation_source_key
+
+        for url, path in resource_download_files(params):
+            yield from (("ref", item) for item in _download_paths(path, url))
+            if isinstance(params, _STAGED_ANNOTATION_INSTALLERS):
+                yield "ref", manifest_path(annotation_source_key(path))
+            if (
+                isinstance(params, (RefCaddParams, RefDbsnpParams))
+                and _candidate(path)
+                and _candidate(Path(f"{path}.tbi"))
+            ):
+                yield from _indexed_verification_paths("ref", path)
+        if isinstance(params, RefSpliceaiParams) and not params.delete:
+            # The hg19 track is installed from a manual copy, not a download.
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            manual = download_path(params.library(), "spliceai_hg19.vcf.gz")
+            if _candidate(manual):
+                yield "ref", manual
+                yield "ref", manifest_path(manual)
+    elif isinstance(params, RefGnomadParams) and not params.delete:
+        if params.release == "2.1.1":
+            from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            for assembly, url in GNOMAD_URLS.items():
+                target = download_path(params.library(), f"gnomad_{assembly}.vcf.bgz")
+                if params.download:
+                    yield from (("ref", path) for path in _download_paths(target, url))
+                elif _candidate(target) and _candidate(Path(f"{target}.tbi")):
+                    yield from _indexed_verification_paths("ref", target)
+        elif params.download:
+            yield from params.implied_paths()
+    elif isinstance(params, RefAcmgDataParams) and not params.dry_run:
+        yield from _acmg_paths(params)
+    elif isinstance(params, HealthTargetCnvParams) and params.download:
+        from wgsextract_cli.api._specs._target_cnv_data import (
+            ASSEMBLIES,
+            giab_tracks,
+            mask_cache,
+        )
+
+        build = canonical_build(input_header_build(params.input))
+        cache = mask_cache()
+        for candidate in (build,) if build in ASSEMBLIES else ASSEMBLIES:
+            assert candidate is not None
+            for name, _, _ in giab_tracks(candidate):
+                path = cache / name
+                yield "ref", path
+                yield "ref", manifest_path(path)
+                yield from (("ref", staged) for staged in partial_paths(path))
+    elif isinstance(params, HealthPgxParams):
+        from wgsextract_cli.core.pharmcat_resources import (
+            REFERENCE_ARCHIVE,
+            REFERENCE_FILES,
+        )
+
+        directory = params.pharmcat_dir
+        if directory is None and (
+            root := library_roots(params.ref).resource_root("pharmcat")
+        ):
+            directory = Path(root, "pharmcat")
+        if directory is not None:
+            files = [directory / name for name in REFERENCE_FILES]
+            if all(path.is_file() for path in files):
+                yield from (("pharmcat_dir", path) for path in files)
+            # An incomplete (including a damaged) index set can fall back to
+            # the retained archive. Planning does not read the indexes.
+            archive = directory / REFERENCE_ARCHIVE
+            yield "pharmcat_dir", archive
+            yield "pharmcat_dir", manifest_path(archive)
+            yield from (("pharmcat_dir", staged) for staged in partial_paths(archive))
+    elif isinstance(params, VcfClair3Params):
+        yield from (("model", path) for path in _clair3_paths(params))
+    elif isinstance(params, VcfDeepvariantParams) and not params.checkpoint:
+        from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+            explicit_model_type,
+        )
+        from wgsextract_cli.core import native_deepvariant
+
+        folder = settings.get(native_deepvariant.WEIGHTS_SETTING)
+        try:
+            selection = explicit_model_type(params)
+            installed = (
+                native_deepvariant.installed() if isinstance(folder, str) else None
+            )
+        except WGSExtractError:
+            return  # Caller readiness reports invalid backend settings.
+        if isinstance(folder, str) and installed:
+            for model in native_deepvariant.models():
+                if selection is None or selection == model:
+                    for filename in native_deepvariant.WEIGHTS_SHA256[model]:
+                        yield "model", Path(folder).expanduser() / filename
+    elif isinstance(params, (RefGnomadSvParams, VcfSvFreqParams)):
+        from wgsextract_cli.core import gnomad_sv
+
+        if isinstance(params, RefGnomadSvParams):
+            if params.delete:
+                return
+            build = params.build
+            source = params.source
+        else:
+            sample = params.vcf_input or params.input
+            build = canonical_build(input_header_build(sample)) if sample else None
+            source = None
+        directory = gnomad_sv.folder(library_roots(params.ref).root)
+        for catalogue in gnomad_sv.CATALOGUES.values():
+            if (build and catalogue.build != build) or (
+                source and catalogue.source != source
+            ):
+                continue
+            table = directory / catalogue.table
+            yield "ref", table
+            yield "ref", gnomad_sv.receipt_path(table)
+            yield "ref", Path(f"{table}.tbi")
+            if isinstance(params, RefGnomadSvParams):
+                for pinned, part, stamp, download in gnomad_sv.part_paths(
+                    directory, catalogue
+                ):
+                    yield "ref", part
+                    yield "ref", stamp
+                    yield from (
+                        ("ref", item) for item in _download_paths(download, pinned.url)
+                    )
+    elif isinstance(params, VepDownloadParams):
+        from wgsextract_cli.commands._vep_resources import VEP_MIRRORS
+        from wgsextract_cli.commands._vep_rs_cache import staged_verification_paths
+
+        engine = params.resolved_engine()
+        if params.assembly not in engine.assemblies:
+            return
+        if engine.name == "vep-rs":
+            yield from (
+                ("vep_cache", path)
+                for path in staged_verification_paths(
+                    params, VEP_MIRRORS[params.mirror]
+                )
+            )
+        else:
+            for _, destination in resource_download_files(params):
+                yield "vep_cache", manifest_path(destination)
+                yield from (
+                    ("vep_cache", staged) for staged in partial_paths(destination)
+                )
+    elif (
+        isinstance(params, VepVerifyParams)
+        and params.resolved_engine().name == "vep-rs"
+    ):
+        yield from (
+            ("vep_cache", path) for path in _vep_checksum_paths(params.version_dir())
+        )

@@ -84,7 +84,7 @@ def can_review(op: str, values: dict[str, object]) -> bool:
     return False
 
 
-def _input_header_build(path: Path) -> str | None:
+def input_header_build(path: Path) -> str | None:
     """The input's build from its header, or None when unknown. An online-only
     input stays unknown: opening it would download it from the user's cloud."""
     from wgsextract_cli.core import read_scope
@@ -142,7 +142,7 @@ def _yleaf_assets(params: LineageYParams) -> list["TreeDownloadAsset"]:
         return []
     build = canonical_build(params.build)
     if build not in trees.BUILDS and params.input is not None:
-        build = canonical_build(_input_header_build(Path(params.input)))
+        build = canonical_build(input_header_build(Path(params.input)))
     if build not in trees.BUILDS and params.ref is not None:
         ref_path = Path(params.ref)
         if read_scope.may_follow(ref_path) and ref_path.is_file():
@@ -265,30 +265,57 @@ def _liftover_files(params: MicroarrayLiftoverParams) -> list[tuple[str, Path]]:
     return [(url, root / chain.name) for chain in chains for url in chain.urls]
 
 
+def _ancestry_reference_files(
+    params: AncestryAdmixtureParams,
+) -> list[tuple[str, Path]]:
+    from wgsextract_cli.core import ancestry_reference
+
+    library = ancestry_reference.library_for(str(params.ref) if params.ref else None)
+    files = [
+        (ancestry_reference.URL, ancestry_reference.path(library)),
+        (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
+    ]
+    if params.paint:
+        files += [
+            (
+                ancestry_reference.PAINTING_URL,
+                ancestry_reference.painting_path(library),
+            ),
+        ]
+    return files
+
+
+def _pgs_reference_files(params: HealthPgsParams) -> list[tuple[str, Path]]:
+    from wgsextract_cli.core import ancestry_reference, pgs_reference
+
+    ref = str(params.ref) if params.ref else None
+    return [
+        (pgs_reference.URL, pgs_reference.path(pgs_reference.library_for(ref))),
+        (
+            ancestry_reference.URL,
+            ancestry_reference.path(ancestry_reference.library_for(ref)),
+        ),
+    ]
+
+
+def analysis_reference_files(params: Params) -> list[tuple[str, Path]]:
+    """Resolve installed ancestry and PGS assets for exact-file cloud approval."""
+    if isinstance(params, AncestryAdmixtureParams):
+        return _ancestry_reference_files(params)
+    if isinstance(params, HealthPgsParams):
+        from wgsextract_cli.commands.health.pgs import needs_calibration_reference
+
+        if (
+            needs_calibration_reference(params, will_refresh=params.download is True)
+            is not False
+        ):
+            return _pgs_reference_files(params)
+    return []
+
+
 def analysis_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, AncestryAdmixtureParams):
-        from wgsextract_cli.core import ancestry_reference
-
-        params = with_config_defaults(params)
-        library = ancestry_reference.library_for(
-            str(params.ref) if params.ref else None
-        )
-        files = [
-            (ancestry_reference.URL, ancestry_reference.path(library)),
-            (ancestry_reference.REGIONS_URL, ancestry_reference.regions_path(library)),
-        ]
-        if params.paint:
-            files += [
-                (
-                    ancestry_reference.PAINTING_REGIONS_URL,
-                    ancestry_reference.painting_regions_path(library),
-                ),
-                (
-                    ancestry_reference.PAINTING_URL,
-                    ancestry_reference.painting_path(library),
-                ),
-            ]
-        return files
+        return _ancestry_reference_files(with_config_defaults(params))
     if isinstance(params, LineageMtParams):
         return _mt_files(params)
     if isinstance(params, LineageYParams):
@@ -303,7 +330,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
         needs_calibration_reference,
         selected_pgs_ids,
     )
-    from wgsextract_cli.core import ancestry_reference, pgs, pgs_reference
+    from wgsextract_cli.core import pgs
 
     params = with_config_defaults(params)
     files = []
@@ -324,16 +351,7 @@ def analysis_files(params: Params) -> list[tuple[str, Path]]:
                 ]
             )
     if needs_calibration_reference(params, will_refresh=True) is not False:
-        ref = str(params.ref) if params.ref else None
-        files.extend(
-            [
-                (pgs_reference.URL, pgs_reference.path(pgs_reference.library_for(ref))),
-                (
-                    ancestry_reference.URL,
-                    ancestry_reference.path(ancestry_reference.library_for(ref)),
-                ),
-            ]
-        )
+        files.extend(_pgs_reference_files(params))
     return files
 
 

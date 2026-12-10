@@ -28,13 +28,14 @@ import logging
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.sv_frequency import TABLE_COLUMNS, sv_type
@@ -238,13 +239,13 @@ def catalogue(source: str, build: str) -> Catalogue | None:
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as stream:
+    with reference_read(path), path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
 
 
-def _marker(table: Path) -> Path:
+def receipt_path(table: Path) -> Path:
     return table.with_name(f".{table.name}{_MARKER}")
 
 
@@ -252,7 +253,9 @@ def _complete(table: Path, cat: Catalogue) -> dict[str, Any] | None:
     """The table's install marker, if the install finished from the pinned
     sources and left its index; None otherwise."""
     try:
-        marker: dict[str, Any] = json.loads(_marker(table).read_text(encoding="utf-8"))
+        receipt = receipt_path(table)
+        with reference_read(receipt):
+            marker: dict[str, Any] = json.loads(receipt.read_text(encoding="utf-8"))
         if marker["sources"] != [f.sha256 for f in cat.files]:
             return None
     except (OSError, ValueError, KeyError, TypeError):
@@ -351,11 +354,26 @@ def _write_table(parts: Sequence[Path], dest: Path, cat: Catalogue) -> None:
             raise WGSExtractError("bgzip failed to write the table header.")
         out.flush()
         for part in parts:
-            with part.open("rb") as source:
+            with reference_read(part), part.open("rb") as source:
                 shutil.copyfileobj(source, out, 8 << 20)
     run_command(["tabix", "-f", "-s", "1", "-b", "2", "-e", "3", str(partial)])
     Path(f"{partial}.tbi").replace(f"{dest}.tbi")
     partial.replace(dest)
+
+
+def part_paths(
+    base: Path, cat: Catalogue
+) -> Iterator[tuple[SourceFile, Path, Path, Path]]:
+    """Source and its derived part, completion stamp, and download target."""
+    parts_dir = base / f".{cat.table}.parts"
+    for index, source in enumerate(cat.files, 1):
+        part = parts_dir / f"{index:02d}.tsv.gz"
+        yield (
+            source,
+            part,
+            part.with_name(f"{part.name}.sha256"),
+            parts_dir / source.url.rsplit("/", 1)[1],
+        )
 
 
 def install(
@@ -382,18 +400,13 @@ def install(
             f"{free / 1e9:.1f} GB is free."
         )
     parts = []
-    for index, source in enumerate(cat.files, 1):
-        part = parts_dir / f"{index:02d}.tsv.gz"
+    for index, (source, part, stamp, download) in enumerate(part_paths(base, cat), 1):
         parts.append(part)
-        stamp = part.with_name(f"{part.name}.sha256")
-        if (
-            part.is_file()
-            and stamp.is_file()
-            and stamp.read_text(encoding="utf-8") == source.sha256
-        ):
-            continue  # done by an earlier, interrupted run
-        name = source.url.rsplit("/", 1)[1]
-        download = parts_dir / name
+        if part.is_file() and stamp.is_file():
+            with reference_read(stamp):
+                if stamp.read_text(encoding="utf-8") == source.sha256:
+                    continue  # done by an earlier, interrupted run
+        name = download.name
         logging.info(
             f"{cat.label}: downloading {name} ({index} of {len(cat.files)}, "
             f"{source.size / 1e9:.1f} GB)..."
@@ -417,7 +430,7 @@ def install(
         logging.info(f"{cat.label}: {rows:,} SVs from {name}")
     dest = base / cat.table
     _write_table(parts, dest, cat)
-    _marker(dest).write_text(
+    receipt_path(dest).write_text(
         json.dumps(
             {
                 "label": cat.label,
@@ -442,7 +455,7 @@ def delete(reflib: str | None, cat: Catalogue) -> list[Path]:
     paths = [
         table,
         Path(f"{table}.tbi"),
-        _marker(table),
+        receipt_path(table),
         table.parent / f".{cat.table}.parts",
         table.parent / f"{stem}.tsv.manifest.json",  # as earlier releases wrote it
     ]

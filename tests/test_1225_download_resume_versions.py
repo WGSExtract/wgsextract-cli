@@ -8,6 +8,10 @@ import os
 import pytest
 
 from tests.http_server import RangeServer
+from tests.test_online_only_approvals import _offline
+from tests.test_online_only_files import _forbid_reads
+from tests.test_online_only_files_remaining import _write_download_manifest
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
@@ -119,6 +123,48 @@ def test_1225_an_unchanged_file_still_resumes_where_it_stopped(server, tmp_path,
 
     assert dest.read_bytes() == DATA
     assert server.gets() == [f"bytes={len(DATA) // 2}-"]
+
+
+def test_download_file_reports_online_only_partial_at_commit(
+    server, tmp_path, monkeypatch
+):
+    dest = tmp_path / "asset.bin"
+    partial = tmp_path / "asset.bin.partial"
+    server.etags = True
+    server.leave_partial(server.url, dest, DATA[: len(DATA) // 2])
+    with monkeypatch.context() as patch, bound(server_job=True):
+        attempts: list[str] | None = None
+
+        def received(count, total, rate):
+            nonlocal attempts
+            if count == len(DATA) and attempts is None:
+                # The partial is now complete but commit has not opened it.
+                _offline(patch, partial)
+                attempts = _forbid_reads(patch, {partial})
+
+        with pytest.raises(OnlineOnlyError, match="Make .*asset.bin.partial available"):
+            downloads.download_file(server.url, str(dest), received)
+        assert attempts == []
+    assert not dest.exists()
+    assert partial.read_bytes() == DATA
+
+
+def test_download_file_reports_online_only_receipt_before_resuming(
+    server, tmp_path, monkeypatch
+):
+    dest = tmp_path / "asset.bin"
+    dest.write_bytes(DATA)
+    receipt = _write_download_manifest(dest)
+    _offline(monkeypatch, receipt)
+    attempts = _forbid_reads(monkeypatch, {receipt})
+    with (
+        bound(server_job=True),
+        pytest.raises(OnlineOnlyError, match="Make .* available"),
+    ):
+        downloads.download_file(server.url, str(dest))
+    assert attempts == []
+    assert server.gets() == []
+    assert dest.read_bytes() == DATA
 
 
 def test_2001_content_range_gives_resumed_progress_without_content_length(

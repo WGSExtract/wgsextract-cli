@@ -20,6 +20,7 @@ from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.bigwig_resources import open_bigwig, verify_library_bigwig
 from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME
 from wgsextract_cli.core.cytobands import cytoband_path
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray import raw_liftover_chains
@@ -147,7 +148,6 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
         "ancestry",
         _file_bytes(ancestry_reference.path(library))
         + _file_bytes(ancestry_reference.regions_path(library))
-        + _file_bytes(ancestry_reference.painting_regions_path(library))
         + _file_bytes(ancestry_reference.painting_path(library)),
     )
     ybrowse_total = 0
@@ -251,6 +251,8 @@ def _verify_tabix(target: Path, label: str) -> None:
         verify_if_recorded(index)
     try:
         _check_indexed(str(target))
+    except OnlineOnlyError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
         raise WGSExtractError(f"{label} failed verification: {exc}") from exc
 
@@ -461,17 +463,6 @@ def verify_resource(
                     "The regional ancestry reference was built for another "
                     f"version of {ancestry_reference.NAME}."
                 )
-        if ancestry_reference.painting_regions_installed(library):
-            if not _file(ancestry_reference.painting_regions_path(library)):
-                raise WGSExtractError(
-                    "The chromosome painting regions reference is outside the "
-                    "library's allowed folders."
-                )
-            if ancestry_reference.load_painting_regions(library) is None:
-                raise WGSExtractError(
-                    "The chromosome painting regions reference was built for "
-                    f"another version of {ancestry_reference.NAME}."
-                )
         if ancestry_reference.painting_installed(library):
             if not _file(ancestry_reference.painting_path(library)):
                 raise WGSExtractError(
@@ -481,7 +472,7 @@ def verify_resource(
             if ancestry_reference.load_painting(library) is None:
                 raise WGSExtractError(
                     "The chromosome painting reference was built for another "
-                    f"version of {ancestry_reference.PAINTING_REGIONS_NAME}."
+                    f"version of {ancestry_reference.NAME}."
                 )
     elif kind == "bootstrap":
         _verify_bootstrap(library)

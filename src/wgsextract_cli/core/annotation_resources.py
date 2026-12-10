@@ -16,6 +16,7 @@ from wgsextract_cli.core.bigwig_resources import (
     open_bigwig,
 )
 from wgsextract_cli.core.cancellable_http import http_response as urlopen
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -27,6 +28,7 @@ from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.gnomad_af import build_gnomad_af
 from wgsextract_cli.core.network_policy import require_network
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.pharmgkb import download_pharmgkb
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -217,7 +219,7 @@ def annotation_download_urls(command: str, library: str) -> list[str] | None:
 
 
 def _has_gzip_magic(path: str) -> bool:
-    with open(path, "rb") as f:
+    with reference_read(path), open(path, "rb") as f:
         return f.read(2) == b"\x1f\x8b"
 
 
@@ -280,7 +282,8 @@ def _download_and_index(
         elif source_record is None:
             retire.append(manifest_path(source_key))
         elif baseline == dest:
-            raw_record.write_bytes(manifest_path(baseline).read_bytes())
+            with reference_read(manifest_path(baseline)):
+                raw_record.write_bytes(manifest_path(baseline).read_bytes())
             outputs[raw_record] = manifest_path(source_key)
         if resource.tabix_args is not None:
             if ensure_bgzf(str(staged), None, cancel) is None:
@@ -296,7 +299,8 @@ def _download_and_index(
             if changed:
                 stage_installed_manifest(donor, staged, cancel)
             else:
-                manifest_path(staged).write_bytes(manifest_path(donor).read_bytes())
+                with reference_read(manifest_path(donor)):
+                    manifest_path(staged).write_bytes(manifest_path(donor).read_bytes())
             outputs[manifest_path(staged)] = manifest_path(dest)
         outputs[staged] = dest
         publish_output_set(
@@ -370,6 +374,8 @@ def _download_resource(
                     success = False
             except DownloadCancelled:
                 return False
+            except OnlineOnlyError:
+                raise
             except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
                 logging.error(f"Failed to prepare {label}: {e}")
                 success = False
@@ -410,6 +416,8 @@ def _download_resource(
             if resource.published_index:
                 # The locally generated index is not the upstream download.
                 manifest_path(Path(f"{bgzf_path}.tbi")).unlink(missing_ok=True)
+        except OnlineOnlyError:
+            raise
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             logging.error(f"Failed to prepare {label}: {e}")
             success = False
@@ -453,6 +461,8 @@ def _download_indexed(
             verify_if_recorded(Path(dest))
             verify_if_recorded(Path(dest + ".tbi"))
         _check_indexed(dest)
+    except OnlineOnlyError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         if not downloaded:
             logging.error(f"{label} at {dest} failed its check: {e}")
@@ -468,7 +478,7 @@ def _download_indexed(
 
 
 def _has_bgzf_eof(dest: str) -> bool:
-    with open(dest, "rb") as f:
+    with reference_read(dest), open(dest, "rb") as f:
         if f.seek(0, 2) < len(_BGZF_EOF):
             return False
         f.seek(-len(_BGZF_EOF), 2)
@@ -544,12 +554,13 @@ def download_revel(
 
 def _check_published_md5(path: Path, url: str, filename: str) -> None:
     """Verify against the <url>.md5 file published next to the resource."""
-    require_network("CADD checksum lookup", large=False)
-    with urlopen(url + ".md5", timeout=60) as response:
-        fields = response.read(4096).decode().split()
+    with reference_read(path):
+        require_network("CADD checksum lookup", large=False)
+        with urlopen(url + ".md5", timeout=60) as response:
+            fields = response.read(4096).decode().split()
     logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
-    with open(path, "rb") as f:
+    with reference_read(path), path.open("rb") as f:
         while chunk := f.read(8 << 20):
             digest.update(chunk)
     if not fields or digest.hexdigest() != fields[0].lower():
@@ -604,6 +615,8 @@ def download_cadd(
                         verify_checksum=verify,
                     ):
                         return False
+            except OnlineOnlyError:
+                raise
             except (OSError, ValueError, WGSExtractError) as e:
                 logging.error(f"{label}: {e}")
                 return False

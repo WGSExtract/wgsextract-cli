@@ -11,19 +11,22 @@ from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.paths import PathInput, expand_path, is_cloud_offline_path
 from wgsextract_cli.core.ref_library.assets import (
+    MAX_INDEX_BYTES,
     ReferenceProbe,
     ReferenceProbeLimit,
     header_sequences,
+    is_fasta_path,
     library_fasta_by_signature,
+    read_fai_lengths,
     reference_dict_path,
     resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
-from wgsextract_cli.core.variant_files import calculate_bam_md5
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE
+from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 
 _PROBE = ReferenceProbe()
-MAX_INDEX_BYTES = _PROBE.max_index_bytes
 IndexStatus = Literal["missing", "ok", "uninspectable"]
 
 
@@ -42,13 +45,32 @@ class ProbedReference(NamedTuple):
     unconfirmed: Path | None = None
     needs_records: Path | None = None
     needs_checksums: Path | None = None
+    build: str | None = None
+
+
+def unconfirmed_message(path: Path) -> str:
+    """Why preflight could not confirm the worker's FASTA: ``path`` is beyond
+    the probe's bounds, or is an input VCF whose build only its records tell."""
+    if path.is_dir():
+        return f"Reference folder {path.name} has too many files or can't be listed"
+    if is_vcf_path(path):
+        return (
+            f"The header of {path.name} names no build, and finding it needs "
+            "the VCF's records"
+        )
+    if path.name == WORKSPACE_FILE:
+        return (
+            f"Sample facts file {path.name} is linked, too large or outside the "
+            "allowed folders, so the input's build can't be inspected"
+        )
+    return f"Reference index {path.name} is too large or unreadable to inspect"
 
 
 def _read_bounded_text(
     path: Path,
     *,
     allowed: Callable[[Path], bool],
-    max_bytes: int = MAX_INDEX_BYTES,
+    max_bytes: int | None = MAX_INDEX_BYTES,
 ) -> tuple[IndexStatus, str]:
     """Read a text index file only when allowed, regular and within ``max_bytes``.
 
@@ -64,16 +86,18 @@ def _read_bounded_text(
         return "uninspectable", ""
     if stat.S_ISDIR(st.st_mode):
         return "missing", ""
-    if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+    if not stat.S_ISREG(st.st_mode) or (
+        max_bytes is not None and st.st_size > max_bytes
+    ):
         return "uninspectable", ""
     try:
         with path.open("rb") as stream:
-            raw = stream.read(max_bytes + 1)
+            raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
     except FileNotFoundError:
         return "missing", ""
     except OSError:
         return "uninspectable", ""
-    if len(raw) > max_bytes:
+    if max_bytes is not None and len(raw) > max_bytes:
         return "uninspectable", ""
     try:
         return "ok", raw.decode("utf-8")
@@ -108,7 +132,7 @@ def read_bounded_dict(
     reference: Path,
     *,
     allowed: Callable[[Path], bool],
-    max_bytes: int = MAX_INDEX_BYTES,
+    max_bytes: int | None = MAX_INDEX_BYTES,
 ) -> tuple[IndexStatus, list[dict[str, str]]]:
     """Read a FASTA's ``.dict`` sequence rows without opening oversized files."""
     status, text = _read_bounded_text(
@@ -269,45 +293,150 @@ def resolve_bounded_realign_source(
     return realign_library_reference(header, probe=probe)
 
 
+class ReferenceLengthClash(NamedTuple):
+    contig: str
+    reference_length: int
+    input_length: int
+
+    def detail(self, fasta: PathInput, input_path: PathInput) -> str:
+        return (
+            f"{fasta} doesn't match {input_path}: {self.contig} is "
+            f"{self.reference_length:,} bp there and {self.input_length:,} bp "
+            "in the alignment."
+        )
+
+
+def reference_length_clash(
+    contigs: dict[str, int], reference_lengths: dict[str, int]
+) -> ReferenceLengthClash | None:
+    """First exact-name contig contradicted by a FASTA's .fai."""
+    return next(
+        (
+            ReferenceLengthClash(name, reference_lengths[name], length)
+            for name, length in contigs.items()
+            if name in reference_lengths and length != reference_lengths[name]
+        ),
+        None,
+    )
+
+
+class YMtReferenceSelection(NamedTuple):
+    reference: ProbedReference
+    explicit: bool = False
+    clash: ReferenceLengthClash | None = None
+
+    def cram_source(self, header: str) -> ProbedReference:
+        """Before sampling a CRAM, require metadata evidence for a library
+        FASTA. An explicit one also gets preflight's compatibility diagnostics;
+        execution can decode a self-contained CRAM without this evidence."""
+        reference = self.reference
+        if self.clash is not None:
+            return ProbedReference(None, {}, [])
+        if reference.fasta is None or self.explicit:
+            return reference
+        ref_lengths = reference.lengths
+        if not ref_lengths:
+            return ProbedReference(None, {}, [])
+        sequences = header_sequences(header)
+        try:
+            mismatch = (
+                alignment_reference_problems(
+                    sequences,
+                    ref_lengths,
+                    reference.dictionary,
+                    allow_reference_subset=False,
+                )
+                if sequences
+                else any(
+                    ref_lengths.get(n) != ln
+                    for n, ln in sequence_lengths(header).items()
+                )
+            )
+        except (KeyError, ValueError):
+            mismatch = True
+        return ProbedReference(None, {}, []) if mismatch else reference
+
+
+def select_y_mt_reference(
+    specified: PathInput | None,
+    header: str,
+    *,
+    probe: ReferenceProbe,
+    cram_evidence: bool = False,
+    use_online_approvals: bool = False,
+    warn_build_mismatch: bool = False,
+) -> YMtReferenceSelection:
+    """The worker's source FASTA for Y/MT extraction, without decoding.
+
+    Use the original header signature (including @CO/@RG overrides) but no
+    input path: extraction doesn't search beside the input or use the subset
+    header to replace the build named by its signature. If a bounded lookup
+    can't inspect the same candidates, return no FASTA rather than guessing.
+    Only callers checking whether a CRAM can be sampled need dictionary evidence.
+    """
+    empty = ProbedReference(None, {}, [])
+    expanded = Path(expand_path(specified)) if specified else None
+    if expanded is not None and not read_scope.may_follow(expanded):
+        return YMtReferenceSelection(empty)
+    explicit_fasta = expanded if expanded is not None and expanded.is_file() else None
+    explicit = explicit_fasta is not None
+    if explicit_fasta is not None and not (
+        warn_build_mismatch and is_fasta_path(explicit_fasta)
+    ):
+        fasta = explicit_fasta
+    else:
+        selection = resolve_metadata_reference(
+            expanded,
+            md5_sig=calculate_bam_md5("", header=header),
+            probe=probe,
+            use_online_approvals=use_online_approvals,
+            warn_build_mismatch=warn_build_mismatch,
+        )
+        if selection.fasta is None:
+            return YMtReferenceSelection(
+                empty._replace(unconfirmed=selection.unconfirmed)
+            )
+        fasta = selection.fasta
+    assert fasta is not None
+
+    def allowed(path: Path) -> bool:
+        return read_scope.may_follow(path) and not (
+            execution_context.is_unapproved_online_only(path)
+            if use_online_approvals
+            else is_cloud_offline_path(path)
+        )
+
+    if probe.max_index_bytes is None:
+        fai_lengths = read_fai_lengths(fasta)
+    else:
+        status, fai_lengths = read_bounded_fai(
+            fasta, allowed=allowed, max_bytes=probe.max_index_bytes
+        )
+        if status == "uninspectable":
+            return YMtReferenceSelection(
+                empty._replace(unconfirmed=Path(f"{fasta}.fai")), explicit
+            )
+    clash = reference_length_clash(sequence_lengths(header), fai_lengths)
+    dictionary: list[dict[str, str]] = []
+    if cram_evidence and clash is None:
+        status, dictionary = read_bounded_dict(
+            fasta, allowed=allowed, max_bytes=probe.max_index_bytes
+        )
+        if status == "uninspectable":
+            return YMtReferenceSelection(
+                empty._replace(unconfirmed=Path(reference_dict_path(fasta))), explicit
+            )
+    return YMtReferenceSelection(
+        ProbedReference(fasta, fai_lengths or _dict_lengths(dictionary), dictionary),
+        explicit,
+        clash,
+    )
+
+
 def resolve_bounded_cram_source(
     specified: PathInput | None, header: str
 ) -> ProbedReference:
-    """``base_args()``'s CRAM source FASTA, confirmed for decoding.
-
-    Selects as ``resolve_reference()`` does, by the shared ``ReferenceLibrary``
-    resolver in probe mode, then confirms the FASTA only when its bounded
-    ``.fai``/``.dict`` match every input contig in length and M5. A probe
-    bound reached first leaves it ``unconfirmed``.
-    """
-    unconfirmed = ProbedReference(None, {}, [])
-    expanded = Path(expand_path(specified)) if specified else None
-    if expanded is not None and not read_scope.may_follow(expanded):
-        return unconfirmed
-    if expanded is not None and expanded.is_file():
-        return _explicit_reference(expanded)
-    lengths = sequence_lengths(header)
-    if not lengths:
-        return unconfirmed
-    selection = resolve_metadata_reference(
-        expanded, md5_sig=calculate_bam_md5("", header=header)
-    )
-    if selection.fasta is None:
-        return unconfirmed._replace(unconfirmed=selection.unconfirmed)
-    ref_lengths, dictionary, uninspectable = local_metadata(selection.fasta)
-    if uninspectable is not None:
-        return unconfirmed._replace(unconfirmed=uninspectable)
-    sequences = header_sequences(header)
-    try:
-        problems = alignment_reference_problems(
-            sequences, ref_lengths, dictionary, allow_reference_subset=False
-        )
-    except (KeyError, ValueError):
-        return unconfirmed
-    mismatch = (
-        problems
-        if sequences
-        else any(ref_lengths.get(name) != length for name, length in lengths.items())
-    )
-    if not ref_lengths or mismatch:
-        return unconfirmed
-    return ProbedReference(selection.fasta, ref_lengths, dictionary)
+    """Y/MT extraction's selected CRAM FASTA, with evidence for preflight."""
+    return select_y_mt_reference(
+        specified, header, probe=_PROBE, cram_evidence=True
+    ).cram_source(header)

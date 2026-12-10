@@ -111,23 +111,34 @@ Germany, Poland, the Balkans, Turkey, Iran, the Caucasus south of the Adygei,
 the Arabian Peninsula, the Horn of Africa, the Andes and much of Southeast
 Asia. People from there get shares of the nearest regions that are present.
 
-### The chip painting reference
+### The painting reference
 
-A third file, `wgsextract-ancestry-painting-hgdp1kg-v1.npz` (about 83 MB), in
-release `ancestry-painting-1`, is used only by `--paint` on chip-density
-inputs. The 187,417 sites are LD-pruned, and a consumer chip tests only
-20,000–37,000 of them, which is too few to paint with. This file holds the
-same regions' allele frequencies at 1,478,599 sites that chips test: the
-union of WGSE's chip templates (2.0M autosomal sites), restricted to
-biallelic SNVs with a minor allele frequency of at least 1%. The frequencies
-come from gnomAD's SHAPEIT5-phased HGDP+1KG genotypes (CC0 1.0), over the
-same training samples as the regional view (2,655 of its 2,659; the phased
-release dropped four). The file pins the regional view's SHA-256. It covers
-GRCh38, GRCh37/hg19 (1,475,287 sites) and T2T-CHM13 (1,036,724).
+A third file, `wgsextract-ancestry-painting-hgdp1kg-v2.npz` (about 33 MB), in
+release `ancestry-painting-2`, is used only by `--paint`. It holds the
+allele frequencies of the seven continental groups painting shows. Each
+group's frequency is the sample-weighted mean of its HGDP+1KG regions'. The
+groups are given at two sets of sites:
 
-`ref ancestry --install` installs it with the other two files. A painting run
-on a chip downloads it when downloads are allowed, and otherwise paints at
-the base sites. `build.py dense` rebuilds it (see `dense.py`).
+- **The first file's 187,417 sites**, row for row. Whole genomes paint here.
+- **1,478,599 sites that chips test.** The 187,417 sites are LD-pruned, and a
+  consumer chip tests only 20,000–37,000 of them, which is too few to paint
+  with. These sites are the union of WGSE's chip templates (2.0M autosomal
+  sites), restricted to biallelic SNVs with a minor allele frequency of at
+  least 1%. They cover GRCh38, GRCh37/hg19 (1,475,287 sites) and T2T-CHM13
+  (1,036,724). Their frequencies come from gnomAD's SHAPEIT5-phased HGDP+1KG
+  genotypes (CC0 1.0), over the same training samples as the regions (2,655
+  of 2,659; the phased release dropped four).
+
+The file pins the first file's SHA-256.
+
+`ref ancestry --install` installs it with the other two files. It also
+removes the files development builds used for painting,
+`wgsextract-ancestry-regions-hgdp1kg-v1.npz` and
+`wgsextract-ancestry-painting-hgdp1kg-v1.npz`. A painting run downloads it
+when downloads are allowed, and otherwise stops and says how to add it.
+`build.py painting-continental` rebuilds it from those two published files
+(see `continental.py`), and `build.py dense` rebuilds the chip-site
+frequencies they hold (see `dense.py`).
 
 Without a verified local reference, the default command errors without a
 connection attempt and asks for `--download`. See [privacy](privacy.md) for
@@ -250,22 +261,27 @@ the full regions:
 
 ## Chromosome painting (`--paint`)
 
-`--paint continental` or `--paint regions` also paints each autosome: it
-estimates which reference group each stretch of each chromosome copy comes
-from, and draws a karyogram on the card. Both paint with the 37 regions of
-the first regional view, `wgsextract-ancestry-regions-hgdp1kg-v1.npz` (release
-`ancestry-regions-1`), which `ref ancestry --install` installs beside the
-58-region one. The 21 regions the newer view adds come from array data with
-no frequencies at the chip sites painting uses for chip-density inputs, so
-painting keeps the first view for every input; the shares in the table and on
-the card still come from all 58. Painting uses supervised groups, not the K=7 or
-K=12 components. Those are learned without labels, so one population carries
-several of them along its whole genome (reference Europeans carry about a
-quarter "Middle Eastern"), and a painting would show that as noise.
-`continental` paints the seven gnomAD genetic regions (Sub-Saharan African,
-Middle Eastern and North African, European, Central and South Asian, East
-Asian, Indigenous American and Oceanian), each the sample-weighted mean of its
-regions' allele frequencies. `regions` paints the 37 regions themselves.
+`--paint continental` also paints each autosome: it estimates which
+continental group each stretch of each chromosome copy comes from, and draws a
+karyogram on the card. It paints the seven gnomAD genetic regions:
+Sub-Saharan African, Middle Eastern and North African, European, Central and
+South Asian, East Asian, Indigenous American and Oceanian. They come from
+the [painting reference](#the-painting-reference). Painting uses these
+supervised groups, not the K=7 or K=12 components. Those are learned without
+labels, so one population carries several of them along its whole genome
+(reference Europeans carry about a quarter "Middle Eastern"), and a painting
+would show that as noise.
+
+Painting doesn't paint regions. On mosaics of real held-out haplotypes,
+region-level painting put the right pair of regions on only 9–56% of a whole
+genome, and almost none of it confidently, at every site set tested. That
+held for the 37 HGDP+1KG regions at 182,000 sites and at 216,000 denser
+sites, and for a chip at 460,000. Neighbouring regions' frequencies are too
+alike to tell apart over one stretch of a chromosome, and the 58-region view
+packs its regions more tightly still. The regions are reported as genome-wide
+shares, with intervals, in the table and on the card.
+[The painting options report](ancestry-painting-v2-options.md) has the
+measurements.
 
 ```sh
 wgsextract ancestry admixture --input me.dfna.gz --paint continental
@@ -300,8 +316,8 @@ ordinary VCF or a microarray file is read directly.
 **Chips paint at the chip sites.** An input with data at fewer than half of
 the base sites has chip density: whole genomes cover over 90% of them, and
 chips 12–20%. Such an input is painted at the
-[chip painting reference](#the-chip-painting-reference)'s sites when that file
-is installed: 380,000–460,000 sites for a MyHeritage v3 or 23andMe v4 kit,
+[painting reference](#the-painting-reference)'s chip sites:
+380,000–460,000 sites for a MyHeritage v3 or 23andMe v4 kit,
 instead of about 24,000 (after both drop the A/T and C/G sites whose strand
 can't be checked). The global shares still come from the base sites. Nearby chip sites
 are in linkage disequilibrium, so they aren't independent evidence: each
@@ -327,17 +343,17 @@ frequencies, painting put the right pair of continental groups on 97–98% of
 the sites of a whole genome (187,000 sites) for African, Indigenous American
 or East Asian admixture with European. On a 23andMe v5 kit's share of them
 (about 23,000 sites), the figure was 83–86%. Neighbouring groups are harder:
-European with Middle Eastern was 88% on a whole genome and 72% on the chip,
-and British and Irish with Italian (regions) 88% and 69%. Two real chip kits
+European with Middle Eastern was 88% on a whole genome and 72% on the chip.
+Two real chip kits
 (23andMe v5, AncestryDNA v2) of an unadmixed European painted European
 everywhere, at posterior ≥ 0.9.
 These are upper bounds, because the simulation matches the model. On real
 data, expect continental painting of stretches longer than about 10–20 cM
 from a chip, such as a grandparent from another continent, and finer detail
-only from a whole genome. Regions painted on a chip are a hint at most.
+only from a whole genome.
 Painting takes about 35 s for a whole genome and 5 s for a chip.
 
-**Chips with the chip painting reference.** A harder test: admixed genomes
+**Chips with the painting reference's chip sites.** A harder test: admixed genomes
 were built from the real phased haplotypes of 202 held-out 1000 Genomes
 people, in no reference's training set (6 generations after admixture, 3
 genomes per mix). Each was written as a 23andMe v4 or MyHeritage v3 kit on

@@ -526,6 +526,9 @@
             "type": "string"
           }
         },
+        "retains_combined_kit": {
+          "type": "boolean"
+        },
         "online_only_digest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"

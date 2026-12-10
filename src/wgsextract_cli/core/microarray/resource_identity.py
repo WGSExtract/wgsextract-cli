@@ -17,7 +17,7 @@ def resource_identity(
     resolved = candidate.resolve()
     digest = hashlib.sha256()
     try:
-        with resolved.open("rb") as source:
+        with online_only.reference_read(candidate), candidate.open("rb") as source:
             while chunk := source.read(1024 * 1024):
                 digest.update(chunk)
     except FileNotFoundError:

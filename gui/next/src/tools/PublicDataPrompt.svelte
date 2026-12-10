@@ -14,9 +14,10 @@
   import { message } from "../locale.ts";
   import { downloadReference, ReferenceRequestError } from "../references/api.ts";
   import { referenceText } from "../references/strings.ts";
-  import type { PublicDownloadTarget } from "./api.ts";
+  import type { Diagnostic, PublicDownloadTarget } from "./api.ts";
   import { formText } from "./form-text.ts";
   import {
+    blocksDownloadAndRun,
     checkPendingDownload,
     forgetUnresolvedDownload,
     isTerminalDownloadStatus,
@@ -34,6 +35,9 @@
     origin,
     api,
     disabled = false,
+    diagnostics = [],
+    onApproving,
+    onRecoveryMissing,
     primary = false,
     onStarted,
     onDownloaded,
@@ -45,6 +49,9 @@
     origin?: SubmissionOrigin;
     api?: JobsApi;
     disabled?: boolean;
+    diagnostics?: readonly Diagnostic[];
+    onApproving?: () => void;
+    onRecoveryMissing?: () => void;
     primary?: boolean;
     onStarted?: (id: string) => void;
     onDownloaded?: () => void;
@@ -107,6 +114,7 @@
   }
 
   const isAnalysis = $derived(target.kind === "analysis");
+  const unavailable = $derived(disabled || (isAnalysis && !params) || blocksDownloadAndRun(target, diagnostics));
   const buttonLabel = $derived(
     isAnalysis ? message("next.tools.reviewDownloadAndRun") : message("next.references.reviewDownload")
   );
@@ -142,8 +150,7 @@
   }
 
   async function requestDownload(approval?: string) {
-    if (busy || downloadingId || pendingId) return;
-    if (isAnalysis && !params) return;
+    if (unavailable || busy || downloadingId || pendingId) return;
     const requestKey = key;
     const unresolved = unresolvedDownload(requestKey);
     if (unresolved) {
@@ -155,6 +162,7 @@
     busy = true;
     notice = "";
     if (approval) {
+      if (isAnalysis) onApproving?.();
       rememberUnresolvedDownload(requestKey, approval);
       launching.add(approval);
     }
@@ -238,6 +246,7 @@
       if (scope.signal.aborted) return;
       if (result.kind === "missing" && !wasLaunching) {
         setPending("");
+        onRecoveryMissing?.();
         return;
       }
       if (result.kind !== "found") {
@@ -289,7 +298,7 @@
     class="ui-button"
     data-size="small"
     data-kind={primary ? "primary" : undefined}
-    disabled={disabled || busy || (isAnalysis && !params)}
+    disabled={unavailable || busy}
     onclick={() => void requestDownload()}
   >
     {buttonLabel}

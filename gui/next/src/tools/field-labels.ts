@@ -166,6 +166,7 @@ export const extraFieldLabels: Readonly<Record<string, string>> = {
   tool: "next.data.field.tool",
   trait: "next.data.field.trait",
   trio_errors: "next.data.recipe.count-trio-inheritance-errors",
+  unphased: "next.data.recipe.raw-phase-unphased",
   upstream: "next.data.field.upstream",
   values: "next.data.field.values",
   variations: "next.data.field.variations",

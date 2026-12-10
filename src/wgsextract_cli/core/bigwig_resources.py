@@ -6,9 +6,10 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library.download_manifest import (
-    file_digest,
     manifest_path,
     verify_if_recorded,
 )
@@ -53,7 +54,8 @@ def open_bigwig(path: str) -> Any:
     """Open a bigWig with pyBigWig, raising WGSExtractError if it can't be read."""
     pyBigWig = _pybigwig()
     try:
-        bw = pyBigWig.open(path)
+        with reference_read(path):
+            bw = pyBigWig.open(path)
     except RuntimeError:
         bw = None
     if bw is None or not bw.isBigWig() or not bw.chroms():
@@ -67,7 +69,7 @@ def verify_catalog_bigwig(path: Path, url: str) -> bool:
     pinned = mirror_for(url)
     if not pinned or pinned.get("upstream_mutable"):
         return False
-    actual, _ = file_digest(path)
+    actual = reference_sha256(path)
     if actual != pinned["sha256"]:
         raise WGSExtractError(
             f"{path} does not match the catalog SHA-256. "
@@ -104,6 +106,8 @@ def _download_bigwig(
             verified = verify_if_recorded(target, url=url) or verify_catalog_bigwig(
                 target, url
             )
+        except OnlineOnlyError:
+            raise
         except WGSExtractError as exc:
             logging.error("%s", exc)
             return False
@@ -120,6 +124,8 @@ def _download_bigwig(
         return False
     try:
         open_bigwig(dest).close()
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as e:
         target.unlink()
         manifest_path(target).unlink(missing_ok=True)

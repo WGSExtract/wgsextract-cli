@@ -57,6 +57,7 @@ export interface Estimate {
   }> | null;
   uncertainty: string[];
   removal_targets?: string[];
+  retains_combined_kit?: boolean;
   /** Approves exactly the online-only files this check named (#2375) and its `online_only_references`. */
   online_only_digest?: string;
   /** The folders or manifests that left the job's reference FASTA unconfirmed (#2411); absent from older CLIs. */

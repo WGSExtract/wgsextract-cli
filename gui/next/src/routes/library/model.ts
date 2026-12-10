@@ -24,6 +24,10 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+export const isDfasta = ({ tag }: GenomeFile) => {
+  const upper = tag.trim().toUpperCase();
+  return upper === "DFASTA" || upper === "DFNA";
+};
 export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder(file.folder));
 export const isGeneratedFile = (file: GenomeFile) =>
   file.origin === "generated" || (file.origin === undefined && isGeneratedSubfolder(file));

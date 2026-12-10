@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch as fnmatch
 import json as json
 import os as os
+import re
 import subprocess as subprocess
 import sys as sys
 from pathlib import Path as Path
@@ -88,6 +89,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["pixi.lock"], {"cli"}),
         (["scripts/installlab/lab.py"], {"cli"}),
         ([".github/actions/download-cache/action.yml"], {"docs"}),
+        ([".pre-commit-config.yaml"], {"docs"}),
         (["install.sh"], {"cli"}),
         (["uninstall.sh"], {"cli"}),
         (["uninstall_windows.bat"], {"cli"}),
@@ -631,7 +633,9 @@ def workflow_shell(step_name: str) -> str:
         Path(__file__).resolve().parents[1] / ".github" / "workflows" / "pr_ci.yml"
     ).read_text(encoding="utf-8")
     step = workflow.split(f"      - name: {step_name}\n", 1)[1]
-    lines = step.split("        run: |\n", 1)[1].splitlines()
+    lines = re.split(r"^        run: (?:&[\w-]+ )?\|\n", step, maxsplit=1, flags=re.M)[
+        1
+    ].splitlines()
     command = []
     for line in lines:
         if line and not line.startswith("          "):

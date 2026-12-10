@@ -366,6 +366,8 @@ class BundleSandbox:
             "merge_sample": "sample",
             "raw_merge_output": "merged_kit.txt",
             "dfna_region": "chr21:1-1000",
+            "dfasta_compare_region": "chr21:1-1000",
+            "dfna_phase_region": "chr21:1-1000",
             "dfna_min_dp": "10",
             "admixture_bootstrap": "50",
             "admixture_build": "hg38",

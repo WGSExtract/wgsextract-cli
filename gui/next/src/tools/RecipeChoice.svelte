@@ -13,6 +13,7 @@
     field,
     presentation,
     value,
+    retainsCombinedKit,
     disabled,
     update,
     description,
@@ -22,6 +23,7 @@
     field: Field;
     presentation: RecipeField;
     value?: Draft;
+    retainsCombinedKit?: boolean;
     disabled: boolean;
     update: (value: Draft) => void;
     description?: string;
@@ -117,6 +119,7 @@
     labelledBy={`${id}-label`}
     describedBy={description}
     selected={list.values}
+    {retainsCombinedKit}
     {disabled}
     {invalid}
     editList={presentation.editList}

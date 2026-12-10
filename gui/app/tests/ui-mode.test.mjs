@@ -225,6 +225,13 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/chip_compare_file1",
     "raw/chip_compare_file2",
     "raw/microarray-compare",
+    // dFASTA inspection and comparison join microarray inspection and comparison in Basic Analyze.
+    "raw/dfasta_info_file",
+    "raw/raw-info",
+    "raw/raw-info-detailed",
+    "raw/dfasta_compare_file1",
+    "raw/dfasta_compare_file2",
+    "raw/raw-compare",
     "extract-raw/raw_liftover_file",
     "extract-raw/raw_liftover_target",
     "extract-raw/microarray-liftover",
