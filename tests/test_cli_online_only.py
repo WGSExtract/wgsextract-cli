@@ -13,6 +13,7 @@ from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from wgsextract_cli.api import (
     BamToCramParams,
+    RawInfoParams,
     RefIndexParams,
     RefStatusParams,
     RefVerifyParams,
@@ -110,6 +111,29 @@ def test_reference_approval_cannot_cross_a_symlink_with_parent_components(
             )
         assert read_fai_lengths(approved) == {"chr1": 4}
         assert read_fai_lengths(alias) == {}
+
+
+@pytest.mark.parametrize("source_online_only", [False, True], ids=["local", "cloud"])
+def test_cli_discloses_both_dfasta_indexes_without_approving_the_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_online_only: bool
+) -> None:
+    source = tmp_path / "consensus.fa.gz"
+    source.write_bytes(gzip.compress(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n"))
+    indexes = {Path(f"{source}.fai"), Path(f"{source}.gzi")}
+    for index in indexes:
+        index.touch()
+    placeholders = indexes | {source} if source_online_only else indexes
+    _offline(monkeypatch, *placeholders)
+    attempts = _forbid_reads(monkeypatch, placeholders)
+
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
+    ):
+        cli_online_only.check_reference_inputs(RawInfoParams(input=source))
+
+    assert set(str(denied.value).splitlines()[1:]) == {f"  {path}" for path in indexes}
+    assert attempts == []
 
 
 def _forbid_tool_read(fasta: Path) -> Callable[[Sequence[str]], None]:

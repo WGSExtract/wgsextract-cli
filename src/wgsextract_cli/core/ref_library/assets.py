@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -121,6 +122,11 @@ def _open_reference_metadata(
 
 def genome_restart_dir(fasta: Path) -> Path:
     return fasta.with_name(f".{fasta.name}.restart")
+
+
+def genome_restart_target(fasta: Path, url: str) -> Path:
+    source = hashlib.sha256(url.encode()).hexdigest()
+    return genome_restart_dir(fasta) / source / fasta.name
 
 
 @contextmanager

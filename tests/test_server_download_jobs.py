@@ -15,13 +15,15 @@ from uuid import uuid4
 
 import pytest
 
-from tests.consent_downloads import assert_reviewed_download, recorded_download_worker
+from tests.consent_downloads import assert_reviewed_download
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import Client, _serve
 from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
+from wgsextract_cli.api._specs._examples_catalog import COLLECTION_DIR, EXAMPLES_BY_ID
 from wgsextract_cli.commands.ref import library_commands
-from wgsextract_cli.core import mini_genome
+from wgsextract_cli.core import mini_genome, ybrowse_grch37
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server import library_browse, library_lineage
@@ -521,7 +523,7 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
         reload_settings()
         trace = tmp_path / "consent-access.json"
         first_url = source.url_for("first/first.fa.gz")
-        worker = recorded_download_worker(
+        worker = recorded_worker(
             trace,
             "from wgsextract_cli.commands.ref import library_commands\n"
             f"library_commands.get_available_genomes = lambda: {catalog!r}",
@@ -1007,7 +1009,12 @@ def test_2002_offline_install_does_not_contact_public_source(tmp_path):
 def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
     source = tmp_path / "snapshot.vcf"
     source.touch()
-    with _serve(tmp_path, [tmp_path]) as client:
+    chain = ybrowse_grch37.library_chain(tmp_path)
+    chain.parent.mkdir()
+    chain.write_bytes(b"synthetic chain placeholder")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[chain])
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         for options, lane in (
             ({}, "download"),
             ({"snapshot": str(source)}, None),
@@ -1020,16 +1027,32 @@ def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
             )
             assert status == 200
             assert job.get("lane") == lane
+            read_worker_access(trace).assert_disclosed()
+            trace.unlink()
 
 
 def test_2002_failed_forced_download_is_not_replayed_as_a_non_forced_resume(tmp_path):
-    with _serve(tmp_path, [tmp_path]) as client:
+    example_id = "phase3-chrmt-vcf"
+    dest = tmp_path / COLLECTION_DIR / example_id
+    dest.mkdir(parents=True)
+    cached = dest / Path(EXAMPLES_BY_ID[example_id].files[0].url_path).name
+    cached.write_bytes(b"synthetic cached payload")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[cached])
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         _, refused = client.request(
             "POST",
             "/ops/example-genome/download?wait=10",
-            {"target_root": str(tmp_path), "force": True, "network": "off"},
+            {
+                "example_ids": [example_id],
+                "target_root": str(tmp_path),
+                "force": True,
+                "network": "off",
+            },
         )
         assert refused["status"] == "failed" and refused["lane"] == "download"
+        read_worker_access(trace).assert_disclosed()
+        assert cached.read_bytes() == b"synthetic cached payload"
         status, response = client.request(
             "POST",
             f"/jobs/{refused['id']}/rerun?resume=1&download=1",

@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Any
 from wgsextract_cli.core._context_state import ConfigState, execution
 from wgsextract_cli.core.paths import (
     PathInput,
-    absolute_path,
     expand_path,
     is_cloud_offline_path,
 )
@@ -79,9 +78,12 @@ def current() -> ExecutionContext:
 
 
 def online_only_key(path: PathInput) -> str:
-    """How ``approved_online_only`` names a file: absolute, case-folded where
-    the platform is, without resolving links (that would open the file)."""
-    return os.path.normcase(os.fspath(absolute_path(expand_path(path))))
+    """Name an approved file without resolving symlinks or collapsing ``..``.
+
+    Keep parent components distinct: a path reached through a symlink and
+    ``..`` may name a different file from the flattened spelling.
+    """
+    return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
 
 
 def has_online_only_approval(path: PathInput) -> bool:

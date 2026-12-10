@@ -7,11 +7,97 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 from tests.fakes.deepvariant import FakeDeepVariant
+
+
+class _ChildCommandError(Exception):
+    """A child samtools/bcftools command exited non-zero inside a fake stage."""
+
+
+def _format_child_error(cmd: list[str], returncode: int, stderr: str) -> str:
+    detail = (
+        f"subprocess.CalledProcessError: Command {cmd!r} "
+        f"returned non-zero exit status {returncode}.\n"
+    )
+    if not stderr:
+        return detail
+    if not stderr.endswith("\n"):
+        stderr += "\n"
+    return stderr + detail
+
+
+def _run_child(
+    cmd: list[str],
+    *,
+    env: dict[str, str],
+    cwd: str | None,
+    capture_stdout: bool = False,
+) -> str:
+    result = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env=env,
+        cwd=cwd,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise _ChildCommandError(
+            _format_child_error(cmd, result.returncode, result.stderr or "")
+        )
+    return result.stdout or ""
+
+
+def _run_mpileup_call(
+    dv: FakeDeepVariant,
+    *,
+    ref: str,
+    regions: list[str],
+    reads: str,
+    ploidy: list[str],
+    output: str,
+    env: dict[str, str],
+    cwd: str | None,
+) -> None:
+    call_cmd = [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", output]
+    with tempfile.TemporaryFile(mode="w+b") as mpileup_err:
+        mpileup = subprocess.Popen(
+            [dv.bcftools, "mpileup", "-f", ref, *regions, "-Ou", reads],
+            stdout=subprocess.PIPE,
+            stderr=mpileup_err,
+            env=env,
+            cwd=cwd,
+        )
+        try:
+            call = subprocess.run(
+                call_cmd,
+                stdin=mpileup.stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                env=env,
+                cwd=cwd,
+                check=False,
+            )
+        finally:
+            if mpileup.stdout is not None:
+                mpileup.stdout.close()
+            mpileup.wait()
+        mpileup_err.seek(0)
+        mpileup_stderr = mpileup_err.read().decode("utf-8", errors="replace")
+    if call.returncode != 0:
+        combined = mpileup_stderr + (call.stderr or "")
+        raise _ChildCommandError(
+            _format_child_error(call_cmd, call.returncode, combined)
+        )
 
 
 def dv_state(dv: FakeDeepVariant) -> dict[str, Any]:
@@ -27,6 +113,37 @@ def needs_real_subprocess(dv: FakeDeepVariant) -> bool:
 
 def _resolve(path: str, cwd: str | None) -> str:
     return os.path.join(cwd, path) if cwd and not os.path.isabs(path) else path
+
+
+def _selected_intervals_in_cwd(
+    selection: str, lengths: dict[str, int], cwd: str | None
+) -> dict[str, list[tuple[int, int]]]:
+    from itertools import chain
+
+    from wgsextract_cli.core.region_selection import (
+        bed_intervals,
+        bounded_intervals,
+        is_bed_selection,
+        is_region_file,
+        literal_region,
+        region_items,
+    )
+
+    items = (
+        [selection]
+        if is_region_file(_resolve(selection, cwd))
+        else region_items(selection, commas=False, files=False)
+    )
+    rows = chain.from_iterable(
+        bed_intervals(resolved)
+        if is_bed_selection(resolved := _resolve(item, cwd))
+        else [literal_region(item, lengths)]
+        for item in items
+    )
+    intervals = bounded_intervals(rows, lengths)
+    if not intervals:
+        raise ValueError("Selection covers no reference bases.")
+    return intervals
 
 
 def _own_python_error(env: dict[str, str]) -> tuple[int, str, str] | None:
@@ -86,6 +203,8 @@ def _write_gvcf(
     ref: str,
     out: str,
     bed: str | None = None,
+    *,
+    env: dict[str, str],
     cwd: str | None = None,
 ) -> None:
     sequence: dict[str, list[str]] = {}
@@ -98,7 +217,7 @@ def _write_gvcf(
             elif name is not None:
                 sequence[name].append(line.strip())
     joined = {k: "".join(v) for k, v in sequence.items()}
-    depth = subprocess.run(
+    depth = _run_child(
         [
             dv.samtools,
             "depth",
@@ -108,25 +227,22 @@ def _write_gvcf(
             *(["-b", bed] if bed else []),
             reads,
         ],
-        capture_output=True,
-        text=True,
-        check=True,
+        env=env,
         cwd=cwd,
-    ).stdout
-    header = subprocess.run(
+        capture_stdout=True,
+    )
+    header = _run_child(
         [dv.bcftools, "view", "-h", vcf],
-        capture_output=True,
-        text=True,
-        check=True,
+        env=env,
         cwd=cwd,
-    ).stdout.splitlines()
-    records = subprocess.run(
+        capture_stdout=True,
+    ).splitlines()
+    records = _run_child(
         [dv.bcftools, "view", "-H", vcf],
-        capture_output=True,
-        text=True,
-        check=True,
+        env=env,
         cwd=cwd,
-    ).stdout.splitlines()
+        capture_stdout=True,
+    ).splitlines()
     called = {
         (r.split("\t")[0], int(r.split("\t")[1]) + i)
         for r in records
@@ -158,14 +274,13 @@ def _write_gvcf(
     text = "\n".join(header[:-1] + extra + header[-1:] + records + rows) + "\n"
     unsorted = out + ".unsorted.vcf"
     Path(_resolve(unsorted, cwd)).write_text(text, encoding="utf-8")
-    subprocess.run(
+    _run_child(
         [dv.bcftools, "sort", "-Oz", "-o", out, unsorted],
-        check=True,
-        capture_output=True,
+        env=env,
         cwd=cwd,
     )
     os.unlink(_resolve(unsorted, cwd))
-    subprocess.run([dv.bcftools, "index", "-t", out], check=True, cwd=cwd)
+    _run_child([dv.bcftools, "index", "-t", out], env=env, cwd=cwd)
 
 
 def _run_dv_run_deepvariant(
@@ -257,13 +372,15 @@ def _run_dv_make_examples(
         ):
             return 1, "", f"ValueError: Not found: Could not open {selection}\n"
     if task == 0:
-        view = subprocess.run(
-            [dv.samtools, "view", "-T", ref, reads],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=cwd,
-        )
+        try:
+            view_stdout = _run_child(
+                [dv.samtools, "view", "-T", ref, reads],
+                env=env,
+                cwd=cwd,
+                capture_stdout=True,
+            )
+        except _ChildCommandError as exc:
+            return 1, "", str(exc)
         _dv_log(
             dv,
             {
@@ -271,7 +388,7 @@ def _run_dv_make_examples(
                 "reads": reads,
                 "cram_version": version,
                 "names": sorted(
-                    line.split("\t")[0] for line in view.stdout.splitlines()
+                    line.split("\t")[0] for line in view_stdout.splitlines()
                 ),
                 "regions": opts.get("regions"),
                 "tmpdir": env.get("TMPDIR"),
@@ -349,11 +466,11 @@ def _run_dv_postprocess_variants(
             .splitlines()
         }
         if selection:
-            from wgsextract_cli.core.region_selection import selected_intervals
-
             bed = opts["outfile"] + ".bed"
             with open(_resolve(bed, cwd), "w", encoding="utf-8") as out:
-                for chrom, spans in selected_intervals(selection, lengths).items():
+                for chrom, spans in _selected_intervals_in_cwd(
+                    selection, lengths, cwd
+                ).items():
                     for start, end in spans:
                         out.write(f"{chrom}\t{start}\t{end}\n")
             regions = ["-R", bed]
@@ -383,35 +500,19 @@ def _run_dv_postprocess_variants(
                         cursor = end
                 out.write("* * * * 2\n")
             ploidy = ["--ploidy-file", table]
-        mpileup = subprocess.Popen(
-            [
-                dv.bcftools,
-                "mpileup",
-                "-f",
-                called["ref"],
-                *regions,
-                "-Ou",
-                called["reads"],
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+        output = opts["outfile"] + ".haploid.vcf.gz" if ploidy else opts["outfile"]
+        _run_mpileup_call(
+            dv,
+            ref=called["ref"],
+            regions=regions,
+            reads=called["reads"],
+            ploidy=ploidy,
+            output=output,
+            env=env,
             cwd=cwd,
         )
-        output = opts["outfile"] + ".haploid.vcf.gz" if ploidy else opts["outfile"]
-        try:
-            subprocess.run(
-                [dv.bcftools, "call", *ploidy, "-mv", "-Oz", "-o", output],
-                stdin=mpileup.stdout,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                cwd=cwd,
-            )
-        finally:
-            if mpileup.stdout is not None:
-                mpileup.stdout.close()
-            mpileup.wait()
         if ploidy:
-            subprocess.run(
+            _run_child(
                 [
                     dv.bcftools,
                     "+fixploidy",
@@ -423,14 +524,12 @@ def _run_dv_postprocess_variants(
                     "-f",
                     "2",
                 ],
-                stderr=subprocess.DEVNULL,
-                check=True,
+                env=env,
                 cwd=cwd,
             )
-        subprocess.run(
+        _run_child(
             [dv.bcftools, "index", "-t", opts["outfile"]],
-            stderr=subprocess.DEVNULL,
-            check=True,
+            env=env,
             cwd=cwd,
         )
         if opts.get("gvcf_outfile"):
@@ -448,6 +547,7 @@ def _run_dv_postprocess_variants(
                 called["ref"],
                 opts["gvcf_outfile"],
                 regions[1] if regions else None,
+                env=env,
                 cwd=cwd,
             )
 
@@ -628,32 +728,245 @@ def run_dv_command(
     *,
     cwd: str | None = None,
 ) -> tuple[int, str, str] | None:
-    if command[:2] == ["/bin/bash", "-c"] and len(command) == 3:
-        script = command[2].strip()
-        if script.startswith("time "):
-            script = script[len("time ") :].strip()
-        if " | " in script:
-            left, right = script.split(" | ", 1)
-            return _run_dv_parallel(dv, left.strip(), right.strip(), env, cwd=cwd)
-        try:
-            tokens = shlex.split(script)
-        except ValueError:
+    try:
+        if command[:2] == ["/bin/bash", "-c"] and len(command) == 3:
+            script = command[2].strip()
+            if script.startswith("time "):
+                script = script[len("time ") :].strip()
+            if " | " in script:
+                left, right = script.split(" | ", 1)
+                return _run_dv_parallel(dv, left.strip(), right.strip(), env, cwd=cwd)
+            try:
+                tokens = shlex.split(script)
+            except ValueError:
+                return None
+            if not tokens:
+                return None
+            tool = _dv_tool_name(dv, tokens[0], _SHELL_TOOLS)
+            if tool == "call_variants":
+                return _run_dv_call_variants(dv, tokens[1:], env, cwd=cwd)
+            if tool == "postprocess_variants":
+                return _run_dv_postprocess_variants(dv, tokens[1:], env, cwd=cwd)
+            if tool == "make_examples":
+                return _run_dv_make_examples(dv, tokens[1:], env, cwd=cwd)
             return None
-        if not tokens:
+        if not command:
             return None
-        tool = _dv_tool_name(dv, tokens[0], _SHELL_TOOLS)
-        if tool == "call_variants":
-            return _run_dv_call_variants(dv, tokens[1:], env, cwd=cwd)
+        tool = _dv_tool_name(dv, command[0], _DIRECT_TOOLS)
+        if tool == "run_deepvariant":
+            return _run_dv_run_deepvariant(dv, command[1:], env)
         if tool == "postprocess_variants":
-            return _run_dv_postprocess_variants(dv, tokens[1:], env, cwd=cwd)
-        if tool == "make_examples":
-            return _run_dv_make_examples(dv, tokens[1:], env, cwd=cwd)
+            return _run_dv_postprocess_variants(dv, command[1:], env, cwd=cwd)
         return None
-    if not command:
+    except _ChildCommandError as exc:
+        return 1, "", str(exc)
+
+
+def _run_wgse_dv_run(
+    binary: str,
+    argv: list[str],
+    opts: dict[str, str],
+    cwd: str | None,
+) -> tuple[int, str, str]:
+    if "--dry_run=true" not in argv:
+        return 1, "", "this fake only plans: give --dry_run=true\n"
+    for flag in ("checkpoint", "small_model_path"):
+        if not os.path.exists(_resolve(opts[flag], cwd)):
+            return 1, "", f"--{flag}: {opts[flag]} not found\n"
+    work, shards = opts["intermediate_results_dir"], int(opts["num_shards"])
+    examples = f"{work}/examples.tfrecord@{shards}.gz"
+    small = f"{work}/small_cvo.tfrecord@{shards}"
+    regions = f" '--regions={opts['regions']}'" if "regions" in opts else ""
+    batch = f" --batch_size={opts['batch_size']}" if "batch_size" in opts else ""
+    ploidy = "".join(
+        f" '--{flag}={opts[flag]}'"
+        for flag in ("haploid_contigs", "par_regions_bed")
+        if flag in opts
+    )
+    for flag in ("inference_backend", "cpu_threads"):
+        if flag in opts:
+            batch += f" --{flag}={opts[flag]}"
+    self_path = os.path.abspath(binary)
+    commands = [
+        f"{self_path} make_examples --reads={opts['reads']} --ref={opts['ref']} "
+        f"--examples={examples} --threads={shards} "
+        f"--small_model={opts['small_model_path']} "
+        f"--small_model_cvo_outfile={small}{regions}{ploidy}",
+        f"{self_path} call_variants --examples={examples} --outfile={work}/cvo.tfrecord "
+        f"--checkpoint={opts['checkpoint']}{batch}",
+        f"{self_path} postprocess_variants --infile={small},{work}/cvo.tfrecord "
+        f"--ref={opts['ref']} --output_vcf_outfile={opts['output_vcf']}{ploidy}"
+        + (f" --gvcf_outfile={opts['output_gvcf']}" if "output_gvcf" in opts else ""),
+    ]
+    out = (
+        "".join(f"\n***** Running the command:*****\n{c}\n\n" for c in commands) + "\n"
+    )
+    return 0, out, ""
+
+
+def _run_wgse_dv_make_examples(
+    dv: FakeDeepVariant,
+    opts: dict[str, str],
+    env: dict[str, str],
+    cwd: str | None,
+) -> tuple[int, str, str]:
+    reads, ref = opts["reads"], opts["ref"]
+    resolved_reads = _resolve(reads, cwd)
+    if not any(os.path.exists(resolved_reads + s) for s in (".bai", ".crai", ".csi")):
+        return (
+            1,
+            "",
+            f"[E::idx_find_and_load] Could not retrieve index file for '{reads}'\n",
+        )
+    # Native make_examples doesn't use --ref for CRAM decoding (#1061).
+    _run_child([dv.samtools, "view", reads], env=env, cwd=cwd)
+    for selection in (opts.get("regions") or "").split():
+        if selection.endswith((".bed", ".bed.gz")):
+            if not os.path.isfile(_resolve(selection, cwd)):
+                return 1, "", f"Cannot open regions BED {selection}\n"
+        elif not re.fullmatch(r"\S+:\d+-\d+", selection):
+            return 1, "", f"make_examples: can't parse region {selection}\n"
+
+    def write() -> None:
+        for shard in _shard_names(opts["examples"]):
+            with open(_resolve(shard, cwd), "w", encoding="utf-8") as out:
+                json.dump(
+                    {"ref": ref, "reads": reads, "regions": opts.get("regions")}, out
+                )
+        stem, n = opts["small_model_cvo_outfile"].split("@")
+        for i in range(int(n)):
+            open(
+                _resolve(f"{stem}-{i:05d}-of-{int(n):05d}", cwd), "w", encoding="utf-8"
+            ).close()
+
+    code = _fail_here(dv, "make_examples", None, write)
+    if code is not None:
+        return code, "", ""
+    write()
+    return 0, "", ""
+
+
+def _run_wgse_dv_call_variants(
+    dv: FakeDeepVariant,
+    opts: dict[str, str],
+    cwd: str | None,
+) -> tuple[int, str, str]:
+    shards = _shard_names(opts["examples"])
+    if not all(os.path.exists(_resolve(s, cwd)) for s in shards):
+        return 1, "", f"call_variants: missing examples {opts['examples']}\n"
+
+    def write() -> None:
+        with (
+            open(_resolve(shards[0], cwd), encoding="utf-8") as source,
+            open(_resolve(opts["outfile"], cwd), "w", encoding="utf-8") as out,
+        ):
+            out.write(source.read())
+
+    code = _fail_here(dv, "call_variants", None, write)
+    if code is not None:
+        return code, "", ""
+    write()
+    return 0, "", ""
+
+
+def _run_wgse_dv_postprocess_variants(
+    dv: FakeDeepVariant,
+    opts: dict[str, str],
+    env: dict[str, str],
+    cwd: str | None,
+) -> tuple[int, str, str]:
+    infile = opts["infile"].split(",")[-1]
+    with open(_resolve(infile, cwd), encoding="utf-8") as source:
+        called = json.load(source)
+
+    def write() -> None:
+        regions: list[str] = []
+        if called.get("regions"):
+            with open(_resolve(called["ref"] + ".fai", cwd), encoding="utf-8") as fai:
+                lengths = {r.split()[0]: int(r.split()[1]) for r in fai}
+            bed = opts["output_vcf_outfile"] + ".bed"
+            with open(_resolve(bed, cwd), "w", encoding="utf-8") as out:
+                for chrom, spans in _selected_intervals_in_cwd(
+                    called["regions"], lengths, cwd
+                ).items():
+                    for start, end in spans:
+                        out.write(f"{chrom}\t{start}\t{end}\n")
+            regions = ["-R", bed]
+        _run_mpileup_call(
+            dv,
+            ref=called["ref"],
+            regions=regions,
+            reads=called["reads"],
+            ploidy=[],
+            output=opts["output_vcf_outfile"],
+            env=env,
+            cwd=cwd,
+        )
+        if opts.get("gvcf_outfile"):
+            _write_gvcf(
+                dv,
+                opts["output_vcf_outfile"],
+                called["reads"],
+                called["ref"],
+                opts["gvcf_outfile"],
+                regions[1] if regions else None,
+                env=env,
+                cwd=cwd,
+            )
+
+    code = _fail_here(dv, "postprocess_variants", None, write)
+    if code is not None:
+        return code, "", ""
+    write()
+    return 0, "", ""
+
+
+def run_wgse_dv_command(
+    dv: FakeDeepVariant,
+    binary: str,
+    argv: list[str],
+    env: dict[str, str],
+    *,
+    cwd: str | None = None,
+) -> tuple[int, str, str] | None:
+    """In-process equivalent of ``_DV_WGSE`` in ``tests/fakes/deepvariant.py``."""
+    if argv == ["--version"]:
+        st = dv_state(dv)
+        out = (
+            f"wgse-deepvariant {st.get('wgse_version', '0.1.1')} "
+            "(DeepVariant 1.10.0, build fake)\n"
+            "native port — x86_64, Linux (call_variants: ONNX Runtime 1.31.1, "
+            f"{st.get('wgse_backends', 'CUDA or CPU')})\n"
+        )
+        return 0, out, ""
+    if not argv:
         return None
-    tool = _dv_tool_name(dv, command[0], _DIRECT_TOOLS)
-    if tool == "run_deepvariant":
-        return _run_dv_run_deepvariant(dv, command[1:], env)
-    if tool == "postprocess_variants":
-        return _run_dv_postprocess_variants(dv, command[1:], env, cwd=cwd)
-    return None
+    command = argv[0]
+    opts = _dv_options([a for a in argv[1:] if a != "--dry_run=true"])
+    regions_bed = (
+        Path(_resolve(opts["regions"], cwd)).read_text(encoding="utf-8")
+        if opts.get("regions", "").endswith(".bed")
+        else None
+    )
+    _dv_log(
+        dv,
+        {
+            "tool": f"wgse-deepvariant {command}",
+            "opts": opts,
+            "regions_bed": regions_bed,
+        },
+    )
+    if (py_err := _own_python_error(env)) is not None:
+        return py_err
+    try:
+        if command == "run":
+            return _run_wgse_dv_run(binary, argv, opts, cwd)
+        if command == "make_examples":
+            return _run_wgse_dv_make_examples(dv, opts, env, cwd)
+        if command == "call_variants":
+            return _run_wgse_dv_call_variants(dv, opts, cwd)
+        if command == "postprocess_variants":
+            return _run_wgse_dv_postprocess_variants(dv, opts, env, cwd)
+    except _ChildCommandError as exc:
+        return 1, "", str(exc)
+    return 1, "", f"wgse-deepvariant: unknown command {command}\n"
