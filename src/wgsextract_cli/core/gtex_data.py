@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from wgsextract_cli.core import gtex_pairs, read_scope, resource_releases
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.chromosomes import has_chr_prefix
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.paths import sqlite_readonly_uri
@@ -213,6 +214,8 @@ def installed(table: Path, *, pairs: str | None = None, verify: bool = False) ->
     try:
         with open_track(table, pairs=pairs, verify=verify):
             return True
+    except OnlineOnlyError:
+        raise
     except WGSExtractError:
         return False
 

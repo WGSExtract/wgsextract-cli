@@ -21,6 +21,7 @@ from typing import Any
 
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import DownloadRequired, NetworkRestricted
 from wgsextract_cli.core.online_only import reference_sha256
@@ -224,7 +225,7 @@ def ensure_builtin(list_id: str, library: Path | None = None) -> Path:
                 expected_sha256=meta["sha256"],
                 resolve_release_digest=False,
             )
-        except NetworkRestricted:
+        except (NetworkRestricted, OnlineOnlyError):
             raise
         except (OSError, WGSExtractError) as error:
             ok = False

@@ -10,6 +10,7 @@ from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.core import gtex_data, read_scope, stop
 from wgsextract_cli.core.artifacts import ended_as
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.gtex_matches import GtexQueryError
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.result_files import FULL_FINGERPRINT_LIMIT
@@ -35,6 +36,8 @@ class GtexAnnotationError(WGSExtractError):
 def _gtex_errors(recoverable: bool) -> Iterator[None]:
     try:
         yield
+    except OnlineOnlyError:
+        raise
     except (WGSExtractError, subprocess.CalledProcessError) as error:
         if (
             not recoverable

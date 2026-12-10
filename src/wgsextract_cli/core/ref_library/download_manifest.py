@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import BinaryIO
 
@@ -206,12 +206,20 @@ def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
     return True
 
 
-def verify_indexed_download(dest: Path) -> None:
-    verify_if_recorded(dest)
+def indexed_download_files(
+    dest: Path, *, is_file: Callable[[Path], bool] = Path.is_file
+) -> Iterator[Path]:
+    """The payload and existing indexes whose receipts are checked together."""
+    yield dest
     for suffix in (".tbi", ".csi"):
         index = Path(f"{dest}{suffix}")
-        if index.is_file():
-            verify_if_recorded(index)
+        if is_file(index):
+            yield index
+
+
+def verify_indexed_download(dest: Path) -> None:
+    for path in indexed_download_files(dest):
+        verify_if_recorded(path)
 
 
 def stage_installed_manifest(

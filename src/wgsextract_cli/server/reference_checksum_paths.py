@@ -13,7 +13,9 @@ from wgsextract_cli.api._ref_resources import (
     RefClinvarParams,
     RefDbsnpParams,
     RefGerpParams,
+    RefGnomadParams,
     RefGtexParams,
+    RefPharmgkbParams,
     RefPhylopParams,
     RefRevelParams,
     RefSpliceaiParams,
@@ -27,11 +29,18 @@ from wgsextract_cli.api._specs.ref import (
 )
 from wgsextract_cli.api._specs.vep import VepDownloadParams, VepVerifyParams
 from wgsextract_cli.api.vcf_specs.annotations import (
+    VcfAlphamissenseParams,
+    VcfCaddParams,
     VcfChainAnnotateParams,
+    VcfClinvarParams,
     VcfGerpParams,
+    VcfGnomadParams,
     VcfGtexParams,
+    VcfPharmgkbParams,
     VcfPhylopParams,
     VcfRegulatoryParams,
+    VcfRevelParams,
+    VcfSpliceaiParams,
     VcfSvFreqParams,
 )
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariantParams
@@ -42,7 +51,10 @@ from wgsextract_cli.core.dataless_io import (
     OnlineOnlyError,
     without_dataless_materialization,
 )
-from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.download_manifest import (
+    indexed_download_files,
+    manifest_path,
+)
 from wgsextract_cli.core.ref_library.download_resume import partial_paths
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.resource_mirrors import mirror_for, mirror_staging_paths
@@ -68,19 +80,35 @@ _CATALOG_INSTALLERS = (
     RefCaddParams,
     RefDbsnpParams,
     RefGerpParams,
+    RefPharmgkbParams,
     RefPhylopParams,
     RefSpliceaiParams,
 )
 
+INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
+    (VcfClinvarParams, "clinvar", "clinvar_file"),
+    (VcfRevelParams, "revel", "revel_file"),
+    (VcfAlphamissenseParams, "alphamissense", "am_file"),
+    (VcfSpliceaiParams, "spliceai", "spliceai_file"),
+    (VcfPhylopParams, "phylop", "phylop_file"),
+    (VcfGerpParams, "gerp", "gerp_file"),
+    (VcfCaddParams, "cadd", "cadd_file"),
+    (VcfGnomadParams, "gnomad", "gnomad_file"),
+    (VcfPharmgkbParams, "pharmgkb", "pharmgkb_file"),
+)
+
+
+_INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
+
 CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
     for cls in (
-        *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadSvParams,
+        *_MANAGED_TRACKS, *_CATALOG_INSTALLERS, RefAcmgDataParams, RefGnomadParams,
+        RefGnomadSvParams,
         HealthPgxParams, HealthTargetCnvParams, MethylationRegionsParams, VcfChainAnnotateParams,
-        VcfClair3Params, VcfDeepvariantParams, VcfGerpParams, VcfPhylopParams,
-        VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
+        VcfClair3Params, VcfDeepvariantParams, VcfSvFreqParams, VepDownloadParams, VepVerifyParams,
     )
-)  # fmt: skip
+) | frozenset(f"vcf/{track}" for _, track, _ in INDEXED_ANNOTATIONS)  # fmt: skip
 
 
 def _candidate(path: Path) -> bool:
@@ -90,39 +118,51 @@ def _candidate(path: Path) -> bool:
         return False
 
 
-def _bigwig_paths(
-    params: VcfPhylopParams | VcfGerpParams | VcfChainAnnotateParams,
-) -> Iterator[Path]:
+def _indexed_annotation_paths(params: Params) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.ref_library.annotation_resolver import (
         resolve_annotation_track,
     )
     from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 
+    tracks: dict[str, str | None]
     if isinstance(params, VcfChainAnnotateParams):
         if params.dry_run:
             return
-        tracks = {value.strip().lower() for value in params.annotations.split(",")}
-    elif isinstance(params, VcfPhylopParams):
-        tracks = {"phylop"} if params.phylop_file is None else set()
+        names = {value.strip().lower() for value in params.annotations.split(",")}
+        tracks = {track: None for _, track, _ in INDEXED_ANNOTATIONS if track in names}
     else:
-        tracks = {"gerp"} if params.gerp_file is None else set()
-    tracks.intersection_update({"phylop", "gerp"})
+        tracks = {
+            track: field
+            for cls, track, field in INDEXED_ANNOTATIONS
+            if isinstance(params, cls)
+        }
+    if "cadd" in tracks:
+        tracks["cadd_indel"] = None if tracks["cadd"] is None else "cadd_indel_file"
     if not tracks:
         return
-    roots = library_roots(params.ref)
+    roots = library_roots(getattr(params, "ref", None))
     folders = [
         p for p in (roots.beside_fasta, resolve_reference_library(roots.root)) if p
     ]
-    sample = params.vcf_input or params.input
+    sample = getattr(params, "vcf_input", None) or getattr(params, "input", None)
     build = canonical_build(input_header_build(sample)) if sample else None
-    # With no decisive header, execution can infer either build from the records.
-    for track in sorted(tracks):
-        for candidate_build in (build,) if build else ("hg38", "hg19"):
+    for track, field in tracks.items():
+        if field is not None and isinstance(explicit := getattr(params, field), Path):
+            yield from _indexed_verification_paths(field, explicit)
+            continue
+        # Without a decisive header, execution can infer the build from records.
+        for candidate_build in (build,) if build else ("hg38", "hg19", "t2t"):
             selected = resolve_annotation_track(
                 track, folders, candidate_build, exists=_candidate
             )
-            if selected and selected.lower().endswith((".bw", ".bigwig")):
-                yield Path(selected)
+            if selected:
+                yield from _indexed_verification_paths("ref", Path(selected))
+
+
+def _indexed_verification_paths(field: str, dest: Path) -> Iterator[tuple[str, Path]]:
+    for path in indexed_download_files(dest, is_file=_candidate):
+        yield field, path
+        yield field, manifest_path(path)
 
 
 def _clair3_paths(params: VcfClair3Params) -> Iterator[Path]:
@@ -268,10 +308,11 @@ def _vep_checksum_paths(version: Path) -> Iterator[Path]:
 
 def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
     """Pairs of approval field and exact path; callers still apply path scope."""
-    if isinstance(params, (VcfPhylopParams, VcfGerpParams, VcfChainAnnotateParams)):
-        yield from (("ref", path) for path in _bigwig_paths(params))
-        if isinstance(params, VcfChainAnnotateParams) and not params.dry_run:
-            yield from params.implied_paths()
+    if isinstance(params, VcfChainAnnotateParams):
+        yield from _indexed_annotation_paths(params)
+        yield from params.implied_paths()
+    elif isinstance(params, _INDEXED_ANNOTATION_TYPES):
+        yield from _indexed_annotation_paths(params)
     elif isinstance(params, _MANAGED_TRACKS):
         yield from params.implied_paths()
     elif isinstance(params, MethylationRegionsParams):
@@ -285,6 +326,33 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
             yield from (("ref", item) for item in _download_paths(path, url))
             if isinstance(params, _STAGED_ANNOTATION_INSTALLERS):
                 yield "ref", manifest_path(annotation_source_key(path))
+            if (
+                isinstance(params, (RefCaddParams, RefDbsnpParams))
+                and _candidate(path)
+                and _candidate(Path(f"{path}.tbi"))
+            ):
+                yield from _indexed_verification_paths("ref", path)
+        if isinstance(params, RefSpliceaiParams) and not params.delete:
+            # The hg19 track is installed from a manual copy, not a download.
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            manual = download_path(params.library(), "spliceai_hg19.vcf.gz")
+            if _candidate(manual):
+                yield "ref", manual
+                yield "ref", manifest_path(manual)
+    elif isinstance(params, RefGnomadParams) and not params.delete:
+        if params.release == "2.1.1":
+            from wgsextract_cli.core.annotation_resources import GNOMAD_URLS
+            from wgsextract_cli.core.ref_library.layout import download_path
+
+            for assembly, url in GNOMAD_URLS.items():
+                target = download_path(params.library(), f"gnomad_{assembly}.vcf.bgz")
+                if params.download:
+                    yield from (("ref", path) for path in _download_paths(target, url))
+                elif _candidate(target) and _candidate(Path(f"{target}.tbi")):
+                    yield from _indexed_verification_paths("ref", target)
+        elif params.download:
+            yield from params.implied_paths()
     elif isinstance(params, RefAcmgDataParams) and not params.dry_run:
         yield from _acmg_paths(params)
     elif isinstance(params, HealthTargetCnvParams) and params.download:
@@ -327,19 +395,20 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
     elif isinstance(params, VcfClair3Params):
         yield from (("model", path) for path in _clair3_paths(params))
     elif isinstance(params, VcfDeepvariantParams) and not params.checkpoint:
+        from wgsextract_cli.commands.vcf.deepvariant_pipeline.models import (
+            explicit_model_type,
+        )
         from wgsextract_cli.core import native_deepvariant
 
         folder = settings.get(native_deepvariant.WEIGHTS_SETTING)
         try:
+            selection = explicit_model_type(params)
             installed = (
                 native_deepvariant.installed() if isinstance(folder, str) else None
             )
         except WGSExtractError:
             return  # Caller readiness reports invalid backend settings.
         if isinstance(folder, str) and installed:
-            selection = params.model_type or ("ONT_R104" if params.ont else None)
-            if params.pacbio or params.wes:
-                return
             for model in native_deepvariant.models():
                 if selection is None or selection == model:
                     for filename in native_deepvariant.WEIGHTS_SHA256[model]:
@@ -389,9 +458,12 @@ def reference_checksum_paths(params: Params) -> Iterator[tuple[str, Path]]:
                     params, VEP_MIRRORS[params.mirror]
                 )
             )
-        for _, destination in resource_download_files(params):
-            yield "vep_cache", manifest_path(destination)
-            yield from (("vep_cache", staged) for staged in partial_paths(destination))
+        else:
+            for _, destination in resource_download_files(params):
+                yield "vep_cache", manifest_path(destination)
+                yield from (
+                    ("vep_cache", staged) for staged in partial_paths(destination)
+                )
     elif (
         isinstance(params, VepVerifyParams)
         and params.resolved_engine().name == "vep-rs"

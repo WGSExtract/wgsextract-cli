@@ -11,6 +11,7 @@ from pathlib import Path
 from wgsextract_cli.core.annotation_resources import CancelEvent
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -274,6 +275,8 @@ def download_gene_maps(
                 _publish_gene_map(build, url, source, source_key, checkpoint)
         except DownloadCancelled:
             return False
+        except OnlineOnlyError:
+            raise
         except (EOFError, OSError, ValueError, WGSExtractError, zlib.error) as e:
             logging.error(f"Failed to setup {build} gene map: {e}")
             success = False

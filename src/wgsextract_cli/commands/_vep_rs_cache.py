@@ -32,7 +32,8 @@ from wgsextract_cli.core.download_progress import (
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.download_manifest import file_digest
+from wgsextract_cli.core.ref_library.download_manifest import file_digest, manifest_path
+from wgsextract_cli.core.ref_library.download_resume import partial_paths
 from wgsextract_cli.core.resource_estimates import (
     GIB,
     estimate_vep_download,
@@ -207,7 +208,11 @@ def _fetch(sources: list[_Source]) -> None:
         checkpoint()
         candidates = _staged_candidates(source)
         for candidate in candidates:
-            for path in (candidate, *(Path(f"{candidate}{x}") for x in _SIDECARS)):
+            for path in (
+                candidate,
+                _staged_marker(candidate),
+                *partial_paths(candidate),
+            ):
                 _require_in_scope(path)
         if any(_reuse_staged(dest) for dest in candidates):
             continue
@@ -257,7 +262,7 @@ def _fetch(sources: list[_Source]) -> None:
             ):
                 raise WGSExtractError(f"Download failed: {url}")
             atomic_write(
-                Path(f"{dest}.ok"), (file_digest(dest, _Stop())[0] + "\n").encode()
+                _staged_marker(dest), (file_digest(dest, _Stop())[0] + "\n").encode()
             )
         except BaseException as e:
             # A download stopped because another failed fails too; only the
@@ -283,12 +288,12 @@ def _staged_candidates(source: _Source) -> tuple[Path, ...]:
     )
 
 
-# Files download_file keeps beside a download, and the completion marker.
-_SIDECARS = (".ok", ".partial", ".partial.segments", ".partial.source")
+def _staged_marker(dest: Path) -> Path:
+    return Path(f"{dest}.ok")
 
 
 def _reuse_staged(dest: Path) -> bool:
-    marker = Path(f"{dest}.ok")
+    marker = _staged_marker(dest)
     if not (dest.is_file() and marker.is_file()):
         return False
     with reference_read(marker):
@@ -409,14 +414,15 @@ def staging_dir(params: VepDownloadParams) -> Path:
 
 
 def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Path]:
-    """The installer's already-fetched sources and their checksum markers."""
+    """The installer's completed files and possible resume files."""
     _, sources = _sources(mirror, params, staging_dir(params))
     paths: list[Path] = []
     for source in sources:
         for path in _staged_candidates(source):
-            marker = Path(f"{path}.ok")
+            marker = _staged_marker(path)
             if path.is_file() and marker.is_file():
                 paths.extend((path, marker))
+            paths.extend((manifest_path(path), *partial_paths(path)))
     return paths
 
 
