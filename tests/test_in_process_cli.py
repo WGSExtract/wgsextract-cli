@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ from tests.fakes.in_process_cli import (
 from tests.htslib_helpers import needs_tools
 from tests.prepared_data import cacheable_tool
 from wgsextract_cli import api
-from wgsextract_cli.core import config
+from wgsextract_cli.core import config, stop
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.process_registry import proc_registry
 from wgsextract_cli.core.utils import run_command
@@ -152,6 +153,76 @@ def test_in_process_cli_inside_scoped_config_preserves_global_config_and_state(
     assert config.get_config_path() == before_proc_path
     assert config.config_args() == before_proc_args
     assert config.settings.get("cpu_threads") == before_proc_threads
+
+
+def test_nested_in_process_cli_restores_parent_stop_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_spawn_hooks(monkeypatch, in_process_cli=True)
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+
+    with stop.signal_handlers():
+        outer_sigint = signal.getsignal(signal.SIGINT)
+        outer_sigterm = signal.getsignal(signal.SIGTERM)
+        assert outer_sigint is not orig_sigint
+        assert outer_sigterm is not orig_sigterm
+        assert stop._installed is True
+        assert stop._delivered is False
+        assert stop.signum is None
+        assert stop.checkpoints_enabled() is True
+
+        # A child CLI enters and exits stop.signal_handlers() (calling stop.reset()).
+        proc = proc_registry.spawn(
+            "test-nested-stop-active",
+            [sys.executable, "-m", "wgsextract_cli.main", "--debug"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert proc.wait() == 0
+            out, _err = proc.communicate()
+        finally:
+            proc_registry.unregister_process("test-nested-stop-active", proc)
+
+        assert "usage:" in out.lower()
+        assert stop._installed is True
+        assert stop._delivered is False
+        assert stop.signum is None
+        assert stop.checkpoints_enabled() is True
+        assert signal.getsignal(signal.SIGINT) is outer_sigint
+        assert signal.getsignal(signal.SIGTERM) is outer_sigterm
+
+        # A child CLI also sees a clean stop state and restores non-default
+        # signum and _delivered flags on the parent.
+        stop.signum = int(signal.SIGINT)
+        stop._delivered = True
+        proc2 = proc_registry.spawn(
+            "test-nested-stop-delivered",
+            [sys.executable, "-m", "wgsextract_cli.main", "--debug"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert proc2.wait() == 0
+            out2, _err2 = proc2.communicate()
+        finally:
+            proc_registry.unregister_process("test-nested-stop-delivered", proc2)
+
+        assert "usage:" in out2.lower()
+        assert stop._installed is True
+        assert stop._delivered is True
+        assert stop.signum == int(signal.SIGINT)
+        assert signal.getsignal(signal.SIGINT) is outer_sigint
+        assert signal.getsignal(signal.SIGTERM) is outer_sigterm
+
+    assert stop._installed is False
+    assert stop._delivered is False
+    assert stop.signum is None
+    assert signal.getsignal(signal.SIGINT) is orig_sigint
+    assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
 
 @needs_tools("bwa")

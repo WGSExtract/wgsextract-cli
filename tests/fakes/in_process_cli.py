@@ -24,7 +24,7 @@ from typing import IO, Any, cast
 import pytest
 
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
-from wgsextract_cli.core import config, execution_context, process_registry
+from wgsextract_cli.core import config, execution_context, process_registry, stop
 from wgsextract_cli.core._context_state import ConfigState
 from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.workspace_activity import WORKSPACE_LEASE_ARGUMENT
@@ -250,6 +250,7 @@ def run_cli_in_process(
         saved_signals: dict[signal.Signals, Any] = {
             sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)
         }
+        saved_stop_state = (stop.signum, stop._delivered, stop._installed)
         root_logger = logging.getLogger()
         saved_handlers = list(root_logger.handlers)
         saved_level = root_logger.level
@@ -269,6 +270,7 @@ def run_cli_in_process(
                         handler.close()
             root_logger.handlers[:] = saved_handlers
             root_logger.setLevel(saved_level)
+            stop.signum, stop._delivered, stop._installed = saved_stop_state
             for sig, handler in saved_signals.items():
                 signal.signal(sig, handler)
             if saved_cwd is not None:
@@ -293,6 +295,7 @@ def run_cli_in_process(
         sys.stdout = stdout_stream
         sys.stderr = stderr_stream
         root_logger.handlers.clear()
+        stop.reset()
 
         returncode = 0
         # Fresh ExecutionContext and isolated ConfigState (like a real subprocess),
