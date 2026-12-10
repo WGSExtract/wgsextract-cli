@@ -2598,7 +2598,7 @@ test("#2091: Add gives a later FASTQ mate the person from the first mate’s rec
 });
 
 test("#1992: person shortcuts prefill tools only from the scoped Library", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t);
+  const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   const readsId = "c".repeat(64);
@@ -2699,11 +2699,27 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   await page.goto(`${url}/next/task/align/${slugFor(personId)}/${slugFor(readsId)}?tool=align`);
   await changeSource.click();
   assert.equal(await read1.inputValue(), readsPath);
-  await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`);
-  await page.getByRole("link", { name: /Y-STR markers/ }).click();
-  await changeSource.click();
-  assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
-  await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(fileId)}`);
+  await page.goto(`${url}${personPage}`);
+  await page.getByRole("link", { name: "Haplogroups and Ancestral Roots", exact: true }).click();
+  const source = page.getByRole("region", { name: "Source file", exact: true });
+  await source.getByText("fixture.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+  const ancestryUrl = page.url();
+  await page.getByText("All options", { exact: true }).click();
+  const [strEstimate] = await Promise.all([
+    page.waitForRequest(
+      (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON()?.op === "lineage/y-str"
+    ),
+    page.getByRole("combobox", { name: "Choose what to do", exact: true }).selectOption("lineage/y-str"),
+  ]);
+  assert.equal(strEstimate.postDataJSON().params.input, fixtureLocation);
+
+  await page.goto(`${url}/next/task/haplogroups/${slugFor(personId)}/${slugFor(foreignId)}`);
+  await source.getByText("Change source", { exact: true }).click();
+  const ownedAlignment = source.getByRole("radio", { name: /fixture\.cram/ });
+  assert.equal(await ownedAlignment.isChecked(), false);
+  assert.equal(await source.getByRole("radio", { name: /other\.bam/ }).count(), 0);
+
+  await page.goto(ancestryUrl);
   await page.getByRole("link", { name: /Relatedness/ }).click();
   const sample = page.getByRole("checkbox", { name: "Example Sample" });
   const other = page.getByRole("checkbox", { name: "Another person" });

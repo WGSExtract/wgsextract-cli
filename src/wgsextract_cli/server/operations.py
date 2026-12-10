@@ -380,10 +380,24 @@ def expand_paths(op: Operation, data: Mapping[str, Any]) -> dict[str, Any]:
     return expanded
 
 
+def reject_parent_components(path: str | Path, *, field: str | None = None) -> None:
+    if ".." in Path(path).parts:
+        message = (
+            f"{field!r} must not contain a '..' component."
+            if field is not None
+            else "Paths must not contain a '..' parent component."
+        )
+        raise RequestError(400, "usage", message)
+
+
 def _expand(item: ParamField, value: str) -> str:
     """A path field's ``~`` as the operation will read it, so the path checks
     see the folder it names."""
-    return os.path.expanduser(value) if item.spec.path else value
+    if not item.spec.path:
+        return value
+    expanded = os.path.expanduser(value)
+    reject_parent_components(expanded, field=item.name)
+    return expanded
 
 
 def _is_number(value: object) -> bool:

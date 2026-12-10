@@ -1,14 +1,18 @@
 import gzip
 import io
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib, run_wgsextract, sam_to_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import ybrowse
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 def mini_snapshot(path: Path, rows: list[str] | None = None) -> Path:
@@ -164,26 +168,77 @@ def y_reference(
     first = bytearray(b"A" * 100_000)
     for start, end in masked:
         first[start - 1 : end] = b"N" * (end - start + 1)
+    line = "A" * 100_000 + "\n"
+    remaining = ybrowse.Y_LENGTH - 100_000
+    full_lines, tail = divmod(remaining, 100_000)
     with path.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(f">{name}\n{first.decode()}\n")
-        for start in range(100_000, ybrowse.Y_LENGTH, 100_000):
-            stream.write("A" * min(100_000, ybrowse.Y_LENGTH - start) + "\n")
-    run_command(["samtools", "faidx", str(path)])
+        if full_lines:
+            stream.write(line * full_lines)
+        if tail:
+            stream.write("A" * tail + "\n")
+    # Every line is 100,000 bases + '\n' (100,001 bytes), matching `samtools faidx`.
+    Path(f"{path}.fai").write_text(
+        f"{name}\t{ybrowse.Y_LENGTH}\t{len(name) + 2}\t100000\t100001\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     return path
 
 
+def _read_vcf_gz(path: Path) -> tuple[str, list[list[str]]]:
+    header_lines: list[str] = []
+    rows: list[list[str]] = []
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            if line.startswith("#"):
+                header_lines.append(line)
+            else:
+                rows.append(line.rstrip("\n").split("\t"))
+    return "".join(header_lines), rows
+
+
+def _info_field(info: str, key: str) -> str:
+    prefix = f"{key}="
+    for item in info.split(";"):
+        if item.startswith(prefix):
+            return item[len(prefix) :]
+    return "."
+
+
+@pytest.fixture(scope="module")
+def _synthetic_y_by_name(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, tuple[Path, str, str]]:
+    root = tmp_path_factory.mktemp("ybrowse-synthetic")
+    out: dict[str, tuple[Path, str, str]] = {}
+    for name in ("chrY", "Y"):
+        folder = root / name
+        folder.mkdir()
+        reference = y_reference(folder / "ref.fa", name)
+        lines = [f"@SQ\tSN:{name}\tLN:{ybrowse.Y_LENGTH}"]
+        for i in range(30):
+            lines.append(
+                f"r{i}\t{16 if i % 2 else 0}\t{name}\t11\t60\t20M\t*\t0\t0"
+                "\tCAAAGAAAAAAAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
+            )
+        bam = sam_to_bam(lines, folder / "sample.bam")
+        out[name] = (reference, bam, name)
+    return out
+
+
+@pytest.fixture(scope="module")
+def _installed_mini_library(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("ybrowse-mini-lib")
+    library = root / "library"
+    ybrowse.install_snapshot(library, mini_snapshot(root / "mini.vcf"))
+    return library
+
+
 @pytest.fixture
-def synthetic_y(tmp_path, request):
+def synthetic_y(_synthetic_y_by_name, request):
     name = getattr(request, "param", "chrY")
-    reference = y_reference(tmp_path / "ref.fa", name)
-    lines = [f"@SQ\tSN:{name}\tLN:{ybrowse.Y_LENGTH}"]
-    for i in range(30):
-        lines.append(
-            f"r{i}\t{16 if i % 2 else 0}\t{name}\t11\t60\t20M\t*\t0\t0"
-            "\tCAAAGAAAAAAAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
-        )
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
-    return reference, bam, name
+    return _synthetic_y_by_name[name]
 
 
 @needs_htslib
@@ -197,20 +252,23 @@ def synthetic_y(tmp_path, request):
     ],
 )
 def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
-    tmp_path, synthetic_y, monkeypatch, command
+    tmp_path, synthetic_y, _installed_mini_library, monkeypatch, command
 ):
     reference, bam, name = synthetic_y
     library = tmp_path / "library"
     monkeypatch.setitem(settings, "reference_library", str(library))
-    run_wgsextract(
-        "ref",
-        "ybrowse",
-        "--install",
-        "--snapshot",
-        str(mini_snapshot(tmp_path / "mini.vcf")),
-        "--ref",
-        str(library),
-    )
+    if command == ["ydna-vcf", "--ybrowse"] and name == "chrY":
+        run_wgsextract(
+            "ref",
+            "ybrowse",
+            "--install",
+            "--snapshot",
+            str(mini_snapshot(tmp_path / "mini.vcf")),
+            "--ref",
+            str(library),
+        )
+    else:
+        shutil.copytree(_installed_mini_library, library)
     out = tmp_path / "output"
     run_wgsextract(
         "extract",
@@ -225,22 +283,19 @@ def test_actual_targeted_call_preserves_called_gt_and_allele_specific_names(
         "2",
     )
     output = out / "sample_Y_ybrowse.vcf.gz"
-    records = run_command(
-        ["bcftools", "query", "-f", "%POS\t%ID\t%ALT\t%INFO/HG[\t%GT]\n", str(output)],
-        capture_output=True,
-    ).stdout.splitlines()
+    header, rows = _read_vcf_gz(output)
+    records = [
+        f"{r[1]}\t{r[2]}\t{r[4]}\t{_info_field(r[7], 'HG')}\t{r[9].split(':')[0]}"
+        for r in rows
+    ]
     assert "11\tSYN_ALIAS;SYN_C\tC\tR-C,R-C2\t1" in records
     assert "11\tSYN_G\tG\tR-G\t." in records
     assert not any(row.startswith("15\t") for row in records)
     assert all(not row.endswith("\t0") for row in records if row.startswith("31\t"))
-    ancestral = run_command(
-        ["bcftools", "query", "-f", "%POS\t%ID\t%INFO/AA[\t%GT]\n", str(output)],
-        capture_output=True,
-    ).stdout.splitlines()
+    ancestral = [
+        f"{r[1]}\t{r[2]}\t{_info_field(r[7], 'AA')}\t{r[9].split(':')[0]}" for r in rows
+    ]
     assert "21\tSYN_T\tT\t0" in ancestral
-    header = run_command(
-        ["bcftools", "view", "-h", str(output)], capture_output=True
-    ).stdout
     assert f'##copyright="{ybrowse.COPYRIGHT}"' in header
     assert "##ybrowse_snapshot_sha256=" in header
     assert "\tSYNTHETIC" not in header
@@ -346,16 +401,32 @@ PAR_SITES = [
 ]
 
 
-def par_masked_run(tmp_path, monkeypatch, outside: str):
-    from wgsextract_cli.api.extract import YdnaVcfParams, ydna_vcf
-
-    reference = y_reference(tmp_path / "ref.fa", masked=PAR_MASKED)
+@pytest.fixture(scope="module")
+def _par_masked_inputs(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    root = tmp_path_factory.mktemp("ybrowse-par-masked")
+    reference = y_reference(root / "ref.fa", masked=PAR_MASKED)
     lines = [f"@SQ\tSN:chrY\tLN:{ybrowse.Y_LENGTH}"] + [
         f"r{i}\t0\tchrY\t11\t60\t20M\t*\t0\t0"
         "\tCAAAAAAAAAAAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
         for i in range(30)
     ]
-    bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    bam = sam_to_bam(lines, root / "sample.bam")
+    return reference, bam
+
+
+def par_masked_run(tmp_path, monkeypatch, outside: str, shared_inputs=None):
+    from wgsextract_cli.api.extract import YdnaVcfParams, ydna_vcf
+
+    if shared_inputs is None:
+        reference = y_reference(tmp_path / "ref.fa", masked=PAR_MASKED)
+        lines = [f"@SQ\tSN:chrY\tLN:{ybrowse.Y_LENGTH}"] + [
+            f"r{i}\t0\tchrY\t11\t60\t20M\t*\t0\t0"
+            "\tCAAAAAAAAAAAAAAAAAAA\tIIIIIIIIIIIIIIIIIIII"
+            for i in range(30)
+        ]
+        bam = sam_to_bam(lines, tmp_path / "sample.bam")
+    else:
+        reference, bam = shared_inputs
     library = tmp_path / "library"
     rows = [PAR_SITES[0], outside, PAR_SITES[1]]
     ybrowse.install_snapshot(library, mini_snapshot(tmp_path / "mini.vcf", rows))
@@ -369,22 +440,20 @@ def par_masked_run(tmp_path, monkeypatch, outside: str):
 
 @needs_htslib
 def test_issue_1374_par_masked_reference_n_sites_are_excluded_and_counted(
-    tmp_path, monkeypatch
+    tmp_path, _par_masked_inputs, monkeypatch
 ):
     """hs38/no-alt GRCh38 mask the chrY PARs with N; yBrowse SNPs there used to
     abort the run with "Reference allele mismatch ... REF_SEQ:'N'"."""
     result, output = par_masked_run(
-        tmp_path, monkeypatch, "chrY\t11\tSYN_C\tA\tC\t.\t.\tHG=R-C;AA=A\tGT\t0"
+        tmp_path,
+        monkeypatch,
+        "chrY\t11\tSYN_C\tA\tC\t.\t.\tHG=R-C;AA=A\tGT\t0",
+        shared_inputs=_par_masked_inputs,
     )
     assert result.status == "ok", result.error
-    records = run_command(
-        ["bcftools", "query", "-f", "%POS\t%ID[\t%GT]\n", str(output)],
-        capture_output=True,
-    ).stdout.splitlines()
+    header, rows = _read_vcf_gz(output)
+    records = [f"{r[1]}\t{r[2]}\t{r[9].split(':')[0]}" for r in rows]
     assert records == ["11\tSYN_C\t1"]
-    header = run_command(
-        ["bcftools", "view", "-h", str(output)], capture_output=True
-    ).stdout
     assert "##ybrowse_excluded_reference_N_sites=2\n" in header
     (warning,) = [
         w for w in result.warnings if w.code == "ybrowse_reference_n_sites_excluded"
@@ -399,10 +468,15 @@ def test_issue_1374_par_masked_reference_n_sites_are_excluded_and_counted(
 
 
 @needs_htslib
-def test_issue_1374_real_ref_mismatch_outside_par_still_aborts(tmp_path, monkeypatch):
+def test_issue_1374_real_ref_mismatch_outside_par_still_aborts(
+    tmp_path, _par_masked_inputs, monkeypatch
+):
     """Skipping N-masked PAR sites must not hide a genuine A/C/G/T mismatch."""
     result, output = par_masked_run(
-        tmp_path, monkeypatch, "chrY\t11\tSYN_BAD\tC\tG\t.\t.\tHG=R-BAD\tGT\t0"
+        tmp_path,
+        monkeypatch,
+        "chrY\t11\tSYN_BAD\tC\tG\t.\t.\tHG=R-BAD\tGT\t0",
+        shared_inputs=_par_masked_inputs,
     )
     assert result.status == "failed"
     assert "Reference allele mismatch at chrY:11 " in str(result.error)

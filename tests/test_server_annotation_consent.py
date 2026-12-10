@@ -369,7 +369,7 @@ def test_vcf_annotate_discloses_the_table_selected_from_records(
 
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
-def test_vcf_chain_annotate_discloses_both_parent_path_spellings(
+def test_2552_vcf_chain_annotate_rejects_parent_path_before_disclosure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -378,9 +378,7 @@ def test_vcf_chain_annotate_discloses_both_parent_path_spellings(
     library = table.parent
     track = table.rename(library / "revel_hg38.tsv.gz")
     index = Path(f"{table}.tbi").rename(Path(f"{track}.tbi"))
-    params.update(
-        annotations="revel", ref=str(library / "genomes" / ".."), dry_run=True
-    )
+    params.update(annotations="revel", ref=str(library), dry_run=True)
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[track, index])
     _patch_cloud_stats(
@@ -395,14 +393,15 @@ def test_vcf_chain_annotate_discloses_both_parent_path_spellings(
         status, refused = client.request("POST", route, params)
         assert status == 409, refused
         review = refused["online_only"]
-        alternate = library / "genomes" / ".."
-        assert review["digest"] == online_only_digest(
-            [track, index, alternate / track.name, alternate / index.name]
+        assert review["digest"] == online_only_digest([track, index])
+        approved_route = (
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}"
         )
-        status, done = client.request(
-            "POST",
-            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
-            params,
-        )
+        alternate = {**params, "ref": str(library / "genomes" / "..")}
+        status, invalid = client.request("POST", approved_route, alternate)
+        assert (status, invalid.get("error", {}).get("code")) == (400, "usage")
+        assert invalid["error"]["message"] == "'ref' must not contain a '..' component."
+        assert not trace.exists()
+        status, done = client.request("POST", approved_route, params)
         assert status == 200 and done["status"] == "succeeded", done
         read_worker_access(trace).assert_disclosed(paths=[track, index])

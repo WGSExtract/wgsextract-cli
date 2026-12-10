@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import RefIndexParams
-from wgsextract_cli.core import execution_context, online_only, read_scope
+from wgsextract_cli.core import online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
     index_paths,
@@ -321,21 +321,25 @@ def online_only_input_entries(
         )
 
     def record(field_name: str, candidate: Path) -> None:
-        key = execution_context.online_only_key(candidate)
+        key = online_only_approval.approval_path_key(candidate)
         if key not in seen and is_disclosable(candidate):
             seen.add(key)
             found.append((field_name, candidate))
+
+    def record_unconfirmed_annotation(path: Path) -> None:
+        online_only_approval.approval_path_key(path)
+        unconfirmed_annotations.setdefault(path)
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
 
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
-        source_online_only = execution_context.online_only_key(path) in seen
+        source_online_only = online_only_approval.approval_path_key(path) in seen
         # Only read an unfamiliar input's header if it may add to disclosure.
         identified = is_dfasta_path(path) or (
             not source_online_only
             and any(
-                execution_context.online_only_key(idx) not in seen
+                online_only_approval.approval_path_key(idx) not in seen
                 and is_disclosable(idx)
                 for idx in indexes
             )
@@ -407,7 +411,7 @@ def online_only_input_entries(
 
         with online_only.local_reads_only():
             for field_name, candidate in reference_checksum_paths(
-                params, report_unconfirmed=unconfirmed_annotations.setdefault
+                params, report_unconfirmed=record_unconfirmed_annotation
             ):
                 record(field_name, candidate)
 
