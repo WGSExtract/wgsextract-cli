@@ -27,7 +27,7 @@ from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
 from wgsextract_cli.core.microarray import raw_liftover_chains
 from wgsextract_cli.core.microarray import targets as microarray_targets
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
-from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.ref_library.assets import first_existing_file
 from wgsextract_cli.core.ref_library.bootstrap_scope import (
     LEGACY_BOOTSTRAP_SENTINELS,
@@ -126,6 +126,17 @@ def _dir_file_bytes(folder: Path) -> int:
     return total
 
 
+def _ybrowse_inventory_version(root: Path) -> tuple[str | None, bool]:
+    """Return the local version and whether its pointer is present but unreadable offline."""
+    if not _file(root / "current.json"):
+        return None, False
+    try:
+        with local_reads_only():
+            return ybrowse.current_version(root, guard_reads=True), False
+    except OnlineOnlyError:
+        return None, True
+
+
 def resource_disk_sizes(library: str) -> dict[str, int]:
     """On-disk byte sizes of installed reference data, respecting read_scope."""
     sizes: dict[str, int] = {}
@@ -156,11 +167,7 @@ def resource_disk_sizes(library: str) -> dict[str, int]:
     ybrowse_total = 0
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
-        version = (
-            ybrowse.current_version(root, guard_reads=True)
-            if read_scope.may_follow(root / "current.json")
-            else None
-        )
+        version, _ = _ybrowse_inventory_version(root)
         if version:
             ybrowse_total += _dir_file_bytes(root / version)
     record("ybrowse", ybrowse_total)
@@ -195,11 +202,13 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
         indexed = vcf is not None and any(
             _file(Path(f"{vcf}{ext}")) for ext in (".tbi", ".csi")
         )
-        rsid = (
-            sqlite is not None
-            and _file(sqlite)
-            and dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
-        )
+        rsid = False
+        if sqlite is not None and _file(sqlite):
+            try:
+                with local_reads_only():
+                    rsid = dbsnp.validate_rsid_sqlite(sqlite, build, guard_reads=True)
+            except OnlineOnlyError:
+                pass  # A placeholder is present, but its index cannot be validated.
         states[build] = {
             "gene-map": _state(_file(gene_map_path(library, build))),
             "dbsnp": _state(
@@ -212,13 +221,9 @@ def managed_inventory(library: str) -> dict[str, dict[str, str]]:
         }
     for build in BUILDS:
         root = Path(library, "ybrowse", build)
-        version = (
-            ybrowse.current_version(root, guard_reads=True)
-            if read_scope.may_follow(root / "current.json")
-            else None
-        )
+        version, offline = _ybrowse_inventory_version(root)
         states[build]["ybrowse"] = _state(
-            bool(version and _file(root / version / "manifest.json"))
+            bool(version and _file(root / version / "manifest.json")), offline
         )
     states["shared"] = {"aadr": _state(_file(aadr_2m_path(library)))}
     return states

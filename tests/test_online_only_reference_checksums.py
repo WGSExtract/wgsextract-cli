@@ -1132,7 +1132,7 @@ def test_ref_gene_map_approves_raw_receipts_and_resume_files(
 
 def _status_bootstrap_files(
     library: Path, monkeypatch: pytest.MonkeyPatch, variant: str
-) -> tuple[set[Path], Path]:
+) -> Path:
     for name in (
         "microarray/raw_file_templates/head/MyHeritage_V2.csv",
         "xgen_plus_spikein.GRCh38num.bed",
@@ -1142,7 +1142,6 @@ def _status_bootstrap_files(
         path = library / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("synthetic support file\n", encoding="ascii")
-    chains = set()
     for module, constant in (
         (raw_liftover_chains, "HG19_TO_CHM13_CHAIN"),
         (raw_liftover_chains, "CHM13_TO_GRCH38_CHAIN"),
@@ -1158,9 +1157,7 @@ def _status_bootstrap_files(
             constant,
             replace(chain, sha256=hashlib.sha256(path.read_bytes()).hexdigest()),
         )
-        chains.add(path)
-    ploidy = library / "ploidy_hg19.txt"
-    receipt = _retained_receipt(ploidy)
+    _retained_receipt(library / "ploidy_hg19.txt")
     asset = library / "bootstrap-asset.txt"
     asset.write_text("recorded fingerprint\n", encoding="ascii")
     manifest = manifest_path_for(library / "bootstrap")
@@ -1183,15 +1180,10 @@ def _status_bootstrap_files(
         ),
         encoding="ascii",
     )
-    assets = chains | {ploidy, receipt, library / "ploidy_hg38.txt", asset}
-    if variant == "legacy-cloud-manifest":
-        assets.add(manifest)
-    return assets, asset
+    return asset
 
 
-def _status_ancestry_files(
-    library: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[set[Path], Path]:
+def _status_ancestry_files(library: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     import numpy as np
 
     base = ancestry_reference.path(str(library))
@@ -1206,7 +1198,7 @@ def _status_ancestry_files(
         monkeypatch.setattr(
             ancestry_reference, pin, hashlib.sha256(path.read_bytes()).hexdigest()
         )
-    return {base, regions, painting}, base
+    return base
 
 
 def _status_ybrowse_files(library: Path, build: str) -> set[Path]:
@@ -1250,15 +1242,14 @@ def _status_ybrowse_files(library: Path, build: str) -> set[Path]:
 
 def _status_verification_files(
     library: Path, monkeypatch: pytest.MonkeyPatch, kind: str, build: str, variant: str
-) -> tuple[set[Path], Path]:
+) -> Path:
     if kind == "bootstrap":
         return _status_bootstrap_files(library, monkeypatch, variant)
     if kind == "ancestry":
         return _status_ancestry_files(library, monkeypatch)
     if kind == "ybrowse":
-        return _status_ybrowse_files(
-            library, build
-        ), library / "ybrowse" / build / "current.json"
+        _status_ybrowse_files(library, build)
+        return library / "ybrowse" / build / "current.json"
     if kind == "aadr":
         path = aadr_resources.aadr_2m_path(str(library))
         path.parent.mkdir()
@@ -1268,7 +1259,7 @@ def _status_verification_files(
             "AADR_2M_SHA256",
             hashlib.sha256(path.read_bytes()).hexdigest(),
         )
-        return {path}, path
+        return path
 
     folder = library / "downloads"
     folder.mkdir()
@@ -1277,15 +1268,14 @@ def _status_verification_files(
         path.write_text(
             "symbol\tchrom\tstart\tend\nGENE1\tchr1\t1\t4\n", encoding="ascii"
         )
-        return {path}, path  # Legacy tables need not have a download receipt.
+        return path  # Legacy tables need not have a download receipt.
     if kind == "gerp" or (kind == "phylop" and variant != "tabix"):
         pybigwig = pytest.importorskip("pyBigWig")
         path = folder / f"{kind}_{build}.bw"
         with pybigwig.open(str(path), "w") as bw:
             bw.addHeader([("chr1", 10)])
             bw.addEntries("chr1", 1, values=[4.0], span=1, step=1)
-        receipt = _retained_receipt(path)
-        return {path, receipt}, receipt
+        return _retained_receipt(path)
 
     if kind == "microarray-targets":
         names = [library / "microarray" / f"All_SNPs_{build}_ref.tab.gz"]
@@ -1306,7 +1296,6 @@ def _status_verification_files(
     for tool in ("bgzip", "tabix"):
         if not get_tool_path(tool):
             pytest.skip(f"{tool} missing")
-    assets = set()
     payloads = set()
     for target in names:
         plain = target.with_suffix("")
@@ -1327,7 +1316,6 @@ def _status_verification_files(
         if kind == "dbsnp":
             database = folder / f"dbsnp_common_{build}.rsid.sqlite"
             dbsnp.build_rsid_sqlite(target, database, build)
-            assets.add(database)
         if kind == "phylop":
             # Exercise both receipt types on the same payload.
             run_command(["tabix", "-C", "-s", "1", "-b", "2", "-e", "2", str(target)])
@@ -1335,9 +1323,24 @@ def _status_verification_files(
         payloads.update((target, Path(f"{target}.tbi")))
     # Exercise the index guard independently of any receipt.
     unrecorded_index = Path(f"{names[0]}.tbi")
-    return assets | payloads | {
-        _retained_receipt(path) for path in payloads - {unrecorded_index}
-    }, unrecorded_index
+    for path in sorted(payloads - {unrecorded_index}):
+        _retained_receipt(path)
+    return unrecorded_index
+
+
+def _observe_status_guarded_reads(
+    patch: pytest.MonkeyPatch, guarded: set[Path]
+) -> None:
+    # The reference-read guard consults this key for each attempted file read.
+    key = execution_context.online_only_key
+
+    def observe(path: PathInput) -> str:
+        candidate = Path(path)
+        if candidate.is_file():
+            guarded.add(candidate)
+        return key(path)
+
+    patch.setattr(execution_context, "online_only_key", observe)
 
 
 @pytest.mark.parametrize(
@@ -1364,35 +1367,44 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
     raw = {"ref": ref, "verify_resource": kind, "resource_build": build}
     if kind == "gnomad" and variant != "default":
         raw["resource_release"] = variant
-    clouds, required = _status_verification_files(
-        tmp_path, monkeypatch, kind, build, variant
-    )
+    required = _status_verification_files(tmp_path, monkeypatch, kind, build, variant)
     params = RefStatusParams(
         ref=tmp_path,
         verify_resource=kind,
         resource_build=build,
         resource_release=raw.get("resource_release"),
     )
+    expected_unread = set()
+    locally_read = set()
     if kind in {"dbsnp", "gene-map", "microarray-targets"}:
         # Verification must not consult the unrelated yBrowse inventory.
-        _status_ybrowse_files(tmp_path, "hg38")
+        expected_unread.update(_status_ybrowse_files(tmp_path, "hg38"))
         unrelated = dbsnp.dbsnp_sqlite_path(tmp_path, "hg19")
         unrelated.parent.mkdir(exist_ok=True)
         unrelated.write_bytes(b"unused database")
-    guarded = set()
-    # The reference-read guard consults this key for each attempted file read.
-    key = execution_context.online_only_key
-
-    def observe(path: PathInput) -> str:
-        candidate = Path(path)
-        if candidate.is_file():
-            guarded.add(candidate)
-        return key(path)
+        expected_unread.add(unrelated)
+    elif kind == "bootstrap":
+        expected_unread.update(
+            {
+                tmp_path / "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+                tmp_path / "xgen_plus_spikein.GRCh38num.bed",
+            }
+        )
+        if variant != "legacy-cloud-manifest":
+            locally_read.add(manifest_path_for(tmp_path / "bootstrap"))
+    elif kind == "gnomad" and variant == "2.1.1":
+        expected_unread.add(tmp_path / "downloads" / f"gnomad_{build}.tsv.gz")
+    clouds = {path for path in tmp_path.rglob("*") if path.is_file()}
+    clouds -= expected_unread | locally_read
+    guarded: set[Path] = set()
 
     def run() -> CommandResult:
         guarded.clear()
         with monkeypatch.context() as patch:
-            patch.setattr(execution_context, "online_only_key", observe)
+            _forbid_reads(patch, expected_unread)
+            for path in expected_unread:
+                _forbid_status_native_reads(patch, path)
+            _observe_status_guarded_reads(patch, guarded)
             return api.ref.status(params)
 
     result = _assert_reference_operation_approval(
@@ -1408,16 +1420,39 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
         check_refusal=clouds - {tmp_path / microarray_targets.HG19_TO_HG38_CHAIN.name},
     )
     assert result.details["resource"] == kind
-    local_manifest = manifest_path_for(tmp_path / "bootstrap")
-    assert guarded == clouds | ({local_manifest} if local_manifest.is_file() else set())
+    assert guarded == clouds | locally_read
 
 
-@pytest.mark.parametrize("inventory_only", [False, True])
-def test_ref_status_discloses_inventory_sqlite_and_ybrowse_pointer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inventory_only: bool
+def test_ref_status_bootstrap_discloses_resolved_paths_through_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _status_ybrowse_files(tmp_path, "hg19")
-    database = dbsnp.dbsnp_sqlite_path(tmp_path, "hg38")
+    library = tmp_path / "library"
+    library.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(library, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    asset = _status_bootstrap_files(library, monkeypatch, "default")
+    manifest = manifest_path_for(library / "bootstrap")
+    alias_manifest = alias / manifest.relative_to(library)
+    clouds = {manifest, asset, alias_manifest, alias / asset.name}
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(alias), "verify_resource": "bootstrap"},
+        asset,
+        lambda: api.ref.status(RefStatusParams(ref=alias, verify_resource="bootstrap")),
+        clouds=clouds,
+        check_refusal={alias_manifest, asset},
+    )
+    assert result.details["resource"] == "bootstrap"
+
+
+def _status_inventory_files(library: Path) -> tuple[Path, set[Path]]:
+    ybrowse_files = _status_ybrowse_files(library, "hg19")
+    database = dbsnp.dbsnp_sqlite_path(library, "hg38")
     database.parent.mkdir()
     with closing(sqlite3.connect(database)) as conn:
         conn.executescript("""
@@ -1428,24 +1463,71 @@ def test_ref_status_discloses_inventory_sqlite_and_ybrowse_pointer(
             CREATE TABLE rsids (cid INTEGER, pos INTEGER);
             INSERT INTO rsids VALUES (1, 2);
             """)
-    clouds = {database, *tmp_path.glob("ybrowse/*/current.json")}
+    # Neither status mode reads snapshot manifests or payloads.
+    return database, {path for path in ybrowse_files if path.name != "current.json"}
+
+
+def test_ref_status_full_discloses_observed_guarded_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database, expected_unread = _status_inventory_files(tmp_path)
+    clouds = {path for path in tmp_path.rglob("*") if path.is_file()} - expected_unread
+    guarded: set[Path] = set()
+
+    def run() -> CommandResult:
+        guarded.clear()
+        with monkeypatch.context() as patch:
+            _forbid_reads(patch, expected_unread)
+            _observe_status_guarded_reads(patch, guarded)
+            return api.ref.status(RefStatusParams(ref=tmp_path))
+
     result = _assert_reference_operation_approval(
         tmp_path,
         monkeypatch,
         "ref/status",
-        {"ref": str(tmp_path), "inventory_only": inventory_only},
+        {"ref": str(tmp_path)},
         database,
-        lambda: api.ref.status(
-            RefStatusParams(ref=tmp_path, inventory_only=inventory_only)
-        ),
+        run,
         clouds=clouds,
         check_refusal=clouds,
     )
-    if inventory_only:
-        assert result.details["managedResources"]["hg19"]["ybrowse"] == "installed"
-    else:
-        assert result.details["dbsnp"]["hg38"]["rsidIndexValid"] is True
-        assert result.details["ybrowseGrch37"]["installed"] is True
+    assert guarded == clouds
+    assert result.details["dbsnp"]["hg38"]["rsidIndexValid"] is True
+    assert result.details["ybrowseGrch37"]["installed"] is True
+
+
+def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    database, expected_unread = _status_inventory_files(library)
+    clouds = {path for path in library.rglob("*") if path.is_file()} - expected_unread
+    _offline(monkeypatch, *clouds)
+    attempts = _forbid_reads(monkeypatch, clouds | expected_unread)
+    _forbid_status_native_reads(monkeypatch, database)
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    raw = {"ref": str(library), "inventory_only": True}
+    try:
+        report = estimate({"op": "ref/status", "params": raw}, guard, manager)
+        assert not any(
+            row["code"] == "input_online_only" for row in report["diagnostics"]
+        )
+        submission = manager.prepare_submission(find("ref/status"), raw, guard)
+        assert submission.require_admissible() == frozenset()
+    finally:
+        manager.shutdown()
+
+    guarded: set[Path] = set()
+    _observe_status_guarded_reads(monkeypatch, guarded)
+    with read_scope.limited_to(guard.allows), execution_context.bound(server_job=True):
+        result = api.ref.status(RefStatusParams(ref=library, inventory_only=True))
+    assert result.status == "ok"
+    assert guarded == set()
+    assert attempts == []
+    resources = result.details["managedResources"]
+    assert resources["hg38"]["dbsnp"] == "unindexed"
+    assert resources["hg19"]["ybrowse"] == resources["hg38"]["ybrowse"] == "unindexed"
 
 
 def test_ref_status_ybrowse_estimate_does_not_open_online_only_pointer(

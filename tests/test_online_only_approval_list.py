@@ -160,6 +160,34 @@ def test_2375_submission_refuses_a_list_that_changed_after_the_refusal(
         assert status in (200, 202), job
 
 
+def test_estimate_lists_both_online_only_paths_when_one_contains_dot_dot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bam = _write_minimal_bam(tmp_path / "sample.bam")
+    directory = tmp_path / "subdir"
+    directory.mkdir()
+    spelled_paths = {str(bam), str(directory / ".." / bam.name)}
+    _Cloud(monkeypatch).evict(bam)
+    with _serve(tmp_path, [tmp_path]) as client:
+        params = {"inputs": sorted(spelled_paths), "outdir": str(tmp_path / "out")}
+        status, report = client.request(
+            "POST", "/estimate", {"op": "ancestry/relate", "params": params}
+        )
+        assert status == 200, report
+        rows = [
+            row["path"]
+            for row in report["diagnostics"]
+            if row["code"] == "input_online_only"
+        ]
+        assert sorted(rows) == sorted(spelled_paths)
+        shown = _refused(*client.request("POST", "/ops/ancestry/relate", params))
+        assert (
+            report["online_only_digest"]
+            == shown["digest"]
+            == online_only_digest([Path(path) for path in spelled_paths])
+        )
+
+
 def test_2375_rerun_and_alternate_output_check_the_approved_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

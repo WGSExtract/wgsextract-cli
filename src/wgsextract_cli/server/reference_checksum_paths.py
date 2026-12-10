@@ -333,12 +333,17 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         # library. Disclose individual candidates using metadata only.
         if _metadata_directory(root):
             with without_dataless_materialization():
+                resolved_root = root.resolve()
                 for folder, dirs, files in os.walk(root):
                     base = Path(folder)
                     dirs[:] = [
                         name for name in dirs if _metadata_directory(base / name)
                     ]
                     yield from (base / name for name in files)
+                    # Verification accepts records under either root spelling.
+                    if resolved_root != root:
+                        resolved_base = resolved_root / base.relative_to(root)
+                        yield from (resolved_base / name for name in files)
     except (WGSExtractError, OSError, ValueError):
         return  # Verification reports malformed or out-of-scope records.
 
@@ -386,7 +391,9 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
         params.resource_build,
         params.resource_release,
     )
-    if kind and release is not None and kind != "gnomad":
+    if (not kind and params.inventory_only) or (
+        kind and release is not None and kind != "gnomad"
+    ):
         return
     library = resolve_status_library(params.ref)
     if not kind:

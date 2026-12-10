@@ -15,16 +15,12 @@ from typing import Any
 
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.alignment.publication import alignment_unindex_candidates
 from wgsextract_cli.core.online_only import local_reads_only
 from wgsextract_cli.core.optional_tools import install_environment, missing_tools
-from wgsextract_cli.core.paths import (
-    absolute_path,
-    is_cloud_offline,
-    online_only_message,
-)
+from wgsextract_cli.core.paths import is_cloud_offline, online_only_message
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
@@ -232,10 +228,10 @@ def inspect_submission(
     )
     diagnostics.extend(readiness.diagnostics)
     deduped: list[Diagnostic] = []
-    seen_online_only: set[Path] = set()
+    seen_online_only: set[str] = set()
     for item in diagnostics:
         if item["code"] == "input_online_only" and (raw_path := item.get("path")):
-            key = absolute_path(raw_path)
+            key = execution_context.online_only_key(raw_path)
             if key in seen_online_only:
                 continue
             seen_online_only.add(key)
@@ -247,7 +243,7 @@ def inspect_submission(
         else tuple(("input", path) for path in submission.online_only)
     )
     for field_name, path in submission_entries:
-        key = absolute_path(path)
+        key = execution_context.online_only_key(path)
         if key in seen_online_only:
             continue
         seen_online_only.add(key)
@@ -261,7 +257,7 @@ def inspect_submission(
             )
         )
     for path in submission.online_only:
-        key = absolute_path(path)
+        key = execution_context.online_only_key(path)
         if key in seen_online_only:
             continue
         seen_online_only.add(key)
