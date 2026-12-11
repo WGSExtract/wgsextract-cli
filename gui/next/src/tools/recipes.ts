@@ -174,10 +174,17 @@ const readExtractPresets: Readonly<Record<string, string>> = {
 export const readExtractPreset = (slug: string) =>
   Object.hasOwn(readExtractPresets, slug) ? readExtractPresets[slug] : undefined;
 
-export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
+export const readExtractSlug = (region?: string) =>
+  Object.entries(readExtractPresets).find(([, preset]) => preset === region)?.[0];
+
+export function initialRecipeDrafts(op: string, slug: string, selector?: string | null): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
   if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
-  if (op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)) return { caller: slug };
+  if (op === "call/small") {
+    if (Object.hasOwn(smallCallerRecipes, slug)) return { caller: slug };
+    if (selector === "indel") return { variants: selector };
+  }
+  if (op === "qc/vcf" && (selector === "variantqc" || selector === "granite")) return { engine: selector };
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };

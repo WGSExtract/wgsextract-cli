@@ -179,8 +179,8 @@ export function resultReader(op: string): Reader | undefined {
   return Object.hasOwn(recipes, op) ? recipes[op] : compactRecipes.has(op) ? {} : undefined;
 }
 
-export function readerHref(op: string, id: string, slug?: string) {
-  return resultReader(op) && recipeReceiptHref(op, id, slug);
+export function readerHref(op: string, id: string, slug?: string, selector?: string) {
+  return resultReader(op) && recipeReceiptHref(op, id, slug, selector);
 }
 
 export function verifiedReceipt(job: { id: string; op: string }, id: string, op: string) {

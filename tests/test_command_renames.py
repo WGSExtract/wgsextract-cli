@@ -1489,3 +1489,34 @@ def test_consolidated_small_call_migrates_the_caller(
     assert saved["params"] == {"input": "/tmp/sample.cram", **options}
     assert saved["result"]["provenance"]["params"] == options
     assert migrate_paths([job]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    ("leaf", "group", "params", "selector"),
+    [
+        ("y-mt-extract", "extract", {}, "ymt"),
+        ("custom", "extract", {"region": "y"}, None),
+        ("custom", "extract", {"region": "/tmp/private.bed"}, None),
+        ("deepvariant", "vcf", {}, "deepvariant"),
+        ("indel", "vcf", {}, "indel"),
+        ("variantqc", "vcf", {}, "variantqc"),
+        ("ftdna-vcf", "repair", {}, "ftdna"),
+    ],
+)
+def test_migrated_job_http_view_discloses_only_known_recipe_selectors(
+    tmp_path, leaf, group, params, selector
+):
+    from tests.server_helpers import _serve
+
+    directory = tmp_path / "state" / "jobs"
+    directory.mkdir(parents=True)
+    path = directory / "saved-job.json"
+    doc = _job_doc("saved-job", f"{group}/{leaf}", f"{group} {leaf}")
+    doc["params"] = {"input": "/tmp/sample.cram", **params}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert migrate_paths([directory]).rewritten == 1
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, saved = client.request("GET", "/jobs/saved-job")
+    assert status == 200
+    assert saved.get("recipe_selector") == selector
+    assert "params" not in saved

@@ -9,9 +9,9 @@ import { maternalTool } from "../src/sample-sex.ts";
 import { personTaskHref, topTasks } from "../src/tasks/person.ts";
 import { taskById, taskForTool, taskGroups, taskOnlyTools, tasks } from "../src/tasks/registry.ts";
 import { geneHref, taskHref, tasksHref, toolTaskHref } from "../src/tasks/routes.ts";
-import { partOps, taskSearchText, toolForOp, wrappedTool } from "../src/tasks/task-tools.ts";
+import { partOps, taskSearchText, wrappedTool } from "../src/tasks/task-tools.ts";
 import { entrySlugs } from "../src/caller-batch/matrix.ts";
-import { catalog } from "../src/tools/catalog.ts";
+import { catalog, toolForOperation } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import type { FieldSchema } from "../src/tools/schema.ts";
 import { conversionJobParams } from "../src/guided/convert-jobs.ts";
@@ -74,7 +74,7 @@ test("#2301: the full forms for the graduated guided tasks keep every task field
   );
   // Sort/index and read sampling also have full forms on their own tasks.
   for (const { op } of conversions) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool && taskForTool(tool.slug, op), `${op} needs a full form`);
     forms.set(op, tool.slug);
   }
@@ -108,7 +108,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   const managed = new Set(["network", "allow_large_download", "download"]);
   for (const { op, curated } of cases) {
     const entry = api[op];
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(entry && tool, op);
     const options = remainingOptionFields(
       { properties: entry.fields, required: entry.required },
@@ -195,7 +195,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
   for (const [op, id] of advanced) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool, op);
     const match = taskForTool(tool.slug, op);
     assert.equal(match?.task.id, id, op);
@@ -209,7 +209,7 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
     ["report-delta", "report-changes"],
   ]);
   for (const [op, id] of formerlyCliOnly) {
-    const tool = toolForOp(op);
+    const tool = toolForOperation(op);
     assert.ok(tool, op);
     assert.equal(taskForTool(tool.slug, op)?.task.id, id, op);
   }

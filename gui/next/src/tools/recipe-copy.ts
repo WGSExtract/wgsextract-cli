@@ -103,6 +103,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
     "next.data.recipe.list-possible-chip-revisions",
     "next.data.recipe.show-the-chip-releases-and-templates",
   ],
+  literal_region: ["next.data.field.literal-region", "next.data.field.literal-region-help"],
   loci: ["next.data.recipe.repeat-loci", "next.data.recipe.limit-the-run-to-selected-catalog"],
   manifest: ["next.data.recipe.checksum-manifest", "next.data.recipe.choose-the-saved-sha256sums-file-to"],
   map: ["next.data.field.map", "next.data.field.map-help"],

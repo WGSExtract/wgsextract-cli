@@ -1253,6 +1253,8 @@
 "next.data.field.limit" = "Résultats par page"  # i18n-source-hash:e08b0f0c
 "next.data.field.list-files" = "Lister les fichiers d’index"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Lister les préréglages de panneaux de gènes"  # i18n-source-hash:9f41d30f
+"next.data.field.literal-region" = "Région littérale"  # i18n-source-hash:dcac495c
+"next.data.field.literal-region-help" = "Saisissez une région ou un nom de fichier BED, pas un préréglage. Laissez le champ Région vide."  # i18n-source-hash:b6e13529
 "next.data.field.locus" = "Locus génomique"  # i18n-source-hash:6b3a9f08
 "next.data.field.long-read" = "Alignement de lectures longues"  # i18n-source-hash:9b88a1e2
 "next.data.field.long-read-data" = "Données de lectures longues"  # i18n-source-hash:12146f6b

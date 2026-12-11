@@ -1253,6 +1253,8 @@
 "next.data.field.limit" = "Ergebnisse pro Seite"  # i18n-source-hash:e08b0f0c
 "next.data.field.list-files" = "Indexdateien auflisten"  # i18n-source-hash:10a741bc
 "next.data.field.list-presets" = "Genpanel-Vorlagen auflisten"  # i18n-source-hash:9f41d30f
+"next.data.field.literal-region" = "Wörtliche Region"  # i18n-source-hash:dcac495c
+"next.data.field.literal-region-help" = "Gib eine Region oder den Namen einer BED-Datei ein, keine Vorlage. Lass das Feld „Region“ leer."  # i18n-source-hash:b6e13529
 "next.data.field.locus" = "Genomischer Locus"  # i18n-source-hash:6b3a9f08
 "next.data.field.long-read" = "Long-Read-Alignment"  # i18n-source-hash:9b88a1e2
 "next.data.field.long-read-data" = "Long-Read-Daten"  # i18n-source-hash:12146f6b

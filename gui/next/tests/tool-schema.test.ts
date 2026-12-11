@@ -3,7 +3,8 @@ import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
 import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
-import { catalog } from "../src/tools/catalog.ts";
+import { catalog, recipeReceiptHref } from "../src/tools/catalog.ts";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 import {
   initialRecipeDrafts,
   normalizeRecipeParams,
@@ -529,4 +530,26 @@ test("small-caller forms leave out options for the other callers", () => {
   assert.ok(!deepvariant.includes("checkpoint") && !deepvariant.includes("gpu"));
   const freebayes = inactiveFields("call/small", { caller: "freebayes" });
   assert.ok(freebayes.includes("gpu") && freebayes.includes("reference_evidence"));
+});
+
+test("live receipt links honor supported tool slugs", () => {
+  assert.equal(
+    recipeReceiptHref("reads/extract", "job", "yfull"),
+    toolTaskHref("yfull", { op: "reads/extract", receipt: "job" })
+  );
+  assert.equal(
+    recipeReceiptHref("call/small", "job", "deepvariant"),
+    toolTaskHref("deepvariant", { op: "call/small", receipt: "job" })
+  );
+  assert.equal(
+    recipeReceiptHref("call/small", "job", "yfull"),
+    toolTaskHref("call-variants", { op: "call/small", receipt: "job" })
+  );
+});
+
+test("saved selectors seed modes without their own tool slug", () => {
+  assert.deepEqual(initialRecipeDrafts("call/small", "call-variants", "indel"), { variants: "indel" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
+  assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
 });

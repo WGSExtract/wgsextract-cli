@@ -1253,6 +1253,8 @@
 "next.data.field.limit" = "Results per page"
 "next.data.field.list-files" = "List index files"
 "next.data.field.list-presets" = "List gene-panel presets"
+"next.data.field.literal-region" = "Literal region"
+"next.data.field.literal-region-help" = "Enter a region or BED file name, not a preset. Leave the Region field blank."
 "next.data.field.locus" = "Genomic locus"
 "next.data.field.long-read" = "Long-read alignment"
 "next.data.field.long-read-data" = "Long-read data"

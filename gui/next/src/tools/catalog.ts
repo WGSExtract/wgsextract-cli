@@ -725,13 +725,18 @@ export function linksInGroup(group: string, links: readonly ToolLink[]) {
   return links.filter((item) => item.group === group).sort((a, b) => rank(a.slug) - rank(b.slug));
 }
 
-export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
+export function toolForOperation(op: string, slug?: string) {
+  const tools = [...catalog, ...taskOnlyTools];
+  const preferred = tools.find(
+    (tool) => tool.slug === slug && (tool.ops.includes(op) || (slug === "scores" && op === "annotate/chain"))
+  );
+  return preferred ?? tools.find(({ ops }) => ops.includes(op));
+}
+
+export function recipeReceiptHref(op: string, receipt: string, slug?: string, selector?: string) {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
-  const tool =
-    slug === "scores" && op === "annotate/chain"
-      ? catalog.find((item) => item.slug === slug)
-      : [...catalog, ...taskOnlyTools].find(({ ops }) => ops.includes(op));
-  if (tool) return toolTaskHref(tool.slug, { op, receipt });
+  const tool = toolForOperation(op, slug);
+  if (tool) return toolTaskHref(tool.slug, { op, receipt, selector });
 }
 
 export const operationLabels: Record<string, string> = {

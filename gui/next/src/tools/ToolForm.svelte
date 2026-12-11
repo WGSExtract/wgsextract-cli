@@ -78,6 +78,7 @@
     file,
     linkedFiles,
     repair,
+    selector,
     moreLabel,
     onEdited,
     onSubmitted,
@@ -88,6 +89,7 @@
     person: string | null;
     file: string | null;
     repair: string | null;
+    selector?: string | null;
     jobsApi: JobsApi;
     linkedFiles?: string[];
     moreLabel?: string;
@@ -277,7 +279,7 @@
       Object.assign(
         drafts,
         recipeDefaults(op, operation.params, slug),
-        initialRecipeDrafts(op, slug),
+        initialRecipeDrafts(op, slug, selector),
         repairDraft(op, repair, operation.params)
       );
     } catch (error) {

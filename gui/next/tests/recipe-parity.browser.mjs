@@ -421,3 +421,45 @@ test(
     assert.match(await chromosome.innerText(), /0×/);
   }
 );
+
+test("#2181: saved extraction and caller jobs reopen their own recipes", { timeout: 55_000 }, async (t) => {
+  const { page, url } = await setup(t, {
+    "reads/extract": { input: path, region: text, t2t: toggle },
+    "call/small": { input: path, caller: { ...text, default: "bcftools" }, dry_run: toggle },
+  });
+  const targets = [
+    { id: "migrated-yfull", op: "reads/extract", selector: "ymt", tool: "yfull", inputParam: "region" },
+    {
+      id: "migrated-deepvariant",
+      op: "call/small",
+      selector: "deepvariant",
+      tool: "deepvariant",
+      inputParam: "caller",
+    },
+  ];
+  const jobs = targets.map(({ id, op, selector }) => ({
+    id,
+    op,
+    recipe_selector: selector,
+    status: "succeeded",
+    created: "2026-12-01T00:00:00Z",
+    result: { outputs: [] },
+  }));
+  await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  for (const job of jobs) await page.route(`**/v1/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+
+  for (const { id, op, selector, tool, inputParam } of targets) {
+    await page.goto(`${url}/next/jobs/${id}`);
+    const newRun = page.getByRole("link", { name: "Set up a new run", exact: true });
+    const savedResult = page.getByRole("link", { name: "Open saved tool result", exact: true });
+    await newRun.waitFor();
+    assert.equal(await newRun.getAttribute("href"), toolTaskHref(tool, { op }));
+    assert.equal(await savedResult.getAttribute("href"), toolTaskHref(tool, { op, receipt: id }));
+    await newRun.click();
+    const estimate = page.waitForRequest(
+      (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON()?.op === op
+    );
+    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+    assert.equal((await estimate).postDataJSON().params[inputParam], selector);
+  }
+});

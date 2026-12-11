@@ -104,6 +104,7 @@
       ...segments,
       tool: slug === defaultTool(task, segments) ? undefined : slug,
       op,
+      selector: op === requestedOp ? query.get("selector") : undefined,
       callers: matrix ? "several" : undefined,
     });
   }
