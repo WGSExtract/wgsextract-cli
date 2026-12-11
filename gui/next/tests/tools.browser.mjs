@@ -1055,6 +1055,8 @@ test(
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
     const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+    // Generating dFASTA now opens the guided page; converting dFASTA to gVCF still uses the full tool form.
+    const dfastaToolHref = toolTaskHref("diploid-consensus", { op: "raw/from-fasta" });
     for (const [href, expectedTools] of [
       [
         "/next/task/extract",
@@ -1074,7 +1076,7 @@ test(
       ["/next/task/align", [["Realign", "reference-genome"]]],
       ["/next/task/variants", [["Variant calling", "vcf"]]],
       ["/next/task/check", [["Detailed Coverage", "coverage"]]],
-      ["/next/task/dfasta", [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
+      [dfastaToolHref, [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
     ]) {
       await page.goto(`${url}${href}`);
       await parts.waitFor();
@@ -1095,7 +1097,7 @@ test(
     await fastqLink.waitFor();
     assert.equal(await fastqLink.locator("svg").count(), 0);
 
-    await page.goto(`${url}/next/task/dfasta`);
+    await page.goto(`${url}${dfastaToolHref}`);
     const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
     await activeIcon.waitFor();
     const iconState = await activeIcon.evaluate((svg) => {
