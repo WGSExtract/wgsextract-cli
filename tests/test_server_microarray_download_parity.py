@@ -2,12 +2,15 @@
 
 import gzip
 import json
+from contextvars import Context
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.htslib_helpers import needs_htslib, needs_tools, write_build_vcf, write_fasta
 from tests.server_helpers import _serve
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import microarray as microarray_command
 from wgsextract_cli.commands._microarray import outputs as microarray_outputs
 from wgsextract_cli.core import (
@@ -24,6 +27,21 @@ from wgsextract_cli.core.microarray.targets import (
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.server.http_api import Server
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _reuse_packaged_templates(
+    packaged_templates: Context, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Server.process_request_thread
+
+    def with_templates(self: Server, request: Any, client_address: Any) -> None:
+        packaged_templates.copy().run(original, self, request, client_address)
+
+    monkeypatch.setattr(Server, "process_request_thread", with_templates)
 
 
 @needs_tools("samtools")

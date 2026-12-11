@@ -400,12 +400,12 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
 
         # Annotation tools report scoped resource download targets and review via POST /downloads.
         for op, extra, expected_resource, expected_options in (
-            ("vcf/clinvar", {}, "clinvar", None),
-            ("vcf/revel", {}, "revel", None),
-            ("vcf/phylop", {}, "phylop", {"build": "hg38"}),
-            ("vcf/spliceai", {}, "spliceai", None),
-            ("vcf/gtex", {}, "gtex", None),
-            ("vcf/regulatory", {}, "regulatory", None),
+            ("annotate/clinvar", {}, "clinvar", None),
+            ("annotate/revel", {}, "revel", None),
+            ("annotate/phylop", {}, "phylop", {"build": "hg38"}),
+            ("annotate/spliceai", {}, "spliceai", None),
+            ("annotate/gtex", {}, "gtex", None),
+            ("annotate/regulatory", {}, "regulatory", None),
         ):
             status, body = client.request(
                 "POST",
@@ -438,7 +438,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
             "POST",
             "/estimate",
             {
-                "op": "vcf/clinvar",
+                "op": "annotate/clinvar",
                 "params": {"vcf_input": str(calls), "clinvar_file": str(custom)},
             },
         )
@@ -454,7 +454,7 @@ def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
                 "/downloads",
                 {
                     "kind": "analysis",
-                    "id": "vcf/clinvar",
+                    "id": "annotate/clinvar",
                     "options": {"vcf_input": str(calls)},
                 },
             )[0]

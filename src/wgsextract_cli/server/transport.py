@@ -71,7 +71,7 @@ ReadinessRepair = Literal[
     "reads/index",
     "reads/sort",
     "vcf/index",
-    "vcf/bgzf",
+    "vcf/compress",
     "vcf/sort",
     "ref/index",
     "ref/library-list",
@@ -336,10 +336,11 @@ class BrowseEntryRequired(TypedDict):
     root: str
     path: str
     name: str
-    kind: GenomeKind | Literal["directory"]
+    kind: GenomeKind | Literal["directory", "file"]
 
 
 class BrowseEntry(BrowseEntryRequired, total=False):
+    size_bytes: int
     file_version: LibraryVersion
     online_only: bool
 

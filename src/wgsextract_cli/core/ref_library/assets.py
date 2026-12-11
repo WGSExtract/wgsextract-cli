@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from fnmatch import fnmatch
@@ -86,6 +87,11 @@ class ReferenceProbe(NamedTuple):
 
     max_index_bytes: int | None = MAX_INDEX_BYTES
     max_entries: int = 256
+
+
+# Retry entry-limited searches with a complete listing (islice takes one more
+# than the bound), while still bounding metadata reads.
+DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
 
 
 class ReferenceProbeLimit(Exception):
@@ -193,10 +199,12 @@ def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     dict_path = Path(reference_dict_path(fasta))
     try:
         if dict_path.is_file():
-            text = dict_path.read_text(encoding="utf-8")
+            with online_only.reference_read(dict_path):
+                text = dict_path.read_text(encoding="utf-8")
         else:
-            cmd = ["samtools", "dict", fspath(fasta)]
-            text = run_command(cmd, capture_output=True).stdout
+            with online_only.reference_read(fasta):
+                cmd = ["samtools", "dict", fspath(fasta)]
+                text = run_command(cmd, capture_output=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return header_sequences(text) or None
@@ -389,6 +397,21 @@ def read_fai_lengths(
     return lengths
 
 
+def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+    """Files admission discloses and FASTA readers check, excluding aligner indexes."""
+    from .download_manifest import manifest_path
+
+    candidates = [
+        fasta,
+        Path(f"{fasta}.fai"),
+        Path(reference_dict_path(fasta)),
+        manifest_path(fasta),
+    ]
+    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+        candidates.append(Path(f"{fasta}.gzi"))
+    return tuple(candidates)
+
+
 def reference_files(fasta: PathInput) -> tuple[Path, ...]:
     """``fasta`` and the files made from it beside it that tools read: its
     indexes, sequence dictionary, aligner indexes and wgse-bwa's dense
@@ -409,11 +432,11 @@ def reference_files(fasta: PathInput) -> tuple[Path, ...]:
 
 
 def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
-    """Stop a server job before a tool reads ``fasta`` or one of its
-    ``reference_files`` that is online-only and wasn't among the files its
-    admission disclosed and the user approved: reading it would download it.
-    The CLI, which asks nobody, is unchanged."""
-    if not execution_context.current().server_job:
+    """Stop a tool before it reads an unapproved online-only FASTA or sidecar."""
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(reference_files(fasta))
+    if not context.server_job:
         return
     for path in reference_files(fasta):
         if execution_context.is_unapproved_online_only(path):

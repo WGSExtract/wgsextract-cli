@@ -17,7 +17,7 @@ ADMIXTURE allele frequencies at K=7 and K=12 (core/ancestry.py). Inputs:
   genotypes at the chip's markers that are reference sites, with known
   reverse-strand calls corrected and strand-ambiguous dosages omitted
   (_ancestry_microarray.py);
-- a diploid FASTA (.dfna.gz, `raw to-fasta`): its calls at the sites.
+- a diploid FASTA (.dfna.gz, `consensus dfasta`): its calls at the sites.
 
 ``--paint`` also paints each chromosome with local ancestry (_painting.py).
 It reads a BAM/CRAM or gVCF through the sample's diploid FASTA, made first

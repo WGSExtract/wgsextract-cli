@@ -9,7 +9,7 @@ where there is no SNV call. So unlike a variants-only VCF it tells hom-ref
 from unread at every reference site.
 
 Painting reads its genotypes from the sample's dFASTA: a BAM/CRAM goes BAM ->
-gVCF -> dFASTA and a gVCF goes gVCF -> dFASTA, by ``raw to-fasta``, and a
+gVCF -> dFASTA and a gVCF goes gVCF -> dFASTA, by ``consensus dfasta``, and a
 dFASTA already in the output folder or beside the input is reused, so the
 slow gVCF call happens once per sample. A BAM/CRAM too shallow for diploid
 calls doesn't take this route (admixture.py).
@@ -56,7 +56,7 @@ def dfasta_genotypes(
     build: str | None = None,
 ) -> Genotypes:
     """The sample's genotypes at the reference sites, from its dFASTA (which
-    needs its ``.fai``, and ``.gzi`` when bgzipped, as ``raw to-fasta``
+    needs its ``.fai``, and ``.gzi`` when bgzipped, as ``consensus dfasta``
     writes them)."""
     from .admixture import Genotypes
 
@@ -64,7 +64,7 @@ def dfasta_genotypes(
     if not lengths:
         raise WGSExtractError(
             f"{Path(path).name} has no .fai index beside it; index it with "
-            "'samtools faidx', or make it again with 'wgsextract raw to-fasta'."
+            "'samtools faidx', or make it again with 'wgsextract consensus dfasta'."
         )
     build = build or build_from_chr1_length(lengths) or ""
     if not build:
@@ -130,11 +130,14 @@ def dfasta_genotypes(
 
 def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> str:
     """The dFASTA of the BAM/CRAM or gVCF at ``path``: one already in
-    ``outdir`` or beside the input, else made with ``raw to-fasta`` (which
+    ``outdir`` or beside the input, else made with ``consensus dfasta`` (which
     calls a BAM/CRAM's gVCF first)."""
     from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api._specs.raw import RawToFastaParams
-    from wgsextract_cli.commands.raw_consensus import _strip_raw_suffixes, run_to_fasta
+    from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
+    from wgsextract_cli.commands.consensus.dfasta import (
+        _strip_raw_suffixes,
+        run_to_fasta,
+    )
 
     stem = _strip_raw_suffixes(path)
     for folder in dict.fromkeys((outdir, Path(path).parent)):
@@ -157,13 +160,13 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
     }
     # The nested run records into this command's result, which keeps the
     # dFASTA and gVCF it writes as outputs with their lineage; its metrics
-    # describe raw to-fasta, not ancestry, and would make a first run's
+    # describe consensus dfasta, not ancestry, and would make a first run's
     # manifest differ from a later one that reuses the file, so they are
     # dropped.
     result = current_result()
     metrics = dict(result.metrics)
     try:
-        run_to_fasta(with_config_defaults(RawToFastaParams(**given), keep=given))
+        run_to_fasta(with_config_defaults(ConsensusDfastaParams(**given), keep=given))
     finally:
         result.metrics.clear()
         result.add_metrics(**metrics)

@@ -47,7 +47,7 @@ def _yield_ref_companions(
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawToFastaParams(Params):
+class ConsensusDfastaParams(Params):
     """Build a coordinate-preserving diploid consensus multi-FASTA
     (``<stem>.dfna.gz`` + ``.fai``/``.gzi``, or ``<stem>.dfna`` with
     ``--no-compress``) from a gVCF or VCF and its matching reference FASTA.
@@ -62,11 +62,11 @@ class RawToFastaParams(Params):
 
     From a BAM/CRAM it first reuses or creates the sample's SNP, InDel and CNV
     gVCF in the output folder (``<stem>_snp.indel.cnv.g.vcf.gz``, as
-    ``vcf call --types snp,indel,cnv --reference-evidence gvcf --merge`` writes
+    ``call all --types snp,indel,cnv --reference-evidence gvcf --merge`` writes
     it), then converts that.
     """
 
-    COMMAND = "raw to-fasta"
+    COMMAND = "consensus dfasta"
 
     input: Path = input_param(
         "Input gVCF or VCF file (.g.vcf.gz, .vcf.gz, .bcf, or .vcf), or a "
@@ -154,13 +154,13 @@ class RawToFastaParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawFromFastaParams(Params):
+class ConsensusToGvcfParams(Params):
     """Convert a diploid consensus multi-FASTA (``.dfna`` or ``.dfna.gz``) back
     into a standard bgzipped and tabix-indexed gVCF (``<stem>.g.vcf.gz`` +
     ``.tbi``) using the matching reference genome FASTA.
     """
 
-    COMMAND = "raw from-fasta"
+    COMMAND = "consensus to-gvcf"
 
     input: Path = input_param(
         "Input diploid consensus FASTA file (.dfna, .dfna.gz, .fa, or .fa.gz)."

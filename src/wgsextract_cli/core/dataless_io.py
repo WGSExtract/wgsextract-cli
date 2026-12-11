@@ -17,8 +17,18 @@ _IOPOL_MATERIALIZE_DATALESS_FILES_ON = 2
 
 
 class OnlineOnlyError(UsageError):
-    def __init__(self, path: PathInput) -> None:
-        super().__init__(online_only_message(path))
+    def __init__(
+        self, path: PathInput, *other_paths: PathInput, approval_flag: str | None = None
+    ) -> None:
+        paths = (path, *other_paths)
+        message = " ".join(map(online_only_message, paths))
+        if approval_flag:
+            names = "\n".join(f"  {item}" for item in paths)
+            message += (
+                f" To approve a download for this run, use {approval_flag} PATH "
+                f"for each online-only file you allow:\n{names}"
+            )
+        super().__init__(message)
 
 
 @contextmanager

@@ -253,9 +253,9 @@ VARIANT_TITLES = {
     "vcf indel": ("InDels", "InDels called by bcftools (vcf indel)"),
     "vcf freebayes": ("FreeBayes", "Variants called by FreeBayes"),
     "vcf gatk": ("GATK", "Variants called by GATK HaplotypeCaller"),
-    "vcf annotate": ("Annotated", "Variants in the annotated VCF"),
-    "extract mito-vcf": ("mtDNA", "mtDNA variants (extract mito-vcf)"),
-    "extract ydna-vcf": ("Y-DNA", "Y-DNA variants (extract ydna-vcf)"),
+    "annotate custom": ("Annotated", "Variants in the annotated VCF"),
+    "call mt": ("mtDNA", "mtDNA variants (call mt)"),
+    "call y": ("Y-DNA", "Y-DNA variants (call y)"),
 }
 
 WARNING_COLUMNS = [

@@ -348,7 +348,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 complete and all(source.path != output.path for source in sources),
                 person_safe,
                 tuple(alignments) if person_safe else (),
-                job.op == "vcf/bgzf"
+                job.op == "vcf/compress"
                 and job.params.get("new_copy") is True
                 and isinstance(artifact, dict)
                 and record.get("role") == "bgzf_vcf",

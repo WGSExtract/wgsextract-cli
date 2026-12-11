@@ -432,7 +432,7 @@ def call_partitioned(
                     "-Oz",
                     "-o",
                     bounded,
-                    str(part / f"{name}.vcf.gz"),
+                    str(part / output.name),
                 ]
             )
             ensure_vcf_indexed(bounded)

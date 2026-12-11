@@ -153,7 +153,10 @@ def test_oom_in_call_variants_fails_fast_and_a_rerun_resumes_there(dv, monkeypat
 
     rerun(dv)
     assert dv.deepvariant.stages() == ["call_variants", "postprocess_variants"]
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(dv.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
 
     # A finished run is kept; only resource settings changed.
@@ -172,9 +175,14 @@ def test_a_relative_outdir_keeps_the_examples_of_a_skipped_make_examples(
     # call_variants fails if make_examples' shards are gone.
     rerun(dv, out="sub/../../out")
     assert dv.deepvariant.stages() == ["call_variants", "postprocess_variants"]
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(dv.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
     steps = json.loads(
-        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
+            encoding="utf-8"
+        )
     )["steps"]
     called = [Path(o["path"]).name for o in steps["call_variants"]["outputs"]]
     assert called and not [name for name in called if "make_examples" in name]
@@ -195,7 +203,10 @@ def test_a_rerun_waits_for_a_killed_runs_container(dv):
     dv.docker.set(ps_error="Cannot connect to the Docker daemon")
     rerun(dv)
     assert dv.deepvariant.stages() == STAGES
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(dv.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
 
 
 def test_interrupting_a_stage_stops_its_container(dv):
@@ -216,7 +227,7 @@ def test_killed_make_examples_keeps_finished_shards_only_for_the_same_run(dv):
     rerun(dv)
     (examples,) = dv.deepvariant.runs("parallel")
     assert examples["tasks"] == ["2", "3"]
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
 
     # Different settings start make_examples afresh, without the old shards.
     dv.deepvariant.fail("make_examples", task=2, write=False)
@@ -253,7 +264,7 @@ def test_truncated_or_changed_stage_outputs_and_inputs_are_redone(dv):
     rerun(dv)
     assert dv.deepvariant.stages() == STAGES
 
-    (dv.out / "deepvariant.vcf.gz").write_text("edited", encoding="utf-8")
+    (dv.out / "s_snp.indel.deepvariant.vcf.gz").write_text("edited", encoding="utf-8")
     rerun(dv)
     # The intermediates were removed after use, so every stage reruns.
     assert dv.deepvariant.stages() == STAGES

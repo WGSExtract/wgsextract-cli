@@ -6,10 +6,9 @@ import json
 import zipfile
 
 from tests.microarray_cli_helpers import cached_cli as cached_cli
-from tests.smoke_utils import run_cli
 
 
-def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path):
+def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_cli):
     # File 1: AncestryDNA 5-column male export reporting PAR explicitly as chr 25
     # and doubled homozygous calls on non-PAR X (23) and Y (24).
     ancestry = tmp_path / "male_ancestry.txt"
@@ -75,7 +74,7 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path):
         zf.writestr("male_23andme.txt", "\n".join(t23_lines) + "\n")
 
     outdir = tmp_path / "out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",

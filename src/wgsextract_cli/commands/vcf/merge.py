@@ -1,4 +1,4 @@
-"""``vcf merge``, and the merge ``vcf call --merge`` makes: one sample's VCFs
+"""``vcf merge``, and the merge ``call all --merge`` makes: one sample's VCFs
 from different callers or variant types joined into one, sorted by position."""
 
 from __future__ import annotations
@@ -142,7 +142,7 @@ def _refuse_mixed_builds(vcfs: list[str]) -> None:
                 raise UsageError(
                     f"{Path(vcf).name} names {name} {contig!r} and "
                     f"{Path(first_vcf).name} names it {name!r}: give one the "
-                    "reference's contig names (vcf prepare --ref) first."
+                    "reference's contig names (vcf repair --ref) first."
                 )
 
 
@@ -166,7 +166,7 @@ def run_vcf_merge(params: VcfMergeParams) -> None:
     for vcf in vcfs:
         if not vcf.lower().endswith(_BGZF_SUFFIXES):
             raise UsageError(
-                f"{Path(vcf).name} isn't a BGZF .vcf.gz: vcf bgzf recompresses it."
+                f"{Path(vcf).name} isn't a BGZF .vcf.gz: vcf compress recompresses it."
             )
     output = single_output_path(
         first, params.output, params.outdir, f"{input_stem(first)}_merged.vcf.gz"

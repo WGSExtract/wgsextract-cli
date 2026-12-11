@@ -292,7 +292,11 @@ def test_gpu_calling_runs_the_parabricks_caller_over_each_region(
         "--outdir", str(out), "-r", "chr1:1000-1100,chr1:2000-2100", *options,
     )  # fmt: skip
 
-    vcf = out / ("deepvariant.vcf.gz" if command == "deepvariant" else "gatk.vcf.gz")
+    vcf = out / (
+        "s_snp.indel.deepvariant.vcf.gz"
+        if command == "deepvariant"
+        else "s_snp.indel.gatk.vcf.gz"
+    )
     assert [(c[0], c[1]) for c in vcf_calls(vcf)] == [("chr1", "1000"), ("chr1", "2000")]  # fmt: skip
     ((tool, args),) = gpu.runs()
     assert tool == ("deepvariant" if command == "deepvariant" else "haplotypecaller")
@@ -315,7 +319,7 @@ def test_1654_parabricks_publishes_uppercase_calls(tmp_path, gpu, caller):
         "--outdir", str(out), "--threads", "1", "-r", "chr1:1000-1100",
     )  # fmt: skip
 
-    vcf = out / f"{caller}.vcf.gz"
+    vcf = out / f"s_snp.indel.{caller}.vcf.gz"
     ref = sample.calls[0][2]
     alt = "C" if ref != "C" else "G"
     assert (
@@ -348,7 +352,7 @@ def test_gpu_calling_reads_a_bed_region_from_its_own_folder(tmp_path, gpu, linke
         "--outdir", str(out), "-r", os.path.relpath(bed),
     )  # fmt: skip
 
-    calls = vcf_calls(out / "deepvariant.vcf.gz")
+    calls = vcf_calls(out / "s_snp.indel.deepvariant.vcf.gz")
     assert [(c[0], c[1]) for c in calls] == [("chr1", "1500"), ("chr1", "2200")]
 
 
@@ -446,7 +450,7 @@ def test_a_16_gb_gpu_runs_haplotypecaller_in_low_memory_mode(tmp_path, gpu):
         "vcf", "gatk", "--gpu", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(tmp_path / "out"), "-r", "chr1:1000-1100",
     )  # fmt: skip
-    assert (tmp_path / "out" / "gatk.vcf.gz").is_file()
+    assert (tmp_path / "out" / "s_snp.indel.gatk.vcf.gz").is_file()
     ((tool, args),) = gpu.runs()
     # contract: haplotypecaller's own low-memory option.
     assert tool == "haplotypecaller" and "--htvc-low-memory" in args
@@ -607,7 +611,7 @@ def test_gpu_deepvariant_writes_the_gvcf_in_the_same_run_863(tmp_path, gpu):
         ("chr1", "1000")
     ]
     gvcf = outputs[ROLE]
-    assert os.path.basename(gvcf.path) == "deepvariant.g.vcf.gz"
+    assert os.path.basename(gvcf.path) == "s_snp.indel.deepvariant.g.vcf.gz"
     assert outputs[INDEX_ROLE].path == gvcf.path + ".tbi"
     assert gvcf.metrics["engine"] == "parabricks-deepvariant"
     assert gvcf.metrics["region"] == "chr1:1000-1100"
@@ -620,6 +624,6 @@ def test_gpu_deepvariant_writes_the_gvcf_in_the_same_run_863(tmp_path, gpu):
         and not path.match(".wgse_publish-*.guard")
     )
     assert left == [
-        "deepvariant.g.vcf.gz", "deepvariant.g.vcf.gz.tbi",
-        "deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi",
+        "s_snp.indel.deepvariant.g.vcf.gz", "s_snp.indel.deepvariant.g.vcf.gz.tbi",
+        "s_snp.indel.deepvariant.vcf.gz", "s_snp.indel.deepvariant.vcf.gz.tbi",
     ]  # fmt: skip

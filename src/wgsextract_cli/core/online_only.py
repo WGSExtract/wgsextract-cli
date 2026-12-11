@@ -1,7 +1,8 @@
 """Keep offline planning and unapproved reads from recalling cloud placeholders."""
 
 import hashlib
-from collections.abc import Iterator
+import os
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -12,7 +13,15 @@ from .dataless_io import (
     with_dataless_materialization,
     without_dataless_materialization,
 )
-from .paths import PathInput, dataless_read_refused, is_cloud_offline_path
+from .paths import (
+    ONLINE_ONLY_APPROVAL_FLAG,
+    PathInput,
+    cloud_placeholders_supported,
+    dataless_read_refused,
+    is_cloud_offline,
+    is_cloud_offline_path,
+)
+from .utils import UsageError
 
 _LOCAL_READS_ONLY: ContextVar[bool] = ContextVar("local_reads_only", default=False)
 
@@ -35,28 +44,94 @@ def may_read(path: PathInput) -> bool:
     return not _LOCAL_READS_ONLY.get() or not is_cloud_offline_path(path)
 
 
+def guards_reference_reads() -> bool:
+    context = execution_context.current()
+    return context.cli_run or context.server_job
+
+
+def _ambiguous_reference_path(path: Path) -> UsageError:
+    return UsageError(
+        f"Reference paths must not contain '..' components: {path}. "
+        "Use a path to the intended file without '..'."
+    )
+
+
+def reference_approval_path(path: PathInput) -> Path:
+    """An explicit CLI approval must identify a path without parent components."""
+    absolute = Path(path).absolute()
+    if ".." in absolute.parts:
+        raise _ambiguous_reference_path(absolute)
+    return absolute
+
+
+def cli_reference_is_online_only(path: PathInput) -> bool:
+    """Reject ambiguous spellings only when a cloud approval could be needed."""
+    absolute = Path(path).absolute()
+    if ".." not in absolute.parts or not cloud_placeholders_supported():
+        return is_cloud_offline_path(absolute)
+    with without_dataless_materialization():
+        try:
+            info = absolute.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return False  # An absent optional sidecar cannot need approval.
+        except OSError as error:
+            raise _ambiguous_reference_path(absolute) from error
+    if is_cloud_offline(info):
+        raise _ambiguous_reference_path(absolute)
+    return False
+
+
+def refuse_cli_reference_reads(paths: Iterable[PathInput]) -> None:
+    """Report the exact paths that still need approval, once each."""
+    unapproved = {
+        execution_context.online_only_key(path): path
+        for path in (Path(candidate).absolute() for candidate in paths)
+        if cli_reference_is_online_only(path)
+        and not execution_context.has_online_only_approval(path)
+    }
+    if unapproved:
+        first, *rest = unapproved.values()
+        raise OnlineOnlyError(first, *rest, approval_flag=ONLINE_ONLY_APPROVAL_FLAG)
+
+
+def child_args() -> list[str]:
+    """Forward exact file approvals, not server-only unconfirmed references."""
+    return [
+        f"{ONLINE_ONLY_APPROVAL_FLAG}={path}"
+        for path in sorted(execution_context.current().approved_online_only)
+        if os.path.isabs(path)
+    ]
+
+
 @contextmanager
 def reference_read(path: PathInput) -> Iterator[None]:
-    """Guard reference content reads in server jobs and offline planning."""
+    """Guard reference content reads in CLI runs, server jobs and planning."""
+    planning = _LOCAL_READS_ONLY.get()
     context = execution_context.current()
-    if not _LOCAL_READS_ONLY.get():
-        if not context.server_job:
+    if context.cli_run:
+        path = Path(path).absolute()
+    if not planning:
+        if not (context.cli_run or context.server_job):
             yield
             return
-        if execution_context.online_only_key(path) in context.approved_online_only:
+        if execution_context.has_online_only_approval(path):
             with with_dataless_materialization():
                 yield
             return
+    flag = ONLINE_ONLY_APPROVAL_FLAG if context.cli_run and not planning else None
+    is_online_only = (
+        cli_reference_is_online_only if context.cli_run else is_cloud_offline_path
+    )
     with without_dataless_materialization():
-        if not may_read(path) or (
-            context.server_job and execution_context.is_unapproved_online_only(path)
-        ):
-            raise OnlineOnlyError(path)
+        if is_online_only(path):
+            raise OnlineOnlyError(path, approval_flag=flag)
         try:
             yield
         except OSError as error:
             if dataless_read_refused(error):
-                raise OnlineOnlyError(path) from error
+                if context.cli_run:
+                    reference_approval_path(path)
+                raise OnlineOnlyError(path, approval_flag=flag) from error
             raise
 
 

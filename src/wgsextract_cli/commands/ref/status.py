@@ -532,7 +532,7 @@ def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
     from wgsextract_cli.core.ybrowse import current_version
 
     root = Path(reflib, "ybrowse", build)
-    version = current_version(root)
+    version = current_version(root, guard_reads=True)
     if version and (root / version / "manifest.json").is_file():
         return {"installed": True, "file": str(root / version)}
     return {"installed": False, "file": ""}
@@ -542,7 +542,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
     from wgsextract_cli.core.vep_engines import configured_engine
 
     path = cache or str(Path(reflib, "vep"))
-    # The cache of the engine `vep run`, `verify` and `delete` would use.
+    # The cache of the engine `annotate vep`, `verify` and `delete` would use.
     engine = configured_engine([Path(path)], to_run=False)
     species = str(Path(engine.cache_root(Path(path)), "homo_sapiens"))
     states = {}

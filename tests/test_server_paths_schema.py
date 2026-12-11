@@ -216,7 +216,7 @@ def test_vcf_paths_cover_every_resource():
             "ann_vcf"} <= guarded  # fmt: skip
     assert {
         (op, field)
-        for op in ("vcf/filter", "vcf/table")
+        for op in ("vcf/filter", "vcf/export")
         for field in ("bed", "gene_file")
     } <= {(op, item.name) for op, item in _VCF_PATHS}
     # PR #452 review: <ref>/pharmcat is the pipeline's default folder.
@@ -237,7 +237,7 @@ def test_1290_gene_panel_checks_reference_index_path(tmp_path):
     except OSError:
         pytest.skip("can't create symlinks here")
     params = params_from_json(
-        find("vcf/table"),
+        find("vcf/export"),
         {"vcf_input": str(allowed / "sample.vcf"), "ref": str(ref), "genes": ["BRCA1"]},
     )
     with pytest.raises(RequestError, match="ref_index") as refused:
@@ -430,13 +430,13 @@ def test_typing_paths_cover_every_file():
     "value", ["D:evil.vcf", r"D:\evil.vcf", r"\\host\share\evil.vcf", r"sub\evil.vcf"]
 )
 def test_path_guard_covers_every_vep_path(field, value):
-    # #478: `vep run` became a server operation; every file or folder it
+    # #478: `annotate vep` became a server operation; every file or folder it
     # reads or writes must be inside an allowed folder.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     allowed = {"input": r"C:\data\a.vcf.gz", "outdir": r"C:\data"}
-    guard.check(params_from_json(find("vep/run"), allowed))
+    guard.check(params_from_json(find("annotate/vep"), allowed))
     with pytest.raises(RequestError) as refused:
-        guard.check(params_from_json(find("vep/run"), {**allowed, field: value}))
+        guard.check(params_from_json(find("annotate/vep"), {**allowed, field: value}))
     assert refused.value.code in ("usage", "path_not_allowed")
 
 
@@ -449,8 +449,8 @@ def test_vep_paths_cover_every_file():
 def test_caller_paths_cover_every_file():
     guarded = {(op, item.name) for op, item in _CALLER_PATHS}
     assert {("vcf/deepvariant", "checkpoint"), ("vcf/deepvariant", "region"),
-            ("vcf/clair3", "model"), ("vcf/sv", "tandem_repeats"),
-            *((f"vcf/{name}", f) for name in _CALLER_OPS
+            ("vcf/clair3", "model"), ("call/sv", "tandem_repeats"),
+            *((op, f) for op in _CALLER_OPS
               for f in ("input", "ref", "outdir"))} <= guarded  # fmt: skip
     # Region text and a bundled model's name aren't files, so they pass.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())

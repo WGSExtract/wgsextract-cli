@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
-from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
+from wgsextract_cli.api.vcf_specs.calling import CallAllParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
@@ -68,6 +68,7 @@ from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
+from .preflight_callers import CALLER_OPERATIONS
 from .preflight_dfasta import check_dfasta
 from .preflight_yfull import yfull_diagnostics
 from .reference_probe import (
@@ -87,42 +88,36 @@ from .repair_hints import (
 )
 from .transport import Diagnostic, RepairHint
 
-_CALLERS = frozenset(
-    f"vcf/{name}"
-    for name in (
-        "call",
-        "snp",
-        "indel",
-        "gatk",
-        "deepvariant",
-        "clair3",
-        "freebayes",
-        "sv",
-        "cnv",
-    )
-)
-_INDEX_IF_REGION = _CALLERS | {"reads/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
+_CALLERS = CALLER_OPERATIONS | {"call/all"}
+_INDEX_IF_REGION = _CALLERS | {
+    "reads/sort",
+    "bam/to-cram",
+    "bam/to-bam",
+    "annotate/vep",
+}
 _ALIGNMENT_INDEX = frozenset(
     {
         "info/coverage-sample",
         "extract/custom",
         "extract/y-mt-extract",
         "vcf/clair3",
-        "vcf/impute",
+        "call/impute",
     }
 )
-_VARIANT_INDEX = frozenset({"vcf/annotate", "vcf/merge", "vep/run"})
-_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "vep/run"}
+_VARIANT_INDEX = frozenset({"annotate/custom", "vcf/merge", "annotate/vep"})
+_COORDINATE = (
+    _ALIGNMENT_INDEX | _CALLERS | {"reads/index", "microarray", "annotate/vep"}
+)
 _REFERENCE = _CALLERS | {
     "bam/to-bam",
     "bam/to-cram",
     "microarray",
-    "vcf/annotate",
-    "vcf/impute",
-    "vep/run",
+    "annotate/custom",
+    "call/impute",
+    "annotate/vep",
 }
 _SAME_BUILD = frozenset(
-    {"vcf/merge", "vcf/trio", "vcf/annotate", "raw/compare", "raw/phase"}
+    {"vcf/merge", "vcf/trio", "annotate/custom", "raw/compare", "raw/phase"}
 )
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20
@@ -225,7 +220,9 @@ def check_inputs(
                             field,
                             "Input files declare incompatible reference builds or contig lengths.",
                             path=path,
-                            severity="warning" if name == "vcf/annotate" else "error",
+                            severity="warning"
+                            if name == "annotate/custom"
+                            else "error",
                         )
                     )
                 if build and name in _SAME_BUILD:
@@ -540,7 +537,7 @@ def _check_one(
             )
         )
     needs_reference = name in _REFERENCE and (
-        alignment or name in {"vcf/annotate", "vcf/impute", "vep/run"}
+        alignment or name in {"annotate/custom", "call/impute", "annotate/vep"}
     )
     analysis_reference = (
         name == "microarray"
@@ -662,7 +659,13 @@ def _index_diagnostics(
     *,
     plain_vcf: bool,
 ) -> list[Diagnostic]:
-    if name in {"reads/index", "reads/unindex", "vcf/unindex", "vcf/bgzf", "vcf/sort"}:
+    if name in {
+        "reads/index",
+        "reads/unindex",
+        "vcf/unindex",
+        "vcf/compress",
+        "vcf/sort",
+    }:
         return []
     alignment = kind in {"bam", "cram"}
     if kind == "vcf":
@@ -728,7 +731,7 @@ def _index_diagnostics(
             and bool(values.get("region") or values.get("gene"))
         )
     )
-    needed |= kind == "bcf" and name == "vep/run" and bool(values.get("region"))
+    needed |= kind == "bcf" and name == "annotate/vep" and bool(values.get("region"))
     offline_indexes = [
         Path(candidate)
         for candidate in index_paths(path, kind)
@@ -802,7 +805,7 @@ def _reference_diagnostics(
     alignment = kind in {"bam", "cram"}
     requested = (
         "hg38"
-        if name == "vcf/impute"
+        if name == "call/impute"
         else build_from_path(getattr(params, "vep_assembly", None) or "")
     )
     if build and requested and build != requested:
@@ -812,7 +815,9 @@ def _reference_diagnostics(
                 field,
                 "The input and the requested operation use different builds.",
                 path=path,
-                severity="warning" if name == "vep/run" and not alignment else "error",
+                severity="warning"
+                if name == "annotate/vep" and not alignment
+                else "error",
             )
         ]
     rows = []
@@ -830,7 +835,9 @@ def _reference_diagnostics(
     if (
         (kind == "bam" and name == "bam/to-bam")
         or (name == "reads/realign" and kind != "cram")
-        or (not alignment and name in {"vcf/annotate", "vep/run", "vcf/impute"})
+        or (
+            not alignment and name in {"annotate/custom", "annotate/vep", "call/impute"}
+        )
     ):
         return rows
     sequences = header_sequences(header) if alignment else []
@@ -866,7 +873,7 @@ def _reference_diagnostics(
             required
             or kind == "cram"
             or name in _CALLERS | {"bam/to-cram", "microarray"}
-            or (alignment and name == "vep/run")
+            or (alignment and name == "annotate/vep")
         ):
             if unconfirmed is not None:
                 message = (
@@ -1011,7 +1018,7 @@ def _reference_diagnostics(
         or reference_subset
         or name.replace("/", " ") in SUBSET_REFERENCE_COMMANDS
         or (
-            isinstance(params, VcfCallParams)
+            isinstance(params, CallAllParams)
             and set(call_types(params.types)) <= {"sv", "cnv"}
         )
     )

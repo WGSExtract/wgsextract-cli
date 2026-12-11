@@ -109,11 +109,11 @@ Tool versions are probed only when a document is emitted, and only for tools the
 run actually launched.
 
 `inputs` lists only the files the run reads. A command that reads one VCF
-(`vcf annotate`, `vcf clinvar` and the other annotators, `vcf filter`,
-`vcf table`, `vcf to-fasta`, `vcf trio`, `qc vcf`) records just that one, as
+(`annotate custom`, `annotate clinvar` and the other annotators, `vcf filter`,
+`vcf export`, `consensus apply`, `vcf trio`, `qc vcf`) records just that one, as
 `vcf_input` or `input` after the option that named it, even when both
 `--vcf-input` and `--input` are given; its `provenance.params` show the other
-as `null`. `vcf trio --proband` reads the proband (role `proband`) instead of either. `vcf phase`
+as `null`. `vcf trio --proband` reads the proband (role `proband`) instead of either. `call phase`
 reads both: its reads as `input` and its calls as `vcf_input`.
 
 `reads align` and `reads realign` report the effective lossless output profile
@@ -213,7 +213,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   identifier of this run. `root` is the first run of its workflow (this
   run's `id` when nothing started it). `parent` and `step` name the run
   that started this one as a step, or are `null`. `analyze` starts its
-  steps' commands as steps of itself, and `vcf chain-annotate` does the same
+  steps' commands as steps of itself, and `annotate chain` does the same
   for its annotators. A workflow lists its steps in `children`: `step`, the
   `run` and `command` that did the step's work, `status` (`ok`, `failed`,
   `cancelled`, or `reused` when the step journal skipped it), and the
@@ -223,7 +223,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   whose own failed manifest names this run as its `parent`; one whose
   command never started or left no result has `run: null`. A step
   interrupted by cancelling the run is `cancelled`, like the run.
-  `vcf chain-annotate` lists each annotator it ran or reused (`step` is
+  `annotate chain` lists each annotator it ran or reused (`step` is
   the annotation, such as `clinvar`), since their manifests are removed
   with the intermediates.
 - **`artifact`.** A BAM, CRAM, VCF or BCF in `inputs` or `outputs` has an
@@ -241,7 +241,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   | `index` | `path` and `state`: `ready`, `missing`, `stale` or `mismatched`; `null` for an uncompressed VCF. `stale`: older than the file and pointing at compressed blocks the file no longer has, as after the file was rewritten. An older index whose blocks are all in the file is `ready`, since downloads and copies often leave the index the older file. A CRAM index (`.crai`) isn't read: only its presence is checked. `mismatched`: another sequence dictionary, blocks that aren't the file's, or an unreadable index. Every index a reader may pick is checked (htslib picks a `.csi` before a `.bai` or `.tbi`), and the first unusable one is reported. |
   | `producer` | `run`, `root`, `command` and `step` of the run that wrote it. |
   | `sources` | The files it was made from: `path`, `role`, `fingerprint`, `producer` (run), `lifecycle` and `retained`. |
-  | `called_from` | For a VCF or BCF: the reads (as `sources` entries) wgsextract called it from, directly or through filters and annotations that kept its samples, so its sample columns are those reads' `@RG SM`. It names the reads only when its samples are among their `@RG SM` (for a CRAM, whose header isn't read, when no other VCF went into it). Empty when nothing vouches for that: an external VCF, one whose samples were renamed, or one another VCF without `called_from` and with the same samples went into (`vcf phase` of an external VCF, or an external VCF annotated from recorded calls). |
+  | `called_from` | For a VCF or BCF: the reads (as `sources` entries) wgsextract called it from, directly or through filters and annotations that kept its samples, so its sample columns are those reads' `@RG SM`. It names the reads only when its samples are among their `@RG SM` (for a CRAM, whose header isn't read, when no other VCF went into it). Empty when nothing vouches for that: an external VCF, one whose samples were renamed, or one another VCF without `called_from` and with the same samples went into (`call phase` of an external VCF, or an external VCF annotated from recorded calls). |
 
   The facts come from the file itself: its header (read without running a
   tool; a CRAM's header isn't read, so its assembly and samples are
@@ -252,7 +252,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
   it may use, and so do the steps it starts. A copied, edited or third-party
   file is `external`, and nothing about its history is assumed. An output's
   `sources` are the run's BAM/CRAM/VCF/BCF inputs, unless the command names
-  them. `vcf call --merge` names the reads and its per-type VCFs, which it
+  them. `call all --merge` names the reads and its per-type VCFs, which it
   deletes after merging. They stay in `sources` with `lifecycle: temp` and `retained:
   false`, and they are not listed in `outputs`. `analyze`'s findings name
   only the VCF they were found in.
@@ -261,7 +261,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 
   | Code | Raised by | Problem |
   | --- | --- | --- |
-  | `assembly_mismatch` | BAM/CRAM variant callers (`vcf snp`, `vcf indel`, `vcf call`, ...), `analyze comprehensive` | The input is on another genome build than the reference or the other inputs. |
+  | `assembly_mismatch` | BAM/CRAM variant callers (`vcf snp`, `vcf indel`, `call all`, ...), `analyze comprehensive` | The input is on another genome build than the reference or the other inputs. |
   | `reference_mismatch` | the same | Same build, but the contig names, lengths or MD5s differ from the reference. |
   | `index_stale`, `index_mismatch` | the same | The BAM/CRAM index is `stale` or `mismatched`. A `mismatched` VCF index is refused too. A missing or older VCF index is rebuilt, as before. |
   | `index_missing` | BAM/CRAM variant callers with `--region` | The region is read through the index. Calling the whole file still streams an unindexed BAM. |
@@ -291,34 +291,34 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `dense_suffix_array_unused` | `reads align`, `reads realign` asked to use the dense suffix-array file; `ref dense-sa` | It wasn't used (`reason`: `other_aligner` with the `aligner` that ran, `missing`, `unusable`, `wgse_bwa_too_old` or `no_wgse_bwa`; `path`, `version`); the alignment ran without it, with the same records. |
 | `native_aligner_unusable` | `reads align`, `reads realign` on Apple Silicon | A `wgse-bwa`, `wgse-bwa-mem2`, `wgse-bwa-mem3` or `wgse-minimap2` on `PATH` failed its `capabilities --json` check or is too old (`binary`, `path`, `aligner`); `aligner` ran instead. |
 | `bwa_mem3_fast` | `reads align`, `reads realign` with `--fast` | bwa-mem3's speed preset aligned the reads (`aligner`: the binary), so the alignments differ from BWA's (on 5M HG002 pairs, 3.5% of primary records were placed differently). |
-| `short_read_phasing`, `no_variants_phased` | `vcf phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
-| `high_depth_imputation` | `vcf impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
-| `rare_imputed_not_listed` | `vcf clinvar`, `vcf gnomad --max-af`, `analyze` | Imputed alleles rarer than 1% in the panel (`count`) were left out of the findings. |
-| `imputed_vcf` | `qc vcf`, `microarray` | The VCF was written by `vcf impute` (`tool`, `panel`): its genotypes are predicted from a reference panel, not read from the sample. `microarray` exports its `ImpLowConf` genotypes as no-calls. |
+| `short_read_phasing`, `no_variants_phased` | `call phase` | The reads are not Nanopore or PacBio (`platform`), so read-backed phasing links few variants; or no heterozygous variant (`heterozygous_variants`) was phased. |
+| `high_depth_imputation` | `call impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
+| `rare_imputed_not_listed` | `annotate clinvar`, `annotate gnomad --max-af`, `analyze` | Imputed alleles rarer than 1% in the panel (`count`) were left out of the findings. |
+| `imputed_vcf` | `qc vcf`, `microarray` | The VCF was written by `call impute` (`tool`, `panel`): its genotypes are predicted from a reference panel, not read from the sample. `microarray` exports its `ImpLowConf` genotypes as no-calls. |
 | `parabricks_low_memory` | `reads align`/`reads realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
 | `parabricks_host_memory` | `--gpu` commands | Less RAM is available than the Parabricks tool needs for a whole genome, though the computer has its minimum (`tool`, `needed_gib`, `available_gib`); the run continues and may be killed partway. |
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
-| `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `vcf chain-annotate` still writes an indexed, header-only VCF. |
-| `low_confidence_findings` | `vcf clinvar`, `vcf gnomad --max-af`, `health pgx`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
+| `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `annotate chain` still writes an indexed, header-only VCF. |
+| `low_confidence_findings` | `annotate clinvar`, `annotate gnomad --max-af`, `health pgx`, `analyze` | Some reported calls are low confidence (`count`, `total`, `output`, top `reasons`); see [variant-confidence.md](variant-confidence.md). |
 | `alignment_sample_unverified` | `health pgx --alignment` | The BAM/CRAM has no read-group sample names to compare with the VCF. Confirm the files are from the same sample. |
-| `unconfirmed_clinical_findings` | `vcf clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
+| `unconfirmed_clinical_findings` | `annotate clinvar`, `analyze` | The sample carries ClinVar pathogenic/likely pathogenic calls (`count`): a technical screen to confirm with an accredited laboratory, not a diagnosis. |
 | `confidence_first_sample_only` | older confidence runs | A multi-sample VCF was judged by its first sample (`sample`). Current runs require a selected sample. |
 | `sample_female` | Y extraction | Female sample; Y outputs will be empty or noise. |
-| `ybrowse_reference_n_sites_excluded` | `extract ydna-vcf --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
+| `ybrowse_reference_n_sites_excluded` | `call y --ybrowse` | The reference chrY is N at some yBrowse sites (the PARs in hs38 and the GRCh38 no-alt analysis set), so they were not called (`sites`, `contig`). The `ybrowse_excluded_reference_n_sites` metric and the VCF header's `##ybrowse_excluded_reference_N_sites` give the count. |
 | `sex_check_skipped` | Y extraction | The female-sample check couldn't run to completion (for example, the alignment lacks supported GRCh37/38 contigs or the CRAM reference couldn't be read). Declare the sex with `sample set --sex`, or pass `--ref` if a CRAM reference is missing. |
 | `build_unknown`, `build_unsupported` | personal report, Y haplogroup | The reference build is unknown or unsupported by the tool. |
 | `chip_ambiguous` | `info chip` | Two catalogued revisions match equally well. |
 | `gaps_not_excluded` | `vcf filter --exclude-near-gaps` | The reference or its gap table was not found, so variants near gaps were kept. |
-| `panel_contigs_not_in_vcf` | `vcf filter` and `vcf table` panel selection | Panel intervals on contigs absent from the VCF were omitted. |
-| `bed_contigs_not_in_vcf` | `vcf chain-annotate --bed` | BED intervals on contigs absent from the VCF were omitted (`contigs`, `path`). |
+| `panel_contigs_not_in_vcf` | `vcf filter` and `vcf export` panel selection | Panel intervals on contigs absent from the VCF were omitted. |
+| `bed_contigs_not_in_vcf` | `annotate chain --bed` | BED intervals on contigs absent from the VCF were omitted (`contigs`, `path`). |
 | `gvcf_reference_missing`, `inconclusive_parent_genotypes` | `vcf trio` | A gVCF trio has no `--ref`, so reference blocks count only where they start at a variant; missing, partial or unassessed parental genotypes prevent inheritance classification. Inconclusive candidates are written separately (`count`, `mode`) and included in the personal report's overview warnings. |
-| `no_indel_scores` | `vcf cadd` | The CADD indel file is missing, so indels are not scored. |
-| `contigs_skipped` | `vcf to-fasta` | VCF contigs absent from the reference were left out (`count`). |
+| `no_indel_scores` | `annotate cadd` | The CADD indel file is missing, so indels are not scored. |
+| `contigs_skipped` | `consensus apply` | VCF contigs absent from the reference were left out (`count`). |
 | `mt_reference_unconfirmed` | `lineage mt` | Nothing confirms the chrM is the rCRS whose positions Haplogrep classifies: no rCRS header MD5, a reference chrM that isn't a recognisable rCRS, or VCF REF alleles that CHM13's rotated chrM fits too. CHM13's own chrM is mapped onto the rCRS instead (`details.mt_reference`). |
 | `mt_haplogroup_skipped` | `analyze comprehensive` | `lineage mt` would refuse the alignment's chrM (hg19's Yoruba, another rotation of the rCRS, or a CHM13 header without CHM13's chrM in the reference); the analysis went on without an mtDNA haplogroup. |
 | `y_haplogroup_failed` | `analyze comprehensive` | `lineage y` failed (often too few chrY reads); the analysis went on without it, and a rerun retries it. |
-| `annotation_skipped`, `annotation_failed` | `vcf chain-annotate`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
-| `stale_gtex_sidecar` | `vcf chain-annotate` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
+| `annotation_skipped`, `annotation_failed` | `annotate chain`, `analyze` | One annotation was skipped (`annotation`, `reason`) or failed. |
+| `stale_gtex_sidecar` | `annotate chain` | The existing GTEx sidecar at `path` was kept because the chain could not verify it for safe removal. It is not an output of this run. |
 | `read_groups_mixed`, `read_group_conflict` | `bam unalign`, `reads merge` | Read groups differ in a way that loses or merges information. |
 | `read_group_renamed` | `reads merge` | Runs with identical `@RG` lines that name no run (`PU`, ONT `runid=`) keep separate read groups; the later ones get suffixed IDs (`read_groups`). |
 | `read_name_collision`, `sample_name_assumed` | `reads merge` | Different reads in two runs share names (`inputs`), so name-based tools may pair them; no input names its sample, so `SM` is the output name (`sample`). |
@@ -357,7 +357,7 @@ as generic warnings.
 
 How refusals are classified:
 
-- **Your option choice is unsupported → 2.** Conflicting flags (`vcf sv
+- **Your option choice is unsupported → 2.** Conflicting flags (`call sv
   --pacbio --ont`, `reads align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
   --scatter --gpu`, a `--batch-size` that is not positive), aligner, preset
   and platform combinations that `reads align` and `reads realign` refuse (`--preset` with
@@ -365,7 +365,7 @@ How refusals are classified:
   `bwa-mem2`, PacBio CLR/subreads or a minimap2 preset Parabricks lacks, pbmm2
   with a temporary directory), `vcf deepvariant --gpu` with `--checkpoint` or
   a model Parabricks lacks, conflicting DeepVariant model selectors, a Clair3
-  `--model` for another platform, a malformed `vcf sv --region`, `reads merge`
+  `--model` for another platform, a malformed `call sv --region`, `reads merge`
   with fewer than two distinct inputs or an `--output` extension that
   contradicts `--cram`, `bam to-ubam` without exactly one of `--input` and
   `--r1`, `methylation --combine-strands` with a non-CpG context, `sign verify
@@ -380,7 +380,7 @@ How refusals are classified:
   fixes the run.
 - **The command or input is unsupported here → 1.** A command with no native
   build on this platform (for example `vep`, `health` typing commands, `vcf deepvariant` or
-  `vcf sv` on Windows), or an input that needs one (Ultima reads needing
+  `call sv` on Windows), or an input that needs one (Ultima reads needing
   GATK, or `vcf deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
 - **A required tool is missing → 3.** This includes `deps check` when a
@@ -469,7 +469,7 @@ Other commands' metrics:
   `reads merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
   the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
   its `read_groups`.
-- Y extractions (`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract`,
+- Y extractions (`extract ydna-bam`, `call y`, `extract y-mt-extract`,
   `extract region --target y|ymt`) record each scope-based output's `y_scope`
   and its comma-separated `contigs`; `details` holds `y_scope` and `contigs`,
   one row per considered contig (`name`, `length`, `role`, `included`,
@@ -493,7 +493,7 @@ Other commands' metrics:
   combined CYP2D6+CYP2D7 copy number; one diplotype per HLA gene, flagged repeats, SMN1/SMN2 copy numbers with
   `sma_carrier` and `sma_affected`); `repair` the records read and
   repaired.
-- `vcf prepare` records `records_in`, `records_out`, the input's
+- `vcf repair` records `records_in`, `records_out`, the input's
   compression and index state and the number of `repairs`, with one
   `vcf_prepare_*` warning per repair
   ([variants.md](variants.md#preparing-a-vcf-from-a-provider)).

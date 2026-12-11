@@ -120,7 +120,7 @@ export function canMakeDfasta(file: GenomeFile) {
     !file.compressed_copy_id &&
     !fileIssue(file) &&
     !referenceIssue(file) &&
-    compatibleFile(file, "raw/to-fasta", "input")
+    compatibleFile(file, "consensus/dfasta", "input")
   );
 }
 

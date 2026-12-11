@@ -147,7 +147,7 @@ LOW_REASONS = {
     "reference_overlap": "conflicting records overlap the reference span",
     "reference_gap": "the whole reference span is not covered",
     "reference_metrics_unknown": "reference depth or genotype quality is unknown",
-    "imputed": "the genotype was imputed from a reference panel (`vcf impute`), "
+    "imputed": "the genotype was imputed from a reference panel (`call impute`), "
     "not read from the sample",
 }
 MODERATE_REASONS = {

@@ -87,7 +87,7 @@ def clinvar_sample(source: Source) -> str | None:
 
 
 def clinvar_source(ctx: _Context) -> Source | None:
-    matches = _command_or_role("vcf clinvar", "clinvar_pathogenic")
+    matches = _command_or_role("annotate clinvar", "clinvar_pathogenic")
     return ctx.latest_vcf(
         lambda candidate: (
             matches(candidate) and not candidate.metrics.get("annotation_only")
@@ -107,12 +107,12 @@ def _clinvar(ctx: _Context) -> ReportClinvarDocument:
     }
     section["title"] = SECTIONS["clinvar"].format(gene_list=described["name"])
     if source is None or source.status != "ok":
-        command = ctx.command_for("vcf clinvar", ctx.vcf, "vcf.gz")
+        command = ctx.command_for("annotate clinvar", ctx.vcf, "vcf.gz")
         if ctx.vcf is None and ctx.alignment:
             command = (
                 f"{ctx.command_for('vcf snp', ctx.alignment, 'cram')}, then {command}"
             )
-        _missing(section, "ClinVar annotation (vcf clinvar)", command)
+        _missing(section, "ClinVar annotation (annotate clinvar)", command)
         return section
     vcf = source.output("clinvar_pathogenic")
     # The evidence VCF's own header, else the current facts of the VCF it read
@@ -257,7 +257,7 @@ def _clinvar(ctx: _Context) -> ReportClinvarDocument:
                 message="The run's confidence table is missing, and its "
                 "manifest lists only some calls: gene counts may be incomplete, "
                 "and only a biallelic status (which more calls can't change) is "
-                "given. Rerun vcf clinvar.",
+                "given. Rerun annotate clinvar.",
             )
         )
     section["build"] = build
@@ -315,7 +315,7 @@ def _clinvar(ctx: _Context) -> ReportClinvarDocument:
                 code="gene_annotation_missing",
                 message=f"{unplaced} call{'s' * (unplaced != 1)} have no ClinVar "
                 "GENEINFO and the gene list has no spans to place them by; rerun "
-                "vcf clinvar with a current ClinVar file, or use a list with "
+                "annotate clinvar with a current ClinVar file, or use a list with "
                 "spans. See the full table.",
             )
         )

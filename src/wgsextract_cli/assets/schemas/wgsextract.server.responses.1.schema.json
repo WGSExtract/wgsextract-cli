@@ -231,7 +231,7 @@
             "reads/index",
             "reads/sort",
             "vcf/index",
-            "vcf/bgzf",
+            "vcf/compress",
             "vcf/sort",
             "ref/index",
             "ref/library-list",
@@ -269,7 +269,7 @@
             "reads/index",
             "reads/sort",
             "vcf/index",
-            "vcf/bgzf",
+            "vcf/compress",
             "vcf/sort",
             "ref/index",
             "ref/library-list",
@@ -325,7 +325,7 @@
             "reads/index",
             "reads/sort",
             "vcf/index",
-            "vcf/bgzf",
+            "vcf/compress",
             "vcf/sort",
             "ref/index",
             "ref/library-list",
@@ -1171,9 +1171,15 @@
               ]
             },
             {
-              "const": "directory"
+              "enum": [
+                "directory",
+                "file"
+              ]
             }
           ]
+        },
+        "size_bytes": {
+          "type": "integer"
         },
         "file_version": {
           "type": "string",
@@ -2136,7 +2142,7 @@
             "reads/index",
             "reads/sort",
             "vcf/index",
-            "vcf/bgzf",
+            "vcf/compress",
             "vcf/sort",
             "ref/index",
             "ref/library-list",

@@ -40,6 +40,7 @@ from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core import (
     containers,
+    dataless_io,
     native_deepvariant,
     parabricks,
 )
@@ -55,6 +56,7 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_confidence import Thresholds
 
+HOST_PLATFORM = sys.platform
 # Found before a test replaces PATH.
 CORE_TOOLS = {tool: shutil.which(tool) for tool in ("samtools", "bcftools", "tabix")}
 STAGES = ["make_examples", "call_variants", "postprocess_variants"]
@@ -125,6 +127,8 @@ def arm64(dv, monkeypatch):
 def apple(dv, monkeypatch):
     """An Apple Silicon Mac: Docker Desktop's Linux VM is aarch64, and only
     Google's amd64 image is pulled."""
+    # The backend is simulated; filesystem reads use the real host's I/O policy.
+    monkeypatch.setattr(dataless_io, "sys", SimpleNamespace(platform=HOST_PLATFORM))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(deepvariant.platform, "machine", lambda: "arm64")
     dv.docker.set(arch="aarch64")
@@ -148,7 +152,7 @@ def test_963_par_free_haploid_calls_do_not_pass_an_empty_par_bed(dv, contig, bou
     call(dv, *(["--region", contig] if bounded else []))
     calls = [
         (*row[:-1], row[-1].replace("|", "/"))
-        for row in vcf_calls(dv.out / "deepvariant.vcf.gz")
+        for row in vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz")
     ]
     assert calls == dv.sample.calls
     plan = dv.deepvariant.runs("run_deepvariant")[-1]["opts"]
@@ -287,8 +291,11 @@ def test_the_image_calls_reads_from_folders_it_mounts(dv):
         dv, "--model-type", "WES", "--checkpoint", str(model), "-r", "chr1", reads=reads
     )
 
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
+    assert visible(dv.out) == [
+        "s_snp.indel.deepvariant.vcf.gz",
+        "s_snp.indel.deepvariant.vcf.gz.tbi",
+    ]
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
     flags = dv_flags(dv)
     # contract: the chosen model, checkpoint, region and one shard per thread.
@@ -304,7 +311,7 @@ def test_local_run_deepvariant_runs_without_docker_our_python_or_stdin(
     monkeypatch.setenv("PYTHONPATH", str(dv.tmp / "our-site-packages"))
     clear_tool_caches()
     call(dv)
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
     assert dv.docker.runs() == []
     assert dv.deepvariant.stages() == STAGES
     assert "regions" not in dv_flags(dv)
@@ -540,7 +547,9 @@ def pinned_ultima_gpu(dv):
 
 def recorded_images(dv):
     journal = json.loads(
-        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
+            encoding="utf-8"
+        )
     )
     return {
         name: record["params"]["image"]
@@ -555,7 +564,7 @@ OTHER_DIGEST = "sha256:" + "b" * 64
 def as_v085_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 wrote it: the pinned image with
     Docker's image ID appended (#597), keyed as StepJournal keys its records."""
-    path = dv.out / "deepvariant.vcf.gz.steps.json"
+    path = dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json"
     journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         if "image" not in record.get("params", {}):
@@ -590,7 +599,9 @@ CPU_DIGEST = "google/deepvariant@sha256:" + "d" * 64
 
 def recorded_params(dv):
     journal = json.loads(
-        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+        (dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json").read_text(
+            encoding="utf-8"
+        )
     )
     return [
         {k: v for k, v in record["params"].items() if k.startswith("image")}
@@ -602,7 +613,7 @@ def recorded_params(dv):
 def as_pre601_journal(dv, image_id):
     """Rewrite the run's journal as v0.8.5 to #601 wrote it for a tag: the tag
     with Docker's image ID appended, keyed as StepJournal keys its records."""
-    path = dv.out / "deepvariant.vcf.gz.steps.json"
+    path = dv.out / "s_snp.indel.deepvariant.vcf.gz.steps.json"
     journal = json.loads(path.read_text(encoding="utf-8"))
     for name, record in journal["steps"].items():
         params = record.get("params", {})

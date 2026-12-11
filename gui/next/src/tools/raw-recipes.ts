@@ -2,7 +2,7 @@ import { choice, segments, type Recipe } from "./recipe-types.ts";
 import { html, recipe, region } from "./recipe-shared.ts";
 
 export const rawRecipes = {
-  "raw/to-fasta": recipe(
+  "consensus/dfasta": recipe(
     "next.data.run.raw-to-fasta.action",
     "next.data.run.raw-to-fasta.output",
     "next.data.run.raw-to-fasta.lesson",
@@ -11,7 +11,7 @@ export const rawRecipes = {
     "sample",
     "compress"
   ),
-  "raw/from-fasta": recipe(
+  "consensus/to-gvcf": recipe(
     "next.data.run.raw-from-fasta.action",
     "next.data.run.raw-from-fasta.output",
     "next.data.run.raw-from-fasta.lesson",

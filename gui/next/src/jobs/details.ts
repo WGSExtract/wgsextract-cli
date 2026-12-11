@@ -14,7 +14,7 @@ const taskNames: Record<string, () => string> = {
   microarray: () => text.makeDna,
   "reads/sort": () => message("next.jobs.task.sort"),
   "reads/index": () => message("next.jobs.task.index"),
-  "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
+  "vcf/compress": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "vcf/sort": () => message("next.data.catalog.sort-vcf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
   "example-genome/download": () => message("next.jobs.task.downloadExample"),

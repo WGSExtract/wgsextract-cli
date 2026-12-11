@@ -126,7 +126,7 @@ def test_691_calling_profile_reaches_deepvariant_without_a_compatibility_copy(dv
     (examples,) = dv.deepvariant.runs("make_examples")
     assert Path(examples["reads"]).resolve() == output.resolve()
     assert examples["cram_version"] == [3, 0]
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "calling_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
 
 
@@ -150,7 +150,10 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     assert (Path(examples["reads"]).name == "reads.cram") == staged
     assert examples["names"] == read_names(sample.bam, sample.ref)
     assert caplog.text.count("Transcoding CRAM") == staged
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == sample.calls
+    assert (
+        vcf_calls(dv.out / f"{Path(alignment).stem}_snp.indel.deepvariant.vcf.gz")
+        == sample.calls
+    )
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
     assert Path(alignment).read_bytes() == before
 
@@ -159,7 +162,13 @@ def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv):
     dv.deepvariant.enable_cram31()
     cram = as_cram(dv.sample, "3.1")
     call(dv, "--reference-evidence", "gvcf", reads=cram)
-    paths = [dv.out / name for name in ("deepvariant.vcf.gz", deepvariant.GVCF_NAME)]
+    paths = [
+        dv.out / name
+        for name in (
+            "v3.1_snp.indel.deepvariant.vcf.gz",
+            "v3.1_snp.indel.deepvariant.g.vcf.gz",
+        )
+    ]
     staged_bodies = [vcf_body(path) for path in paths]
 
     dv.deepvariant.clear()
@@ -205,7 +214,7 @@ def test_1125_switching_cram31_mode_does_not_resume_incompatible_examples(
     rerun(dv, *second, reads=cram)
     (examples,) = dv.deepvariant.runs("make_examples")
     assert Path(examples["reads"]) == (staged_copy if start_direct else Path(cram))
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+    assert vcf_calls(dv.out / "v3.1_snp.indel.deepvariant.vcf.gz") == dv.sample.calls
 
 
 @pytest.mark.parametrize(
@@ -318,7 +327,7 @@ def test_a_relative_region_bed_in_its_own_folder_reaches_the_image(dv, monkeypat
     (dv.tmp / "targets" / "panel.bed").write_text("chr1\t899\t1100\n", encoding="utf-8")
     monkeypatch.chdir(dv.tmp / "targets")
     call(dv, "-r", "panel.bed")
-    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls[:1]
+    assert vcf_calls(dv.out / "s_snp.indel.deepvariant.vcf.gz") == dv.sample.calls[:1]
     assert dv_flags(dv)["regions"] == str(dv.tmp / "targets" / "panel.bed")
 
 
@@ -448,4 +457,7 @@ def test_staged_reads_are_kept_for_a_rerun_and_removed_after_success(
         assert examples["reads"] == str(staged)
     assert not staged.parent.parent.exists()
     assert Path(cram).read_bytes() == before
-    assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
+    assert visible(dv.out) == [
+        "v3.1_snp.indel.deepvariant.vcf.gz",
+        "v3.1_snp.indel.deepvariant.vcf.gz.tbi",
+    ]

@@ -196,8 +196,10 @@ def _run_core_benchmark_analysis_steps(
             )
         )
 
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
+
     snp_dir = steps_dir / "vcf-snp"
-    snp_vcf = snp_dir / "snps.vcf.gz"
+    snp_vcf = snp_dir / vcf_output_name(analysis_bam, "snp")
     snp_cmd = [
         "vcf",
         "snp",
@@ -248,8 +250,8 @@ def _run_core_benchmark_analysis_steps(
             output_dir=indel_dir,
             logs_dir=logs_dir,
             expected_outputs=[
-                indel_dir / "indels.vcf.gz",
-                indel_dir / "indels.vcf.gz.tbi",
+                indel_dir / vcf_output_name(analysis_bam, "indel"),
+                indel_dir / f"{vcf_output_name(analysis_bam, 'indel')}.tbi",
             ],
         )
     )
@@ -288,11 +290,7 @@ def _run_core_benchmark_analysis_steps(
     )
 
     qc_dir = steps_dir / "vcf-qc"
-    qc_vcf = (
-        real_dataset.vcf
-        if real_dataset and real_dataset.vcf
-        else snp_dir / "snps.vcf.gz"
-    )
+    qc_vcf = real_dataset.vcf if real_dataset and real_dataset.vcf else snp_vcf
     record(
         _run_cli_step(
             job,

@@ -196,7 +196,7 @@ class InfoGeneParams(Params):
     )
     vcf_input: Path | None = param(
         None,
-        help="The sample's VCF (annotated with vep run, vcf clinvar, vcf gnomad "
+        help="The sample's VCF (annotated with annotate vep, annotate clinvar, annotate gnomad "
         "and health acmg for those columns) whose variants in the gene to list.",
         flags=("--vcf-input",),
         path="file",

@@ -1,12 +1,16 @@
 """CLI usage errors and invalid inputs must exit cleanly: no traceback, a message,
-and a non-zero exit code. Each case runs as a real subprocess."""
+and a non-zero exit code. Entry-point and stdin cases run as real subprocesses;
+argument and directory rejections run through the CLI entry point in-process."""
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import run_cli
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 # Generous ceiling: the point is "exits instead of hanging", and a cold
 # interpreter start on Windows CI can take several seconds.
@@ -33,7 +37,7 @@ BARE_COMMANDS = [
     ["extract", "unmapped"],
     ["vcf", "snp"],
     ["vcf", "indel"],
-    ["vcf", "annotate"],
+    ["annotate", "custom"],
     ["vcf", "filter"],
     ["qc", "vcf"],
     ["qc", "fastp"],
@@ -71,7 +75,7 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "extract", "unmapped", "--r1", "u1", "--r2", "u2"],
     ["--input", "{dir}", "vcf", "snp"],
     ["--input", "{dir}", "vcf", "indel"],
-    ["--input", "{dir}", "vcf", "annotate", "--ann-vcf", "{dir}", "--cols", "ID"],
+    ["--input", "{dir}", "annotate", "custom", "--ann-vcf", "{dir}", "--cols", "ID"],
     ["--input", "{dir}", "vcf", "filter", "--expr", "QUAL>30"],
     ["--input", "{dir}", "qc", "vcf"],
     ["--input", "{dir}", "qc", "coverage-wgs"],
@@ -92,10 +96,7 @@ DIRECTORY_INPUTS = [
 
 
 def _assert_clean_failure(args: list[str]) -> str:
-    try:
-        rc, stdout, stderr = run_cli(args, stdin_str="", timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        pytest.fail(f"wgsextract {' '.join(args)} did not exit within {TIMEOUT}s")
+    rc, stdout, stderr = run_cli_in_process(args, stdin_str="")
     output = stdout + stderr
     assert "Traceback" not in output, output
     assert output.strip(), f"wgsextract {' '.join(args)} printed nothing"

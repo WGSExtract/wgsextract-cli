@@ -13,6 +13,7 @@ from typing import NamedTuple as NamedTuple
 
 import pytest as pytest
 
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.disk_volumes import GIB as GIB
 from tests.disk_volumes import Volumes as Volumes
 from tests.fakes.parabricks import FakeParabricks as FakeParabricks
@@ -20,6 +21,12 @@ from tests.htslib_helpers import needs_tools as needs_tools
 from tests.htslib_helpers import sam_to_bam as sam_to_bam
 from tests.htslib_helpers import write_fasta as write_fasta
 from tests.prepared_data import sparse_truncate as sparse_truncate
+from tests.server_helpers import _serve
+from tests.test_online_only_files import (
+    _CLOUD_REPARSE_TAG,
+    _cloud_stat_key,
+    _patch_cloud_stats,
+)
 from wgsextract_cli.api.reads import ReadsRealignParams as ReadsRealignParams
 from wgsextract_cli.api.reads import realign as realign_api
 from wgsextract_cli.commands import realign as realign
@@ -33,8 +40,10 @@ from wgsextract_cli.core.alignment.cram_staging import cram_version as cram_vers
 from wgsextract_cli.core.alignment.memory import MappingMemory as MappingMemory
 from wgsextract_cli.core.alignment.read_counts import AlignmentSample as AlignmentSample
 from wgsextract_cli.core.alignment.read_counts import UnpairedSample as UnpairedSample
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import run_command as run_command
 
@@ -212,7 +221,7 @@ def test_691_switching_profile_rewrites_cached_realign_output(tmp_path, genome_a
 
 @needs_tools("bwa", "samtools")
 def test_realign_cram_decoded_with_library_reference_and_fastqs_kept(
-    tmp_path, genome_and_ref
+    tmp_path, genome_and_ref, monkeypatch
 ):
     genome, ref = genome_and_ref
     bam, pairs = _old_alignment(tmp_path, genome)
@@ -229,10 +238,49 @@ def test_realign_cram_decoded_with_library_reference_and_fastqs_kept(
     Path(bam).unlink()
     library = tmp_path / "lib"
     (library / "genomes").mkdir(parents=True)
-    write_fasta(library / "genomes" / "old.fa", {"old1": genome})
-    settings["reference_library"] = str(library)
-
-    realign.run(_args(cram, ref=ref, keep_fastq=True))
+    source = write_fasta(library / "genomes" / "old.fa", {"old1": genome})
+    monkeypatch.setitem(settings, "reference_library", str(library))
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    _patch_cloud_stats(
+        monkeypatch,
+        {_cloud_stat_key(source.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+    )
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[source])
+    params = {
+        "input": str(cram),
+        "ref": str(ref),
+        "outdir": str(cram.parent),
+        "keep_fastq": True,
+        "threads": 2,
+        "memory": "100M",
+        "platform": "illumina",
+        "aligner": "bwa",
+        "native_aligners": "off",
+        "no_preflight": True,
+    }
+    route = "/ops/reads/realign"
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+    ):
+        status, refused = client.request("POST", route, params)
+        assert (status, refused["error"]["code"]) == (409, "file_online_only"), refused
+        review = refused["online_only"]
+        assert review["files"] == [source.name]
+        assert not trace.exists()
+        status, job = client.request(
+            "POST",
+            f"{route}?wait=45&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+    read_worker_access(trace).assert_disclosed(
+        paths=[source.parent / name for name in review["files"]]
+    )
+    assert status == 200 and job["status"] == "succeeded", job
 
     out = tmp_path / "old" / "x_aligned.bam"
     assert len(_view("view", str(out)).splitlines()) == 2 * pairs

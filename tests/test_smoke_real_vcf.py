@@ -36,8 +36,8 @@ class TestVcfBasicsSmoke:
     @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_annotate(self):
         args = [
-            "vcf",
             "annotate",
+            "custom",
             "--input",
             self.fake_vcf,
             "--ann-vcf",
@@ -94,7 +94,8 @@ class TestVcfCallingSmoke:
         rc, stdout, stderr = run_cli(args)
         assert rc == 0
         assert verify_vcf(
-            os.path.join(self.outdir, "freebayes.vcf.gz"), allow_empty=True
+            os.path.join(self.outdir, "fake_snp.indel.freebayes.vcf.gz"),
+            allow_empty=True,
         )
 
 

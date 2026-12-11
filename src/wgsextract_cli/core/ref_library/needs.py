@@ -31,33 +31,34 @@ GENOME_COMMANDS = frozenset(
         "analyze comprehensive",
         "ancestry admixture",
         "bam to-cram",
-        "extract mito-fasta",
-        "extract mito-vcf",
-        "extract ydna-vcf",
+        "consensus mt",
+        "call mt",
+        "call y",
         "lineage mt",
         "methylation pileup",
         "microarray",
         "qc contamination",
+        "consensus dfasta",
         "raw to-fasta",
         "health cyp2d6",
         "health repeats",
-        "vcf call",
+        "call all",
         "vcf clair3",
-        "vcf cnv",
+        "call cnv",
         "vcf deepvariant",
         "vcf freebayes",
         "vcf gatk",
         "vcf indel",
-        "vcf phase",
+        "call phase",
         "vcf snp",
-        "vcf sv",
+        "call sv",
     }
 )
 
 # Commands whose --vcf-input requires the VCF's matching reference FASTA.
 VCF_GENOME_COMMANDS = frozenset(
     {
-        "vcf to-fasta",
+        "consensus apply",
         "vcf variantqc",
     }
 )
@@ -93,26 +94,30 @@ class Annotation:
 
 
 ANNOTATION_COMMANDS = {
-    "vcf clinvar": Annotation(
+    "annotate clinvar": Annotation(
         "clinvar_vcf", "clinvar_file", "clinvar", "ClinVar", requires_fasta=True
     ),
-    "vcf revel": Annotation("revel_file", "revel_file", "revel", "REVEL"),
-    "vcf cadd": Annotation("cadd_file", "cadd_file", "cadd", "CADD", per_build=True),
-    "vcf gerp": Annotation("gerp_file", "gerp_file", "gerp", "GERP", per_build=True),
-    "vcf phylop": Annotation(
+    "annotate revel": Annotation("revel_file", "revel_file", "revel", "REVEL"),
+    "annotate cadd": Annotation(
+        "cadd_file", "cadd_file", "cadd", "CADD", per_build=True
+    ),
+    "annotate gerp": Annotation(
+        "gerp_file", "gerp_file", "gerp", "GERP", per_build=True
+    ),
+    "annotate phylop": Annotation(
         "phylop_file", "phylop_file", "phylop", "PhyloP", per_build=True
     ),
-    "vcf gnomad": Annotation("gnomad_vcf", "gnomad_file", "gnomad", "gnomAD"),
-    "vcf spliceai": Annotation(
+    "annotate gnomad": Annotation("gnomad_vcf", "gnomad_file", "gnomad", "gnomAD"),
+    "annotate spliceai": Annotation(
         "spliceai_vcf", "spliceai_file", "spliceai", "SpliceAI", builds=("hg38",)
     ),
-    "vcf alphamissense": Annotation(
+    "annotate alphamissense": Annotation(
         "alphamissense_vcf", "am_file", "alphamissense", "AlphaMissense"
     ),
-    "vcf pharmgkb": Annotation(
+    "annotate pharmgkb": Annotation(
         "pharmgkb_vcf", "pharmgkb_file", "pharmgkb", "PharmGKB", builds=("hg38",)
     ),
-    "vcf regulatory": Annotation(
+    "annotate regulatory": Annotation(
         "regulatory_file",
         None,
         "regulatory",
@@ -120,7 +125,7 @@ ANNOTATION_COMMANDS = {
         per_build=True,
         builds=("hg38",),
     ),
-    "vcf gtex": Annotation(
+    "annotate gtex": Annotation(
         "gtex_file", None, "gtex", "GTEx v10 SuSiE eQTL", builds=("hg38",)
     ),
 }
@@ -152,16 +157,14 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
     command = str(getattr(args, "_command", "") or "")
     needs = (genome_need(command, args), annotation_need(command, args))
     missing = [need.missing for need in needs if need and need.missing]
-    if command == "vcf chain-annotate" and not getattr(
-        args, "continue_on_error", False
-    ):
+    if command == "annotate chain" and not getattr(args, "continue_on_error", False):
         names = {
             item.strip().lower()
             for item in (getattr(args, "annotations", "") or "").split(",")
         }
         for name in ("regulatory", "gtex"):
             if name in names:
-                need = annotation_need(f"vcf {name}", args)
+                need = annotation_need(f"annotate {name}", args)
                 if need and need.missing:
                     missing.append(need.missing)
     if ancestry := ancestry_reference_need(command, args):

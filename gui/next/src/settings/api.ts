@@ -1,4 +1,7 @@
-import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import type { PathPickResponse } from "../../../app/shared/types.js";
+import { openBrowserPathPicker } from "../../../app/web/src/client/browser-path-picker.ts";
+import { message } from "../locale.ts";
+import { desktopBrowsePicker, desktopFetch, desktopJson } from "../desktop-api.ts";
 import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
@@ -151,12 +154,41 @@ export function saveUIPreference(ui: DesktopSettings["ui"]) {
 }
 
 export async function pickFolder(title: string, defaultPath?: string) {
-  const { cancelled, path } = await desktop<{ cancelled: boolean; path?: string }>("path/pick", {
-    kind: "directory",
+  return (await requestFolderPick(title, defaultPath, false))?.path;
+}
+
+export type AllowedFolderPick = { folder: string; confirmedCanonicalPath: string };
+
+export async function pickAllowedFolder(
+  title: string,
+  defaultPath?: string,
+  signal?: AbortSignal
+): Promise<AllowedFolderPick | undefined> {
+  const picked = await requestFolderPick(title, defaultPath, true, signal);
+  if (!picked?.path) return;
+  if (!picked.canonicalPath) throw new Error("Folder to confirm is missing");
+  return { folder: picked.path, confirmedCanonicalPath: picked.canonicalPath };
+}
+
+async function requestFolderPick(
+  title: string,
+  defaultPath: string | undefined,
+  newRoot: boolean,
+  signal?: AbortSignal
+) {
+  const body = { kind: "directory", title, defaultPath, ...(newRoot ? { newRoot } : {}) };
+  const result = await desktop<PathPickResponse>("path/pick", body, signal);
+  if (!result.picker) return result.cancelled ? undefined : result;
+  const selection = await openBrowserPathPicker(result.picker, {
     title,
-    defaultPath,
+    text: (key) => message(`app.${key}`),
+    browse: desktopBrowsePicker,
+    directory: true,
+    signal,
   });
-  return cancelled ? undefined : path;
+  if (!selection || signal?.aborted) return;
+  const picked = await desktop<PathPickResponse>("path/pick", { ...body, selection }, signal);
+  return picked.cancelled ? undefined : picked;
 }
 
 export async function candidatePlacement(candidate: string, revision?: string) {

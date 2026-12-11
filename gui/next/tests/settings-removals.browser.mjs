@@ -171,7 +171,9 @@ test("#2263: allowed-folders restart clears removals restart warning on success 
   let savedAllowRemovals = false;
   const folder = "/fixture/lab";
 
-  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: folder } }));
+  await page.route("**/api/path/pick", (route) =>
+    route.fulfill({ json: { cancelled: false, path: folder, canonicalPath: folder } })
+  );
   await page.route("**/api/next/settings/save", (route) => {
     const body = route.request().postDataJSON();
     if (Object.hasOwn(body.values, "allow_removals")) {

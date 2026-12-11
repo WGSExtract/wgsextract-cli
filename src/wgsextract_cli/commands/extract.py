@@ -7,14 +7,14 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.extract import (
+    CallMtParams,
+    CallYParams,
+    ConsensusMtParams,
     CustomParams,
     ExtractRegionParams,
-    MitoFastaParams,
-    MitoVcfParams,
     MtBamParams,
     UnmappedParams,
     YdnaBamParams,
-    YdnaVcfParams,
     YMtExtractParams,
     _ExtractParams,
 )
@@ -286,7 +286,7 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
         )
 
 
-def run_mito_fasta(params: MitoFastaParams) -> None:
+def run_mito_fasta(params: ConsensusMtParams) -> None:
     input_path = str(params.input)
     if is_dfasta_path(input_path):
         outdir = str(
@@ -339,7 +339,7 @@ def run_mito_fasta(params: MitoFastaParams) -> None:
     _published(out_fasta, "mt_fasta")
 
 
-def run_mito_vcf(params: MitoVcfParams) -> None:
+def run_mito_vcf(params: CallMtParams) -> None:
     input_path = str(params.input)
     if is_dfasta_path(input_path):
         verify_dependencies(["bcftools", "samtools", "tabix"])
@@ -548,7 +548,7 @@ def run_ydna_bam(params: YdnaBamParams) -> None:
     _published_y(out_bam, "y_bam", selection, bam=out_bam)
 
 
-def run_ydna_vcf(params: YdnaVcfParams) -> None:
+def run_ydna_vcf(params: CallYParams) -> None:
     use_ybrowse = params.ybrowse
     base = _setup(params, [*_CALLING_TOOLS, "bgzip"] if use_ybrowse else _CALLING_TOOLS)
     input_path = str(params.input)
@@ -728,12 +728,12 @@ def run_custom(params: CustomParams) -> None:
     )
 
 
-cmd_mito_fasta = cli_handler(MitoFastaParams, run_mito_fasta)
-cmd_mito_vcf = cli_handler(MitoVcfParams, run_mito_vcf)
+cmd_mito_fasta = cli_handler(ConsensusMtParams, run_mito_fasta)
+cmd_mito_vcf = cli_handler(CallMtParams, run_mito_vcf)
 cmd_mt_bam = cli_handler(MtBamParams, run_mt_bam)
 cmd_bam_subset = cli_handler(ReadsSubsetParams, run_bam_subset)
 cmd_ydna_bam = cli_handler(YdnaBamParams, run_ydna_bam)
-cmd_ydna_vcf = cli_handler(YdnaVcfParams, run_ydna_vcf)
+cmd_ydna_vcf = cli_handler(CallYParams, run_ydna_vcf)
 cmd_y_mt_extract = cli_handler(YMtExtractParams, run_y_mt_extract)
 cmd_unmapped = cli_handler(UnmappedParams, run_unmapped)
 cmd_custom = cli_handler(CustomParams, run_custom)

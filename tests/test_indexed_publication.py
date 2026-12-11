@@ -40,11 +40,11 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
         request.getfixturevalue("fake_vep")
         source = Path(_vcf(tmp_path / "sample.vcf.gz"))
         cache = ensembl_test_cache(tmp_path / "cache")
-        params = api.VepRunParams(
+        params = api.AnnotateVepParams(
             input=source, outdir=output, vep_cache=cache, vep_assembly="GRCh38",
             engine="ensembl", force=True, threads=1,
         )  # fmt: skip
-        command = api.vep.run
+        command = api.annotate.vep
         final = output / "sample_vep.vcf.gz"
         region = "1:1-100"
     else:
@@ -55,13 +55,16 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
             region="chr1:1000-1100", reference_evidence="gvcf",
         )  # fmt: skip
         command = api.vcf.deepvariant
-        final = output / "deepvariant.vcf.gz"
+        final = output / "s_snp.indel.deepvariant.vcf.gz"
         region = "chr1:1000-1100"
     command(params)
     index = Path(str(final) + ".tbi")
     files = [final, index]
     if engine == "parabricks":
-        files += [output / "deepvariant.g.vcf.gz", output / "deepvariant.g.vcf.gz.tbi"]
+        files += [
+            output / "s_snp.indel.deepvariant.g.vcf.gz",
+            output / "s_snp.indel.deepvariant.g.vcf.gz.tbi",
+        ]
     before = [file.read_bytes() for file in files]
     expected = run_command(
         ["bcftools", "query", "-r", region, "-f", "%CHROM:%POS:%ALT\n", final],

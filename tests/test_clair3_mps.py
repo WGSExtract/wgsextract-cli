@@ -156,7 +156,7 @@ def test_1877_mps_uses_bundled_model_from_its_own_environment(
         check=False,
     )
     assert result.status == "ok", result.error
-    assert vcf_calls(out / "clair3.vcf.gz") == reads.calls
+    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls
 
 
 @needs_tools("samtools", "bcftools", "tabix")
@@ -184,10 +184,10 @@ def test_1101_mps_calls_use_streaming_not_cuda_tensors(tmp_path, mps_clair3, evi
         "--reference-evidence",
         evidence,
     )
-    assert vcf_calls(out / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(out / "s_snp.indel.clair3.vcf.gz") == reads.calls[:1]
     if evidence == "gvcf":
-        assert (out / "clair3.g.vcf.gz").is_file()
-        assert (out / "clair3.g.vcf.gz.tbi").is_file()
+        assert (out / "s_snp.indel.clair3.g.vcf.gz").is_file()
+        assert (out / "s_snp.indel.clair3.g.vcf.gz.tbi").is_file()
     (run,) = mps_clair3.caller.runs()
     # contract: MPS must retain CPU streaming/scaling, not CUDA's disk tensors.
     assert (run["opts"]["device"], run["opts"]["use_gpu"]) == ("mps", "False")
@@ -218,7 +218,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
         )
     )
     assert result.status == "ok", result.error
-    observed = {row[0]: row[-1] for row in vcf_calls(out / "clair3.vcf.gz")}
+    observed = {row[0]: row[-1] for row in vcf_calls(out / "s_snp.indel.clair3.vcf.gz")}
     assert observed == (
         {"chr20": "1/1", "chrX": "1", "chrY": "1"}
         if sex == "Male"
@@ -227,7 +227,9 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     if evidence == "gvcf":
         import gzip
 
-        with gzip.open(out / "clair3.g.vcf.gz", "rt", encoding="utf-8") as source:
+        with gzip.open(
+            out / "s_snp.indel.clair3.g.vcf.gz", "rt", encoding="utf-8"
+        ) as source:
             contigs = {
                 line.split("\t")[0] for line in source if not line.startswith("#")
             }

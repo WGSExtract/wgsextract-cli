@@ -18,8 +18,8 @@ from tests.test_clair3 import DORADO_RG, as_cram, make_model
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import linux_x86 as linux_x86
 from tests.test_info import tiny_bam as tiny_bam
+from wgsextract_cli.commands.call import structural
 from wgsextract_cli.commands.info import metrics, render
-from wgsextract_cli.commands.vcf import structural
 from wgsextract_cli.core.reference_evidence import ReferenceEvidence
 from wgsextract_cli.core.region_selection import (
     alignment_intervals,
@@ -130,8 +130,8 @@ def test_1895_extraction_and_variant_calling_agree_on_regions(
         "--outdir", str(called), "--region", region, "--ploidy", "2",
         "--reference-evidence", "gvcf",
     )  # fmt: skip
-    assert [pos for _, pos, *_ in vcf_calls(called / "snps.vcf.gz")] == positions
-    evidence = ReferenceEvidence(str(called / "bcftools.g.vcf.gz"))
+    assert [pos for _, pos, *_ in vcf_calls(called / "s_snp.vcf.gz")] == positions
+    evidence = ReferenceEvidence(str(called / "s_snp.indel.g.vcf.gz"))
     assert evidence.provenance is not None
     assert evidence.provenance.region == explicit
 
@@ -154,7 +154,7 @@ def test_1895_clair3_staging_and_calling_select_the_same_single_base(
     (run,) = fake_clair3.runs()
     assert run["cram_version"] == [3, 0]
     assert run["bed"] == "chr1\t999\t1000\n"
-    assert vcf_calls(outdir / "clair3.vcf.gz") == reads.calls[:1]
+    assert vcf_calls(outdir / "reads_snp.indel.clair3.vcf.gz") == reads.calls[:1]
 
 
 def test_1895_exact_and_sampled_coverage_agree_on_one_base(tiny_bam, tmp_path):
@@ -186,7 +186,7 @@ def test_1895_table_selects_contigs_only_listed_in_the_index(tmp_path):
     )
     vcf = bgzip_index(plain)
     run_wgsextract(
-        "vcf", "table", "--vcf-input", vcf, "--outdir", str(tmp_path),
+        "vcf", "export", "--vcf-input", vcf, "--outdir", str(tmp_path),
         "--no-sqlite", "--region", "2:20",
     )  # fmt: skip
     with (tmp_path / "undeclared_variants.tsv").open(

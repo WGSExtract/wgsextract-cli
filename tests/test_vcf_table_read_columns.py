@@ -1,4 +1,4 @@
-"""`vcf table`'s read evidence, phasing, transcript and gnomAD columns (issue
+"""`vcf export`'s read evidence, phasing, transcript and gnomAD columns (issue
 1289), from each caller's own FORMAT conventions, and the confidence labels'
 reading of an AD that measures no reads."""
 
@@ -93,7 +93,7 @@ def test_1623_table_exports_only_group_maximum_faf95_per_alt(tmp_path, fmt):
         newline="\n",
     )
     run_wgsextract(
-        "vcf", "table", "--vcf-input", str(vcf), "--outdir", str(tmp_path), "--format", fmt
+        "vcf", "export", "--vcf-input", str(vcf), "--outdir", str(tmp_path), "--format", fmt
     )  # fmt: skip
     if parquet is not None:
         table = parquet.read_table(tmp_path / "mixed_variants.parquet")
@@ -195,13 +195,13 @@ def test_1289_new_columns_match_across_tsv_parquet_and_sqlite(tmp_path):
     gnomad = tmp_path / "gnomad.v4.vcf"
     gnomad.write_text(GNOMAD_V4, encoding="utf-8")
     run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", bgzip_index(plain),
+        "annotate", "gnomad", "--vcf-input", bgzip_index(plain),
         "--gnomad-file", bgzip_index(gnomad), "--outdir", str(tmp_path),
     )  # fmt: skip
     annotated = str(tmp_path / "gnomad_annotated.vcf.gz")
     for fmt in ("tsv", "parquet"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", annotated, "--outdir", str(tmp_path),
+            "vcf", "export", "--vcf-input", annotated, "--outdir", str(tmp_path),
             "--format", fmt,
         )  # fmt: skip
 
@@ -270,11 +270,11 @@ def test_1289_a_gnomad_source_without_grpmax_drops_an_earlier_ones(tmp_path):
     )
     first, second = tmp_path / "v4", tmp_path / "af"
     run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", bgzip_index(plain),
+        "annotate", "gnomad", "--vcf-input", bgzip_index(plain),
         "--gnomad-file", bgzip_index(gnomad), "--outdir", str(first),
     )  # fmt: skip
     run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", str(first / "gnomad_annotated.vcf.gz"),
+        "annotate", "gnomad", "--vcf-input", str(first / "gnomad_annotated.vcf.gz"),
         "--gnomad-file", bgzip_index(af_only), "--outdir", str(second),
     )  # fmt: skip
     values = run_command(

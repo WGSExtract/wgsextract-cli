@@ -384,7 +384,12 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
         ]
     )
     assert verify_vcf(
-        str(tmp_path / "freebayes" / "freebayes.vcf.gz"), allow_empty=True
+        str(
+            tmp_path
+            / "freebayes"
+            / f"{real_dataset.bam.stem}_snp.indel.freebayes.vcf.gz"
+        ),
+        allow_empty=True,
     )
 
     if check_tool("gatk"):
@@ -402,7 +407,10 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
                 region,
             ]
         )
-        assert verify_vcf(str(tmp_path / "gatk" / "gatk.vcf.gz"), allow_empty=True)
+        assert verify_vcf(
+            str(tmp_path / "gatk" / f"{real_dataset.bam.stem}_snp.indel.gatk.vcf.gz"),
+            allow_empty=True,
+        )
 
     if check_tool("deepvariant"):
         _run_ok(
@@ -420,7 +428,11 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
             ]
         )
         assert verify_vcf(
-            str(tmp_path / "deepvariant" / "deepvariant.vcf.gz"),
+            str(
+                tmp_path
+                / "deepvariant"
+                / f"{real_dataset.bam.stem}_snp.indel.deepvariant.vcf.gz"
+            ),
             allow_empty=True,
         )
 
@@ -439,7 +451,7 @@ def test_real_structural_variant_calling(
     region = _delly_region(real_dataset)
     _run_ok(
         [
-            "vcf",
+            "call",
             "sv",
             "--input",
             str(real_dataset.bam),
@@ -451,7 +463,9 @@ def test_real_structural_variant_calling(
             region,
         ]
     )
-    assert verify_vcf(str(tmp_path / "sv" / "sv.vcf.gz"), allow_empty=True)
+    assert verify_vcf(
+        str(tmp_path / "sv" / f"{real_dataset.bam.stem}_sv.vcf.gz"), allow_empty=True
+    )
 
 
 @pytest.mark.skipif(_tool_unusable("delly", "--version"), reason="delly unavailable")
@@ -460,7 +474,7 @@ def test_real_cnv_calling(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     _run_ok(
         [
-            "vcf",
+            "call",
             "cnv",
             "--input",
             str(real_dataset.bam),
@@ -472,7 +486,9 @@ def test_real_cnv_calling(real_dataset: RealDataset, tmp_path: Path) -> None:
             region,
         ]
     )
-    assert verify_vcf(str(tmp_path / "cnv" / "cnv.vcf.gz"), allow_empty=True)
+    assert verify_vcf(
+        str(tmp_path / "cnv" / f"{real_dataset.bam.stem}_cnv.vcf.gz"), allow_empty=True
+    )
 
 
 def test_real_mito_ydna_bam_extract(real_dataset: RealDataset, tmp_path: Path) -> None:
@@ -581,8 +597,8 @@ def test_real_vep(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     _run_ok(
         [
+            "annotate",
             "vep",
-            "run",
             "--input",
             str(real_dataset.vcf),
             "--ref",

@@ -1,4 +1,4 @@
-"""``raw to-fasta`` from a BAM/CRAM: it calls the sample's gVCF, then
+"""``consensus dfasta`` from a BAM/CRAM: it calls the sample's gVCF, then
 converts it to a diploid consensus FASTA (.dfna), in one run."""
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ import pytest
 
 from tests.htslib_helpers import needs_htslib, snp_sample
 from wgsextract_cli import api
-from wgsextract_cli.api import RawToFastaParams
-from wgsextract_cli.commands.vcf.consensus import is_gvcf
+from wgsextract_cli.api import ConsensusDfastaParams
+from wgsextract_cli.commands.consensus.apply import is_gvcf
 
 pytestmark = needs_htslib
 
@@ -19,8 +19,8 @@ pytestmark = needs_htslib
 def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
     # A BAM/CRAM runs the gVCF call and the conversion in one command.
     sample = snp_sample(tmp_path, assembly="GRCh38")
-    result = api.raw.to_fasta(
-        RawToFastaParams(
+    result = api.consensus.dfasta(
+        ConsensusDfastaParams(
             input=Path(sample.bam), ref=Path(sample.ref), outdir=tmp_path / "o"
         )
     )
@@ -45,8 +45,8 @@ def test_to_fasta_refuses_to_write_over_its_bam_before_calling(tmp_path: Path) -
     # not checked only against the gVCF it calls.
     sample = snp_sample(tmp_path, assembly="GRCh38")
     before = Path(sample.bam).read_bytes()
-    result = api.raw.to_fasta(
-        RawToFastaParams(
+    result = api.consensus.dfasta(
+        ConsensusDfastaParams(
             input=Path(sample.bam),
             ref=Path(sample.ref),
             outdir=tmp_path / "o",
@@ -69,8 +69,8 @@ def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
     parser, _ = build_parser()
     parsed = parser.parse_args(
         [
-            "raw",
-            "to-fasta",
+            "consensus",
+            "dfasta",
             "--input",
             str(tmp_path / "in.g.vcf.gz"),
             "--ref",
@@ -82,8 +82,8 @@ def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
     assert parsed.uncalled == "n"
     for bad_args in (
         [
-            "raw",
-            "to-fasta",
+            "consensus",
+            "dfasta",
             "--input",
             "in.g.vcf.gz",
             "--ref",
@@ -91,8 +91,8 @@ def test_1969_cli_uncalled_n_accepted_and_removed_flags_rejected(
             "--mask-ref-n",
         ],
         [
-            "raw",
-            "to-fasta",
+            "consensus",
+            "dfasta",
             "--input",
             "in.g.vcf.gz",
             "--ref",

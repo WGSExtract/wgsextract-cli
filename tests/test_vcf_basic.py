@@ -1,4 +1,4 @@
-"""`vcf snp`, `vcf indel` and `vcf annotate` with bcftools on tiny data, and the
+"""`vcf snp`, `vcf indel` and `annotate custom` with bcftools on tiny data, and the
 helpers that pick their inputs, ploidy and reference."""
 
 import argparse
@@ -408,7 +408,14 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
     outdir = tmp_path / "out"
     outdir.mkdir()
     run_wgsextract(
-        "vcf", "annotate", "--input", sample, "--ann-vcf", ann, "--outdir", str(outdir)
+        "annotate",
+        "custom",
+        "--input",
+        sample,
+        "--ann-vcf",
+        ann,
+        "--outdir",
+        str(outdir),
     )
     out = outdir / "annotated.vcf.gz"
     query = ["bcftools", "query", "-f", "%POS %ID %INFO/HG\n", str(out)]
@@ -423,12 +430,12 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
 def test_annotate_without_an_annotation_file_fails(tmp_path):
     sample = _vcf(tmp_path / "sample.vcf", ["chr1\t100\t.\tA\tG\t50\tPASS\t."])
     with pytest.raises(WGSExtractError, match="--ann-vcf is required"):
-        run_wgsextract("vcf", "annotate", "--input", sample)
+        run_wgsextract("annotate", "custom", "--input", sample)
 
 
 def test_annotate_requires_input():
     with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("vcf", "annotate", "--ann-vcf", "ann.vcf.gz")
+        run_wgsextract("annotate", "custom", "--ann-vcf", "ann.vcf.gz")
 
 
 def _write_index_test_vcf(vcf: Path, *positions: int, length: int = 100000) -> None:
@@ -537,7 +544,7 @@ def test_1231_index_refresh_fails_when_source_changes_mid_build(
 
     result = subprocess.run(
         [
-            sys.executable, "-m", "wgsextract_cli.main", "vcf", "annotate",
+            sys.executable, "-m", "wgsextract_cli.main", "annotate", "custom",
             "--input", str(vcf), "--ann-vcf", ann, "--outdir", str(tmp_path),
         ], capture_output=True, text=True, encoding="utf-8", check=False,
     )  # fmt: skip
@@ -653,7 +660,7 @@ def test_1231_refresh_preserves_compressed_annotation_table_support(tmp_path):
         run_command(["bgzip", "-c", table], stdout=output)
 
     run_wgsextract(
-        "vcf", "annotate", "--input", sample, "--ann-vcf", str(compressed),
+        "annotate", "custom", "--input", sample, "--ann-vcf", str(compressed),
         "--cols", "CHROM,POS,ID,REF,ALT", "--outdir", str(tmp_path),
     )  # fmt: skip
 
@@ -681,7 +688,7 @@ def test_1231_failed_refresh_stops_annotation(rewritten_vcf, tmp_path, capsys, p
                 pytest.skip("This account can write to the read-only fixture")
         with pytest.raises(SystemExit) as failure:
             main(
-                ["vcf", "annotate", "--input", str(vcf), "--ann-vcf", ann,
+                ["annotate", "custom", "--input", str(vcf), "--ann-vcf", ann,
                  "--outdir", str(outdir)]
             )  # fmt: skip
         assert failure.value.code == 1

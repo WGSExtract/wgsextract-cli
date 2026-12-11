@@ -39,7 +39,7 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
     delete errors[sampleField];
   }
   if (
-    op === "vcf/chain-annotate" &&
+    op === "annotate/chain" &&
     name === "annotations" &&
     typeof value === "string" &&
     !value.split(",").includes("gtex") &&
@@ -179,7 +179,7 @@ export function prepareToolCheck(ctx: ToolValidationContext): ToolValidation {
   if (ctx.modeValue && !values[ctx.modeValue]) problems[ctx.modeValue] = uiText("next.recipe.chooseScore");
   if (ctx.hasMate && ctx.paired && !values.r2) problems.r2 = uiText("next.recipe.chooseMate");
   if (
-    (ctx.op === "vcf/bgzf" || ctx.op === "vcf/sort") &&
+    (ctx.op === "vcf/compress" || ctx.op === "vcf/sort") &&
     ctx.repair &&
     values.new_copy !== true &&
     !validated.params.output
@@ -291,7 +291,7 @@ export function toolOutputPreview(op: string, recipe: Recipe | undefined, drafts
     (op === "extract/y-mt-extract" ? yfullOutputPreview(drafts) : (recipe?.output ?? formText.operationOutput)) +
     (drafts.reference_evidence !== "gvcf"
       ? ""
-      : op === "vcf/call"
+      : op === "call/all"
         ? " · SNPs and indels in a gVCF"
         : " · reference evidence (gVCF)")
   );

@@ -1,4 +1,4 @@
-"""`vcf sv` (Delly, pbsv, Sniffles) and `vcf cnv` (Delly): Delly runs for real
+"""`call sv` (Delly, pbsv, Sniffles) and `call cnv` (Delly): Delly runs for real
 on a tiny genome with a 2 kb deletion; pbsv and Sniffles are stood in for."""
 
 import gzip
@@ -26,8 +26,8 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from wgsextract_cli import api
-from wgsextract_cli.api import VcfCallParams, VcfSvParams
-from wgsextract_cli.commands.vcf import structural
+from wgsextract_cli.api import CallAllParams, CallSvParams
+from wgsextract_cli.commands.call import structural
 from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
@@ -102,14 +102,14 @@ def _near_deletion(records: list[tuple[str, ...]]) -> bool:
 
 def _run(command: str, bam: str, ref: str, outdir: Path, *extra: str) -> None:
     run_wgsextract(
-        "vcf", command, "--input", bam, "--ref", ref, "--outdir", str(outdir),
+        "call", command, "--input", bam, "--ref", ref, "--outdir", str(outdir),
         "--threads", "1", *extra,
     )  # fmt: skip
 
 
 def _combined_call(bam, ref, out, region, *, types="sv", check=True, **options):
-    return api.vcf.call(
-        VcfCallParams(
+    return api.call.all(
+        CallAllParams(
             input=Path(bam), ref=Path(ref), outdir=out, threads=1,
             types=types, region=region, **options,
         ),
@@ -126,9 +126,9 @@ def test_1654_delly_keeps_sv_records_on_a_soft_masked_reference(tmp_path):
     masked = soft_mask_reference(ref, tmp_path / "masked.fa", 29_000, 33_000)
     for label, reference in [("plain", ref), ("masked", masked)]:
         _run("sv", bam, reference, tmp_path / label, "-r", "chr1:20000-40000")
-    masked_vcf = tmp_path / "masked" / "sv.vcf.gz"
+    masked_vcf = tmp_path / "masked" / "s_sv.vcf.gz"
     assert _near_deletion(_records(masked_vcf, "chr1:29000-33000"))
-    assert vcf_body(masked_vcf) == vcf_body(tmp_path / "plain" / "sv.vcf.gz")
+    assert vcf_body(masked_vcf) == vcf_body(tmp_path / "plain" / "s_sv.vcf.gz")
 
 
 @needs_delly
@@ -137,10 +137,10 @@ def test_delly_sv_finds_the_deletion(tmp_path, region):
     bam, ref = _sample(tmp_path)
     out = tmp_path / "out"
     _run("sv", bam, ref, out, *(["--region", region] if region else []))
-    records = _records(out / "sv.vcf.gz")
+    records = _records(out / "s_sv.vcf.gz")
     assert len(records) == 1 and _near_deletion(records)
     # The BCF and any region BAM are gone.
-    assert caller_output_names(out) == ["sv.vcf.gz", "sv.vcf.gz.tbi"]
+    assert caller_output_names(out) == ["s_sv.vcf.gz", "s_sv.vcf.gz.tbi"]
 
 
 @needs_delly
@@ -157,7 +157,7 @@ def test_delly_1250_finds_deletion_in_later_region(tmp_path, command, bed):
         _combined_call(bam, ref, out, region)
     else:
         _run(command, bam, ref, out, "--region", region)
-    records = _records(out / "sv.vcf.gz")
+    records = _records(out / "s_sv.vcf.gz")
     assert len(records) == 1 and _near_deletion(records)
 
 
@@ -177,7 +177,7 @@ def test_delly_1250_rejects_bad_interval_among_valid_ones(tmp_path, region, mess
     out = tmp_path / "out"
     with pytest.raises(UsageError, match=message):
         _run("sv", bam, ref, out, "--region", region)
-    assert not (out / "sv.vcf.gz").exists()
+    assert not (out / "s_sv.vcf.gz").exists()
 
 
 @needs_delly
@@ -210,11 +210,11 @@ def test_vcf_call_1250_keeps_snps_in_grouped_coordinate_interval(tmp_path):
         bam, matched, out, "chr1:1-10,000,chr1:20000-40000", types="snp,sv", ploidy="2"
     )
     query = run_command(
-        ["bcftools", "query", "-f", "%POS\n", str(out / "snps.vcf.gz")],
+        ["bcftools", "query", "-f", "%POS\n", str(out / "s_snp.vcf.gz")],
         capture_output=True,
     ).stdout.splitlines()
     assert "5000" in query and "15000" not in query
-    assert _near_deletion(_records(out / "sv.vcf.gz"))
+    assert _near_deletion(_records(out / "s_sv.vcf.gz"))
 
 
 @needs_delly
@@ -225,7 +225,7 @@ def test_delly_sv_on_a_cram_region(tmp_path):
     run_command([samtools, "view", "-C", "-T", ref, "-o", cram, bam])
     run_command([samtools, "index", cram])
     _run("sv", cram, ref, tmp_path / "out", "--region", "chr1")
-    assert _near_deletion(_records(tmp_path / "out" / "sv.vcf.gz"))
+    assert _near_deletion(_records(tmp_path / "out" / "s_sv.vcf.gz"))
 
 
 @needs_delly
@@ -237,7 +237,7 @@ def test_no_svs_warn_only_for_a_whole_genome(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         _run("sv", bam, ref, tmp_path / "whole")
     assert "No variants were called" in caplog.text
-    assert _records(tmp_path / "whole" / "sv.vcf.gz") == []
+    assert _records(tmp_path / "whole" / "s_sv.vcf.gz") == []
 
 
 @needs_delly
@@ -246,15 +246,15 @@ def test_api_sv_and_cnv_report_their_calls(tmp_path):
     # output's role and the SV caller chosen.
     bam, ref = _sample(tmp_path)
     common = {"input": Path(bam), "ref": Path(ref), "threads": 1}
-    sv = api.vcf.sv(api.VcfSvParams(**common, outdir=tmp_path / "sv"))
+    sv = api.call.sv(api.CallSvParams(**common, outdir=tmp_path / "sv"))
     (out,) = [o for o in sv.outputs if o.role == "structural_variants"]
     assert _near_deletion(_records(Path(out.path)))
     assert sv.metrics["caller"] == "delly"
-    cnv = api.vcf.cnv(
-        api.VcfCnvParams(**common, outdir=tmp_path / "cnv", region="chr1")
+    cnv = api.call.cnv(
+        api.CallCnvParams(**common, outdir=tmp_path / "cnv", region="chr1")
     )
     (out,) = [o for o in cnv.outputs if o.role == "copy_number_variants"]
-    assert Path(out.path).name == "cnv.vcf.gz" and Path(out.path).is_file()
+    assert Path(out.path).name == "s_cnv.vcf.gz" and Path(out.path).is_file()
 
 
 @needs_delly
@@ -263,8 +263,8 @@ def test_cnv_region_cant_be_read_as_a_samtools_option(tmp_path):
     bam, ref = _sample(tmp_path)
     written = tmp_path / "written.sam"
     with pytest.raises(api.UsageError, match="isn't a region"):
-        api.vcf.cnv(
-            api.VcfCnvParams(
+        api.call.cnv(
+            api.CallCnvParams(
                 input=Path(bam), ref=Path(ref), outdir=tmp_path / "cnv",
                 region=f"-o{written}",
             )
@@ -331,7 +331,7 @@ def test_rerunning_sv_replaces_the_index(tmp_path):
     out = tmp_path / "out"
     _run("sv", bam, ref, out, "--region", "chr1:1-20000")  # no SVs
     _run("sv", bam, ref, out)
-    assert _near_deletion(_records(out / "sv.vcf.gz", region="chr1"))
+    assert _near_deletion(_records(out / "s_sv.vcf.gz", region="chr1"))
 
 
 @needs_delly
@@ -346,8 +346,8 @@ def test_delly_cnv_finds_the_deletion_and_takes_a_ploidy(tmp_path, caplog):
     delly = next(c.args[0] for c in rc.call_args_list if c.args[0][0] == "delly")
     assert delly[:2] == ["delly", "cnv"] and delly[delly.index("-y") + 1] == "2"
     assert "Ignoring --map" in caplog.text
-    assert _near_deletion(_records(out / "cnv.vcf.gz"))
-    assert caller_output_names(out) == ["cnv.vcf.gz", "cnv.vcf.gz.tbi"]
+    assert _near_deletion(_records(out / "s_cnv.vcf.gz"))
+    assert caller_output_names(out) == ["s_cnv.vcf.gz", "s_cnv.vcf.gz.tbi"]
 
 
 @needs_delly
@@ -355,7 +355,7 @@ def test_delly_cnv_1250_finds_deletion_with_multiple_intervals(tmp_path):
     bam, ref = _sample(tmp_path)
     out = tmp_path / "out"
     _run("cnv", bam, ref, out, "--region", "chr1:1-10000,chr1:10001-60000")
-    assert _near_deletion(_records(out / "cnv.vcf.gz"))
+    assert _near_deletion(_records(out / "s_cnv.vcf.gz"))
 
 
 # --- pbsv and Sniffles (stood in for) -------------------------------------------
@@ -468,10 +468,10 @@ def _long_read_bam(tmp_path: Path, name: str = "hifi", platform: str = "") -> st
 
 
 def _sv(bam: str, ref: str, outdir: Path, check: bool = True, **options):
-    params = VcfSvParams(
+    params = CallSvParams(
         input=Path(bam), ref=Path(ref), outdir=outdir, threads=1, **options
     )
-    return api.vcf.sv(params, check=check)
+    return api.call.sv(params, check=check)
 
 
 @pytest.fixture
@@ -501,8 +501,11 @@ def test_pacbio_runs_pbsv_discover_then_call(tmp_path, long_read):
     assert discover[-2] == bam
     assert call[:4] == ["pbsv", "call", "-j", "1"] and "--ccs" in call
     assert call[-3] == ref
-    assert _records(out / "pbsv.vcf.gz") == [("chr1", "30000", "32000")]
-    assert caller_output_names(out) == ["pbsv.vcf.gz", "pbsv.vcf.gz.tbi"]
+    assert _records(out / "hifi_sv.pbsv.vcf.gz") == [("chr1", "30000", "32000")]
+    assert caller_output_names(out) == [
+        "hifi_sv.pbsv.vcf.gz",
+        "hifi_sv.pbsv.vcf.gz.tbi",
+    ]
 
 
 @needs_htslib
@@ -525,7 +528,10 @@ def test_pbsv_calls_a_region_against_an_uncompressed_reference(tmp_path, long_re
     # pbsv call can't read .fa.gz: it got a plain FASTA, since removed.
     assert call["reference"] == ">"
     assert not Path(call["argv"][-3]).exists()
-    assert caller_output_names(out) == ["pbsv.vcf.gz", "pbsv.vcf.gz.tbi"]
+    assert caller_output_names(out) == [
+        "hifi_sv.pbsv.vcf.gz",
+        "hifi_sv.pbsv.vcf.gz.tbi",
+    ]
 
 
 @needs_htslib
@@ -546,7 +552,7 @@ def test_pbsv_reads_a_cram_decoded_with_the_given_reference(tmp_path, long_read)
     discover = callers.runs[0]
     assert discover["reads"] == "BAM"
     assert not Path(discover["argv"][-2]).exists()
-    assert _records(out / "pbsv.vcf.gz") == [("chr1", "30000", "32000")]
+    assert _records(out / "hifi_sv.pbsv.vcf.gz") == [("chr1", "30000", "32000")]
 
 
 @needs_htslib
@@ -561,7 +567,7 @@ def test_pacbio_falls_back_to_sniffles_without_pbsv(tmp_path, request, pacbio):
     result = _sv(bam, str(ref), out, pacbio=pacbio)
     assert [c[0] for c in callers.calls] == ["sniffles"]
     assert "pbsv not installed" in str(result.metrics["caller_reason"])
-    assert _records(out / "sniffles.vcf.gz") == [("chr1", "30000", "32000")]
+    assert _records(out / "pacbio_sv.sniffles.vcf.gz") == [("chr1", "30000", "32000")]
 
 
 @needs_htslib
@@ -572,7 +578,10 @@ def test_sniffles_takes_a_region_as_a_bed_file(tmp_path, long_read):
     # Sniffles2 --regions takes a BED file, not a region string.
     (run,) = callers.runs
     assert run["bed"] == "chr1\t0\t60000\n"
-    assert caller_output_names(out) == ["sniffles.vcf.gz", "sniffles.vcf.gz.tbi"]
+    assert caller_output_names(out) == [
+        "hifi_sv.sniffles.vcf.gz",
+        "hifi_sv.sniffles.vcf.gz.tbi",
+    ]
 
 
 @needs_htslib
@@ -586,7 +595,7 @@ def test_sniffles_1250_calls_and_checks_every_region(tmp_path, long_read, bed):
     result = _sv(bam, ref, tmp_path, caller="sniffles", region=region, qc_min_depth=7)
     (run,) = callers.runs
     assert run["bed"].splitlines() == ["chr1\t0\t10", "chr1\t19999\t40000"]
-    assert _near_deletion(_records(tmp_path / "sniffles.vcf.gz"))
+    assert _near_deletion(_records(tmp_path / "hifi_sv.sniffles.vcf.gz"))
     (low,) = [w for w in result.warnings if w.code == "low_coverage"]
     assert low.details == {"target": "autosomes", "depth": 0.0, "threshold": 7}
 
@@ -649,7 +658,7 @@ def test_sniffles_whole_genome_and_its_warnings(tmp_path, long_read, caplog):
     assert "--regions" not in cmd
     assert cmd[cmd.index("--reference") + 1] == ref
     assert cmd[cmd.index("--threads") + 1] == "1"
-    assert _records(out / "sniffles.vcf.gz") == [("chr1", "30000", "32000")]
+    assert _records(out / "hifi_sv.sniffles.vcf.gz") == [("chr1", "30000", "32000")]
 
     callers.records = ""
     with caplog.at_level(logging.WARNING):
@@ -681,7 +690,7 @@ def test_ont_input_runs_sniffles_by_default(tmp_path, long_read, flags, caplog):
     (cmd,) = callers.calls
     assert cmd[0] == "sniffles" and cmd[cmd.index("--input") + 1] == bam
     assert cmd[cmd.index("--tandem-repeats") + 1] == str(repeats)
-    assert _records(out / "sniffles.vcf.gz") == [("chr1", "30000", "32000")]
+    assert _records(out / "ont_sv.sniffles.vcf.gz") == [("chr1", "30000", "32000")]
     # #299: the log named Delly while Sniffles ran.
     assert "Calling SVs using sniffles" in caplog.text
     assert "delly" not in caplog.text.lower()

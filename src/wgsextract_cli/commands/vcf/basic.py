@@ -15,7 +15,7 @@ from typing import Literal, Protocol, TypeVar
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import VcfIndelParams, VcfSnpParams
-from wgsextract_cli.api.vcf_specs.files import VcfAnnotateParams
+from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
@@ -344,7 +344,7 @@ def run_small_variants(
 ) -> None:
     """``vcf snp`` / ``vcf indel``: bcftools mpileup | call into the output folder.
 
-    Without ``variants`` (``vcf call`` asked only for the gVCF, which holds
+    Without ``variants`` (``call all`` asked only for the gVCF, which holds
     SNPs and indels) the variant VCF isn't written, only the gVCF."""
     indels = isinstance(params, VcfIndelParams)
     task: Literal["snp", "indel"] = "indel" if indels else "snp"
@@ -606,7 +606,7 @@ def _annotation_columns(ann_vcf: str) -> str:
     return "ID"
 
 
-def run_annotate(params: VcfAnnotateParams) -> None:
+def run_annotate(params: AnnotateCustomParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file = require_vcf_input(params)
@@ -663,4 +663,4 @@ def run_annotate(params: VcfAnnotateParams) -> None:
     record_variants(out_vcf, "annotated", vcf_record_count(out_vcf))
 
 
-cmd_annotate = vcf_input_handler(VcfAnnotateParams, run_annotate)
+cmd_annotate = vcf_input_handler(AnnotateCustomParams, run_annotate)

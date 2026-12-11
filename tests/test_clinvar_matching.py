@@ -17,7 +17,12 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.smoke_utils import state_directory_setting
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfCaddParams, VcfClinvarParams, cadd, clinvar
+from wgsextract_cli.api.annotate import (
+    AnnotateCaddParams,
+    AnnotateClinvarParams,
+    cadd,
+    clinvar,
+)
 from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
 from wgsextract_cli.core import personal_report, variant_table
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -70,7 +75,7 @@ def vcf(
 
 def annotate(folder: Path, sample: Path, resource: Path, ref: Path) -> Path:
     result = clinvar(
-        VcfClinvarParams(
+        AnnotateClinvarParams(
             vcf_input=sample, clinvar_file=resource, ref=ref, outdir=folder, threads=1
         ),
         check=False,
@@ -214,8 +219,8 @@ def test_1882_clinvar_table_provenance_matches_normalized_ref_alt(
     )
     annotated = _provenance_annotated_vcf
     out = tmp_path / "variants"
-    api.vcf.table(
-        api.VcfTableParams(input=annotated, outdir=out, table_format=table_format)
+    api.vcf.export(
+        api.VcfExportParams(input=annotated, outdir=out, table_format=table_format)
     )
     stem = out / "clinvar_annotated_variants"
     columns = [
@@ -271,7 +276,7 @@ def test_1882_split_siblings_do_not_claim_scalar_clnsig_as_matched(
         get_tool_path("bcftools"), "norm", "-m", "-any", "--old-rec-tag",
         "OLD_MULTIALLELIC", "-o", str(split), str(source),
     ])  # fmt: skip
-    api.vcf.table(api.VcfTableParams(input=split, outdir=tmp_path))
+    api.vcf.export(api.VcfExportParams(input=split, outdir=tmp_path))
     assert [
         (
             row["alt"],
@@ -304,7 +309,7 @@ def test_1882_atomized_components_do_not_inherit_the_mnv_match(tmp_path: Path) -
         get_tool_path("bcftools"), "norm", "-a", "--old-rec-tag",
         "OLD_MULTIALLELIC", "-o", str(atomized), str(source),
     ])  # fmt: skip
-    api.vcf.table(api.VcfTableParams(input=atomized, outdir=tmp_path))
+    api.vcf.export(api.VcfExportParams(input=atomized, outdir=tmp_path))
     assert [
         (row["ref"], row["alt"], row["clinvar_source"], row["split_multiallelic"])
         for row in table(tmp_path / "atomized_variants.tsv")
@@ -484,7 +489,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     resource = _shared_matching_inputs["mnv_mutyh_gz"]
     out = tmp_path / "out"
     clinvar(
-        VcfClinvarParams(
+        AnnotateClinvarParams(
             vcf_input=sample, clinvar_file=resource, ref=ref, outdir=out, sample="CHILD"
         )
     )
@@ -495,13 +500,13 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(
     (genotype,) = mnv[9:]
     assert genotype.split(":", 1)[0] == "0|1"
     clinvar(
-        VcfClinvarParams(
+        AnnotateClinvarParams(
             vcf_input=sample, clinvar_file=resource, ref=ref,
             outdir=out / "annotation", annotation_only=True,
         )
     )  # fmt: skip
     clinvar(
-        VcfClinvarParams(
+        AnnotateClinvarParams(
             vcf_input=sample, clinvar_file=resource, ref=ref,
             outdir=out / "mother", sample="MOTHER",
         )
@@ -845,7 +850,7 @@ def test_836_shared_normalization_preserves_cadd_snv_and_indel_scores(tmp_path):
     indels.write_text(header + "1\t5\tAA\tA\t0.9\t40\n", encoding="utf-8")
     out = tmp_path / "out"
     result = cadd(
-        VcfCaddParams(
+        AnnotateCaddParams(
             vcf_input=sample,
             ref=ref,
             cadd_file=snvs,

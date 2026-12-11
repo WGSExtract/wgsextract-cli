@@ -26,7 +26,7 @@ const variants: Reader = { metrics: [["variants", "count"]] };
 const recipes: Readonly<Record<string, Reader>> = {
   "reads/align": alignment,
   "reads/realign": alignment,
-  "vcf/call": {
+  "call/all": {
     metrics: [
       ["types", "text"],
       ["variants", "count"],
@@ -35,7 +35,7 @@ const recipes: Readonly<Record<string, Reader>> = {
   "vcf/deepvariant": variants,
   "vcf/gatk": variants,
   "vcf/clair3": variants,
-  "vep/run": {
+  "annotate/vep": {
     metrics: [
       ["engine", "text"],
       ["inputs", "count"],
@@ -44,7 +44,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["failed", "count"],
     ],
   },
-  "vcf/table": {
+  "vcf/export": {
     artifact: "variants",
     metrics: [
       ["rows", "count"],
@@ -61,7 +61,7 @@ const recipes: Readonly<Record<string, Reader>> = {
     ],
   },
   "health/pgs": { scores: true },
-  "vcf/chain-annotate": {
+  "annotate/chain": {
     metrics: [
       ["annotations_applied", "text"],
       ["annotations_skipped", "count"],
@@ -69,13 +69,13 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["variants", "count"],
     ],
   },
-  "vcf/gnomad": variants,
-  "vcf/revel": variants,
-  "vcf/alphamissense": variants,
-  "vcf/cadd": variants,
-  "vcf/spliceai": variants,
-  "vcf/gerp": variants,
-  "vcf/phylop": variants,
+  "annotate/gnomad": variants,
+  "annotate/revel": variants,
+  "annotate/alphamissense": variants,
+  "annotate/cadd": variants,
+  "annotate/spliceai": variants,
+  "annotate/gerp": variants,
+  "annotate/phylop": variants,
   microarray: { metrics: [["vcf_sample", "text"]] },
   info: { inspection: true },
   "bam/identify": { inspection: true },
@@ -133,8 +133,8 @@ const recipes: Readonly<Record<string, Reader>> = {
   "reads/sort": alignment,
   "reads/unsort": alignment,
   "reads/unindex": { metrics: [["removed_indexes", "count"]] },
-  "extract/mito-vcf": variants,
-  "extract/ydna-vcf": variants,
+  "call/mt": variants,
+  "call/y": variants,
   "sign/create": { metrics: [["files", "count"]] },
   "sign/verify": {
     metrics: [

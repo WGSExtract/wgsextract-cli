@@ -168,17 +168,24 @@ def y_mt_from_dfasta(
     writes ``<stem>_Y_MT[_T2T].vcf.gz`` (indexed) and, when mtDNA is present,
     ``<stem>_MT.fasta``."""
     from wgsextract_cli.core.dependency_checks import verify_dependencies
+    from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
     from wgsextract_cli.core.raw.dfasta_evidence import (
         extract_dfasta_consensus_fasta,
         extract_dfasta_region_vcf,
     )
     from wgsextract_cli.core.raw.reader import DiploidFastaReader
-    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     verify_dependencies(["bcftools", "samtools", "tabix"])
     Path(outdir).mkdir(parents=True, exist_ok=True)
     with DiploidFastaReader(input_path) as reader:
-        lengths = {name: entry.length for name, entry in reader.main_contigs.items()}
+        if reader.main_contigs:
+            lengths = {
+                name: entry.length for name, entry in reader.main_contigs.items()
+            }
+        else:
+            lengths = {
+                header.name: len(seq) for header, seq, _ins in reader.iter_contigs()
+            }
         contigs = list(lengths)
         build = build_from_chr1_length(lengths)
     y_contigs = [c for c in contigs if c in ("chrY", "Y")]
@@ -188,7 +195,8 @@ def y_mt_from_dfasta(
         raise WGSExtractError(
             f"{input_path} has no Y or mitochondrial contigs (chrY/Y, chrM/MT)."
         )
-    ref_fasta = ReferenceLibrary(ref, None, input_path=input_path).fasta
+    ref_arg = Path(os.path.expanduser(fspath(ref))) if ref is not None else None
+    ref_fasta = resolve_ref_for_dfna(ref_arg, input_path)
     if not ref_fasta or not Path(ref_fasta).is_file():
         raise UsageError(
             "Extracting Y and MT variants from a dFASTA requires its matching "

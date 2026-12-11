@@ -86,6 +86,8 @@ def same_stat_file(first: os.stat_result, second: os.stat_result) -> bool:
     return stat_file_identity(first) == stat_file_identity(second)
 
 
+ONLINE_ONLY_APPROVAL_FLAG = "--allow-online-only"
+
 FILE_ATTRIBUTE_OFFLINE: int = 0x1000
 FILE_ATTRIBUTE_RECALL_ON_OPEN: int = 0x40000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: int = 0x400000
@@ -112,13 +114,17 @@ def is_cloud_offline(info: os.stat_result) -> bool:
     return bool(attributes & _CLOUD_OFFLINE_ATTRIBUTES)
 
 
+def cloud_placeholders_supported() -> bool:
+    return sys.platform in ("darwin", "win32")
+
+
 def is_cloud_offline_path(path: PathInput, *, follow_symlinks: bool = True) -> bool:
     """Check for a macOS or Windows cloud placeholder without opening it.
 
     Defaults to ``follow_symlinks=True`` so callers that follow symlinks when
     opening inspect the target's attributes.
     """
-    if sys.platform not in ("darwin", "win32"):
+    if not cloud_placeholders_supported():
         return False
     try:
         info = os.stat(path, follow_symlinks=follow_symlinks)

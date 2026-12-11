@@ -6,6 +6,7 @@ import json
 import random
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -65,6 +66,8 @@ def test_1024_desktop_evidence_survives_failure_and_resumes(tmp_path: Path) -> N
             str(HELPERS),
             "-Root",
             str(tmp_path),
+            "-ChildPython",
+            sys.executable,
         ],
         capture_output=True,
         text=True,
@@ -148,6 +151,8 @@ def test_798_missing_process_metadata_keeps_logs_exit_status_and_evidence(
             str(tmp_path),
             "-UnavailableStartTime",
             unavailable_start_time,
+            "-ChildPython",
+            sys.executable,
         ],
         capture_output=True,
         text=True,

@@ -394,7 +394,7 @@
         src="/viewer/context"
         title={t.title}
         style:height={`${viewerHeight}px`}
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts allow-same-origin allow-downloads"
       ></iframe>
     {/key}
   {/if}
