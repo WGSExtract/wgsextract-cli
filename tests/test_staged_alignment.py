@@ -13,6 +13,10 @@ import pytest
 
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.prepared_data import sparse_truncate
+from tests.realign_fixtures import prepare_short_reads
+from tests.realign_fixtures import (
+    reuse_realign_tool_versions as reuse_realign_tool_versions,
+)
 from tests.test_alignment_commands import _samtools, _short_reads
 from wgsextract_cli import api
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
@@ -25,9 +29,85 @@ from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.pixi_tools import is_pixi_tool_command
 from wgsextract_cli.core.resource_estimates import estimate_resources
 from wgsextract_cli.core.staged_alignment import run_staged_alignment, workspace_path
-from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
+from wgsextract_cli.core.utils import WGSExtractError, run_pipeline
+
+pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
 GIB = 1024**3
+
+
+@pytest.fixture(scope="module")
+def _staged_index_checkpoints(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("staged-index-checkpoints")
+    cache: dict[str, tuple[Path, object, Path]] = {}
+
+    def get(aligner: str):
+        if aligner not in cache:
+            base = root / aligner
+            reads = prepare_short_reads(
+                base,
+                bwa_index=(aligner == "bwa"),
+                mem2_index=(aligner == "bwa-mem2"),
+            )
+            with pytest.raises(WGSExtractError):
+                _stage_reads(base, reads, aligner=aligner, staged_output=str(base))
+            cache[aligner] = (base, reads, workspace_path(str(base / "staged.bam")))
+        return cache[aligner]
+
+    return get
+
+
+@pytest.fixture(scope="module")
+def _duplicated_reads_baseline(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("staged-duplicated-reads")
+    reads = prepare_short_reads(root, bwa_index=False)
+    ref = str(
+        write_fasta(
+            root / "ref/duplicated.fa", {"chr1": reads.genome, "chr2": reads.genome}
+        )
+    )
+    ordinary, _ = _align(reads, ref, root / "ordinary")
+    expected = _samtools("view", ordinary)
+    workspaces: dict[tuple[str, str], Path] = {}
+
+    def marked_workspace(threads: str, compression_threads: str) -> Path:
+        key = (threads, compression_threads)
+        if key not in workspaces:
+            stage = root / f"stage-{threads}-{compression_threads}"
+            stage.mkdir()
+            staged = str(stage / "parts.bam")
+            with pytest.raises(WGSExtractError):
+                run_staged_alignment(
+                    [
+                        [
+                            "bwa",
+                            "mem",
+                            "-K",
+                            "100000000",
+                            "-t",
+                            "2",
+                            "-R",
+                            read_group("reads"),
+                            ref,
+                            reads.r1,
+                            reads.r2,
+                        ]
+                    ],
+                    staged,
+                    str(stage),
+                    memory="16M",
+                    fmt="BAM",
+                    ref=ref,
+                    index_suffixes=bwa_index_suffixes("bwa"),
+                    threads=threads,
+                    compression_threads=compression_threads,
+                    chunk_records=3,
+                    expected_reads=280,
+                )
+            workspaces[key] = workspace_path(staged)
+        return workspaces[key]
+
+    return reads, ref, expected, marked_workspace
 
 
 def _align(reads, ref, out, *, native="off", prefer=None):
@@ -69,9 +149,8 @@ def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(tmp_path, monkeypatc
     if not pixi:
         pytest.skip("Pixi required to test the tool fallback")
     bwa = get_tool_path("bwa")
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
-    expected = _samtools("view", baseline)
+    reads = prepare_short_reads(tmp_path, baseline=True)
+    expected = _samtools("view", reads.baseline)
     # Simulate launching the installed Python CLI outside Pixi.
     path = [
         entry
@@ -97,8 +176,8 @@ def test_issue1206_pixi_wrapped_samtools_writes_indexed_bam(tmp_path, monkeypatc
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue1206_resume_ignores_file_named_like_thread_count(tmp_path, monkeypatch):
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path, baseline=True)
+    baseline = reads.baseline
     with pytest.raises(WGSExtractError):
         _stage_reads(tmp_path, reads, staged_output=str(tmp_path))
     workspace = workspace_path(str(tmp_path / "staged.bam"))
@@ -128,14 +207,33 @@ def test_issue1206_resume_ignores_file_named_like_thread_count(tmp_path, monkeyp
     ],
 )
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_resume_rejects_changed_bwa_index(tmp_path, aligner, index_suffix):
+def test_issue1206_resume_rejects_changed_bwa_index(
+    tmp_path, _staged_index_checkpoints, aligner, index_suffix
+):
     if get_tool_path(aligner) is None:
         pytest.skip(f"{aligner} unavailable")
-    reads = _short_reads(tmp_path)
-    run_command([aligner, "index", reads.ref])
-    with pytest.raises(WGSExtractError):
-        _stage_reads(tmp_path, reads, aligner=aligner, staged_output=str(tmp_path))
+    base_dir, base_reads, base_workspace = _staged_index_checkpoints(aligner)
+    shutil.copytree(base_dir / "ref", tmp_path / "ref")
+    shutil.copy2(base_dir / "reads_R1.fq", tmp_path / "reads_R1.fq")
+    shutil.copy2(base_dir / "reads_R2.fq", tmp_path / "reads_R2.fq")
+    reads = type(base_reads)(
+        genome=base_reads.genome,
+        ref=str(tmp_path / "ref" / "ref.fa"),
+        r1=str(tmp_path / "reads_R1.fq"),
+        r2=str(tmp_path / "reads_R2.fq"),
+    )
     workspace = workspace_path(str(tmp_path / "staged.bam"))
+    shutil.copytree(base_workspace, workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
+    state_path = workspace / "alignment.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    old_ref = base_reads.ref
+    state["contract"]["indexes"] = {
+        (reads.ref + key[len(old_ref) :] if key.startswith(old_ref) else key): value
+        for key, value in state["contract"]["indexes"].items()
+    }
+    state_path.write_text(json.dumps(state), encoding="utf-8")
     assert json.loads((workspace / "parts.json").read_text(encoding="utf-8"))[
         "complete"
     ]
@@ -156,18 +254,15 @@ def test_issue1206_resume_rejects_changed_bwa_index(tmp_path, aligner, index_suf
 @pytest.mark.parametrize(("threads", "compression_threads"), [("1", "1"), ("2", "4")])
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
-    tmp_path, fmt, threads, compression_threads
+    tmp_path, _duplicated_reads_baseline, fmt, threads, compression_threads
 ):
-    reads = _short_reads(tmp_path)
-    ref = str(
-        write_fasta(
-            tmp_path / "ref/duplicated.fa", {"chr1": reads.genome, "chr2": reads.genome}
-        )
-    )
-    ordinary, _ = _align(reads, ref, tmp_path / "ordinary")
-    expected = _samtools("view", ordinary)
+    reads, ref, expected, marked_workspace = _duplicated_reads_baseline
     assert "XA:Z:" in expected
     output = str(tmp_path / ("parts.bam" if fmt == "BAM" else "parts.cram"))
+    workspace = workspace_path(output)
+    shutil.copytree(marked_workspace(threads, compression_threads), workspace)
+    if os.name == "posix":
+        workspace.chmod(0o700)
     result = results.CommandResult(command="align")
     with results.collecting(result):
         workspace = run_staged_alignment(
@@ -224,8 +319,8 @@ def test_issue872_compressed_parts_preserve_duplicate_flags_and_rg_order(
 def test_issue872_staged_merge_honours_lossless_output_profile(
     tmp_path, profile, version
 ):
-    reads = _short_reads(tmp_path)
-    ordinary, _ = _align(reads, reads.ref, tmp_path / "ordinary")
+    reads = prepare_short_reads(tmp_path, baseline=True)
+    ordinary = reads.baseline
     output = str(tmp_path / "staged.cram")
     sibling = tmp_path / "staged.bam"
     sibling_index = sibling.with_suffix(".bai")
@@ -278,8 +373,7 @@ def test_issue872_staged_merge_honours_lossless_output_profile(
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_path):
-    reads = _short_reads(tmp_path)
-    _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path, baseline=True)
     command = [
         [
             "bwa",
@@ -339,9 +433,7 @@ def test_issue872_failed_encoding_resumes_validated_parts_without_remapping(tmp_
         expected_reads=280,
     )
     assert (workspace / "parts.json").read_bytes() == checkpoint
-    assert _samtools("view", output) == _samtools(
-        "view", tmp_path / "baseline/reads_aligned.bam"
-    )
+    assert _samtools("view", output) == _samtools("view", reads.baseline)
 
 
 @needs_tools("bwa", "samtools", "samblaster")
@@ -420,8 +512,7 @@ def test_issue968_multithreaded_real_metal_gate_and_speed_preference(
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_staged_disk_estimate_does_not_double_count_phase_storage(tmp_path):
-    reads = _short_reads(tmp_path)
-    _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path)
     estimate = estimate_resources(
         "realign",
         input_paths=[reads.r1, reads.r2],
@@ -447,8 +538,7 @@ def test_issue872_staged_disk_estimate_does_not_double_count_phase_storage(tmp_p
 def test_issue872_staged_estimate_includes_extraction_reserve_and_raw_resume_credit(
     tmp_path,
 ):
-    reads = _short_reads(tmp_path)
-    _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path)
     options = {
         "input_paths": [reads.r1, reads.r2],
         "output_dir": str(tmp_path),
@@ -501,7 +591,7 @@ def test_issue872_staged_estimate_includes_extraction_reserve_and_raw_resume_cre
         extract_fastq=True,
     )
     assert disk(extraction_peak) >= 138 * GIB
-    unindexed = _short_reads(tmp_path / "missing-index")
+    unindexed = prepare_short_reads(tmp_path / "missing-index", bwa_index=False)
     missing = estimate_resources(
         "align",
         input_paths=[unindexed.r1, unindexed.r2],
@@ -522,7 +612,7 @@ def test_issue872_staged_estimate_includes_extraction_reserve_and_raw_resume_cre
 @pytest.mark.skipif(os.name == "nt", reason="POSIX ownership and mode protection")
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_rejects_shared_checkpoint_permissions(tmp_path):
-    reads = _short_reads(tmp_path)
+    reads = prepare_short_reads(tmp_path, bwa_index=False)
     output = str(tmp_path / "private.bam")
     workspace = workspace_path(output)
     workspace.mkdir(mode=0o755)
@@ -542,8 +632,7 @@ def test_issue872_rejects_shared_checkpoint_permissions(tmp_path):
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_post_merge_validation_reports_retained_workspace(tmp_path):
-    reads = _short_reads(tmp_path)
-    _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path)
     output = str(tmp_path / "invalid-count.bam")
     result = results.CommandResult(command="align")
     with results.collecting(result), pytest.raises(WGSExtractError):
@@ -577,8 +666,8 @@ def test_issue872_post_merge_validation_reports_retained_workspace(tmp_path):
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue1206_stream_resume_ignores_extraction_scratch_paths(tmp_path):
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
+    reads = prepare_short_reads(tmp_path, baseline=True)
+    baseline = reads.baseline
     output = str(tmp_path / "streamed.bam")
 
     aligner = [
@@ -616,9 +705,8 @@ def test_issue1206_stream_resume_ignores_extraction_scratch_paths(tmp_path):
 
 @needs_tools("bwa", "samtools", "samblaster")
 def test_issue872_owned_fastqs_retire_only_after_validated_alignment(tmp_path):
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
-    expected = _samtools("view", baseline)
+    reads = prepare_short_reads(tmp_path, baseline=True)
+    expected = _samtools("view", reads.baseline)
     owned = (reads.r1, reads.r2)
     with pytest.raises(WGSExtractError):
         run_staged_alignment(

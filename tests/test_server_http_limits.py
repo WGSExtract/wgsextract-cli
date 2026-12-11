@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import BinaryIO, cast
@@ -23,10 +24,14 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    run_cli_process,
+    spawn_cli_process,
+)
 from tests.server_helpers import TOKEN, Client
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-from tests.smoke_utils import get_cli_command
 from tests.test_server_remote_viewer import (
     HOST,
     remote_server,
@@ -43,11 +48,17 @@ from wgsextract_cli.server.listener import exact_headers
 from wgsextract_cli.server.operations import PathGuard
 
 
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
+
+
 def test_1173_review_unauthenticated_idle_peers_have_bounded_admission(
     tmp_path: Path,
 ) -> None:
     with remote_server(
-        tmp_path, enabled=False, max_connections=1, header_timeout_seconds=1
+        tmp_path, enabled=False, max_connections=1, header_timeout_seconds=0.5
     ) as server:
         with socket.create_connection(
             ("127.0.0.1", server.server_port), timeout=3
@@ -108,7 +119,7 @@ def test_1173_review_header_deadline_does_not_interrupt_authenticated_stream(
     size = 33 * 1024 * 1024
     with file.open("wb") as output:
         output.truncate(size)
-    with remote_server(tmp_path, header_timeout_seconds=0.3) as server:
+    with remote_server(tmp_path, header_timeout_seconds=0.1) as server:
         connection = http.client.HTTPConnection(
             "127.0.0.1", server.server_port, timeout=5
         )
@@ -124,7 +135,7 @@ def test_1173_review_header_deadline_does_not_interrupt_authenticated_stream(
             )
             response = connection.getresponse()
             assert response.status == 206
-            time.sleep(0.9)
+            time.sleep(0.25)
             data = response.read()
             assert len(data) == size and data.count(0) == size
         finally:
@@ -417,14 +428,8 @@ def test_1173_review_config_lists_saved_and_default_server_settings(
         + 'allowed_hosts=["genomes.example"]\nviewer_files=true\n',
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [*get_cli_command(), "--config", str(config), "config"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=30,
-        check=True,
-    )
+    result = run_cli_process(["--config", str(config), "config"], timeout=30)
+    assert result.returncode == 0, result.stderr
     rows = {
         line.split()[0]: line.split()
         for line in result.stdout.splitlines()
@@ -450,9 +455,8 @@ def test_1173_review_explicit_cli_port_overrides_saved_listen_port(
             encoding="utf-8",
         )
         with (tmp_path / "server.log").open("w", encoding="utf-8") as log:
-            process = subprocess.Popen(
+            process = spawn_cli_process(
                 [
-                    *get_cli_command(),
                     "--config",
                     str(config),
                     "serve",
@@ -642,9 +646,17 @@ def test_1297_duplicate_job_reply_checks_body_framing(
     client, work, length, expected, monkeypatch
 ):
     if expected is None:
-        from wgsextract_cli.server import http_request
+        from wgsextract_cli.server import http_api, http_request
 
-        monkeypatch.setattr(http_request, "BODY_TIMEOUT_SECONDS", 0.5)
+        real_read_body = http_request.read_request_body
+
+        def short_timeout_read(
+            handler, *, max_bytes=http_request.MAX_BODY_BYTES, timeout=0.3
+        ):
+            return real_read_body(handler, max_bytes=max_bytes, timeout=timeout)
+
+        monkeypatch.setattr(http_request, "read_request_body", short_timeout_read)
+        monkeypatch.setattr(http_api, "read_request_body", short_timeout_read)
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
     path = "/ops/example-genome/list"
     status, job = client.request(
