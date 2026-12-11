@@ -85,3 +85,39 @@ def tree_links(
         ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
         ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
     ]
+
+
+def tree_links_for(
+    tree_id: str, haplogroup: str, *, mitochondrial: bool = False
+) -> list[tuple[str, str]]:
+    """Public tree links matched to the specific calling tree ``tree_id``."""
+    cleaned = normalize_haplogroup(haplogroup)
+    if not cleaned:
+        return []
+    value = quote(cleaned, safe="")
+    if mitochondrial:
+        if tree_id == "mitotree-rcrs":
+            return [
+                (
+                    "FTDNA mtDNA",
+                    f"https://discover.familytreedna.com/mtdna/{value}/tree",
+                ),
+            ]
+        return [
+            ("YFull mtDNA", f"https://www.yfull.com/mtree/{value}/"),
+            ("HRAS mtDNA", f"https://hras.yseq.net/?dna_type=mt&hg={value}"),
+        ]
+    if tree_id == "ftdna":
+        return [
+            ("FTDNA", f"https://discover.familytreedna.com/y-dna/{value}/tree"),
+        ]
+    if tree_id == "isogg":
+        return [
+            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
+        ]
+    if tree_id == "yfull":
+        return [
+            ("YFull", f"https://www.yfull.com/tree/{value}/"),
+            ("HRAS", f"https://hras.yseq.net/?dna_type=y&hg={value}"),
+        ]
+    return tree_links(cleaned, mitochondrial=False)

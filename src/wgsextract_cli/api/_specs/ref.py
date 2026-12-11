@@ -147,6 +147,42 @@ class RefAncestryParams(_InLibrary, Params):
 
 
 @dataclass(frozen=True, kw_only=True)
+class RefYleafParams(_InLibrary, Params):
+    """Install every built-in Yleaf Y-DNA tree (YFull, FamilyTreeDNA, ISOGG)
+    with its prediction and marker tables, or delete them all. One entry, so
+    ``lineage y`` can call any or all trees offline."""
+
+    COMMAND = "ref yleaf"
+
+    build: str | None = param(
+        None,
+        help="Only this build's FamilyTreeDNA/ISOGG marker tables (default: all).",
+        choices=("hg19", "hg38", "t2t"),
+    )
+    delete: bool = _delete_param("Yleaf trees and tables")
+    ref: Path | None = ref_param()
+
+    def write_folders(self) -> Iterator[Path]:
+        yield from super().write_folders()
+        yield self.library() / "yleaf"
+
+
+@dataclass(frozen=True, kw_only=True)
+class RefHaplogrepParams(_InLibrary, Params):
+    """Install every pinned Haplogrep 3 mtDNA tree (PhyloTree 17 Forensic
+    Update, PhyloTree 17, FamilyTreeDNA Mitotree), or delete them all."""
+
+    COMMAND = "ref haplogrep"
+
+    delete: bool = _delete_param("Haplogrep mtDNA trees")
+    ref: Path | None = ref_param()
+
+    def write_folders(self) -> Iterator[Path]:
+        yield from super().write_folders()
+        yield self.library() / "haplogrep3"
+
+
+@dataclass(frozen=True, kw_only=True)
 class RefGnomadSvParams(_InLibrary, Params):
     """Install the gnomAD structural-variant sites tables that ``vcf sv-freq``
     matches SV calls against, or delete them. Each sites VCF is checked

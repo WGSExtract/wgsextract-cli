@@ -330,9 +330,13 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        tree = ensure_tree(
-            params.tree or DEFAULT_TREE, reference_library_for(params.ref)
-        )
+        raw_trees = params.tree or DEFAULT_TREE
+        tree_ids = list(
+            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
+        ) or [DEFAULT_TREE]
+        library = reference_library_for(params.ref)
+        resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
+        tree = resolved_trees[0]
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
@@ -346,6 +350,34 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             )
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Haplogrep failed: {e}") from e
+
+        extra_tree_calls: list[dict[str, Any]] = []
+        for extra in resolved_trees[1:]:
+            write_config(extra, Path(tmp))
+            extra_out = str(Path(tmp, f"haplogrep_{extra.id}.txt"))
+            try:
+                run_command(
+                    cmd
+                    + ["classify", "--tree", extra.spec, "--extend-report"]
+                    + ["--in", java_local_path(absolute_path(input_file))]
+                    + ["--out", java_local_path(absolute_path(extra_out))],
+                    cwd=tmp,
+                )
+            except (OSError, subprocess.SubprocessError) as e:
+                raise WGSExtractError(
+                    f"Haplogrep failed for tree {extra.spec}: {e}"
+                ) from e
+            extra_rows = _read_tsv(extra_out, f"Haplogrep ({extra.id})")
+            if extra_rows and (extra_rows[0].get("Haplogroup") or "").strip():
+                extra_tree_calls.append(
+                    {
+                        "id": extra.id,
+                        "name": extra.name,
+                        "version": extra.version,
+                        "haplogroup": extra_rows[0]["Haplogroup"].strip(),
+                        "quality": (extra_rows[0].get("Quality") or "").strip(),
+                    }
+                )
 
         if haplocheck_cmd:
             contamination, contamination_outputs = _run_haplocheck(
@@ -374,6 +406,7 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
         | ({"mt_reference": f"{CHM13_CHRM}, mapped onto the rCRS"} if mapped else {})
         | ({"heteroplasmy": kept} if kept else {}),
         contamination=contamination,
+        extra_tree_calls=extra_tree_calls,
     )
     for path, role in [*contamination_outputs, *kept_outputs]:
         current_result().add_output(path, role)
@@ -628,6 +661,7 @@ def _print_haplogrep_result(
     *,
     details: dict[str, Any] | None = None,
     contamination: dict[str, str] | None = None,
+    extra_tree_calls: list[dict[str, Any]] | None = None,
 ) -> None:
     rows = _read_tsv(out_file, "Haplogrep")
     # Haplogrep writes a header alone when the input has no mtDNA variants, as
@@ -646,8 +680,23 @@ def _print_haplogrep_result(
     result = current_result()
     result.add_output(out_file, "haplogroup_report")
     row = rows[0]
+    primary_tree = (details or {}).get("tree") or {}
+    tree_calls: list[dict[str, Any]] = []
+    if primary_tree:
+        tree_calls.append(
+            {
+                "id": primary_tree.get("id", ""),
+                "name": primary_tree.get("name", ""),
+                "version": primary_tree.get("version", ""),
+                "haplogroup": row["Haplogroup"].strip(),
+                "quality": (row.get("Quality") or "").strip(),
+            }
+        )
+    if extra_tree_calls:
+        tree_calls.extend(extra_tree_calls)
     result.set_details(
         {"haplogrep": row, **(details or {})}
+        | ({"tree_calls": tree_calls} if tree_calls else {})
         | ({"haplocheck": contamination} if contamination else {})
     )
     result.add_metrics(
@@ -662,6 +711,11 @@ def _print_haplogrep_result(
     tree = (details or {}).get("tree")
     if tree:
         human_output(f"{'Tree':<15} : {tree['name']} ({tree['id']}@{tree['version']})")
+    if extra_tree_calls:
+        human_output("Additional tree calls:")
+        for entry in extra_tree_calls:
+            qual = f" [Quality {entry['quality']}]" if entry.get("quality") else ""
+            human_output(f"  {entry['name']}: {entry['haplogroup']}{qual}")
     if contamination:
         _report_contamination(contamination)
     if tree_links:

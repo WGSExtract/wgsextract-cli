@@ -171,8 +171,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             if path
         }
     )
+    tree_ids = list(
+        dict.fromkeys(
+            part.strip()
+            for part in (params.tree or DEFAULT_TREE).split(",")
+            if part.strip()
+        )
+    ) or [DEFAULT_TREE]
     if not params.tree_file:
-        check_tree_id(params.tree or DEFAULT_TREE)
+        for tid in tree_ids:
+            check_tree_id(tid)
     tools = [] if is_dfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
     if tools:
         verify_dependencies(tools)
@@ -217,7 +225,8 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
                 "FASTA, or use --no-ref-inference for a targeted VCF panel."
             )
 
-    tree: str | YleafTree = params.tree or DEFAULT_TREE
+    tree: str | YleafTree = tree_ids[0]
+    extra_trees: list[str] = [] if params.tree_file else tree_ids[1:]
     if params.tree_file:
         assert params.pos_file is not None
         tree = file_tree(params.tree_file, params.pos_file, yleaf_build)
@@ -226,6 +235,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         Path(yleaf_outdir),
         build=yleaf_build,
         tree=tree,
+        extra_trees=extra_trees,
         reference=Path(lib.fasta) if lib.fasta else None,
         pos_file=params.pos_file,
         min_reads=params.min_reads,
@@ -267,6 +277,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     result = current_result()
     result.set_reference(lib.fasta, lib.build)
     result.add_output(prediction, "haplogroup_report")
+    tree_calls = run.get("tree_calls") or []
     result.set_details(
         {
             "build": yleaf_build,
@@ -277,6 +288,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             },
             "tables": version,
             "predictions": rows,
+            **({"tree_calls": tree_calls} if tree_calls else {}),
         }
     )
     called = next(
@@ -299,6 +311,16 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     )
     human_output("-" * 30)
     human_output(content)
+    if len(tree_calls) > 1:
+        human_output("Additional tree calls:")
+        for entry in tree_calls[1:]:
+            hg = entry.get("haplogroup") or "NA"
+            marker = entry.get("haplogroup_marker") or ""
+            score = entry.get("qc_score") or ""
+            label = f"{entry.get('name', entry.get('id', ''))}"
+            marker_note = f" ({marker})" if marker and marker != "NA" else ""
+            score_note = f" [QC {score}]" if score and score != "NA" else ""
+            human_output(f"  {label}: {hg}{marker_note}{score_note}")
     if tree_links:
         from wgsextract_cli.core.lineage_links import link_target
 

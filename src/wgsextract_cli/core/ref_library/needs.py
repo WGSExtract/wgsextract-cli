@@ -164,6 +164,8 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
                     missing.append(need.missing)
     if ancestry := ancestry_reference_need(command, args):
         missing.append(ancestry)
+    missing.extend(yleaf_need(command, args))
+    missing.extend(haplogrep_need(command, args))
     if models := gene_models_need(command, args):
         missing.append(models)
     return missing
@@ -694,3 +696,131 @@ def ancestry_reference_need(
             *_library_option(_explicit_library(ref)),
         ],
     )
+
+
+def _files_cached(root: Path, files: dict[str, Any]) -> bool:
+    for name, meta in files.items():
+        path = root / name
+        try:
+            if (
+                not path.is_file()
+                or path.is_symlink()
+                or path.stat().st_size != meta["size"]
+            ):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _split_tree_ids(raw: object, default: str) -> list[str]:
+    text = str(raw or default)
+    ids = list(dict.fromkeys(part.strip() for part in text.split(",") if part.strip()))
+    return ids or [default]
+
+
+def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
+    """The Yleaf prediction tables and tree data ``lineage y`` reads, installed
+    by ``wgsextract ref yleaf --install``, when the library lacks them and
+    ``--download`` is not set."""
+    if (
+        command != "lineage y"
+        or getattr(args, "download", False)
+        or getattr(args, "tree_file", None)
+    ):
+        return []
+    from wgsextract_cli.core.builds import build_from_path, canonical_build
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.ref_library.assets import (
+        fasta_index_build,
+        resolve_reference_library,
+    )
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    tree_ids = _split_tree_ids(
+        getattr(args, "tree", None) or settings.get("y_tree"), trees.DEFAULT_TREE
+    )
+    ref = _given_path(args, "ref")
+    explicit_lib = _explicit_library(ref)
+    library = Path(resolve_reference_library(explicit_lib))
+    build = canonical_build(getattr(args, "build", None))
+    if build not in trees.BUILDS and ref and is_fasta_path(ref):
+        ref_path = Path(ref)
+        if ref_path.is_file():
+            build = canonical_build(
+                fasta_index_build(ref_path) or build_from_path(ref_path.name)
+            )
+    if build not in trees.BUILDS:
+        build = "hg38"
+    use_panel = getattr(args, "pos_file", None) is None
+    lacking = [
+        tree_id
+        for tree_id in tree_ids
+        if tree_id in trees.MANIFEST["trees"]
+        and not all(
+            _files_cached(asset.extract_root, asset.files)
+            for asset in trees.tree_download_assets(
+                tree_id, build, library, use_panel=use_panel
+            )
+        )
+    ]
+    if not lacking:
+        return []
+    # One Reference Data entry installs every tree, so one item covers them all.
+    return [
+        MissingReference(
+            id="yleaf-tables",
+            kind="annotation",
+            name="Yleaf Y-DNA Trees & Tables",
+            reason=command,
+            install_arguments=[
+                "ref",
+                "yleaf",
+                "--install",
+                *_library_option(explicit_lib),
+            ],
+        )
+    ]
+
+
+def haplogrep_need(command: str, args: argparse.Namespace) -> list[MissingReference]:
+    """The Haplogrep 3 mtDNA trees ``lineage mt`` reads, installed by
+    ``wgsextract ref haplogrep --install``, when the library lacks them and
+    ``--download`` is not set."""
+    if command != "lineage mt" or getattr(args, "download", False):
+        return []
+    from wgsextract_cli.core import haplogrep_trees
+    from wgsextract_cli.core.config import settings
+
+    tree_ids = _split_tree_ids(
+        getattr(args, "tree", None) or settings.get("haplogrep_tree"),
+        haplogrep_trees.DEFAULT_TREE,
+    )
+    ref = _given_path(args, "ref")
+    explicit_lib = _explicit_library(ref)
+    library = haplogrep_trees.reference_library_for(Path(ref) if ref else None)
+    lacking = [
+        tree_id
+        for tree_id in tree_ids
+        if tree_id in haplogrep_trees.MANIFEST["trees"]
+        and not _files_cached(
+            haplogrep_trees.tree_location(tree_id, library).path.parent,
+            haplogrep_trees.MANIFEST["trees"][tree_id]["files"],
+        )
+    ]
+    if not lacking:
+        return []
+    return [
+        MissingReference(
+            id="haplogrep-trees",
+            kind="annotation",
+            name="Haplogrep Mito Trees",
+            reason=command,
+            install_arguments=[
+                "ref",
+                "haplogrep",
+                "--install",
+                *_library_option(explicit_lib),
+            ],
+        )
+    ]

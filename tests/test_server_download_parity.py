@@ -423,7 +423,7 @@ def test_2224_default_yfull_download_discloses_bundled_dataset_licences(
 
     assert status == 200, plan
     expected = {"CC-BY-4.0", "CC-BY-SA (version not stated)"}
-    for tree_id in ("ftdna", "isogg", "yfull_v10"):
+    for tree_id in ("ftdna", "isogg"):
         entry = yleaf_trees.tree_metadata(tree_id)
         expected.add(f"{entry['name']} {entry['version']}: {entry['license']}")
     assert set(plan["licences"]) == expected

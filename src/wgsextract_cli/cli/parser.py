@@ -79,7 +79,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # mimalloc = "auto"
 
 # --- Y haplogroup trees (lineage y) ---
-# y_tree = "yfull"  # or yfull_v10, ftdna, isogg, or a [y_trees] id (end of file)
+# y_tree = "yfull"  # or ftdna, isogg, or a [y_trees] id (end of file)
 
 # --- Variant Processing ---
 # Default VEP cache location
@@ -136,7 +136,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # license = "CC-BY-4.0"
 # tree = "trees/mytree.json"
 # positions.hg38 = "trees/mytree_hg38.txt"
-# qc = "none"  # or yfull, yfull_v10, ftdna, isogg backbone checks
+# qc = "none"  # or yfull, ftdna, isogg backbone checks
 """
 
 

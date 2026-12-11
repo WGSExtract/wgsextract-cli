@@ -42,10 +42,12 @@ from wgsextract_cli.api._specs.ref import (
     RefCytobandsParams,
     RefGeneMapParams,
     RefGnomadSvParams,
+    RefHaplogrepParams,
     RefImputationParams,
     RefMicroarrayTargetsParams,
     RefRegulatoryParams,
     RefSomalierParams,
+    RefYleafParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import REPO, experimental, tested, validated
@@ -83,6 +85,16 @@ CERTIFICATION = {
         _REVIEWED,
         "test_qc_ancestry.py",
         "Reference panel installation and reuse checked on fixtures.",
+    ),
+    "ref yleaf": tested(
+        "2026-12-11",
+        "test_ref_needs.py",
+        "Yleaf tree and prediction table installation, status, and removal checked on fixtures.",
+    ),
+    "ref haplogrep": tested(
+        "2026-12-11",
+        "test_ref_needs.py",
+        "Haplogrep tree installation, status, and removal checked on fixtures.",
     ),
     "ref gnomad-sv": tested(
         _REVIEWED,
@@ -250,6 +262,8 @@ NEEDS = {
     "ref acmg-data": _n(DOWNLOAD, "bcftools", "bgzip", "fastvep", "tabix"),
     "ref somalier": _n(DOWNLOAD),
     "ref ancestry": _n(DOWNLOAD),
+    "ref yleaf": _n(DOWNLOAD),
+    "ref haplogrep": _n(DOWNLOAD),
     "ref gnomad-sv": _n(DOWNLOAD, "bcftools", "bgzip", "tabix"),
     "ref imputation": _n(
         DOWNLOAD,
@@ -284,6 +298,12 @@ cmd_acmg_data = command_handler(
 )
 cmd_ancestry_reference = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_ancestry_reference"
+)
+cmd_yleaf_reference = command_handler(
+    "wgsextract_cli.commands.ref.library_commands", "cmd_yleaf_reference"
+)
+cmd_haplogrep_reference = command_handler(
+    "wgsextract_cli.commands.ref.library_commands", "cmd_haplogrep_reference"
 )
 cmd_bootstrap = command_handler(
     "wgsextract_cli.commands.ref.library_commands", "cmd_bootstrap"
@@ -459,6 +479,8 @@ def register(
             "ybrowse",
             "somalier",
             "ancestry",
+            "yleaf",
+            "haplogrep",
             "gnomad-sv",
             "imputation",
         ):
@@ -492,6 +514,18 @@ def register(
         RefAncestryParams,
         cmd_ancestry_reference,
         "Fetch the hash-pinned ancestry reference for ancestry admixture.",
+    )
+    add(
+        "yleaf",
+        RefYleafParams,
+        cmd_yleaf_reference,
+        "Fetch hash-pinned Yleaf Y-DNA trees and prediction tables for lineage y.",
+    )
+    add(
+        "haplogrep",
+        RefHaplogrepParams,
+        cmd_haplogrep_reference,
+        "Fetch hash-pinned Haplogrep 3 mtDNA trees for lineage mt.",
     )
     add(
         "gnomad-sv",

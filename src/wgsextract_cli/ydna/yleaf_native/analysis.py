@@ -14,8 +14,10 @@ import logging
 import subprocess
 import tempfile
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
+from typing import Any
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import match_chromosome_name
@@ -33,7 +35,9 @@ from wgsextract_cli.core.variant_files import VCF_SUFFIXES, is_vcf_path
 from .data import file_sha256, manifest
 from .markers import (
     Call,
+    Marker,
     match_markers,
+    order_markers,
     pileup_call,
     read_markers,
     write_marker_tables,
@@ -172,12 +176,66 @@ def _dfasta_calls(
     return calls, "dFASTA"
 
 
+def _load_tree_markers(
+    selected: YleafTree,
+    build: str,
+    ancient: bool,
+    pos_file: Path | None,
+) -> tuple[list[Marker], Path, str, dict[str, Any] | None]:
+    marker_file = pos_file or selected.positions(build, ancient)
+    panel_source = "custom" if pos_file else selected.origin
+    polarity: dict[str, Any] | None = None
+    if not pos_file and selected.polarity_file is not None:
+        from .polarity import correct_polarity
+
+        regular_file = selected.positions(build)
+        filter_damage = ancient and marker_file != regular_file
+        marker_file = regular_file
+        markers = read_markers(marker_file)
+        markers, polarity = correct_polarity(
+            markers,
+            marker_file,
+            selected.polarity_file,
+            selected.id,
+            build,
+            ancient=filter_damage,
+        )
+        logging.info(
+            "Y marker polarity (%s): %s independently verified reversals corrected",
+            selected.id,
+            polarity["corrected"],
+        )
+    else:
+        markers = read_markers(marker_file)
+    return markers, marker_file, panel_source, polarity
+
+
+def _tree_call_record(
+    selected: YleafTree,
+    row: list[str],
+) -> dict[str, Any]:
+    """Summarize one tree's prediction row for ``run.json`` and result cards."""
+    by_col = dict(zip(PREDICTION_HEADER, row, strict=False))
+    return {
+        "id": selected.id,
+        "name": selected.name,
+        "version": selected.version,
+        "haplogroup": by_col.get("Hg", ""),
+        "haplogroup_marker": by_col.get("Hg_marker", ""),
+        "qc_score": by_col.get("QC-score", ""),
+        "qc1_score": by_col.get("QC-1", ""),
+        "qc2_score": by_col.get("QC-2", ""),
+        "qc3_score": by_col.get("QC-3", ""),
+    }
+
+
 def analyze(
     input_path: Path,
     output: Path,
     *,
     build: str,
     tree: str | YleafTree = "yfull",
+    extra_trees: Sequence[str | YleafTree] = (),
     reference: Path | None = None,
     library: Path | None = None,
     pos_file: Path | None = None,
@@ -246,33 +304,31 @@ def analyze(
     logging.info(
         "%s; tables %s; build %s; tree %s", CREDIT, version, build, selected.label
     )
-    marker_file = pos_file or selected.positions(build, ancient)
-    panel_source = "custom" if pos_file else selected.origin
+    markers, marker_file, panel_source, polarity = _load_tree_markers(
+        selected, build, ancient, pos_file
+    )
     suggest_ancient = (
         not ancient and pos_file is None and selected.has_distinct_ancient_panel(build)
     )
-    polarity = None
-    if not pos_file and selected.polarity_file is not None:
-        from .polarity import correct_polarity
-
-        regular_file = selected.positions(build)
-        filter_damage = ancient and marker_file != regular_file
-        marker_file = regular_file
-        markers = read_markers(marker_file)
-        markers, polarity = correct_polarity(
-            markers,
-            marker_file,
-            selected.polarity_file,
-            selected.id,
-            build,
-            ancient=filter_damage,
+    extra_loaded: list[tuple[YleafTree, list[Marker]]] = []
+    for extra in extra_trees:
+        resolved_extra = (
+            extra
+            if isinstance(extra, YleafTree)
+            else ensure_tree(
+                extra,
+                build,
+                library,
+                "ancient" if ancient else "regular",
+            )
         )
-        logging.info(
-            "Y marker polarity: %s independently verified reversals corrected",
-            polarity["corrected"],
+        extra_markers, _, _, _ = _load_tree_markers(
+            resolved_extra, build, ancient, None
         )
-    else:
-        markers = read_markers(marker_file)
+        extra_loaded.append((resolved_extra, extra_markers))
+    all_positions = {m.pos for m in markers}
+    for _, extra_markers in extra_loaded:
+        all_positions.update(m.pos for m in extra_markers)
     predictor = Predictor(selected.tree_file, selected.qc)
     sample = input_path.name
     for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram", *DFASTA_SUFFIXES):
@@ -290,7 +346,7 @@ def analyze(
                     reference_sequence = _reference_sequence(reference)
                 calls, has_reference_evidence, marker_depths = _query_vcf(
                     input_path,
-                    positions={m.pos for m in markers},
+                    positions=all_positions,
                     reference_sequence=reference_sequence,
                     min_quality=quality,
                     min_reads=min_reads,
@@ -313,12 +369,12 @@ def analyze(
                         "Assuming the reference at absent Y markers for upstream "
                         "Yleaf compatibility; this can bias the haplogroup.",
                     )
-                    for marker in markers:
-                        if marker.pos <= len(reference_sequence):
+                    for pos in all_positions:
+                        if pos <= len(reference_sequence):
                             calls.setdefault(
-                                marker.pos,
+                                pos,
                                 Call(
-                                    reference_sequence[marker.pos - 1],
+                                    reference_sequence[pos - 1],
                                     0,
                                     100.0,
                                     assumed_reference=True,
@@ -327,12 +383,12 @@ def analyze(
                 total_reads = "VCF"
             elif is_dfasta:
                 calls, total_reads = _dfasta_calls(
-                    input_path, {m.pos for m in markers}, min_reads=min_reads
+                    input_path, all_positions, min_reads=min_reads
                 )
                 marker_depths = {}
             else:
                 calls, total_reads = _alignment_calls(
-                    input_path, {m.pos for m in markers}, Path(temp), reference, quality
+                    input_path, all_positions, Path(temp), reference, quality
                 )
                 marker_depths = (
                     {pos: call.reads for pos, call in calls.items() if call.reads > 0}
@@ -378,10 +434,31 @@ def analyze(
             encoding="utf-8",
             newline="\n",
         )
+        primary_row = prediction_row(sample, haplotypes, scores, total_reads)
+        tree_calls = [_tree_call_record(selected, primary_row)]
+        for extra_tree, extra_markers in extra_loaded:
+            extra_passing, _ = match_markers(
+                extra_markers,
+                calls,
+                min_reads=min_reads,
+                majority=majority,
+                report_absence=is_vcf or is_dfasta,
+            )
+            extra_predictor = Predictor(extra_tree.tree_file, extra_tree.qc)
+            extra_ordered = order_markers(extra_predictor.tree, extra_passing)
+            extra_haplotypes = link_markers(
+                (str(o.marker.pos), o.marker.name, o.marker.haplogroup, o.state)
+                for o in extra_ordered
+            )
+            extra_scores = extra_predictor.predict(extra_haplotypes, min_score)
+            extra_row = prediction_row(
+                sample, extra_haplotypes, extra_scores, total_reads
+            )
+            tree_calls.append(_tree_call_record(extra_tree, extra_row))
         with prediction.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writer.writerow(PREDICTION_HEADER)
-            writer.writerow(prediction_row(sample, haplotypes, scores, total_reads))
+            writer.writerow(primary_row)
         (output / "run.json").write_text(
             json.dumps(
                 {
@@ -390,6 +467,7 @@ def analyze(
                     "data_release": metadata["release_tag"],
                     "build": build,
                     "tree": selected.provenance(),
+                    "tree_calls": tree_calls,
                     "prediction_marker_counts": prediction_marker_counts(
                         predictor.tree, haplotypes, scores.haplogroup
                     ),

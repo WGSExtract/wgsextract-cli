@@ -244,6 +244,8 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "dfasta/generate-dfna",
     // Ancestral Roots reads a microarray file through RAW's chip input.
     "admixture/chip_file",
+    // Owner request: Y Tree and Mito tree selectors are available in Basic mode.
+    "info-bam/haplogrep_tree",
   ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
@@ -257,6 +259,12 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     }
   }
   assert.deepEqual(leaks.filter((leak) => !promoted.has(leak)), []);
+  const haplogroupSection = manifest.pages
+    .find((page) => page.id === "info-bam")
+    .sections.find((sec) => sec.id === "haplogroup-analysis");
+  const basicAncestryIds = visibleControls(haplogroupSection, "basic").map((control) => control.id);
+  assert.ok(basicAncestryIds.includes("yleaf_tree"), "Y Tree is visible in Basic mode");
+  assert.ok(basicAncestryIds.includes("haplogrep_tree"), "Mito tree is visible in Basic mode");
   const workflows = manifest.pages.find((page) => page.id === "workflows");
   assert.equal(workflows.advancedOnly, true);
   assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "workflows"));

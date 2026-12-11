@@ -88,13 +88,21 @@ test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide
   const pages = bundle.manifest.pages;
   const sections = pages.flatMap((page) => page.sections ?? []);
   const controls = sections.flatMap((section) => section.controls ?? []);
-  for (const id of ["deepvariant_model", "methylation_context", "methylation_5hmc", "methylation_combine_strands", "y_str_panel", "yleaf_tree"]) {
+  for (const id of ["deepvariant_model", "methylation_context", "methylation_5hmc", "methylation_combine_strands", "y_str_panel"]) {
     const control = controls.find((candidate) => candidate.id === id);
     assert.ok(control, `${id} exists`);
     assert.equal(control.value, undefined, `${id} has no default value`);
     assert.equal(control.options[0].id, "", `${id} starts on its unset choice`);
     assert.equal(control.options.some((option) => option.selected), false, `${id} selects nothing`);
   }
+  const yTree = controls.find((candidate) => candidate.id === "yleaf_tree");
+  assert.equal(yTree.kind, "checkboxGroup");
+  assert.deepEqual(yTree.options.filter((option) => option.selected).map((option) => option.id), ["yfull"]);
+  assert.match(yTree.options.find((option) => option.id === "ftdna")?.tooltip ?? "", /non-commercial/i);
+  const mitoTree = controls.find((candidate) => candidate.id === "haplogrep_tree");
+  assert.equal(mitoTree.kind, "checkboxGroup");
+  assert.deepEqual(mitoTree.options.filter((option) => option.selected).map((option) => option.id), ["phylotree-fu-rcrs"]);
+  assert.match(mitoTree.options.find((option) => option.id === "mitotree-rcrs")?.tooltip ?? "", /non-commercial/i);
   assert.ok(controls.find((control) => control.id === "deepvariant_model").options.some((option) => option.id === "ONT_R104"));
 
   const context = { fieldValues: { bam_path: "/tmp/sample.bam" }, checkedOptions: {}, configValues: {}, rowValues: {}, bundleRootPath: "/bundle" };

@@ -38,11 +38,10 @@ def make_data(root: Path) -> Path:
     # The yfull modules' layout (one root here): tree.json and
     # <build>/new_positions*.txt.
     (root / "tree.json").write_text(json.dumps(tree), encoding="utf-8")
-    for name in ("tree", "yfull_v10_tree", "ftdna_tree", "isogg_tree"):
+    for name in ("tree", "ftdna_tree", "isogg_tree"):
         (folder / f"{name}.json").write_text(json.dumps(tree), encoding="utf-8")
     for name in (
         "major_tables",
-        "yfull_v10_major_tables",
         "ftdna_major_tables",
         "isogg_major_tables",
     ):
@@ -60,7 +59,6 @@ def make_data(root: Path) -> Path:
             f"ftdna_positions_{build}",
             f"ftdna_positions_ancient_{build}",
             f"isogg_positions_{build}",
-            f"yfull_v10_positions_{build}",
         ):
             (root / build / f"{name}.txt").write_text(MARKERS, encoding="utf-8")
     # Synthetic tables have no polarity reversals; still bind their audit to

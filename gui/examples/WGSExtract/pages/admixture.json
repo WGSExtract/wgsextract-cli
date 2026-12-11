@@ -91,18 +91,6 @@
       "textIcon": "🧑‍🤝‍🧑",
       "controls": [
         {
-          "id": "lineage_download",
-          "label": "controls.settings.privacy.downloads.label",
-          "kind": "checkboxGroup",
-          "tooltip": "controls.admixture.download.tooltip",
-          "options": [
-            {
-              "id": "--download",
-              "title": "controls.settings.privacy.downloads.label"
-            }
-          ]
-        },
-        {
           "id": "admixture_build",
           "label": "controls.admixture.build.label",
           "kind": "dropdown",
@@ -166,9 +154,6 @@
               "{{selectedPath.admixture_input_source}}"
             ],
             "optionalArguments": [
-              [
-                "{{lineage_download}}"
-              ],
               [
                 "--ref",
                 "{{ref_path}}"

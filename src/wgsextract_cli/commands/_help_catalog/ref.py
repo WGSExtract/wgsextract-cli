@@ -158,6 +158,19 @@ ENTRIES: dict[str, CommandHelp] = {
         f"{_LIBRARY}: the HGDP+1KG ancestry reference (--delete removes it).",
         "wgsextract ref ancestry --install",
     ),
+    "ref yleaf": _h(
+        f"{_LIBRARY}: every Yleaf Y-DNA tree (YFull, FamilyTreeDNA, ISOGG) with "
+        "its prediction and marker tables in yleaf/ (--delete removes them).",
+        "wgsextract ref yleaf --install",
+        "wgsextract ref yleaf --install --build hg38",
+    ),
+    "ref haplogrep": _h(
+        f"{_LIBRARY}: every Haplogrep 3 mtDNA tree (PhyloTree 17 Forensic "
+        "Update, PhyloTree 17, FamilyTreeDNA Mitotree) in haplogrep3/ "
+        "(--delete removes them).",
+        "wgsextract ref haplogrep --install",
+        "wgsextract ref haplogrep --delete",
+    ),
     "ref gnomad-sv": _h(
         f"{_LIBRARY}: gnomAD SV tables in gnomad-sv/ (--delete removes them).",
         "wgsextract ref gnomad-sv --install --source lr",

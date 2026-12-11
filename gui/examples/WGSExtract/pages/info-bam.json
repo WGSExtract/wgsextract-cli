@@ -415,18 +415,6 @@
       "textIcon": "🌳",
       "controls": [
         {
-          "id": "lineage_download",
-          "label": "controls.settings.privacy.downloads.label",
-          "kind": "checkboxGroup",
-          "tooltip": "controls.settings.privacy.downloads.tooltip",
-          "options": [
-            {
-              "id": "--download",
-              "title": "controls.settings.privacy.downloads.label"
-            }
-          ]
-        },
-        {
           "id": "lineage_tree_links",
           "label": "controls.ancestry.post-v063.tree-links.label",
           "kind": "checkboxGroup",
@@ -506,31 +494,25 @@
         {
           "id": "yleaf_tree",
           "label": "controls.ancestry.ancestry-inputs.yleaf_tree.label",
-          "kind": "dropdown",
+          "kind": "checkboxGroup",
+          "layout": "inline",
           "tooltip": "controls.ancestry.ancestry-inputs.yleaf_tree.tooltip",
           "options": [
             {
-              "id": "",
-              "title": "options.ancestry.ancestry-inputs.yleaf_tree.default.title"
-            },
-            {
               "id": "yfull",
-              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title"
-            },
-            {
-              "id": "yfull_v10",
-              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull_v10.title"
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title",
+              "selected": true
             },
             {
               "id": "ftdna",
-              "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title"
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title",
+              "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip"
             },
             {
               "id": "isogg",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title"
             }
-          ],
-          "advancedOnly": true
+          ]
         },
         {
           "id": "yleaf_pos",
@@ -604,15 +586,13 @@
         {
           "id": "haplogrep_tree",
           "label": "controls.cli.haplogrep_tree.label",
-          "kind": "dropdown",
+          "kind": "checkboxGroup",
+          "layout": "inline",
           "options": [
             {
-              "id": "",
-              "title": "options.cli.default.title"
-            },
-            {
               "id": "phylotree-fu-rcrs",
-              "title": "options.cli.value.phylotree-fu-rcrs.title"
+              "title": "options.cli.value.phylotree-fu-rcrs.title",
+              "selected": true
             },
             {
               "id": "phylotree-rcrs",
@@ -620,11 +600,11 @@
             },
             {
               "id": "mitotree-rcrs",
-              "title": "options.cli.value.mitotree-rcrs.title"
+              "title": "options.cli.value.mitotree-rcrs.title",
+              "tooltip": "options.cli.value.mitotree-rcrs.tooltip"
             }
           ],
-          "tooltip": "controls.cli.haplogrep_tree.tooltip",
-          "advancedOnly": true
+          "tooltip": "controls.cli.haplogrep_tree.tooltip"
         },
         {
           "id": "haplogrep_path",
@@ -675,9 +655,6 @@
             ],
             "optionalArguments": [
               [
-                "{{lineage_download}}"
-              ],
-              [
                 "--ref",
                 "{{ref_path}}"
               ],
@@ -711,9 +688,6 @@
               "{{bam_path}}"
             ],
             "optionalArguments": [
-              [
-                "{{lineage_download}}"
-              ],
               [
                 "{{lineage_tree_links}}"
               ],
@@ -779,9 +753,6 @@
               "{{bam_path}}"
             ],
             "optionalArguments": [
-              [
-                "{{lineage_download}}"
-              ],
               [
                 "--haplogrep-path",
                 "{{haplogrep_path}}"

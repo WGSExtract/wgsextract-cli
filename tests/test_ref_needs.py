@@ -149,7 +149,7 @@ def test_mt_haplogroup_on_a_bam_needs_the_reference(tmp_path, library, capsys):
 
     missing = _needs(capsys, library, "lineage", "mt", "--input", bam)
 
-    assert [m["id"] for m in missing] == ["hs37d5"]
+    assert [m["id"] for m in missing] == ["hs37d5", "haplogrep-trees"]
 
 
 def test_realign_decodes_a_cram_with_a_matching_target(tmp_path, library, capsys):
@@ -425,3 +425,106 @@ def test_ancestral_roots_needs_its_reference_unless_it_may_download(
     installed.parent.mkdir(parents=True)
     installed.write_bytes(b"")
     assert _needs(capsys, library, *command) == []
+
+
+def test_lineage_y_needs_yleaf_tables_unless_installed_or_download(
+    tmp_path, library, capsys
+):
+    bam = sam_to_bam(_header(HS37D5_LIKE) + [READ], tmp_path / "sample.bam")
+    command = ["lineage", "y", "--input", str(bam)]
+
+    missing = _needs(capsys, library, *command)
+    assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "yleaf-tables")]
+    # One Reference Data entry installs every tree.
+    assert missing[0]["installArguments"] == ["ref", "yleaf", "--install"]
+
+    # Several missing trees still need only that one install.
+    multi = _needs(capsys, library, *command, "--tree", "yfull,ftdna,isogg")
+    assert [m["id"] for m in multi] == ["yleaf-tables"]
+
+    # With --download the command fetches the tables itself.
+    assert _needs(capsys, library, *command, "--download") == []
+
+    # Once all default yfull assets exist with expected sizes, nothing is missing.
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    for asset in trees.tree_download_assets("yfull", "hg38", library, use_panel=True):
+        for rel, meta in asset.files.items():
+            path = asset.extract_root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\0" * meta["size"])
+    assert _needs(capsys, library, *command) == []
+
+
+def test_lineage_mt_needs_selected_haplogrep_tree_unless_installed_or_download(
+    tmp_path, library, capsys
+):
+    vcf = _vcf(tmp_path)
+    command = ["lineage", "mt", "--input", str(vcf), "--tree", "mitotree-rcrs"]
+
+    missing = _needs(capsys, library, *command)
+    assert [(m["kind"], m["id"]) for m in missing] == [
+        ("annotation", "haplogrep-trees")
+    ]
+    assert missing[0]["installArguments"] == ["ref", "haplogrep", "--install"]
+
+    # With --download the command fetches the tree itself.
+    assert _needs(capsys, library, *command, "--download") == []
+
+    # Once cached with expected sizes, nothing is missing.
+    from wgsextract_cli.core import haplogrep_trees
+
+    tree = haplogrep_trees.tree_location("mitotree-rcrs", library)
+    for rel, meta in haplogrep_trees.MANIFEST["trees"]["mitotree-rcrs"][
+        "files"
+    ].items():
+        path = tree.path.parent / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\0" * meta["size"])
+    assert _needs(capsys, library, *command) == []
+
+    # A multi-tree run still needs the trees not yet installed.
+    multi = _needs(
+        capsys,
+        library,
+        "lineage",
+        "mt",
+        "--input",
+        str(vcf),
+        "--tree",
+        "phylotree-fu-rcrs,mitotree-rcrs",
+    )
+    assert [m["id"] for m in multi] == ["haplogrep-trees"]
+
+
+def test_ref_status_reports_all_tree_installs(tmp_path, library):
+    from wgsextract_cli.commands.ref.status import (
+        _haplogrep_status,
+        _yleaf_status,
+    )
+    from wgsextract_cli.core import haplogrep_trees
+    from wgsextract_cli.ydna.yleaf_native import trees
+
+    assert "yfull_v10" not in trees.TREE_IDS
+    assert _yleaf_status(str(library))["installed"] is False
+    assert _haplogrep_status(str(library))["installed"] is False
+
+    for tree_id in trees.TREE_IDS:
+        for build in trees.BUILDS:
+            for asset in trees.tree_download_assets(tree_id, build, library):
+                for rel, meta in asset.files.items():
+                    path = asset.extract_root / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    if not path.exists():
+                        path.write_bytes(b"\0" * meta["size"])
+    yleaf = _yleaf_status(str(library))
+    assert yleaf["installed"] is True
+    assert yleaf["installedTrees"] == list(trees.TREE_IDS)
+
+    for tree_id in haplogrep_trees.TREE_IDS:
+        tree = haplogrep_trees.tree_location(tree_id, library)
+        for rel, meta in haplogrep_trees.MANIFEST["trees"][tree_id]["files"].items():
+            path = tree.path.parent / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\0" * meta["size"])
+    assert _haplogrep_status(str(library))["installed"] is True

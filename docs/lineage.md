@@ -120,7 +120,7 @@ incomplete and suggest gVCF/all-sites input. `--assume-reference` explicitly
 opts into upstream Yleaf's unsafe missing-site reference assumption for parity
 checks; it may bias predictions toward the reference genome's Y lineage.
 
-Choose `--tree yfull|yfull_v10|ftdna|isogg`. Default `yfull` pins YFull YTree
+Choose `--tree yfull|ftdna|isogg` (comma-separate several to call them in one run). Default `yfull` pins YFull YTree
 14.06.0 by SHA-256 and records the version. Register custom trees in
 `[y_trees.<id>]` in config.toml (local files or SHA-256-pinned URLs), or pass
 `--tree-file` and `--pos-file` for one run. `y_tree` selects the default.

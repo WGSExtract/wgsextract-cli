@@ -517,7 +517,7 @@ def test_analysis_clears_previous_result_on_failed_run(native_tables, tmp_path):
     assert not (output / "hg_prediction.hg").exists()
 
 
-@pytest.mark.parametrize("tree", ("yfull", "yfull_v10", "ftdna", "isogg"))
+@pytest.mark.parametrize("tree", ("yfull", "ftdna", "isogg"))
 def test_upstream_v416_prediction_parity(native_tables, request, monkeypatch, tree):
     """Optional live parity; no upstream package or 447 MB download required in CI."""
     checkout = request.config.getoption("--yleaf-upstream")

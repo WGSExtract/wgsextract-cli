@@ -3,7 +3,7 @@
 and QC rules.
 
 ``trees.json`` lists the built-in trees. Yleaf v4.1.6's data archives carry the
-yfull_v10, ftdna and isogg trees and their marker tables. The yfull tree comes
+ftdna and isogg trees and their marker tables. The yfull tree comes
 as two separately licensed data modules built by ``scripts/build_yfull_tree.py``:
 the YFull YTree (CC-BY-4.0) and its YBrowse-derived marker tables (CC-BY-SA).
 Each is pinned by SHA-256 and verified into its own reference-library folder
