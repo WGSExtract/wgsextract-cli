@@ -16,6 +16,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
+from tests.microarray_template_cache import chm13_site_map_cache_dir
 from tests.server_helpers import _serve
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
@@ -381,11 +382,19 @@ def test_screen_track_requires_exact_approval(
     )
 
 
+@pytest.fixture(scope="module")
+def _chm13_catalogue() -> chm13.CHM13Catalogue:
+    return chm13.load_chm13_catalogue(cache_dir=chm13_site_map_cache_dir())
+
+
 @pytest.mark.parametrize("cloud_file", ["fasta", "fai", "gzi"])
 def test_validate_chm13_reference_checks_each_asset_with_exact_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_file: str,
+    _chm13_catalogue: chm13.CHM13Catalogue,
 ) -> None:
-    catalogue = chm13.load_chm13_catalogue()
+    catalogue = _chm13_catalogue
     fasta = tmp_path / "ref.fa.gz"
     paths = {"fasta": fasta, "fai": Path(f"{fasta}.fai"), "gzi": Path(f"{fasta}.gzi")}
     data = {

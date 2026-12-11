@@ -17,11 +17,11 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from typing import Any, TextIO
 
-from wgsextract_cli import api
+from wgsextract_cli.api._runtime import CancelToken, ProgressEvent, use_config
 from wgsextract_cli.core.workspace_activity import workspace_use
 
 
-def _watch(stdin: TextIO, token: api.CancelToken) -> None:
+def _watch(stdin: TextIO, token: CancelToken) -> None:
     for line in stdin:
         if line.strip() == "cancel":
             break
@@ -77,16 +77,16 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             out.write(json.dumps(message, default=str) + "\n")
             out.flush()
 
-    token = api.CancelToken()
+    token = CancelToken()
     threading.Thread(target=_watch, args=(control_in, token), daemon=True).start()
-    api.use_config(request.get("config"))
+    use_config(request.get("config"))
     op = find(request["op"])
     params = params_from_json(op, request["params"])
     journal_step: str | None = None
     copied_bytes: dict[str, int] = {}
     progress_lock = threading.Lock()
 
-    def progress(event: api.ProgressEvent) -> None:
+    def progress(event: ProgressEvent) -> None:
         nonlocal journal_step
         # Child API calls can emit their own start and finish events.
         if event.stage in {"start", "finish"}:

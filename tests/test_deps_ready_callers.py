@@ -6,13 +6,17 @@ inspects local images and never pulls one."""
 import hashlib
 import json
 import os
+import shutil
+from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tests.fakes.gpu import fake_image_torch, set_gpus
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
 from tests.fakes.in_process_dv import enable_in_process_dv
+from tests.fakes.pixi import _read_checkout_sizes
 from tests.htslib_helpers import needs_tools, snp_sample
 from tests.test_clair3 import (
     DORADO_RG,
@@ -40,7 +44,9 @@ from tests.test_deps_ready import item, ready
 from tests.test_deps_ready import offline as offline
 from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.commands.vcf import clair3, clair3_readiness, deepvariant
+from wgsextract_cli.core import pixi_lock
 from wgsextract_cli.core.dependencies import clear_tool_caches
+from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.main import main
 
 PINNED_MODEL = "r1041_e82_400bps_sup_v500"
@@ -53,16 +59,41 @@ def no_pulls(docker) -> None:
     assert all(c["pull"] == "--pull=never" for c in commands if c["cmd"] == "run")
 
 
+@pytest.fixture(scope="module")
+def _ont_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
+    return snp_sample(tmp_path_factory.mktemp("deps-ready-ont"), DORADO_RG)
+
+
 @pytest.fixture
-def ont(tmp_path, fake_clair3):
+def ont(tmp_path: Path, fake_clair3, _ont_template: Namespace) -> Namespace:
     """Build reads only after the caller fixture checks launcher support."""
-    (tmp_path / "ont").mkdir()
-    return snp_sample(tmp_path / "ont", DORADO_RG)
+    dest = tmp_path / "ont"
+    dest.mkdir()
+    src_dir = Path(_ont_template.ref).parent
+    for file in src_dir.iterdir():
+        if file.is_file():
+            shutil.copy2(file, dest / file.name)
+    return Namespace(
+        ref=str(dest / Path(_ont_template.ref).name),
+        bam=str(dest / Path(_ont_template.bam).name),
+        cram=str(dest / Path(_ont_template.cram).name),
+        calls=list(_ont_template.calls),
+    )
 
 
 @pytest.fixture(autouse=True)
 def _cache_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     install_tool_version_cache(monkeypatch)
+    install_in_process_caller_fakes(monkeypatch)
+    checkout = source_checkout_root()
+    read_sizes = pixi_lock.read_locked_environment_sizes
+
+    def load_sizes(path: Path) -> dict[tuple[str, str], int]:
+        if checkout is not None and path == checkout / "pixi.lock":
+            return _read_checkout_sizes(path)
+        return read_sizes(path)
+
+    monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
 
 
 @pytest.fixture

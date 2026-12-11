@@ -4,7 +4,7 @@ from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
     "ancestry admixture": _h(
-        "<stem>.ancestry.tsv: K=7 and K=12 proportions with confidence intervals.",
+        "<stem>.ancestry.tsv: K=7 and K=12 mixture shares with confidence intervals.",
         "wgsextract ancestry admixture --input sample.cram",
         "wgsextract ancestry admixture --input 23andme_raw.txt",
     ),
