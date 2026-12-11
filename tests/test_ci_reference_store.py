@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -16,7 +17,7 @@ import pytest
 
 from scripts.ci_certify_inputs import check_reference_bytes, validate_reference
 from scripts.ci_certify_setup import prepare_reference
-from scripts.ci_reference_store import ReferenceStore
+from scripts.ci_reference_store import ReferenceStore, fingerprint
 from wgsextract_cli.core import constants
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.microarray import targets
@@ -209,3 +210,100 @@ def test_1637_legacy_certification_validates_the_worktree_reference(
     (legacy / "genomes" / "hs38.fa.gz").unlink()
     with pytest.raises(ValueError, match="missing or corrupt"):
         validate_reference()
+
+
+def _shift_receipt_device(
+    store: ReferenceStore, delta: int = -7
+) -> dict[str, list[int]]:
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    shifted = {name: [stamp[0] + delta, *stamp[1:]] for name, stamp in receipt.items()}
+    store.receipt.write_text(json.dumps(shifted), encoding="utf-8")
+    return shifted
+
+
+def test_2620_device_only_change_reverifies_and_updates_receipt(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = shared_reference
+    original = json.loads(store.receipt.read_text(encoding="utf-8"))
+
+    _shift_receipt_device(store)
+    assert not store.verified()
+    validate_reference()
+    assert store.verified()
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+
+    _shift_receipt_device(store)
+    assert not store.verified()
+    monkeypatch.chdir(Path.cwd().parent / "second")
+    prepare_reference(download=False)
+    assert store.verified()
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+    assert (Path.cwd() / "reference").resolve() == store.library
+
+
+def test_2620_device_change_with_tampered_bytes_fails_closed(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    support = store.library / "support.txt"
+    support.write_bytes(b"tamperd\n")
+    tampered_stamp = fingerprint(support, store.version)
+
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt["library/support.txt"] = tampered_stamp
+    shifted = {name: [stamp[0] - 7, *stamp[1:]] for name, stamp in receipt.items()}
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    for download in (False, True):
+        with pytest.raises(ValueError, match="Verified inputs changed"):
+            prepare_reference(download=download)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+@pytest.mark.parametrize(
+    ("field", "index"),
+    [("ino", 1), ("size", 2), ("mtime_ns", 3), ("ctime_ns", 4)],
+)
+def test_2620_non_device_metadata_change_fails_closed(
+    shared_reference: ReferenceStore, field: str, index: int
+) -> None:
+    store = shared_reference
+    shifted = _shift_receipt_device(store)
+    shifted["library/support.txt"][index] += 1
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    with pytest.raises(ValueError, match="Verified inputs changed"):
+        prepare_reference(download=False)
+    assert store.receipt.read_text(encoding="utf-8") == before, field
+    assert not store.verified()
+
+
+def test_2620_inconsistent_single_file_device_change_fails_closed(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt["library/genomes/hs38.fa.gz.gzi"][0] -= 7
+    before = json.dumps(receipt)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    with pytest.raises(ValueError, match="Verified inputs changed"):
+        prepare_reference(download=False)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()

@@ -54,21 +54,103 @@ class ReferenceStore:
                 f"Reference store must not point outside itself: {self.version}"
             )
 
-    def verified(self) -> bool:
+    def _read_receipt(self) -> dict[str, list[int]] | None:
         self.check_location()
         try:
             if self.receipt.is_symlink():
-                return False
+                return None
             files = json.loads(self.receipt.read_text(encoding="utf-8"))
-            return (
-                isinstance(files, dict)
-                and bool(files)
-                and all(
-                    fingerprint(self.version / name, self.version) == expected
-                    for name, expected in files.items()
+        except (OSError, ValueError):
+            return None
+        if not isinstance(files, dict) or not files:
+            return None
+        parsed: dict[str, list[int]] = {}
+        for name, stamp in files.items():
+            if (
+                not isinstance(name, str)
+                or not isinstance(stamp, list)
+                or len(stamp) != 5
+                or not all(
+                    isinstance(value, int) and not isinstance(value, bool)
+                    for value in stamp
                 )
+            ):
+                return None
+            parsed[name] = stamp
+        return parsed
+
+    def verified(self) -> bool:
+        files = self._read_receipt()
+        if files is None:
+            return False
+        try:
+            return all(
+                fingerprint(self.version / name, self.version) == expected
+                for name, expected in files.items()
             )
         except (OSError, ValueError):
+            return False
+
+    def _device_only_mismatch_receipt(self) -> dict[str, list[int]] | None:
+        expected_files = self._read_receipt()
+        if expected_files is None:
+            return None
+        try:
+            current_files = {
+                name: fingerprint(self.version / name, self.version)
+                for name in expected_files
+            }
+        except (OSError, ValueError):
+            return None
+        if not _is_device_only_mismatch(expected_files, current_files):
+            return None
+        return expected_files
+
+    def _reverify_device_change_locked(self) -> bool:
+        from scripts.ci_certify_inputs import check_reference_bytes
+        from wgsextract_cli.core.errors import WGSExtractError
+
+        expected_files = self._device_only_mismatch_receipt()
+        if expected_files is None:
+            return False
+        try:
+            verified_files = check_reference_bytes(
+                self.library, self.version, shared=True
+            )
+            relative = {
+                path.relative_to(self.version).as_posix(): stamp
+                for path, stamp in verified_files.items()
+            }
+            if not _is_device_only_mismatch(expected_files, relative):
+                return False
+            self.record_verified(verified_files)
+        except (OSError, ValueError, WGSExtractError):
+            return False
+        return True
+
+    def ensure_verified_locked(self) -> bool:
+        """Verify the receipt while holding the version's setup lock.
+
+        Re-verifies content bytes against pinned digests if only ``st_dev``
+        changed consistently (for example after a btrfs reboot).
+        """
+        if self.verified():
+            return True
+        return self._reverify_device_change_locked()
+
+    def ensure_verified(self) -> bool:
+        """Verify the receipt, locking only to re-verify a ``st_dev`` change."""
+        from wgsextract_cli.core.errors import WGSExtractError
+        from wgsextract_cli.core.file_lock import exclusive_lock
+
+        if self.verified():
+            return True
+        if self._device_only_mismatch_receipt() is None:
+            return False
+        try:
+            with exclusive_lock(self.version / "setup", timeout=120):
+                return self.ensure_verified_locked()
+        except (OSError, ValueError, WGSExtractError):
             return False
 
     def record_verified(self, files: dict[Path, list[int]]) -> None:
@@ -126,7 +208,7 @@ class ReferenceStore:
 
         name, expected = hs38_pin()
         source = self.library / "genomes" / name
-        if not self.verified() or not source.is_file():
+        if not self.ensure_verified_locked() or not source.is_file():
             raise ValueError("Prepare the pinned shared store before migrating hs38")
         source_stamp = fingerprint(source, self.version)
         destination = Path(os.path.abspath(destination))
@@ -198,6 +280,25 @@ def fingerprint(path: Path, root: Path) -> list[int]:
         raise ValueError(f"Not a regular reference input: {path}")
     # ctime also catches in-place edits whose size and mtime were restored.
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _is_device_only_mismatch(
+    expected_files: dict[str, list[int]],
+    current_files: dict[str, list[int]],
+) -> bool:
+    if set(expected_files) != set(current_files):
+        return False
+    device_changed = False
+    device_map: dict[int, int] = {}
+    for name, expected in expected_files.items():
+        current = current_files[name]
+        if len(expected) != 5 or len(current) != 5 or current[1:] != expected[1:]:
+            return False
+        if device_map.setdefault(expected[0], current[0]) != current[0]:
+            return False
+        if current[0] != expected[0]:
+            device_changed = True
+    return device_changed and len(set(device_map.values())) == len(device_map)
 
 
 def replace_with_link(

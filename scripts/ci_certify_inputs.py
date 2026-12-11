@@ -294,7 +294,7 @@ def validate_reference() -> None:
     root = checkout / "reference"
     resolved = root.resolve()
     if is_store_library(resolved, store.store):
-        if resolved != store.library or not store.verified():
+        if resolved != store.library or not store.ensure_verified():
             raise ValueError(
                 f"Shared certification reference is unverified or out of date: {root}; "
                 "see the shared reference recovery steps in docs/ci_routing.md"
