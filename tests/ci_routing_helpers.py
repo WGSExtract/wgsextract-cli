@@ -21,6 +21,7 @@ def stage_router(root: Path) -> Path:
         "ci_repository_paths",
         "ci_scan_cache",
         "ci_select_tests",
+        "ci_selector_argv",
         "ci_test_dependencies",
         "ci_test_markers",
         "ci_test_tiers",

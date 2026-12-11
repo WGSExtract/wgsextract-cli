@@ -371,6 +371,118 @@ def test_1339_shadow_regressions_only_run_in_the_ci_policy_lane() -> None:
     assert set(paths) <= set(ci_test_targets(paths))
 
 
+def test_api_facade_keeps_explicit_exports_separate_from_package_init(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli/api"
+    consumers = {
+        "private": "from wgsextract_cli.api._specs import Spec",
+        "flat": "from wgsextract_cli.api import Red as Params",
+        "attribute": "from wgsextract_cli import api as public\npublic.Red()",
+        "module_attribute": "import wgsextract_cli.api\nwgsextract_cli.api.Red()",
+        "qualified": "import wgsextract_cli.api._specs\nwgsextract_cli.api.Red()",
+        "patch": 'patch("wgsextract_cli.api.Red")',
+        "reflection": "from wgsextract_cli import api\ngetattr(api, selected)",
+        "all": "import wgsextract_cli.api as public\nlist(public.__all__)",
+        "star": "from wgsextract_cli.api import *",
+        "dynamic": 'from importlib import import_module as load\nload("wgsextract_cli.api")',
+        "fromlist": '__import__("wgsextract_cli", fromlist=["api"])',
+        "internal": "from wgsextract_cli.api._public import Red",
+    }
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/__init__.py": (
+                "from typing import TYPE_CHECKING\nfrom importlib import import_module\n"
+                "if TYPE_CHECKING:\n    from ._public import *\n"
+                'def __getattr__(name):\n    return getattr(import_module("._public", __package__), name)\n'
+                'def __dir__():\n    return dir(import_module("._public", __package__))\n'
+            ),
+            f"{app}/_specs.py": "class Spec: pass",
+            f"{app}/_public.py": "from ._exports.red import *\nfrom ._exports.blue import *",
+            f"{app}/_exports/red.py": "from ..red import Red as Red",
+            f"{app}/_exports/blue.py": "from ..blue import Blue as Blue",
+            f"{app}/red.py": "from ._specs import Spec\nclass Red: pass",
+            f"{app}/blue.py": "class Blue: pass",
+            **{f"tests/test_{key}.py": code for key, code in consumers.items()},
+        },
+    )
+    full = {"reflection", "all", "star", "dynamic", "fromlist", "internal"}
+    narrow = {"flat", "attribute", "module_attribute", "qualified", "patch"}
+    for module, users in [
+        ("_specs", full | narrow | {"private"}),
+        ("__init__", set(consumers)),
+        ("_public", full | narrow),
+        ("red", full | narrow),
+        ("blue", full),
+    ]:
+        assert select_tests([f"{app}/{module}.py"], repository=root) == sorted(
+            f"tests/test_{key}.py" for key in users
+        )
+
+
+def test_literal_cli_groups_keep_metadata_without_unrelated_runners(
+    tmp_path: Path,
+) -> None:
+    app = "src/wgsextract_cli"
+    consumers = {
+        "literal": 'from wgsextract_cli.main import main\nmain(["red", value])',
+        "alias": 'from wgsextract_cli.main import main as invoke\ninvoke(argv=["blue-alias"])',
+        "nested": (
+            "def test_run():\n"
+            "    from wgsextract_cli import main as entry\n"
+            "    def run(argv):\n        return entry.main(argv)\n"
+            '    run(["red"])\n'
+        ),
+        "subprocess": 'subprocess.run([sys.executable, "-m", "wgsextract_cli", "red"])',
+        "unknown": "from wgsextract_cli.main import main\nmain(argv)",
+        "escaped": "import wgsextract_cli.main as cli\ninvoke(getattr(cli, name))",
+        "reflective": 'import wgsextract_cli.main as cli\ncli.main(["red"])\nvars(cli)[name](argv)',
+        "parser": "from wgsextract_cli.cli.parser import build_parser",
+        "metadata": "from wgsextract_cli.commands._command_needs import COMMAND_NEEDS",
+        "certification": "from wgsextract_cli.commands._certification import command_certification",
+        "other": "from wgsextract_cli.commands import other",
+    }
+    root = repository(
+        tmp_path,
+        {
+            f"{app}/main.py": "from .cli.parser import build_parser",
+            f"{app}/cli/parser.py": "from ..commands.registry import COMMAND_MODULES",
+            f"{app}/commands/_command_needs.py": "from .registry import COMMAND_MODULES",
+            f"{app}/commands/_certification.py": "from .registry import COMMAND_MODULES",
+            f"{app}/commands/registry.py": (
+                "from importlib import import_module\n"
+                "class CommandRegistration:\n"
+                "    def load(self):\n"
+                '        return import_module(f"wgsextract_cli.cli.registration.{self.module}")\n'
+                'COMMAND_MODULES = tuple(CommandRegistration(name, {"blue": "blue-alias"}.get(name, name)) '
+                'for name in ("red", "blue"))\n'
+            ),
+            f"{app}/commands/red.py": "",
+            f"{app}/commands/blue.py": "",
+            f"{app}/commands/other.py": "",
+            **{
+                f"{app}/cli/registration/{group}.py": (
+                    "from wgsextract_cli.cli._lazy import command_handler\n"
+                    f'runner = command_handler("wgsextract_cli.commands.{group}", "run")\n'
+                )
+                for group in ("red", "blue")
+            },
+            **{f"tests/test_{key}.py": code for key, code in consumers.items()},
+        },
+    )
+    unknown = {"unknown", "escaped", "reflective", "parser"}
+    for module, users in [
+        ("commands/red", unknown | {"literal", "nested", "subprocess"}),
+        ("commands/blue", unknown | {"alias"}),
+        ("cli/registration/blue", set(consumers) - {"other"}),
+        ("commands/other", {"other"}),
+    ]:
+        assert select_tests([f"{app}/{module}.py"], repository=root) == sorted(
+            f"tests/test_{key}.py" for key in users
+        )
+
+
 def test_914_lazy_registry_command_selects_its_tests(tmp_path: Path) -> None:
     root = repository(
         tmp_path,
