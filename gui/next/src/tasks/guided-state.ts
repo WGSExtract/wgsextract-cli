@@ -17,6 +17,7 @@ export function createGuidedState() {
     hirisplexSubmissions: new SvelteMap<string, HirisPlexSubmission>(),
     conversions: new SvelteMap<string, ConvertSubmission>(),
     conversionFollowUps: new SvelteMap<string, FollowUp>(),
+    exportRuns: new SvelteMap<string, AncestryRun>(),
     ancestryRuns: new SvelteMap<string, AncestryRun>(),
   };
 }

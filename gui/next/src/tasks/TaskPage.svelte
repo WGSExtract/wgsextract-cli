@@ -58,9 +58,19 @@
       ? parts.find(({ tool }) => tool.slug === requested)
       : parts.find(({ ops }) => requestedOp && ops.includes(requestedOp))
   );
+  const requestedSelector = $derived(query.get("selector"));
   const guidedKind = $derived(task && task.page !== "tools" ? task.page : undefined);
+  const guidedExportLink = $derived(
+    (guidedKind === "yfull" &&
+      (!requested || requested === "yfull") &&
+      (!requestedOp || requestedOp === "reads/extract") &&
+      (!requestedSelector || requestedSelector === "ymt")) ||
+      (guidedKind === "dfasta" &&
+        (!requested || requested === "diploid-consensus") &&
+        (!requestedOp || requestedOp === "consensus/dfasta"))
+  );
   const linkedTool = $derived(
-    Boolean(query.get("tool") || query.get("op") || query.get("receipt") || query.get("callers"))
+    Boolean(query.get("receipt") || query.get("callers") || (!guidedExportLink && (requested || requestedOp)))
   );
   const infer = $derived(
     !requested &&

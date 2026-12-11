@@ -8,7 +8,7 @@ import { message } from "../locale.ts";
 export type TaskGroupId = "share" | "lineage" | "health" | "check" | "make" | "specialist" | "advanced";
 export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5" | "DFASTA";
 /** Which page leads a task: a guided page, the Gene page, or the wrapped tool forms. */
-export type TaskPageKind = "dna-test" | "convert" | "ancestry" | typeof hirisplexTask | "tools";
+export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "yfull" | "dfasta" | typeof hirisplexTask | "tools";
 
 /** A tool form the task wraps; `ops` limits a shared tool to some of its operations. */
 export interface TaskPart {
@@ -212,7 +212,7 @@ export const tasks: readonly TaskDefinition[] = [
       id: "yfull",
       group: "share",
       kinds: alignments,
-      page: "tools",
+      page: "yfull",
       parts: [{ tool: "yfull" }],
       top: 3,
       aliases: "yFull y-mt t2t chm13 upload",
@@ -475,7 +475,7 @@ export const tasks: readonly TaskDefinition[] = [
       id: "dfasta",
       group: "make",
       kinds: [...genomes, "DFASTA"],
-      page: "tools",
+      page: "dfasta",
       parts: [
         { tool: "diploid-consensus" },
         { tool: "consensus" },

@@ -324,7 +324,13 @@ def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
 
 
 def _saved_library_result(
-    tmp_path: Path, op: str, source: FileRecord, output: FileRecord, **params: str
+    tmp_path: Path,
+    op: str,
+    source: FileRecord,
+    output: FileRecord,
+    *,
+    metrics: dict[str, object] | None = None,
+    **params: str,
 ) -> str:
     job = Job(
         str(uuid4()),
@@ -332,12 +338,66 @@ def _saved_library_result(
         "job",
         params,
         status="succeeded",
-        result={"inputs": [asdict(source)], "outputs": [asdict(output)]},
+        result={
+            "inputs": [asdict(source)],
+            "outputs": [asdict(output)],
+            "metrics": metrics or {},
+        },
     )
     directory = tmp_path / "state" / "jobs"
     directory.mkdir(parents=True, exist_ok=True)
     save_record(directory, job.record())
     return job.id
+
+
+@pytest.mark.parametrize(
+    ("op", "suffix", "extra_params", "multisample", "reusable"),
+    [
+        ("reads/extract", ".bam", {"region": "ymt"}, None, True),
+        ("reads/extract", ".bam", {"region": "mt"}, None, False),
+        ("reads/extract", ".bam", {"region": "y"}, None, False),
+        ("reads/extract", ".bam", {"region": "chr1:1-100"}, None, False),
+        ("reads/extract", ".bam", {"literal_region": "ymt"}, None, False),
+        ("consensus/dfasta", ".bam", {}, None, True),
+        ("consensus/dfasta", ".g.vcf.gz", {}, False, True),
+        ("consensus/dfasta", ".g.vcf.gz", {}, True, False),
+        ("consensus/dfasta", ".g.vcf.gz", {}, None, False),
+    ],
+)
+def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(
+    tmp_path: Path,
+    work: Path,
+    op: str,
+    suffix: str,
+    extra_params: dict[str, str],
+    multisample: bool | None,
+    reusable: bool,
+) -> None:
+    original = work / f"source{suffix}"
+    original.write_bytes(b"fixture input")
+    exported = work / (
+        "source_Y_MT_T2T.bam" if op == "reads/extract" else "source.dfna"
+    )
+    exported.write_bytes(b"fixture output")
+    job = _saved_library_result(
+        tmp_path,
+        op,
+        FileRecord.describe(original, "input"),
+        FileRecord.describe(exported, "output"),
+        metrics={"vcf_multisample": multisample},
+        input=str(original),
+        **extra_params,
+    )
+    with _serve(tmp_path, [work]) as http:
+        status, listing = http.request(
+            "GET", f"/jobs?{urlencode({'source': str(original)})}"
+        )
+        assert status == 200
+        assert [row["id"] for row in listing["jobs"]] == ([job] if reusable else [])
+        if reusable and op == "reads/extract":
+            detail_status, detail = http.request("GET", f"/jobs/{job}")
+            assert detail_status == 200
+            assert detail.get("recipe_selector") == "ymt"
 
 
 @pytest.mark.parametrize(

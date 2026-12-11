@@ -57,6 +57,7 @@ export const geneHref = (options?: Pick<TaskLinkOptions, "person" | "file" | "pe
 export function defaultTool(task: TaskDefinition, options?: TaskLinkOptions) {
   const hasFile = options?.file || options?.fileSegment;
   const hasPerson = options?.person || options?.personSegment;
+  if (task.page === "yfull") return task.parts[0].tool;
   if (task.page !== "tools" || hasFile || (hasPerson && task.parts.length > 1)) return;
   return task.parts[0].tool;
 }

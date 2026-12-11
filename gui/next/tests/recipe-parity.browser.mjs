@@ -428,13 +428,14 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     "call/small": { input: path, caller: { ...text, default: "bcftools" }, dry_run: toggle },
   });
   const targets = [
-    { id: "migrated-yfull", op: "reads/extract", selector: "ymt", tool: "yfull", inputParam: "region" },
+    { id: "migrated-yfull", op: "reads/extract", selector: "ymt", tool: "yfull", inputParam: "region", guided: true },
     {
       id: "migrated-deepvariant",
       op: "call/small",
       selector: "deepvariant",
       tool: "deepvariant",
       inputParam: "caller",
+      guided: false,
     },
   ];
   const jobs = targets.map(({ id, op, selector }) => ({
@@ -448,7 +449,7 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
   await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs } }));
   for (const job of jobs) await page.route(`**/v1/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
 
-  for (const { id, op, selector, tool, inputParam } of targets) {
+  for (const { id, op, selector, tool, inputParam, guided } of targets) {
     await page.goto(`${url}/next/jobs/${id}`);
     const newRun = page.getByRole("link", { name: "Set up a new run", exact: true });
     const savedResult = page.getByRole("link", { name: "Open saved tool result", exact: true });
@@ -459,7 +460,10 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     const estimate = page.waitForRequest(
       (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON()?.op === op
     );
-    await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+    const input = guided
+      ? page.getByRole("textbox", { name: "Source file", exact: true })
+      : page.locator("#tool-field-input");
+    await input.fill("/allowed/sample.bam");
     assert.equal((await estimate).postDataJSON().params[inputParam], selector);
   }
 });
