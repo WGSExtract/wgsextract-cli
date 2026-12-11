@@ -1104,3 +1104,91 @@ def test_2417_generic_commands_use_the_heads_policy_and_docs_tests(
         regen_script in files and new_policy in files and old_policy not in files
         for files in ruff_files
     )
+
+
+def test_2607_generic_certification_requires_node_prerequisites_and_no_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    head, _trusted, _git, commit = _init_certify_git_repo(tmp_path)
+    gui_script = "/".join(("scripts", "ci_bugfix_gui.py"))
+    gui_lock = "/".join(("gui", "next", "package-lock.json"))
+    red_green_test = "/".join(("tests", "test_ci_bugfix_red_green.py"))
+    other_policy = "tests/test_ci_other_policy.py"
+    base = commit(
+        head,
+        {
+            gui_script: "VALUE = 1\n",
+            red_green_test: (
+                "import pytest\n"
+                "from scripts import ci_bugfix_gui\n"
+                "CI_POLICY = True\n"
+                "def test_skipped_when_node_missing():\n"
+                "    pytest.skip('missing gui/next/node_modules')\n"
+            ),
+            other_policy: "CI_POLICY = True\ndef test_ok():\n    assert True\n",
+            gui_lock: json.dumps(
+                {
+                    "packages": {
+                        "node_modules/typescript": {
+                            "version": "5.9.3",
+                            "integrity": "sha512-locked",
+                        }
+                    }
+                }
+            ),
+        },
+        "Base",
+    )
+    sha = commit(head, {gui_script: "VALUE = 2\n"}, "Change GUI replay")
+    monkeypatch.chdir(head)
+
+    selected = ci_certify.head_selection(base, sha, "linux-x64")
+    commands = ci_certify.generic_commands(selected)
+    prereq = [
+        cmd
+        for cmd in commands
+        if "python" in cmd and "-c" in cmd and "typescript.js" in cmd[-1]
+    ]
+    assert len(prereq) == 1
+    assert ["pixi", "run", "--no-install", "pytest", red_green_test] in commands
+
+    # Without gui/next/node_modules, the prerequisite check fails closed and
+    # publish_certification marks the layer uncertified (error), never success.
+    posted: list[str] = []
+
+    def post(_repo: str, _sha: str, _name: str, state: str, _desc: str) -> None:
+        posted.append(state)
+
+    with pytest.raises(subprocess.CalledProcessError) as caught:
+        publish_certification(
+            "owner/repo",
+            sha,
+            "generic",
+            lambda: run_layer(
+                "generic",
+                [[sys.executable, "-c", prereq[0][-1]]],
+                sha,
+                1,
+            ),
+            post,
+        )
+    assert not isinstance(caught.value, CertificationTestFailure)
+    assert posted == ["pending", "error"]
+
+    # Even if pytest runs directly without the prerequisite check, any skip in
+    # test_ci_bugfix_red_green.py fails closed via run_layer's no-skips guard.
+    posted.clear()
+    with pytest.raises(ValueError, match="no-skips"):
+        publish_certification(
+            "owner/repo",
+            sha,
+            "generic",
+            lambda: run_layer(
+                "generic",
+                [[sys.executable, "-m", "pytest", red_green_test]],
+                sha,
+                1,
+            ),
+            post,
+        )
+    assert posted == ["pending", "error"]

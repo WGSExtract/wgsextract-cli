@@ -509,6 +509,74 @@ def _seed_gui_repo(
             ("tests/value.test.ts.4:1::new title",),
             id="title-plus-body-edit",
         ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("typed", () => {\n'
+                    "  const actual = value;\n"
+                    "  assert.equal(actual, 1);\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("typed", (): void => {\n'
+                    "  type Num = number;\n"
+                    "  const actual: Num = value as Num;\n"
+                    "  assert.equal<number>(actual!, 1 satisfies number);\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="return-type-and-type-only-edit",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("outer", async (t) => {\n'
+                    '  await t.test("old child", async (st) => {\n'
+                    '    await st.test("old leaf", () => {\n'
+                    "      assert.equal(value, 1);\n"
+                    "    });\n"
+                    "  });\n"
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("outer", async (t) => {\n'
+                    '  await t.test("renamed child", async (st) => {\n'
+                    "    await st.test(`renamed leaf`, (): void => {\n"
+                    "      assert.equal(value, 1);\n"
+                    "    });\n"
+                    "  });\n"
+                    "});\n"
+                )
+            },
+            "no-head-passes",
+            (),
+            id="nested-title-only-edit",
+        ),
+        pytest.param(
+            {
+                "value.test.ts": (
+                    'test("regex", async (t) => {\n'
+                    '  assert.equal(/1/.test("1"), true);\n'
+                    "});\n"
+                )
+            },
+            {
+                "value.test.ts": (
+                    'test("regex", async (t) => {\n'
+                    "  assert.equal(/1/.test(String(value)), true);\n"
+                    "});\n"
+                )
+            },
+            "red-green",
+            ("tests/value.test.ts.4:1::regex",),
+            id="regexp-test-argument-change-remains-eligible",
+        ),
     ],
 )
 def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
@@ -571,6 +639,27 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
         ),
         pytest.param(
             'test("outer parity", async (t) => {\n'
+            '  await t.test("en-US", () => assert.ok(true));\n'
+            '  await t.test("de", (st) => {\n'
+            '    if (value === 1) { st.skip("skipped on head"); return; }\n'
+            "    assert.equal(value, 1);\n"
+            "  });\n"
+            "});\n",
+            "green-green-skipped",
+            id="parent-red-child-skipped-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
+            '  await t.test("en-US", () => assert.ok(true));\n'
+            "  if (value === 0) {\n"
+            '    await t.test("de", () => assert.equal(value, 1));\n'
+            "  }\n"
+            "});\n",
+            "green-green",
+            id="parent-red-child-omitted-on-head",
+        ),
+        pytest.param(
+            'test("outer parity", async (t) => {\n'
             '  for (const locale of ["en-US", "de"]) {\n'
             "    await t.test(locale, (st) => {\n"
             '      if (value === 0) { st.skip("missing on parent"); return; }\n'
@@ -578,14 +667,14 @@ def test_2607_fixture_repo_ignores_moved_renamed_and_cosmetic_node_edits(
             "    });\n"
             "  }\n"
             "});\n",
-            "green-green",
+            "parent-skipped",
             id="nested-skipped-child",
         ),
         pytest.param(
             'test("outer parity", async (t) => {\n'
             '  await t.test("de", { todo: true }, () => assert.equal(value, 1));\n'
             "});\n",
-            "green-green",
+            "green-green-skipped",
             id="nested-todo-child",
         ),
         pytest.param(
@@ -649,9 +738,144 @@ def test_2607_fixture_repo_attributes_nested_subtest_failures(
     assert verdict.classification == want
     if want == "red-green":
         assert verdict.passed
-        assert verdict.red_tests == ("tests/nested.browser.mjs.5:1::outer parity",)
+        assert verdict.red_tests == (
+            "tests/nested.browser.mjs.5:1::outer parity :: de",
+        )
     else:
         assert not verdict.passed
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_retained_case_in_file_a_does_not_suppress_new_same_body_case_in_file_b(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    body = (
+        'import { test } from "node:test";\nimport assert from "node:assert/strict";\n'
+    )
+    case = 'test("shared assertion", () => assert.equal(subject(), 1));\n'
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/src/a.ts": "export const subject = () => 1;\n",
+            f"{gui}/src/b.ts": "export const subject = () => 0;\n",
+            f"{gui}/tests/a.test.ts": body
+            + 'import { subject } from "../src/a.ts";\n'
+            + case,
+        },
+        {
+            f"{gui}/src/b.ts": "export const subject = () => 1;\n",
+            # Touch file A cosmetically so both files are in the diff.
+            f"{gui}/tests/a.test.ts": body
+            + 'import { subject } from "../src/a.ts";\n'
+            + "// retained in file A\n"
+            + case,
+            f"{gui}/tests/b.test.ts": body
+            + 'import { subject } from "../src/b.ts";\n'
+            + case,
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.passed, verdict.summary
+    assert verdict.classification == "red-green"
+    assert verdict.red_tests == ("tests/b.test.ts.4:1::shared assertion",)
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_preview_early_exit_with_nonempty_stderr_cannot_supply_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    preview_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "preview.mjs").read_text(
+        encoding="utf-8"
+    )
+    vite_cache_src = (ROOT / ci_bugfix_gui.GUI_TEST_ROOT / "vite-cache.mjs").read_text(
+        encoding="utf-8"
+    )
+    dev_broken = (
+        'process.stderr.write("ReferenceError: brokenDev is not defined\\n");\n'
+        "process.exit(1);\n"
+    )
+    dev_ready = (
+        'import { createServer } from "node:http";\n'
+        "const server = createServer((req, res) => {\n"
+        '  res.writeHead(req.url === "/v1/library" ? 200 : 404);\n'
+        '  res.end("ok");\n'
+        "});\n"
+        'server.listen(0, "127.0.0.1", () => {\n'
+        "  const { port } = server.address();\n"
+        '  process.send?.({ type: "ready", port });\n'
+        "});\n"
+    )
+    browser_test = (
+        'import { test } from "node:test";\n'
+        'import assert from "node:assert/strict";\n'
+        'import { startPreview } from "./preview.mjs";\n'
+        'test("preview startup", async (t) => {\n'
+        '  const url = await startPreview(t, ["--cache-dir", "."], {}, { attempts: 10, startRetries: 1 });\n'
+        "  const res = await fetch(`${url}/v1/library`);\n"
+        "  assert.equal(res.status, 200);\n"
+        "});\n"
+    )
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {
+            f"{gui}/tests/preview.mjs": preview_src,
+            f"{gui}/tests/vite-cache.mjs": vite_cache_src,
+            f"{gui}/scripts/dev.mjs": dev_broken,
+        },
+        {
+            f"{gui}/scripts/dev.mjs": dev_ready,
+            f"{gui}/tests/preview-crash.browser.mjs": browser_test,
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert not verdict.passed
+    assert verdict.classification == "red-green-collection"
+    assert verdict.red_tests == ()
+    assert _worktree_count(repo) == 1
+
+
+def test_2607_browser_playwright_timeout_cannot_supply_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    typescript_entry: str,
+) -> None:
+    gui = "/".join(("gui", "next"))
+    repo, parent, head = _seed_gui_repo(
+        tmp_path,
+        monkeypatch,
+        typescript_entry,
+        {f"{gui}/src/value.mjs": "export const value = 0;\n"},
+        {
+            f"{gui}/src/value.mjs": "export const value = 1;\n",
+            f"{gui}/tests/timeout.browser.mjs": (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { value } from "../src/value.mjs";\n'
+                'test("locator click times out on parent", () => {\n'
+                "  if (value === 0) {\n"
+                "    const error = new Error(\"locator.click: Timeout 30000ms exceeded.\\nCall log:\\n  - waiting for getByRole('link')\");\n"
+                '    error.name = "TimeoutError";\n'
+                "    throw error;\n"
+                "  }\n"
+                "  assert.equal(value, 1);\n"
+                "});\n"
+            ),
+        },
+    )
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert not verdict.passed
+    assert verdict.classification == "parent-timeout"
+    assert verdict.red_tests == ()
     assert _worktree_count(repo) == 1
 
 

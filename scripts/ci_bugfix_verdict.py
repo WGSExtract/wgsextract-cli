@@ -267,7 +267,9 @@ def evaluate_red_green(
         )
     if parent_run is None:
         raise ValueError("A passing HEAD run needs a parent run to compare")
-    red_cases = sorted(head_run.passed & parent_run.failed)
+    # A case (or descendant subtest) that skipped on HEAD cannot verify a red.
+    head_clean_passed = head_run.passed - head_run.skipped
+    red_cases = sorted(head_clean_passed & parent_run.failed)
     if red_cases:
         formatted = tuple(_format_case(case) for case in red_cases)
         return RedGreenVerdict(
@@ -323,7 +325,7 @@ def evaluate_red_green(
             ),
             targets=target_tuple,
         )
-    parent_skips = head_run.passed & parent_run.skipped
+    parent_skips = head_clean_passed & parent_run.skipped
     if parent_skips:
         formatted = tuple(_format_case(case) for case in sorted(parent_skips))
         return RedGreenVerdict(
@@ -342,8 +344,20 @@ def evaluate_red_green(
             classification="green-green-skipped",
             summary=(
                 f"{len(head_run.skipped)} changed test(s) were skipped "
-                f"on this runner, and the {len(head_run.passed)} that ran also "
-                f"passed on the parent {parent}."
+                f"on this runner, and the {len(head_clean_passed)} that ran "
+                f"cleanly produced no matching failure on the parent {parent}."
+            ),
+            targets=target_tuple,
+        )
+    if parent_run.failed:
+        unmatched = tuple(_format_case(case) for case in sorted(parent_run.failed))
+        return RedGreenVerdict(
+            outcome="fail",
+            classification="green-green",
+            summary=(
+                f"PR closes {issues_phrase(bug_issues)} "
+                f"but no test that failed on the parent {parent} passed on "
+                f"HEAD (parent-only failure(s): {', '.join(unmatched[:5])})."
             ),
             targets=target_tuple,
         )

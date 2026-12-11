@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci_bugfix_gui import parse_node_report
+from scripts import ci_bugfix_gui
+from scripts.ci_bugfix_gui import parse_node_report, run_gui_tests
 from scripts.ci_bugfix_verdict import (
     ReplayRunResult,
     combine_test_runs,
@@ -186,3 +187,52 @@ def test_2607_combine_test_runs_does_not_hide_node_runner_failure() -> None:
     )
     verdict = evaluate_red_green(head, None, targets=[], parent_sha=PARENT_SHA)
     assert verdict.classification == "head-failed"
+
+
+def test_2607_run_gui_tests_enforces_shared_per_side_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [100.0]
+    invoked: list[tuple[list[str], float]] = []
+
+    def fake_monotonic() -> float:
+        return now[0]
+
+    def fake_run_node(
+        _tree: Path,
+        _side: str,
+        targets: dict[str, list[ci_bugfix_gui.GuiTestCase]],
+        _options: tuple[str, ...],
+        timeout: float,
+    ) -> ReplayRunResult:
+        invoked.append((list(targets), timeout))
+        now[0] += 70.0
+        return ReplayRunResult(
+            passed=frozenset(),
+            failed=frozenset(),
+            skipped=frozenset(),
+            collection_errors=(),
+            exit_code=0,
+            timed_out=False,
+        )
+
+    monkeypatch.setattr(ci_bugfix_gui.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(ci_bugfix_gui, "_run_node", fake_run_node)
+    gui_tests = "/".join(("gui", "next", "tests"))
+    runs = run_gui_tests(
+        tmp_path,
+        "parent",
+        {
+            f"{gui_tests}/a.test.ts": [{"name": "unit", "line": 1, "column": 1}],
+            f"{gui_tests}/b.browser.mjs": [{"name": "b1", "line": 1, "column": 1}],
+            f"{gui_tests}/c.browser.mjs": [{"name": "c1", "line": 1, "column": 1}],
+        },
+        timeout=120.0,
+    )
+    assert invoked == [
+        ([f"{gui_tests}/a.test.ts"], 120.0),
+        ([f"{gui_tests}/b.browser.mjs"], 50.0),
+    ]
+    combined = combine_test_runs(runs)
+    assert combined.timed_out is True
+    assert "c.browser.mjs" in combined.stderr

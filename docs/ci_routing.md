@@ -310,21 +310,27 @@ it.
   - **New UI (`gui/next/tests/`):** the runner resolves static top-level
     `node:test` declarations (`test`, `test.skip`, `test.todo`, `test.only`)
     whose title is a string literal or no-substitution template literal. Case
-    matching spans all affected New UI test files (including deleted and
-    renamed files) and compares normalized executable bodies and options, so
-    file renames, cross-file case moves, title-only edits, quote-style changes,
-    comments and formatting trivia do not qualify an unchanged case. When an
-    executable edit qualifies, runtime matching uses the head title and call
-    site, and `.browser.mjs` suites filter to those changed top-level titles
-    with `--test-name-pattern`. A real test-code assertion failure inside a
-    nested `t.test(...)` subtest is attributed to its eligible enclosing case;
-    skipped or `todo` children, hook/setup/import errors and timeouts do not
-    count. Each replay tree installs its own locked `gui/next` dependencies
-    (plus locked `gui/app` dependencies when `web-path-picker.browser.mjs`
-    changes).
+    matching pairs retained cases in their original file first, then matches
+    unmatched additions one-to-one against unmatched removals across all
+    affected New UI test files (including deleted and renamed files) using
+    type-erased, AST-normalized executable bodies and options, so file renames,
+    cross-file case moves, outer or literal nested `t.test(...)` title-only
+    edits, TypeScript type-only edits, quote-style changes, comments and
+    formatting trivia do not qualify an unchanged case. When an executable edit
+    qualifies, runtime matching uses the head title and call site, and
+    `.browser.mjs` suites filter to those changed top-level titles with
+    `--test-name-pattern`. A real test-code assertion failure inside a nested
+    `t.test(...)` subtest preserves both the eligible outer case and the
+    descendant `outer :: child` identity so that exact failing descendant must
+    pass on head; skipped or `todo` children, hook/setup/preview/import errors
+    and Node or Playwright timeouts do not count. Each replay tree installs its
+    own locked `gui/next` dependencies (plus locked `gui/app` dependencies when
+    `web-path-picker.browser.mjs` changes).
   After running the selected tests on head, the job overlays head's `tests/`
   and `gui/next/tests/` changes on a detached parent worktree and reruns the
-  same targets, with a 120 s budget per side and a 15-minute job timeout.
+  same targets, with a shared 120 s test budget per side (across Python, New UI
+  unit and New UI browser invocations; dependency setup has a separate 180 s
+  timeout per command) and a 15-minute job timeout.
   Policy code comes from the merge commit's base when it supports the required
   interface. The PR copy only bootstraps the rollout from the advisory base.
 - **Verdict:** `red-green` requires a passing head run and a matching test

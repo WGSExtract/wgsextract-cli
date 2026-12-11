@@ -301,6 +301,7 @@ def run_layer(
                 no_skips = "pytest" in command and any(
                     name in command
                     for name in (
+                        "tests/test_ci_bugfix_red_green.py",
                         "tests/test_imputation.py",
                         "tests/test_ont_hg002.py",
                         "tests/test_vep_rs.py",
@@ -491,7 +492,43 @@ def generic_commands(head: HeadSelection) -> list[list[str]]:
         paths, repository=repository, removed_ci_tests=head.removed_ci_tests
     )
     if policy:
-        commands.append([*pixi, "pytest", *policy])
+        node_policy = [
+            target for target in policy if target == "tests/test_ci_bugfix_red_green.py"
+        ]
+        other_policy = [
+            target for target in policy if target != "tests/test_ci_bugfix_red_green.py"
+        ]
+        if other_policy:
+            commands.append([*pixi, "pytest", *other_policy])
+        if node_policy:
+            commands.append(
+                [
+                    *pixi,
+                    "python",
+                    "-c",
+                    "import json, shutil, subprocess; "
+                    "from pathlib import Path; "
+                    "node = shutil.which('node'); "
+                    "assert node and int(subprocess.check_output([node, '--version'], text=True).split('.')[0][1:]) >= 22, "
+                    "'Node 22+ is required to certify tests/test_ci_bugfix_red_green.py'; "
+                    "assert shutil.which('npm'), 'npm is required to certify tests/test_ci_bugfix_red_green.py'; "
+                    "entry = Path('gui/next/node_modules/typescript/lib/typescript.js'); "
+                    "assert entry.is_file(), "
+                    "'Missing gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'; "
+                    "lock_path = Path('gui/next/package-lock.json'); "
+                    "lock = json.loads(lock_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                    "if lock_path.is_file() else {}; "
+                    "installed_path = Path('gui/next/node_modules/.package-lock.json'); "
+                    "installed = json.loads(installed_path.read_text(encoding='utf-8')).get('packages', {}).get('node_modules/typescript', {}) "
+                    "if installed_path.is_file() else {}; "
+                    "assert not lock or ("
+                    "installed.get('version') == lock.get('version') "
+                    "and installed.get('integrity') == lock.get('integrity')"
+                    "), "
+                    "'Stale gui/next/node_modules/typescript; run npm ci --ignore-scripts in gui/next or let hosted CI cover this SHA'",
+                ]
+            )
+            commands.append([*pixi, "pytest", *node_policy])
     python_files = [
         path for path in paths if path.endswith(".py") and (repository / path).is_file()
     ]

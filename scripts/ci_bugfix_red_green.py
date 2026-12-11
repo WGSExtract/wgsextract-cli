@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tokenize
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -582,7 +583,8 @@ def _run_verification_with_head(
         )
 
     def run(tree: Path, side: str) -> ReplayRunResult:
-        runs = []
+        deadline = time.monotonic() + timeout
+        runs: list[ReplayRunResult] = []
         if python_targets:
             runs.append(
                 run_pytest(
@@ -591,12 +593,20 @@ def _run_verification_with_head(
                     junit_path=tmp / f"{side}.xml",
                     basetemp=tmp / f"{side}-tmp",
                     python_executable=python_executable,
-                    timeout=timeout,
+                    timeout=max(0.0, deadline - time.monotonic()),
                     extra_args=PARENT_PYTEST_ARGS if side == "parent" else (),
                 )
             )
         if gui_targets:
-            runs.extend(run_gui_tests(tree, side, gui_cases, timeout))
+            runs.extend(
+                run_gui_tests(
+                    tree,
+                    side,
+                    gui_cases,
+                    timeout,
+                    deadline=deadline,
+                )
+            )
         return combine_test_runs(runs)
 
     head_run = run(head_tree, "head")

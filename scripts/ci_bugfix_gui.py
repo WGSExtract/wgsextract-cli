@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
@@ -109,19 +110,28 @@ def parse_node_report(
                 break
             raise
         file, name, status = record["file"], record["name"], record["status"]
-        key = (f"{file}.{record['line']}:{record['column']}", name)
+        outer_name = record.get("outer_name", name)
+        outer_line = record.get("outer_line", record["line"])
+        outer_column = record.get("outer_column", record["column"])
+        outer_loc = f"{file}.{outer_line}:{outer_column}"
+        outer_key = (outer_loc, outer_name)
+        case_key = (outer_loc, name)
+        file_level = bool(record.get("file_level"))
+        is_eligible = eligible is None or outer_key in eligible
         if status == "timeout":
-            timed_out = True
+            if is_eligible or file_level:
+                timed_out = True
         elif status == "error":
-            # Correlate load/setup failures with any eligible test in this file.
-            errors.append(("", file, record["message"]))
-        elif eligible is None or key in eligible:
+            if is_eligible or file_level:
+                # Correlate load/setup failures with any eligible test in this file.
+                errors.append(("", file, record["message"]))
+        elif is_eligible:
             if status == "pass":
-                passed.add(key)
+                passed.add(case_key)
             elif status == "fail":
-                failed.add(key)
+                failed.add(case_key)
             elif status == "skip":
-                skipped.add(key)
+                skipped.add(case_key)
     return ReplayRunResult(
         passed=frozenset(passed),
         failed=frozenset(failed),
@@ -199,7 +209,7 @@ def _run_node(
             except json.JSONDecodeError:
                 continue
             if record["status"] in {"fail", "error", "timeout"}:
-                print(f"  {record['name']}: {record['message']}")
+                print(f"  [{record['status']}] {record['name']}: {record['message']}")
         if run.stderr:
             print(run.stderr.rstrip())
     return run
@@ -210,14 +220,43 @@ def run_gui_tests(
     side: str,
     cases_by_file: Mapping[str, list[GuiTestCase]],
     timeout: float,
+    *,
+    deadline: float | None = None,
 ) -> list[ReplayRunResult]:
-    runs = []
+    side_deadline = time.monotonic() + timeout if deadline is None else deadline
+    runs: list[ReplayRunResult] = []
+
+    def remaining_budget() -> float:
+        return side_deadline - time.monotonic()
+
+    def budget_exhausted(paths: Sequence[str]) -> ReplayRunResult:
+        print(
+            f"New UI {side}: {', '.join(paths)}: skipped after shared {timeout:g}s "
+            "side budget was exhausted (timeout)"
+        )
+        return ReplayRunResult(
+            passed=frozenset(),
+            failed=frozenset(),
+            skipped=frozenset(),
+            collection_errors=(),
+            exit_code=-1,
+            timed_out=True,
+            stderr=(
+                f"Shared {timeout:g}s per-side test budget exhausted before "
+                f"running {', '.join(paths)}.\n"
+            ),
+        )
+
     unit_files = {
         path: cases
         for path, cases in cases_by_file.items()
         if _is_unit_test(path) and cases
     }
     if unit_files:
+        budget = remaining_budget()
+        if budget <= 0:
+            runs.append(budget_exhausted(list(unit_files)))
+            return runs
         runs.append(
             _run_node(
                 tree,
@@ -228,17 +267,27 @@ def run_gui_tests(
                     "--import",
                     "./tests/use-catalogues.mjs",
                 ),
-                timeout,
+                budget,
             )
         )
     # Browser suites use their existing Vite dev preview, with one dependency
     # seed per tree. Different files can require different node:test filters.
-    for path, cases in cases_by_file.items():
-        if path.endswith(".browser.mjs") and cases:
-            names = dict.fromkeys(case["name"] for case in cases)
-            pattern = "|".join(
-                re.sub(r"([\\^$.*+?()\[\]{}|])", r"\\\1", name) for name in names
+    browser_items = [
+        (path, cases)
+        for path, cases in cases_by_file.items()
+        if path.endswith(".browser.mjs") and cases
+    ]
+    for index, (path, cases) in enumerate(browser_items):
+        budget = remaining_budget()
+        if budget <= 0:
+            runs.append(
+                budget_exhausted([item_path for item_path, _ in browser_items[index:]])
             )
-            options = (f"--test-name-pattern=^(?:{pattern})$",)
-            runs.append(_run_node(tree, side, {path: cases}, options, timeout))
+            break
+        names = dict.fromkeys(case["name"] for case in cases)
+        pattern = "|".join(
+            re.sub(r"([\\^$.*+?()\[\]{}|])", r"\\\1", name) for name in names
+        )
+        options = (f"--test-name-pattern=^(?:{pattern})$",)
+        runs.append(_run_node(tree, side, {path: cases}, options, budget))
     return runs

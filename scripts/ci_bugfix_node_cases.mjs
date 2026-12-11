@@ -1,7 +1,8 @@
 // Resolve only static top-level node:test declarations. Shared setup and
 // dynamically named cases cannot provide red-green evidence by themselves.
-// Compare normalized executable bodies and options across all affected New UI
-// test files so renames, cross-file moves, title-only edits, quote changes,
+// Compare type-erased, AST-normalized executable bodies and options across all
+// affected New UI test files so renames, cross-file moves, title-only edits
+// (including literal descendant t.test titles), type-only edits, quote changes,
 // comments and formatting trivia cannot qualify an unchanged test as new.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,13 +14,257 @@ const printer = ts.createPrinter({
   newLine: ts.NewLineKind.LineFeed,
 });
 
-function normalizeCall(call) {
+function collectBoundNames(name, out) {
+  if (!name) return;
+  if (ts.isIdentifier(name)) {
+    out.add(name.text);
+  } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const element of name.elements) {
+      if (ts.isBindingElement(element)) collectBoundNames(element.name, out);
+    }
+  }
+}
+
+function blockDeclaredNames(block) {
+  const names = new Set();
+  for (const stmt of block.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        collectBoundNames(decl.name, names);
+      }
+    } else if (
+      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+      stmt.name
+    ) {
+      names.add(stmt.name.text);
+    }
+  }
+  return names;
+}
+
+function withoutNames(contextNames, shadowed) {
+  if (contextNames.size === 0 || shadowed.size === 0) return contextNames;
+  let next = null;
+  for (const name of shadowed) {
+    if (contextNames.has(name)) {
+      if (!next) next = new Set(contextNames);
+      next.delete(name);
+    }
+  }
+  return next ?? contextNames;
+}
+
+function findTestCallback(args) {
+  if (args.length === 0) return null;
+  const last = args[args.length - 1];
+  return ts.isArrowFunction(last) || ts.isFunctionExpression(last) ? last : null;
+}
+
+function contextNamesForTestCallback(fn, outerContextNames) {
+  const shadowed = new Set();
+  if (ts.isFunctionExpression(fn) && fn.name) shadowed.add(fn.name.text);
+  for (let i = 1; i < fn.parameters.length; i++) {
+    collectBoundNames(fn.parameters[i].name, shadowed);
+  }
+  const next = new Set(withoutNames(outerContextNames, shadowed));
+  const firstParam = fn.parameters[0];
+  if (firstParam) {
+    if (ts.isIdentifier(firstParam.name)) {
+      next.add(firstParam.name.text);
+    } else {
+      const bound = new Set();
+      collectBoundNames(firstParam.name, bound);
+      for (const name of bound) next.delete(name);
+    }
+  }
+  return next;
+}
+
+function contextNamesForRegularFunction(fn, outerContextNames) {
+  const shadowed = new Set();
+  if (
+    (ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) &&
+    fn.name
+  ) {
+    shadowed.add(fn.name.text);
+  }
+  for (const param of fn.parameters) {
+    collectBoundNames(param.name, shadowed);
+  }
+  return withoutNames(outerContextNames, shadowed);
+}
+
+function eraseTypes(rawCall) {
+  const { outputText } = ts.transpileModule(`${rawCall};`, {
+    fileName: "case.ts",
+    compilerOptions: {
+      target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext,
+      jsx: ts.JsxEmit.Preserve,
+      removeComments: true,
+    },
+  });
+  const erased = ts.createSourceFile(
+    "case.js",
+    outputText,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  for (const stmt of erased.statements) {
+    if (
+      ts.isExpressionStatement(stmt) &&
+      ts.isCallExpression(stmt.expression)
+    ) {
+      return stmt.expression;
+    }
+  }
+  return null;
+}
+
+function normalizeCall(source, file, originalCall) {
+  const call =
+    eraseTypes(source.slice(originalCall.getStart(file), originalCall.getEnd())) ??
+    originalCall;
+
   const strip = (ctx) => {
     const f = ctx.factory;
     const list = (arr) => f.createNodeArray([...arr], false);
-    const visit = (node) => {
+
+    const visitFunction = (node, bodyContextNames) => {
+      const params = list(
+        node.parameters.map((param) => visitWith(param, bodyContextNames)),
+      );
+      const body = node.body ? visitWith(node.body, bodyContextNames) : undefined;
+      if (ts.isArrowFunction(node)) {
+        return f.createArrowFunction(
+          node.modifiers,
+          undefined,
+          params,
+          undefined,
+          node.equalsGreaterThanToken,
+          body,
+        );
+      }
+      if (ts.isFunctionExpression(node)) {
+        return f.createFunctionExpression(
+          node.modifiers,
+          node.asteriskToken,
+          node.name,
+          undefined,
+          params,
+          undefined,
+          body,
+        );
+      }
+      if (ts.isFunctionDeclaration(node)) {
+        return f.createFunctionDeclaration(
+          node.modifiers,
+          node.asteriskToken,
+          node.name,
+          undefined,
+          params,
+          undefined,
+          body,
+        );
+      }
+      return ts.visitEachChild(
+        node,
+        (child) => visitWith(child, bodyContextNames),
+        ctx,
+      );
+    };
+
+    const visitTestCall = (node, contextNames, replaceLiteralTitle) => {
+      const callback = findTestCallback(node.arguments);
+      const expression = visitWith(node.expression, contextNames);
+      const args = node.arguments.map((arg, index) => {
+        if (
+          index === 0 &&
+          (replaceLiteralTitle === "always" ||
+            (replaceLiteralTitle === "literal" && ts.isStringLiteralLike(arg)))
+        ) {
+          return f.createStringLiteral("", false);
+        }
+        if (arg === callback) {
+          return visitFunction(
+            arg,
+            contextNamesForTestCallback(arg, contextNames),
+          );
+        }
+        return visitWith(arg, contextNames);
+      });
+      return f.createCallExpression(expression, undefined, list(args));
+    };
+
+    const visitWith = (node, contextNames) => {
       const tagged = node.parent && ts.isTaggedTemplateExpression(node.parent);
-      node = ts.visitEachChild(node, visit, ctx);
+      if (node === call) {
+        return visitTestCall(node, contextNames, "always");
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "test" &&
+        ts.isIdentifier(node.expression.expression) &&
+        contextNames.has(node.expression.expression.text)
+      ) {
+        return visitTestCall(node, contextNames, "literal");
+      }
+      if (
+        ts.isArrowFunction(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isFunctionDeclaration(node) ||
+        ts.isMethodDeclaration(node) ||
+        ts.isGetAccessorDeclaration(node) ||
+        ts.isSetAccessorDeclaration(node) ||
+        ts.isConstructorDeclaration(node)
+      ) {
+        return visitFunction(
+          node,
+          contextNamesForRegularFunction(node, contextNames),
+        );
+      }
+      if (ts.isBlock(node)) {
+        const blockCtx = withoutNames(contextNames, blockDeclaredNames(node));
+        const statements = node.statements
+          .filter((stmt) => !ts.isEmptyStatement(stmt))
+          .map((stmt) => visitWith(stmt, blockCtx));
+        return f.createBlock(list(statements), false);
+      }
+      if (
+        (ts.isForStatement(node) ||
+          ts.isForInStatement(node) ||
+          ts.isForOfStatement(node)) &&
+        node.initializer &&
+        ts.isVariableDeclarationList(node.initializer)
+      ) {
+        const shadowed = new Set();
+        for (const decl of node.initializer.declarations) {
+          collectBoundNames(decl.name, shadowed);
+        }
+        const loopCtx = withoutNames(contextNames, shadowed);
+        node = ts.visitEachChild(node, (child) => visitWith(child, loopCtx), ctx);
+        return ts.setEmitFlags(
+          ts.setTextRange(node, { pos: -1, end: -1 }),
+          ts.EmitFlags.NoComments,
+        );
+      }
+      if (ts.isCatchClause(node) && node.variableDeclaration) {
+        const shadowed = new Set();
+        collectBoundNames(node.variableDeclaration.name, shadowed);
+        const catchCtx = withoutNames(contextNames, shadowed);
+        node = ts.visitEachChild(node, (child) => visitWith(child, catchCtx), ctx);
+        return ts.setEmitFlags(
+          ts.setTextRange(node, { pos: -1, end: -1 }),
+          ts.EmitFlags.NoComments,
+        );
+      }
+
+      node = ts.visitEachChild(
+        node,
+        (child) => visitWith(child, contextNames),
+        ctx,
+      );
       if (ts.isStringLiteral(node)) {
         return f.createStringLiteral(node.text, false);
       }
@@ -35,56 +280,18 @@ function normalizeCall(call) {
       if (ts.isArrayLiteralExpression(node)) {
         return f.createArrayLiteralExpression(list(node.elements), false);
       }
-      if (ts.isBlock(node)) {
-        return f.createBlock(
-          list(node.statements.filter((stmt) => !ts.isEmptyStatement(stmt))),
-          false,
-        );
-      }
       if (ts.isCallExpression(node)) {
         return f.createCallExpression(
           node.expression,
-          node.typeArguments ? list(node.typeArguments) : undefined,
+          undefined,
           list(node.arguments),
         );
       }
       if (ts.isNewExpression(node)) {
         return f.createNewExpression(
           node.expression,
-          node.typeArguments ? list(node.typeArguments) : undefined,
+          undefined,
           node.arguments ? list(node.arguments) : undefined,
-        );
-      }
-      if (ts.isArrowFunction(node)) {
-        return f.createArrowFunction(
-          node.modifiers,
-          node.typeParameters ? list(node.typeParameters) : undefined,
-          list(node.parameters),
-          node.type,
-          node.equalsGreaterThanToken,
-          node.body,
-        );
-      }
-      if (ts.isFunctionExpression(node)) {
-        return f.createFunctionExpression(
-          node.modifiers,
-          node.asteriskToken,
-          node.name,
-          node.typeParameters ? list(node.typeParameters) : undefined,
-          list(node.parameters),
-          node.type,
-          node.body,
-        );
-      }
-      if (ts.isFunctionDeclaration(node)) {
-        return f.createFunctionDeclaration(
-          node.modifiers,
-          node.asteriskToken,
-          node.name,
-          node.typeParameters ? list(node.typeParameters) : undefined,
-          list(node.parameters),
-          node.type,
-          node.body,
         );
       }
       if (ts.isObjectBindingPattern(node)) {
@@ -98,18 +305,12 @@ function normalizeCall(call) {
         ts.EmitFlags.NoComments,
       );
     };
-    return (root) => ts.visitNode(root, visit);
+
+    return (root) => ts.visitNode(root, (node) => visitWith(node, new Set()));
   };
 
-  // Replace the title argument with a fixed placeholder so title-only edits do
-  // not change the signature while callee modifiers, options and bodies do.
-  const synthetic = ts.factory.createCallExpression(
-    call.expression,
-    call.typeArguments,
-    [ts.factory.createStringLiteral("", false), ...call.arguments.slice(1)],
-  );
   const wrapper = ts.factory.createSourceFile(
-    [ts.factory.createExpressionStatement(synthetic)],
+    [ts.factory.createExpressionStatement(call)],
     ts.factory.createToken(ts.SyntaxKind.EndOfFileToken),
     ts.NodeFlags.None,
   );
@@ -152,29 +353,70 @@ function testCases(path, source) {
         name: name.text,
         line: line + 1,
         column: character + 1,
-        signature: normalizeCall(call),
+        signature: normalizeCall(source, file, call),
       },
     ];
   });
 }
 
+function addCount(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function takeCount(map, key) {
+  const remaining = map.get(key) ?? 0;
+  if (remaining <= 0) return false;
+  if (remaining === 1) map.delete(key);
+  else map.set(key, remaining - 1);
+  return true;
+}
+
 const changes = JSON.parse(readFileSync(0, "utf8"));
-const unchanged = new Set(
-  changes.flatMap(({ file, before }) =>
-    testCases(file, before).map(({ signature }) => signature),
-  ),
-);
-console.log(
-  JSON.stringify(
-    Object.fromEntries(
-      changes
-        .filter(({ after }) => after !== null && after !== undefined)
-        .map(({ file, after }) => {
-          const cases = testCases(file, after)
-            .filter(({ signature }) => !unchanged.has(signature))
-            .map(({ name, line, column }) => ({ name, line, column }));
-          return [file, cases];
-        }),
-    ),
-  ),
-);
+const unmatchedRemovals = new Map();
+const unmatchedAdditionsByFile = [];
+
+for (const { file, before, after } of changes) {
+  const beforeAvailable = testCases(file, before).map((entry) => ({
+    ...entry,
+    used: false,
+  }));
+  const afterCases =
+    after !== null && after !== undefined ? testCases(file, after) : [];
+
+  // Match retained cases at their original file first so a kept case in one
+  // file cannot suppress a genuinely new same-body case in another file.
+  const remainingAfter = [];
+  for (const entry of afterCases) {
+    const match = beforeAvailable.find(
+      (prior) =>
+        !prior.used &&
+        prior.signature === entry.signature &&
+        prior.name === entry.name,
+    );
+    if (match) match.used = true;
+    else remainingAfter.push(entry);
+  }
+  const unmatchedAfter = [];
+  for (const entry of remainingAfter) {
+    const match = beforeAvailable.find(
+      (prior) => !prior.used && prior.signature === entry.signature,
+    );
+    if (match) match.used = true;
+    else unmatchedAfter.push(entry);
+  }
+  for (const prior of beforeAvailable) {
+    if (!prior.used) addCount(unmatchedRemovals, prior.signature);
+  }
+  if (after !== null && after !== undefined) {
+    unmatchedAdditionsByFile.push([file, unmatchedAfter]);
+  }
+}
+
+// Match unmatched additions one-to-one against unmatched removals for moves/renames.
+const result = {};
+for (const [file, additions] of unmatchedAdditionsByFile) {
+  result[file] = additions
+    .filter(({ signature }) => !takeCount(unmatchedRemovals, signature))
+    .map(({ name, line, column }) => ({ name, line, column }));
+}
+console.log(JSON.stringify(result));
