@@ -6,7 +6,7 @@ same columns, types and provenance in both formats.
 
 | Command | Table | TSV (default) | With `--format parquet` |
 | --- | --- | --- | --- |
-| `vcf table` | One row per variant allele ([docs](variant-table.md)) | `<stem>_variants.tsv` | `<stem>_variants.parquet`, in place of the TSV. The SQLite database is unchanged. |
+| `vcf export` | One row per variant allele ([docs](variant-table.md)) | `<stem>_variants.tsv` | `<stem>_variants.parquet`, in place of the TSV. The SQLite database is unchanged. |
 | `vcf compare` | Pairwise allele concordance, N-way support, and optional per-allele states ([docs](variant-comparison.md)) | `compare.summary.tsv`, `compare.support.tsv`, optional `compare.variants.tsv` | The requested tables as `.parquet`; `compare.summary.json` is unchanged. |
 | `methylation pileup` | Per-modification summary | `<stem>.<context>.methylation.tsv` | `<stem>.<context>.methylation.parquet` |
 | `methylation pileup` | Every site in modkit's bedMethyl | Not written: `.bedmethyl.gz` is the source | `<stem>.<context>.bedmethyl.parquet`, besides the bedMethyl |
@@ -50,13 +50,13 @@ for a same-input comparison.
   | --- | --- |
   | `wgsextract_version` | The version that wrote the file. |
   | `created` | UTC time, ISO 8601. |
-  | `command` | The command, for example `vcf table`. |
+  | `command` | The command, for example `vcf export`. |
   | `command_line` | The command line, with secrets redacted. From the Python API, `params` (the parameters as JSON) instead. |
   | `input`, `input_fingerprint` | The input's path and its `wgse-fp1:` fingerprint (the one the [result manifest](result-manifest.md) uses). |
   | `reference_build` | For example `hg38`, when it is known. |
   | `sorted_by` | The row order. |
 
-  Commands add their own keys: `vcf table` adds the sample, the region and the
+  Commands add their own keys: `vcf export` adds the sample, the region and the
   annotations it found, and `info` says how breadth was measured.
 
 Read the metadata with DuckDB or pyarrow:
@@ -79,7 +79,7 @@ which Python lacks it, and suggests `--format tsv`. To add it:
 - **Pixi (an `install.sh` install or a source checkout):** install the
   `parquet` environment with `pixi install --locked -e parquet` from the app
   directory (`wgsextract-cli/app/`) or the checkout, then run commands in it:
-  `pixi run -e parquet wgsextract vcf table --vcf-input x.vcf.gz --format
+  `pixi run -e parquet wgsextract vcf export --vcf-input x.vcf.gz --format
   parquet`. The `dev` environment includes pyarrow too.
 - **Your own Python environment:** `pip install pyarrow`, or install this
   package with its `parquet` extra (`pip install '.[parquet]'` from a

@@ -81,7 +81,7 @@ def test_bcftools_calling_on_one_platform_does_not_warn(reads, tmp_path):
 def test_sv_calling_refuses_to_pick_a_caller(reads, tmp_path):
     with pytest.raises(UsageError, match="--caller") as error:
         run_wgsextract(
-            "vcf", "sv", "--input", reads.mixed, "--ref", reads.ref,
+            "call", "sv", "--input", reads.mixed, "--ref", reads.ref,
             "--outdir", str(tmp_path),
         )  # fmt: skip
     assert "illumina, ont" in str(error.value)
@@ -125,6 +125,6 @@ def test_sv_calling_on_a_missing_input_gives_the_missing_path_error(tmp_path, ca
     """The mixed-platform check must not read a missing file's header first."""
     caplog.set_level(logging.DEBUG)
     missing = tmp_path / "missing.bam"
-    result = api.vcf.sv(api.VcfSvParams(input=missing, outdir=tmp_path), check=False)
+    result = api.call.sv(api.CallSvParams(input=missing, outdir=tmp_path), check=False)
     assert result.exit_code and "missing.bam" in result.error.message
     assert "Failed to fetch BAM header" not in caplog.text

@@ -1,7 +1,7 @@
 # Y-DNA and mitochondrial workflows
 
 ```bash
-wgsextract extract mito-vcf --input sample.cram
+wgsextract call mt --input sample.cram
 # First use: explicitly allow missing public trees/tables to be downloaded
 wgsextract lineage mt --input sample.cram --download
 wgsextract lineage y --input sample.cram --download
@@ -247,7 +247,7 @@ no download. Without `--poz`, whole-Y extraction is unchanged.
 
 ### Y-associated contigs (`--y-scope`)
 
-`extract ydna-bam`, `extract ydna-vcf`, `extract y-mt-extract` and
+`extract ydna-bam`, `call y`, `extract y-mt-extract` and
 `extract region --target y|ymt` read only the primary chrY (and chrM for Y+MT)
 by default: `--y-scope primary`.
 `--y-scope associated` adds the reference's Y-associated contigs, writing
@@ -263,7 +263,7 @@ chrY alone. A header without @SQ lines or a chrY fails; so does calling, or a
 CRAM, whose reference lacks the included contig or has no `.fai` or `.dict`
 to show it. Nothing is downloaded.
 
-For `extract ydna-vcf` without `--ybrowse`, the VCF keeps the alignment's
+For `call y` without `--ybrowse`, the VCF keeps the alignment's
 read-group sample names. Without a sample name, it uses the input filename
 without its extension, with whitespace replaced by underscores.
 
@@ -303,7 +303,7 @@ coordinates ignore the contig.
 wgsextract ref ybrowse --install --ref /path/to/reference-library
 # Or choose a local, header-verified GRCh38 snapshot.
 wgsextract ref ybrowse --install --snapshot /path/to/snps_hg38.vcf.gz --ref /path/to/reference-library
-wgsextract extract ydna-vcf --ybrowse --input sample.bam --ref /path/to/GRCh38.fa --outdir results
+wgsextract call y --ybrowse --input sample.bam --ref /path/to/GRCh38.fa --outdir results
 ```
 
 Set the library separately (`wgsextract config` shows its config path):
@@ -359,7 +359,7 @@ installed GRCh38 snapshot to GRCh37 on your computer:
 wgsextract ref ybrowse --install --grch37 --download --ref /path/to/reference-library
 # Or lift with a chain you already have.
 wgsextract ref ybrowse --install --grch37 --chain /path/to/GRCh38_to_GRCh37.chain.gz --ref /path/to/reference-library
-wgsextract extract ydna-vcf --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
+wgsextract call y --ybrowse --input sample.b37.bam --ref /path/to/hs37d5.fa.gz --outdir results
 ```
 
 - **Chain.** Ensembl's
@@ -402,7 +402,7 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 | `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
 | Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
-| YBrowse SNP VCF | `ref ybrowse --install`, `extract ydna-vcf --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
+| YBrowse SNP VCF | `ref ybrowse --install`, `call y --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |
 | Ensembl GRCh38->GRCh37 chain | `ref ybrowse --install --grch37 --download` | Ensembl data, no restrictions on access or use; downloaded on request, not redistributed |
 
 YFull modules print a licence notice on first download; see

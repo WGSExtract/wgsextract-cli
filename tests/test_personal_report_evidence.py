@@ -219,7 +219,7 @@ def test_in_a_workspace_runs_on_another_alignment_stay_out(tmp_path):
     _manifest(
         folder,
         "lab_clinvar",
-        "vcf clinvar",
+        "annotate clinvar",
         inputs=((outside_vcf, "vcf_input"),),
         status="failed",
         error="bcftools failed",
@@ -231,7 +231,7 @@ def test_in_a_workspace_runs_on_another_alignment_stay_out(tmp_path):
 
 def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     vcf = sample / "HG002.vcf.gz"
-    for name, command in (("pgx", "health pgx"), ("cv", "vcf clinvar")):
+    for name, command in (("pgx", "health pgx"), ("cv", "annotate clinvar")):
         _manifest(
             sample,
             name,
@@ -244,7 +244,7 @@ def test_failed_pharmcat_and_clinvar_runs_show_their_errors(sample):
     (sample / "manifests" / "clinvar_pathogenic.vcf.manifest.json").unlink()
     sections = pr.build_report(sample)["sections"]
     assert sections["clinvar"]["status"] == "failed"
-    assert "vcf clinvar needs java" in sections["clinvar"]["error"]
+    assert "annotate clinvar needs java" in sections["clinvar"]["error"]
     pgx = sections["pharmacogenomics"]
     assert pgx["status"] == "ok"  # Cyrius ran
     assert "health pgx needs java" in pgx["error"]
@@ -264,7 +264,7 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
     _manifest(
         results,
         "clinvar_pathogenic.vcf",
-        "vcf clinvar",
+        "annotate clinvar",
         inputs=((vcf, "vcf_input"),),
         outputs=((results / "clinvar_pathogenic.vcf.gz", "clinvar_pathogenic"),),
         status="failed",
@@ -275,7 +275,7 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
     _manifest(
         results,
         "theirs",
-        "vcf clinvar",
+        "annotate clinvar",
         inputs=((other, "vcf_input"),),
         outputs=((results / "theirs.vcf.gz", "clinvar_pathogenic"),),
         status="failed",
@@ -296,7 +296,7 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
     [source] = clinvar["sources"]
     assert (source["status"], source["finished"]) == ("ok", "2025-01-01T00:00:00+00:00")
     assert source["latest_attempt"] == {
-        "command": "vcf clinvar",
+        "command": "annotate clinvar",
         "status": "failed",
         "finished": "2026-01-02T00:00:00+00:00",
         "manifest": "../newer-failure/manifests/clinvar_pathogenic.vcf.manifest.json",
@@ -311,8 +311,8 @@ def test_859_newer_failed_clinvar_attempt_is_shown_beside_the_older_evidence(
         text = (sample / page).read_text(encoding="utf-8")
         assert "Newer attempt failed:" in text
         assert "ClinVar file not found" in text
-        assert "vcf clinvar (failed, 2026-01-02T00:00:00+00:00)" in text
-        assert "vcf clinvar (ok, 2025-01-01T00:00:00+00:00)" in text
+        assert "annotate clinvar (failed, 2026-01-02T00:00:00+00:00)" in text
+        assert "annotate clinvar (ok, 2025-01-01T00:00:00+00:00)" in text
 
     manifest = json.loads(
         (sample / "manifests" / "HG002_personal_report.manifest.json").read_text(
@@ -327,7 +327,7 @@ def test_859_a_rerun_that_succeeds_after_a_failure_is_not_stale(sample):
     _manifest(
         sample,
         "cv-failed",
-        "vcf clinvar",
+        "annotate clinvar",
         inputs=((sample / "HG002.vcf.gz", "vcf_input"),),
         status="failed",
         finished="2024-12-01T00:00:00+00:00",
@@ -466,7 +466,7 @@ def test_with_only_a_vcf_the_overrides_still_apply(tmp_path):
     folder.mkdir()
     (folder / "genome-config.toml").write_text("", encoding="utf-8")
     vcf = _touch(folder / "me.vcf.gz")
-    _manifest(folder, "me_clinvar", "vcf clinvar", inputs=((vcf, "vcf_input"),))
+    _manifest(folder, "me_clinvar", "annotate clinvar", inputs=((vcf, "vcf_input"),))
     SampleWorkspace(folder).set_overrides({"sex": "Female"})
     report = pr.build_report(folder)
     facts = {f["name"]: f for f in report["sections"]["overview"]["facts"]}

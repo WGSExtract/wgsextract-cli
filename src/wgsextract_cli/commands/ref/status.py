@@ -542,7 +542,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
     from wgsextract_cli.core.vep_engines import configured_engine
 
     path = cache or str(Path(reflib, "vep"))
-    # The cache of the engine `vep run`, `verify` and `delete` would use.
+    # The cache of the engine `annotate vep`, `verify` and `delete` would use.
     engine = configured_engine([Path(path)], to_run=False)
     species = str(Path(engine.cache_root(Path(path)), "homo_sapiens"))
     states = {}

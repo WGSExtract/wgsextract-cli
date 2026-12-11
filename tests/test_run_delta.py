@@ -159,10 +159,10 @@ def test_1923_empty_shared_section_reports_source_failure(
     delta = _delta(report("ok"), report("failed"))
     assert {
         "area": "status",
-        "key": "clinvar vcf clinvar",
+        "key": "clinvar annotate clinvar",
         "before": "ok",
         "after": "failed",
     } in delta["changes"]
     section = _clinvar_section(delta)
-    assert section["not_compared"] == ["vcf clinvar"]
+    assert section["not_compared"] == ["annotate clinvar"]
     assert section["findings"] == []

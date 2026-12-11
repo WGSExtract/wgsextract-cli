@@ -1626,8 +1626,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "call",
+              "all",
               "--input",
               "{{bam_path}}",
               "--types",
@@ -1884,8 +1884,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "call",
+              "all",
               "--input",
               "{{bam_path}}",
               "--types",
@@ -1935,8 +1935,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "call",
+              "all",
               "--input",
               "{{bam_path}}",
               "--types",
@@ -1983,8 +1983,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "call",
+              "all",
               "--input",
               "{{bam_path}}",
               "--types",

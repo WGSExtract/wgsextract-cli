@@ -1,4 +1,4 @@
-"""``vcf call``: call several variant types in one run, optionally merged."""
+"""``call all``: call several variant types in one run, optionally merged."""
 
 from __future__ import annotations
 
@@ -10,21 +10,25 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.api.vcf_specs.calling import (
-    VcfCallParams,
-    VcfCnvParams,
+    CallAllParams,
+    CallCnvParams,
+    CallSvParams,
     VcfIndelParams,
     VcfSnpParams,
-    VcfSvParams,
     call_types,
 )
+from wgsextract_cli.commands.call.structural import _sv_caller as sv_caller
+from wgsextract_cli.commands.call.structural import (
+    mixed_call_region,
+    run_cnv,
+    run_sv,
+    validate_pbsv_region,
+)
+from wgsextract_cli.commands.vcf.basic import record_variants, run_small_variants
+from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import WGSExtractError
-
-from .basic import record_variants, run_small_variants
-from .merge import merge_vcfs
-from .structural import _sv_caller as sv_caller
-from .structural import mixed_call_region, run_cnv, run_sv, validate_pbsv_region
 
 #: The output role of each type's VCF, as its own command records it.
 TYPE_ROLES = {
@@ -38,9 +42,9 @@ MERGED_GVCF_NAME = "variants.g.vcf.gz"
 
 
 def _step_params(
-    params: VcfCallParams, kind: str, *, gvcf: bool = False
-) -> VcfSnpParams | VcfIndelParams | VcfSvParams | VcfCnvParams:
-    """The params of one type's own command. Settings ``vcf call`` doesn't
+    params: CallAllParams, kind: str, *, gvcf: bool = False
+) -> VcfSnpParams | VcfIndelParams | CallSvParams | CallCnvParams:
+    """The params of one type's own command. Settings ``call all`` doesn't
     take (mimalloc, parallel) come from config.toml, as they would there; the
     ones it passes on are already resolved, so config doesn't override them."""
     common: dict[str, Any] = {
@@ -51,7 +55,7 @@ def _step_params(
         "region": params.region,
         "qc_min_depth": params.qc_min_depth,
     }
-    step: VcfSnpParams | VcfIndelParams | VcfSvParams | VcfCnvParams
+    step: VcfSnpParams | VcfIndelParams | CallSvParams | CallCnvParams
     if kind in ("snp", "indel"):
         cls = VcfSnpParams if kind == "snp" else VcfIndelParams
         common["ploidy"] = params.ploidy
@@ -66,15 +70,15 @@ def _step_params(
             ccs=params.ccs,
             tandem_repeats=params.tandem_repeats,
         )
-        step = VcfSvParams(**common)
+        step = CallSvParams(**common)
     else:
         common["ploidy"] = params.cnv_ploidy
-        step = VcfCnvParams(**common)
+        step = CallCnvParams(**common)
     return with_config_defaults(step, keep=common)
 
 
 def _run_step(
-    params: VcfCallParams,
+    params: CallAllParams,
     kind: str,
     *,
     gvcf: bool,
@@ -85,20 +89,20 @@ def _run_step(
     step = _step_params(params, kind, gvcf=gvcf)
     if isinstance(step, VcfSnpParams | VcfIndelParams):
         run_small_variants(step, variants=variants, multi_pass=multi_pass)
-    elif isinstance(step, VcfSvParams):
+    elif isinstance(step, CallSvParams):
         run_sv(step)
     else:
         run_cnv(step)
 
 
-def _preflight(params: VcfCallParams, types: list[str]) -> list[str]:
+def _preflight(params: CallAllParams, types: list[str]) -> list[str]:
     """Refuse SV and CNV calling that can't run before any type is called,
     so a missing caller or a bad SV flag doesn't surface hours in. Returns
     the SV and CNV callers the run uses."""
     tools: list[str] = []
     if "sv" in types:
         sv = _step_params(params, "sv")
-        assert isinstance(sv, VcfSvParams)
+        assert isinstance(sv, CallSvParams)
         caller, _reason, _hifi = sv_caller(sv)
         if caller == "pbsv":
             validate_pbsv_region(sv.region)
@@ -126,8 +130,8 @@ def _output_for(role: str) -> str:
     raise WGSExtractError(f"The {role.replace('_', ' ')} step wrote no VCF.")
 
 
-def run_call(params: VcfCallParams) -> None:
-    """``vcf call``: each chosen type as its own command would, then the merge.
+def run_call(params: CallAllParams) -> None:
+    """``call all``: each chosen type as its own command would, then the merge.
 
     With the gVCF, one bcftools pass writes it in place of the SNP and indel
     VCFs, since it holds both. With ``merge`` the parts are removed once
@@ -148,13 +152,13 @@ def run_call(params: VcfCallParams) -> None:
     gvcf = params.reference_evidence == "gvcf"
     parts: list[str] = []
     if small and gvcf:
-        logging.info("vcf call: writing the SNP and indel gVCF")
+        logging.info("call all: writing the SNP and indel gVCF")
         _run_step(small_params, small[0], gvcf=True, variants=False)
         parts.append(_output_for("reference_evidence"))
     for kind in types:
         if kind in small and gvcf:
             continue
-        logging.info(f"vcf call: calling {kind}")
+        logging.info(f"call all: calling {kind}")
         _run_step(
             small_params if kind in small else params,
             kind,
@@ -173,7 +177,7 @@ def run_call(params: VcfCallParams) -> None:
         outdir = params.outdir or Path(params.input).absolute().parent
         name = _merged_name(bool(small), gvcf, callers)
         out_vcf = str(Path(outdir, name))
-        logging.info(f"vcf call: merging {len(parts)} VCFs into {out_vcf}")
+        logging.info(f"call all: merging {len(parts)} VCFs into {out_vcf}")
         merge_vcfs(parts, out_vcf)
         _remove_parts(parts)
         record_variants(out_vcf, "merged_variants", None if small and gvcf else total)
@@ -203,4 +207,4 @@ def _remove_parts(parts: list[str]) -> None:
             Path(path).unlink(missing_ok=True)
 
 
-cmd_call = cli_handler(VcfCallParams, run_call)
+cmd_call = cli_handler(CallAllParams, run_call)

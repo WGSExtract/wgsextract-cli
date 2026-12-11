@@ -63,7 +63,7 @@ def _run(
     resource: Path,
     calls: dict[int, tuple[str, str, str]] = CALLS,
 ) -> Path:
-    """vcf clinvar then report for sample S1 in root/name/S1; the report's
+    """annotate clinvar then report for sample S1 in root/name/S1; the report's
     manifest."""
     folder = root / name / "S1"
     folder.mkdir(parents=True)
@@ -77,8 +77,8 @@ def _run(
             for pos, (r, a, gt) in calls.items()
         ],
     )
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=sample, clinvar_file=resource, ref=ref, outdir=folder, threads=1
         ),
         check=False,
@@ -255,11 +255,11 @@ def test_1179_one_failed_run_in_a_shared_section_removes_none_of_its_findings(
         paths[-1].write_text(json.dumps(document), encoding="utf-8")
     delta = _delta(*paths)
     section = _clinvar_section(delta)
-    assert section["compared"] and section["not_compared"] == ["vcf clinvar"]
+    assert section["compared"] and section["not_compared"] == ["annotate clinvar"]
     assert section["findings"] == [] and section["unchanged"] == 1
-    assert "vcf clinvar" in section["note"]
+    assert "annotate clinvar" in section["note"]
     # Copilot review of #1363: the run's failure was neither listed nor shown.
-    assert {"area": "status", "key": "clinvar vcf clinvar", "before": "ok",
+    assert {"area": "status", "key": "clinvar annotate clinvar", "before": "ok",
             "after": "failed"} in delta["changes"]  # fmt: skip
     assert section["note"] in "\n".join(human_lines(delta))  # type: ignore[arg-type]
 
@@ -306,7 +306,7 @@ def test_1179_timestamps_and_ordering_are_ignored(runs, tmp_path):
             ),
             "delta_build_mismatch",
         ),
-        (lambda d: d.update(command="vcf clinvar"), "delta_command_mismatch"),
+        (lambda d: d.update(command="annotate clinvar"), "delta_command_mismatch"),
         (lambda d: d.update(schema="wgsextract.result/9"), "unsupported_schema"),
         (
             lambda d: d["details"].update(schema="wgsextract.report/9"),
@@ -372,10 +372,10 @@ def test_1179_offline_answers_match_a_mocked_online_query(runs, tmp_path, monkey
     ]
     # A report rests on its analyses: rerun those first, then the report.
     assert "release 2026-11-15" in stale["next_step"]
-    assert "'vcf clinvar --clinvar-file FILE'" in stale["next_step"]
+    assert "'annotate clinvar --clinvar-file FILE'" in stale["next_step"]
     # ref clinvar may install an older pinned snapshot, and says so.
     assert "'wgsextract ref clinvar' installs the release" in stale["next_step"]
-    assert stale["next_step"].endswith("rerun vcf clinvar, report.")
+    assert stale["next_step"].endswith("rerun annotate clinvar, report.")
     provenance = offline.details["answers"]
     assert provenance["mode"] == "answers_file" and provenance["path"] == str(saved)
     assert provenance["sha256"] and provenance["retrieved"]
@@ -547,7 +547,7 @@ def test_1363_a_changed_installation_is_not_necessarily_latest(
         "changed",
         "2026-11-15",
     )
-    assert "vcf clinvar" in clinvar["next_step"]
+    assert "annotate clinvar" in clinvar["next_step"]
     assert ("Download" in clinvar["next_step"]) == downloads
     assert resource.exists()
 
@@ -779,7 +779,7 @@ def test_1363_cadd_records_its_indel_table_beside_the_snv_table(tmp_path):
     indels = _tsv(tmp_path / "cadd_indel.tsv.gz", header, ["1 400 CA C 4.2 31"])
     outdir = tmp_path / "out"
     rc, _, stderr = run_cli(
-        ["vcf", "cadd", "--vcf-input", sample, "--cadd-file", snvs,
+        ["annotate", "cadd", "--vcf-input", sample, "--cadd-file", snvs,
          "--cadd-indel-file", indels, "--outdir", str(outdir)]
     )  # fmt: skip
     assert rc == 0, stderr

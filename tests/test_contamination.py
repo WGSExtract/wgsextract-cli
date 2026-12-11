@@ -44,7 +44,7 @@ def test_contaminated_sample_caps_its_findings_at_moderate(tmp_path, freemix, la
         ["100 . C T . . AF=0.0001 GT 0/1"],
         header='##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n',
     )
-    document = _run(tmp_path, "vcf", "gnomad", "--vcf-input", sample, "--gnomad-file",
+    document = _run(tmp_path, "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file",
                     gnomad, "--max-af", "0.01", "--outdir", str(folder))  # fmt: skip
     reasons = "sample_contaminated" if label == "moderate" else "."
     assert _labels(folder / "gnomad_af_lt_0.01.vcf.gz") == [f"100:{label}:{reasons}"]
@@ -54,7 +54,7 @@ def test_contaminated_sample_caps_its_findings_at_moderate(tmp_path, freemix, la
 
 @needs_htslib
 def test_findings_written_outside_the_genome_folder_are_capped_too(tmp_path):
-    """PR #631 review: `vcf gnomad --outdir elsewhere` labels intermediates
+    """PR #631 review: `annotate gnomad --outdir elsewhere` labels intermediates
     outside the genome folder; the input's estimate still applies."""
     folder, _bam = _genome_folder(tmp_path, 0.08)
     sample = _vcf(folder / "s.vcf.gz", CALLS[:1])
@@ -64,7 +64,7 @@ def test_findings_written_outside_the_genome_folder_are_capped_too(tmp_path):
         header='##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n',
     )
     out = tmp_path / "elsewhere"
-    document = _run(tmp_path, "vcf", "gnomad", "--vcf-input", sample, "--gnomad-file",
+    document = _run(tmp_path, "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file",
                     gnomad, "--max-af", "0.01", "--outdir", str(out))  # fmt: skip
     assert _labels(out / "gnomad_af_lt_0.01.vcf.gz") == [
         "100:moderate:sample_contaminated"

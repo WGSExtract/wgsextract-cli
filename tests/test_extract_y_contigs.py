@@ -309,8 +309,8 @@ def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
     out = tmp_path / "output"
     code, stdout, stderr = run_cli(
         [
-            "extract",
-            "ydna-vcf",
+            "call",
+            "y",
             "--input",
             str(bam),
             "--outdir",
@@ -348,7 +348,7 @@ def test_1721_ydna_vcf_calls_and_reports_only_selected_contigs(
 
 def test_1721_ydna_vcf_rejects_associated_scope_with_ybrowse(tmp_path: Path) -> None:
     with pytest.raises(api.UsageError, match="--ybrowse"):
-        api.YdnaVcfParams(input=tmp_path / "x.bam", y_scope="associated", ybrowse=True)
+        api.CallYParams(input=tmp_path / "x.bam", y_scope="associated", ybrowse=True)
 
 
 @pytest.mark.parametrize(("sample", "expected"), [(None, "snp"), ("donor", "donor")])
@@ -361,8 +361,8 @@ def test_1721_ydna_vcf_keeps_the_sample_name_on_reruns(
     bam = _snp_bam(tmp_path, sample)
     out = tmp_path / "output"
     argv = [
-        "extract",
-        "ydna-vcf",
+        "call",
+        "y",
         "--input",
         bam,
         "--outdir",
@@ -391,20 +391,20 @@ def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
 ) -> None:
     bam = _snp_bam(tmp_path)
     out = tmp_path / "output"
-    params = api.YdnaVcfParams(
+    params = api.CallYParams(
         input=Path(bam),
         ref=Path(chromosome_scale_ref["full"]),
         outdir=out,
         y_scope="associated",
     )
-    api.extract.ydna_vcf(params)
+    api.call.y(params)
     vcf = out / "snp_Y_associated.vcf.gz"
     index = Path(f"{vcf}.tbi")
     previous = vcf.read_bytes(), index.read_bytes()
 
     Path(f"{bam}.bai").unlink()
     with pytest.raises(api.CommandFailed, match="Y VCF extraction failed"):
-        api.extract.ydna_vcf(params)
+        api.call.y(params)
     assert (vcf.read_bytes(), index.read_bytes()) == previous
 
 
@@ -416,7 +416,7 @@ def test_1721_failed_rerun_keeps_the_existing_y_vcf_and_index(
             api.ExtractRegionParams,
             {"target": "y", "formats": "vcf"},
         ),
-        (api.extract.ydna_vcf, api.YdnaVcfParams, {}),
+        (api.call.y, api.CallYParams, {}),
     ],
 )
 def test_1721_reference_without_the_associated_contig_is_a_local_error(

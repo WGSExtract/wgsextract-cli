@@ -476,7 +476,7 @@ VEP_RS_CHM13_BYTES = {
     "cache": int(1.3 * GIB),
 }
 VEP_RS_CHM13_BUILD_MEMORY = 4 * GIB
-# Peak memory of `vep run` on a whole genome: vep-rs on its built cache (6
+# Peak memory of `annotate vep` on a whole genome: vep-rs on its built cache (6
 # threads, HG002), Ensembl VEP (6 forks).
 VEP_RUN_MEMORY = {"vep-rs": 8 * GIB, "ensembl": int(1.5 * GIB)}
 # Clair3 2.0.5's work folder at its peak on the GPU, in bytes per called
@@ -532,7 +532,7 @@ def estimate_vep_download(
 
 
 def estimate_vep_run(engine: str) -> PreflightEstimate:
-    """Memory `vep run` needs for a whole genome with ``engine``."""
+    """Memory `annotate vep` needs for a whole genome with ``engine``."""
     return PreflightEstimate(
         "vep",
         (ResourceEstimate("memory", VEP_RUN_MEMORY[engine], _available_memory(), {}),),

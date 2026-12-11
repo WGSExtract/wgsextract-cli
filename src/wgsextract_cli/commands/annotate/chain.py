@@ -10,8 +10,50 @@ from pathlib import Path
 from typing import Literal
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api.vcf_specs.annotations import VcfChainAnnotateParams
-from wgsextract_cli.api.vcf_specs.files import VcfTableParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
+from wgsextract_cli.api.vcf_specs.files import VcfExportParams
+from wgsextract_cli.commands.annotate.chain_progress import AnnotationProgress
+from wgsextract_cli.commands.annotate.chain_publish import (
+    GtexAnnotationError,
+    publish_chain,
+    publish_gtex,
+)
+from wgsextract_cli.commands.annotate.chain_scope import (
+    ChainScope,
+    resolve_scope,
+    select_records,
+    vcf_indexes,
+)
+from wgsextract_cli.commands.annotate.clinvar_revel import (
+    CLINVAR_ANNOTATED,
+    REVEL_ANNOTATED,
+)
+from wgsextract_cli.commands.annotate.deleteriousness import (
+    CADD_ANNOTATED,
+    GERP_ANNOTATED,
+)
+from wgsextract_cli.commands.annotate.gtex import (
+    GTEX_PAIRS_TSV,
+    GTEX_TSV,
+    protect_output,
+)
+from wgsextract_cli.commands.annotate.population import (
+    GNOMAD_ANNOTATED,
+    PHYLOP_ANNOTATED,
+)
+from wgsextract_cli.commands.annotate.regulatory import REGULATORY_ANNOTATED
+from wgsextract_cli.commands.annotate.splicing import (
+    ALPHAMISSENSE_ANNOTATED,
+    PHARMGKB_ANNOTATED,
+    SPLICEAI_ANNOTATED,
+)
+from wgsextract_cli.commands.annotate.vep import vep_output_paths
+from wgsextract_cli.commands.vcf.basic import (
+    record_variants,
+    require_vcf_input,
+    vcf_input_handler,
+)
+from wgsextract_cli.commands.vcf.export import run_table
 from wgsextract_cli.core import (
     gtex_data,
     online_only,
@@ -53,26 +95,9 @@ from wgsextract_cli.core.vcf_build import require_grch38
 from wgsextract_cli.core.vep_engines import VepEngine, configured_engine
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
-from .._vep_run import vep_output_paths
-from .basic import record_variants, require_vcf_input, vcf_input_handler
-from .chain_progress import AnnotationProgress
-from .chain_publish import GtexAnnotationError, publish_chain, publish_gtex
-from .chain_scope import ChainScope, resolve_scope, select_records, vcf_indexes
-from .clinvar_revel import CLINVAR_ANNOTATED, REVEL_ANNOTATED
-from .deleteriousness import CADD_ANNOTATED, GERP_ANNOTATED
-from .gtex import (
-    GTEX_PAIRS_TSV,
-    GTEX_TSV,
-    protect_output,
-)
-from .population import GNOMAD_ANNOTATED, PHYLOP_ANNOTATED
-from .regulatory import REGULATORY_ANNOTATED
-from .splicing import ALPHAMISSENSE_ANNOTATED, PHARMGKB_ANNOTATED, SPLICEAI_ANNOTATED
-from .table import run_table
-
 _JOURNAL = "chain_annotate.steps.json"
 _GTEX_SIDECARS = ("chain_" + GTEX_TSV, "chain_" + GTEX_PAIRS_TSV)
-# Tracks that fail `vcf chain-annotate` when missing unless --continue-on-error
+# Tracks that fail `annotate chain` when missing unless --continue-on-error
 # is set; ordinary annotation tracks are skipped without --continue-on-error.
 MANDATORY_CHAIN_TRACKS: frozenset[str] = frozenset({"regulatory", "gtex"})
 
@@ -97,9 +122,7 @@ _VCF_STEPS = {
 
 
 def _step_command(ann: str) -> list[str]:
-    if ann == "vep":
-        return ["vep", "run"]
-    return ["vcf", ann]
+    return ["annotate", ann]
 
 
 def _step_output(ann: str, step_input: str, step_outdir: str) -> str:
@@ -161,7 +184,7 @@ def _step_resource_args(ann: str, lib: ReferenceLibrary) -> list[str]:
 
 
 def vep_step_engine(lib: ReferenceLibrary) -> VepEngine:
-    """The engine the VEP step's `vep run` will use with this library's cache."""
+    """The engine the VEP step's `annotate vep` will use with this library's cache."""
     return configured_engine([Path(lib.vep_cache)] if lib.vep_cache else [])
 
 
@@ -184,7 +207,7 @@ def skip_reason(ann: str, lib: ReferenceLibrary) -> str | None:
     return None
 
 
-def _annotations(params: VcfChainAnnotateParams) -> list[str]:
+def _annotations(params: AnnotateChainParams) -> list[str]:
     annotations = [
         a.strip().lower() for a in params.annotations.split(",") if a.strip()
     ]
@@ -383,7 +406,7 @@ def _scope_step(
     name: str,
     source: str,
     outdir: Path,
-    params: VcfChainAnnotateParams,
+    params: AnnotateChainParams,
     scope: ChainScope,
     *,
     whole_contigs: bool = False,
@@ -446,7 +469,7 @@ def _work_dir(path: Path, protected: list[Path], cleanup: list[Path]) -> Path:
 
 def _plan_manifest_stem(
     outdir: Path,
-    params: VcfChainAnnotateParams,
+    params: AnnotateChainParams,
     input_file: str,
     lib: ReferenceLibrary,
     annotations: list[str],
@@ -462,7 +485,7 @@ def _plan_manifest_stem(
 
 
 def _chain_inputs(
-    params: VcfChainAnnotateParams,
+    params: AnnotateChainParams,
     input_file: str,
     lib: ReferenceLibrary,
     annotations: list[str],
@@ -489,7 +512,7 @@ def _chain_inputs(
 
 def _run_steps(
     journal: StepJournal,
-    params: VcfChainAnnotateParams,
+    params: AnnotateChainParams,
     annotations: list[str],
     source: str,
     outdir: Path,
@@ -590,7 +613,7 @@ def _run_steps(
 
 
 def run_chain_annotate(
-    params: VcfChainAnnotateParams, keep_awake: bool | None = None
+    params: AnnotateChainParams, keep_awake: bool | None = None
 ) -> None:
     verify_dependencies(["bcftools", "tabix"])
     annotations = _annotations(params)
@@ -610,7 +633,7 @@ def run_chain_annotate(
     final_out = outdir / "chain_annotated.vcf.gz"
     if same_path(final_out, input_file):
         raise UsageError(
-            "vcf chain-annotate would overwrite its input; choose another --outdir."
+            "annotate chain would overwrite its input; choose another --outdir."
         )
     md5_sig = (
         calculate_bam_md5(input_file, None)
@@ -752,7 +775,7 @@ def run_chain_annotate(
                 )
             if params.to_table:
                 run_table(
-                    VcfTableParams(
+                    VcfExportParams(
                         input=final_out,
                         outdir=outdir,
                         table_format=table_format,
@@ -770,5 +793,5 @@ def run_chain_annotate(
 
 
 cmd_chain_annotate = vcf_input_handler(
-    VcfChainAnnotateParams, run_chain_annotate, keep_awake="keep_awake"
+    AnnotateChainParams, run_chain_annotate, keep_awake="keep_awake"
 )

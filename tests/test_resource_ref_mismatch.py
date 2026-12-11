@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
-from itertools import chain
+from itertools import chain as chain_iterators
 from pathlib import Path
 from threading import Event, current_thread
 from typing import Any
@@ -25,13 +25,13 @@ from tests.test_vcf_annotations import (
     _tsv,
     _vcf,
 )
-from wgsextract_cli.api.vcf import (
-    VcfCaddParams,
-    VcfChainAnnotateParams,
-    VcfClinvarParams,
-    VcfRevelParams,
+from wgsextract_cli.api.annotate import (
+    AnnotateCaddParams,
+    AnnotateChainParams,
+    AnnotateClinvarParams,
+    AnnotateRevelParams,
     cadd,
-    chain_annotate,
+    chain,
     clinvar,
     revel,
 )
@@ -94,7 +94,7 @@ def test_1585_excluded_contig_tail_does_not_delay_shutdown(
     @contextmanager
     def resource_stream() -> Iterator[Iterator[str]]:
         with real_open(resource, "rt", encoding="utf-8") as handle:
-            yield chain(handle, tail())
+            yield chain_iterators(handle, tail())
 
     def open_with_tail(
         path: str | Path, mode: str = "rb", *args: Any, **kwargs: Any
@@ -190,7 +190,7 @@ def test_1325_stale_revel_ref_row_is_dropped_not_fatal(
                   *(f"1 {p} {p} A C 0.1" for p in range(500, 530))])  # fmt: skip
     outdir = tmp_path / "out"
     result = revel(
-        VcfRevelParams(input=Path(sample), revel_file=Path(table), ref=ref,
+        AnnotateRevelParams(input=Path(sample), revel_file=Path(table), ref=ref,
                        outdir=outdir, threads=1),
         check=False,
     )  # fmt: skip
@@ -215,8 +215,8 @@ def test_1325_chain_annotate_survives_a_stale_revel_ref_row(tmp_path):
     sample = _sample(tmp_path, SAMPLE_ROWS)
     reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
     outdir = tmp_path / "out"
-    result = chain_annotate(
-        VcfChainAnnotateParams(input=Path(sample), ref=tmp_path / "lib",
+    result = chain(
+        AnnotateChainParams(input=Path(sample), ref=tmp_path / "lib",
                                outdir=outdir, annotations="clinvar,revel"),
         check=False,
     )  # fmt: skip
@@ -241,7 +241,7 @@ def test_1325_vcf_resource_mostly_disagreeing_with_the_fasta_is_refused(tmp_path
                      contig="1", length=1000, info=("REVEL",))  # fmt: skip
     outdir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="23 of 24 .*another genome build"):
-        run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", revel_vcf,
+        run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", revel_vcf,
                        "--ref", str(ref), "--outdir", str(outdir))  # fmt: skip
     assert not (outdir / "revel_annotated.vcf.gz").exists()
 
@@ -256,7 +256,7 @@ def test_1325_small_query_still_refuses_a_table_for_another_build(tmp_path):
     table = _tsv(tmp_path / "revel_hg19.tsv.gz", REVEL_HEADER, rows)
     outdir = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="revel_hg19.*another genome build"):
-        run_wgsextract("vcf", "revel", "--input", sample, "--revel-file", table,
+        run_wgsextract("annotate", "revel", "--input", sample, "--revel-file", table,
                        "--ref", str(ref), "--outdir", str(outdir))  # fmt: skip
     assert not (outdir / "revel_annotated.vcf.gz").exists()
 
@@ -274,7 +274,7 @@ def test_1325_multiallelic_stale_rows_do_not_outvote_matching_records(tmp_path):
         contig="1", length=1000, info=("REVEL",),
     )  # fmt: skip
     outdir = tmp_path / "out"
-    result = revel(VcfRevelParams(
+    result = revel(AnnotateRevelParams(
         input=sample, revel_file=resource, ref=ref, outdir=outdir, min_score=0.4
     ))  # fmt: skip
     assert _query(outdir / "revel_gt_0.4.vcf.gz", "%ID\n") == [
@@ -296,7 +296,7 @@ def test_1325_stale_input_revel_does_not_pass_score_filter(tmp_path):
     table = _tsv(tmp_path / "revel.tsv.gz", REVEL_HEADER,
                  ["1 100 100 C T 0.812", "1 200 200 T G 0.7"])  # fmt: skip
     outdir = tmp_path / "out"
-    revel(VcfRevelParams(
+    revel(AnnotateRevelParams(
         input=sample, revel_file=table, ref=ref, outdir=outdir, min_score=0.5
     ))  # fmt: skip
     assert _query(outdir / "revel_annotated.vcf.gz", "%ID:%REVEL\n") == [
@@ -322,7 +322,7 @@ def test_1325_cadd_refresh_drops_old_scores_but_keeps_both_passes(tmp_path):
     snv = _tsv(tmp_path / "cadd.tsv.gz", header, ["1 100 C T 2.5 24", "1 200 T G 3 30"])
     indel = _tsv(tmp_path / "cadd_indel.tsv.gz", header, ["1 400 CA C 4.2 31"])
     outdir = tmp_path / "out"
-    cadd(VcfCaddParams(
+    cadd(AnnotateCaddParams(
         input=sample, cadd_file=snv, cadd_indel_file=indel, ref=ref, outdir=outdir,
         min_score=20.5,
     ))  # fmt: skip
@@ -355,7 +355,7 @@ def test_1325_clinvar_companion_reports_stale_resource_rows_once_per_run(
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", sample)
     for outdir in (tmp_path / "first", tmp_path / "cached"):
         if annotator == "clinvar":
-            result = clinvar(VcfClinvarParams(
+            result = clinvar(AnnotateClinvarParams(
                 input=sample, clinvar_file=resource, ref=library, outdir=outdir,
                 threads=1,
             ))  # fmt: skip
@@ -368,7 +368,7 @@ def test_1325_clinvar_companion_reports_stale_resource_rows_once_per_run(
                 == 1
             )
         else:
-            result = chain_annotate(VcfChainAnnotateParams(
+            result = chain(AnnotateChainParams(
                 input=sample, ref=library, outdir=outdir, annotations="clinvar",
             ))  # fmt: skip
         assert [w.details["count"] for w in result.warnings if w.code == EXCLUDED] == [

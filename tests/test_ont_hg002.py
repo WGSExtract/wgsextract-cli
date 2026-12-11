@@ -90,7 +90,7 @@ def test_sv_on_ont_runs_sniffles_and_finds_the_truth_deletion(aligned, tmp_path)
     out = tmp_path / "sv"
     # Whole-genome Sniffles skips contigs under 1 Mb, as this one is.
     run_wgsextract(
-        "vcf", "sv", "--input", str(bam), "--ref", str(ref), "--outdir", str(out),
+        "call", "sv", "--input", str(bam), "--ref", str(ref), "--outdir", str(out),
         "--region", "chr20", "--threads", "2",
     )  # fmt: skip
     (truth,) = _truth("truth_sv.vcf")

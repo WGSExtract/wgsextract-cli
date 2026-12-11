@@ -48,7 +48,7 @@ from .model import (
 
 # Commands that accept a reference holding contigs their input lacks
 # (vcf/structural.py calls setup_caller with allow_reference_subset).
-SUBSET_REFERENCE_COMMANDS = frozenset({"vcf cnv", "vcf sv"})
+SUBSET_REFERENCE_COMMANDS = frozenset({"call cnv", "call sv"})
 # Fields naming files the command writes, not reads.
 OUTPUT_FIELDS = frozenset({"out", "output"})
 # Fields a caller family checks itself: a DeepVariant checkpoint is a prefix

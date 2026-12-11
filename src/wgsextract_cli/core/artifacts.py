@@ -447,7 +447,7 @@ def _called_from(
     when it names only their @RG SM (for a CRAM, whose header isn't read,
     when no other VCF went into it). None when a VCF source
     without that ancestry names its samples too: an external VCF phased
-    with the reads (``vcf phase``) or annotated from recorded calls."""
+    with the reads (``call phase``) or annotated from recorded calls."""
     if record.kind not in ("vcf", "bcf") or not samples:
         return []
     named = set(samples)
@@ -462,7 +462,7 @@ def _called_from(
         if origin.kind in ("bam", "cram"):
             reads.append((source, artifact))
             unknown |= origin.kind == "cram" and not artifact.samples
-        # Calls this run deleted (vcf call --merge's parts) name nothing.
+        # Calls this run deleted (call all --merge's parts) name nothing.
         elif artifact.retained:
             others.append(artifact)
     # Any VCF naming its samples may have supplied them, so each must vouch

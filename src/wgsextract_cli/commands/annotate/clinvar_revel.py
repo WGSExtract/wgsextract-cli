@@ -4,7 +4,20 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import VcfClinvarParams, VcfRevelParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateClinvarParams,
+    AnnotateRevelParams,
+)
+from wgsextract_cli.commands.vcf.annotation_helpers import (
+    annotate_vcf,
+    annotation_context,
+    prepare_tabix_annotation,
+    record_annotated,
+    require_annotation_file,
+    resource,
+    run_min_score_filter,
+)
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import clinical_evidence as ce
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -14,17 +27,6 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
-
-from .annotation_helpers import (
-    annotate_vcf,
-    annotation_context,
-    prepare_tabix_annotation,
-    record_annotated,
-    require_annotation_file,
-    resource,
-    run_min_score_filter,
-)
-from .basic import vcf_input_handler
 
 CLINVAR_ANNOTATED = "clinvar_annotated.vcf.gz"
 CLINVAR_PATHOGENIC = "clinvar_pathogenic.vcf.gz"
@@ -51,7 +53,7 @@ CLINVAR_TABLE_COLUMNS = (
 REVEL_ANNOTATED = "revel_annotated.vcf.gz"
 
 
-def run_clinvar(params: VcfClinvarParams) -> None:
+def run_clinvar(params: AnnotateClinvarParams) -> None:
     from wgsextract_cli.core.results import current_result
 
     verify_dependencies(["bcftools", "tabix"])
@@ -155,7 +157,7 @@ def run_clinvar(params: VcfClinvarParams) -> None:
 
 
 def _confidence_outputs(
-    params: VcfClinvarParams,
+    params: AnnotateClinvarParams,
     ann_out: str,
     input_file: str,
     outdir: str,
@@ -257,7 +259,7 @@ def pathogenic_sites(
     clinvar_vcf: str, include: str, reference: str, work: str
 ) -> Iterator[tuple[str, int, int]]:
     """The ClinVar records ``include`` selects, as (contig, start, end)."""
-    from .matching import normalized_clinvar_resource
+    from wgsextract_cli.commands.vcf.matching import normalized_clinvar_resource
 
     yield from _read_pathogenic_sites(
         normalized_clinvar_resource(clinvar_vcf, reference, work), include
@@ -282,7 +284,7 @@ def _vcf_header(vcf: str) -> str:
     return run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
 
 
-def run_revel(params: VcfRevelParams) -> None:
+def run_revel(params: AnnotateRevelParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, REVEL_ANNOTATED)
@@ -327,5 +329,5 @@ def run_revel(params: VcfRevelParams) -> None:
     )
 
 
-cmd_clinvar = vcf_input_handler(VcfClinvarParams, run_clinvar)
-cmd_revel = vcf_input_handler(VcfRevelParams, run_revel)
+cmd_clinvar = vcf_input_handler(AnnotateClinvarParams, run_clinvar)
+cmd_revel = vcf_input_handler(AnnotateRevelParams, run_revel)

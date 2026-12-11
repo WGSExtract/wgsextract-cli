@@ -1,9 +1,30 @@
 """Writer models for internal step journals, not assertions about loaded data."""
 
+import hashlib
+import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final, Literal, TypedDict, cast
 
 SCHEMA: Final = "wgsextract.steps/1"
+
+
+def journal_lock_path(path: Path) -> Path:
+    return path.with_name(f".{path.name}.lock")
+
+
+def step_key(
+    workflow: str, step: str, version: object, params: object, tools: object
+) -> str:
+    payload = {
+        "workflow": workflow,
+        "step": step,
+        "version": version,
+        "params": params,
+        "tools": tools,
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class DirectoryIdentity(TypedDict):

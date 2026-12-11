@@ -36,8 +36,8 @@ class TestVcfBasicsSmoke:
     @pytest.mark.skipif(BCFTOOLS_MISSING, reason="bcftools missing")
     def test_vcf_annotate(self):
         args = [
-            "vcf",
             "annotate",
+            "custom",
             "--input",
             self.fake_vcf,
             "--ann-vcf",

@@ -7,6 +7,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from wgsextract_cli.api._runtime import cancel_event
+from wgsextract_cli.commands.annotate.chain_scope import vcf_indexes
+from wgsextract_cli.commands.annotate.gtex import (
+    input_generations,
+    record_sidecar_source,
+    write_sidecar,
+)
 from wgsextract_cli.core import gtex_data, read_scope, stop
 from wgsextract_cli.core.artifacts import ended_as
 from wgsextract_cli.core.atomic_output import atomic_output, publish_output_set
@@ -23,9 +29,6 @@ from wgsextract_cli.core.results import (
 )
 from wgsextract_cli.core.steps import Step, StepJournal
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-
-from .chain_scope import vcf_indexes
-from .gtex import input_generations, record_sidecar_source, write_sidecar
 
 
 class GtexAnnotationError(WGSExtractError):
@@ -148,7 +151,7 @@ def _owned_sidecar(final: Path, sidecar: Path) -> tuple[int, int, int, int, int]
         if not (
             isinstance(manifest, dict)
             and manifest.get("schema") == SCHEMA_ID
-            and manifest.get("command") == "vcf chain-annotate"
+            and manifest.get("command") == "annotate chain"
             and manifest.get("status") == "ok"
             and isinstance(manifest.get("outputs"), list)
         ):

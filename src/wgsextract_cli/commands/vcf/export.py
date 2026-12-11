@@ -1,4 +1,4 @@
-"""`vcf table`: a VCF's variants and annotations as a flat TSV and SQLite table."""
+"""`vcf export`: a VCF's variants and annotations as a flat TSV and SQLite table."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import IO
 
-from wgsextract_cli.api.vcf_specs.files import VcfTableParams
+from wgsextract_cli.api.vcf_specs.files import VcfExportParams
 from wgsextract_cli.commands.health.pharmcat import summarize
+from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.panel_slice import indexed_vcf, resolve_panel_slice
 from wgsextract_cli.core import _variant_table_protein as protein
 from wgsextract_cli.core import acmg
 from wgsextract_cli.core.atomic_output import atomic_output
@@ -60,9 +62,6 @@ from wgsextract_cli.core.vcf_samples import (
     sample_view_args,
     vcf_sample_index,
 )
-
-from .basic import require_vcf_input, vcf_input_handler
-from .panel_slice import indexed_vcf, resolve_panel_slice
 
 _VCF_SUFFIX = re.compile(r"\.(g?vcf(\.b?gz)?|bcf)$", re.IGNORECASE)
 _BATCH = 50_000
@@ -170,7 +169,7 @@ def _warn_missing_gnomad(
         )
     warn(
         "gnomad_af_missing",
-        f"No row of {vcf} has a gnomAD frequency: {held}. Run 'wgsextract vcf "
+        f"No row of {vcf} has a gnomAD frequency: {held}. Run 'wgsextract annotate "
         "gnomad' on the VCF before filtering on rarity.",
         path=vcf,
     )
@@ -274,7 +273,7 @@ def _write_tables(
     return count
 
 
-def run_table(params: VcfTableParams) -> None:
+def run_table(params: VcfExportParams) -> None:
     verify_dependencies(["bcftools"])
     check_format(params.table_format)
     input_vcf = require_vcf_input(params)
@@ -382,7 +381,7 @@ def run_table(params: VcfTableParams) -> None:
             warn(
                 "gnomad_faf95_unavailable",
                 "The VCF has gnomAD allele frequencies but no ancestry-group maximum "
-                "FAF95 (gnomad_faf95). To fill it, rerun 'wgsextract vcf gnomad' "
+                "FAF95 (gnomad_faf95). To fill it, rerun 'wgsextract annotate gnomad' "
                 "with an updated gnomAD v4.1 table or sites VCF that contains FAF95.",
                 path=input_vcf,
             )
@@ -391,7 +390,7 @@ def run_table(params: VcfTableParams) -> None:
             "nothing_annotated",
             f"{input_vcf} has no VEP, SnpEff, ClinVar, gnomAD or PharmGKB "
             "annotations, so those columns are empty. Annotate it first, e.g. "
-            "with 'wgsextract vep run' and 'wgsextract vcf clinvar'.",
+            "with 'wgsextract annotate vep' and 'wgsextract annotate clinvar'.",
             path=input_vcf,
         )
     if research_acmg:
@@ -404,4 +403,4 @@ def run_table(params: VcfTableParams) -> None:
         human_output(f"  {path}")
 
 
-cmd_table = vcf_input_handler(VcfTableParams, run_table)
+cmd_table = vcf_input_handler(VcfExportParams, run_table)

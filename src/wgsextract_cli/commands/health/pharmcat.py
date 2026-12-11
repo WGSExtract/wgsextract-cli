@@ -381,7 +381,7 @@ def run_pharmcat(params: HealthPgxParams) -> None:
                 f"Reference evidence for absent PharmCAT sites: {alignment.path}"
             )
         if alignment is None and gvcf is None and _depth_only_gvcf(calls):
-            # vcf call --reference-evidence gvcf writes SNPs and indels only
+            # call all --reference-evidence gvcf writes SNPs and indels only
             # as this gVCF: read its variants as the calls, and its depth-only
             # blocks as their reference evidence, as for a companion gVCF.
             logging.info(f"{input_vcf} is a depth-only gVCF: using its blocks as "

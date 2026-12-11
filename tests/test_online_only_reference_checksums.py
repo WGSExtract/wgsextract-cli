@@ -32,18 +32,21 @@ from wgsextract_cli.api import (
 )
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs import _target_cnv_data as giab
-from wgsextract_cli.api.vcf_specs.annotations import VcfGerpParams, VcfPhylopParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateGerpParams,
+    AnnotatePhylopParams,
+)
 from wgsextract_cli.cli.online_only import check_reference_inputs
 from wgsextract_cli.commands import _vep_resources
 from wgsextract_cli.commands import _vep_rs_cache as vep_rs
+from wgsextract_cli.commands.annotate.deleteriousness import run_gerp
+from wgsextract_cli.commands.annotate.population import run_phylop
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.ref.gtex import run_gtex
 from wgsextract_cli.commands.ref.library_commands import run_gnomad
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
-from wgsextract_cli.commands.vcf.deleteriousness import run_gerp
-from wgsextract_cli.commands.vcf.population import run_phylop
 from wgsextract_cli.core import (
     _acmg_data_build,
     _acmg_data_checksums,
@@ -286,7 +289,7 @@ def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
 
 
 @needs_tools("bcftools", "bgzip", "tabix")
-def test_2536_vcf_gtex_does_not_require_approval_for_sample_or_index(
+def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     sample = bgzip_index(write_build_vcf(tmp_path / "sample.vcf"))
@@ -296,7 +299,7 @@ def test_2536_vcf_gtex_does_not_require_approval_for_sample_or_index(
 
     main(
         [
-            "vcf",
+            "annotate",
             "gtex",
             "--input",
             sample,
@@ -911,12 +914,12 @@ def _review_case(
             params.pop("ref")
             monkeypatch.setitem(settings, "reference_library", str(tmp_path))
             cloud = tmp_path / "pharmcat" / pharmcat_resources.REFERENCE_ARCHIVE
-        elif op == "vcf/sv-freq":
+        elif op == "annotate/gnomad-sv":
             cat = gnomad_sv.CATALOGUES["sr", "hg38"]
             cloud = gnomad_sv.receipt_path(gnomad_sv.folder(str(tmp_path)) / cat.table)
-        elif op == "vcf/gtex":
+        elif op == "annotate/gtex":
             cloud = gtex_data.receipt_path(gtex_data.path(str(tmp_path)))
-        elif op == "vcf/regulatory":
+        elif op == "annotate/regulatory":
             cloud = regulatory_data.marker(regulatory_data.path(str(tmp_path)))
         else:
             cloud = tmp_path / "downloads" / "phylop_hg38.bw"
@@ -964,11 +967,11 @@ def _assert_estimate_approval(
 @pytest.mark.parametrize(
     "op",
     [
-        "vcf/phylop",
-        "vcf/sv-freq",
+        "annotate/phylop",
+        "annotate/gnomad-sv",
         "vcf/deepvariant",
-        "vcf/gtex",
-        "vcf/regulatory",
+        "annotate/gtex",
+        "annotate/regulatory",
         "health/target-cnv",
         "health/pgx",
         "methylation/regions",
@@ -1750,7 +1753,13 @@ def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
 
 @pytest.mark.parametrize(
     "op",
-    ["vcf/phylop", "health/pgx", "methylation/regions", "vcf/clair3", "vep/verify"],
+    [
+        "annotate/phylop",
+        "health/pgx",
+        "methylation/regions",
+        "vcf/clair3",
+        "vep/verify",
+    ],
 )
 def test_offline_rerun_review_discloses_checksum_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
@@ -1839,15 +1848,15 @@ def test_reviewed_bigwig_public_download_cannot_authorize_a_cloud_track(
     "op,field,names,explicit",
     [
         (
-            "vcf/cadd",
+            "annotate/cadd",
             "cadd_file",
             ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
             False,
         ),
-        ("vcf/clinvar", "clinvar_file", ("clinvar_hg38.vcf.gz",), False),
-        ("vcf/clinvar", "clinvar_file", ("custom-clinvar.vcf.gz",), True),
+        ("annotate/clinvar", "clinvar_file", ("clinvar_hg38.vcf.gz",), False),
+        ("annotate/clinvar", "clinvar_file", ("custom-clinvar.vcf.gz",), True),
         (
-            "vcf/chain-annotate",
+            "annotate/chain",
             "",
             ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
             False,
@@ -1874,7 +1883,7 @@ def test_annotation_review_approval_covers_payload_indexes_and_all_receipts(
     params = {"input": str(sample), "ref": str(tmp_path), "outdir": str(tmp_path)}
     if explicit:
         params[field] = str(targets[0])
-    if op == "vcf/chain-annotate":
+    if op == "annotate/chain":
         params["annotations"] = "cadd"
     approved, _ = _assert_estimate_approval(tmp_path, monkeypatch, op, params, clouds)
     with (
@@ -1903,15 +1912,15 @@ def test_library_bigwig_review_approval_includes_its_receipt(
     approved, _ = _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        f"vcf/{track}",
+        f"annotate/{track}",
         {field: str(path) for field, path in paths.items()},
         {dest, receipt},
     )
     with execution_context.bound(server_job=True, approved_online_only=approved):
         if track == "phylop":
-            run_phylop(VcfPhylopParams(input=sample, ref=tmp_path, outdir=outdir))
+            run_phylop(AnnotatePhylopParams(input=sample, ref=tmp_path, outdir=outdir))
         else:
-            run_gerp(VcfGerpParams(input=sample, ref=tmp_path, outdir=outdir))
+            run_gerp(AnnotateGerpParams(input=sample, ref=tmp_path, outdir=outdir))
     assert (outdir / f"{track}_annotated.vcf.gz").is_file()
 
 

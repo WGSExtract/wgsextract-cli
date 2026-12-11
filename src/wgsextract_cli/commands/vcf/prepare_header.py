@@ -1,4 +1,4 @@
-"""What ``vcf prepare`` learns from one read of a VCF, and the header it
+"""What ``vcf repair`` learns from one read of a VCF, and the header it
 writes from that: every contig the records use declared (named and ordered as
 ``--ref`` when given, with its lengths), and every INFO, FORMAT and FILTER ID
 the records use declared."""
@@ -19,7 +19,7 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.vcf_alleles import allele_key
 
-DECLARED = "Used by the input VCF without a header line; declared by vcf prepare"
+DECLARED = "Used by the input VCF without a header line; declared by vcf repair"
 _CHECK_EVERY = 100_000
 _EXAMPLES = 5
 # htslib reports each undeclared ID once, then treats it as a String.
@@ -117,7 +117,7 @@ def _refuse_invalid_ids(scan: Scan, vcf: str) -> None:
             f"{len(filters)} FILTER value(s) in {vcf}, such as {shown}, are not "
             "FILTER IDs, as legacy Family Tree DNA VCFs write them. Run "
             "`wgsextract repair ftdna-vcf` on it first, then `wgsextract vcf "
-            "prepare` on the repaired VCF."
+            "repair` on the repaired VCF."
         )
     tags = [
         f"{kind}/{name}"
@@ -165,7 +165,7 @@ def plan_header(
     scan: Scan,
     ref_lengths: Mapping[str, int] | None,
     *,
-    declared_by: str = "vcf prepare",
+    declared_by: str = "vcf repair",
 ) -> HeaderPlan:
     """The prepared VCF's header. The contig lines keep the input's names so
     that ``bcftools annotate --rename-chrs`` renames records and header alike."""
@@ -254,10 +254,10 @@ def plan_header(
     )
 
 
-def _tag_lines(scan: Scan, *, declared_by: str = "vcf prepare") -> list[str]:
+def _tag_lines(scan: Scan, *, declared_by: str = "vcf repair") -> list[str]:
     description = (
         DECLARED
-        if declared_by == "vcf prepare"
+        if declared_by == "vcf repair"
         else f"Used by the input VCF without a header line; declared by {declared_by}"
     )
     lines = [

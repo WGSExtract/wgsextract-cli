@@ -170,14 +170,14 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         assert files["calls.vcf"]["readiness"]["quick_compress"]
         assert files["calls.vcf"]["readiness"]["repairs"] == [
             {
-                "op": "vcf/bgzf",
+                "op": "vcf/compress",
                 "path": str(source),
                 "params": {"input": str(source), "new_copy": True},
             }
         ]
         assert files["ordinary.vcf.gz"]["readiness"]["repairs"] == [
             {
-                "op": "vcf/bgzf",
+                "op": "vcf/compress",
                 "path": str(zipped),
                 "params": {"input": str(zipped), "new_copy": True},
             }
@@ -190,10 +190,10 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
 
         params = {"input": str(source), "new_copy": True}
         status, estimate = client.request(
-            "POST", "/estimate", {"op": "vcf/bgzf", "params": params}
+            "POST", "/estimate", {"op": "vcf/compress", "params": params}
         )
         assert status == 200 and estimate["ready"]
-        status, result = client.request("POST", "/ops/vcf/bgzf?wait=25", params)
+        status, result = client.request("POST", "/ops/vcf/compress?wait=25", params)
         assert status == 200 and result["status"] == "succeeded", result
         indexed = folder / "calls.vcf.gz"
         assert (
@@ -210,7 +210,9 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         assert files["calls.vcf.gz"]["sources_complete"]
         before = occupied.read_bytes()
         status, result = client.request(
-            "POST", "/ops/vcf/bgzf?wait=25", {"input": str(conflict), "new_copy": True}
+            "POST",
+            "/ops/vcf/compress?wait=25",
+            {"input": str(conflict), "new_copy": True},
         )
         assert status >= 400 or result["status"] == "failed"
         assert occupied.read_bytes() == before
@@ -246,7 +248,7 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
             }
         ]
         bgzf_req = {
-            "op": "vcf/bgzf",
+            "op": "vcf/compress",
             "params": {"input": str(source), "new_copy": True},
         }
         status, response = client.request("POST", "/estimate", bgzf_req)
@@ -424,7 +426,7 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
             "POST",
             "/estimate",
             {
-                "op": "vep/run",
+                "op": "annotate/vep",
                 "params": {"input": str(reads), "region": "1:1-100"},
             },
         )
@@ -752,8 +754,8 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     zipped.write_bytes(gzip.compress(variants.read_bytes()))
     with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
-            (variants, "variant_not_indexable", "vcf/bgzf"),
-            (zipped, "variant_not_indexable", "vcf/bgzf"),
+            (variants, "variant_not_indexable", "vcf/compress"),
+            (zipped, "variant_not_indexable", "vcf/compress"),
             (damaged, "variant_eof_missing", None),
         ):
             status, body = client.request(
@@ -778,7 +780,7 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
         _, regional = client.request(
             "POST",
             "/estimate",
-            {"op": "vep/run", "params": {"input": str(bcf), "region": "1:1-10"}},
+            {"op": "annotate/vep", "params": {"input": str(bcf), "region": "1:1-10"}},
         )
         issue = next(
             row for row in regional["diagnostics"] if row["code"] == "index_missing"
@@ -1116,7 +1118,7 @@ def test_2003_preflight_accepts_structural_callers_reference_subset(
     fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
     params = {"input": str(bam), "ref": str(fasta)}
     with _serve(tmp_path, [tmp_path]) as client:
-        for operation, ready in (("vcf/cnv", True), ("vcf/snp", False)):
+        for operation, ready in (("call/cnv", True), ("vcf/snp", False)):
             status, body = client.request(
                 "POST", "/estimate", {"op": operation, "params": params}
             )
@@ -1143,7 +1145,9 @@ def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
                 "params": {"vcf_input": str(first), "extra_vcf": [str(second)]},
             },
         )
-        assert any(row.get("repair_op") == "vcf/bgzf" for row in plain["diagnostics"])
+        assert any(
+            row.get("repair_op") == "vcf/compress" for row in plain["diagnostics"]
+        )
         status, body = client.request(
             "POST",
             "/estimate",

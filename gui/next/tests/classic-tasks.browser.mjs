@@ -26,7 +26,7 @@ const yfullOp = {
 };
 
 const dfastaOp = {
-  op: "raw/to-fasta",
+  op: "consensus/dfasta",
   kind: "job",
   params: {
     required: ["input"],
