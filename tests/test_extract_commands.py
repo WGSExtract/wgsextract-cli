@@ -429,8 +429,8 @@ def test_api_unmapped_fastq_reports_each_fastq_role(genome, tmp_path):
     assert all((tmp_path / name).is_file() for name in roles.values())
 
 
-def test_api_custom_without_a_region_is_a_usage_error(genome, tmp_path):
-    with pytest.raises(api.UsageError, match="--region or --gene"):
+def test_api_reads_extract_requires_a_region_or_gene(genome, tmp_path):
+    with pytest.raises(api.UsageError, match="--region, --literal-region or --gene"):
         api.ReadsExtractParams(input=genome["male"], outdir=tmp_path)
     assert list(tmp_path.iterdir()) == []
 
