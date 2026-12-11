@@ -460,7 +460,7 @@ def test_cached_lazy_parser_isolates_monkeypatched_command_names(
 
     vcf_pipeline_helpers._cached_parser_for.cache_clear()
     with monkeypatch.context() as legacy:
-        legacy.setattr(AnnotateChainParams, "COMMAND", "vcf chain-annotate")
+        legacy.setattr(AnnotateChainParams, "COMMAND", "vcf annotate-chain-placeholder")
         parse_args(
             *vcf_pipeline_helpers.cached_lazy_parser(),
             ["annotate", "clinvar", "--input", "x.vcf.gz", "--outdir", "out"],
