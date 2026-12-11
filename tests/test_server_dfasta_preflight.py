@@ -588,9 +588,19 @@ def test_dfasta_online_only_header_is_not_opened_on_approval_retry(
         assert refused["online_only"]["references"] == [source.name]
 
 
-@pytest.mark.parametrize("ref_online_only", [False, True], ids=["local", "cloud"])
+@pytest.mark.parametrize(
+    ("ref_online_only", "large_library"),
+    [
+        pytest.param(False, False, id="local"),
+        pytest.param(True, False, id="cloud"),
+        pytest.param(True, True, id="2580-cloud-large-library"),
+    ],
+)
 def test_dfasta_reference_probe_limit_requires_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ref_online_only: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ref_online_only: bool,
+    large_library: bool,
 ) -> None:
     source = _write_plain_dfna(
         tmp_path / "sample.dfna",
@@ -605,6 +615,9 @@ def test_dfasta_reference_probe_limit_requires_approval(
     with fai.open("wb") as index:
         index.write(b"chr1\t10\t6\t10\t11\n")
         index.truncate(MAX_INDEX_BYTES + 1)
+    if large_library:
+        for entry in range(257):
+            (library / f"unrelated-{entry}.txt").touch()
 
     placeholders = (ref,) if ref_online_only else ()
     trace = tmp_path / "consent-access.json"
@@ -627,8 +640,8 @@ def test_dfasta_reference_probe_limit_requires_approval(
         access.assert_disclosed(urls=[f"{client.url}{route}"])
         assert status == 409, refused
         review = refused["online_only"]
-        assert review["references"] == [fai.name]
         assert review["files"] == [path.name for path in placeholders]
+        assert review["references"] == [fai.name]
         assert refused["error"]["code"] == (
             "file_online_only" if ref_online_only else "reference_unconfirmed"
         )
