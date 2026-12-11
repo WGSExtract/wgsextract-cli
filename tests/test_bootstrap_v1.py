@@ -286,3 +286,37 @@ def test_2609_all_sites_target_follows_build_and_naming(tmp_path: Path) -> None:
         all_sites_target(str(tmp_path), "hg38", None)
     with pytest.raises(UsageError, match="Realign"):
         all_sites_target(str(tmp_path), "NCBI36", None)
+
+
+def test_2609_v1_targets_come_from_the_archived_templates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: --v1 --templates DIR built targets from the packaged templates
+    while archiving DIR's; --v1 --no-templates kept stale bodies."""
+    source = tmp_path / "v040.tar.gz"
+    _source(source, {"reference/00README.txt": README_V040.encode()})
+    digest = build_reference_bootstrap.sha256(source)
+    with pytest.raises(SystemExit, match="--v1 needs templates"):
+        build_reference_bootstrap.build(
+            source, tmp_path / "a", "1.0.0", digest, None, tmp_path / "cache"
+        )
+
+    roots: list[list[Path]] = []
+
+    class Stop(Exception):
+        pass
+
+    def built(given: list[Path], *_args: object) -> list[Path]:
+        roots.append(given)
+        raise Stop
+
+    monkeypatch.setattr(build_reference_bootstrap.bootstrap_chains, "CHAINS", ())
+    monkeypatch.setattr(build_reference_bootstrap.build_all_sites, "build", built)
+    chosen = tmp_path / "chosen"
+    (chosen / "body").mkdir(parents=True)
+    (chosen / "body" / "Chip_V1.txt.gz").write_bytes(b"body")
+    with pytest.raises(Stop):
+        build_reference_bootstrap.build(
+            source, tmp_path / "b", "1.0.0", digest, chosen, tmp_path / "cache"
+        )
+    assert roots[0][0] == chosen

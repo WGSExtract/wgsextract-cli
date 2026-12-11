@@ -41,7 +41,8 @@ RESOURCE_INSTALLS = {
     "gene-map": ("ref/gene-map", {}, {"ref"}),
     "dbsnp": ("ref/dbsnp", {}, {"build", "ref"}),
     "cytobands": ("ref/cytobands", {"download": True}, {"build", "ref"}),
-    "microarray-targets": ("ref/microarray-targets", {"download": True}, {"ref"}),
+    # Reference bootstrap v1 ships the targets; installing them updates it (#2609).
+    "microarray-targets": ("ref/bootstrap", {}, {"ref"}),
     "aadr": ("ref/aadr", {}, {"ref"}),
     "ancestry": ("ref/ancestry", {}, set()),
     "ybrowse": ("ref/ybrowse", {}, {"ref"}),

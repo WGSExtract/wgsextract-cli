@@ -389,3 +389,48 @@ def test_map_sites_without_a_marker_id_are_skipped(
     catalogue = command.load_chm13_catalogue(cache_dir=None)
     ids = command._marker_ids(catalogue, SimpleNamespace(root=str(tmp_path)))
     assert sorted(ids.values()) == ["rs10", "rs11", "rs12", "rs13"]
+
+
+def test_2609_a_run_with_unnamed_map_sites_skips_them_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calling, parsing and projection leave out a map site no bootstrap
+    target names (rs14 here), where projection used to stop the run."""
+    fasta = _native_library(tmp_path, monkeypatch)
+    covered = list(aadr.aadr_markers("1240k"))[:-1]
+    monkeypatch.setattr(command, "aadr_markers", lambda *_args: iter(covered))
+    source = tmp_path / "sample.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=100>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        + "".join(
+            f"chr1\t{position}\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/1:10:30\n"
+            for position in range(20, 25)
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "outputs"
+    args = microarray_params(
+        input=str(source),
+        region=None,
+        ref_vcf_tab=None,
+        ploidy_file=None,
+        formats="aadr_1240k",
+        min_dp=5,
+        min_gq=0,
+        assume_hom_ref=True,
+        exclude_filtered=False,
+        call_reasons=True,
+        strand_ambiguous="keep",
+        resolve_rsids=False,
+        parallel=False,
+    )
+    combined = command.run_chm13(
+        args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(out), "1"
+    )
+    rows = combined.read_text(encoding="utf-8").splitlines()[1:]
+    assert [row.split("\t")[0] for row in rows] == ["rs10", "rs11", "rs12", "rs13"]

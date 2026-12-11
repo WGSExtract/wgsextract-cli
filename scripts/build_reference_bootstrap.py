@@ -187,7 +187,13 @@ class V1Inputs:
     """What bootstrap v1 adds: shipped chains, templates and all-sites targets,
     staged as ``(archive_name, local_path)`` pairs."""
 
-    def __init__(self, chain_cache: Path, staging: Path, base_templates: Path):
+    def __init__(
+        self,
+        chain_cache: Path,
+        staging: Path,
+        base_templates: Path,
+        templates: Path,
+    ):
         chain_cache.mkdir(parents=True, exist_ok=True)
         chains_dir = staging / "chains"
         chains_dir.mkdir()
@@ -197,7 +203,8 @@ class V1Inputs:
             shipped = chains_dir / chain.shipped_as
             shipped.write_bytes(bootstrap_chains.shipped_chain(chain, upstream))
             self.files.append((f"reference/{chain.shipped_as}", shipped))
-        roots = [DEFAULT_TEMPLATES, base_templates]
+        # The archive's own templates, so targets and bodies agree.
+        roots = [templates, base_templates]
         sites_dir = staging / "all_sites"
         for path in build_all_sites.build(roots, chains_dir, sites_dir):
             self.files.append((str(ALL_SITES_ARCHIVE_ROOT / path.name), path))
@@ -233,7 +240,14 @@ def build(
                     if m.isfile() and m.name.startswith(f"{TEMPLATES_ARCHIVE_ROOT}/")
                 ]
                 old.extractall(base, members=members, filter="data")
-            v1 = V1Inputs(chain_cache, staging, base / TEMPLATES_ARCHIVE_ROOT)
+            if templates_dir is None:
+                raise SystemExit(
+                    "--v1 needs templates: it ships every template on its native "
+                    "build and builds its targets from them (drop --no-templates)."
+                )
+            v1 = V1Inputs(
+                chain_cache, staging, base / TEMPLATES_ARCHIVE_ROOT, templates_dir
+            )
             additions = [*additions, *v1.files]
         try:
             removed, added = _copy(source, partial, version, additions, v1)
