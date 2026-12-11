@@ -8,15 +8,22 @@ from threading import Barrier
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index,
+    fast_run_wgsextract,
+    read_vcf_rows,
+)
 from wgsextract_cli import api
+from wgsextract_cli.core import file_lock
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.temp_directory import run_temporary_directory
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 # chr1 has an A homopolymer at 501-510, so a 1 bp deletion written at its
 # right end (509 AA>A) left-aligns to 500 (CA>C).
@@ -79,12 +86,11 @@ def _valid_vcf(tmp_path: Path) -> Path:
         + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100),
         encoding="utf-8", newline="\n",
     )  # fmt: skip
-    return Path(bgzip_index(plain))
+    return Path(fast_bgzip_index(plain))
 
 
 def _records(vcf: Path) -> list[list[str]]:
-    out = run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True)
-    return [line.split("\t") for line in out.stdout.splitlines()]
+    return read_vcf_rows(vcf)
 
 
 def _codes(result: api.Result) -> dict[str, dict]:
@@ -229,7 +235,7 @@ def test_1630_vcf_normalization_preserves_breakend_contig_case(tmp_path, referen
 
     api.vcf.prepare(
         api.VcfPrepareParams(
-            input=Path(bgzip_index(vcf)),
+            input=Path(fast_bgzip_index(vcf)),
             ref=reference,
             outdir=tmp_path / "out",
             normalize=True,
@@ -276,7 +282,7 @@ def test_prepared_output_needs_no_further_repairs(tmp_path, reference):
 def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path):
     vcf = _valid_vcf(tmp_path)
 
-    run_wgsextract(
+    fast_run_wgsextract(
         "vcf", "prepare", "--input", str(vcf), "--outdir", str(tmp_path / "o")
     )
 
@@ -333,8 +339,9 @@ def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
 
 @pytest.mark.parametrize("explicit_scratch", [False, True])
 def test_1904_concurrent_bcf_preparation_produces_an_indexed_vcf(
-    tmp_path, explicit_scratch
+    tmp_path, explicit_scratch, monkeypatch
 ):
+    monkeypatch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.02)
     vcf = _valid_vcf(tmp_path)
     bcf = tmp_path / "input.BCF"
     run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
