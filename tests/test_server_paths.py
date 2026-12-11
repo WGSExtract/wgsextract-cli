@@ -16,6 +16,7 @@ from tests.server_path_cases import _EVERY_PATH as _EVERY_PATH
 from tests.server_path_cases import _IN, _RecordingFlavour
 from tests.server_path_cases import _base_request as _base_request
 from tests.server_path_cases import _path_value as _path_value
+from tests.server_worker_zygote import install_warm_server_workers
 from wgsextract_cli.api._params import json_schema as json_schema
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
@@ -25,6 +26,11 @@ from wgsextract_cli.server.operations import RequestError as RequestError
 from wgsextract_cli.server.operations import find as find
 from wgsextract_cli.server.operations import operations as operations
 from wgsextract_cli.server.operations import params_from_json as params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_warm_server_workers(monkeypatch)
 
 
 def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(

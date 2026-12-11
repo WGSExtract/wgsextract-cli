@@ -15,6 +15,7 @@ from tests.consent_worker import recorded_worker
 from tests.htslib_helpers import needs_htslib, write_build_vcf
 from tests.http_server import serving
 from tests.server_helpers import _serve
+from tests.server_worker_zygote import install_warm_server_workers
 from wgsextract_cli.core import (
     ancestry_reference,
     pgs_reference,
@@ -27,6 +28,11 @@ from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import RequestError
 from wgsextract_cli.ydna.yleaf_native import data as yleaf_data
 from wgsextract_cli.ydna.yleaf_native import trees as yleaf_trees
+
+
+@pytest.fixture(autouse=True)
+def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_warm_server_workers(monkeypatch)
 
 
 def _populate_files(root: Path, files: dict[str, dict[str, object]]) -> None:

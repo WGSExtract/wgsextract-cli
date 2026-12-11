@@ -6,7 +6,14 @@ from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import work as work
+from tests.server_worker_zygote import install_warm_server_workers
 from wgsextract_cli.api.reads import ReadsArchiveParams, archive
+
+
+@pytest.fixture(autouse=True)
+def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_warm_server_workers(monkeypatch)
+
 
 pytestmark = pytest.mark.shared_fake_data
 
