@@ -50,6 +50,28 @@ The generator only writes `site/*.html`. These files are maintained by hand and 
 - `site/assets/social-preview.webp`: the Open Graph/Twitter preview image.
 - `site/.nojekyll`: tells GitHub Pages to serve the files as-is without Jekyll processing.
 
+## The user docs screenshot
+
+On every deployment, `pages.yml` publishes `gui/docs/readme-screenshot.png` as a
+picture of the newest published complete release. It unpacks that release's
+`.deb`, runs `gui/app/scripts/capture-docs-screenshot.mjs` on it, and caches the
+result for that release. If the capture fails, the run shows a warning and the
+site keeps the committed picture, which GitHub also shows in `gui/README.md`.
+
+To refresh the committed copy on Linux, run from the repository root:
+
+```bash
+gh release download vX.Y.Z --pattern '*_amd64.deb' --output out/app.deb
+dpkg-deb -x out/app.deb out/app
+npm --prefix gui/app ci
+(cd gui/app && npx playwright install chromium)
+node gui/app/scripts/capture-docs-screenshot.mjs --app out/app/usr/lib/WGSExtract \
+  --out gui/docs/readme-screenshot.png
+```
+
+The script photographs the Classic interface's opening page. Update it if the
+app starts opening in the New UI by default.
+
 ## Deployment
 
 `.github/workflows/pages.yml` rebuilds and publishes `site/` when site sources,

@@ -13,9 +13,11 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.htslib_helpers import needs_htslib
-from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.lineage_test_helpers import run_cli_in_process
+from tests.smoke_utils import ensure_fake_data
 from tests.test_trio_vcfs import _trio
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import VepRunParams
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import build_parser
@@ -26,7 +28,10 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
 )
 
-pytestmark = pytest.mark.shared_fake_data
+pytestmark = [
+    pytest.mark.shared_fake_data,
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
 FAKE_DIR = Path(__file__).resolve().parents[1] / "out" / "fake_30x"
 SCHEMA = results.load_schema()
 VALIDATOR = Draft202012Validator(SCHEMA)
@@ -294,7 +299,7 @@ def test_result_file_keeps_human_output_and_writes_the_document(tmp_path, capsys
 
 def test_cli_result_file_records_a_missing_tool(tmp_path):
     result_file = tmp_path / "result.json"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["deps", "check", "--tool", "wgse-no-such-tool"]
         + ["--result-file", str(result_file)]
     )
@@ -314,7 +319,7 @@ def test_every_subcommand_gets_its_full_command_name():
 
 
 def test_cli_usage_error_exits_2_with_a_manifest_on_stdout():
-    rc, stdout, stderr = run_cli(["info", "--json"])
+    rc, stdout, stderr = run_cli_in_process(["info", "--json"])
     assert rc == 2, stderr
     document = json.loads(stdout)
     assert_valid(document)
@@ -325,7 +330,7 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
     if not shutil.which("samtools"):
         pytest.skip("samtools not found in PATH")
     ensure_fake_data(str(FAKE_DIR))
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "extract",
             "mt-bam",
@@ -358,7 +363,7 @@ def test_cli_extract_pairs_keep_both_manifests(tmp_path, pair):
     common = ["--input", str(FAKE_DIR / "fake.bam")]
     common += ["--ref", str(FAKE_DIR / "fake_ref.fa"), "--outdir", str(tmp_path)]
     for command in pair:
-        rc, _, stderr = run_cli(["extract", command, *common])
+        rc, _, stderr = run_cli_in_process(["extract", command, *common])
         assert rc == 0, stderr
     commands = set()
     for manifest in tmp_path.glob("manifests/*.manifest.json"):
@@ -499,7 +504,7 @@ def test_cli_non_executable_haplogrep_exits_3(tmp_path):
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chrM\t73\t.\tA\tG\t50\tPASS\t.\n", encoding="utf-8"
     )  # fmt: skip
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["lineage", "mt", "--input", str(vcf)]
         + ["--haplogrep-path", str(haplogrep), "--outdir", str(tmp_path), "--json"]
     )
@@ -552,7 +557,7 @@ def test_cli_align_manifest_lists_the_alignment_and_its_read_counts(tmp_path):
     if not all(shutil.which(tool) for tool in ("bwa", "samtools")):
         pytest.skip("bwa/samtools not found in PATH")
     ref, r1, r2 = _write_paired_reads(tmp_path, pairs=150)
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["reads", "align", "--r1", str(r1), "--r2", str(r2), "--ref", str(ref)]
         + ["--outdir", str(tmp_path / "out"), "--json"]
     )
@@ -582,7 +587,7 @@ def test_cli_trio_manifest_lists_every_mode_output(tmp_path):
         father=["100 . A . 0/0:99", "300 . A G 0/1:99"],
     )
     outdir = tmp_path / "out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["vcf", "trio", "--proband", child, "--mother", mother, "--father", father]
         + ["--mode", "all", "--outdir", str(outdir), "--json"]
     )
@@ -608,7 +613,7 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
 
     broken = tmp_path / "broken.vcf.gz"
     broken.write_bytes(gzip.compress(b"not a vcf\n"))  # gzip, not BGZF
-    rc, stdout, _ = run_cli(
+    rc, stdout, _ = run_cli_in_process(
         ["vcf", "filter", "--vcf-input", str(broken), "--expr", "QUAL>30"]
         + ["--outdir", str(tmp_path / "out"), "--json"]
     )
@@ -634,7 +639,7 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
 def test_cli_conflicting_options_exit_2_before_any_work(tmp_path, argv):
     ensure_fake_data(str(FAKE_DIR))
     outdir = tmp_path / "out"
-    rc, stdout, _ = run_cli(
+    rc, stdout, _ = run_cli_in_process(
         [*argv, "--input", str(FAKE_DIR / "fake.bam")]
         + ["--ref", str(FAKE_DIR / "fake_ref.fa"), "--outdir", str(outdir), "--json"]
     )
@@ -663,7 +668,7 @@ def test_cli_conflicting_align_options_exit_2(tmp_path, argv):
     reads = tmp_path / "reads.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     outdir = tmp_path / "out"
-    rc, stdout, _ = run_cli(
+    rc, stdout, _ = run_cli_in_process(
         [*argv, "--r1", str(reads), "--ref", str(FAKE_DIR / "fake_ref.fa")]
         + ["--outdir", str(outdir), "--json"]
     )
@@ -688,7 +693,7 @@ def test_cli_option_conflicts_in_other_commands_exit_2(tmp_path, argv):
     bam = tmp_path / "in.bam"
     bam.write_bytes(b"")
     outdir = tmp_path / "out"
-    rc, stdout, _ = run_cli(
+    rc, stdout, _ = run_cli_in_process(
         [arg.format(bam=bam) for arg in argv] + ["--outdir", str(outdir), "--json"]
     )
     document = json.loads(stdout)
@@ -698,7 +703,9 @@ def test_cli_option_conflicts_in_other_commands_exit_2(tmp_path, argv):
 
 
 def test_cli_deps_check_for_a_missing_tool_exits_3():
-    rc, stdout, _ = run_cli(["deps", "check", "--tool", "wgse-no-such-tool", "--json"])
+    rc, stdout, _ = run_cli_in_process(
+        ["deps", "check", "--tool", "wgse-no-such-tool", "--json"]
+    )
     document = json.loads(stdout)
     assert_valid(document)
     assert rc == document["exit_code"] == 3
@@ -739,29 +746,22 @@ def test_cram_with_multi_reference_containers_still_reports_records(tmp_path):
 
 def _write_small_bam(directory: Path, name: str, reads_per_contig: int = 3) -> Path:
     """A coordinate-sorted, indexed BAM (and its reference) from a tiny SAM."""
-    samtools = shutil.which("samtools")
-    assert samtools
     contigs = {f"c{i}": "ACGTTGCAAC" * 30 for i in range(3)}
     ref = directory / "ref.fa"
     if not ref.exists():
-        ref.write_text("".join(f">{c}\n{seq}\n" for c, seq in contigs.items()), encoding='utf-8')  # fmt: skip
-        subprocess.run([samtools, "faidx", str(ref)], check=True)
-    header = "@HD\tVN:1.6\tSO:coordinate\n" + "".join(
-        f"@SQ\tSN:{c}\tLN:300\n" for c in contigs
-    )
-    header += f"@RG\tID:{name}\tSM:S1\tPL:ILLUMINA\n"
-    reads = [
-        f"{name}_{c}_{start}\t0\t{c}\t{start + 1}\t60\t50M\t*\t0\t0\t"
-        f"{seq[start : start + 50]}\t{'I' * 50}\tRG:Z:{name}\n"
-        for c, seq in contigs.items()
-        for start in range(0, 50 * reads_per_contig, 50)
+        write_fasta(ref, contigs)
+    lines = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        *(f"@SQ\tSN:{c}\tLN:300" for c in contigs),
+        f"@RG\tID:{name}\tSM:S1\tPL:ILLUMINA",
+        *(
+            f"{name}_{c}_{start}\t0\t{c}\t{start + 1}\t60\t50M\t*\t0\t0\t"
+            f"{seq[start : start + 50]}\t{'I' * 50}\tRG:Z:{name}"
+            for c, seq in contigs.items()
+            for start in range(0, 50 * reads_per_contig, 50)
+        ),
     ]
-    sam = directory / f"{name}.sam"
-    sam.write_text(header + "".join(reads), encoding="utf-8")
-    bam = directory / f"{name}.bam"
-    subprocess.run([samtools, "view", "-b", "-o", str(bam), str(sam)], check=True)
-    subprocess.run([samtools, "index", str(bam)], check=True)
-    return bam
+    return Path(sam_to_bam(lines, directory / f"{name}.bam"))
 
 
 def _record_count(path: str, ref: Path) -> int:
@@ -787,10 +787,10 @@ def _record_count(path: str, ref: Path) -> int:
 )
 def test_cli_bam_manifests_list_alignments_with_true_record_counts(tmp_path, argv):
     a = _write_small_bam(tmp_path, "a", reads_per_contig=3)
-    b = _write_small_bam(tmp_path, "b", reads_per_contig=2)
+    b = _write_small_bam(tmp_path, "b", reads_per_contig=2) if argv[1] == "merge" else a
     ref = tmp_path / "ref.fa"
     argv = [arg.format(a=a, b=b) for arg in argv]
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [*argv, "--ref", str(ref), "--outdir", str(tmp_path / "out"), "--json"]
     )
     assert rc == 0, stderr
@@ -800,9 +800,10 @@ def test_cli_bam_manifests_list_alignments_with_true_record_counts(tmp_path, arg
     alignments = [o for o in document["outputs"] if o["kind"] in ("bam", "cram")]
     assert len(alignments) == 1
     (alignment,) = alignments
-    assert _record_count(alignment["path"], ref) == (15 if argv[1] == "merge" else 9)
+    actual_records = _record_count(alignment["path"], ref)
+    assert actual_records == (15 if argv[1] == "merge" else 9)
     if argv[1] != "unsort":  # an unsorted BAM has no index to count from
-        assert alignment["metrics"]["records"] == _record_count(alignment["path"], ref)
+        assert alignment["metrics"]["records"] == actual_records
     if argv[1] == "merge":
         assert {i["path"] for i in document["inputs"]} >= {str(a), str(b)}
         assert document["metrics"]["merged_inputs"] == 2
@@ -812,7 +813,7 @@ def test_cli_bam_manifests_list_alignments_with_true_record_counts(tmp_path, arg
 def test_cli_qc_vcf_metrics_match_bcftools(tmp_path):
     ensure_fake_data(str(FAKE_DIR))
     vcf = FAKE_DIR / "fake.vcf.gz"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["qc", "vcf", "--vcf-input", str(vcf), "--outdir", str(tmp_path), "--json"]
     )
     assert rc == 0, stderr
@@ -837,7 +838,7 @@ def test_cli_qc_vcf_lists_its_input_once(tmp_path, flag, role):
     # PR #442 review: --input was listed twice, as input and as vcf_input.
     ensure_fake_data(str(FAKE_DIR))
     vcf = str(FAKE_DIR / "fake.vcf.gz")
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["qc", "vcf", flag, vcf, "--outdir", str(tmp_path), "--json"]
     )
     assert rc == 0, stderr
@@ -854,7 +855,7 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
         "1\t200\t.\tC\tT\t50\tLow Qual!\t.\n"
         "1\t300\t.\tG\tA\t50\tq10\t.\n", encoding="utf-8"
     )  # fmt: skip
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["repair", "ftdna-vcf", "--input", str(vcf), "--outdir", str(tmp_path / "o")]
         + ["--json"]
     )
@@ -867,7 +868,7 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
 
 
 def test_cli_repair_pipe_mode_refuses_json():
-    rc, stdout, _ = run_cli(["repair", "ftdna-vcf", "--json"])
+    rc, stdout, _ = run_cli_in_process(["repair", "ftdna-vcf", "--json"])
     document = json.loads(stdout)
     assert_valid(document)
     assert rc == document["exit_code"] == 2 and document["error"]["kind"] == "usage"
@@ -905,7 +906,9 @@ def test_cli_ref_index_lists_only_this_fastas_new_indexes(tmp_path):
     ref.write_text(">c1\n" + "ACGT" * 200 + "\n", encoding="utf-8")
     other = tmp_path / "other.fa.fai"
     other.write_text("c1\t800\t4\t800\t801\n", encoding="utf-8")
-    rc, stdout, stderr = run_cli(["ref", "index", "--ref", str(ref), "--json"])
+    rc, stdout, stderr = run_cli_in_process(
+        ["ref", "index", "--ref", str(ref), "--json"]
+    )
     assert rc == 0, stderr
     document = json.loads(stdout)
     assert_valid(document)
@@ -921,13 +924,15 @@ def test_cli_sign_create_never_lists_its_own_result_manifest(tmp_path):
     data.mkdir()
     (data / "a.txt").write_text("a", encoding="utf-8")
     for _ in range(2):
-        rc, stdout, stderr = run_cli(["sign", "create", str(data), "--json"])
+        rc, stdout, stderr = run_cli_in_process(["sign", "create", str(data), "--json"])
         assert rc == 0, stderr
         document = json.loads(stdout)
         assert_valid(document)
         assert_outputs_match_disk(document)
         assert document["metrics"]["files"] == 1
-    rc, stdout, stderr = run_cli(["sign", "verify", str(data / "SHA256SUMS"), "--json"])
+    rc, stdout, stderr = run_cli_in_process(
+        ["sign", "verify", str(data / "SHA256SUMS"), "--json"]
+    )
     assert rc == 0, stderr
     document = json.loads(stdout)
     assert document["metrics"]["changed_files"] == 0

@@ -20,6 +20,7 @@ import psutil
 import pytest
 
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.home_isolation import isolate_home
 from tests.htslib_helpers import (
     bgzip_index,
@@ -28,6 +29,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import Result
 from wgsextract_cli.api.benchmark import BenchmarkParams, benchmark
 from wgsextract_cli.commands import benchmark as benchmark_entry
@@ -51,6 +53,14 @@ from wgsextract_cli.core.mini_genome import extract_zip_safely
 from wgsextract_cli.core.ref_library import downloads
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions", "packaged_templates")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_benchmark_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(monkeypatch, in_process_cli=True, cache_bwa_index=True)
+
 
 DATASET_DIR = "wgsextract-benchmark-hg19-mini"
 DATASET_FILES = {
@@ -765,7 +775,6 @@ def test_skip_results_and_tool_activity(monkeypatch):
 def _run(tmp_path: Path, **overrides) -> Result:
     values = {
         "profile": "smoke",
-        "seed": 1,
         "suite": "core",
         "outdir": tmp_path,
         "threads": 2,
@@ -775,26 +784,16 @@ def _run(tmp_path: Path, **overrides) -> Result:
     return benchmark(BenchmarkParams(**values), check=False)
 
 
-_STEP_PYTHON = """\
-import subprocess, sys
-
-argv = sys.argv[1:]
-if argv[:2] == ["-m", "wgsextract_cli.main"]:
-    command = " ".join(argv)
-    for broken in {fail!r}:
-        if f" {{broken}} " in f"{{command}} ":
-            sys.exit(f"{{broken}} went wrong")
-    if {noop!r}:
-        sys.exit(0)
-sys.exit(subprocess.call([sys.executable, *argv]))
-"""
-
-
 def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
     """Benchmark steps fail when they run a listed command; the others run the
     real CLI, or with ``noop`` do nothing."""
-    _fake_python(
-        monkeypatch, tmp_path / "bin", _STEP_PYTHON.format(fail=fail, noop=noop)
+    del tmp_path
+    install_spawn_hooks(
+        monkeypatch,
+        in_process_cli=True,
+        cache_bwa_index=True,
+        fail=fail,
+        noop=noop,
     )
 
 

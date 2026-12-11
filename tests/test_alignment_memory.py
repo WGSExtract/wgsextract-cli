@@ -1,10 +1,13 @@
+import hashlib
 import json
 import random
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tests import htslib_helpers
 from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
@@ -12,12 +15,21 @@ from tests.htslib_helpers import (
     write_fasta,
     write_read_pairs,
 )
+from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core import resource_estimates as resources
 from wgsextract_cli.core import results
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.resource_policy import get_resource_defaults
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+_SELF_SOURCE_DIGEST = hashlib.sha256(
+    Path(__file__).read_bytes() + Path(htslib_helpers.__file__).read_bytes()
+).digest()
 
 GIB = 1024**3
 MIB = 1024**2
@@ -420,6 +432,57 @@ def test_tiny_minimap2_alignment_with_many_threads_does_not_warn(tmp_path, monke
     assert [warning.code for warning in result.warnings] == ["alignment_memory"]
 
 
+def _prepared_memory_reads(tmp_path: Path, pairs: int) -> tuple[Path, Path, Path]:
+    """Reuse immutable deterministic FASTQs and copy a writable indexed ref."""
+    samtools = shutil.which("samtools")
+    bwa = shutil.which("bwa")
+    if (
+        samtools is None
+        or bwa is None
+        or not (cacheable_tool(samtools) and cacheable_tool(bwa))
+    ):
+        genome = "".join(random.Random(781).choices("ACGT", k=50_000))
+        ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
+        r1, r2 = tmp_path / "reads_R1.fastq", tmp_path / "reads_R2.fastq"
+        write_read_pairs(genome, r1, r2, [i * 7 % 49_000 for i in range(pairs)])
+        return ref, r1, r2
+
+    resolved_samtools = str(Path(samtools).resolve())
+    resolved_bwa = str(Path(bwa).resolve())
+    bwa_digest = hashlib.sha256(Path(resolved_bwa).read_bytes()).digest()
+
+    def build_ref(root: Path) -> None:
+        genome = "".join(random.Random(781).choices("ACGT", k=50_000))
+        fasta = write_fasta(root / "ref.fa", {"chr1": genome})
+        run_command([resolved_bwa, "index", str(fasta)], capture_output=True)
+
+    ref_names = (
+        "ref.fa",
+        "ref.fa.fai",
+        *(f"ref.fa{s}" for s in bwa_index.INDEX_SUFFIXES),
+    )
+    ref_key = b"alignment-memory-ref\0" + _SELF_SOURCE_DIGEST + bwa_digest
+    prepared_ref = prepared_files(ref_key, resolved_samtools, ref_names, build_ref)
+    ref = tmp_path / "ref.fa"
+    for suffix in ("", ".fai", *bwa_index.INDEX_SUFFIXES):
+        copy_prepared(prepared_ref / f"ref.fa{suffix}", Path(f"{ref}{suffix}"))
+
+    def build_reads(root: Path) -> None:
+        genome = "".join(random.Random(781).choices("ACGT", k=50_000))
+        write_read_pairs(
+            genome,
+            root / "reads_R1.fastq",
+            root / "reads_R2.fastq",
+            [i * 7 % 49_000 for i in range(pairs)],
+        )
+
+    reads_key = f"alignment-memory-reads:{pairs}".encode() + b"\0" + _SELF_SOURCE_DIGEST
+    prepared_reads = prepared_files(
+        reads_key, resolved_samtools, ("reads_R1.fastq", "reads_R2.fastq"), build_reads
+    )
+    return ref, prepared_reads / "reads_R1.fastq", prepared_reads / "reads_R2.fastq"
+
+
 def _align_logged(
     tmp_path: Path, pairs: int, *options: str
 ) -> tuple[list[str], int, str]:
@@ -427,10 +490,7 @@ def _align_logged(
     samtools sort command it ran, the output's primary records and the log."""
     from wgsextract_cli.main import main
 
-    genome = "".join(random.Random(781).choices("ACGT", k=50_000))
-    ref = write_fasta(tmp_path / "ref.fa", {"chr1": genome})
-    r1, r2 = tmp_path / "reads_R1.fastq", tmp_path / "reads_R2.fastq"
-    write_read_pairs(genome, r1, r2, [i * 7 % 49_000 for i in range(pairs)])
+    ref, r1, r2 = _prepared_memory_reads(tmp_path, pairs)
     log = tmp_path / "run.log"
     try:
         main([

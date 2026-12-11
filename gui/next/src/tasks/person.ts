@@ -1,5 +1,6 @@
 import { ancestrySource } from "../guided/ancestry.ts";
 import { acceptsConversionSource } from "../guided/convert.ts";
+import { acceptsHirisPlex, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { canMakeDfasta, canMakeDna, canMakeYfull, fileIssue, isAlignment } from "../routes/library/model.ts";
@@ -24,6 +25,7 @@ export function canStartTask(task: TaskDefinition, file: GenomeFile) {
   if (task.id === "yfull") return canMakeYfull(file);
   if (task.page === "ancestry") return Boolean(ancestrySource(path));
   if (task.page === "convert") return acceptsConversionSource(path);
+  if (task.page === hirisplexTask) return acceptsHirisPlex(path);
   return true;
 }
 
