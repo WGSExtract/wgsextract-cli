@@ -1,0 +1,76 @@
+{
+  "docs/aadr.md": {
+    "generic-kit": 1
+  },
+  "docs/ancestry-painting-v2-options.md": {
+    "generic-kit": 4
+  },
+  "docs/ancestry.md": {
+    "generic-kit": 5,
+    "reference-build-conflation": 2
+  },
+  "docs/contamination.md": {
+    "reference-build-conflation": 1
+  },
+  "docs/genotype-qc.md": {
+    "generic-kit": 2
+  },
+  "docs/interop.md": {
+    "generic-kit": 5
+  },
+  "docs/lineage.md": {
+    "generic-kit": 1,
+    "reference-build-conflation": 2
+  },
+  "docs/microarray-benchmarks.md": {
+    "generic-kit": 11
+  },
+  "docs/microarray.md": {
+    "generic-kit": 5
+  },
+  "docs/migrating-from-v4.md": {
+    "generic-kit": 2
+  },
+  "docs/mygenomes.md": {
+    "generic-kit": 1
+  },
+  "docs/parquet.md": {
+    "generic-kit": 2
+  },
+  "docs/relate.md": {
+    "generic-kit": 2,
+    "reference-build-conflation": 1
+  },
+  "docs/result-manifest.md": {
+    "generic-kit": 1
+  },
+  "docs/server.md": {
+    "generic-kit": 2
+  },
+  "docs/variants.md": {
+    "reference-build-conflation": 1
+  },
+  "gui/docs/reference-genomes.md": {
+    "reference-build-conflation": 2
+  },
+  "gui/examples/WGSExtract/strings/strings.en.toml": {
+    "app-plumbing-terms": 29
+  },
+  "gui/resources/BuiltinStrings/strings.en.toml": {
+    "app-plumbing-terms": 23
+  },
+  "site_src/install.md": {
+    "reference-build-conflation": 2
+  },
+  "site_src/reference.md": {
+    "ai-marketing-adjectives": 1
+  },
+  "site_src/wgs-guide.md": {
+    "ai-marketing-adjectives": 2,
+    "generic-kit": 2,
+    "reference-build-conflation": 3
+  },
+  "site_src/workflows.md": {
+    "generic-kit": 3
+  }
+}
