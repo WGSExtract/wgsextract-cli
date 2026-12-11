@@ -20,6 +20,7 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
     DEFAULT_TREE,
+    TREE_IDS,
     ensure_tree,
     reference_library_for,
     write_config,
@@ -181,6 +182,18 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
             "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
             "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
         )
+    raw_trees = params.tree or DEFAULT_TREE
+    tree_ids = list(
+        dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
+    ) or [DEFAULT_TREE]
+    # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
+    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
+    for tid in tree_ids:
+        if tid not in TREE_IDS:
+            raise WGSExtractError(
+                f"Unknown Haplogrep tree {tid!r}; choose one of {', '.join(TREE_IDS)}."
+            )
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -330,10 +343,6 @@ def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> N
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        raw_trees = params.tree or DEFAULT_TREE
-        tree_ids = list(
-            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
-        ) or [DEFAULT_TREE]
         library = reference_library_for(params.ref)
         resolved_trees = [ensure_tree(tid, library) for tid in tree_ids]
         tree = resolved_trees[0]

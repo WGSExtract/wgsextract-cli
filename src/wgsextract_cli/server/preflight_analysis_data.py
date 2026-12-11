@@ -112,54 +112,65 @@ def _yleaf_missing(params: LineageYParams, build: str | None) -> list[Asset]:
     root = data.archive_root(assets, library)
     if params.tree_file is not None:
         return []  # Explicit user files are not public download prerequisites.
-    custom_trees.check_tree_id(tree)
-    if tree not in trees.MANIFEST["trees"]:
-        spec = custom_trees.parse_entry(tree, custom_trees.configured_trees()[tree])
-        tables = spec.positions_ancient if params.ancient else spec.positions
-        selected = [spec.tree]
-        if use_panel and build in tables:
-            selected.append(tables[build])
-        elif use_panel:
-            return [Asset(f"{tree} positions for {build}")]
-        names = [
-            Asset("custom Y tree file")
-            for entry in selected
-            if not _present(
-                library
-                / "yleaf"
-                / "trees"
-                / "custom"
-                / str(entry.sha256)
-                / custom_trees.cache_name(entry.location, str(entry.sha256))
-                if entry.remote
-                else Path(expand_path(entry.location))
-            )
-        ]
-        if spec.qc != "none" and not _cached(
-            root, archives["hg_prediction_tables"]["files"]
-        ):
-            names.append(
-                Asset(
-                    "Yleaf prediction tables",
-                    (archives["hg_prediction_tables"]["url"],),
-                    library,
+    tree_ids = list(
+        dict.fromkeys(
+            part.strip()
+            for part in (params.tree or trees.DEFAULT_TREE).split(",")
+            if part.strip()
+        )
+    ) or [trees.DEFAULT_TREE]
+    missing: list[Asset] = []
+    for tree in tree_ids:
+        custom_trees.check_tree_id(tree)
+        if tree not in trees.MANIFEST["trees"]:
+            spec = custom_trees.parse_entry(tree, custom_trees.configured_trees()[tree])
+            tables = spec.positions_ancient if params.ancient else spec.positions
+            selected = [spec.tree]
+            if use_panel and build in tables:
+                selected.append(tables[build])
+            elif use_panel:
+                missing.append(Asset(f"{tree} positions for {build}"))
+                continue
+            missing.extend(
+                Asset("custom Y tree file")
+                for entry in selected
+                if not _present(
+                    library
+                    / "yleaf"
+                    / "trees"
+                    / "custom"
+                    / str(entry.sha256)
+                    / custom_trees.cache_name(entry.location, str(entry.sha256))
+                    if entry.remote
+                    else Path(expand_path(entry.location))
                 )
             )
-        return list(dict.fromkeys(names))
-    return [
-        Asset(
-            asset.label,
-            (asset.url,),
-            library,
-            "analysis",
-            "lineage/y",
-            "Yleaf tree and marker tables",
+            if spec.qc != "none" and not _cached(
+                root, archives["hg_prediction_tables"]["files"]
+            ):
+                missing.append(
+                    Asset(
+                        "Yleaf prediction tables",
+                        (archives["hg_prediction_tables"]["url"],),
+                        library,
+                    )
+                )
+            continue
+        missing.extend(
+            Asset(
+                asset.label,
+                (asset.url,),
+                library,
+                "analysis",
+                "lineage/y",
+                "Yleaf tree and marker tables",
+            )
+            for asset in trees.tree_download_assets(
+                tree, build, library, use_panel=use_panel
+            )
+            if not _cached(asset.extract_root, asset.files)
         )
-        for asset in trees.tree_download_assets(
-            tree, build, library, use_panel=use_panel
-        )
-        if not _cached(asset.extract_root, asset.files)
-    ]
+    return list(dict.fromkeys(missing))
 
 
 def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
@@ -476,22 +487,26 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     if isinstance(params, LineageMtParams):
         filled_mt = with_config_defaults(params)
         library = haplogrep_trees.reference_library_for(filled_mt.ref)
-        tree = haplogrep_trees.tree_location(
-            filled_mt.tree or haplogrep_trees.DEFAULT_TREE,
-            library,
-        )
-        meta = haplogrep_trees.MANIFEST["trees"][tree.id]
-        if not _cached(tree.path.parent, meta["files"]):
-            return [
-                Asset(
-                    f"Haplogrep tree {tree.spec}",
-                    (meta["url"],),
-                    library,
-                    "analysis",
-                    "lineage/mt",
-                    f"Haplogrep tree {tree.spec}",
+        raw_trees = filled_mt.tree or haplogrep_trees.DEFAULT_TREE
+        tree_ids = list(
+            dict.fromkeys(part.strip() for part in raw_trees.split(",") if part.strip())
+        ) or [haplogrep_trees.DEFAULT_TREE]
+        missing_mt: list[Asset] = []
+        for tid in tree_ids:
+            tree = haplogrep_trees.tree_location(tid, library)
+            meta = haplogrep_trees.MANIFEST["trees"][tree.id]
+            if not _cached(tree.path.parent, meta["files"]):
+                missing_mt.append(
+                    Asset(
+                        f"Haplogrep tree {tree.spec}",
+                        (meta["url"],),
+                        library,
+                        "analysis",
+                        "lineage/mt",
+                        f"Haplogrep tree {tree.spec}",
+                    )
                 )
-            ]
+        return missing_mt
     elif isinstance(params, LineageYParams):
         try:
             return _yleaf_missing(params, build)

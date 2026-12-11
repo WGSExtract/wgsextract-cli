@@ -41,7 +41,7 @@ export function renderCardDocActions(html: string, label: string): string {
             return url ? diagnosticAction(url, label) : anchor;
         })
         .replaceAll(/<a data-lineage-link href="([^"]*)" target="_blank" rel="noopener noreferrer">([^<]*)<\/a>/g, (anchor, href, text) => {
-            const url = lineageLinkUrl(href);
+            const url = lineageLinkUrl(href.replaceAll("&amp;", "&"));
             return url ? lineageAction(url, text) : anchor;
         });
 }

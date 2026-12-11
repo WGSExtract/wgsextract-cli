@@ -178,6 +178,9 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             if part.strip()
         )
     ) or [DEFAULT_TREE]
+    # Keep DEFAULT_TREE primary even when multi-select UI sorts options alphabetically.
+    if DEFAULT_TREE in tree_ids and tree_ids[0] != DEFAULT_TREE:
+        tree_ids = [DEFAULT_TREE, *[tid for tid in tree_ids if tid != DEFAULT_TREE]]
     if not params.tree_file:
         for tid in tree_ids:
             check_tree_id(tid)

@@ -501,16 +501,34 @@
             {
               "id": "yfull",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.yfull.title",
-              "selected": true
+              "selected": true,
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
             },
             {
               "id": "ftdna",
               "title": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.title",
-              "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip"
+              "tooltip": "options.ancestry.ancestry-inputs.yleaf_tree.ftdna.tooltip",
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
             },
             {
               "id": "isogg",
-              "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title"
+              "title": "options.ancestry.ancestry-inputs.yleaf_tree.isogg.title",
+              "disabledWhen": [
+                {
+                  "placeholder": "yleaf_tree_file",
+                  "exists": true
+                }
+              ]
             }
           ]
         },
