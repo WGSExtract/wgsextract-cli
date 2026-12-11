@@ -355,7 +355,7 @@ def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
     assert processing.missing_shipped_resources(str(library)) == []
     downloads: list[str] = []
 
-    def download(_url: str, dest: str, *_args: object) -> bool:
+    def download(_url: str, dest: str, *_args: object, **_pin: object) -> bool:
         downloads.append(dest)
         with tarfile.open(dest, "w:gz") as tar:
             for name in (
@@ -367,7 +367,7 @@ def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
                 tar.addfile(info, io.BytesIO(b"restored"))
         return True
 
-    monkeypatch.setattr(processing, "_download_bootstrap_archive", download)
+    monkeypatch.setattr(processing, "download_file", download)
     monkeypatch.setattr(processing, "install_bootstrap_support_files", lambda _d: True)
     # Installed: nothing is downloaded.
     assert processing.download_bootstrap(str(library))
@@ -394,3 +394,28 @@ def test_2609_all_sites_reads_vendor_par_chromosomes_as_x() -> None:
     for vendor, name in (("23", "chrX"), ("24", "chrY"), ("MT", "chrM")):
         assert build_all_sites.chr_name(vendor) == name
     assert build_all_sites.chr_name("0") is None
+
+
+def test_2609_bootstrap_repair_refuses_an_online_only_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: the repair check read bootstrap_manifest.json unguarded, so an
+    online-only manifest would be recalled from the cloud without approval."""
+    from tests.test_online_only_approvals import _offline
+    from tests.test_online_only_files import _forbid_reads
+    from wgsextract_cli.core import execution_context
+    from wgsextract_cli.core.dataless_io import OnlineOnlyError
+    from wgsextract_cli.core.ref_library import processing
+
+    library = tmp_path / "reference"
+    library.mkdir()
+    manifest = library / "bootstrap_manifest.json"
+    manifest.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    _offline(monkeypatch, manifest)
+    attempts = _forbid_reads(monkeypatch, {manifest})
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only"),
+    ):
+        processing.missing_shipped_resources(str(library))
+    assert attempts == []

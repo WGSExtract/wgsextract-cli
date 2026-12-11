@@ -27,6 +27,7 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
@@ -673,7 +674,9 @@ def missing_shipped_resources(reflib_dir: str) -> list[str]:
     if not (read_scope.may_follow(manifest) and manifest.is_file()):
         return []
     try:
-        shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+        # An online-only manifest is refused, not recalled (#2609).
+        with reference_read(manifest):
+            shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
     except (OSError, ValueError, KeyError, TypeError):
         return []
     missing = []

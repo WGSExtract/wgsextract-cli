@@ -123,7 +123,8 @@ near other variants or at low coverage.
 
 Ploidy must be consistent across the full flanked interval. Female chrY,
 masked male chrY PARs, intervals crossing PAR boundaries or the mitochondrial
-origin, and missing reference flanks are no-calls. Male non-PAR chrX/chrY and
+origin, and missing reference flanks are no-calls. On the unmasked-Y release,
+chrX PAR probes are no-calls too, as its chrX PAR SNPs are. Male non-PAR chrX/chrY and
 chrM are haploid; male chrX PARs and female chrX are diploid. As in existing
 SNP calling, unclassified sex defaults to female ploidy.
 

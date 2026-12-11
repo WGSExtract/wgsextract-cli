@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.build_microarray_chm13_map import write_site_map
+from tests.htslib_helpers import needs_tools
 from tests.microarray_template_cache import chm13_site_map_cache_dir
 from wgsextract_cli.core.microarray.chm13 import (
     CHM13Catalogue,
@@ -367,6 +368,7 @@ def test_2609_catalogue_defaults_are_hashable_on_python_3_11() -> None:
     assert variants.default is MISSING and variants.default_factory is not MISSING
 
 
+@needs_tools("bcftools")
 @pytest.mark.parametrize("fasta_chrY", ["masked", "unmasked"])
 @pytest.mark.parametrize("vcf_chrY", ["masked", "unmasked"])
 def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
@@ -381,18 +383,21 @@ def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
     }
     names = CHM13Names({chrom: chrom for chrom in catalogue.contigs})
     names.chrY_md5 = md5[fasta_chrY]
-    header = [
-        f"##contig=<ID={chrom},length={contig.length},"
-        f"md5={md5[vcf_chrY] if chrom == 'chrY' else contig.md5}>"
-        for chrom, contig in catalogue.contigs.items()
-    ]
-    with (
-        patch.object(command, "_command_lines", lambda *_a: iter(header)),
-        patch.object(command, "run_pipeline") as extract,
-    ):
+    vcf = tmp_path / "in.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(
+            f"##contig=<ID={chrom},length={contig.length},"
+            f"md5={md5[vcf_chrY] if chrom == 'chrY' else contig.md5}>\n"
+            for chrom, contig in catalogue.contigs.items()
+        )
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    with patch.object(command, "run_pipeline") as extract:
         if fasta_chrY == vcf_chrY:
-            command._extract_vcf("in.vcf.gz", "t", "o", catalogue, names, tmp_path)
+            command._extract_vcf(str(vcf), "t", "o", catalogue, names, tmp_path)
             extract.assert_called_once()
         else:
             with pytest.raises(WGSExtractError, match="signature mismatch: chrY"):
-                command._extract_vcf("in.vcf.gz", "t", "o", catalogue, names, tmp_path)
+                command._extract_vcf(str(vcf), "t", "o", catalogue, names, tmp_path)

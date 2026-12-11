@@ -9,7 +9,12 @@ import pytest
 from scripts.build_microarray_chm13_map import write_site_map
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.microarray_helpers import microarray_params
-from wgsextract_cli.core.microarray.chm13 import CHM13Catalogue, ReferenceContig
+from wgsextract_cli.core.microarray.chm13 import (
+    CHM13Catalogue,
+    CHM13Names,
+    PARInterval,
+    ReferenceContig,
+)
 from wgsextract_cli.core.microarray.chm13_indels import (
     FlankedSite,
     call_chm13_indels,
@@ -264,6 +269,9 @@ def test_par_boundaries_masked_y_and_mt_are_not_diploid_or_reference_filled(tmp_
         ("haploid_Y", {}, "D"),
         ("haploid_MT", {}, "D"),
         ("female_Y", {}, "--"),
+        # #2609: unmasked chrY takes part of each PAR read; homozygous on chrX
+        # alone is not a call.
+        ("unmaskedPAR_X", {}, "--"),
     ],
 )
 def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
@@ -299,15 +307,19 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
             {},
         )
     )
+    unmasked = kind.startswith("unmaskedPAR")
     catalogue = CHM13Catalogue(
         mapping,
         {chrom: ReferenceContig(2000, hashlib.md5(sequence.encode()).hexdigest())},
         {chrom: 2000},
-        (),
+        (PARInterval(chrom, 0, 1000),) if unmasked else (),
         "",
         "",
         "",
+        chrY_variants={"y" * 32: "unmasked"} if unmasked else {},
     )
+    names = CHM13Names({chrom: chrom})
+    names.chrY_md5 = "y" * 32 if unmasked else ""
     rows = [
         "@HD\tVN:1.6\tSO:coordinate",
         f"@SQ\tSN:{chrom}\tLN:2000",
@@ -315,7 +327,10 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     ]
     for i in range(20):
         alt = (
-            kind == "alt" or kind.startswith("haploid_") or kind == "het" and i % 2 == 0
+            kind in ("alt", "unmaskedPAR_X")
+            or kind.startswith("haploid_")
+            or kind == "het"
+            and i % 2 == 0
         )
         cigar = "60M2D60M" if alt else "122M"
         bases = sequence[740:800] + sequence[802:862] if alt else sequence[740:862]
@@ -347,7 +362,7 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
         [str(root)],
         params=microarray_params(input=bam, **policy),
         catalogue=catalogue,
-        names={chrom: chrom},
+        names=names,
         fasta=str(fasta),
         directory=out,
         regions=[],
@@ -358,7 +373,7 @@ def test_real_alignment_native_mapping_normalization_and_vendor_only_overlay(
     assert result == {"23andMe_V4": {("rsProbe", suffix, "700"): expected}}
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
     assert summary["counts"]["verified_normalized_callable_probes"] == (
-        0 if kind == "female_Y" else 1
+        0 if kind in ("female_Y", "unmaskedPAR_X") else 1
     )
     assert summary["reference_filling"] is False
 
