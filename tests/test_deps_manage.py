@@ -4,17 +4,20 @@ offer "Install and Continue" before a run, as it does for a missing genome."""
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
+from tests.fakes.pixi import _read_checkout_sizes
 from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
-from wgsextract_cli.core import runtime, windows_arm64
+from wgsextract_cli.core import pixi_lock, pixi_tools, runtime, windows_arm64
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.managed_binaries import MANAGED_BINARIES, managed_binary
 from wgsextract_cli.core.optional_tools import MANAGED_JAR_TOOLS
+from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.core.tool_catalog import (
     INSTALL_HINTS,
     PIXI_TOOL_ENVS,
@@ -33,6 +36,15 @@ posix_pixi = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
     # Windows ARM64 hosts accept only qualified native tools, not batch files.
+    checkout = source_checkout_root()
+    read_sizes = pixi_lock.read_locked_environment_sizes
+
+    def load_sizes(path: Path) -> dict[tuple[str, str], int]:
+        if checkout is not None and path == checkout / "pixi.lock":
+            return _read_checkout_sizes(path)
+        return read_sizes(path)
+
+    monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
     monkeypatch.setattr(windows_arm64, "windows_native_machine", lambda: 0x8664)
 
 
@@ -318,6 +330,29 @@ def test_windows_java17_and_discvrseq_stay_installable_with_a_stale_lock_1725(
         "if '--locked' in sys.argv: sys.exit('Error: lock file not up-to-date with the workspace')\n"
         "print('[]')",
     )
+    pixi_exe = os.path.normcase(os.path.abspath(pixi))
+    real_capture = pixi_tools.run_captured
+
+    def stale_capture(command, **kwargs):
+        if command and os.path.normcase(os.path.abspath(command[0])) == pixi_exe:
+            kwargs["checkpoint"]()
+            args = list(command[1:])
+            if not args or args[0] != "list" or "java17" not in args:
+                result = subprocess.CompletedProcess(command, 1, "", "")
+            elif "--locked" in args:
+                result = subprocess.CompletedProcess(
+                    command,
+                    1,
+                    "",
+                    "Error: lock file not up-to-date with the workspace\n",
+                )
+            else:
+                result = subprocess.CompletedProcess(command, 0, "[]\n", "")
+            kwargs["checkpoint"]()
+            return result
+        return real_capture(command, **kwargs)
+
+    monkeypatch.setattr(pixi_tools, "run_captured", stale_capture)
     monkeypatch.setenv("PIXI_EXE", str(pixi))
     _, document = _json(capsys, "deps", "list")
     for tool in ("java17", "discvrseq"):
