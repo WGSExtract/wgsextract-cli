@@ -4,6 +4,7 @@ import path from "node:path";
 import { writeFileAtomically } from "./atomic-file.js";
 import { readOptionalFlatToml, serializeConfigToml } from "./config-toml.js";
 import { HttpError } from "./errors.js";
+import { hasUnsafeLocalPathComponents } from "./next-local-path.js";
 import { withSettingsFileLock } from "./settings-lock.js";
 
 const key = "server_allowed_paths";
@@ -20,11 +21,12 @@ export async function readAllowedRoots(target: string) {
 }
 
 export async function changeAllowedRoots(
-    config: string, expected: unknown, action: unknown, folder: unknown,
+    config: string, expected: unknown, action: unknown, folder: unknown, confirmedCanonicalPath: unknown,
     checkTarget: (target: string) => Promise<void>,
 ) {
     if (!Array.isArray(expected) || expected.some((value) => typeof value !== "string") ||
-        typeof folder !== "string" || (action !== "add" && action !== "remove")) {
+        typeof folder !== "string" || (action !== "add" && action !== "remove") ||
+        (action === "add" && typeof confirmedCanonicalPath !== "string")) {
         throw new HttpError(400, "invalidRootChange");
     }
     return withSettingsFileLock(config, async (target) => {
@@ -36,7 +38,8 @@ export async function changeAllowedRoots(
         }
         let next: string[];
         if (action === "add") {
-            const resolved = await localDirectory(folder);
+            const resolved = await canonicalAllowedFolder(folder);
+            if (resolved !== confirmedCanonicalPath) throw new HttpError(409, "invalidAllowedRoot");
             if (roots.some((root) => path.relative(root, resolved) === "")) return { roots, changed: false };
             next = [...roots, resolved];
         } else {
@@ -48,8 +51,8 @@ export async function changeAllowedRoots(
     });
 }
 
-async function localDirectory(folder: string) {
-    if (!path.isAbsolute(folder) || /^[\\/]{2}/.test(folder)) throw new HttpError(400, "invalidAllowedRoot");
+export async function canonicalAllowedFolder(folder: string) {
+    if (!path.isAbsolute(folder) || hasUnsafeLocalPathComponents(folder)) throw new HttpError(400, "invalidAllowedRoot");
     try {
         const resolved = await realpath(folder);
         if (resolved === path.parse(resolved).root || /^[\\/]{2}/.test(resolved) || !(await stat(resolved)).isDirectory()) {

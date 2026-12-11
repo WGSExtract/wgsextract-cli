@@ -352,6 +352,79 @@ test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 });
 
+test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const name = "reads_R1.fastq.bgz";
+  const r1 = `/data/Alice/${name}`;
+  const r2 = "/data/Alice/reads_R2.fastq.bgz";
+  const outName = "reads.unaligned.bam";
+  const op = "bam/to-ubam";
+  let job;
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "alice",
+            name: "Alice",
+            files: [{ id: "reads", location: r1, name, kind: "FASTQ", size_bytes: 300, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`**/v1/ops/${op}`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      const path = { type: "string", format: "path" };
+      return route.fulfill({ json: { op, params: { properties: { r1: path, r2: path } } } });
+    }
+    const id = request.headers()["x-wgse-job-id"];
+    const params = request.postDataJSON();
+    job = {
+      id,
+      op,
+      status: "succeeded",
+      created: "2026-01-01",
+      params,
+      result: { outputs: [{ path: `${params.outdir}/${outName}` }] },
+    };
+    await route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/v1/jobs/*", (route) =>
+    job && route.request().url().endsWith(`/jobs/${job.id}`) ? route.fulfill({ json: job }) : route.continue()
+  );
+  await page.route("**/v1/jobs?source=*", (route) => {
+    const source = new URL(route.request().url()).searchParams.get("source");
+    const jobs = job && [job.params.r1, job.params.r2].includes(source) ? [job] : [];
+    return route.fulfill({ json: { jobs } });
+  });
+
+  await page.goto(`${url}/next/people/${slugFor("alice")}`);
+  const link = page.getByRole("complementary").getByRole("link", { name: "Convert", exact: true });
+  await link.click();
+  await page.waitForURL(new RegExp(`/next/task/convert/[^/]*${slugFor("alice")}/[^/]*${slugFor("reads")}$`));
+  await page.getByRole("region", { name: "Source file" }).getByText(name, { exact: true }).waitFor();
+  await page.getByText("All options", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Read 2", exact: true }).fill(r2);
+  const action = page.getByRole("region", { name: "Conversion action" });
+  await action.getByRole("button", { name: "Convert", exact: true }).click();
+  await action.getByRole("link", { name: "View job" }).waitFor();
+  assert.deepEqual(job.params, { r1, r2, network: "off", outdir: `/data/Alice/WGSEv6/convert-${job.id}` });
+
+  await page.reload();
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${job.id.slice(0, 8)}`);
+  await page.getByText(outName, { exact: true }).waitFor();
+});
+
 test(
   "the read-only preview reports unavailable conversion and never uses an unassigned file for a person",
   { timeout: 45_000 },

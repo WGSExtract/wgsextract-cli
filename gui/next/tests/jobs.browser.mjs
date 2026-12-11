@@ -285,7 +285,7 @@ test(
     await output.getByText(/A new line from stderr/).waitFor();
     await assertMainFits(page);
     await page.getByText(/Earlier output isn’t shown/).waitFor();
-    assert.equal(await page.getByRole("link", { name: "Download full log" }).getAttribute("href"), full);
+    await page.getByRole("button", { name: "Download full log" }).waitFor();
     await page.getByRole("button", { name: "Copy visible log" }).click();
     await page.getByText("Log copied.").waitFor();
     const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));

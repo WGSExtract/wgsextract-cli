@@ -7,9 +7,10 @@ import shutil
 import subprocess
 import time
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from threading import Event
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -25,7 +26,7 @@ from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.quick_sex import file_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.server import library_sex
+from wgsextract_cli.server import library_browse, library_sex
 from wgsextract_cli.server.library_suggest_http import ComparisonSlot
 
 
@@ -1088,3 +1089,50 @@ def test_1994_replaced_deep_file_cannot_be_misassigned_or_stranded_unlisted(
         assert not restored["people"]
         assert [file["id"] for file in restored["unassigned"]] == [item["id"]]
     assert genome.read_bytes() == b"an updated file at the hidden location"
+
+
+def test_2603_browse_all_files_is_metadata_only_and_explicitly_scoped(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = work / "config.toml"
+    config.write_text("# fixture\n", encoding="utf-8")
+    raw = work / "genome.txt"
+    raw.write_text("# 23andMe fixture\n", encoding="utf-8")
+    root_id = hashlib.sha256(os.fsencode(work.resolve())).hexdigest()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    outside_id = hashlib.sha256(os.fsencode(outside.resolve())).hexdigest()
+    if os.name != "nt":
+        (work / "link.toml").symlink_to(outside / "private.toml")
+
+    def refuse_content_reads(*args: object, **kwargs: object) -> NoReturn:
+        pytest.fail("Metadata-only browsing opened file contents")
+
+    monkeypatch.setattr(
+        library_browse,
+        "browse",
+        partial(library_browse.browse, open_file=refuse_content_reads),
+    )
+    with _serve(tmp_path, [work, outside], browse_roots=[work]) as http:
+        url = f"/browse?root={root_id}"
+        status, listing = http.request("GET", f"{url}&files=all")
+        assert status == 200
+        assert listing["entries"] == [
+            {
+                "root": root_id,
+                "path": "config.toml",
+                "name": "config.toml",
+                "kind": "file",
+                "size_bytes": config.stat().st_size,
+            },
+            {
+                "root": root_id,
+                "path": "genome.txt",
+                "name": "genome.txt",
+                "kind": "file",
+                "size_bytes": raw.stat().st_size,
+            },
+        ]
+        assert http.request("GET", f"/browse?root={outside_id}&files=all")[0] == 403
+        assert http.request("GET", f"{url}&path=..&files=all")[0] == 403
+        assert http.request("GET", f"{url}&files=all&files=all")[0] == 400

@@ -24,19 +24,26 @@ from wgsextract_cli.core.paths import is_cloud_offline_path
 class ConsentAccess:
     opened_paths: set[Path] = field(default_factory=set)
     fetched_urls: set[str] = field(default_factory=set)
+    deleted_paths: set[Path] = field(default_factory=set)
 
     def assert_disclosed(
-        self, *, paths: Iterable[Path] = (), urls: Iterable[str] = ()
+        self,
+        *,
+        paths: Iterable[Path] = (),
+        urls: Iterable[str] = (),
+        deletions: Iterable[Path] = (),
     ) -> None:
         extra_paths = self.opened_paths - {path.resolve() for path in paths}
         extra_urls = self.fetched_urls.difference(urls)
-        assert not (extra_paths or extra_urls), (
+        extra_deletions = self.deleted_paths - {_deletion_path(p) for p in deletions}
+        assert not (extra_paths or extra_urls or extra_deletions), (
             f"Undisclosed job access: paths={sorted(map(str, extra_paths))}, "
-            f"urls={sorted(extra_urls)}"
+            f"urls={sorted(extra_urls)}, deletions={sorted(map(str, extra_deletions))}"
         )
 
 
 _active: ConsentAccess | None = None
+_deletion_roots: tuple[Path, ...] = ()
 _installed = False
 _open_dir_fd: ContextVar[int | None] = ContextVar("_open_dir_fd", default=None)
 
@@ -50,34 +57,55 @@ def _directory_path(dir_fd: int) -> Path:
     return Path(os.readlink(f"/proc/self/fd/{dir_fd}"))
 
 
-def _audit_open(event: str, args: tuple[Any, ...]) -> None:
-    if _active is None or event != "open" or not isinstance(args[0], (str, bytes)):
+def _deletion_path(path: Path) -> Path:
+    # Unlink removes the directory entry, not its symlink target.
+    return path.parent.resolve() / path.name
+
+
+def _audit_access(event: str, args: tuple[Any, ...]) -> None:
+    if _active is None:
+        return
+    if event == "open":
+        dir_fd = _open_dir_fd.get()
+    elif _deletion_roots and event in {"os.remove", "os.unlink", "os.rmdir"}:
+        dir_fd = None if args[1] == -1 else args[1]
+    else:
+        return
+    if not isinstance(args[0], (str, bytes)):
         return
     path = Path(os.fsdecode(args[0]))
-    dir_fd = _open_dir_fd.get()
     if dir_fd is not None and not path.is_absolute():
         try:
-            path = (_directory_path(dir_fd) / path).resolve()
+            path = _directory_path(dir_fd) / path
         except OSError:
-            # Invalid descriptors and unavailable platform lookups cannot be
-            # resolved. Never attribute these opens to the working directory.
+            # Never attribute an unresolved descriptor to the working directory.
             return
-    if is_cloud_offline_path(path):
-        _active.opened_paths.add(path.resolve())
+    if event == "open":
+        if is_cloud_offline_path(path):
+            _active.opened_paths.add(path.resolve())
+    else:
+        path = _deletion_path(path)
+        if any(root == path or root in path.parents for root in _deletion_roots):
+            _active.deleted_paths.add(path)
 
 
 @contextmanager
-def record_consent_access() -> Iterator[ConsentAccess]:
-    """Record cloud-placeholder opens and HTTP requests, including redirects.
+def record_consent_access(
+    *, deletion_roots: Iterable[Path] = ()
+) -> Iterator[ConsentAccess]:
+    """Record cloud-placeholder opens, HTTP requests, and deletion attempts.
+
+    Deletions are opt-in and scoped to the supplied roots, so internal job
+    scratch cleanup need not be included in the user-facing disclosure.
 
     HTTPConnection is below urllib's policy check, so a rejected redirect is
     not mistaken for a fetch. Worker tests use a dedicated process or run one
     in-process job at a time.
     """
-    global _active, _installed
+    global _active, _deletion_roots, _installed
     assert _active is None, "Consent recording is process-wide"
     if not _installed:
-        sys.addaudithook(_audit_open)
+        sys.addaudithook(_audit_access)
         _installed = True
     recorder = ConsentAccess()
     putrequest = HTTPConnection.putrequest
@@ -124,6 +152,7 @@ def record_consent_access() -> Iterator[ConsentAccess]:
     supports_dir_fd = os.supports_dir_fd
     if open_file in supports_dir_fd:
         supports_dir_fd = supports_dir_fd | {open_with_dir_fd}
+    _deletion_roots = tuple(root.resolve() for root in deletion_roots)
     _active = recorder
     try:
         with (
@@ -134,3 +163,4 @@ def record_consent_access() -> Iterator[ConsentAccess]:
             yield recorder
     finally:
         _active = None
+        _deletion_roots = ()

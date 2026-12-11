@@ -50,6 +50,8 @@ export interface RequestHandlerContext {
     manifest: BundleManifest;
     maxBodyBytes: number;
     nativePicker?: NativePickerEndpoint | undefined;
+    /** Optional override for the macOS picker availability probe, only for local desktop requests. */
+    macPickerAvailable?: boolean;
     /** Backend-only credential storage override for embedding hosts and tests. */
     remoteViewerConfigFile?: string;
     /** Optional remote-access session store override for tests. */

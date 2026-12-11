@@ -19,6 +19,7 @@ from uuid import uuid4
 import psutil
 import pytest
 
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
@@ -937,7 +938,25 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
         )
     )
 
-    with _serve(tmp_path, [work], allow_destructive=True) as client:
+    tbi = Path(f"{vcf}.tbi")
+    tbi.write_bytes(b"tbi")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, deletion_roots=[work])
+    with _serve(
+        tmp_path, [work], network="off", allow_destructive=True, worker_command=worker
+    ) as client:
+
+        def remove(
+            op: str, params: dict[str, str], targets: list[str], index: Path
+        ) -> None:
+            status, done = client.request("POST", f"/ops/{op}?wait=20", params)
+            assert status == 200 and done["status"] == "succeeded", done
+            access = read_worker_access(trace)
+            access.assert_disclosed(deletions=[work / name for name in targets])
+            assert access.deleted_paths == {index.resolve()}
+            assert not index.exists()
+            trace.unlink()
+
         status, est = client.request(
             "POST",
             "/estimate",
@@ -963,12 +982,12 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
             "renamed.aln.bai",
             "renamed.aln.csi",
         ]
-        # Executing reads/unindex removes the disclosed CRAM short index and leaves renamed.bai.
-        status, done = client.request(
-            "POST", "/ops/reads/unindex?wait=20", {"input": str(cram_as_aln)}
+        remove(
+            "reads/unindex",
+            {"input": str(cram_as_aln)},
+            aln_est["removal_targets"],
+            short_crai,
         )
-        assert status == 200 and done["status"] == "succeeded", done
-        assert not short_crai.exists()
         assert unrelated_bai.is_file()
 
         status, bam_est = client.request(
@@ -997,3 +1016,4 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
             "variants.vcf.tbi",
             "variants.vcf.csi",
         ]
+        remove("vcf/unindex", {"vcf_input": str(vcf)}, vcf_est["removal_targets"], tbi)
