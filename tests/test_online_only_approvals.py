@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import json
 import os
 import struct
 import subprocess
@@ -16,8 +17,9 @@ from typing import Any
 import pytest
 
 from tests.consent_disclosure import record_consent_access
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -37,7 +39,7 @@ from wgsextract_cli.core import (
     pgs_reference,
     vcf_reference,
 )
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.microarray import targets, templates
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
@@ -51,7 +53,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
@@ -89,18 +91,26 @@ def test_record_consent_access_records_dir_fd_open(
     _offline(monkeypatch, placeholder, unrelated)
     monkeypatch.chdir(tmp_path)
 
+    empty = directory / "empty"
+    empty.mkdir()
     dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        with record_consent_access() as access:
+        with record_consent_access(deletion_roots=[directory]) as access:
             fd = os.open(os.fsencode(placeholder.name), os.O_RDONLY, dir_fd=dir_fd)
             with os.fdopen(fd, "rb") as stream:
                 assert stream.read() == b"sample"
+            os.unlink(os.fsencode(placeholder.name), dir_fd=dir_fd)
+            os.rmdir(empty)
+            unrelated.unlink()  # Not part of the selected deletion scope.
     finally:
         os.close(dir_fd)
 
     assert access.opened_paths == {placeholder.resolve()}
-    with pytest.raises(AssertionError, match="Undisclosed job access"):
-        access.assert_disclosed()
+    assert access.deleted_paths == {placeholder.resolve(), empty.resolve()}
+    with pytest.raises(AssertionError, match="paths=.*sample.txt"):
+        access.assert_disclosed(deletions=[placeholder, empty])
+    with pytest.raises(AssertionError, match="deletions=.*sample.txt"):
+        access.assert_disclosed(paths=[placeholder], deletions=[empty])
 
 
 def _fasta(folder: Path, name: str, chr1: int) -> Path:
@@ -115,7 +125,7 @@ def _use_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reflib: Path) 
     (its config.toml)."""
     monkeypatch.setitem(settings, "reference_library", str(reflib))
     (tmp_path / "config.toml").write_text(
-        f"reference_library = {str(reflib)!r}\n", encoding="utf-8"
+        f"reference_library = {json.dumps(str(reflib))}\n", encoding="utf-8"
     )
 
 
@@ -988,6 +998,7 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
         refuse_unapproved_online_only_reference(fasta)
 
 
+@needs_tools("bcftools", "bgzip", "tabix")
 def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1005,25 +1016,33 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
         "chr1\t10\t.\tA\tG\t50\tPASS\t.\n",
         encoding="utf-8",
     )
+    table = tmp_path / "reflib" / "All_SNPs_hg38_ref.tab"
+    table.write_text("#CHROM\tPOS\tID\nchr1\t10\trsFixture\n", encoding="utf-8")
+    run_command(["bgzip", str(table)])
+    table = Path(f"{table}.gz")
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(table)])
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
-    hashed: list[Path] = []
-    monkeypatch.setattr(
-        "wgsextract_cli.core.ref_library.download_manifest.file_digest",
-        lambda path, _cancel=None: hashed.append(path) or ("0" * 64, 0),
-    )
-
-    disclosed, selected = run_approved_job(
-        tmp_path,
-        monkeypatch,
-        "vcf/annotate",
-        {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
-        lambda: ReferenceLibrary(None, None, input_path=str(vcf)).fasta,
-    )
-
-    assert disclosed == ()
-    assert selected == str(fasta)
-    assert hashed == []
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[fasta])
+    request_path = "/ops/vcf/annotate?wait=30"
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
+    ):
+        status, job = client.request(
+            "POST",
+            request_path,
+            {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
+        )
+    read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
+    assert status == 200 and job["status"] == "succeeded", job
+    with gzip.open(
+        tmp_path / "out" / "annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as out:
+        assert "chr1\t10\trsFixture\t" in out.read()
 
 
 def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
@@ -1053,6 +1072,47 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
         manager.shutdown()
 
     assert submission.online_only == (fasta,)
+
+
+@needs_tools("bwa", "samtools")
+def test_2351_server_job_does_not_open_an_online_only_download_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trace admission and a real alignment worker with an online-only manifest."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    sequence = "ACGT" * 30
+    fasta = write_fasta(genomes / "hg38.fa", {"chr1": sequence * 10})
+    run_command(["bwa", "index", str(fasta)])
+    manifest = _write_download_manifest(fasta)
+    reads = tmp_path / "reads.fastq"
+    reads.write_text(f"@r1\n{sequence}\n+\n{'I' * len(sequence)}\n", encoding="utf-8")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, manifest)
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[manifest])
+    request_path = "/ops/reads/align?wait=30&full=1"
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
+    ):
+        status, job = client.request(
+            "POST",
+            request_path,
+            {
+                "r1": str(reads),
+                "ref": str(tmp_path / "reflib"),
+                "outdir": str(tmp_path / "out"),
+                "aligner": "bwa",
+                "native_aligners": "off",
+                "threads": 1,
+            },
+        )
+    read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
+    assert status == 200 and job["status"] == "succeeded", job
+    assert job["result"]["provenance"]["reference"]["path"] == str(fasta)
 
 
 def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
