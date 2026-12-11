@@ -44,6 +44,7 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.region_selection import (
+    READS_EXTRACT_PRESETS,
     is_region_file,
     normalized_regions,
     region_output_suffix,
@@ -85,13 +86,10 @@ def _setup(params: _ExtractParams | ReadsSubsetParams, tools: list[str]) -> Base
     verify_dependencies(tools)
     log_dependency_info(tools)
     region = getattr(params, "region", None)
-    if isinstance(params, ReadsExtractParams) and region in (
-        "mt",
-        "y",
-        "ymt",
-        "unmapped",
-    ):
-        region = None
+    if isinstance(params, ReadsExtractParams):
+        if region in READS_EXTRACT_PRESETS:
+            region = None
+        region = params.literal_region or region
     base = base_args(
         params.input,
         ref=params.ref,
@@ -690,9 +688,10 @@ def _samtools_regions(path: str, region: str, cram_opt: list[str]) -> list[str]:
 def run_custom(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
-    region = region_or_gene(params.region, params.gene, input_path, base.ref)
-    if not region:
-        raise UsageError("--region or --gene is required for custom extraction.")
+    region = region_or_gene(
+        params.literal_region or params.region, params.gene, input_path, base.ref
+    )
+    assert region  # ReadsExtractParams requires a region or gene.
 
     is_bed = is_region_file(region)
     label = Path(region).name if is_bed else region

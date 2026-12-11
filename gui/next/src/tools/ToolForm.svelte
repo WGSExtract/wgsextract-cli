@@ -150,7 +150,7 @@
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
     new Set([
-      ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "gene"] : []),
+      ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "literal_region", "gene"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),

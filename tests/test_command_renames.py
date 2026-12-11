@@ -1413,27 +1413,55 @@ def test_consolidated_vcf_qc_migrates_engine_in_saved_jobs(
     assert migrate_paths([job]).rewritten == 0
 
 
-def test_consolidated_reads_extract_preserves_the_saved_region(tmp_path: Path) -> None:
-    preset = _job_doc("preset", "extract/y-mt-extract", "extract y-mt-extract")
-    custom = _job_doc("custom", "extract/custom", "extract custom")
-    preset["params"] = {"input": "sample.cram", "t2t": True}
-    custom["params"] = {"input": "sample.cram", "region": "chr1:1-100"}
-    paths = [tmp_path / f"{doc['id']}.json" for doc in (preset, custom)]
-    for path, doc in zip(paths, (preset, custom), strict=True):
-        path.write_text(json.dumps(doc), encoding="utf-8")
+@pytest.mark.parametrize(
+    ("leaf", "old_params", "selector"),
+    [
+        ("mt-bam", {}, {"region": "mt"}),
+        ("ydna-bam", {}, {"region": "y"}),
+        ("y-mt-extract", {"t2t": True}, {"region": "ymt", "t2t": True}),
+        ("unmapped", {}, {"region": "unmapped"}),
+        ("custom", {"region": "chr1:1-100"}, {"region": "chr1:1-100"}),
+        *(
+            ("custom", {"region": name}, {"literal_region": name})
+            for name in ("unmapped", "mt", "y", "ymt")
+        ),
+    ],
+)
+def test_consolidated_reads_extract_preserves_the_saved_region(
+    tmp_path: Path, leaf: str, old_params: dict, selector: dict
+) -> None:
+    old_command = f"extract {leaf}"
+    doc = _job_doc("job-extract", f"extract/{leaf}", old_command)
+    doc["params"] = {"input": "sample.cram", **old_params}
+    doc["result"] = _manifest(old_command, provenance={"params": old_params})
+    path = tmp_path / "job-extract.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
 
-    assert migrate_paths(paths).rewritten == 2
-    new_preset, new_custom = [
-        json.loads(path.read_text(encoding="utf-8")) for path in paths
-    ]
-    assert new_preset["op"] == new_custom["op"] == "reads/extract"
-    assert new_preset["params"] == {
-        "input": "sample.cram",
-        "region": "ymt",
-        "t2t": True,
-    }
-    assert new_custom["params"] == custom["params"]
-    assert new_preset["result"]["provenance"]["params"] == {"region": "ymt"}
+    assert migrate_paths([path]).rewritten == 1
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["op"] == "reads/extract"
+    assert saved["params"] == {"input": "sample.cram", **selector}
+    assert saved["result"]["provenance"]["params"] == selector
+    assert migrate_paths([path]).rewritten == 0
+
+
+@pytest.mark.parametrize("args", [("-r", "ymt"), ("--region=ymt",), ("-rymt",)])
+def test_consolidated_custom_extract_migrates_workflow_region(tmp_path, args):
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    path = tmp_path / "analyze.steps.json"
+    workflow = "analyze comprehensive"
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        step = Step("extract", params={"command": ["extract", "custom", *args]})
+        with journal.running(journal.decide(step)):
+            pass
+
+    assert migrate_paths([path]).rewritten == 1
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    argv = doc["steps"]["extract"]["params"]["command"]
+    assert argv[:2] == ["reads", "extract"]
+    assert argv[2:] in (["--literal-region", "ymt"], ["--literal-region=ymt"])
+    assert migrate_paths([path]).rewritten == 0
 
 
 @pytest.mark.parametrize(

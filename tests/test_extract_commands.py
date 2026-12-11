@@ -2,6 +2,7 @@
 haploid chrM/chrY calls and consensus made from a planted SNP."""
 
 import gzip
+import json
 import logging
 import random
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.htslib_helpers import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.core import dependency_checks
+from wgsextract_cli.core.command_migration import LEGACY_CUSTOM_EXTRACT, migrate_paths
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
@@ -180,6 +182,48 @@ def test_unmapped_says_when_there_are_none(genome, tmp_path, caplog):
         _extract("reads extract --region unmapped", genome["female"], tmp_path)
     assert _names(tmp_path / "female_unmapped.bam") == set()
     assert "has no unmapped reads" in caplog.text
+
+
+@pytest.mark.parametrize("bed", [False, True], ids=["contig", "bed"])
+def test_migrated_custom_extract_keeps_reads_from_a_literal_preset_name(
+    tmp_path, monkeypatch, bed
+):
+    monkeypatch.chdir(tmp_path)
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:unmapped\tLN:1000",
+            "mapped\t0\tunmapped\t101\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII",
+            "other\t0\tunmapped\t201\t60\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII",
+            "no_alignment\t4\t*\t0\t0\t*\t*\t0\t0\tACGTACGT\tIIIIIIII",
+        ],
+        tmp_path / "source.bam",
+    )
+    if bed:
+        Path("unmapped").write_text("unmapped\t100\t108\n", encoding="utf-8")
+    job = tmp_path / "job.json"
+    job.write_text(
+        json.dumps(
+            {
+                "schema": "wgsextract.job/1",
+                "op": LEGACY_CUSTOM_EXTRACT.replace(" ", "/"),
+                "params": {
+                    "input": bam,
+                    "region": "unmapped",
+                    "outdir": str(tmp_path / "output"),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    result = api.reads.extract(api.ReadsExtractParams(**saved["params"]))
+
+    output = next(out for out in result.outputs if out.role == "region_bam")
+    assert Path(output.path).name == "source_unmapped.bam"
+    assert _names(output.path) == ({"mapped"} if bed else {"mapped", "other"})
+    assert migrate_paths([job]).rewritten == 0
 
 
 def test_custom_extracts_comma_separated_regions(genome, tmp_path):

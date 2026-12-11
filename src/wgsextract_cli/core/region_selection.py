@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from wgsextract_cli.core.paths import PathInput
 
 Intervals = dict[str, list[tuple[int, int]]]
+READS_EXTRACT_PRESETS = ("mt", "y", "ymt", "unmapped")
 
 _REGION_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _REGION_SPAN = rf"(?:{_REGION_NUMBER}(?:-{_REGION_NUMBER}?)?|-{_REGION_NUMBER})"

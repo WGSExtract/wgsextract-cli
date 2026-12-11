@@ -46,6 +46,8 @@ DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
 _AUTO_LOCK_TIMEOUT = 10.0
 _EXPLICIT_LOCK_TIMEOUT = 120.0
 
+LEGACY_CUSTOM_EXTRACT = "extract custom"
+
 # Retired CLI command path -> current CLI command path.
 # Only include commands renamed in landed/current phases; later phases append here.
 RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
@@ -120,7 +122,7 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "extract ydna-bam": "reads extract",
         "extract y-mt-extract": "reads extract",
         "extract unmapped": "reads extract",
-        "extract custom": "reads extract",
+        LEGACY_CUSTOM_EXTRACT: "reads extract",
         "vcf snp": "call small",
         "vcf indel": "call small",
         "vcf freebayes": "call small",

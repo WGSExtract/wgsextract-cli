@@ -179,12 +179,19 @@ class ReadsExtractParams(_ExtractParams):
         doc="Preset: mt, y, ymt (Y and mtDNA), unmapped; or a region (chrY:10000-20000), comma-separated regions, or a BED file.",
         may_name_file=True,
     )
+    literal_region: str | None = param(
+        None,
+        help="Region or BED name, never a preset (use instead of --region).",
+        may_name_file=True,
+    )
     gene: str | None = param(None, help=_GENE_HELP, doc=_GENE_DOC)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if not (self.region or self.gene):
-            raise UsageError("--region or --gene is required.")
+        if self.region and self.literal_region:
+            raise UsageError("Use either --region or --literal-region, not both.")
+        if not (self.region or self.literal_region or self.gene):
+            raise UsageError("--region, --literal-region or --gene is required.")
         if self.poz and self.region != "y":
             raise UsageError("--poz requires --region y.")
         if self.fastq and self.region != "unmapped":
