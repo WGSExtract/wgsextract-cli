@@ -33,6 +33,7 @@ const dfastaOp = {
     properties: {
       input: path,
       ref: path,
+      outdir: path,
       output: path,
       region: text,
       sample: text,
@@ -490,6 +491,7 @@ test(
     assert.equal(startedJobs[0].params.input, "/fixture/gordon_hg38.cram");
     assert.equal(startedJobs[0].params.t2t, true);
     assert.equal(startedJobs[0].params.network, "off");
+    assert.equal(Object.hasOwn(startedJobs[0].params, "outdir"), false);
     assert.deepEqual(startedJobs[0].params, estimateBodies.at(-1)?.params);
     await page.reload();
     await main.getByRole("link", { name: "View saved result", exact: true }).waitFor();
@@ -553,6 +555,8 @@ test(
     const region = main.getByRole("textbox", { name: "Region", exact: true });
     assert.equal(await region.isVisible(), false);
     await options.click();
+    const folder = main.getByRole("textbox", { name: "Output folder", exact: true });
+    assert.equal(await folder.inputValue(), "");
     await region.fill("chr20");
     assert.equal(await main.getByRole("textbox", { name: "Source file", exact: true }).count(), 1);
     assert.equal(await action.count(), 1);

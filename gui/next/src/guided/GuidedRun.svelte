@@ -28,6 +28,7 @@
     runs,
     output,
     folderPrefix = "ancestry",
+    useServerOutputDefault = false,
   }: {
     op: string;
     params?: Parameters;
@@ -35,6 +36,7 @@
     runs: Map<string, AncestryRun>;
     output?: string;
     folderPrefix?: string;
+    useServerOutputDefault?: boolean;
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
   let schema = $state.raw<InputSchema>();
@@ -54,14 +56,14 @@
   const planned = $derived.by<Parameters | undefined>(() => {
     const properties = schema?.properties;
     if (!properties || typeof params?.input !== "string") return;
-    const values = {
-      ...params,
-      outdir:
-        typeof params.outdir === "string"
-          ? childPath(params.outdir, `${folderPrefix}-${nextId}`)
-          : runFolder(params.input, nextId, folderPrefix),
-      network: "off",
-    };
+    const { outdir, ...options } = params;
+    const folder =
+      typeof outdir === "string" && outdir.trim()
+        ? childPath(outdir, `${folderPrefix}-${nextId}`)
+        : useServerOutputDefault
+          ? undefined
+          : runFolder(params.input, nextId, folderPrefix);
+    const values = { ...options, ...(folder ? { outdir: folder } : {}), network: "off" };
     return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));
   });
   const downloadTarget = $derived<PublicDownloadTarget>({ kind: "analysis", id: op, label });
