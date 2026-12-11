@@ -1,15 +1,23 @@
 """Server job locks for writes outside the declared output directory."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import work as work
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 @pytest.mark.parametrize(

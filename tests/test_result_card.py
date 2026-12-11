@@ -5,20 +5,36 @@ import json
 import re
 import shutil
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from tests.home_isolation import state_directory_setting
+from tests.server_fast_runtime import install_fast_server_workers, run_cli_process
 from tests.server_helpers import Mcp, _serve
-from tests.smoke_utils import ensure_fake_data, run_cli
+from tests.smoke_utils import ensure_fake_data
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import read_scope, result_card, results
 from wgsextract_cli.core.utils import WGSExtractError
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
+
+
+def run_cli(args: list[str]) -> tuple[int, str, str]:
+    result = run_cli_process(args, timeout=120)
+    return result.returncode, result.stdout, result.stderr
+
 
 CLI_ROOT = Path(__file__).resolve().parents[1]
 FAKE_DIR = CLI_ROOT / "out" / "fake_30x"

@@ -4,13 +4,18 @@ import errno
 import hashlib
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.htslib_helpers import needs_tools, write_build_vcf, write_fasta
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -23,6 +28,12 @@ from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.online_only_approval import online_only_digest
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 @pytest.fixture
@@ -60,7 +71,7 @@ def test_annotate_custom_discloses_inferred_table_and_index(
     table, params = annotation_job
     index = Path(f"{table}.tbi")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[table, index])
+    worker = recorded_worker_command(trace, online_only=[table, index])
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -109,7 +120,7 @@ def test_annotate_custom_refuses_a_table_dependency_that_goes_online_only_after_
     table, params = annotation_job
     path = Path(f"{table}.tbi") if sidecar else table
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[path])
+    worker = recorded_worker_command(trace, online_only=[path])
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, done = client.request("POST", "/ops/annotate/custom?wait=30", params)
         assert status == 200 and done["status"] == "failed", done
@@ -140,7 +151,7 @@ def test_annotate_custom_discloses_and_reads_tables_in_large_library_folders(
             (nested / f"unrelated-{number}").touch()
     dependency = index if online_only_index else hidden
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[dependency])
+    worker = recorded_worker_command(trace, online_only=[dependency])
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -197,7 +208,7 @@ def test_annotate_custom_reports_folders_that_cannot_be_listed(
     trace = tmp_path / "consent-access.json"
     # The worker can list this folder, but its hidden table requires its own consent.
     worker_online_only = [hidden] if online_only_folder else []
-    worker = recorded_worker(trace, online_only=worker_online_only)
+    worker = recorded_worker_command(trace, online_only=worker_online_only)
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         route = "/ops/annotate/custom?wait=30"
         status, refused = client.request("POST", route, params)
@@ -273,7 +284,7 @@ def test_annotate_gnomad_sv_discloses_index(
             config.write(f"gnomad_lr_sv_path = {json.dumps(str(table))}\n")
         reload_settings()
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[index])
+    worker = recorded_worker_command(trace, online_only=[index])
     _patch_cloud_stats(
         monkeypatch,
         {_cloud_stat_key(index.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -306,7 +317,7 @@ def test_annotation_workers_refuse_new_online_only_library_tracks(
     revel = table.with_name("revel_hg38.tsv.gz")
     table.rename(revel)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[revel])
+    worker = recorded_worker_command(trace, online_only=[revel])
     if op == "annotate/chain":
         params["annotations"] = "revel"
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
@@ -337,7 +348,7 @@ def test_annotate_custom_discloses_the_table_selected_from_records(
     run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(hg19)])
     dependencies = (hg19, Path(f"{hg19}.tbi"))
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=dependencies)
+    worker = recorded_worker_command(trace, online_only=dependencies)
     _patch_cloud_stats(
         monkeypatch,
         {
@@ -380,7 +391,7 @@ def test_2552_annotate_chain_rejects_parent_path_before_disclosure(
     index = Path(f"{table}.tbi").rename(Path(f"{track}.tbi"))
     params.update(annotations="revel", ref=str(library), dry_run=True)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=[track, index])
+    worker = recorded_worker_command(trace, online_only=[track, index])
     _patch_cloud_stats(
         monkeypatch,
         {

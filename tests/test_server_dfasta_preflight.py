@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import gzip
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from tests.consent_disclosure import record_consent_access
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.htslib_helpers import needs_tools, write_fasta
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+)
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -23,6 +28,12 @@ from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.utils import run_command
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def _write_plain_dfna(
@@ -237,7 +248,7 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     fai = Path(f"{source}.fai")
     placeholders = (source, fai) if source_online_only else (fai,)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=placeholders)
+    worker = recorded_worker_command(trace, online_only=placeholders)
     params = {"input": str(source)}
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         _patch_cloud_stats(
@@ -284,7 +295,7 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
     fai, gzi = Path(f"{bgz}.fai"), Path(f"{bgz}.gzi")
     indexes = (fai, gzi)
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, online_only=indexes)
+    worker = recorded_worker_command(trace, online_only=indexes)
     params = {"input": str(bgz)}
 
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:

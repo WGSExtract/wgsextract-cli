@@ -19,11 +19,16 @@ from uuid import uuid4
 import psutil
 import pytest
 
-from tests.consent_worker import read_worker_access, recorded_worker
+from tests.consent_worker import read_worker_access
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import (
+    install_fast_server_workers,
+    recorded_worker_command,
+    spawn_cli_process,
+)
 from tests.server_helpers import (
     FAKE_DIR,
     TOKEN,
@@ -37,12 +42,20 @@ from tests.server_helpers import work as work
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
 from tests.test_realign import _old_alignment, _write_realign_reference
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 def _job_logs(tmp_path: Path) -> str:
@@ -757,17 +770,23 @@ def test_799_interrupted_private_json_never_publishes_partial_data(
 def test_serve_exits_with_its_parent_and_frees_the_state_folder(work):
     # #523 review: a server orphaned by a hard-killed GUI kept the jobs folder's
     # lock, so every later server refused to start.
-    def serve() -> subprocess.Popen[str]:
-        return subprocess.Popen(
-            [*get_cli_command(), "--parent-pid", str(parent.pid), "serve"]
-            + ["--allow", str(work), "--ready-json"],
+    def serve() -> Any:
+        return spawn_cli_process(
+            [
+                "--parent-pid",
+                str(parent.pid),
+                "serve",
+                "--allow",
+                str(work),
+                "--ready-json",
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
         )
 
-    def ready_line(proc: subprocess.Popen[str]) -> dict[str, Any]:
+    def ready_line(proc: Any) -> dict[str, Any]:
         assert proc.stdout is not None
         return json.loads(proc.stdout.readline())
 
@@ -941,7 +960,7 @@ def test_2195_estimate_removal_targets_follow_detected_content(tmp_path: Path) -
     tbi = Path(f"{vcf}.tbi")
     tbi.write_bytes(b"tbi")
     trace = tmp_path / "consent-access.json"
-    worker = recorded_worker(trace, deletion_roots=[work])
+    worker = recorded_worker_command(trace, deletion_roots=[work])
     with _serve(
         tmp_path, [work], network="off", allow_destructive=True, worker_command=worker
     ) as client:
