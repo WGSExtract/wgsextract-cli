@@ -15,6 +15,7 @@ from collections.abc import Iterator, Sequence
 from functools import partial
 from pathlib import Path
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.annotation_resources import _check_indexed
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -119,7 +120,11 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
             vcf and any(Path(f"{vcf}{ext}").is_file() for ext in (".tbi", ".csi"))
         )
         sqlite_file = find_dbsnp_sqlite(reflib, build)
-        sqlite_ok = bool(sqlite_file and validate_rsid_sqlite(sqlite_file, build))
+        sqlite_ok = bool(
+            sqlite_file
+            and read_scope.may_follow(sqlite_file)
+            and validate_rsid_sqlite(sqlite_file, build, guard_reads=True)
+        )
         result[build] = {
             "vcf": str(vcf) if vcf else "",
             "indexed": indexed,
@@ -130,13 +135,16 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
     return result
 
 
-def validate_rsid_sqlite(sqlite_path: Path, build: str | None = None) -> bool:
+def validate_rsid_sqlite(
+    sqlite_path: Path, build: str | None = None, *, guard_reads: bool = False
+) -> bool:
     """Return True if ``sqlite_path`` is a complete, readable rsID lookup DB."""
     if not sqlite_path.is_file():
         return False
     try:
-        uri = f"file:{sqlite_path.resolve().as_posix()}?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        uri = f"{sqlite_path.resolve().as_uri()}?mode=ro"
+        guard = reference_read(sqlite_path) if guard_reads else contextlib.nullcontext()
+        with guard, contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
             meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
             if meta.get("schema_version") != DBSNP_SCHEMA_VERSION:
                 return False

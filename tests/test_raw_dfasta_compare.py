@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+from contextvars import Context
 from pathlib import Path
+
+import pytest
 
 from tests.htslib_helpers import needs_htslib
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.raw import RawCompareParams
 from wgsextract_cli.core.utils import run_command
+
+
+@pytest.fixture
+def compare(packaged_templates: Context):
+    def run(params: RawCompareParams, **kwargs: object):
+        return packaged_templates.copy().run(api.raw.compare, params, **kwargs)
+
+    return run
 
 
 def _bgzip_faidx(plain: Path, gz: Path) -> Path:
@@ -104,7 +115,7 @@ def test_raw_compare_dfasta_vs_dfasta_indexed_region_and_insertions(
 
 
 @needs_htslib
-def test_raw_compare_dfasta_vs_microarray_both_orders(tmp_path: Path) -> None:
+def test_raw_compare_dfasta_vs_microarray_both_orders(tmp_path: Path, compare) -> None:
     p = tmp_path / "sample.dfna"
     p.write_text(
         ">chr1 [LN=10] [name=Alice] [reference=hg19] [format=wgse-diploid-fasta/1]\n"
@@ -163,9 +174,7 @@ def test_raw_compare_dfasta_vs_microarray_both_orders(tmp_path: Path) -> None:
 
     # Reverse argument order: microarray first, dFASTA second.
     out2 = tmp_path / "order2"
-    r2 = api.raw.compare(
-        RawCompareParams(input=chip, input2=dfna, outdir=out2, html=False)
-    )
+    r2 = compare(RawCompareParams(input=chip, input2=dfna, outdir=out2, html=False))
     assert r2.exit_code == 0
     t2 = r2.details["totals"]
     assert t2["exact_matches"] == t1["exact_matches"]
@@ -191,7 +200,7 @@ def test_raw_compare_rejects_two_non_dfasta_files(tmp_path: Path) -> None:
 
 
 @needs_htslib
-def test_raw_compare_review_regressions(tmp_path: Path) -> None:
+def test_raw_compare_review_regressions(tmp_path: Path, compare) -> None:
     """Cover T/U equivalence, insertion allele decoding, mixed --region, PAR/hg18, and default outdir."""
     # 1. T vs U exact match, [alleles=AT,GC] vs RY equivalence, missing insertion contig not counted as match.
     p1 = tmp_path / "f1.dfna"
@@ -248,7 +257,7 @@ def test_raw_compare_review_regressions(tmp_path: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    bad_reg = api.raw.compare(
+    bad_reg = compare(
         RawCompareParams(
             input=f1, input2=chip, region="chr99:1-5", outdir=tmp_path / "bad"
         ),
@@ -257,7 +266,7 @@ def test_raw_compare_review_regressions(tmp_path: Path) -> None:
     assert bad_reg.exit_code != 0
 
     chip_out = tmp_path / "chip_out"
-    res_chip = api.raw.compare(
+    res_chip = compare(
         RawCompareParams(input=f1, input2=chip, outdir=chip_out, html=False)
     )
     assert res_chip.exit_code == 0
