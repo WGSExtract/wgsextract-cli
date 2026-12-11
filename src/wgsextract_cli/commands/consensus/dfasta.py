@@ -192,19 +192,42 @@ def _file_record_matches(entry: object, target: Path, expected: Any) -> bool:
     )
 
 
+def _reference_record_matches(entry: object, target: Path, expected_fp: str) -> bool:
+    """True when manifest ``provenance.reference`` matches ``target``'s
+    resolved path and fingerprint."""
+    if not isinstance(entry, dict):
+        return False
+    raw_path = entry.get("path")
+    fp = entry.get("fingerprint")
+    if not isinstance(raw_path, str) or not isinstance(fp, str):
+        return False
+    try:
+        if str(Path(raw_path).resolve()) != str(target.resolve()):
+            return False
+    except OSError:
+        return False
+    return fp == expected_fp
+
+
 def _manifest_matches_source(
     artifact: Path, source: Path, *, ref: Path | None = None
 ) -> bool:
     """True when ``artifact`` has a successful result manifest in its
-    ``manifests/`` folder whose recorded output matches ``artifact`` and whose
-    recorded inputs match ``source`` (and ``ref`` when given)."""
+    ``manifests/`` folder whose recorded output matches ``artifact``, whose
+    recorded inputs match ``source``, and (when ``ref`` is given) whose
+    ``provenance.reference`` matches ``ref``'s path and fingerprint."""
     import json
 
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.result_files import FileRecord
     from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
 
+    if not read_scope.may_follow(artifact) or not read_scope.may_follow(source):
+        return False
+    if ref is not None and not read_scope.may_follow(ref):
+        return False
     manifests_dir = artifact.parent / MANIFESTS_DIR
-    if not manifests_dir.is_dir():
+    if not read_scope.may_follow(manifests_dir) or not manifests_dir.is_dir():
         return False
     try:
         art_desc = FileRecord.describe(artifact, role="output")
@@ -223,25 +246,41 @@ def _manifest_matches_source(
         )
     ):
         return False
-    for manifest in sorted(
-        manifests_dir.glob(f"*{MANIFEST_SUFFIX}"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    ):
+    candidates: list[tuple[float, Path]] = []
+    for manifest in manifests_dir.glob(f"*{MANIFEST_SUFFIX}"):
+        if not read_scope.may_follow(manifest):
+            continue
+        try:
+            mtime = manifest.stat().st_mtime
+        except OSError:
+            continue
+        candidates.append((mtime, manifest))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, manifest in candidates:
         try:
             doc = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, UnicodeDecodeError, ValueError):
             continue
-        if doc.get("status") != "ok":
+        if not isinstance(doc, dict) or doc.get("status") != "ok":
             continue
-        outputs = doc.get("outputs") or ()
-        inputs = doc.get("inputs") or ()
+        outputs = doc.get("outputs")
+        inputs = doc.get("inputs")
+        if not isinstance(outputs, list) or not isinstance(inputs, list):
+            continue
         if not any(_file_record_matches(o, artifact, art_desc) for o in outputs):
             continue
         if not any(_file_record_matches(i, source, src_desc) for i in inputs):
             continue
-        if ref is not None and ref_desc is not None:
-            if not any(_file_record_matches(i, ref, ref_desc) for i in inputs):
+        if (
+            ref is not None
+            and ref_desc is not None
+            and ref_desc.fingerprint is not None
+        ):
+            provenance = doc.get("provenance")
+            ref_entry = (
+                provenance.get("reference") if isinstance(provenance, dict) else None
+            )
+            if not _reference_record_matches(ref_entry, ref, ref_desc.fingerprint):
                 continue
         return True
     return False
@@ -253,8 +292,11 @@ def _cached_gvcf_valid(
     """True only when ``candidate`` is a valid, up-to-date gVCF with a matching
     manifest for ``params.input`` and ``ref`` whose provenance covers
     ``params.region`` (whole-genome or normalized exact match)."""
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.reference_evidence import parse_provenance
 
+    if not read_scope.may_follow(candidate):
+        return False
     if not candidate.is_file() or candidate.stat().st_size <= 0:
         return False
     source = Path(params.input)

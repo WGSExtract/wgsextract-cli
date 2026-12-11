@@ -139,13 +139,15 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         _strip_raw_suffixes,
         run_to_fasta,
     )
+    from wgsextract_cli.core import read_scope
 
     stem = _strip_raw_suffixes(path)
     source = Path(path)
     for folder in dict.fromkeys((outdir, source.parent)):
         found = folder / f"{stem}.dfna.gz"
         if (
-            found.is_file()
+            read_scope.may_follow(found)
+            and found.is_file()
             and read_fai_lengths(found)
             and (
                 _manifest_matches_source(found, source)

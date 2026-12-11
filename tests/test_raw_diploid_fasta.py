@@ -820,3 +820,82 @@ def test_2618_overlapping_del_and_snv_marks_conflict_unread(tmp_path: Path) -> N
     _, seqs = _read_dfna(tmp_path / "out" / "del_snv.dfna.gz")
     # Pos 2 is the anchor ('C'); pos 3,5,6 are hom-del ('-'); pos 4 conflicts -> 'N'.
     assert seqs == {"chr1": "NC-N--NN"}
+
+
+def test_2618_manifest_cache_provenance_malformed_and_read_scope(
+    tmp_path: Path,
+) -> None:
+    """PR #2618: cache manifest check validates provenance.reference, skips malformed
+    sidecars, and obeys read_scope."""
+    import json
+
+    from wgsextract_cli.commands.consensus.dfasta import _manifest_matches_source
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+
+    src = allowed / "sample.bam"
+    src.write_bytes(b"bam-data")
+    art = allowed / "sample_snp.indel.cnv.g.vcf.gz"
+    art.write_bytes(b"gvcf-data")
+    ref = allowed / "ref.fa"
+    ref.write_text(">chr1\nACGT\n", encoding="ascii")
+    other_ref = allowed / "other.fa"
+    other_ref.write_text(">chr1\nTTTT\n", encoding="ascii")
+
+    manifests = allowed / MANIFESTS_DIR
+    manifests.mkdir()
+    # Malformed neighboring manifests must be skipped, not raise.
+    (manifests / f"list{MANIFEST_SUFFIX}").write_text("[]", encoding="utf-8")
+    (manifests / f"bad_outputs{MANIFEST_SUFFIX}").write_text(
+        json.dumps({"status": "ok", "outputs": 1, "inputs": []}), encoding="utf-8"
+    )
+    (manifests / f"bad_bytes{MANIFEST_SUFFIX}").write_bytes(b"\xff\xfe")
+
+    art_desc = FileRecord.describe(art, role="output")
+    src_desc = FileRecord.describe(src, role="input")
+    ref_desc = FileRecord.describe(ref, role="reference")
+    valid_doc = {
+        "status": "ok",
+        "outputs": [
+            {
+                "path": str(art),
+                "size_bytes": art_desc.size_bytes,
+                "mtime": art_desc.mtime,
+                "fingerprint": art_desc.fingerprint,
+            }
+        ],
+        "inputs": [
+            {
+                "path": str(src),
+                "size_bytes": src_desc.size_bytes,
+                "mtime": src_desc.mtime,
+                "fingerprint": src_desc.fingerprint,
+            }
+        ],
+        "provenance": {
+            "reference": {
+                "path": str(ref),
+                "fingerprint": ref_desc.fingerprint,
+            }
+        },
+    }
+    valid_manifest = manifests / f"call{MANIFEST_SUFFIX}"
+    valid_manifest.write_text(json.dumps(valid_doc), encoding="utf-8")
+
+    # Matches provenance.reference even though ref is not in inputs; rejects wrong ref.
+    assert _manifest_matches_source(art, src, ref=ref) is True
+    assert _manifest_matches_source(art, src, ref=other_ref) is False
+
+    # Symlinked manifest pointing outside read_scope is ignored.
+    outside_manifest = outside / f"ext{MANIFEST_SUFFIX}"
+    outside_manifest.write_text(json.dumps(valid_doc), encoding="utf-8")
+    valid_manifest.unlink()
+    (manifests / f"ext{MANIFEST_SUFFIX}").symlink_to(outside_manifest)
+    with read_scope.limited_to_folders([allowed]):
+        assert _manifest_matches_source(art, src, ref=ref) is False
