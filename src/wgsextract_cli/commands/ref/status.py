@@ -532,7 +532,7 @@ def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
     from wgsextract_cli.core.ybrowse import current_version
 
     root = Path(reflib, "ybrowse", build)
-    version = current_version(root)
+    version = current_version(root, guard_reads=True)
     if version and (root / version / "manifest.json").is_file():
         return {"installed": True, "file": str(root / version)}
     return {"installed": False, "file": ""}

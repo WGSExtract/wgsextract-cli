@@ -47,6 +47,18 @@ remain build evidence. Tool command-history lines in VCF headers are not.
 
 ## Verification and gene maps
 
+The CLI refuses to open online-only reference files or their sidecars on macOS
+and Windows without approval. Make the named files available on this device
+first, or pass `--allow-online-only PATH` once for each file you want to let the
+cloud provider download during that run. On macOS, pass the path exactly as
+listed in the refusal. An approval path cannot contain `..` components, which
+can point at a different file when a folder is a symbolic link. A reference
+path with `..` still works when the file is local, but not when it is online-only
+or its cloud status cannot be confirmed. A folder or a FASTA approval does not
+also approve the files in the folder or the FASTA's indexes and checksum receipt.
+This does not change how the CLI handles ordinary sample inputs you select, or
+approve separate downloads from a public reference site.
+
 `ref verify` checks gzip integrity, the FASTA index and catalog
 sequence-dictionary signature, failing on mismatch.
 `ref library --install` also verifies the signature after indexing.

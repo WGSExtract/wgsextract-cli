@@ -220,7 +220,7 @@ def _delta_base_path(
 
 def _may_read_template_body(path: str) -> bool:
     return online_only.may_read(path) and not (
-        execution_context.current().server_job
+        online_only.guards_reference_reads()
         and execution_context.is_unapproved_online_only(path)
     )
 

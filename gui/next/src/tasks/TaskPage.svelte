@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight } from "@lucide/svelte";
+  import { ChevronLeft } from "@lucide/svelte";
+  import AllOptions from "../guided/AllOptions.svelte";
   import WgseIcon from "../icons/WgseIcon.svelte";
   import { toolIcon } from "../icons/wgse-icons.ts";
   import { untrack, type Snippet } from "svelte";
@@ -44,7 +45,7 @@
     forcedTool?: string;
     tools: ToolContext;
     /** The guided page that leads a task, rendered with the app's guided state. */
-    guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading, Snippet]>;
+    guided: Snippet<[Exclude<TaskPageKind, "tools">, TaskHeading]>;
   } = $props();
   const headingId = $props.id();
   const task = $derived(taskById(id));
@@ -61,15 +62,11 @@
   const linkedTool = $derived(
     Boolean(query.get("tool") || query.get("op") || query.get("receipt") || query.get("callers"))
   );
-  const optionsContext = $derived({ route });
-  let openedOptions = $state.raw<typeof optionsContext>();
-  const loadOptions = $derived(linkedTool || openedOptions === optionsContext);
-  let options = $state<HTMLDetailsElement>();
   const infer = $derived(
     !requested &&
       !explicit &&
       parts.length > 1 &&
-      (!guidedKind || loadOptions) &&
+      (!guidedKind || linkedTool) &&
       (!task?.health || healthTasks.acknowledged)
       ? fileSlug
         ? preselected && [preselected]
@@ -110,10 +107,6 @@
       callers: matrix ? "several" : undefined,
     });
   }
-
-  $effect(() => {
-    if (linkedTool && options) options.scrollIntoView({ block: "start" });
-  });
 </script>
 
 {#snippet header(heading: string, description?: string, actions?: Snippet)}
@@ -191,30 +184,16 @@
   {#if linkedTool}
     {@render header(task.name, task.about)}
     <a class="back" href={taskHref(task.id, { personSegment: personSlug, fileSegment: fileSlug })}>{t.fewerOptions}</a>
-    {@render allOptions()}
+    <div class="linked-options">
+      {#key route}<AllOptions open scrollOnMount>{@render toolArea()}</AllOptions>{/key}
+    </div>
   {:else}
-    {@render guided(guidedKind, header, allOptions)}
+    {@render guided(guidedKind, header)}
   {/if}
 {:else}
   {@render header(task.name, task.about)}
   {@render toolArea()}
 {/if}
-
-{#snippet allOptions()}
-  {#key route}
-    <details
-      class="task-options"
-      bind:this={options}
-      open={linkedTool}
-      ontoggle={(event) => {
-        if (event.currentTarget.open) openedOptions = optionsContext;
-      }}
-    >
-      <summary class="sheet"><ChevronRight size={16} aria-hidden="true" />{t.allOptions}</summary>
-      {#if loadOptions}<div class="task-options-body">{@render toolArea()}</div>{/if}
-    </details>
-  {/key}
-{/snippet}
 
 <style>
   .task-parts ul {
@@ -248,30 +227,15 @@
   .task-tool {
     min-width: 0;
   }
-  .task-back,
-  .task-options summary {
+  .task-back {
     display: inline-flex;
     align-items: center;
     gap: 6px;
   }
-  .task-options {
+  .linked-options {
     margin-block-start: var(--sp-4);
   }
-  .task-options summary {
-    display: flex;
-    padding: var(--sp-2) var(--sp-3);
-    min-block-size: var(--touch-target);
-    cursor: pointer;
-    font-weight: 600;
-  }
-  .task-options[open] > summary :global(svg) {
-    transform: rotate(90deg);
-  }
-  .task-options-body {
-    padding-block-start: var(--sp-3);
-    min-width: 0;
-  }
-  .task-options-body :global(.sticky-actions.actionbar) {
+  .linked-options :global(.sticky-actions.actionbar) {
     margin-inline: calc(-1 * var(--page-outset));
     padding-inline: var(--page-outset);
     box-shadow: 0 -6px 20px rgb(17 26 46 / 0.07);

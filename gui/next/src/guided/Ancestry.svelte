@@ -6,6 +6,7 @@
   import type { Person } from "../library.ts";
   import { yDnaEligibility } from "../sample-sex.ts";
   import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
+  import { taskText } from "../tasks/text.ts";
   import { taskHref, toolTaskHref } from "../tasks/routes.ts";
   import { navigate } from "../router.ts";
   import { ancestrySource, isVcf, lineageOptions } from "./ancestry.ts";
@@ -15,6 +16,12 @@
   import AncestryEvidence from "./AncestryEvidence.svelte";
   import AncestryProportions from "./AncestryProportions.svelte";
   import type { TaskHeading } from "../tasks/guided-state.ts";
+  import type { Draft } from "../tools/schema.ts";
+  import AllOptions from "./AllOptions.svelte";
+  import GuidedOptionFields from "./GuidedOptionFields.svelte";
+  import GuidedRun from "./GuidedRun.svelte";
+  import { useGuidedOptions } from "./guided-options.svelte.ts";
+  import { ancestryControls } from "./guided-options.ts";
   import SourceField from "./SourceField.svelte";
   import { localPath, type Parameters } from "./operations.ts";
   import { resultFor, useSavedResults } from "./saved-results.svelte.ts";
@@ -55,10 +62,49 @@
     if (reference.trim()) value.ref = reference.trim();
     return value;
   });
-  const ancestryParams = $derived(params && source === "kit" && build ? { ...params, build } : params);
+  const optionGroups = [
+    { op: "lineage/y", slug: "y-haplogroup", label: "next.recipe.yAction" },
+    { op: "lineage/mt", slug: "mt-haplogroup", label: "next.data.run.lineage-mt-haplogroup.action" },
+    {
+      op: "ancestry/admixture",
+      slug: "ancestry-proportions",
+      label: "next.ui.guided.ancestryProportions.estimate-ancestry-proportions",
+    },
+    { op: "lineage/y-str", slug: "y-str", label: "next.ui.guided.ancestry.y-str-markers" },
+  ] as const;
+  type Analysis = (typeof optionGroups)[number]["op"];
+  let optionsOpen = $state(false);
+  let drafts = $state<Partial<Record<Analysis, Record<string, Draft>>>>({});
+  const activeGroups = $derived(
+    optionGroups.filter(({ op }) =>
+      op === "lineage/y-str" ? acceptsAlignment(input) : source !== "kit" || op === "ancestry/admixture"
+    )
+  );
+  let selectedAnalysis = $state<string>();
+  const activeAnalysis = $derived(activeGroups.find(({ op }) => op === selectedAnalysis) ?? activeGroups[0]);
+  const optionsByOp = new Map(
+    optionGroups.map(({ op, slug }) => [
+      op,
+      useGuidedOptions({
+        op,
+        slug,
+        enabled: () => optionsOpen && activeAnalysis?.op === op,
+        curated: () => ancestryControls(op, source === "kit"),
+        drafts: () => drafts[op] ?? {},
+      }),
+    ])
+  );
+  const lineageParams = $derived({
+    "lineage/y": optionsByOp.get("lineage/y")?.extend(params),
+    "lineage/mt": optionsByOp.get("lineage/mt")?.extend(params),
+  });
+  const ancestryParams = $derived(
+    optionsByOp.get("ancestry/admixture")?.extend(params && source === "kit" && build ? { ...params, build } : params)
+  );
+  const strParams = $derived(optionsByOp.get("lineage/y-str")?.extend(params));
   const ancestryRun = $derived(runs.get(runKey("ancestry/admixture", ancestryParams)));
   const completed = $derived(
-    [ancestryRun, ...lineageOptions.map((line) => runs.get(runKey(line.op, params)))]
+    [ancestryRun, ...lineageOptions.map((line) => runs.get(runKey(line.op, lineageParams[line.op])))]
       .map((run) => (run?.state === "submitted" && run.job?.status === "succeeded" ? run.id : ""))
       .join(",")
   );
@@ -74,7 +120,9 @@
   );
   const genomeIssue = $derived(genome && fileIssue(genome));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
-  const yBlocked = $derived(yDnaEligibility("lineage/y", assignment).blocked);
+  const yEligibility = $derived(yDnaEligibility("lineage/y", assignment, lineageParams["lineage/y"]?.force === true));
+  const yBlocked = $derived(yEligibility.blocked);
+  const strEligibility = $derived(yDnaEligibility("lineage/y-str", assignment, strParams?.force === true));
   const saved = $derived(resultFor(lookup, "ancestry/admixture"));
   const result = $derived(installed ? saved?.result : runResult(ancestryRun));
   const metrics = $derived(result?.metrics);
@@ -101,6 +149,8 @@
     input = path;
     reference = "";
     build = "";
+    drafts = {};
+    selectedAnalysis = undefined;
   }
 
   function chooseInput(path: string) {
@@ -185,20 +235,7 @@
     {/if}
   {/if}
 
-  {#key input}
-    <AncestryLineage {input} {installed} {lookup} {params} {runs} {yBlocked} {person} file={assignment} />
-    <AncestryProportions
-      kit={source === "kit"}
-      {lookup}
-      {saved}
-      {metrics}
-      details={result?.details}
-      params={ancestryParams}
-      {runs}
-    />
-  {/key}
-  <details class="guided-more guided-section">
-    <summary>{message("next.ui.guided.ancestry.more-options")}</summary>
+  <AllOptions bind:open={optionsOpen}>
     <div class="guided-fields">
       <label>
         {message("next.ui.guided.ancestry.reference-fasta")}
@@ -228,10 +265,72 @@
         </div>
       {/if}
       <p class="guided-note">
-        {message("next.ui.guided.ancestry.each-job-saves-to-a-new")}
+        {message("next.context.conversionDefault")}
       </p>
     </div>
-  </details>
+    <div class="guided-fields">
+      <label>
+        {taskText.chooseTool}
+        <select
+          value={activeAnalysis?.op}
+          onchange={(event) => {
+            selectedAnalysis = event.currentTarget.value;
+          }}
+        >
+          {#each activeGroups as { op, label } (op)}
+            <option value={op}>{message(label)}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+    {#if activeAnalysis}
+      {@const { op } = activeAnalysis}
+      {@const optionState = optionsByOp.get(op)}
+      {#if optionState}
+        <GuidedOptionFields
+          options={optionState}
+          drafts={drafts[op] ?? {}}
+          update={(name: string, value: Draft) => {
+            drafts[op] = { ...drafts[op], [name]: value };
+          }}
+        />
+        {#if op === "lineage/y-str"}
+          {#if strEligibility.blocked || strEligibility.warning}<p class="notice">
+              {strEligibility.blocked ?? strEligibility.warning}
+            </p>{/if}
+          <GuidedRun
+            {op}
+            params={strEligibility.blocked ? undefined : strParams}
+            {runs}
+            label={message("next.data.run.lineage-y-str.action")}
+          />
+        {/if}
+      {/if}
+    {/if}
+  </AllOptions>
+
+  {#key input}
+    <AncestryLineage
+      {input}
+      {installed}
+      {lookup}
+      paramsByOp={lineageParams}
+      {runs}
+      {yBlocked}
+      yWarning={yEligibility.warning}
+      {person}
+      file={assignment}
+    />
+    <AncestryProportions
+      kit={source === "kit"}
+      {lookup}
+      {saved}
+      {metrics}
+      details={result?.details}
+      params={ancestryParams}
+      {runs}
+    />
+  {/key}
   <section class="guided-section" aria-labelledby="guided-ancestry-more">
     <h2 id="guided-ancestry-more">
       {person
@@ -240,20 +339,14 @@
     </h2>
     <div class="sheet ancestry-next">
       {#if acceptsAlignment(input)}
-        {#if yBlocked}
+        {#if strEligibility.blocked}
           <p class="ancestry-unavailable">
             <span>
-              <strong>{message("next.ui.guided.ancestry.y-str-markers-unavailable")}</strong><small>{yBlocked}</small>
+              <strong>{message("next.ui.guided.ancestry.y-str-markers-unavailable")}</strong><small>
+                {strEligibility.blocked}
+              </small>
             </span>
           </p>
-        {:else}
-          <a href={toolLink("y-str")}>
-            <span>
-              <strong>{message("next.ui.guided.ancestry.y-str-markers")}</strong><small>
-                {message("next.ui.guided.ancestry.call-repeat-counts-from-aligned-reads")}
-              </small>
-            </span><ChevronRight size={16} aria-hidden="true" />
-          </a>
         {/if}
         <a href={toolLink("relatedness")}>
           <span>

@@ -136,13 +136,21 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     root.addHandler(tail)
     from wgsextract_cli.core.atomic_output import output_publication_scope
 
-    cancel = execution_context.current().cancel or _SignalCancelToken()
+    context = execution_context.current()
+    cancel = context.cancel or _SignalCancelToken()
     with (
         reserved as stdout,
         collecting(result, as_json=as_json),
         execution_context.bound(
             cancel=cancel,
-            process_scope=execution_context.current().process_scope or object(),
+            process_scope=context.process_scope or object(),
+            cli_run=True,
+            approved_online_only=context.approved_online_only
+            if context.server_job
+            else frozenset(
+                execution_context.online_only_key(path)
+                for path in getattr(args, "allow_online_only", ())
+            ),
         ),
         network_options(
             getattr(args, "network", None), getattr(args, "allow_large_download", False)

@@ -1295,7 +1295,7 @@
 "next.data.field.output-r2" = "Read-2-Ausgabe-FASTQ"  # i18n-source-hash:d3be1f9c
 "next.data.field.pacbio" = "PacBio-HiFi-Reads"  # i18n-source-hash:9f3558c7
 "next.data.field.paint" = "Chromosomen-Painting"  # i18n-source-hash:021785df
-"next.data.field.paint-help" = "Zusätzlich jeden Abschnitt jedes Chromosoms nach seiner wahrscheinlichen Herkunft färben, nach Kontinent. Eine BAM/CRAM- oder gVCF-Datei wird über ihr diploides FASTA gelesen, das bei Bedarf zuerst erstellt wird."  # i18n-source-hash:561ec619
+"next.data.field.paint-help" = "Zusätzlich jeden Abschnitt jedes Chromosoms nach seiner wahrscheinlichen Herkunft färben, nach Kontinent. Eine BAM/CRAM- oder gVCF-Datei wird über ihr diploides FASTA gelesen, das bei Bedarf zuerst erstellt wird. Eine BAM/CRAM-Datei mit zu geringer Tiefe für diploide Aufrufe wird direkt gelesen."  # i18n-source-hash:374f116a
 "next.data.field.pairs" = "GTEx-Gewebe für Paare"  # i18n-source-hash:b07f5f55
 "next.data.field.pairs-help" = "Die signifikanten GTEx-Paare dieses Gewebes statt der fein kartierten SuSiE-Daten verwenden."  # i18n-source-hash:5d7251c1
 "next.data.field.panel-audit-vcf-help" = "Ein lokales annotiertes VCF, gVCF oder BCF."  # i18n-source-hash:700713df
@@ -2344,6 +2344,23 @@
 "next.guided.convert.detail.same-aligned-reads-in-a-compact" = "Gleich ausgerichtetes Lesen in einem kompakten Format. Erforderlich ist die genaue Referenz zum Öffnen."  # i18n-source-hash:0795d93e
 "next.guided.convert.personTitle" = "%{kind} von %{person} konvertieren"  # i18n-source-hash:50f36268
 "next.guided.dna.personTitle" = "Microarray-Dateien für %{person}"  # i18n-source-hash:fb3ffadb
+"next.guided.hirisplex.action" = "CSV erstellen"  # i18n-source-hash:486ca011
+"next.guided.hirisplex.called" = "Bestimmt: %{called} von %{total}"  # i18n-source-hash:cc3f484a
+"next.guided.hirisplex.coverage" = "Markerabdeckung"  # i18n-source-hash:f011c0b3
+"next.guided.hirisplex.dfastaLimit" = "dFASTA-Dateien enthalten keine Sequenziertiefe. Beim MC1R-Insertionscode steht A für zwei Kopien und B für eine Kopie."  # i18n-source-hash:d37277a2
+"next.guided.hirisplex.disclosure" = "WGS Extract erstellt die Datei lokal und sendet sie nie. Laden Sie die CSV-Datei selbst auf hirisplex.erasmusmc.nl hoch, um den Rechner zu nutzen. Damit teilen Sie die Genotypen in der Datei mit Erasmus MC."  # i18n-source-hash:5ecbe335
+"next.guided.hirisplex.localOutput" = "Eine lokale CSV-Datei"  # i18n-source-hash:892ed9f3
+"next.guided.hirisplex.low" = "Geringe Abdeckung: %{count}"  # i18n-source-hash:fa263768
+"next.guided.hirisplex.minReads" = "Mindestzahl an Reads pro Marker"  # i18n-source-hash:a2c6a2bc
+"next.guided.hirisplex.minReadsHelp" = "Die Vorgabe ist 10. Mit 0 schalten Sie die Mindestgrenze aus."  # i18n-source-hash:38056ab1
+"next.guided.hirisplex.missing" = "Fehlend oder nicht verwendbar: %{count}"  # i18n-source-hash:d623586e
+"next.guided.hirisplex.noSource" = "Für diese Person ist keine unterstützte Datei verfügbar."  # i18n-source-hash:e7e4e5cb
+"next.guided.hirisplex.openCalculator" = "Rechner von Erasmus MC öffnen"  # i18n-source-hash:8e016c53
+"next.guided.hirisplex.predictions" = "Die Ergebnisse des Rechners sind Vorhersagen, keine Diagnosen. WGS Extract trifft keine Vorhersage."  # i18n-source-hash:dde9052e
+"next.guided.hirisplex.saved" = "Gespeicherter HIrisPlex-S-Export"  # i18n-source-hash:a0e035bd
+"next.guided.hirisplex.selectedSampleHistory" = "Wenn Sie eine VCF-Probe eingeben, finden Sie den Export unter Aufträge."  # i18n-source-hash:51c3335a
+"next.guided.hirisplex.sourceHint" = "Vollständiger Pfad zu einer BAM-, CRAM-, VCF-, BCF-, dFASTA- oder DNA-Testdatei"  # i18n-source-hash:1b20e6bb
+"next.guided.hirisplex.vcfLimit" = "Die Tiefe lässt sich nur prüfen, wenn sie aufgezeichnet wurde. Für einen gVCF-Referenzblock braucht der Export die Mindesttiefe im gesamten Block (MIN_DP), nicht die Tiefe an einer einzelnen Stelle."  # i18n-source-hash:d0a1971a
 "next.intake.addItems.one" = "%{count} Eintrag hinzufügen"  # i18n-source-hash:0b7e47f1
 "next.intake.addItems.other" = "%{count} Einträge hinzufügen"  # i18n-source-hash:a8c5a832
 "next.intake.addItemsFor" = "%{items} (%{people})"  # i18n-source-hash:e4762923
@@ -3732,6 +3749,7 @@
 "next.recipe.combineScores" = "Mehrere Scores kombinieren"  # i18n-source-hash:0720b1f4
 "next.recipe.compatibility" = "Eingabekompatibilität"  # i18n-source-hash:9d33343c
 "next.recipe.defaultReference" = "%{name} · Standard"  # i18n-source-hash:2769d78c
+"next.recipe.directPathOnly" = "Verwenden Sie den direkten Pfad zur Datei, ohne `..`."  # i18n-source-hash:25e527cb
 "next.recipe.fact.aligner" = "Alignierungsprogramm"  # i18n-source-hash:4a0642db
 "next.recipe.fact.annotations_applied" = "Angewandte Annotationen"  # i18n-source-hash:529c235b
 "next.recipe.fact.annotations_failed" = "Fehlgeschlagene Annotationen"  # i18n-source-hash:9f780e59
@@ -4816,6 +4834,8 @@
 "next.tasks.health.body" = "These tasks look for health-related findings and how genes may affect medicines. Results can be wrong or incomplete, and some can be upsetting. Talk to a doctor or genetic counsellor before acting on anything you find."  # i18n-ignore English until #2301 phase 3
 "next.tasks.health.once" = "You only need to confirm this once."  # i18n-ignore English until #2301 phase 3
 "next.tasks.health.title" = "Health tasks are for research, not diagnosis"  # i18n-ignore English until #2301 phase 3
+"next.tasks.hirisplex.about" = "Eine CSV-Datei für den Farbrechner von Erasmus MC erstellen."  # i18n-source-hash:f4372106
+"next.tasks.hirisplex.name" = "Augen-, Haar- und Hautfarbe (HIrisPlex-S)"  # i18n-source-hash:d04c6604
 "next.tasks.impute.about" = "Phase a VCF, or impute genotypes the sequencing didn’t read."  # i18n-ignore English until #2301 phase 3
 "next.tasks.impute.name" = "Fill in missing genotypes"  # i18n-ignore English until #2301 phase 3
 "next.tasks.intro" = "Everything WGS Extract can do, grouped by what you want to achieve. Search also finds Classic page names."  # i18n-ignore English until #2301 phase 3
@@ -4962,10 +4982,8 @@
 "next.ui.guided.ancestry.ancestry-and-lineage" = "Abstammung und Abstammungslinien"  # i18n-source-hash:fdc33f29
 "next.ui.guided.ancestry.ancestry-and-lineage-for-value1" = "Abstammung und Abstammung für %{value1}"  # i18n-source-hash:edb87104
 "next.ui.guided.ancestry.automatic-unless-specified" = "Automatisch, sofern nicht angegeben"  # i18n-source-hash:0a8fc764
-"next.ui.guided.ancestry.call-repeat-counts-from-aligned-reads" = "Rufwiederholung zählt von ausgerichteten lesungen auf dem y-chromosom."  # i18n-source-hash:5c16103d
 "next.ui.guided.ancestry.check-again" = "Nochmals prüfen"  # i18n-source-hash:e185048c
 "next.ui.guided.ancestry.compare-this-alignment-with-other-local" = "Vergleichen Sie diese Ausrichtung mit anderen lokalen Proben."  # i18n-source-hash:852960c2
-"next.ui.guided.ancestry.each-job-saves-to-a-new" = "Jeder Auftrag speichert in einem neuen Ergebnisordner neben der Quelldatei. Verwenden Sie Aufgaben, um einen anderen Speicherort zu wählen."  # i18n-source-hash:8f77118f
 "next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines" = "Finden Sie direkte väterliche und mütterliche Linien und sehen Sie, wie sich das Genom mit Referenzpopulationen vergleicht."  # i18n-source-hash:7adc3bea
 "next.ui.guided.ancestry.fix-the-genome" = "Fix das Genom"  # i18n-source-hash:bdc26162
 "next.ui.guided.ancestry.for" = "für"  # i18n-source-hash:43eef9a6
@@ -4975,7 +4993,6 @@
 "next.ui.guided.ancestry.lineage" = "Linie"  # i18n-source-hash:040af243
 "next.ui.guided.ancestry.lineage-ancestry-and-relatives" = "Abstammung, Abstammung und Verwandte"  # i18n-source-hash:abd6e015
 "next.ui.guided.ancestry.looking-for-saved-results-for-this" = "Auf der Suche nach gespeicherten Ergebnissen für diese Quelle..."  # i18n-source-hash:52e90cfd
-"next.ui.guided.ancestry.more-options" = "Mehr Optionen"  # i18n-source-hash:86c0a35e
 "next.ui.guided.ancestry.more-you-can-run" = "Mehr können Sie rennen"  # i18n-source-hash:5632d0d6
 "next.ui.guided.ancestry.more-you-can-run-for-value1" = "Mehr können Sie für %{value1} laufen"  # i18n-source-hash:f3213e9d
 "next.ui.guided.ancestry.mtdna-lineage" = "mtDNA-Linie"  # i18n-source-hash:2c9e3e61
@@ -5055,7 +5072,7 @@
 "next.ui.guided.conversionVerification.try-again" = "Erneut versuchen"  # i18n-source-hash:042c862e
 "next.ui.guided.conversionVerification.view-move-job" = "View Move Job"  # i18n-source-hash:ad10ec13
 "next.ui.guided.conversionVerification.view-verification-job" = "Überprüfungsauftrag"  # i18n-source-hash:2987f3a9
-"next.ui.guided.convert.absolute-path-to-a-bam-or" = "BAM- oder CRAM-Datei wählen"  # i18n-source-hash:a20dbb91
+"next.ui.guided.convert.absolute-path-to-a-bam-or" = "BAM-, CRAM- oder FASTQ-Datei wählen"  # i18n-source-hash:e33c915f
 "next.ui.guided.convert.advanced-formats" = "Fortgeschrittene Formate"  # i18n-source-hash:d21cd75c
 "next.ui.guided.convert.after-conversion" = "Nach Umwandlung"  # i18n-source-hash:d9265faa
 "next.ui.guided.convert.after-saving-verify-the-reads-only" = "Nach dem Speichern überprüfen Sie die Lesewerte. Nur dann können Sie das Original in den Wiederherstellungsordner verschieben."  # i18n-source-hash:d092e351
@@ -5076,7 +5093,6 @@
 "next.ui.guided.convert.instead" = "Stattdessen."  # i18n-source-hash:6568964b
 "next.ui.guided.convert.looking-for-a-saved-conversion" = "Auf der Suche nach einer gespeicherten Konvertierung..."  # i18n-source-hash:cd729767
 "next.ui.guided.convert.make-a-new-file-from-your" = "Erstellen Sie eine neue Datei aus Ihren Lesevorgängen in einem anderen Format. Konvertieren behält das Original."  # i18n-source-hash:7c6472ac
-"next.ui.guided.convert.more-options" = "Mehr Optionen"  # i18n-source-hash:86c0a35e
 "next.ui.guided.convert.need-a-vcf" = "Brauchen Sie ein VCF?"  # i18n-source-hash:b4f4ef58
 "next.ui.guided.convert.no-saved" = "Nicht eingespart"  # i18n-source-hash:22f8e017
 "next.ui.guided.convert.other-saved-formats" = "Andere gespeicherte Formate"  # i18n-source-hash:8cd7c100
@@ -5095,7 +5111,6 @@
 "next.ui.guided.convert.threads" = "Gewinde"  # i18n-source-hash:bb12e8aa
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "Unaligned BAM hält Lesegruppen, aber entfernt Ausrichtungen. Konvertieren verändert nicht den Genomaufbau. Um zu einem anderen Build zu wechseln, richten Sie stattdessen neu aus."  # i18n-source-hash:ced9e5d5
 "next.ui.guided.convert.use-the-server-s-reference" = "Standardreferenz verwenden"  # i18n-source-hash:d49a1e72
-"next.ui.guided.convert.value1-selected" = " · %{value1} selected"  # i18n-ignore
 "next.ui.guided.convert.view-saved-result" = "Gespeichertes Ergebnis ansehen"  # i18n-source-hash:e3ccace6
 "next.ui.guided.convert.what-changes-when-you-convert" = "Was ändert sich, wenn Sie konvertieren?"  # i18n-source-hash:89d63db9
 "next.ui.guided.convert.you-ll-have-both-files" = "Sie werden beide Dateien haben."  # i18n-source-hash:bc5f4808
@@ -5170,7 +5185,6 @@
 "next.ui.guided.dnaTest.microarray-targets-missing" = "Microarray-Zieldaten fehlen für mindestens einen Referenz-Build. Lokale Dateien verwalten unter"  # i18n-source-hash:cc0f03fc
 "next.ui.guided.dnaTest.minimum-depth" = "Mindesttiefe"  # i18n-source-hash:f7254513
 "next.ui.guided.dnaTest.minimum-genotype-quality" = "Mindestgenotypqualität"  # i18n-source-hash:4536933f
-"next.ui.guided.dnaTest.more-options" = "Mehr Optionen"  # i18n-source-hash:86c0a35e
 "next.ui.guided.dnaTest.no-ready-genome-file-is-assigned" = "Keine fertige Genomdatei wird dieser Person zugewiesen."  # i18n-source-hash:267f7e18
 "next.ui.guided.dnaTest.open-jobs" = "Offene Jobs"  # i18n-source-hash:46636a90
 "next.ui.guided.dnaTest.output-preview" = "Ausgabevorschau"  # i18n-source-hash:26e3c9dc

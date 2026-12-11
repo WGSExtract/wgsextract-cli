@@ -16,48 +16,63 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
 
-from .operations import RequestError
+from .operations import RequestError, reject_parent_components
 from .transport import Error
 
 QUERY = "online_only_digest"
-# Marks the folder or manifest that left a job's reference FASTA unconfirmed,
+# Marks the folder or manifest that left a job's reference data unconfirmed,
 # so approving the files never approves an unconfirmed reference unseen.
 UNCONFIRMED_REFERENCE = "reference-unconfirmed:"
 
 
-def reference_unconfirmed_message(path: Path) -> str:
+def reference_unconfirmed_message(path: Path, *, annotation: bool = False) -> str:
     """Why admission can't name the online-only reference files a job may
     use: ``path``, a folder it can't list or a manifest it can't read."""
+    if annotation:
+        return (
+            f"Could not inspect {path.name} to select an annotation table. "
+            "Set ann_vcf explicitly or make the annotation data available on this device."
+        )
     return (
-        f"{unconfirmed_message(path)}, so the reference FASTA this job uses, "
+        f"{unconfirmed_message(path)}, so the reference data this job uses, "
         "and whether it is online-only, can't be confirmed. Choose the "
-        "reference FASTA, or allow online-only files."
+        "reference explicitly, or allow online-only files."
     )
+
+
+def approval_path_key(path: Path) -> str:
+    """Use the worker's key, but never issue an approval for a parent path."""
+    key = execution_context.online_only_key(path)
+    reject_parent_components(key)
+    return key
 
 
 def approval_keys(
     files: Iterable[Path], unconfirmed_references: Iterable[Path] = ()
 ) -> frozenset[str]:
     """What approving ``files`` and ``unconfirmed_references`` approves:
-    each file's ``online_only_key`` and each reference's marker key."""
-    key = execution_context.online_only_key
+    each file's key and each reference's marker key."""
     return frozenset(
-        {key(path) for path in files}
-        | {UNCONFIRMED_REFERENCE + key(path) for path in unconfirmed_references}
+        {approval_path_key(path) for path in files}
+        | {
+            UNCONFIRMED_REFERENCE + approval_path_key(path)
+            for path in unconfirmed_references
+        }
     )
 
 
 def reference_names(unconfirmed_references: Iterable[Path]) -> list[str]:
     """The names a refusal or estimate shows for ``unconfirmed_references``:
     one per marker key ``approval_keys`` binds."""
-    key = execution_context.online_only_key
-    return list({key(path): path.name for path in unconfirmed_references}.values())
+    return list(
+        {approval_path_key(path): path.name for path in unconfirmed_references}.values()
+    )
 
 
 def online_only_digest(
@@ -81,13 +96,19 @@ class OnlineOnlyRefused(RequestError):
         unconfirmed_references: Sequence[Path] = (),
         *,
         changed: bool,
+        unconfirmed_annotations: Collection[Path] = (),
     ) -> None:
         names = ", ".join(path.name for path in files)
         references = tuple(dict.fromkeys(unconfirmed_references))
         message = " ".join(
             [
                 *([f"Make {names} available on this device first."] if files else []),
-                *map(reference_unconfirmed_message, references),
+                *(
+                    reference_unconfirmed_message(
+                        path, annotation=path in unconfirmed_annotations
+                    )
+                    for path in references
+                ),
             ]
         )
         if changed:
@@ -99,7 +120,7 @@ class OnlineOnlyRefused(RequestError):
             409, "file_online_only" if files else "reference_unconfirmed", message
         )
         self.files = [path.name for path in files]
-        # The folders or manifests that left a FASTA unconfirmed, so a client
+        # The folders or manifests that left reference data unconfirmed, so a client
         # shows what approving the digest also approves.
         self.references = reference_names(references)
         self.digest = online_only_digest(files, unconfirmed_references)
@@ -121,6 +142,7 @@ def require_online_only_approval(
     *,
     allow_online_only: bool,
     digest: str | None,
+    unconfirmed_annotations: Collection[Path] = (),
 ) -> frozenset[str]:
     """Refuse ``files`` and ``unconfirmed_references`` unless the request
     approved exactly this list; return the ``approval_keys`` it approved."""
@@ -134,4 +156,5 @@ def require_online_only_approval(
         files,
         unconfirmed_references,
         changed=allow_online_only and digest is not None,
+        unconfirmed_annotations=unconfirmed_annotations,
     )

@@ -35,8 +35,12 @@ from wgsextract_cli.core.errors import ArtifactProblem, CodedError
 from wgsextract_cli.core.genotype_qc import region_targets, warn_low_depth
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_access,
+)
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
 from wgsextract_cli.core.reference_resolver import (
     ReferenceLibrary,
@@ -622,12 +626,15 @@ def run_annotate(params: VcfAnnotateParams) -> None:
         ann_vcf = lib.ref_vcf_tab
         logging.info(f"Auto-resolved annotation file: {ann_vcf}")
 
+    require_annotation_access(ann_vcf)
     verify_paths_exist({"--input": input_file, "--ann-vcf": ann_vcf})
-    cols = params.cols or _annotation_columns(ann_vcf)
+    with reference_read(ann_vcf):
+        cols = params.cols or _annotation_columns(ann_vcf)
     current_result().add_input(ann_vcf, "annotation")
 
     input_vcf = ensure_vcf_prepared(input_file)
-    ann_vcf = ensure_vcf_prepared(ann_vcf)
+    with reference_read(ann_vcf):
+        ann_vcf = ensure_vcf_prepared(ann_vcf)
 
     logging.info(LOG_MESSAGES["vcf_annotating"].format(input=input_vcf, output=out_vcf))
     try:

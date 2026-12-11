@@ -32,6 +32,9 @@
   import type { DownloadConsent as Consent } from "./consent.ts";
   import { canRerun, canReviewDownload, needsPublicData } from "./recovery.ts";
   import ResultFiles from "./ResultFiles.svelte";
+  import HirisPlexCoverage from "../guided/HirisPlexCoverage.svelte";
+  import HirisPlexDisclosure from "../guided/HirisPlexDisclosure.svelte";
+  import { hirisplexOp } from "../guided/hirisplex-s.ts";
   import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
@@ -355,6 +358,10 @@
         {#if savedReader}<p>
             <a class="job-button" href={savedReader}>{message("next.ui.jobs.jobResult.open-saved-tool-result")}</a>
           </p>{/if}
+        {#if job.status === "succeeded" && job.op === hirisplexOp}
+          <HirisPlexCoverage result={job.result} />
+          <HirisPlexDisclosure />
+        {/if}
         <ResultFiles {job} {api} {demo} {openViewer} bind:source />
         {#if openViewer && job.status === "succeeded"}
           <ResultFindingTracks {job} open={openViewer} />

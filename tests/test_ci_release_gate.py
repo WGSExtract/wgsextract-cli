@@ -634,3 +634,63 @@ def test_publish_starts_the_app_release_watch() -> None:
     assert "actions: write" in watch
     assert "gh workflow run app_release_watch.yml" in watch
     assert "gh workflow run pages.yml" in watch
+
+
+def test_verify_skips_duplicate_full_pytest_before_preflight() -> None:
+    source = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    verify = source.split("\n  verify:\n", 1)[1].split("\n  tag:\n", 1)[0]
+    assert "pixi run lint" in verify
+    assert "pixi run typecheck" in verify
+    assert "pixi run package-smoke" in verify
+    assert "pixi run test " not in verify
+
+
+def test_unassigned_macos_job_retries_up_to_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = PreflightAPI(gate.LAB, {"conclusion": "failure"})
+    retries = 0
+
+    def request(endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        for attempt in range(1, gate.MAX_UNASSIGNED_MACOS_RETRIES + 2):
+            if f"/attempts/{attempt}/jobs?" in endpoint:
+                return {
+                    "total_count": 1,
+                    "jobs": [
+                        {
+                            "id": 200 + attempt,
+                            "labels": ["macos-26"],
+                            "runner_name": "",
+                            "steps": [],
+                            "conclusion": "cancelled",
+                        },
+                    ],
+                }
+        response = api.request(endpoint, payload)
+        if response.get("path", "").endswith(f"/{gate.LAB}"):
+            return {
+                **response,
+                "run_attempt": retries + 1,
+                "conclusion": "success"
+                if retries == gate.MAX_UNASSIGNED_MACOS_RETRIES
+                else "failure",
+            }
+        return response
+
+    def github(endpoint: str, payload: dict[str, Any] | None = None) -> str:
+        nonlocal retries
+        if "/actions/jobs/" in endpoint and endpoint.endswith("/rerun"):
+            retries += 1
+            return ""
+        assert "/check-runs/" in endpoint and endpoint.endswith("/annotations")
+        return (
+            '[{"annotation_level":"failure","message":'
+            '"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
+        )
+
+    monkeypatch.setattr(gate, "api", request)
+    monkeypatch.setattr(gate, "github", github)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    result = gate.preflight(REPO, TAG, SHA)
+    assert retries == gate.MAX_UNASSIGNED_MACOS_RETRIES
+    assert result.gui_run is not None

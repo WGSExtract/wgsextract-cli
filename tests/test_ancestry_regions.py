@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
+from contextvars import Context
 from pathlib import Path
 
 import jsonschema
@@ -31,14 +33,21 @@ def sample(tmp_path_factory):
     return build(tmp_path_factory.mktemp("regions"), TRUTH, sites_per_contig=1100)
 
 
+@pytest.fixture(scope="module")
+def _prebuilt_regions(sample):
+    staged = sample["reflib"].parent / "_regions_v1.npz"
+    sha = regions_file(sample, staged)
+    return staged, sha
+
+
 @pytest.fixture
-def regions(sample, monkeypatch):
+def regions(sample, _prebuilt_regions, monkeypatch):
     """The regional file installed beside the test reference, removed after."""
+    staged, sha = _prebuilt_regions
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
     dest = sample["reflib"] / "ancestry" / ancestry_reference.REGIONS_NAME
-    monkeypatch.setattr(
-        ancestry_reference, "REGIONS_SHA256", regions_file(sample, dest)
-    )
+    shutil.copyfile(staged, dest)
+    monkeypatch.setattr(ancestry_reference, "REGIONS_SHA256", sha)
     yield dest
     dest.unlink(missing_ok=True)
 
@@ -51,17 +60,23 @@ def no_regions(sample, monkeypatch):
     )
 
 
-def _run(fixture: dict, input: Path, **kwargs):
-    params = api.AncestryAdmixtureParams(
-        input=input,
-        ref=kwargs.pop("ref", fixture["fasta"]),
-        build=kwargs.pop("build", "hg38"),
-        bootstrap=kwargs.pop("bootstrap", 20),
-        threads=2,
-        outdir=kwargs.pop("outdir"),
-        **kwargs,
-    )
-    return api.ancestry.admixture(params, check=False)
+@pytest.fixture
+def run_admixture(packaged_templates: Context):
+    def invoke(fixture: dict, input: Path, **kwargs):
+        params = api.AncestryAdmixtureParams(
+            input=input,
+            ref=kwargs.pop("ref", fixture["fasta"]),
+            build=kwargs.pop("build", "hg38"),
+            bootstrap=kwargs.pop("bootstrap", 0),
+            threads=2,
+            outdir=kwargs.pop("outdir"),
+            **kwargs,
+        )
+        return packaged_templates.copy().run(
+            api.ancestry.admixture, params, check=False
+        )
+
+    return invoke
 
 
 def _rows(table: Path, view: str) -> dict[str, tuple[float, float, float, str]]:
@@ -79,9 +94,11 @@ def _rows(table: Path, view: str) -> dict[str, tuple[float, float, float, str]]:
 
 
 @needs_htslib
-def test_installed_regions_are_fitted_reported_and_carded(tmp_path, sample, regions):
+def test_installed_regions_are_fitted_reported_and_carded(
+    tmp_path, sample, regions, run_admixture
+):
     raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, outdir=tmp_path / "out")
+    result = run_admixture(sample, raw, bootstrap=20, outdir=tmp_path / "out")
     assert result.exit_code == 0, result.error
     table = tmp_path / "out" / "kit.ancestry.tsv"
     rows = _rows(table, "regions")
@@ -112,10 +129,10 @@ def test_installed_regions_are_fitted_reported_and_carded(tmp_path, sample, regi
 
 @needs_htslib
 def test_without_the_regional_file_the_run_has_k7_and_k12_only(
-    tmp_path, sample, no_regions
+    tmp_path, sample, no_regions, run_admixture
 ):
     raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, outdir=tmp_path / "out")
+    result = run_admixture(sample, raw, outdir=tmp_path / "out")
     assert result.exit_code == 0, result.error
     table = tmp_path / "out" / "kit.ancestry.tsv"
     assert not _rows(table, "regions")
@@ -127,25 +144,25 @@ def test_without_the_regional_file_the_run_has_k7_and_k12_only(
 
 @needs_htslib
 def test_regional_file_not_matching_its_pin_is_refused(
-    tmp_path, sample, regions, monkeypatch
+    tmp_path, sample, regions, monkeypatch, run_admixture
 ):
     monkeypatch.setattr(ancestry_reference, "REGIONS_SHA256", "0" * 64)
     raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, outdir=tmp_path / "out")
+    result = run_admixture(sample, raw, outdir=tmp_path / "out")
     assert result.exit_code != 0
     assert result.error and "regional ancestry reference" in result.error.message
 
 
 @needs_htslib
 def test_regional_file_built_for_another_base_is_skipped(
-    tmp_path, sample, regions, monkeypatch, caplog
+    tmp_path, sample, regions, monkeypatch, caplog, run_admixture
 ):
     other = dict(sample, sha256="f" * 64)
     monkeypatch.setattr(
         ancestry_reference, "REGIONS_SHA256", regions_file(other, regions)
     )
     raw = raw_23andme(sample, tmp_path / "kit.txt")
-    result = _run(sample, raw, outdir=tmp_path / "out")
+    result = run_admixture(sample, raw, outdir=tmp_path / "out")
     assert result.exit_code == 0, result.error
     assert not _rows(tmp_path / "out" / "kit.ancestry.tsv", "regions")
     assert "built for another version" in caplog.text
@@ -153,7 +170,7 @@ def test_regional_file_built_for_another_base_is_skipped(
 
 @needs_htslib
 def test_download_installs_both_files_and_a_failed_regional_download_is_not_fatal(
-    tmp_path, sample, monkeypatch
+    tmp_path, sample, monkeypatch, run_admixture
 ):
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
     staged = tmp_path / "staged" / ancestry_reference.REGIONS_NAME
@@ -187,8 +204,8 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     raw = raw_23andme(sample, tmp_path / "kit.txt")
 
     library = tmp_path / "library"
-    result = _run(sample, raw, ref=library, build=None, download=True,
-                  outdir=tmp_path / "out")  # fmt: skip
+    result = run_admixture(sample, raw, ref=library, build=None, download=True,
+                           outdir=tmp_path / "out")  # fmt: skip
     assert result.exit_code == 0, result.error
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert _rows(tmp_path / "out" / "kit.ancestry.tsv", "regions")
@@ -196,8 +213,8 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
     fetched.clear()
     serve_regions = False
     library = tmp_path / "library2"
-    result = _run(sample, raw, ref=library, build=None, download=True,
-                  outdir=tmp_path / "out2")  # fmt: skip
+    result = run_admixture(sample, raw, ref=library, build=None, download=True,
+                           outdir=tmp_path / "out2")  # fmt: skip
     assert result.exit_code == 0, result.error
     assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert not _rows(tmp_path / "out2" / "kit.ancestry.tsv", "regions")
@@ -224,7 +241,7 @@ def test_download_installs_both_files_and_a_failed_regional_download_is_not_fata
 
 @needs_htslib
 def test_a_file_with_its_own_sites_is_fitted_on_the_shared_ones(
-    tmp_path, sample, monkeypatch
+    tmp_path, sample, monkeypatch, run_admixture
 ):
     """From v2 the regional file holds only the sites it shares with the base
     reference and names them itself, so the fit intersects them with the
@@ -244,7 +261,7 @@ def test_a_file_with_its_own_sites_is_fitted_on_the_shared_ones(
     )
     try:
         raw = raw_23andme(sample, tmp_path / "kit.txt")
-        result = _run(sample, raw, outdir=tmp_path / "out")
+        result = run_admixture(sample, raw, outdir=tmp_path / "out")
         assert result.exit_code == 0, result.error
         table = tmp_path / "out" / "kit.ancestry.tsv"
         rows = _rows(table, "regions")
@@ -264,7 +281,7 @@ def test_a_file_with_its_own_sites_is_fitted_on_the_shared_ones(
 
 @needs_htslib
 def test_too_few_shared_sites_drops_the_regional_view_but_keeps_the_others(
-    tmp_path, sample, monkeypatch, caplog
+    tmp_path, sample, monkeypatch, caplog, run_admixture
 ):
     """A regional file sharing too little with the input is skipped rather than
     fitted on a handful of sites, and the K views still run."""
@@ -278,7 +295,7 @@ def test_too_few_shared_sites_drops_the_regional_view_but_keeps_the_others(
     )
     try:
         raw = raw_23andme(sample, tmp_path / "kit.txt")
-        result = _run(sample, raw, outdir=tmp_path / "out")
+        result = run_admixture(sample, raw, outdir=tmp_path / "out")
         assert result.exit_code == 0, result.error
         table = tmp_path / "out" / "kit.ancestry.tsv"
         assert _rows(table, "regions") == {}
@@ -309,12 +326,14 @@ def test_ref_status_lists_and_verifies_the_regional_file(sample, regions):
 
 
 @needs_htslib
-def test_personal_report_shows_the_regions_largest_first(tmp_path, sample, regions):
+def test_personal_report_shows_the_regions_largest_first(
+    tmp_path, sample, regions, run_admixture
+):
     folder = tmp_path / "genome"
     folder.mkdir()
     (folder / "genome-config.toml").write_text("", encoding="utf-8")
     bam = reads_bam(sample, folder / "s.bam", depth=10)
-    result = _run(sample, bam, outdir=None)
+    result = run_admixture(sample, bam, bootstrap=20, outdir=None)
     assert result.exit_code == 0, result.error
 
     report = api.report.build(api.ReportParams(workspace=folder))

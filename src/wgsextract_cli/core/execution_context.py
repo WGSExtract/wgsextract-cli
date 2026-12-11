@@ -20,12 +20,12 @@ import contextvars
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core._context_state import ConfigState, execution
 from wgsextract_cli.core.paths import (
     PathInput,
-    absolute_path,
     expand_path,
     is_cloud_offline_path,
 )
@@ -63,8 +63,8 @@ class ExecutionContext:
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False
-    # The online-only files this job's admission disclosed and the user
-    # approved (online_only_key()s): the only ones execution may read.
+    cli_run: bool = False
+    # Exact file approvals from server admission or the CLI's per-run flag.
     approved_online_only: frozenset[str] = frozenset()
     conversion_evidence: Mapping[str, Any] | None = None
 
@@ -78,18 +78,31 @@ def current() -> ExecutionContext:
 
 
 def online_only_key(path: PathInput) -> str:
-    """How ``approved_online_only`` names a file: absolute, case-folded where
-    the platform is, without resolving links (that would open the file)."""
-    return os.path.normcase(os.fspath(absolute_path(expand_path(path))))
+    """Name an approved file without resolving symlinks or collapsing ``..``.
+
+    Server admission rejects parent components, but the CLI may inspect local
+    paths that contain them. A path through a symlink and ``..`` may name a
+    different file from the flattened spelling, so lookups keep them distinct.
+    """
+    return os.path.normcase(os.fspath(Path(expand_path(path)).absolute()))
+
+
+def has_online_only_approval(path: PathInput) -> bool:
+    """Match CLI approvals only for paths without ambiguous parent components."""
+    context = current()
+    if context.cli_run and not context.server_job:
+        path = Path(path).absolute()
+        if ".." in path.parts:
+            # Discovery can see a candidate that admission never validated.
+            return False
+    return online_only_key(path) in context.approved_online_only
 
 
 def is_unapproved_online_only(path: PathInput) -> bool:
     """True when ``path`` is an online-only file that this operation's
     admission did not disclose and the user did not approve: reading it would
     download it. Reference discovery must skip such files."""
-    return is_cloud_offline_path(path) and (
-        online_only_key(path) not in current().approved_online_only
-    )
+    return is_cloud_offline_path(path) and not has_online_only_approval(path)
 
 
 @contextlib.contextmanager
