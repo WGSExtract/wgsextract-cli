@@ -2696,6 +2696,21 @@ test("#2204: About project repository link opens only after network consent and 
   assert.deepEqual(opened, [url]);
 });
 
+test("#2169: only the exact calculator URL can open in the system browser after consent", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const url = "https://hirisplex.erasmusmc.nl/";
+  const open = (target) => apiFetch(baseURL, "/api/docs/open", { body: { url: target } });
+  assert.equal((await open(url)).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  for (const invalid of [`${url}?sample=private`, `${url}#private`, `${url}upload`]) {
+    assert.equal((await open(invalid)).status, 400);
+  }
+  assert.deepEqual(opened, []);
+  assert.equal((await open(url)).status, 200);
+  assert.deepEqual(opened, [url]);
+});
+
 test("#2171: lineage YFull and HRAS links open only after consent and reject tampered URLs", async (t) => {
   const opened = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });

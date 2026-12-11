@@ -11,8 +11,13 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
-from wgsextract_cli.api._ref_genomes import RefIndexParams
-from wgsextract_cli.core import online_only, read_scope
+from wgsextract_cli.api._ref_genomes import (
+    RefDenseSaParams,
+    RefIndexParams,
+    RefVerifyParams,
+)
+from wgsextract_cli.api._specs.ref import RefGeneMapParams
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifact_facts import (
     index_paths,
@@ -22,14 +27,15 @@ from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
-from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
+    DISCLOSURE_PROBE,
     ReferenceProbe,
     ReferenceProbeLimit,
     is_fasta_path,
-    reference_dict_path,
+    online_only_fasta_candidates,
     reference_fasta_candidates,
     reference_files,
     reference_genomes_dir,
@@ -53,7 +59,6 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
-from .analysis_downloads import analysis_reference_files
 from .download_jobs import bind_destination, is_download
 from .operations import (
     Operation,
@@ -65,8 +70,6 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
-from .reference_checksum_paths import DISCLOSURE_PROBE, reference_checksum_paths
-from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
 # In precedence order: a trio's proband overrides its other inputs.
@@ -118,20 +121,6 @@ _NO_VCF_REFERENCE_OPERATIONS = frozenset(
 )
 
 
-def _online_only_fasta_candidates(
-    fasta: Path, *, include_gzi: bool = False
-) -> tuple[Path, ...]:
-    candidates = [
-        fasta,
-        Path(f"{fasta}.fai"),
-        Path(reference_dict_path(fasta)),
-        manifest_path(fasta),
-    ]
-    if include_gzi or fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
-        candidates.append(Path(f"{fasta}.gzi"))
-    return tuple(candidates)
-
-
 def _t2t_reference_files(
     specified: Path | None, guard: PathGuard | None
 ) -> tuple[Path, ...]:
@@ -145,7 +134,7 @@ def _t2t_reference_files(
     )
     if fasta is None:
         return ()
-    return (*_online_only_fasta_candidates(fasta), *reference_files(fasta)[1:])
+    return (*online_only_fasta_candidates(fasta), *reference_files(fasta)[1:])
 
 
 # Operations that align to their --ref FASTA, reading its aligner indexes.
@@ -214,7 +203,7 @@ def _online_only_reference_files(
         path
         for fasta in fastas
         if fasta
-        for path in _online_only_fasta_candidates(Path(fasta), include_gzi=include_gzi)
+        for path in online_only_fasta_candidates(Path(fasta), include_gzi=include_gzi)
     )
     return tuple(
         path
@@ -365,11 +354,20 @@ def online_only_input_entries(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard | None,
+    *,
+    references_only: bool = False,
 ) -> OnlineOnlyInputs:
-    """Find the online-only inputs, sidecars, and metadata-resolved
-    reference dependencies of a submission."""
+    """Find online-only inputs, sidecars, and metadata-resolved references.
+
+    The CLI asks for approval of guarded reads only: reference files and
+    dFASTA indexes, not the sample inputs themselves. Local input headers can
+    still identify those files.
+    """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
     if op_name == "vcf/annotate" and values.get("ann_vcf"):
+        skipped.add("ref")
+    if references_only and isinstance(params, RefGeneMapParams):
+        # --ref locates the library. Checksum discovery below handles installs.
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):
@@ -383,20 +381,32 @@ def online_only_input_entries(
     # Every one is bound to the approval, not just the first.
     unconfirmed_references: dict[Path, None] = {}
     unconfirmed_annotations: dict[Path, None] = {}
+    path_key = (
+        execution_context.online_only_key
+        if references_only
+        else online_only_approval.approval_path_key
+    )
 
     def is_disclosable(candidate: Path) -> bool:
-        return (guard is None or guard.allows(candidate)) and is_cloud_offline_path(
-            candidate
-        )
+        return read_scope.may_follow(candidate) and is_cloud_offline_path(candidate)
 
     def record(field_name: str, candidate: Path) -> None:
-        key = online_only_approval.approval_path_key(candidate)
-        if key not in seen and is_disclosable(candidate):
+        if references_only:
+            candidate = candidate.absolute()
+        key = path_key(candidate)
+        if key in seen or not read_scope.may_follow(candidate):
+            return
+        is_online_only = (
+            online_only.cli_reference_is_online_only
+            if references_only
+            else is_cloud_offline_path
+        )
+        if is_online_only(candidate):
             seen.add(key)
             found.append((field_name, candidate))
 
     def record_unconfirmed_annotation(path: Path) -> None:
-        online_only_approval.approval_path_key(path)
+        path_key(path)
         unconfirmed_annotations.setdefault(path)
 
     dfasta_fields = _DFASTA_INPUT_FIELDS.get(op_name, ())
@@ -405,7 +415,10 @@ def online_only_input_entries(
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
         # BGZF data can have any suffix; the reader checks gzip magic bytes.
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
-        source_online_only = online_only_approval.approval_path_key(path) in seen
+        # CLI admission doesn't record the sample, even if it's online-only.
+        source_online_only = (
+            is_disclosable(path) if references_only else path_key(path) in seen
+        )
         # A header can identify a microarray reference dependency even when
         # there are no new online-only indexes to disclose.
         identified = is_dfasta_path(path) or (
@@ -413,9 +426,7 @@ def online_only_input_entries(
             and (
                 op_name == "microarray"
                 or any(
-                    online_only_approval.approval_path_key(idx) not in seen
-                    and is_disclosable(idx)
-                    for idx in indexes
+                    path_key(idx) not in seen and is_disclosable(idx) for idx in indexes
                 )
             )
             and _has_local_dfasta_header(path)
@@ -445,7 +456,27 @@ def online_only_input_entries(
             for path in paths:
                 if not isinstance(path, Path):
                     continue
-                record(field.name, path)
+                if references_only:
+                    path = Path(expand_path(path))
+                if field.name == "ref" and isinstance(params, RefDenseSaParams):
+                    from wgsextract_cli.commands.ref.dense_sa import (
+                        reference_read_paths,
+                    )
+
+                    for candidate in reference_read_paths(params, path):
+                        record(field.name, candidate)
+                    continue
+                reference_argument = field.name in {"ref", "input_ref"}
+                if not references_only or reference_argument:
+                    record(field.name, path)
+                if (
+                    references_only
+                    and reference_argument
+                    and isinstance(params, RefIndexParams)
+                ):
+                    # Indexing reads the FASTA and its receipt, not the old indexes.
+                    record(field.name, manifest_path(path))
+                    continue
                 from_dfasta = op_name == "raw/from-fasta" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
                 # checking for a dFASTA header.
@@ -488,11 +519,13 @@ def online_only_input_entries(
                     and read_scope.may_follow(path)
                 ):
                     specified = getattr(params, "ref", None)
+                    if references_only and isinstance(specified, Path):
+                        specified = Path(expand_path(specified))
                     selection = _dfasta_worker_reference(op_name, specified, path)
                     if selection.unconfirmed is not None:
                         unconfirmed_references.setdefault(selection.unconfirmed)
                     if selection.fasta is not None:
-                        for candidate in _online_only_fasta_candidates(
+                        for candidate in online_only_fasta_candidates(
                             selection.fasta, include_gzi=True
                         ):
                             record("ref", candidate)
@@ -524,22 +557,25 @@ def online_only_input_entries(
                 else:
                     kind = None
                 if kind is not None:
-                    for idx in index_paths(path, kind):
-                        record(field.name, Path(idx))
-                    if (guard is None or guard.allows(path)) and path.is_file():
+                    if not references_only or reference_argument:
+                        for idx in index_paths(path, kind):
+                            record(field.name, Path(idx))
+                    if read_scope.may_follow(path) and path.is_file():
                         (
                             online_only_genomic
                             if is_cloud_offline_path(path)
                             else genomic_inputs
                         ).append((path, kind))
-                elif is_fasta_path(path):
+                elif (not references_only or reference_argument) and is_fasta_path(
+                    path
+                ):
                     # An explicitly supplied FASTA can be BGZF without a gzip suffix.
-                    sidecars = _online_only_fasta_candidates(path, include_gzi=True)[1:]
+                    sidecars = online_only_fasta_candidates(path, include_gzi=True)[1:]
                     if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
                         record(field.name, sidecar)
-                else:
+                elif not references_only:
                     if not check_dfasta and record_dfasta_indexes(field.name, path):
                         continue
                     if path.name.casefold().endswith(
@@ -548,14 +584,30 @@ def online_only_input_entries(
                         for ext in (".tbi", ".csi"):
                             record(field.name, Path(f"{path}{ext}"))
 
-        for _, candidate in analysis_reference_files(params):
-            record("ref", candidate)
+        if references_only and isinstance(params, RefVerifyParams) and params.ref:
+            folder = Path(expand_path(params.ref))
+            if read_scope.may_follow(folder) and folder.is_dir():
+                selection = _disclosed_reference(folder, "", "", None)
+                if selection.fasta is not None:
+                    for candidate in online_only_fasta_candidates(selection.fasta):
+                        record("ref", candidate)
+                if selection.unconfirmed is not None:
+                    unconfirmed_references.setdefault(selection.unconfirmed)
 
-        with online_only.local_reads_only():
-            for field_name, candidate in reference_checksum_paths(
-                params, report_unconfirmed=record_unconfirmed_annotation
-            ):
-                record(field_name, candidate)
+        # Plain info still checks its FASTA below, but it does not read
+        # analysis resources or the assets handled by checksum discovery.
+        if op_name != "info":
+            from .analysis_downloads import analysis_reference_files
+            from .reference_checksum_paths import reference_checksum_paths
+
+            for _, candidate in analysis_reference_files(params):
+                record("ref", candidate)
+
+            with online_only.local_reads_only():
+                for field_name, candidate in reference_checksum_paths(
+                    params, report_unconfirmed=record_unconfirmed_annotation
+                ):
+                    record(field_name, candidate)
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (
@@ -564,9 +616,11 @@ def online_only_input_entries(
             and (genomic_inputs or online_only_genomic)
         ):
             specified = getattr(params, ref_field, None)
+            if references_only and isinstance(specified, Path):
+                specified = Path(expand_path(specified))
             if specified is None or (
                 isinstance(specified, Path)
-                and (guard is None or guard.allows(specified))
+                and read_scope.may_follow(specified)
                 and specified.is_dir()
             ):
                 if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:
@@ -596,7 +650,7 @@ def online_only_input_entries(
                         alignment=alignment,
                     ):
                         if selection.fasta is not None:
-                            for candidate in _online_only_fasta_candidates(
+                            for candidate in online_only_fasta_candidates(
                                 selection.fasta
                             ):
                                 record(ref_field, candidate)
@@ -719,6 +773,8 @@ def prepare_submission(
     allow_online_only: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
+    from .repair_hints import safe_ref_index_destination
+
     original = params_from_json(op, raw)
     if guard is not None:
         guard.check_request(original)

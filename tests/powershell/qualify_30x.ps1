@@ -1,7 +1,8 @@
 #requires -Version 7.2
 param(
     [string]$Helpers, [string]$Root,
-    [ValidateSet('', 'throw-exited', 'null-exited', 'throw-live', 'null-live')][string]$UnavailableStartTime = ''
+    [ValidateSet('', 'throw-exited', 'null-exited', 'throw-live', 'null-live')][string]$UnavailableStartTime = '',
+    [string]$ChildPython = ''
 )
 $ErrorActionPreference = 'Stop'
 $Evidence = Join-Path $Root 'evidence'
@@ -13,17 +14,40 @@ New-Item -ItemType Directory -Force $Evidence | Out-Null
 function Get-CimInstance {
     param($ClassName, $Property)
     if ($ClassName -eq 'Win32_Process') {
-        Get-Process | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={if ($WorkingSetOverride) { $WorkingSetOverride } else { $_.WorkingSet64 }}}
+        $Target = if ($Process) { Get-Process -Id $Process.Id -ErrorAction SilentlyContinue } else { @() }
+        $Target | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={if ($WorkingSetOverride) { $WorkingSetOverride } else { $_.WorkingSet64 }}}
     } else {
         [pscustomobject]@{ TotalVisibleMemorySize = 64MB; FreePhysicalMemory = 60MB }
     }
 }
 $Pwsh = (Get-Process -Id $PID).Path
+function Get-ChildCommand([string]$PythonCode, [string]$PwshCode) {
+    if ($ChildPython) { return @($ChildPython, '-c', $PythonCode) }
+    return @($Pwsh, '-NoProfile', '-Command', $PwshCode)
+}
 if ($UnavailableStartTime) {
     # Force the OS-property race without replacing the real child process or pipes.
     $ReadyPath = Join-Path $Root 'child-ready'
-    $Child = Join-Path $Root 'metadata-child.ps1'
-    @'
+    if ($ChildPython) {
+        $Child = Join-Path $Root 'metadata-child.py'
+        @'
+import pathlib, sys, time
+pathlib.Path(sys.argv[1]).write_text('ready', encoding='utf-8')
+mode = sys.argv[2]
+if mode == 'stdout':
+    print('captured stdout', flush=True)
+    print('captured stderr', file=sys.stderr, flush=True)
+elif mode == 'failure':
+    print('fast failure', file=sys.stderr, flush=True)
+    sys.exit(7)
+elif mode == 'live':
+    print('still running', file=sys.stderr, flush=True)
+    time.sleep(10)
+'@ | Set-Content $Child
+        $MetaPrefix = @($ChildPython, '-u', $Child)
+    } else {
+        $Child = Join-Path $Root 'metadata-child.ps1'
+        @'
 param([string]$ReadyPath, [string]$Mode)
 [IO.File]::WriteAllText($ReadyPath, 'ready')
 switch ($Mode) {
@@ -32,6 +56,8 @@ switch ($Mode) {
     'live' { [Console]::Error.WriteLine('still running'); Start-Sleep -Seconds 10 }
 }
 '@ | Set-Content $Child
+        $MetaPrefix = @($Pwsh, '-NoProfile', '-File', $Child)
+    }
     $script:ChildProcessId = $null
     Update-TypeData -TypeName System.Diagnostics.Process -MemberType ScriptProperty -MemberName StartTime -Value {
         if ($null -eq $script:ChildProcessId) { $script:ChildProcessId = $this.Id }
@@ -39,7 +65,7 @@ switch ($Mode) {
             if ($UnavailableStartTime.EndsWith('exited')) {
                 $this.WaitForExit()
             } else {
-                # Exclude PowerShell startup from the exit-notification grace period.
+                # Exclude child startup from the exit-notification grace period.
                 $Startup = [Diagnostics.Stopwatch]::StartNew()
                 while (-not (Test-Path -LiteralPath $ReadyPath)) {
                     if ($Startup.Elapsed.TotalSeconds -gt 30) { throw 'Child readiness timed out' }
@@ -51,14 +77,14 @@ switch ($Mode) {
         return $null
     } -Force
     try {
-        Invoke-Step 'fast_stdout' @($Pwsh, '-NoProfile', '-File', $Child, $ReadyPath, 'stdout')
+        Invoke-Step 'fast_stdout' ($MetaPrefix + @($ReadyPath, 'stdout'))
         Remove-Item -LiteralPath $ReadyPath
         $script:ChildProcessId = $null
-        Invoke-Step 'fast_empty' @($Pwsh, '-NoProfile', '-File', $Child, $ReadyPath, 'empty')
+        Invoke-Step 'fast_empty' ($MetaPrefix + @($ReadyPath, 'empty'))
         Remove-Item -LiteralPath $ReadyPath
         $script:ChildProcessId = $null
         try {
-            Invoke-Step 'fast_failure' @($Pwsh, '-NoProfile', '-File', $Child, $ReadyPath, 'failure')
+            Invoke-Step 'fast_failure' ($MetaPrefix + @($ReadyPath, 'failure'))
             throw 'Nonzero exit was accepted'
         } catch {
             if ($_ -notmatch 'exited 7') { throw }
@@ -67,7 +93,7 @@ switch ($Mode) {
             Remove-Item -LiteralPath $ReadyPath
             $script:ChildProcessId = $null
             try {
-                Invoke-Step 'live_metadata_failure' @($Pwsh, '-NoProfile', '-File', $Child, $ReadyPath, 'live')
+                Invoke-Step 'live_metadata_failure' ($MetaPrefix + @($ReadyPath, 'live'))
                 throw 'Missing start time for a live process was accepted'
             } catch {
                 if ($_ -notmatch 'start time is unavailable') { throw }
@@ -79,42 +105,52 @@ switch ($Mode) {
     return
 }
 $Output = Join-Path $Root "space & apostrophe's.bam"
-$Code = '[IO.File]::WriteAllText($args[0], "public fixture"); [Console]::WriteLine($args[1])'
-$Child = Join-Path $Root 'child.ps1'
-$Code | Set-Content $Child
-Invoke-Step 'success' @($Pwsh, '-NoProfile', '-File', $Child, $Output, 'literal & "quotes"') @($Output)
+if ($ChildPython) {
+    $Child = Join-Path $Root 'child.py'
+    @'
+import pathlib, sys
+pathlib.Path(sys.argv[1]).write_text('public fixture', encoding='utf-8')
+print(sys.argv[2])
+'@ | Set-Content $Child
+    Invoke-Step 'success' @($ChildPython, $Child, $Output, 'literal & "quotes"') @($Output)
+} else {
+    $Code = '[IO.File]::WriteAllText($args[0], "public fixture"); [Console]::WriteLine($args[1])'
+    $Child = Join-Path $Root 'child.ps1'
+    $Code | Set-Content $Child
+    Invoke-Step 'success' @($Pwsh, '-NoProfile', '-File', $Child, $Output, 'literal & "quotes"') @($Output)
+}
 if ((Get-Content (Join-Path $Evidence 'attempts/success/0001/stdout.log') -Raw).Trim() -ne 'literal & "quotes"') {
     throw 'Argument quoting changed'
 }
 Push-Location $Root
 try {
-    Invoke-Step 'working_directory' @($Pwsh, '-NoProfile', '-Command', '[Console]::WriteLine([Environment]::CurrentDirectory)')
+    Invoke-Step 'working_directory' (Get-ChildCommand 'import os; print(os.getcwd())' '[Console]::WriteLine([Environment]::CurrentDirectory)')
 } finally { Pop-Location }
 if ((Get-Content (Join-Path $Evidence 'attempts/working_directory/0001/stdout.log') -Raw).Trim() -ne $Root) {
     throw 'Child did not run in the selected PowerShell location'
 }
 $WorkingSetOverride = 3GB
 try {
-    Invoke-Step 'retry' @($Pwsh, '-NoProfile', '-Command', 'Write-Output "first failure"; Start-Sleep -Milliseconds 100; exit 8')
+    Invoke-Step 'retry' (Get-ChildCommand 'import sys, time; print("first failure", flush=True); time.sleep(0.1); sys.exit(8)' 'Write-Output "first failure"; Start-Sleep -Milliseconds 100; exit 8')
     throw 'Failed retry was accepted'
 } catch {
     if ($_ -notmatch 'exited 8') { throw }
 }
 $WorkingSetOverride = 1GB
-Invoke-Step 'retry' @($Pwsh, '-NoProfile', '-Command', 'Write-Output "second success"')
+Invoke-Step 'retry' (Get-ChildCommand 'print("second success")' 'Write-Output "second success"')
 $WorkingSetOverride = $null
 $Original = Get-Content (Join-Path $Evidence 'success.step.json') -Raw
-Invoke-Step 'success' @($Pwsh, '-NoProfile', '-Command', 'exit 9') @($Output)
+Invoke-Step 'success' (Get-ChildCommand 'import sys; sys.exit(9)' 'exit 9') @($Output)
 if ((Get-Content (Join-Path $Evidence 'success.step.json') -Raw) -ne $Original) { throw 'Completed step reran' }
 try {
-    Invoke-Step 'failure' @($Pwsh, '-NoProfile', '-Command', 'exit 7')
+    Invoke-Step 'failure' (Get-ChildCommand 'import sys; sys.exit(7)' 'exit 7')
     throw 'Nonzero exit was accepted'
 } catch {
     if ($_ -notmatch 'exited 7') { throw }
 }
-Invoke-Step 'forced_missing_input' @($Pwsh, '-NoProfile', '-Command', '[Console]::Error.WriteLine("deliberately-missing.bam"); exit 3') -ExpectedFailure
-Invoke-Step 'vcf_stats' @($Pwsh, '-NoProfile', '-Command', 'Write-Output "SN`t0`tnumber of records:`t42"') -CountKind vcf
-Invoke-Step 'bam_records' @($Pwsh, '-NoProfile', '-Command', 'Write-Output "chr22`t50000`t10`t2"; Write-Output "*`t0`t0`t9"') -CountKind bam
+Invoke-Step 'forced_missing_input' (Get-ChildCommand 'import sys; print("deliberately-missing.bam", file=sys.stderr); sys.exit(3)' '[Console]::Error.WriteLine("deliberately-missing.bam"); exit 3') -ExpectedFailure
+Invoke-Step 'vcf_stats' (Get-ChildCommand 'print("SN\t0\tnumber of records:\t42")' 'Write-Output "SN`t0`tnumber of records:`t42"') -CountKind vcf
+Invoke-Step 'bam_records' (Get-ChildCommand 'print("chr22\t50000\t10\t2"); print("*\t0\t0\t9")' 'Write-Output "chr22`t50000`t10`t2"; Write-Output "*`t0`t0`t9"') -CountKind bam
 [IO.File]::WriteAllText($Output, 'changed')
 try {
     [void](Test-Complete 'success')

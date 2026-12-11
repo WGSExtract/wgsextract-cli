@@ -17,7 +17,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TextIO, cast
+from typing import TextIO
 
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.paths import append_suffix
@@ -38,6 +38,7 @@ from wgsextract_cli.core.ybrowse import (
     file_sha256,
     installed_snapshot,
     publish,
+    read_snapshot_manifest,
     require_allowed_paths,
     resource_hashes,
     resource_paths,
@@ -420,8 +421,8 @@ def derive(
         return publish(root, stage, resource, version, keep=_valid)
 
 
-def _validate(directory: Path) -> dict[str, object]:
-    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+def _validate(directory: Path, *, guard_reads: bool = False) -> dict[str, object]:
+    manifest = read_snapshot_manifest(directory, guard_reads=guard_reads)
     counts = manifest["counts"]
     if (
         manifest["schema"] != 1
@@ -444,7 +445,7 @@ def _validate(directory: Path) -> dict[str, object]:
         for name in RESOURCE_FILES
     ):
         raise ValueError("resource checksum mismatch")
-    return cast(dict[str, object], manifest)
+    return manifest
 
 
 def _valid(directory: Path) -> bool:
@@ -455,7 +456,9 @@ def _valid(directory: Path) -> bool:
     return True
 
 
-def installed_grch37(library: Path) -> tuple[Path, dict[str, object]]:
+def installed_grch37(
+    library: Path, *, guard_reads: bool = False
+) -> tuple[Path, dict[str, object]]:
     """The derived GRCh37 resource, verified and still matching the installed
     GRCh38 snapshot it was lifted from."""
     install = (
@@ -463,18 +466,21 @@ def installed_grch37(library: Path) -> tuple[Path, dict[str, object]]:
         f"(fetches Ensembl's pinned GRCh38->GRCh37 chain, {CHAIN_NAME}), or give "
         "a chain with --chain PATH."
     )
-    version = current_version(library / "ybrowse" / "hg19")
+    version = current_version(library / "ybrowse" / "hg19", guard_reads=guard_reads)
     if version is None:
         raise WGSExtractError(f"No GRCh37 yBrowse resource. {install}")
     directory = library / "ybrowse" / "hg19" / version
     require_allowed_paths(resource_paths(directory))
     try:
-        manifest = _validate(directory)
+        manifest = _validate(directory, guard_reads=guard_reads)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise WGSExtractError(
             f"Invalid GRCh37 yBrowse resource in {directory}: {exc}. {install}"
         ) from exc
-    if current_version(library / "ybrowse" / "hg38") != manifest["source_sha256"]:
+    if (
+        current_version(library / "ybrowse" / "hg38", guard_reads=guard_reads)
+        != manifest["source_sha256"]
+    ):
         raise WGSExtractError(
             "The GRCh37 yBrowse resource was lifted from a GRCh38 snapshot that is "
             f"no longer installed. {install}"

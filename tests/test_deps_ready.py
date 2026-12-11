@@ -43,7 +43,9 @@ def ready(capsys, *command: str) -> tuple[int, dict]:
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
-    return code, json.loads(capsys.readouterr().out)["details"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["details"] is not None, result["error"]
+    return code, result["details"]
 
 
 def item(details: dict, kind: str, name: str | None = None) -> dict:

@@ -32,7 +32,11 @@ from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.online_only import local_reads_only, reference_read
+from wgsextract_cli.core.online_only import (
+    indexed_fasta_read,
+    local_reads_only,
+    reference_read,
+)
 from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -494,6 +498,56 @@ def test_approved_reference_read_can_materialize_inside_unapproved_guard(
             with local_reads_only(), pytest.raises(dataless_io.OnlineOnlyError):
                 with reference_read(cloud):
                     cloud.read_bytes()
+    assert mac_thread_io_policy.current() == 2
+
+
+@pytest.mark.parametrize("suffix", [".fai", ".gzi"])
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "unapproved"])
+def test_indexed_fasta_read_materializes_only_approved_indexes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    suffix: str,
+    approved: bool,
+) -> None:
+    fasta = tmp_path / "reference.fa.gz"
+    fasta.write_bytes(b"reference")
+    index = Path(f"{fasta}{suffix}")
+    index.write_bytes(b"index")
+    _patch_macos_stat_flags(monkeypatch, {index: _SF_DATALESS})
+    original = Path.open
+    materialized = False
+
+    class DatalessIndex(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            nonlocal materialized
+            if mac_thread_io_policy.current() == 1:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(index))
+            materialized = True
+            return super().read(size)
+
+    def cloud_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == index and not materialized:
+            return DatalessIndex(b"index")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", cloud_open)
+    approvals = frozenset(
+        {execution_context.online_only_key(index)} if approved else ()
+    )
+    with execution_context.bound(cli_run=True, approved_online_only=approvals):
+        if approved:
+            with indexed_fasta_read(fasta):
+                assert mac_thread_io_policy.current() == 1
+                assert fasta.read_bytes() == b"reference"
+                assert index.read_bytes() == b"index"
+        else:
+            with (
+                pytest.raises(dataless_io.OnlineOnlyError, match=index.name),
+                indexed_fasta_read(fasta),
+            ):
+                pytest.fail("Entered the combined read with an unapproved index")
+    assert materialized is approved
     assert mac_thread_io_policy.current() == 2
 
 

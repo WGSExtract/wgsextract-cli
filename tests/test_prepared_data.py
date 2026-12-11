@@ -9,13 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from tests import htslib_helpers
+from tests import htslib_helpers, sex_fixtures
 from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
-from tests.prepared_data import prepared_files, sparse_truncate
+from tests.prepared_data import cacheable_tool, prepared_files, sparse_truncate
+from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_bwa_mem2 import _prepared_genome
 from tests.test_native_aligners import _copy_reference_index, _prepared_short_reads
 from wgsextract_cli.core import bwa_mem2, dependencies
 from wgsextract_cli.core.alignment import bwa_index
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.utils import run_command
 
@@ -199,6 +201,61 @@ def test_761_fixture_tools_accept_pixi_wrapper_commands(tmp_path, monkeypatch):
     assert (
         run_command([command, "view", bam, "chr1"], capture_output=True).stdout.rstrip()
         == row
+    )
+
+
+@needs_htslib
+def test_2297_sex_fixtures_accept_wrapper_tool_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_samtools = get_tool_path("samtools")
+    assert real_samtools is not None
+    if cacheable_tool(real_samtools):
+        wrapper_args = [
+            sys.executable,
+            "-c",
+            "import subprocess, sys; raise SystemExit(subprocess.call(sys.argv[1:]))",
+            real_samtools,
+        ]
+        command = (
+            subprocess.list2cmdline(wrapper_args)
+            if os.name == "nt"
+            else shlex.join(wrapper_args)
+        )
+    else:
+        command = real_samtools
+    assert not cacheable_tool(command)
+    # OS boundary: dependency discovery can return a launch command, not a file.
+    monkeypatch.setattr(sex_fixtures, "get_tool_path", lambda _name: command)
+
+    bam = distributed_alignment(
+        tmp_path / "wrapped.bam", x_depth=1, y_depth=1, auto_depth=1
+    )
+    assert Path(bam).is_file() and Path(f"{bam}.bai").is_file()
+    assert (
+        int(
+            run_command(
+                [command, "view", "-c", bam], capture_output=True
+            ).stdout.strip()
+        )
+        > 0
+    )
+
+    cram = low_pass_alignment(
+        tmp_path / "wrapped.cram",
+        x_spacing=10_000_000,
+        y_spacing=10_000_000,
+        auto_spacing=10_000_000,
+        cram=True,
+    )
+    assert Path(cram).is_file() and Path(f"{cram}.crai").is_file()
+    assert (
+        int(
+            run_command(
+                [command, "view", "-c", cram], capture_output=True
+            ).stdout.strip()
+        )
+        > 0
     )
 
 

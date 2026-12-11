@@ -23,17 +23,27 @@ from tests.htslib_helpers import (
     snp_sample,
     write_fasta,
 )
-from tests.smoke_utils import run_cli, state_directory_setting
+from tests.lineage_test_helpers import (
+    prepared_called_snps,
+    prepared_clinvar_vcf,
+    run_cli_in_process,
+    snp_bam_sample,
+)
+from tests.smoke_utils import state_directory_setting
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.results import load_schema
 from wgsextract_cli.core.utils import run_command
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 HG38_CHR1 = 248956422
 HG19_CHR1 = 249250621
+_VALIDATOR = Draft202012Validator(load_schema())
 
 
 def _manifest(path: Path) -> dict[str, Any]:
     document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    Draft202012Validator(load_schema()).validate(document)
+    _VALIDATOR.validate(document)
     return document
 
 
@@ -42,7 +52,7 @@ def _output(document: dict[str, Any], role: str) -> dict[str, Any]:
 
 
 def _call_snps(sample: Any, outdir: Path, *extra: str) -> tuple[int, str]:
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "vcf", "snp", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(outdir), "--ploidy", "2", "--threads", "1", *extra,
     ])  # fmt: skip
@@ -51,19 +61,7 @@ def _call_snps(sample: Any, outdir: Path, *extra: str) -> tuple[int, str]:
 
 def _clinvar_config(tmp_path: Path, sample: Any) -> Path:
     """A reference library and a ClinVar VCF naming the sample's SNPs."""
-    plain = tmp_path / "clinvar.vcf"
-    rows = [
-        f"chr1\t{pos}\tcv{pos}\t{ref}\t{alt}\t.\t.\tCLNSIG=Pathogenic;CLNDN=d"
-        for _chrom, pos, ref, alt, _gt in sample.calls
-    ]
-    plain.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
-        '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="s">\n'
-        '##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + "\n".join(rows) + "\n",
-        encoding="utf-8",
-    )
-    clinvar = bgzip_index(plain)
+    clinvar = prepared_clinvar_vcf(tmp_path, sample.calls)
     lib = tmp_path / "lib"
     reference_for_vcf(lib / "genomes" / "hg38.fa.gz", clinvar)
     config = tmp_path / "config.toml"
@@ -84,7 +82,7 @@ def _analyze(config: Path, vcf: Path, outdir: Path) -> list[str]:
 def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     tmp_path: Path,
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     calls = tmp_path / "out" / "calls"
     code, stderr = _call_snps(sample, calls)
     assert code == 0, stderr
@@ -109,7 +107,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     config = _clinvar_config(tmp_path, sample)
     analysis = tmp_path / "out" / "analysis"
     argv = _analyze(config, calls / "snps.vcf.gz", analysis)
-    code, _, stderr = run_cli(argv)
+    code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     parent = _manifest(analysis / "manifests" / "analyze.manifest.json")
     # The input VCF links back to the run that called it.
@@ -140,7 +138,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     assert carried and carried[0]["sources"][0]["producer"] == run["id"]
 
     # Resumed: every step is reused and still names the run that did it.
-    code, _, stderr = run_cli(argv)
+    code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     resumed = _manifest(analysis / "manifests" / "analyze.manifest.json")
     assert resumed["run"]["id"] != parent["run"]["id"]
@@ -162,13 +160,11 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
 def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
     tmp_path: Path,
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    sample, calls = prepared_called_snps(tmp_path)
     config = _clinvar_config(tmp_path, sample)
     analysis = tmp_path / "analysis"
     argv = _analyze(config, calls / "snps.vcf.gz", analysis)
-    code, _, stderr = run_cli(argv)
+    code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     earlier = _manifest(analysis / "manifests" / "analyze.manifest.json")["run"]
     earlier_runs = {earlier["id"]} | {c["run"] for c in earlier["children"]}
@@ -181,7 +177,7 @@ def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
                 output.pop("result_producer", None)
         journal.write_text(json.dumps(document), encoding="utf-8")
 
-    code, _, stderr = run_cli(argv)
+    code, _, stderr = run_cli_in_process(argv)
     assert code == 0, stderr
     resumed = _manifest(analysis / "manifests" / "analyze.manifest.json")
     assert {c["status"] for c in resumed["run"]["children"]} == {"reused"}
@@ -196,14 +192,12 @@ def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
 def test_1182_failed_child_run_is_attributed_in_both_manifests(
     tmp_path: Path,
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    sample, calls = prepared_called_snps(tmp_path)
     config = _clinvar_config(tmp_path, sample)
     clinvar = tmp_path / "clinvar.vcf.gz"
     clinvar.write_bytes(gzip.compress(b"not a vcf\n"))  # the annotation fails
     analysis = tmp_path / "analysis"
-    code, _, _ = run_cli(_analyze(config, calls / "snps.vcf.gz", analysis))
+    code, _, _ = run_cli_in_process(_analyze(config, calls / "snps.vcf.gz", analysis))
     assert code == 1
     parent = _manifest(analysis / "manifests" / "analyze.manifest.json")
     failed = [c for c in parent["run"]["children"] if c["status"] == "failed"]
@@ -221,9 +215,9 @@ def test_1182_failed_child_run_is_attributed_in_both_manifests(
 def test_1182_merge_keeps_discarded_parts_as_temp_sources_not_outputs(
     tmp_path: Path,
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "vcf", "call", "--types", "snp,indel", "--merge", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
     ])  # fmt: skip
@@ -269,7 +263,7 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
     Path(f"{ref}.fai").write_text(
         f"chr1\t{fai_chr1}\t6\t3000\t3001\n", encoding="utf-8"
     )
-    exit_code, stdout, _ = run_cli([
+    exit_code, stdout, _ = run_cli_in_process([
         "--json", "vcf", "snp", "--input", bam, "--ref", str(ref), "--ploidy", "2",
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
@@ -283,7 +277,7 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
 def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
     tmp_path: Path, problem: str
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     bam = Path(sample.bam)
     index = Path(f"{bam}.bai")
     extra: list[str] = []
@@ -301,7 +295,7 @@ def test_1182_caller_refuses_an_unusable_bam_index_before_calling(
     else:
         index.unlink()
         extra = ["--region", "chr1:500-2500"]  # a region is read through it
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "vcf", "snp", "--input", str(bam), "--ref", sample.ref,
         "--ploidy", "2", "--outdir", str(tmp_path / "out"), *extra,
     ])  # fmt: skip
@@ -319,7 +313,7 @@ def test_1182_an_index_older_than_its_downloaded_bam_is_still_used(
 ) -> None:
     # Downloads and copies often leave the index older than the BAM; its
     # blocks are still the BAM's, so it is not stale.
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     index = Path(f"{sample.bam}.bai")
     os.utime(sample.bam, (index.stat().st_mtime + 10,) * 2)
     code, stderr = _call_snps(sample, tmp_path / "out", "--region", "chr1:500-2500")
@@ -330,7 +324,7 @@ def test_1182_an_index_older_than_its_downloaded_bam_is_still_used(
 
 @needs_htslib
 def test_1182_unindexed_bam_still_calls_the_whole_file(tmp_path: Path) -> None:
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     Path(f"{sample.bam}.bai").unlink()
     code, stderr = _call_snps(sample, tmp_path / "out")
     assert code == 0, stderr
@@ -345,12 +339,10 @@ def test_1182_unindexed_bam_still_calls_the_whole_file(tmp_path: Path) -> None:
 def test_1182_analyze_refuses_another_persons_calls_before_any_step(
     tmp_path: Path,
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    _sample, calls = prepared_called_snps(tmp_path)
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     analysis = tmp_path / "analysis"
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
         "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(analysis),
     ])  # fmt: skip
@@ -361,9 +353,7 @@ def test_1182_analyze_refuses_another_persons_calls_before_any_step(
 
 @needs_htslib
 def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    _sample, calls = prepared_called_snps(tmp_path)
     plain = tmp_path / "other.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=3000>\n"
@@ -372,7 +362,7 @@ def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> Non
     )
     other = bgzip_index(plain)
     shutil.copyfile(f"{other}.tbi", calls / "snps.vcf.gz.tbi")
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive",
         "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -387,7 +377,7 @@ def test_1182_api_result_carries_the_run_and_artifacts_of_its_manifest(
     from wgsextract_cli import api
     from wgsextract_cli.api.vcf import VcfSnpParams
 
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
     result = api.vcf.snp(
         VcfSnpParams(
@@ -396,7 +386,7 @@ def test_1182_api_result_carries_the_run_and_artifacts_of_its_manifest(
         )
     )  # fmt: skip
     document = json.loads(result.to_json())
-    Draft202012Validator(load_schema()).validate(document)
+    _VALIDATOR.validate(document)
     snps = _output(document, "snps")["artifact"]
     assert snps["producer"]["run"] == result.run.id == result.run.root
     assert snps["index"]["state"] == "ready"
@@ -424,7 +414,7 @@ def test_1182_bcf_index_refusal_names_the_bcftools_fix(tmp_path: Path) -> None:
 
     calls, other = bcf("calls", "chr1"), bcf("other", "chr1", "chrX")
     shutil.copyfile(f"{other}.csi", f"{calls}.csi")  # another BCF's index
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--vcf-inputs", str(calls),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
@@ -449,7 +439,7 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
         encoding="utf-8",
     )
     vcf = bgzip_index(plain)
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", vcf,
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
@@ -459,14 +449,12 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
 
 @needs_htslib
 def test_1182_a_damaged_index_is_refused_not_a_crash(tmp_path: Path) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    _sample, calls = prepared_called_snps(tmp_path)
     index = calls / "snps.vcf.gz.tbi"
     data = bytearray(index.read_bytes())
     data[20:40] = b"\xff" * 20  # a partial download's garbage
     index.write_bytes(bytes(data))
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive",
         "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -511,9 +499,7 @@ def _other_vcf(tmp_path: Path) -> str:
 def test_1182_every_index_a_reader_may_pick_is_checked(
     tmp_path: Path, bad: str
 ) -> None:
-    sample = snp_sample(tmp_path / "in")
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    _sample, calls = prepared_called_snps(tmp_path)
     vcf = calls / "snps.vcf.gz"
     if bad == "csi":
         # Review of #1372: htslib picks a CSI before the valid TBI beside it.
@@ -523,7 +509,7 @@ def test_1182_every_index_a_reader_may_pick_is_checked(
         # Review of #1372: a readable gzip wrapper around no index format.
         index = f"{vcf}.tbi"
         Path(index).write_bytes(gzip.compress(b"not an index"))
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--vcf-inputs", str(vcf),
         "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -539,9 +525,9 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
 ) -> None:
     # Review of #1372: indels.vcf.gz is listed in snps.vcf.manifest.json, so
     # another person's reads must still refuse it rather than only warn.
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     calls = tmp_path / "calls"
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "vcf", "call", "--types", "snp,indel", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(calls), "--ploidy", "2",
         "--threads", "1",
@@ -549,7 +535,7 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
     assert code == 0, stderr
     assert not (calls / "manifests" / "indels.vcf.manifest.json").exists()
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
         "--vcf-inputs", str(calls / "indels.vcf.gz"),
         "--outdir", str(tmp_path / "a"),
@@ -581,7 +567,7 @@ def test_2061_unnamed_read_group_does_not_hide_a_known_sample_mismatch(
         encoding="ascii",
     )
     vcf = bgzip_index(joint)
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", bam,
         "--vcf-inputs", vcf, "--sample", "Bob", "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
@@ -604,7 +590,7 @@ def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     bcf = tmp_path / "calls.bcf"
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), str(plain)])
     run_command(["bcftools", "index", str(bcf)])
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--vcf-inputs", str(bcf),
         "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip
@@ -612,11 +598,14 @@ def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     assert json.loads(stdout)["inputs"][0]["artifact"]["index"]["state"] == "ready"
 
 
-def _calls_with_manifest_outside(tmp_path: Path, sample: Any, allowed: Path) -> Path:
+def _calls_with_manifest_outside(
+    tmp_path: Path, sample: Any, allowed: Path, calls: Path | None = None
+) -> Path:
     """Calls copied into ``allowed``, whose manifest there links to a copy
     outside it that lists them."""
-    calls = tmp_path / "calls"
-    assert _call_snps(sample, calls)[0] == 0
+    if calls is None:
+        calls = tmp_path / "calls"
+        assert _call_snps(sample, calls)[0] == 0
     allowed.mkdir(exist_ok=True)
     vcf = allowed / "snps.vcf.gz"
     shutil.copyfile(calls / "snps.vcf.gz", vcf)
@@ -641,9 +630,9 @@ def test_1182_a_server_job_never_reads_a_manifest_outside_its_folders(
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.results import CommandResult
 
-    sample = snp_sample(tmp_path / "in")
+    sample, calls = prepared_called_snps(tmp_path)
     allowed = tmp_path / "allowed"
-    vcf = _calls_with_manifest_outside(tmp_path, sample, allowed)
+    vcf = _calls_with_manifest_outside(tmp_path, sample, allowed, calls=calls)
 
     def origin(scope: Any) -> str:
         result = CommandResult(command="vcf filter")
@@ -661,15 +650,15 @@ def test_1182_a_server_job_never_reads_a_manifest_outside_its_folders(
 @needs_htslib
 def test_1182_merged_calls_of_another_person_are_refused(tmp_path: Path) -> None:
     # Review of #1372: the merge is called from the reads, through its parts.
-    sample = snp_sample(tmp_path / "in")
+    sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "vcf", "call", "--types", "snp,indel", "--merge", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
     ])  # fmt: skip
     assert code == 0, stderr
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
-    code, stdout, _ = run_cli([
+    code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--input", other,
         "--vcf-inputs", str(out / "variants.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
@@ -683,7 +672,7 @@ def test_1182_a_cram_with_a_plain_text_crai_is_still_called(tmp_path: Path) -> N
     sample = snp_sample(tmp_path / "in")
     crai = Path(f"{sample.cram}.crai")
     crai.write_bytes(gzip.decompress(crai.read_bytes()))
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "vcf", "snp", "--input", sample.cram, "--ref", sample.ref, "--ploidy", "2",
         "--threads", "1", "--region", "chr1:500-2500", "--outdir", str(tmp_path / "out"),
     ])  # fmt: skip

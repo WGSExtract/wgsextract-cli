@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.build_microarray_chm13_map import write_site_map
+from tests.microarray_template_cache import chm13_site_map_cache_dir
 from wgsextract_cli.core.microarray.chm13 import (
     load_chm13_catalogue,
     validate_chm13_alignment_header,
@@ -20,7 +21,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 
 
 def test_packaged_catalogue_loads_and_roundtrips_native_sites() -> None:
-    catalogue = load_chm13_catalogue()
+    catalogue = load_chm13_catalogue(cache_dir=chm13_site_map_cache_dir())
     mapping = catalogue.mapping
     examples = [
         next(mapping.native_sites()),
@@ -55,7 +56,7 @@ def _catalogue(
     )
     (directory / alignment_name).write_bytes(compressed)
     lengths = dict.fromkeys(_CHROMS, 100)
-    lengths.update(chrY=80, chrM=16569)
+    lengths.update(chr1=300, chrY=80, chrM=16569)
     profile = {
         "chrY_PAR_masking": "unmasked" if bad_mask else "masked",
         "contigs": [
@@ -81,7 +82,11 @@ def _catalogue(
         ],
     }
     return write_site_map(
-        [SiteProjection("chr1", 10, "chr1", 20, False, "mapped", "ref_equal")],
+        [
+            SiteProjection("chr1", 10, "chr1", 250, False, "mapped", "ref_equal"),
+            SiteProjection("chr1", 150, "chr1", 50, True, "mapped", "ref_different"),
+            SiteProjection("chr1", 200, None, None, False, "unmapped", "ref_unknown"),
+        ],
         lengths,
         lengths,
         directory,

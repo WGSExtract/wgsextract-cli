@@ -32,6 +32,10 @@ You rarely need to name it. --ref takes a FASTA file or a folder; without
 (the 'reflib' setting). WGS Extract picks the FASTA whose sequence dictionary
 matches the BAM/CRAM header, so a library can hold several builds.
 
+If a reference file is online-only, make it available on this device first.
+To let the cloud provider download it in one CLI run, pass --allow-online-only
+PATH for each exact file you approve. A FASTA and its indexes are separate.
+
 Set up the reference library once, then check a FASTA if a command complains:
   wgsextract ref library --list
   wgsextract ref library --install hs38
