@@ -835,6 +835,8 @@ def test_2526_dfasta_retention_follows_its_reference_header(tmp_path: Path) -> N
         "lineage/y",
         "example-genome/download",
         "microarray",
+        "extract/y-mt-extract",
+        "consensus/dfasta",
     ],
 )
 def test_1998_estimate_and_job_admission_use_the_same_params(
@@ -863,6 +865,17 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
             tree_file=str(assets / "tree.json"),
             pos_file=str(assets / "hg38/new_positions.txt"),
         )
+    if op == "consensus/dfasta":
+        vcf = allowed / "sample.vcf"
+        vcf.write_text(
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=1000>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+            "chr1\t1\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        params["input"] = str(vcf)
     if op == "example-genome/download":
         params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
         destination_field, destination = "target_root", collection
@@ -893,6 +906,13 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
         status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
         assert status == 200, job
         assert estimate["params"] == job["params"]
+        if op in {"extract/y-mt-extract", "consensus/dfasta"}:
+            assert job["status"] == "succeeded", job
+            assert job["result"]["outputs"]
+            assert all(
+                Path(output["path"]).is_relative_to(out)
+                for output in job["result"]["outputs"]
+            )
 
 
 @needs_htslib
