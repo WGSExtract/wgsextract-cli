@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import json
 import os
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
+from tests.test_lineage_haplogroups import _haplogrep as fake_haplogrep
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -21,12 +23,14 @@ from tests.test_online_only_files import (
 from tests.test_server_contracts import validate
 from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.raw._io import iter_reference_fasta
 from wgsextract_cli.core.raw.dfasta_evidence import extract_dfasta_region_vcf
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.ref_library.assets import MAX_INDEX_BYTES
+from wgsextract_cli.core.ref_library.mitochondrial import RCRS_MD5, pinned_sequences
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_paths import online_only_input_paths
 from wgsextract_cli.server.operations import PathGuard, find, params_from_json
@@ -731,6 +735,68 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
             DiploidFastaReader(bgz)
         assert refused_index.name in str(error.value)
         access.assert_disclosed(paths=approved)
+
+
+@needs_tools("bcftools", "bgzip", "samtools")
+def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rcrs, _ = pinned_sequences()
+    source = _write_plain_dfna(
+        tmp_path / "sample.dfna", chrom="chrM", seq=rcrs, ref_md5=RCRS_MD5
+    )
+    plain = tmp_path / "rcrs.fa"
+    plain.write_text(f">chrM\n{rcrs}\n", encoding="utf-8")
+    ref = tmp_path / "reference.fa"
+    with ref.open("wb") as stream:
+        run_command(["bgzip", "-c", str(plain)], stdout=stream)
+    run_command(["samtools", "faidx", str(ref)])
+    gzi = Path(f"{ref}.gzi")
+
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"haplogrep_executable = {json.dumps(fake_haplogrep(tmp_path))}\n")
+    reload_settings()
+    trace = tmp_path / "consent-access.json"
+    # The Python classifier needs no installed tree and uses native paths,
+    # even when cloud-stat simulation selects Windows path conversion.
+    worker = recorded_worker(
+        trace,
+        "from wgsextract_cli.commands import lineage\n"
+        "from wgsextract_cli.core.haplogrep_trees import tree_location\n"
+        "lineage.ensure_tree = tree_location\n"
+        "lineage.java_local_path = str\n",
+        online_only=[gzi],
+    )
+    route = "/ops/lineage/mt?wait=15"
+    params = {"input": str(source), "ref": str(ref)}
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        # If the index becomes online-only after admission, the worker refuses it.
+        status, done = client.request("POST", route, params)
+        assert status == 200 and done["status"] == "failed", done
+        assert gzi.name in done["result"]["error"]["message"]
+        read_worker_access(trace).assert_disclosed()
+        trace.unlink()
+
+        _patch_cloud_stats(
+            monkeypatch,
+            {_cloud_stat_key(gzi.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+        )
+        status, refused = client.request("POST", route, params)
+        assert (status, refused.get("error", {}).get("code")) == (
+            409,
+            "file_online_only",
+        ), refused
+        review = refused["online_only"]
+        assert review["files"] == [gzi.name]
+        assert not trace.exists()
+
+        status, done = client.request(
+            "POST",
+            f"{route}&allow_online_only=1&online_only_digest={review['digest']}",
+            params,
+        )
+        assert status == 200 and done["status"] == "succeeded", done
+    read_worker_access(trace).assert_disclosed(paths=[gzi])
 
 
 def test_dfasta_preflight_corrupt_gz_reports_unreadable_header(tmp_path: Path) -> None:

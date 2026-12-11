@@ -533,7 +533,8 @@ def online_only_input_entries(
                             else genomic_inputs
                         ).append((path, kind))
                 elif is_fasta_path(path):
-                    sidecars = _online_only_fasta_candidates(path)[1:]
+                    # An explicitly supplied FASTA can be BGZF without a gzip suffix.
+                    sidecars = _online_only_fasta_candidates(path, include_gzi=True)[1:]
                     if field.name == "ref" and op_name in _ALIGNMENT_OPERATIONS:
                         sidecars += reference_files(path)[1:]  # aligner indexes
                     for sidecar in sidecars:
