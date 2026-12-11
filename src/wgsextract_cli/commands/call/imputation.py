@@ -151,7 +151,7 @@ def _warn_depth(reads: str, outdir: str, ref: str | None) -> float | None:
         warn(
             "high_depth_imputation",
             f"The reads average {depth:.1f}x on the autosomes; above "
-            f"{DIRECT_CALLING_DEPTH:g}x, calling them directly (`vcf snp`) is as "
+            f"{DIRECT_CALLING_DEPTH:g}x, calling them directly (`call small`) is as "
             "accurate as imputing and keeps rare variants.",
             depth=round(depth, 2),
         )

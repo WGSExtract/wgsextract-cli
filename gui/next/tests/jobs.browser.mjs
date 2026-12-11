@@ -385,7 +385,7 @@ test(
       route.fulfill({
         json: {
           id: "cache-job",
-          op: "vcf/snp",
+          op: "call/small",
           created: "2026-01-01",
           ...phases[phase],
         },
@@ -1609,7 +1609,7 @@ test(
           jobs: [
             {
               id: "failed",
-              op: "vcf/snp",
+              op: "call/small",
               status: "failed",
               created: "2026-01-01",
               output_count: 0,
@@ -1628,7 +1628,7 @@ test(
     await page.goto(`${url}/next/jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
     await card.getByText("Call SNPs", { exact: true }).waitFor();
-    assert.equal(await card.getByText("vcf/snp", { exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
+    assert.equal(await card.getByText("call/small", { exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
     assert.match(
       await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=reads%2Findex/

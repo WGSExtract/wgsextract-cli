@@ -8,6 +8,7 @@ from wgsextract_cli.api.vcf_specs.calling import (
     CallAllParams,
     CallCnvParams,
     CallPhaseParams,
+    CallSmallParams,
     CallSvParams,
 )
 from wgsextract_cli.api.vcf_specs.files import CallImputeParams
@@ -54,6 +55,11 @@ CERTIFICATION = {
         "Integration fixtures do not qualify CNV accuracy.",
         f"{_TESTS}/test_structural.py",
     ),
+    "call small": tested(
+        _REVIEWED,
+        "test_vcf_callers.py",
+        "Caller dispatch and VCF outputs tested on fixtures.",
+    ),
     "call all": tested(
         _REVIEWED,
         "test_vcf_call.py",
@@ -85,6 +91,12 @@ NEEDS = {
     ),  # fmt: skip
     "call sv": _n(HOURS, *_CALL, "bgzip", optional="delly pbsv sambamba sniffles"),
     "call cnv": _n(HOURS, "bcftools", "bgzip", "delly", "samtools", "tabix"),
+    "call small": _n(
+        HOURS,
+        "samtools",
+        "tabix",
+        optional="bcftools bgzip docker freebayes gatk run_clair3.sh run_deepvariant sambamba wgse-clair3 wgse-deepvariant",
+    ),
     "call all": _n(HOURS, *_CALL, optional="bgzip delly pbsv sambamba sniffles"),
     "call y": _n(
         MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
@@ -94,6 +106,9 @@ NEEDS = {
 
 cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
 cmd_ydna_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_vcf")
+cmd_small = command_handler(
+    "wgsextract_cli.commands.call.small", "run_small", CallSmallParams
+)
 cmd_call = command_handler("wgsextract_cli.commands.call.all", "cmd_call")
 cmd_cnv = command_handler("wgsextract_cli.commands.call.structural", "cmd_cnv")
 cmd_sv = command_handler("wgsextract_cli.commands.call.structural", "cmd_sv")
@@ -110,6 +125,11 @@ def register(
     )
     subs = parser.add_subparsers(dest="call_cmd", required=True)
     for help_text, cls, func in (
+        (
+            CLI_HELP["cmd_small"],
+            CallSmallParams,
+            cmd_small,
+        ),
         (CLI_HELP["cmd_call"], CallAllParams, cmd_call),
         (CLI_HELP["cmd_cnv"], CallCnvParams, cmd_cnv),
         (CLI_HELP["cmd_sv"], CallSvParams, cmd_sv),

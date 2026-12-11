@@ -575,13 +575,25 @@ def _impute_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
-def _gvcf_tools(args: argparse.Namespace) -> list[str]:
-    """DeepVariant writes its gVCF reference evidence with bcftools."""
-    return ["bcftools"] if getattr(args, "reference_evidence", None) == "gvcf" else []
+def _small_call_tools(args: argparse.Namespace) -> list[str]:
+    caller = getattr(args, "caller", None) or "bcftools"
+    if caller == "bcftools":
+        return ["bcftools"]
+    tools = ["bgzip"]
+    if (
+        caller in {"freebayes", "clair3"}
+        or getattr(args, "reference_evidence", None) == "gvcf"
+    ):
+        tools.append("bcftools")
+    if caller == "gatk" and not getattr(args, "gpu", False):
+        tools.append("gatk")
+    return tools
 
 
 def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
+    if getattr(args, "region", None) != "ymt":
+        return []
     if getattr(args, "t2t", False) is not True:
         return []
     raw_input = getattr(args, "input", None)
@@ -596,24 +608,33 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
 
 
+def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
+    if getattr(args, "engine", None) == "variantqc":
+        return ["java17", "discvrseq", "bcftools", "tabix", "bgzip"]
+    if getattr(args, "engine", None) == "granite":
+        return ["granite"]
+    return []
+
+
+def _ftdna_repair_tools(args: argparse.Namespace) -> list[str]:
+    from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
+    from wgsextract_cli.core.vcf_input import select_vcf_input
+
+    if ftdna_pipe_mode(args):
+        return []
+    path = select_vcf_input(args)
+    return ["bcftools"] if path and path.lower().endswith(".bcf") else []
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
-# annotate vep and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
-    "extract y-mt-extract": _y_mt_extract_tools,
+    "reads extract": _y_mt_extract_tools,
     "annotate vep": lambda args: _vep_tools(args, download=False),
     "vep download": lambda args: _vep_tools(args, download=True),
     "call phase": _phase_tools,
     "call impute": _impute_tools,
-    "vcf deepvariant": _gvcf_tools,
-    # Preparing an input without its <vcf>.tbi indexes it or copies it.
-    "vcf variantqc": lambda _args: [
-        "java17",
-        "discvrseq",
-        "bcftools",
-        "tabix",
-        "bgzip",
-    ],
-    "vcf granite-qc": lambda _args: ["granite"],
+    "call small": _small_call_tools,
+    "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
 
@@ -658,8 +679,16 @@ def command_tools(
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
     wanted = [*tools, *_chosen(args, optional)]
+    if (
+        command == "call small"
+        and getattr(args, "gpu", False)
+        and getattr(args, "caller", None) == "gatk"
+    ):
+        wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
+    if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
+        return _ftdna_repair_tools(args)
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

@@ -435,8 +435,8 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match="Unknown sex"):
         run_wgsextract(
-            "vcf",
-            "snp",
+            "call",
+            "small",
             "--input",
             bam,
             "--ref",
@@ -460,8 +460,8 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     )
     numeric_out = tmp_path / "numeric"
     run_wgsextract(
-        "vcf",
-        "snp",
+        "call",
+        "small",
         "--input",
         bam,
         "--ref",
@@ -478,8 +478,8 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     ploidy_file.write_text("* * * M 2\n* * * F 2\n", encoding="utf-8")
     custom_out = tmp_path / "custom"
     run_wgsextract(
-        "vcf",
-        "snp",
+        "call",
+        "small",
         "--input",
         bam,
         "--ref",
@@ -493,11 +493,11 @@ def test_issue_856_unknown_sex_ploidy_refuses_until_explicit_override(
     )
     assert all(row[-1] == "1/1" for row in vcf_calls(custom_out / "snps.vcf.gz"))
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Male")
-    result = CommandResult(command="vcf snp")
+    result = CommandResult(command="call small")
     with collecting(result):
         run_wgsextract(
-            "vcf",
-            "snp",
+            "call",
+            "small",
             "--input",
             bam,
             "--ref",

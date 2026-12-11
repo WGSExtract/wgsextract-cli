@@ -50,7 +50,6 @@ COMMAND_MODULES = tuple(
         "annotate",
         "vcf",
         "cohort",
-        "repair",
         "qc",
         "ref",
         "reads",
@@ -148,7 +147,9 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         SETUP,
         "Report a problem: a redacted, pre-filled GitHub bug report.",
     ),
-    CommandTier("help", SETUP, "List every command, or explain one: 'help vcf snp'."),
+    CommandTier(
+        "help", SETUP, "List every command, or explain one: 'help call small'."
+    ),
     CommandTier("bam", ADVANCED, "Convert, unalign and identify BAM/CRAM files."),
     CommandTier(
         "ancestry", ADVANCED, "Admixture, relatedness and runs of homozygosity."
@@ -166,7 +167,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Inspect, compare and phase diploid FASTA (.dfna) files.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
-    CommandTier("repair", ADVANCED, "Fix FTDNA VCF formatting problems."),
     CommandTier(
         "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),
@@ -207,14 +207,11 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "reads merge",
         "reads split",
         "reads subset",
+        "reads extract",
         "reads repair",
         "reads archive",
         "reads restore",
         "lineage y-private",
-        "vcf freebayes",
-        "vcf gatk",
-        "vcf deepvariant",
-        "vcf clair3",
         "vcf clair3-onnx",
         "call phase",
         "call impute",
@@ -263,7 +260,7 @@ class Journey:
 
 
 _THEN_VARIANTS = (
-    ("vcf snp", "call SNPs into a VCF"),
+    ("call small", "call SNPs into a VCF"),
     ("annotate vep", "predict each variant's effect on genes"),
     ("report", "summarise everything in one HTML report"),
 )
@@ -328,7 +325,7 @@ _TOP_LEVEL = {command.name: command for command in COMMAND_TIERS}
 
 
 def command_tier(path: str) -> str:
-    """The tier of a command path such as "vcf snp"."""
+    """The tier of a command path such as "call small"."""
     if path in ADVANCED_SUBCOMMANDS:
         return ADVANCED
     top = path.split(" ", 1)[0]

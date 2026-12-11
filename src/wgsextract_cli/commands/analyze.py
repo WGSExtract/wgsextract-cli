@@ -261,7 +261,18 @@ def _run_comprehensive(
         baq = typed_settings().baq
         for name, file in (("snp", "snps.vcf.gz"), ("indel", "indels.vcf.gz")):
             vcf = str(Path(outdir, file))
-            command = ["vcf", name, "--input", input_file, "--outdir", outdir]
+            command = [
+                "call",
+                "small",
+                "--caller",
+                "bcftools",
+                "--variants",
+                name,
+                "--input",
+                input_file,
+                "--outdir",
+                outdir,
+            ]
             if baq:
                 command += ["--baq"]
             outputs = [vcf]

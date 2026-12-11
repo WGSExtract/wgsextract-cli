@@ -191,7 +191,7 @@ def test_1379_an_index_with_a_negative_count_is_refused(
     if kind == "bai":
         sample = snp_bam_sample(tmp_path / "in")
         _negative_bin_count(Path(f"{sample.bam}.bai"))
-        argv = ["vcf", "snp", "--input", sample.bam, "--ref", sample.ref,
+        argv = ["call", "small", "--input", sample.bam, "--ref", sample.ref,
                 "--ploidy", "2", "--region", "chr1:500-2500"]  # fmt: skip
     else:
         _sample, calls = prepared_called_snps(tmp_path)
@@ -460,7 +460,7 @@ def test_1379_calls_from_reads_without_a_sample_name_vouch_for_nothing(
     _sample, calls = prepared_called_snps(tmp_path)
     lines = ["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:3000"]
     bam = sam_to_bam(lines, tmp_path / "nosm.bam")
-    result = CommandResult(command="vcf snp")
+    result = CommandResult(command="call small")
     result.add_input(bam, "input")
     result.add_output(calls / "snps.vcf.gz", "snps")
     result.finalize(probe_tools=False)

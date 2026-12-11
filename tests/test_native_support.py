@@ -72,10 +72,25 @@ _CALL = ["--input", "reads.bam", "--ref", "ref.fa"]
 
 _BOTH = ("cli", "command")
 _REFUSALS = [
-    (["vcf", "gatk", *_CALL], 1, "GATK is not supported on Linux ARM64", _BOTH),
-    (["vcf", "gatk", "--gpu", *_CALL], 1, "GATK is not supported", _BOTH),
+    (
+        ["call", "small", "--caller", "gatk", *_CALL],
+        1,
+        "GATK is not supported on Linux ARM64",
+        _BOTH,
+    ),
+    (
+        ["call", "small", "--caller", "gatk", "--gpu", *_CALL],
+        1,
+        "GATK is not supported",
+        _BOTH,
+    ),
     # CPU DeepVariant runs on ARM64; only the --gpu option is refused.
-    (["vcf", "deepvariant", "--gpu", *_CALL], 2, "--gpu is not supported", _BOTH),
+    (
+        ["call", "small", "--caller", "deepvariant", "--gpu", *_CALL],
+        2,
+        "--gpu is not supported",
+        _BOTH,
+    ),
     (["deps", "check", "--tool", "gatk"], 1, "GATK is not supported", _BOTH),
     (["reads", "align", "--platform", "ultima", *_ALIGN], 1, "GATK is not", _BOTH),
     # The commands look for these inputs first; the CLI refuses before that.

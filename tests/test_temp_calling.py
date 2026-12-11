@@ -75,8 +75,8 @@ def test_1093_gatk_evidence_work_and_published_gvcf_use_their_actual_volumes(
     request.getfixturevalue("gatk")
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
     caplog.set_level(logging.INFO)
-    result = api.vcf.gatk(
-        api.VcfGatkParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="gatk",
             input=sample.bam, ref=sample.ref, outdir=output, threads=1,
             region="chr1:1-3000", reference_evidence="gvcf",
         )
@@ -134,10 +134,11 @@ def test_1093_bcftools_reports_parts_on_the_temporary_volume(
         return
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
     caplog.set_level(logging.INFO)
-    params = api.VcfSnpParams if operation == "snp" else api.VcfIndelParams
-    command = api.vcf.snp if operation == "snp" else api.vcf.indel
+    params = api.CallSmallParams
+    command = api.call.small
     result = command(
         params(
+            variants=operation,
             input=source, ref=ref, outdir=output, threads=2,
             parallel=True, reference_evidence="gvcf", ploidy="2",
         )
@@ -173,15 +174,20 @@ def test_1093_clair3_checks_tensors_and_staged_cram_on_the_tmp_volume(
     volumes.free[output] = 1 / 1024  # Final VCF fits, tensors do not.
     volumes.free[scratch] = 0 if short_scratch else 16
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
-    params = api.VcfClair3Params(
-        input=cram, ref=sample.ref, outdir=output, model=model, threads=1
+    params = api.CallSmallParams(
+        caller="clair3",
+        input=cram,
+        ref=sample.ref,
+        outdir=output,
+        model=model,
+        threads=1,
     )
     if short_scratch:
         with pytest.raises(api.CommandFailed, match=str(scratch)):
-            api.vcf.clair3(params)
+            api.call.small(params)
         assert not (output / "clair3.vcf.gz").exists()
     else:
-        api.vcf.clair3(params)
+        api.call.small(params)
         assert vcf_calls(output / "clair3.vcf.gz") == sample.calls
     assert list(scratch.iterdir()) == []
 
@@ -205,8 +211,8 @@ def test_1093_diploid_parabricks_gvcf_publishes_across_volumes(
         real_replace(source, destination)
 
     monkeypatch.setattr(os, "replace", cross_volume)
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=sample.bam, ref=sample.ref, outdir=output, gpu=True, threads=1,
             region="chr1:1000-1100", reference_evidence="gvcf",
         )

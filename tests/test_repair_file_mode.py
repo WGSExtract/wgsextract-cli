@@ -1,7 +1,8 @@
-from argparse import Namespace
+import io
+import sys
 
 from wgsextract_cli import api
-from wgsextract_cli.commands import repair
+from wgsextract_cli.main import main
 
 
 def test_repair_vcf_file_mode_writes_repaired_vcf(tmp_path):
@@ -13,7 +14,9 @@ def test_repair_vcf_file_mode_writes_repaired_vcf(tmp_path):
         encoding="utf-8",
     )
 
-    api.repair.ftdna_vcf(api.RepairFtdnaVcfParams(input=input_vcf, outdir=tmp_path))
+    api.vcf.repair(
+        api.VcfRepairParams(source="ftdna", input=input_vcf, outdir=tmp_path)
+    )
 
     output = tmp_path / "ftdna_repaired.vcf"
     assert "DP1" in output.read_text(encoding="utf-8")
@@ -28,7 +31,7 @@ def test_repair_vcf_file_mode_defaults_to_wgse_beside_the_input(tmp_path):
         encoding="utf-8",
     )
 
-    result = api.repair.ftdna_vcf(api.RepairFtdnaVcfParams(input=input_vcf))
+    result = api.vcf.repair(api.VcfRepairParams(source="ftdna", input=input_vcf))
 
     assert "DP1" in (tmp_path / "WGSEv6" / "ftdna_repaired.vcf").read_text(
         encoding="utf-8"
@@ -39,18 +42,20 @@ def test_repair_vcf_file_mode_defaults_to_wgse_beside_the_input(tmp_path):
 def test_repair_vcf_config_default_input_keeps_stream_mode(tmp_path, monkeypatch):
     input_vcf = tmp_path / "configured-default.vcf"
     input_vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
-    called = {}
-
-    def fake_repair_vcf_stream(input_stream, output_stream):
-        called["stream"] = True
-
-    monkeypatch.setattr(repair, "repair_vcf_stream", fake_repair_vcf_stream)
-
-    repair.repair_vcf(
-        Namespace(input=str(input_vcf), output=None, _explicit_dests=set())
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f'default_input_vcf = "{input_vcf.as_posix()}"\n', encoding="utf-8"
     )
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO("#CHROM\tPOS\nchr1\t5\t.\tA\tG\t9\tDP=1\t.\n")
+    )
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", output)
 
-    assert called == {"stream": True}
+    main(["--config", str(config), "vcf", "repair", "--source", "ftdna"])
+
+    assert "DP1" in output.getvalue()
+    assert not (tmp_path / "WGSEv6").exists()
 
 
 def test_cancelled_vcf_repair_leaves_no_partial_output(tmp_path):
@@ -68,8 +73,8 @@ def test_cancelled_vcf_repair_leaves_no_partial_output(tmp_path):
         if event.stage == "start":
             token.cancel()
 
-    result = api.repair.ftdna_vcf(
-        api.RepairFtdnaVcfParams(input=input_vcf),
+    result = api.vcf.repair(
+        api.VcfRepairParams(source="ftdna", input=input_vcf),
         progress=cancel_once_started,
         cancel=token,
         check=False,
@@ -91,8 +96,8 @@ def test_repair_expands_home_in_api_paths(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    api.repair.ftdna_vcf(
-        api.RepairFtdnaVcfParams(input="~/ftdna.vcf", outdir="~/fixed")
+    api.vcf.repair(
+        api.VcfRepairParams(source="ftdna", input="~/ftdna.vcf", outdir="~/fixed")
     )
 
     assert "DP1" in (tmp_path / "fixed/ftdna_repaired.vcf").read_text(encoding="utf-8")

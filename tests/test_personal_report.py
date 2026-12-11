@@ -304,7 +304,7 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
     assert hints["microarray"] == ["wgsextract microarray -i HG002.cram"]
     assert hints["clinvar"] == []
     assert hints["exon_callability"] == [  # #1177
-        "wgsextract vcf snp -i HG002.cram --reference-evidence gvcf",
+        "wgsextract call small -i HG002.cram --reference-evidence gvcf",
         "wgsextract health callability --vcf-input HG002.vcf.gz",
     ]
     assert hints["mitochondrial"] == [  # #1175

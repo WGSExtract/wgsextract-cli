@@ -110,7 +110,7 @@ Auto can copy from a known slow volume for concurrent-region or multi-pass
 reads of the full input, if the SSD has room for the copy, the job and
 headroom. Sampled and single-pass readers use the original in auto.
 Always opts into copying for supported readers; never bypasses the cache.
-  wgsextract vcf snp --input sample.bam --working-copies always
+  wgsextract call small --input sample.bam --working-copies always
 
 The local server lists copies at GET /v1/working-copies and removes an idle
 copy with DELETE /v1/working-copies/{id}.

@@ -235,7 +235,7 @@ class Params:
     """Base class of every operation's parameters.
 
     Subclasses are frozen, keyword-only dataclasses. ``COMMAND`` names the CLI
-    command ("vcf snp") and becomes the result's ``command`` and the server's
+    command ("call small") and becomes the result's ``command`` and the server's
     operation name; ``CLI_COMMAND`` is how the CLI runs an operation whose
     ``COMMAND`` is not a CLI command ("ref library --list"). Path fields accept
     ``str`` or ``os.PathLike`` and are stored as ``Path`` (an empty string is

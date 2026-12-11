@@ -227,6 +227,7 @@
       {file}
       {linkedFiles}
       repair={query.get("repair")}
+      selector={query.get("selector")}
       {moreLabel}
       {onEdited}
       {onSubmitted}

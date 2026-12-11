@@ -14,7 +14,7 @@ have: BAM/CRAM, FASTQ, VCF or a raw-data file.
 
 - `wgsextract help --all`: one line per command, grouped by tier;
   `help --all vcf` limits it to a group.
-- `wgsextract help vcf snp` or `wgsextract vcf snp --help`: options, examples
+- `wgsextract help call small` or `wgsextract call small --help`: options, examples
   and outputs. `--help-all` adds tuning and unusual-data options.
 - `wgsextract help topics`: concepts, including `help references`,
   `help dataset-library`, `help exit-codes` and `help manifests`.
@@ -39,7 +39,7 @@ disables colour.
 Global options (`--input`, `--outdir`, `--genome`, `--ref`, `--threads`,
 `--memory`, `--json`, `--quiet`, `--debug`, `--log-file`, and those in
 `wgsextract --help`) work before or after a command, at any depth.
-`wgsextract vcf snp --input x.bam` equals `wgsextract --input x.bam vcf snp`.
+`wgsextract call small --input x.bam` equals `wgsextract --input x.bam call small`.
 Different values before and after the command are a usage error; repeated
 in the same position, the last wins. A command's help lists globals in one line.
 
@@ -75,7 +75,7 @@ with cheap fingerprints, metrics, structured warnings and provenance
 document instead of human output; logs stay on stderr.
 See the [`wgsextract.result/1` schema and codes](result-manifest.md).
 The typed `wgsextract_cli.api` returns a `Result`; migration includes `info`,
-`vcf snp`/`indel`, `lineage` and `microarray`.
+`call small`/`indel`, `lineage` and `microarray`.
 
 Outputs use the full input stem: `HG002.chr20.bam` produces
 `HG002.chr20_sorted.bam` and `HG002.chr20_coverage.tsv`.
@@ -85,7 +85,7 @@ Detected sample sex, platform, build and depth are fingerprint-bound facts in
 [`wgsextract.sample.toml`](sample-workspace.md), reused rather than redetected.
 Correct them with, for example, `wgsextract sample set --genome ID --sex Female`.
 
-Long workflows (`reads realign`, `vcf deepvariant`, `analyze comprehensive`) keep
+Long workflows (`reads realign`, `call small --caller deepvariant`, `analyze comprehensive`) keep
 verified steps in `.steps.json` journals. Rerunning after a crash, Ctrl-C or
 OOM skips completed steps. `--dry-run` explains the plan, `--force-step STEP`
 reruns that step and later ones, and `--force` reruns all. See [resuming](step-resume.md).
@@ -157,7 +157,7 @@ Alignment/realignment and GATK scatter print a stderr heartbeat every 60 s:
 processed versus expected reads when known, or completed shards, elapsed time
 and rate-based ETA. Sampled FASTQ counts are estimates; reaching the count
 does not mean sorting/indexing finished. This changes neither stdout data,
-tool arguments nor genomic files. Contig-parallel calling (`vcf snp`/`indel`
+tool arguments nor genomic files. Contig-parallel calling (`call small`/`indel`
 and multithreaded `microarray`) reports each completed contig on the terminal
 progress line and as a `contig` event.
 

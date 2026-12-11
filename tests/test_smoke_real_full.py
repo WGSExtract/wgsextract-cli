@@ -371,7 +371,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
 
     _run_ok(
         [
-            "vcf",
+            "call",
+            "small",
+            "--caller",
             "freebayes",
             "--input",
             str(real_dataset.bam),
@@ -390,7 +392,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
     if check_tool("gatk"):
         _run_ok(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "gatk",
                 "--input",
                 str(real_dataset.bam),
@@ -407,7 +411,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
     if check_tool("deepvariant"):
         _run_ok(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "deepvariant",
                 "--input",
                 str(real_dataset.bam),
@@ -484,8 +490,10 @@ def test_real_mito_ydna_bam_extract(real_dataset: RealDataset, tmp_path: Path) -
 
     _run_ok(
         [
+            "reads",
             "extract",
-            "mt-bam",
+            "--region",
+            "mt",
             "--input",
             str(real_dataset.bam),
             "--ref",
@@ -498,8 +506,10 @@ def test_real_mito_ydna_bam_extract(real_dataset: RealDataset, tmp_path: Path) -
 
     _run_ok(
         [
+            "reads",
             "extract",
-            "ydna-bam",
+            "--region",
+            "y",
             "--input",
             str(real_dataset.bam),
             "--ref",

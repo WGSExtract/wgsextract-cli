@@ -1,7 +1,7 @@
 """Tests for `analyze comprehensive` and `analyze batch-gen`.
 
 The subcommands the pipeline runs as child `wgsextract` processes (info,
-lineage, vcf snp/indel, chain-annotate) need samtools, Haplogrep, Yleaf and
+lineage, bcftools SNP and indel calling, chain-annotate) need samtools, Haplogrep, Yleaf and
 gigabytes of annotation data, so the child interpreter is replaced by a fake
 that writes the files each step would write and logs its command line. The
 step journal, discovery filter, report and batch handling run for real.
@@ -274,7 +274,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
 @pytest.mark.parametrize(
     ("failing", "step"),
     [("info", "info"), ("lineage mt", "mt-haplogroup"),
-     ("vcf snp", "snp")],
+     ("call small", "snp")],
 )  # fmt: skip
 def test_failing_step_stops_the_pipeline_and_names_the_command(
     fake: FakeSteps, bam: str, tmp_path: Path, failing: str, step: str
@@ -346,7 +346,7 @@ def test_a_killed_run_resumes_at_the_step_it_was_in(
     clean_report = _summary(capsys.readouterr().out, clean)
 
     out = tmp_path / "out"
-    fake.die = "vcf indel"
+    fake.die = "call small --variants indel"
     run = fake.run("--input", bam, "--outdir", str(out))
     assert run.code != 0
     assert run.ran == ["info", "mt-haplogroup", "y-haplogroup", "snp", "indel"]
@@ -372,8 +372,8 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
     fake.run("--input", bam, "--outdir", str(clean))
     out = tmp_path / "out"
     indels = out / "indels.vcf.gz"
-    fake.die, fake.writer = "vcf indel", True
-    fake.skip_existing = {"vcf indel"}
+    fake.die, fake.writer = "call small --variants indel", True
+    fake.skip_existing = {"call small --variants indel"}
     writer = None
     try:
         assert fake.run("--input", bam, "--outdir", str(out)).code != 0
@@ -432,8 +432,8 @@ def test_863_missing_reference_evidence_reruns_the_snp_step(
     fake.settings["reference_evidence"] = "gvcf"
     out = tmp_path / "out"
     fake.run("--input", bam, "--outdir", str(out))
-    evidence = {c[1]: c[c.index("--reference-evidence") + 1] for c in fake.calls
-                if c[:2] in (["vcf", "snp"], ["vcf", "indel"])}  # fmt: skip
+    evidence = {c[c.index("--variants") + 1]: c[c.index("--reference-evidence") + 1] for c in fake.calls
+                if c[:2] == ["call", "small"]}  # fmt: skip
     assert evidence == {"snp": "gvcf", "indel": "none"}
 
     Path(out, "bcftools.g.vcf.gz.tbi").unlink()

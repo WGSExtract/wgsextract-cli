@@ -16,6 +16,7 @@ import pytest
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.prepared_data import sparse_truncate
 from wgsextract_cli import api
+from wgsextract_cli.cli.registration.call import cmd_small
 from wgsextract_cli.commands import align, bam, realign
 from wgsextract_cli.commands.alignment import common, preparation
 from wgsextract_cli.commands.realignment import long_reads as realign_long_reads
@@ -240,7 +241,7 @@ def test_regional_gatk_and_scatter_artifacts_are_budgeted_on_the_selected_volume
     "name,size", [("chr20.bam", 1_093_938_924), ("chr20.cram", 164_090_839)]
 )
 def test_gatk_gvcf_disk_is_budgeted_beside_the_vcf_863(tmp_path, name, size):
-    """Issue #863: `vcf gatk --reference-evidence gvcf` keeps the partitions'
+    """Issue #863: `call small --caller gatk --reference-evidence gvcf` keeps the partitions'
     gVCF parts, their gathered copy and the published gVCF on the output
     volume; HG002's 1.09 GB chr20 BAM gave a 28.3 MB gVCF (GQ bands
     10,20,30,60), and three copies of it must fit the budget. #1009 review:
@@ -768,9 +769,9 @@ class Reported(Exception):
         pytest.param(bam, bam.cmd_sort, "sort", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_tocram, "to-cram", marks=needs_tools("samtools")),
         pytest.param(bam, bam.cmd_tobam, "to-bam", marks=needs_tools("samtools")),
-        pytest.param(basic, basic.cmd_snp, "snp", marks=needs_tools("samtools")),
-        pytest.param(basic, basic.cmd_indel, "indel", marks=needs_tools("samtools")),
-        (callers, callers.cmd_gatk, "gatk"),
+        pytest.param(basic, cmd_small, "snp", marks=needs_tools("samtools")),
+        pytest.param(basic, cmd_small, "indel", marks=needs_tools("samtools")),
+        (callers, cmd_small, "gatk"),
     ],
 )
 def test_commands_report_before_work(
@@ -804,7 +805,12 @@ def test_commands_report_before_work(
     outdir = tmp_path / "out"
     outdir.mkdir()
     args = argparse.Namespace(
-        input=str(source), region=None, gpu=False, outdir=str(outdir)
+        input=str(source),
+        region=None,
+        gpu=False,
+        outdir=str(outdir),
+        caller="gatk" if operation == "gatk" else "bcftools",
+        variants=operation if operation in {"snp", "indel"} else None,
     )
     with pytest.raises(Reported):
         command(args)

@@ -1048,7 +1048,7 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
     ["GET", "/v1/library/suggest"],
     ["GET", "/v1/jobs/job-1/rerun"],
     ["POST", "/v1/jobs/job-1/retry", {}],
-    ["POST", "/v1/ops/vcf/snp/../../library/register", {}],
+    ["POST", "/v1/ops/call/small/../../library/register", {}],
     ["GET", "/v1/viewer-file"],
     ["GET", "/v1/library%2fregister"],
   ]) {
@@ -1060,7 +1060,7 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
   }
   assert.equal(upstreamRequests.length, 0);
 
-  const routes = ["/v1/ops", "/v1/ops/vcf/snp", "/v1/system", "/v1/library", "/v1/library?include_unlisted=1", "/v1/disks",
+  const routes = ["/v1/ops", "/v1/ops/call/small", "/v1/system", "/v1/library", "/v1/library?include_unlisted=1", "/v1/disks",
     "/v1/browse?root=demo&path=with+spaces", "/v1/jobs?detail=1", "/v1/jobs/job-1", "/v1/jobs/job-1/log?tail=25"];
   for (const route of routes) {
     const result = await apiFetch(baseURL, route, { headers: { authorization: "Bearer not-the-cli-token", cookie: "browser=value" } });
@@ -1481,7 +1481,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
     body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}',
     headers: { "x-wgse-job-id": id, "x-wgse-origin": origin },
   })).status, 202);
-  const estimate = { op: "vcf/snp", params: { input: "/sample.bam", network: "full" } };
+  const estimate = { op: "call/small", params: { input: "/sample.bam", network: "full" } };
   assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
   for (const [route, body, code] of [
     ["/v1/ops/reads/unindex", { input: "/sample.bam" }, "destructive"],

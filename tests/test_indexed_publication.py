@@ -50,11 +50,11 @@ def test_1093_failed_cross_volume_rerun_preserves_the_previous_indexed_vcf(
     else:
         request.getfixturevalue("gpu")
         sample = snp_sample(tmp_path)
-        params = api.VcfDeepvariantParams(
+        params = api.CallSmallParams(caller="deepvariant",
             input=sample.bam, ref=sample.ref, outdir=output, gpu=True, threads=1,
             region="chr1:1000-1100", reference_evidence="gvcf",
         )  # fmt: skip
-        command = api.vcf.deepvariant
+        command = api.call.small
         final = output / "deepvariant.vcf.gz"
         region = "chr1:1000-1100"
     command(params)

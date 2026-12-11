@@ -530,7 +530,7 @@ def resolve_yfull_mapper(plan: YFullRealignPlan) -> YFullMapper | None:
 def yfull_realign_mappers(
     path: Path, *, ref: PathInput | None = None
 ) -> tuple[YFullMapper, ...]:
-    """Mapper(s) needed when ``extract y-mt-extract --t2t`` realigns ``path``, or
+    """Mapper(s) needed when ``reads extract --region ymt --t2t`` realigns ``path``, or
     ``()`` when ``path`` is already on T2T or unreadable."""
     suffix = path.suffix.casefold()
     if suffix not in {".bam", ".cram"}:
@@ -566,7 +566,7 @@ def yfull_realign_mappers(
 def yfull_realign_mapper(
     path: Path, *, ref: PathInput | None = None
 ) -> YFullMapper | None:
-    """Primary mapper needed when ``extract y-mt-extract --t2t`` realigns ``path``,
+    """Primary mapper needed when ``reads extract --region ymt --t2t`` realigns ``path``,
     or ``None`` when ``path`` is already on T2T or unreadable."""
     mappers = yfull_realign_mappers(path, ref=ref)
     return mappers[0] if mappers else None

@@ -2461,6 +2461,9 @@
           "type": "object",
           "additionalProperties": {}
         },
+        "recipe_selector": {
+          "type": "string"
+        },
         "y_sex_override": {
           "const": true
         },

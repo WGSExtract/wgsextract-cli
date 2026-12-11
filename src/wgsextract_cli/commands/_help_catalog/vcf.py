@@ -8,36 +8,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx "
         "--tensors pileup.npy --output pileup.prediction",
     ),
-    "vcf snp": _h(
-        "snps.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
-        "bcftools.g.vcf.gz (+ .tbi).",
-        "wgsextract vcf snp --input sample.cram",
-        "wgsextract vcf snp --input sample.cram --region chrM",
-    ),
-    "vcf indel": _h(
-        "indels.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
-        "bcftools.g.vcf.gz (+ .tbi).",
-        "wgsextract vcf indel --input sample.cram",
-    ),
-    "vcf freebayes": _h(
-        "freebayes.vcf.gz (+ .tbi).",
-        "wgsextract vcf freebayes --input sample.cram --region chr20",
-    ),
-    "vcf gatk": _h(
-        "gatk.vcf.gz (+ .tbi).",
-        "wgsextract vcf gatk --input sample.cram",
-    ),
-    "vcf deepvariant": _h(
-        "deepvariant.vcf.gz (+ .tbi), deepvariant.vcf.gz.steps.json; optional "
-        "deepvariant.g.vcf.gz (+ .tbi). Resume work: .deepvariant.work.",
-        "wgsextract vcf deepvariant --input sample.cram",
-        "wgsextract vcf deepvariant --input hifi.bam --pacbio",
-        "wgsextract vcf deepvariant --input sample.cram --force-step call_variants",
-    ),
-    "vcf clair3": _h(
-        "clair3.vcf.gz (+ .tbi).",
-        "wgsextract vcf clair3 --input ont.bam",
-    ),
     # vcf: annotation, filtering and analysis
     "vcf filter": _h(
         "filtered.vcf.gz (+ .tbi).",
@@ -91,14 +61,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",
         "wgsextract vcf merge --vcf-input snps.vcf.gz --extra-vcf sv.vcf.gz",
     ),
-    "vcf variantqc": _h(
-        "<stem>.variantqc.html interactive VariantQC report from DISCVRSeq.",
-        f"wgsextract vcf variantqc {_VCF_IN}",
-    ),
-    "vcf granite-qc": _h(
-        "<stem>.granite_qc.json quality metrics report from granite qcVCF.",
-        f"wgsextract vcf granite-qc {_VCF_IN}",
-    ),
     "vcf trio": _h(
         "trio_<mode>.vcf.gz, trio.manifest.json. VCF denovo/comphet: "
         "trio_<mode>_inconclusive.vcf.gz. BAM/CRAM: trio_joint.vcf.gz "
@@ -107,8 +69,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "--father father.vcf.gz --mode denovo",
     ),
     "vcf repair": _h(
-        "<input stem>_prepared.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
+        "<input stem>_prepared.vcf.gz (+ .tbi or .csi); with --source ftdna, "
+        "<input stem>_repaired.vcf.",
         f"wgsextract vcf repair {_VCF_IN}",
         f"wgsextract vcf repair {_VCF_IN} --ref hs38.fa --normalize",
+        "wgsextract vcf repair --source ftdna --input ftdna.vcf",
     ),
 }

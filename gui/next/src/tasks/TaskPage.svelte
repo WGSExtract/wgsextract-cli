@@ -100,10 +100,12 @@
     const segments = { personSegment: personSlug, fileSegment: fileSlug };
     if (slug === "gene" && !op && !matrix) return geneHref(segments);
     if (!task) return tasksHref();
+    const keepSelector = slug === active?.tool.slug && (op === requestedOp || (!requestedOp && op === active?.ops[0]));
     return taskHref(task.id, {
       ...segments,
       tool: slug === defaultTool(task, segments) ? undefined : slug,
       op,
+      selector: keepSelector ? query.get("selector") : undefined,
       callers: matrix ? "several" : undefined,
     });
   }

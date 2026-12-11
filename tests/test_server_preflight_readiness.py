@@ -613,7 +613,10 @@ def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
         status, result = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(reference)}},
+            {
+                "op": "call/small",
+                "params": {"input": str(reads), "ref": str(reference)},
+            },
         )
         assert status == 200 and result["ready"]
         issue = next(
@@ -647,7 +650,7 @@ def test_2003_preflight_offers_reference_lookup_for_a_different_build(
         status, result = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(ref)}},
+            {"op": "call/small", "params": {"input": str(reads), "ref": str(ref)}},
         )
         assert status == 200 and not result["ready"]
         issue = next(
@@ -687,7 +690,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         status, result = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+            {"op": "call/small", "params": {"input": str(reads), "ref": str(tmp_path)}},
         )
         assert status == 200
         issue = next(
@@ -708,7 +711,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         status, local = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+            {"op": "call/small", "params": {"input": str(reads), "ref": str(tmp_path)}},
         )
         assert status == 200
         issue = next(
@@ -727,7 +730,7 @@ def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
         _, rejected = client.request(
             "POST",
             "/estimate",
-            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+            {"op": "call/small", "params": {"input": str(reads), "ref": str(tmp_path)}},
         )
         issue = next(
             row
@@ -1118,7 +1121,7 @@ def test_2003_preflight_accepts_structural_callers_reference_subset(
     fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
     params = {"input": str(bam), "ref": str(fasta)}
     with _serve(tmp_path, [tmp_path]) as client:
-        for operation, ready in (("call/cnv", True), ("vcf/snp", False)):
+        for operation, ready in (("call/cnv", True), ("call/small", False)):
             status, body = client.request(
                 "POST", "/estimate", {"op": operation, "params": params}
             )

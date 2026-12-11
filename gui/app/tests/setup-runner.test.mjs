@@ -379,8 +379,10 @@ test("WGSExtract Windows repair actions forward to CLI file mode", async (t) => 
       "Bypass",
       "-File",
       path.join(scriptsRoot, "run-wgsextract.ps1"),
+      "vcf",
       "repair",
-      "ftdna-vcf",
+      "--source",
+      "ftdna",
       "--input",
       vcfInput,
       "--outdir",
@@ -404,7 +406,7 @@ test("WGSExtract Windows repair actions forward to CLI file mode", async (t) => 
     assert.equal(bamResult.exitCode, 0, bamResult.stderr);
 
     const calls = await readFile(path.join(tempRoot, "calls.log"), "utf8");
-    assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|repair\\|ftdna-vcf\\|--input\\|${escapeRegExp(vcfInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
+    assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|vcf\\|repair\\|--source\\|ftdna\\|--input\\|${escapeRegExp(vcfInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
     assert.match(calls, new RegExp(`PIXI\\|run\\|--no-install\\|--frozen\\|wgsextract\\|--config\\|${escapeRegExp(configPath)}\\|reads\\|repair\\|--input\\|${escapeRegExp(bamInput)}\\|--outdir\\|${escapeRegExp(outDir)}\\|STDIN=`));
   } finally {
     await processManager.terminateAllProcesses();

@@ -11,9 +11,9 @@ the exact inputs and options before running it.
 **Question:** Where do the sequencing reads differ from the reference?
 
 Start with a BAM or CRAM, its index and the exact reference used to align it.
-Use `vcf snp` and `vcf indel` for small variants with bcftools, or choose a
-caller suited to your sequencing platform (for example `vcf deepvariant`
-or `vcf clair3`). Use `call sv` for larger rearrangements. Start with a
+Use `call small` and `call small --variants indel` for small variants with bcftools, or choose a
+caller suited to your sequencing platform (for example `call small --caller deepvariant`
+or `call small --caller clair3`). Use `call sv` for larger rearrangements. Start with a
 small region if the caller supports one to verify the input, reference and
 options before a whole-genome run.
 

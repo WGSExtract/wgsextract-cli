@@ -421,7 +421,7 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     with pytest.raises(SystemExit) as error:
-        main(["extract", "unmapped", "--input", bam, "--fastq", "--atomic-output",
+        main(["reads", "extract", "--region", "unmapped", "--input", bam, "--fastq", "--atomic-output",
               "--outdir", str(outdir), "--config", str(tmp_path / "config.toml")])  # fmt: skip
     assert error.value.code != 0
     assert all(path.read_bytes() == b"previous FASTQs" for path in previous)
@@ -698,7 +698,7 @@ def test_interrupted_bwa_build_is_not_trusted_and_next_run_rebuilds(
     assert not list(tmp_path.glob(".tiny.fa.bwa-index-*"))
 
 
-@pytest.mark.parametrize("command", [["info"], ["vcf", "snp"], ["microarray"]])
+@pytest.mark.parametrize("command", [["info"], ["call", "small"], ["microarray"]])
 def test_bad_alignment_fails_cleanly_before_inference(tmp_path, command, capsys):
     bad = tmp_path / "bad.bam"
     bad.write_bytes(b"not a BAM")

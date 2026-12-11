@@ -79,8 +79,8 @@ def woman(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
 
 def _snp(sample: tuple[str, str], outdir: Path, evidence: str) -> api.Result:
     bam, ref = sample
-    return api.vcf.snp(
-        api.VcfSnpParams(
+    return api.call.small(
+        api.CallSmallParams(
             input=Path(bam), ref=Path(ref), outdir=outdir, threads=2,
             ploidy="GRCh38", reference_evidence=evidence,
         )

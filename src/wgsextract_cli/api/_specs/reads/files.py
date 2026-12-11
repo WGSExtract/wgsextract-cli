@@ -14,7 +14,6 @@ from wgsextract_cli.core.utils import UsageError
 from ..._params import Params, param
 from ..._shared import input_param, memory_param, outdir_param, ref_param, threads_param
 from ..bam import _ConvertParams, _gene_param, _InputParams, _region_param
-from ..repair import _output_param, _RepairParams
 
 SHARED_CLI_HELP = messages.CLI_HELP
 
@@ -207,7 +206,7 @@ class ReadsSubsetParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ReadsRepairParams(_RepairParams):
+class ReadsRepairParams(Params):
     """Copy an FTDNA BAM or CRAM to a BAM whose read names have no spaces
     (``FTDNA read 7`` becomes ``FTDNA:read:7``), so GATK and other tools
     accept it. A CRAM is decoded with ``ref``, else the reference it names."""
@@ -215,9 +214,18 @@ class ReadsRepairParams(_RepairParams):
     COMMAND = "reads repair"
 
     input: Path = input_param("The FTDNA BAM or CRAM to repair.")
-    output: Path | None = _output_param("BAM", ".bam")
+    output: Path | None = param(
+        None,
+        help="Output repaired BAM path. Defaults to <outdir>/<input>_repaired.bam.",
+        doc="Repaired BAM to write; not the input itself.",
+        path="file",
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
+
+    def write_folders(self) -> Iterator[Path]:
+        if self.output is not None:
+            yield self.output.parent
 
 
 @dataclass(frozen=True, kw_only=True)

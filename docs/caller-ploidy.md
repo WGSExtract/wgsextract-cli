@@ -10,7 +10,7 @@ Sex/mitochondrial aliases (including RefSeq X/Y and `M`/`chrMT`) resolve
 consistently for table lookups; the original FASTA names remain in caller inputs.
 
 The reference library's ploidy file wins; otherwise a confirmed GRCh37 or
-GRCh38 build uses the same bcftools table as `vcf snp`. A file or folder name
+GRCh38 build uses the same bcftools table as `call small`. A file or folder name
 or contig count alone does not select a build-specific table. For a custom
 reference with no confirmed build, put its policy in the library's `ploidy.txt`.
 The table's coordinates are

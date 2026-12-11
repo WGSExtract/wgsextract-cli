@@ -67,7 +67,7 @@ def test_cancel_stops_running_jobs_and_drops_queued_ones(
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
     _, running = client.request("POST", "/ops/info/calculate-coverage", params)
-    _, queued = client.request("POST", "/ops/vcf/snp", {**params, "region": "chrM"})
+    _, queued = client.request("POST", "/ops/call/small", {**params, "region": "chrM"})
     assert queued["status"] == "queued"
 
     status, cancelled = client.request("DELETE", f"/jobs/{queued['id']}")

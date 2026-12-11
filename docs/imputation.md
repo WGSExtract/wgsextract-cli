@@ -18,7 +18,7 @@ wgsextract call impute --input lowpass.cram --chromosomes chr20
 wgsextract call impute --vcf-input chip.vcf.gz
 ```
 
-Above about 8x, call the reads directly (`vcf snp`, `vcf deepvariant`):
+Above about 8x, call the reads directly (`call small`, `call small --caller deepvariant`):
 imputation adds little there and can only find variants the panel holds.
 `call impute` warns (`high_depth_imputation`) when the reads are deeper.
 

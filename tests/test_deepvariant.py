@@ -137,7 +137,7 @@ def apple(dv, monkeypatch):
 
 def call(dv, *options, reads=None, out=None, threads="4"):
     run_wgsextract(
-        "vcf", "deepvariant", "--input", str(reads or dv.sample.bam),
+        "call", "small", "--caller", "deepvariant", "--input", str(reads or dv.sample.bam),
         "--ref", dv.sample.ref, "--outdir", str(out or dv.out), "--threads", threads,
         *options,
     )  # fmt: skip
@@ -273,7 +273,9 @@ def test_windows_is_refused(monkeypatch):
     get_tool_path("run_deepvariant")  # No local runner in the isolated PATH.
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="Windows"):
-        run_wgsextract("vcf", "deepvariant", "--input", "missing.bam")
+        run_wgsextract(
+            "call", "small", "--caller", "deepvariant", "--input", "missing.bam"
+        )
 
 
 def test_the_image_calls_reads_from_folders_it_mounts(dv):
@@ -628,8 +630,8 @@ def as_pre601_journal(dv, image_id):
 
 
 def ultima_gpu_run(dv, **options):
-    return api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    return api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=Path(dv.ultima.bam), ref=Path(dv.sample.ref), outdir=dv.out,
             gpu=True, **options,
         )
@@ -646,9 +648,9 @@ EVIDENCE_THRESHOLDS = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq
 
 
 def call_with_evidence(dv, region=None):
-    """vcf deepvariant --reference-evidence gvcf; its outputs by role."""
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    """call small --caller deepvariant --reference-evidence gvcf; its outputs by role."""
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=Path(dv.sample.bam), ref=Path(dv.sample.ref), outdir=dv.out,
             threads=4, reference_evidence="gvcf", region=region,
         )

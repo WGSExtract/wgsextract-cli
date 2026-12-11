@@ -108,8 +108,8 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
             f"\t{'I' * len(bases)}\tRG:Z:r"
         )
     bam = Path(sam_to_bam(lines, folder / "S.bam"))
-    api.vcf.snp(
-        api.VcfSnpParams(
+    api.call.small(
+        api.CallSmallParams(
             input=bam, ref=ref, outdir=folder, threads=1, region="chr7:1-5500",
             ploidy="GRCh38",
             reference_evidence="gvcf",
@@ -669,8 +669,8 @@ def test_1177_clinvar_on_another_call_set_is_not_combined(
     """ClinVar annotated bcftools' indel calls, which have no gVCF: the
     SNP gVCF's callable exons say nothing about them."""
     folder = _copy_with_callability(_called_sample, tmp_path)
-    api.vcf.indel(
-        api.VcfIndelParams(
+    api.call.small(
+        api.CallSmallParams(variants="indel",
             input=folder / "S.bam", ref=folder / "ref.fa", outdir=folder,
             threads=1, region="chr7:1-5500", ploidy="GRCh38",
         )
@@ -692,8 +692,8 @@ def test_1177_clinvar_on_rewritten_calls_is_not_combined_with_a_stale_assessment
 ) -> None:
     """PR #1357 review: the caller rewrote the gVCF and only ClinVar was rerun."""
     folder = _copy_with_callability(_called_sample, tmp_path)
-    api.vcf.snp(
-        api.VcfSnpParams(
+    api.call.small(
+        api.CallSmallParams(
             input=folder / "S.bam", ref=folder / "ref.fa", outdir=folder,
             threads=1, region="chr7:1-5000", ploidy="GRCh38", reference_evidence="gvcf",
         )

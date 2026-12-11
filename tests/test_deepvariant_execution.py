@@ -64,7 +64,16 @@ from wgsextract_cli.core.utils import (
 @pytest.mark.parametrize("batch_size", ["0", "-1"])
 def test_invalid_batch_size_is_refused(batch_size):
     with pytest.raises(WGSExtractError, match="must be positive"):
-        run_wgsextract("vcf", "deepvariant", "-i", "s.bam", "--batch-size", batch_size)
+        run_wgsextract(
+            "call",
+            "small",
+            "--caller",
+            "deepvariant",
+            "-i",
+            "s.bam",
+            "--batch-size",
+            batch_size,
+        )
 
 
 def test_batch_size_is_not_silently_ignored_by_parabricks(dv):

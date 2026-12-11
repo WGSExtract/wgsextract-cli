@@ -160,42 +160,6 @@ export const fileRecipes = {
     summary: "next.data.recipe.keep-the-variant-calls-in-a",
     lesson: "next.data.recipe.keep-the-original-gvcf-if-you",
   },
-  "vcf/variantqc": {
-    rows: [
-      "vcf_input",
-      field(
-        "extra_vcf",
-        "next.data.recipe.additional-vcf-files",
-        "next.data.recipe.include-other-variant-files-in-the"
-      ),
-      field("pedigree", "next.data.recipe.pedigree-file", "next.data.recipe.optionally-choose-a-ped-file-for"),
-      field("ref", "next.data.recipe.matching-reference", "next.data.recipe.choose-a-local-reference-fasta-or"),
-      outdir,
-    ],
-    action: "next.data.recipe.run-discvrseq-variantqc",
-    output: "next.data.recipe.interactive-html-variant-quality-report",
-    topic: "variants",
-    summary: "next.data.recipe.use-the-installed-discvrseq-variantqc-tool",
-    lesson: "next.data.recipe.the-report-helps-compare-variant-sets",
-  },
-  "vcf/granite-qc": {
-    rows: [
-      "vcf_input",
-      field("pedigree", "next.data.recipe.pedigree-json", "next.data.recipe.optional-for-basic-metrics-for-trio"),
-      field("samples", "next.data.recipe.samples-to-check", "next.data.recipe.enter-comma-separated-sample-ids-or"),
-      field(
-        "trio_errors",
-        "next.data.recipe.count-trio-inheritance-errors",
-        "next.data.recipe.report-calls-inconsistent-with-the-recorded"
-      ),
-      outdir,
-    ],
-    action: "next.data.recipe.run-granite-qc",
-    output: "next.data.recipe.variant-quality-metrics",
-    topic: "variants",
-    summary: "next.data.recipe.use-the-installed-granite-tool-to",
-    lesson: "next.data.recipe.a-trio-check-needs-a-pedigree",
-  },
   "ref/count-ns": {
     rows: [
       field("ref", "next.data.recipe.reference-fasta", "next.data.recipe.choose-a-local-fasta-file-or"),
@@ -226,15 +190,14 @@ export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
   }
   if (op === "microarray/merge" && String(drafts.inputs ?? "").split("\n").length > 10)
     return { inputs: message("next.tools.errors.limitFiles") };
-  if (op === "vcf/granite-qc" && drafts.trio_errors === true && !drafts.pedigree)
+  if (op === "qc/vcf" && drafts.engine === "granite" && drafts.trio_errors === true && !drafts.pedigree)
     return { pedigree: message("next.tools.errors.parents") };
   return {};
 }
 
 const hidden: Readonly<Record<string, readonly string[]>> = {
   "microarray/liftover": ["targets", "values"],
-  "vcf/variantqc": ["discvrseq_jar"],
-  "vcf/granite-qc": ["granite_path"],
+  "qc/vcf": ["discvrseq_jar", "granite_path"],
   "vcf/unindex": ["outdir"],
 };
 

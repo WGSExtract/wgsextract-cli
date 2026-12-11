@@ -40,14 +40,9 @@ GENOME_COMMANDS = frozenset(
         "health cyp2d6",
         "health repeats",
         "call all",
-        "vcf clair3",
+        "call small",
         "call cnv",
-        "vcf deepvariant",
-        "vcf freebayes",
-        "vcf gatk",
-        "vcf indel",
         "call phase",
-        "vcf snp",
         "call sv",
     }
 )
@@ -56,7 +51,6 @@ GENOME_COMMANDS = frozenset(
 VCF_GENOME_COMMANDS = frozenset(
     {
         "consensus apply",
-        "vcf variantqc",
     }
 )
 
@@ -228,7 +222,7 @@ def _needs_genome(command: str, args: argparse.Namespace, input_path: str) -> st
         if getattr(args, "ybrowse", False) or "fasta" in formats or "vcf" in formats:
             return "variant calling"
     if command in GENOME_COMMANDS:
-        return "variant calling" if command.startswith("vcf ") else command
+        return "variant calling" if command == "call small" else command
     if input_path.lower().endswith(".cram") and command not in HEADER_ONLY_COMMANDS:
         return "reading the CRAM"
     return ""
@@ -288,7 +282,9 @@ def usable_fasta(fasta: str | None, input_path: str, header: str) -> bool:
 
 def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
     """Resolve the command's input genome when needed and identifiable."""
-    if command in VCF_GENOME_COMMANDS:
+    if command in VCF_GENOME_COMMANDS or (
+        command == "qc vcf" and getattr(args, "engine", None) == "variantqc"
+    ):
         return _vcf_genome_need(command, args)
     input_path = _given_path(args, "input")
     if (

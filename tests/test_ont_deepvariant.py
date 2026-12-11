@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.api import VcfDeepvariantParams
 from wgsextract_cli.api._params import from_namespace
+from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.commands.vcf.deepvariant_pipeline import models
@@ -89,6 +89,8 @@ def test_r9_warning_uses_basecaller_metadata_only(monkeypatch, caplog, header, w
 @pytest.mark.parametrize("selection", [["--ont"], ["--model-type", "ONT_R104"]])
 def test_cli_accepts_ont_selectors(selection):
     parser, _ = build_parser()
-    args = parser.parse_args(["vcf", "deepvariant", "-i", "reads.bam", *selection])
+    args = parser.parse_args(
+        ["call", "small", "--caller", "deepvariant", "-i", "reads.bam", *selection]
+    )
     params = from_namespace(VcfDeepvariantParams, args)
     assert deepvariant._model_type(params) == "ONT_R104"

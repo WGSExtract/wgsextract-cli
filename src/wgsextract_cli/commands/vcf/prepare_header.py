@@ -116,7 +116,7 @@ def _refuse_invalid_ids(scan: Scan, vcf: str) -> None:
         raise WGSExtractError(
             f"{len(filters)} FILTER value(s) in {vcf}, such as {shown}, are not "
             "FILTER IDs, as legacy Family Tree DNA VCFs write them. Run "
-            "`wgsextract repair ftdna-vcf` on it first, then `wgsextract vcf "
+            "`wgsextract vcf repair --source ftdna` on it first, then `wgsextract vcf "
             "repair` on the repaired VCF."
         )
     tags = [

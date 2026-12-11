@@ -63,23 +63,6 @@ export const fileTools = [
     group: "Files",
   },
   {
-    slug: "variantqc",
-    get label() {
-      return message("next.data.file-catalog.discvrseq-variantqc");
-    },
-    ops: ["vcf/variantqc"],
-    group: "Quality",
-    keywords: "variant quality vcf html report",
-  },
-  {
-    slug: "granite-qc",
-    get label() {
-      return message("next.data.file-catalog.granite-qc");
-    },
-    ops: ["vcf/granite-qc"],
-    group: "Quality",
-  },
-  {
     slug: "reference-n-counts",
     get label() {
       return message("next.data.file-catalog.reference-n-counts");

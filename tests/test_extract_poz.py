@@ -23,7 +23,10 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 )
 @pytest.mark.parametrize(
     "command",
-    [["ydna-bam", "--poz"], ["region", "--target", "y", "--formats", "bam", "--poz"]],
+    [
+        ["reads", "extract", "--region", "y", "--poz"],
+        ["extract", "region", "--target", "y", "--formats", "bam", "--poz"],
+    ],
 )
 def test_poz_keeps_overlapping_reads_not_other_y_or_mt(
     tmp_path, name, length, left, right, command
@@ -43,7 +46,6 @@ def test_poz_keeps_overlapping_reads_not_other_y_or_mt(
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
     out = tmp_path / "o"
     run_wgsextract(
-        "extract",
         *command,
         "--input",
         bam,
@@ -117,7 +119,17 @@ def test_t2t_poz_keeps_independently_lifted_sites_not_t2t_only_sequence(tmp_path
     ]
     bam = sam_to_bam(lines, tmp_path / "sample.bam")
     out = tmp_path / "o"
-    run_wgsextract("extract", "ydna-bam", "--poz", "--input", bam, "--outdir", str(out))
+    run_wgsextract(
+        "reads",
+        "extract",
+        "--region",
+        "y",
+        "--poz",
+        "--input",
+        bam,
+        "--outdir",
+        str(out),
+    )
     records = run_command(
         ["samtools", "view", out / "sample_Y_poz.bam"], capture_output=True
     ).stdout

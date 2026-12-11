@@ -313,7 +313,7 @@ def test_mcp_offers_read_only_queries_by_default(work, fake_data):
     mcp = InProcessMcp("--allow", str(work), "--allow", str(FAKE_DIR))
     tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
     assert {"info", "read_manifest", "job_status"} <= set(tools)
-    assert "vcf_snp" not in tools and "cancel_job" not in tools
+    assert "call_small" not in tools and "cancel_job" not in tools
     # ref acmg-data downloads and builds tens of GB (issue 629): a job.
     assert "ref_acmg_data" not in tools
     assert tools["info"]["annotations"]["readOnlyHint"] is True
@@ -330,7 +330,7 @@ def test_mcp_offers_read_only_queries_by_default(work, fake_data):
     result = mcp.call("info", input=str(work.parent / "a.bam"))
     assert result["isError"] is True
     assert result["structuredContent"]["error"]["code"] == "path_not_allowed"
-    assert mcp.call("vcf_snp", input=str(bam))["error"]["code"] == -32602
+    assert mcp.call("call_small", input=str(bam))["error"]["code"] == -32602
     assert mcp.call("ref_acmg_data", ref=str(work))["error"]["code"] == -32602
 
     # PR #422 review: info's table_format saves files, yet read-only MCP
@@ -349,7 +349,7 @@ def test_mcp_runs_jobs_when_allowed(work, fake_data):
     bam, ref = fake_data
     mcp = InProcessMcp("--allow", str(work), "--allow", str(FAKE_DIR), "--allow-jobs")
     started = mcp.call(
-        "vcf_snp",
+        "call_small",
         input=str(bam),
         ref=str(ref),
         outdir=str(work),
@@ -363,7 +363,7 @@ def test_mcp_runs_jobs_when_allowed(work, fake_data):
     manifest = mcp.call(
         "read_manifest", path=str(work / "manifests" / "snps.vcf.manifest.json")
     )
-    assert manifest["structuredContent"]["command"] == "vcf snp"
+    assert manifest["structuredContent"]["command"] == "call small"
     assert "provenance" not in manifest["structuredContent"]
     assert mcp.call("cancel_job", job_id=started["id"])["isError"] is True
     assert mcp.close() == 0

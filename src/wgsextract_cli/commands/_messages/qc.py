@@ -1,7 +1,7 @@
 """Messages for the qc commands."""
 
 CLI_HELP = {
-    "cmd_vcf-qc": "Generate statistical reports for your VCF file to check the quality and distribution of your variant calls.",
+    "cmd_vcf-qc": "Report variant quality metrics for a VCF.",
     "cmd_fake-data": "Generate fake BAM, CRAM, VCF, and FASTQ files for testing. BAM generation defaults to the fast streaming reference-backed SNP simulator.",
     "cmd_fastqc": "The industry-standard quality check for raw reads. Produces a visual report of base quality, GC content, and adapter contamination.",
     "cmd_fastp": "An ultra-fast all-in-one pre-processor. Automatically trims adapters and filters low-quality reads while generating a QC report.",

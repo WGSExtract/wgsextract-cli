@@ -42,7 +42,7 @@ already counts as this sample's are compared, so another sample's failures in
 a shared `--results` folder never mark a section stale.
 
 With `--input`, only that file's connected runs are reported: runs on it, on
-files made from it (its `vcf snp` VCF, say), and the runs that made it.
+files made from it (its `call small` VCF, say), and the runs that made it.
 A PharmCAT run is also linked to runs that produced its `--outside-call`
 files. In a genome folder, which holds one person, runs on files made from
 no other alignment (a VCF from a lab, say) are included too. A per-file

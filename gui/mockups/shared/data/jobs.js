@@ -67,7 +67,7 @@
     },
     {
       id: "20261110-221407-5d2b18",
-      op: "vcf/snp",
+      op: "call/small",
       title: "Call SNPs",
       icon: "variant",
       genome: "nebula",

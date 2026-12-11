@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
+from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
 
@@ -441,9 +442,37 @@ class JobSnapshot:
         return deepcopy(data)
 
 
+def _recipe_selector(op: str, params: Mapping[str, object]) -> str | None:
+    """Only known recipe selectors belong in the compact view, not paths."""
+    if op == "reads/extract":
+        region = params.get("region")
+        if isinstance(region, str) and region in READS_EXTRACT_PRESETS:
+            return region
+    if op == "call/small":
+        caller = params.get("caller")
+        if isinstance(caller, str) and caller in (
+            "deepvariant",
+            "clair3",
+            "gatk",
+            "freebayes",
+        ):
+            return caller
+        if caller in (None, "bcftools") and params.get("variants") == "indel":
+            return "indel"
+    if op == "vcf/repair" and params.get("source") == "ftdna":
+        return "ftdna"
+    if op == "qc/vcf":
+        engine = params.get("engine")
+        if isinstance(engine, str) and engine in ("variantqc", "granite"):
+            return engine
+    return None
+
+
 def _compact_view(data: JobView) -> JobView:
     data = data.copy()
     params = data.pop("params", None)
+    if params and (selector := _recipe_selector(data["op"], params)):
+        data["recipe_selector"] = selector
     if (
         data["op"].replace("/", " ") in Y_LINEAGE_COMMANDS
         and params

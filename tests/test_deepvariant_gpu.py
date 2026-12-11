@@ -355,8 +355,8 @@ def test_a_spaced_gpu_region_is_refused_before_reading_anything(gpu_preflight):
 
 def test_no_gpu_memory_check_runs_on_a_busy_gpu_with_a_warning(ultima_gpu):
     set_gpus(ultima_gpu.gpus, (24_576, 23_500))
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=Path(ultima_gpu.ultima.bam), ref=Path(ultima_gpu.sample.ref),
             outdir=ultima_gpu.out, gpu=True, no_gpu_memory_check=True,
         )

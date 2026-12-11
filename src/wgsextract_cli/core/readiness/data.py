@@ -51,9 +51,6 @@ from .model import (
 SUBSET_REFERENCE_COMMANDS = frozenset({"call cnv", "call sv"})
 # Fields naming files the command writes, not reads.
 OUTPUT_FIELDS = frozenset({"out", "output"})
-# Fields a caller family checks itself: a DeepVariant checkpoint is a prefix
-# of its .index and .data-* files, not a file.
-FAMILY_FIELDS = {"vcf deepvariant": frozenset({"checkpoint"})}
 
 
 def data_items(
@@ -89,10 +86,16 @@ def input_items(command: str, args: argparse.Namespace) -> list[Item]:
     call variants (--vcf-input before --input, as its handler chooses),
     else its BAM/CRAM ``--input``."""
     if reads_vcf(command, args):
+        ftdna = command == "vcf repair" and getattr(args, "source", None) == "ftdna"
+        if ftdna:
+            from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
+
+            if ftdna_pipe_mode(args):
+                return []
         vcf = selected_vcf(args)
         if is_url(vcf):
             return [_remote(str(vcf))]
-        return _vcf_items(vcf) if vcf else []
+        return _vcf_items(vcf, check_index=not ftdna) if vcf else []
     raw = getattr(args, "input", None)
     if is_url(raw):
         return [_remote(str(raw))]
@@ -117,7 +120,7 @@ def given_file_items(
         if (
             name in OUTPUT_FIELDS
             or name in ("ref", "input_ref", *chosen)
-            or name in FAMILY_FIELDS.get(command, ())
+            or (command == "call small" and name == "checkpoint")
         ):
             continue
         values = value if isinstance(value, (list, tuple)) else [value]
@@ -181,12 +184,12 @@ def _alignment_items(path: str, command: str) -> list[Item]:
     return [found, item]
 
 
-def _vcf_items(vcf: str) -> list[Item]:
+def _vcf_items(vcf: str, *, check_index: bool) -> list[Item]:
     path = Path(vcf)
     if not path.is_file():
         return [Item("input", vcf, MISSING, detail="doesn't exist", path=vcf)]
     items = [Item("input", vcf, INSTALLED, detail="VCF", path=vcf)]
-    if path.suffix not in {".gz", ".bgz"}:
+    if not check_index or path.suffix not in {".gz", ".bgz"}:
         return items
     existing = [
         index
@@ -234,7 +237,7 @@ def _index_item(
 
 def reference_items(need: GenomeNeed, command: str) -> list[Item]:
     """The reference genome and its indexes for a BAM/CRAM or VCF."""
-    vcf = command in VCF_GENOME_COMMANDS
+    vcf = command in VCF_GENOME_COMMANDS or command == "qc vcf"
     if need.missing:
         mismatched = bool(need.fasta and Path(need.fasta).is_file())
         return [

@@ -632,8 +632,8 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     calls it callable reference; the sites no read covered stay missing."""
     covered = 2400
     bam = reads_bam(sample, tmp_path / "s.bam", depth=20, sites=covered)
-    called = api.vcf.snp(
-        api.VcfSnpParams(
+    called = api.call.small(
+        api.CallSmallParams(
             input=bam, ref=sample["fasta"], outdir=tmp_path / "calls", threads=2,
             ploidy="GRCh38", reference_evidence="gvcf",
         )

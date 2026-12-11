@@ -1,4 +1,4 @@
-"""`vcf snp`, `vcf indel` and `annotate custom` with bcftools on tiny data, and the
+"""`call small`, `call small --variants indel` and `annotate custom` with bcftools on tiny data, and the
 helpers that pick their inputs, ploidy and reference."""
 
 import argparse
@@ -87,7 +87,7 @@ def sample(tmp_path_factory):
 
 def _call(cmd, sample, outdir, *extra):
     run_wgsextract(
-        "vcf", cmd, "--input", sample["bam"], "--ref", sample["ref"],
+        "call", "small", "--variants", cmd, "--input", sample["bam"], "--ref", sample["ref"],
         "--outdir", str(outdir), "--ploidy", "GRCh38", *extra,
     )  # fmt: skip
 
@@ -125,12 +125,13 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
 ):
     monkeypatch.setitem(settings, "baq", False)
     bodies = {}
-    cls = api.VcfSnpParams if kind == "snp" else api.VcfIndelParams
-    call = api.vcf.snp if kind == "snp" else api.vcf.indel
+    cls = api.CallSmallParams
+    call = api.call.small
     for mode in (None, False, True):
         output = tmp_path / str(mode)
         result = call(
             cls(
+                variants=kind,
                 input=Path(sample["bam"]),
                 ref=Path(sample["ref"]),
                 outdir=output,
@@ -169,7 +170,7 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
             args, explicit = parse_args(
                 *cached_lazy_parser(),
                 [
-                    "vcf", kind, "--input", sample["bam"], "--ref", sample["ref"],
+                    "call", "small", "--variants", kind, "--input", sample["bam"], "--ref", sample["ref"],
                     "--outdir", str(output), "--ploidy", "GRCh38",
                     "--threads", "1", *extra,
                 ],
@@ -260,7 +261,7 @@ def test_caller_applies_the_ploidy_file(sample, tmp_path):
     ploidy = tmp_path / "ploidy.txt"
     ploidy.write_text("chr1 1 1000 M 1\nchr1 1 1000 F 1\n", encoding="utf-8")
     run_wgsextract(
-        "vcf", "snp", "--input", sample["bam"], "--ref", sample["ref"],
+        "call", "small", "--input", sample["bam"], "--ref", sample["ref"],
         "--outdir", str(tmp_path), "--ploidy-file", str(ploidy),
     )  # fmt: skip
     # Diploid, the site is a 0/1 het; haploid, half the reads carrying G is no call.
@@ -269,7 +270,7 @@ def test_caller_applies_the_ploidy_file(sample, tmp_path):
 
 @needs_htslib
 def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path):
-    """#860: `vcf indel` calls with a flat prior (-P 0), which raised indel
+    """#860: `call small --variants indel` calls with a flat prior (-P 0), which raised indel
     recall on GIAB HG002 at equal precision. A 2 bp deletion in 3 of 30 reads
     must stay in indels.vcf.gz; bcftools' default prior drops it."""
     rng = random.Random(11)
@@ -314,14 +315,16 @@ def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path)
 
 def test_caller_requires_input(tmp_path):
     with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("vcf", "freebayes", "--outdir", str(tmp_path))
+        run_wgsextract(
+            "call", "small", "--caller", "freebayes", "--outdir", str(tmp_path)
+        )
 
 
 @needs_htslib
 def test_caller_requires_a_reference(sample, tmp_path):
     with pytest.raises(WGSExtractError, match="--ref is required for variant calling"):
         run_wgsextract(
-            "vcf", "snp", "--input", sample["bam"], "--outdir", str(tmp_path)
+            "call", "small", "--input", sample["bam"], "--outdir", str(tmp_path)
         )
     assert list(tmp_path.iterdir()) == []
 

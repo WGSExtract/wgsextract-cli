@@ -778,8 +778,8 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     status, body = client.request("GET", "/ops")
     ops = {op["op"]: op["kind"] for op in body["ops"]}
     assert status == 200
-    assert ops["info"] == "query" and ops["vcf/snp"] == "job"
-    status, body = client.request("GET", "/ops/vcf/snp")
+    assert ops["info"] == "query" and ops["call/small"] == "job"
+    status, body = client.request("GET", "/ops/call/small")
     assert {"input", "ref", "region", "ploidy"} <= set(body["params"]["properties"])
     assert body["params"]["required"] == ["input"]
     # Settings that name a program to run stay out of reach of requests.
@@ -789,7 +789,7 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     status, document = client.request("GET", "/openapi.json")
     assert status == 200 and document["openapi"].startswith("3.1")
     assert {f"/v1/ops/{op}" for op in ops} <= set(document["paths"])
-    run = document["paths"]["/v1/ops/vcf/snp"]["post"]
+    run = document["paths"]["/v1/ops/call/small"]["post"]
     schema = run["requestBody"]["content"]["application/json"]["schema"]
     assert document["components"]["schemas"][schema["$ref"].split("/")[-1]][
         "properties"
@@ -807,7 +807,7 @@ def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
         "region": "chrM",
         "ploidy": "1",
     }
-    status, job = client.request("POST", "/ops/vcf/snp", params)
+    status, job = client.request("POST", "/ops/call/small", params)
     JOB_VALIDATOR.validate(job)
     assert status == 202 and job["status"] in ("queued", "running")
 
@@ -825,7 +825,7 @@ def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
         (e["stage"], e["step"], e["fraction"])
         for e in progress
         if e.get("fraction_scope") == "job"
-    ] == [("start", "vcf/snp", 0), ("finish", "vcf/snp", 1)]
+    ] == [("start", "call/small", 0), ("finish", "call/small", 1)]
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
 
     status, job = client.request("GET", f"/jobs/{job['id']}")

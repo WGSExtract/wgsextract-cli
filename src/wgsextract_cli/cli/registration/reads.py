@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 
 from wgsextract_cli.api._cli import add_arguments
+from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.api._specs.reads import (
     ReadsAlignParams,
     ReadsArchiveParams,
@@ -95,6 +96,11 @@ CERTIFICATION = {
         "test_extract_commands.py",
         "Read fraction and output checked on fixture BAMs.",
     ),
+    "reads extract": tested(
+        _REVIEWED,
+        "test_extract_commands.py",
+        "Preset, coordinate and BED extraction checked on fixture alignments.",
+    ),
     "reads repair": tested(
         _REVIEWED, "test_repair_ftdna.py", "BAM repair checked on fixture records."
     ),
@@ -133,6 +139,7 @@ NEEDS = {
     "reads merge": _n(HOURS, *_SAM, optional="bcftools"),
     "reads split": _n(HOURS, "bgzip"),
     "reads subset": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
+    "reads extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
     "reads repair": _n(MINUTES, *_SAM, optional="bcftools"),
     "reads archive": _n(MINUTES),
     "reads restore": _n(MINUTES),
@@ -154,6 +161,7 @@ cmd_index = command_handler("wgsextract_cli.commands.bam", "cmd_index")
 cmd_unindex = command_handler("wgsextract_cli.commands.bam", "cmd_unindex")
 cmd_merge = command_handler("wgsextract_cli.commands.bam", "cmd_merge")
 cmd_split = command_handler("wgsextract_cli.commands.fastq_sets", "cmd_split")
+cmd_extract = command_handler("wgsextract_cli.commands.extract", "cmd_reads_extract")
 cmd_subset = command_handler("wgsextract_cli.commands.extract", "cmd_bam_subset")
 cmd_repair = command_handler("wgsextract_cli.commands.repair", "repair_bam")
 cmd_archive = command_handler("wgsextract_cli.commands.fastq", "cmd_archive")
@@ -182,6 +190,13 @@ def register(
         ("unindex", ReadsUnindexParams, cmd_unindex, BAM_HELP["cmd_unindex"], None),
         ("merge", ReadsMergeParams, cmd_merge, BAM_HELP["cmd_bam-merge"], None),
         ("split", ReadsSplitParams, cmd_split, READS_HELP["cmd_split"], None),
+        (
+            "extract",
+            ReadsExtractParams,
+            cmd_extract,
+            "Extract reads by preset, region, BED or gene.",
+            None,
+        ),
         ("subset", ReadsSubsetParams, cmd_subset, EXTRACT_HELP["cmd_bam-subset"], None),
         (
             "repair",

@@ -40,8 +40,8 @@ const requiredCopy = {
   "reads/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
-  "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
-  "extract/ydna-bam.poz": {
+  "reads/extract.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
+  "reads/extract.poz": {
     label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
@@ -66,19 +66,17 @@ const requiredCopy = {
   "annotate/cadd.min_score": extraScoreFile,
   "call/all.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
   "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the built-in exon model/i] },
-  "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
-  "vcf/clair3.reference_evidence": extraGvcf,
-  "vcf/deepvariant.model_type": {
+  "call/small.model": { help: [/same basecaller/i, /overrides the configured model/i] },
+  "call/small.model_type": {
     help: [
       /detects ont reads and ultima flow data/i,
       /otherwise uses wgs/i,
       /pacbio hifi or exome \(wes\) explicitly for hifi\/ccs reads or exomes/i,
     ],
   },
-  "vcf/deepvariant.reference_evidence": extraGvcf,
+  "call/small.reference_evidence": extraGvcf,
   "vcf/filter.region": panelRegion,
-  "vcf/gatk.reference_evidence": extraGvcf,
-  "vcf/gatk.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
+  "call/small.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
   "annotate/gerp.min_score": extraScoreFile,
   "annotate/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
   "health/pgx.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },

@@ -109,9 +109,7 @@ def _clinvar(ctx: _Context) -> ReportClinvarDocument:
     if source is None or source.status != "ok":
         command = ctx.command_for("annotate clinvar", ctx.vcf, "vcf.gz")
         if ctx.vcf is None and ctx.alignment:
-            command = (
-                f"{ctx.command_for('vcf snp', ctx.alignment, 'cram')}, then {command}"
-            )
+            command = f"{ctx.command_for('call small', ctx.alignment, 'cram')}, then {command}"
         _missing(section, "ClinVar annotation (annotate clinvar)", command)
         return section
     vcf = source.output("clinvar_pathogenic")

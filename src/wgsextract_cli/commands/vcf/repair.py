@@ -9,6 +9,7 @@ the prepared VCF's record count is checked before it is published."""
 
 from __future__ import annotations
 
+import argparse
 import gzip
 import logging
 import shutil
@@ -20,7 +21,11 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
-from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.basic import (
+    ftdna_pipe_mode,
+    require_vcf_input,
+    vcf_input_handler,
+)
 from wgsextract_cli.commands.vcf.prepare_header import (
     HeaderPlan,
     Scan,
@@ -544,4 +549,24 @@ def _report(
     return repairs
 
 
-cmd_prepare = vcf_input_handler(VcfRepairParams, run_prepare)
+def run_repair(params: VcfRepairParams) -> None:
+    if params.source == "ftdna":
+        from wgsextract_cli.commands.repair import repair_ftdna_vcf_file
+
+        repair_ftdna_vcf_file(params)
+    else:
+        run_prepare(params)
+
+
+_file_repair = vcf_input_handler(VcfRepairParams, run_repair)
+
+
+def cmd_repair(args: argparse.Namespace) -> None:
+    if ftdna_pipe_mode(args):
+        if args.normalize:
+            raise UsageError("--normalize requires --source generic.")
+        from wgsextract_cli.commands.repair import repair_ftdna_vcf_pipe
+
+        repair_ftdna_vcf_pipe()
+    else:
+        _file_repair(args)

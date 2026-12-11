@@ -155,7 +155,7 @@ def test_log_directory_keeps_an_older_run_still_writing_its_log(tmp_path, monkey
 def test_gatk_worker_retains_tool_diagnostics_without_capturing_data(tmp_path):
     path = tmp_path / "gatk.log"
     args = argparse.Namespace(log_file=str(path), log_dir=None, ref=None)
-    with run_logging(args, ["vcf", "gatk"]):
+    with run_logging(args, ["call", "small", "--caller", "gatk"]):
         _run_worker(
             [
                 sys.executable,

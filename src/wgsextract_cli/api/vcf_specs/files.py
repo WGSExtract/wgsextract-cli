@@ -292,68 +292,6 @@ class VcfMergeParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfVariantQcParams(_VcfFileParams):
-    """Run DISCVRSeq VariantQC to write an interactive HTML VCF quality report."""
-
-    COMMAND = "vcf variantqc"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    extra_vcf: tuple[Path, ...] | None = param(
-        None,
-        help="Additional VCF file(s) to analyze together in the same VariantQC report (repeat flag for multiple).",
-        metavar="FILE",
-        action="append",
-        path="file",
-    )
-    ref: Path | None = ref_param()
-    memory: str | None = memory_param()
-    pedigree: Path | None = param(
-        None,
-        help="Optional pedigree file (.ped) for sex- and family-aware VariantQC metrics.",
-        metavar="FILE",
-        path="file",
-    )
-    discvrseq_jar: Path | None = param(
-        None,
-        help="Path to DISCVRseq.jar (default: config discvrseq_jar or jar_directory).",
-        metavar="FILE",
-        path="file",
-        config_key="discvrseq_jar",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class VcfGraniteQcParams(_VcfFileParams):
-    """Run granite qcVCF (dbmi-bgm/granite) to compute single-sample or family VCF QC metrics."""
-
-    COMMAND = "vcf granite-qc"
-
-    vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    pedigree: Path | None = param(
-        None,
-        help="Optional granite pedigree JSON file (auto-generated from VCF samples if omitted).",
-        metavar="FILE",
-        path="file",
-    )
-    samples: str | None = param(
-        None,
-        help="Comma-separated sample IDs to include (default: all samples in the VCF header).",
-    )
-    trio_errors: bool = param(
-        False,
-        help="Include Mendelian trio error statistics (requires a pedigree with parents).",
-        action="store_true",
-    )
-    granite_path: Path | None = param(
-        None,
-        help="Path to the granite executable (default: config granite_executable or PATH).",
-        metavar="FILE",
-        path="file",
-        config_key="granite_executable",
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
 class AnnotateCustomParams(_VcfFileParams):
     """Copy columns from an annotation VCF or tab file into ``annotated.vcf.gz``."""
 
@@ -555,19 +493,25 @@ class VcfRepairParams(_VcfFileParams):
     reference) into ``<stem>_prepared.vcf.gz`` with its index; never changes
     the input. With ``ref``, contigs take the reference's names, order and
     lengths and REFs are checked; ``normalize`` also splits multiallelic
-    records and left-aligns indels. Each repair is a structured warning."""
+    records and left-aligns indels. Each repair is a structured warning. With
+    ``source="ftdna"``, instead write a plain ``<stem>_repaired.vcf`` with
+    valid FILTER IDs. Failed calls never become PASS; original expressions
+    are kept in INFO/FTDNA_FILTER."""
 
     COMMAND = "vcf repair"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    source: str = param(
+        "generic",
+        help="generic: repair and index a VCF; ftdna: fix legacy Family Tree DNA FILTER IDs.",
+        choices=("generic", "ftdna"),
+    )
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
     output: Path | None = param(
         None,
-        help="Prepared VCF to write, ending in .vcf.gz (default: "
-        "<outdir>/<input>_prepared.vcf.gz).",
-        doc="Prepared VCF to write, ending in .vcf.gz (default: "
-        "<outdir>/<input stem>_prepared.vcf.gz); never the input itself.",
+        help="Output VCF path; .vcf.gz for generic repair, .vcf for FTDNA.",
+        doc="Output VCF path, never the input itself; .vcf.gz for generic repair, .vcf for FTDNA.",
         path="file",
     )
     normalize: bool = param(
@@ -576,6 +520,11 @@ class VcfRepairParams(_VcfFileParams):
         "--ref (bcftools norm -m -any); originals are kept in INFO.",
         action="store_true",
     )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.source == "ftdna" and self.normalize:
+            raise UsageError("--normalize requires --source generic.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.output is not None:

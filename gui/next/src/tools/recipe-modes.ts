@@ -30,15 +30,62 @@ export function activeMode(options: readonly { value: string }[], drafts: Record
   return options.find(({ value }) => Boolean(drafts[value]))?.value ?? options[0]?.value;
 }
 
-export function recipeDefaults(op: string, schema: InputSchema): Record<string, Draft> {
-  if (op === "extract/y-mt-extract" && schema.properties.t2t && fieldType(schema.properties.t2t) === "boolean") {
+export function recipeDefaults(op: string, schema: InputSchema, slug: string): Record<string, Draft> {
+  if (
+    op === "reads/extract" &&
+    slug === "yfull" &&
+    schema.properties.t2t &&
+    fieldType(schema.properties.t2t) === "boolean"
+  ) {
     return { t2t: true };
   }
   return {};
 }
 
 export function inactiveFields(op: string, drafts: Record<string, Draft>) {
-  if (op === "extract/y-mt-extract") return drafts.t2t !== false ? ["y_scope"] : [];
+  if (op === "reads/extract") {
+    return [
+      ...(drafts.region === "unmapped" ? [] : ["fastq"]),
+      ...(drafts.region === "y" && drafts.y_scope !== "associated" ? [] : ["poz"]),
+      ...(drafts.region === "ymt" && drafts.y_scope !== "associated" ? [] : ["t2t"]),
+      ...((drafts.region === "y" && drafts.poz !== true) || (drafts.region === "ymt" && drafts.t2t !== true)
+        ? []
+        : ["y_scope"]),
+    ];
+  }
+  if (op === "call/small") {
+    const caller = drafts.caller || "bcftools";
+    return [
+      ...(caller === "bcftools" ? [] : ["variants", "parallel", "baq", "mimalloc", "ploidy", "ploidy_file"]),
+      ...(caller === "gatk" ? [] : ["scatter", "pair_hmm_cuda", "pair_hmm_neon"]),
+      ...(caller === "deepvariant"
+        ? []
+        : [
+            "wes",
+            "ont",
+            "pacbio",
+            "model_type",
+            "checkpoint",
+            "batch_size",
+            "direct_cram31",
+            "restart",
+            "force_steps",
+            "dry_run",
+          ]),
+      ...(caller === "clair3" ? [] : ["model"]),
+      ...(caller === "deepvariant" || caller === "clair3" ? [] : ["no_preflight"]),
+      ...(caller === "gatk" || caller === "deepvariant" ? [] : ["no_gpu_memory_check"]),
+      ...(caller === "gatk" || caller === "deepvariant" || caller === "clair3" ? [] : ["gpu"]),
+      ...(caller === "freebayes" ? ["reference_evidence"] : []),
+    ];
+  }
+  if (op === "qc/vcf") {
+    return [
+      ...(drafts.engine === "variantqc" ? [] : ["extra_vcf", "ref", "memory"]),
+      ...(drafts.engine === "granite" ? [] : ["samples", "trio_errors"]),
+      ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
+    ];
+  }
   if (op !== "extract/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
@@ -69,7 +116,7 @@ export function readinessConfig(
       cache: typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined,
     };
   }
-  if (op === "extract/y-mt-extract" && drafts.t2t !== false) {
+  if (op === "reads/extract" && slug === "yfull" && drafts.t2t === true) {
     return { genome: "T2Tv20", sourceBuild };
   }
 }

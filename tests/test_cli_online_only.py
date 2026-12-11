@@ -58,6 +58,81 @@ def test_check_reference_inputs_skips_admission_on_linux(
     cli_online_only.check_reference_inputs(RefVerifyParams(ref=tmp_path))
 
 
+def test_ftdna_vcf_repair_ignores_online_only_configured_fasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ref = tmp_path / "unused.fa"
+    ref.touch()
+    _offline(monkeypatch, ref)
+    config = tmp_path / "config.toml"
+    config.write_text(f"reference_fasta = {json.dumps(str(ref))}\n", encoding="utf-8")
+    vcf = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf"
+
+    main(
+        [
+            "--config",
+            str(config),
+            "--json",
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(vcf),
+            "--outdir",
+            str(tmp_path),
+        ]
+    )
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["outputs"][0]["role"] == "repaired_vcf"
+
+
+@needs_tools("bcftools")
+@pytest.mark.parametrize("engine", ["bcftools", "granite"])
+def test_qc_vcf_ignores_online_only_configured_fasta_for_reference_free_engines(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    engine: str,
+) -> None:
+    ref = tmp_path / "unused.fa"
+    ref.touch()
+    _offline(monkeypatch, ref)
+    config = tmp_path / "config.toml"
+    granite = python_tool(
+        tmp_path,
+        "granite",
+        "import pathlib, sys\n"
+        "pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_text('{}')\n",
+    )
+    config.write_text(
+        f"reference_fasta = {json.dumps(str(ref))}\n"
+        f"granite_executable = {json.dumps(str(granite))}\n",
+        encoding="utf-8",
+    )
+    vcf = write_build_vcf(tmp_path / "sample.vcf")
+    options = ["--engine", engine, "--samples", "HG002"] if engine == "granite" else []
+
+    main(
+        [
+            "--config",
+            str(config),
+            "--json",
+            "qc",
+            "vcf",
+            "--input",
+            str(vcf),
+            "--outdir",
+            str(tmp_path),
+            *options,
+        ]
+    )
+
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+
+
 def test_child_args_forwards_only_exact_file_approvals(tmp_path: Path) -> None:
     keys = frozenset(
         execution_context.online_only_key(tmp_path / name)

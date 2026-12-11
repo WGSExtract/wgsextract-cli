@@ -92,7 +92,7 @@ MEM2 uses final build 2.
 Final-build-2 calling repeats four serial 1 Mb chr20 pilots: all 1,437 records
 match both native Windows x64 and Linux x64 controls, body SHA-256
 `589fb4b1189290eab285992b71f9e0231455cfb93f3ab4e20e877a828db0b861`.
-Full original-CRAM `vcf snp --parallel` also exactly matches the native Linux
+Full original-CRAM `call small --parallel` also exactly matches the native Linux
 x64 full oracle: **4,408,885 records / 755,112,547 decoded body bytes**, SHA-256
 `b2c720c5dc4ec55a19042998745d1725f161b8cb6bda8ec282d6b62e01127528`.
 There is no native Windows x64 full-calling oracle; do not describe the Linux
@@ -101,7 +101,7 @@ body hashes independently rechecked after download; headers remain separate.
 Full native calling takes **892.02 s**, sampled peak group RSS **3.717 GiB**,
 compute **$0.232**; live Python/BCFtools and every loaded module audit AA64.
 
-These body hashes predate `vcf snp` requesting per-sample
+These body hashes predate `call small` requesting per-sample
 `FORMAT/AD,FORMAT/DP` for depth-aware confidence labels, which adds `DP` to
 every record; in the pilot nothing else changes. The x64 control now pins
 1,437 records,
