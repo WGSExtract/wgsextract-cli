@@ -52,10 +52,8 @@ you start yourself:
   inside one too. The allowed folders are those given with `--allow`, the
   `server_allowed_paths` setting, and the `dataset_library`, `reference_library`,
   `reference_genome_library` and `output_directory` settings. A missing
-  `--allow` folder stops the server. Job-capable servers also allow the users
-  workspace's own `output/` folder, even before it has been created. They do
-  not add a root when that folder points outside the workspace. Folders a
-  command derives from a path are checked too: a `ref` FASTA in a
+  `--allow` folder stops the server. Folders a command derives from a path
+  are checked too: a `ref` FASTA in a
   `genomes` folder names the library above it, which must also be allowed.
   A leading `~` in a path is expanded before it is checked; a text value
   that may name a file (a region, an output name) must give it as an
@@ -91,11 +89,14 @@ you start yourself:
   hide paths inside other text, such as `indel_manifest`, can't be set by a
   request. They come from config.toml as usual.
 - Supplied paths are checked before output inference can inspect an input
-  archive. The effective output folder is then checked too, including its
-  real path. With no folder chosen, a lab file outside the allowed folders or
-  in a read-only location uses the workspace `output/` folder. This does not
-  grant access to the lab folder. Estimates report `output_fallback` as a
-  warning; full job details record the reason and the selected destination.
+  archive. The server checks the effective output path at admission and
+  again when the job starts. If no folder is chosen and the default lab
+  destination is not writable or allowed, a loopback listener uses a
+  per-input folder under workspace `output/`. This does not add a writable
+  root for client-supplied paths. Non-loopback listeners refuse the job
+  unless it has an allowed, writable destination. Estimates report
+  `output_fallback` as a warning; full job details record the reason and
+  the selected destination. See the [output location rules](standards/output-locations.md).
   Other host-only config defaults stay trusted execution settings;
   they do not become client-supplied paths.
 - `ref download`, which fetches any URL, and `ref bootstrap`, which saves
