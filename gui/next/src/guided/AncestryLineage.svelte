@@ -5,6 +5,7 @@
   import GuidedRun from "./GuidedRun.svelte";
   import { jobLink, type Parameters } from "./operations.ts";
   import type { ResultLookup } from "./saved-results.svelte.ts";
+  import LineageExternalLinks from "../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
@@ -15,18 +16,20 @@
     input,
     installed,
     lookup,
-    params,
+    paramsByOp,
     runs,
     yBlocked,
+    yWarning,
     person,
     file,
   }: {
     input: string;
     installed: boolean;
     lookup: ResultLookup;
-    params?: Parameters;
+    paramsByOp: Record<(typeof lineageOptions)[number]["op"], Parameters | undefined>;
     runs: Map<string, AncestryRun>;
     yBlocked?: string;
+    yWarning?: string;
     person?: Person;
     file?: GenomeFile;
   } = $props();
@@ -36,7 +39,7 @@
 <section class="guided-section" aria-labelledby="guided-lineage">
   <h2 id="guided-lineage">{message("next.ui.guided.ancestryLineage.lineage")}</h2>
   {#if source === "kit"}
-    <div class="sheet sheet-pad">
+    <div>
       <strong>{message("next.ui.guided.ancestryLineage.no-lineage-from-this-kit")}</strong>
       <p class="guided-note">
         {message("next.ui.guided.ancestryLineage.dna-test-files-can-estimate-proportions")}
@@ -45,6 +48,7 @@
   {:else}
     <div class="sheet guided-lines">
       {#each lineageOptions as line (line.key)}
+        {@const params = paramsByOp[line.op]}
         {@const blocked = line.key === "y" ? yBlocked : undefined}
         {@const supported = supportsLineage(input, line.key)}
         {@const candidates =
@@ -89,6 +93,7 @@
               </p>{/if}
             {#if validMarkers !== undefined}<p>{text.yPanelMarkers(formatNumber(validMarkers))}</p>{/if}
             {#if tree}<p><strong>{message("next.ui.guided.ancestryLineage.tree")}</strong> {tree}</p>{/if}
+            <LineageExternalLinks op={line.op} metrics={result?.metrics} />
           {:else if blocked}
             <p>{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
           {:else if !source}
@@ -111,6 +116,7 @@
               {message("next.ui.guided.ancestryLineage.use-mtdna-instead")}
             </button>
           {/if}
+          {#if line.key === "y" && yWarning}<p class="notice">{yWarning}</p>{/if}
           {#if saved}
             <a href={jobLink(saved.id)}>
               {historic

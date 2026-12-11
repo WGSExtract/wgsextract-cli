@@ -1,6 +1,8 @@
+import type { BrowsePickerListing } from "../../app/shared/types.js";
 import { isRecord } from "./json.ts";
 
-/** Same-origin access with the existing desktop credential. Vite has no shell credential. */
+/** Same-origin access with the existing desktop credential. Vite has no shell credential.
+ * Responses skip the HTTP cache unless `init.cache` opts in. */
 export function desktopFetch(path: `/api/${string}` | `/v1/${string}`, init: RequestInit = {}) {
   const url = new URL(path, location.origin);
   if (url.origin !== location.origin || !/^\/(?:api|v1)\//.test(url.pathname)) {
@@ -12,7 +14,7 @@ export function desktopFetch(path: `/api/${string}` | `/v1/${string}`, init: Req
     document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content;
   const headers = new Headers(init.headers);
   if (token) headers.set("x-gfc-token", token);
-  return fetch(url, { ...init, headers, redirect: "error", cache: "no-store" });
+  return fetch(url, { ...init, headers, redirect: "error", cache: init.cache ?? "no-store" });
 }
 
 /** JSON from a successful, version-matched desktop or preview endpoint. */
@@ -27,4 +29,13 @@ export async function desktopProblem(response: Response) {
     code: typeof error?.code === "string" ? error.code : undefined,
     message: typeof error?.message === "string" ? error.message : undefined,
   };
+}
+
+export async function desktopBrowsePicker(url: `/v1/browse?${string}`, signal: AbortSignal) {
+  const response = await desktopFetch(url, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Folder listing unavailable");
+  }
+  return desktopJson<BrowsePickerListing>(response);
 }

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import contextlib
-import filecmp
-import hashlib
+import errno
 import logging
 import os
 import re
@@ -22,6 +21,7 @@ from wgsextract_cli.core.annotation_resources import (
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.bgzf import ensure_bgzf
 from wgsextract_cli.core.chromosomes import chromosome_name
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
@@ -29,6 +29,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.ref_library.assets import (
     GENOME_SIDECARS,
     genome_restart_dir,
+    genome_restart_target,
     n_count_paths,
     read_fai_lengths,
     reference_dict_path,
@@ -37,9 +38,31 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
     verify_sequence_signature,
 )
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    BOOTSTRAP_MARKER_PREFIX as BOOTSTRAP_MARKER_PREFIX,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    LEGACY_BOOTSTRAP_SENTINELS,
+    require_bootstrap_scope,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    _merge_directory as _merge_directory,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    _remove_empty_directories as _remove_empty_directories,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    _remove_macos_metadata as _remove_macos_metadata,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    _remove_path as _remove_path,
+)
+from wgsextract_cli.core.ref_library.bootstrap_scope import (
+    normalize_bootstrap_layout as normalize_bootstrap_layout,
+)
 from wgsextract_cli.core.ref_library.catalog import get_genome_status
 from wgsextract_cli.core.ref_library.download_manifest import (
-    genome_source_manifest_folder,
+    genome_source_manifest_key,
     manifest_path,
     recorded_sha256,
     verify_if_recorded,
@@ -50,7 +73,6 @@ from wgsextract_cli.core.ref_library.downloads import (
     verify_download_sha256,
 )
 from wgsextract_cli.core.ref_library.layout import (
-    LEGACY_DOWNLOADS_DIR,
     download_path,
     downloads_dir,
 )
@@ -154,6 +176,8 @@ def download_gnomad(
                     warn_unpinned(dest, digest)
         except DownloadCancelled:
             return False
+        except OnlineOnlyError:
+            raise
         except (OSError, WGSExtractError) as e:
             logging.error(f"Failed to install gnomAD {build}: {e}")
             success = False
@@ -218,6 +242,8 @@ def process_reference_file(
 
     try:
         bgzf_path = ensure_bgzf(fasta_path, status_callback, cancel_event)
+    except OnlineOnlyError:
+        raise
     except WGSExtractError as e:
         # A corrupt download: False lets the caller try the next mirror.
         logging.error(str(e))
@@ -315,7 +341,8 @@ def _prepare_genome_checked(
         url = genome_data["url"]
         expected = genome_data.get("sha256") or None
         if staging is not None:
-            source_dir = staging / hashlib.sha256(url.encode()).hexdigest()
+            replacement = genome_restart_target(Path(final_path), url)
+            source_dir = replacement.parent
             if (
                 staging.is_symlink()
                 or source_dir.is_symlink()
@@ -326,8 +353,8 @@ def _prepare_genome_checked(
                 )
             staging.mkdir(exist_ok=True, mode=0o700)
             source_dir.mkdir(exist_ok=True, mode=0o700)
-            target = str(source_dir / Path(final_path).name)
-            if Path(target).is_symlink():
+            target = str(replacement)
+            if replacement.is_symlink():
                 raise WGSExtractError(
                     f"Cannot use a symlink as restart staging: {target}"
                 )
@@ -341,9 +368,7 @@ def _prepare_genome_checked(
             and verify_download_sha256(target, expected)
         )
         manifest_for = (
-            genome_source_manifest_folder(Path(reflib_dir), Path(final_path).name)
-            / hashlib.sha256(url.encode()).hexdigest()
-            / Path(final_path).name
+            genome_source_manifest_key(Path(reflib_dir), Path(final_path).name, url)
             if expected is None
             else None
         )
@@ -469,6 +494,7 @@ def download_bootstrap(
         BOOTSTRAP_VERSION,
     )
 
+    require_bootstrap_scope(reflib_dir)
     if not Path(reflib_dir).exists():
         Path(reflib_dir).mkdir(parents=True, exist_ok=True)
 
@@ -495,9 +521,12 @@ def download_bootstrap(
         normalize_bootstrap_layout(reflib_dir)
         if not install_bootstrap_support_files(reflib_dir):
             return False
-        Path(reflib_dir, BOOTSTRAP_MARKER_PREFIX + BOOTSTRAP_VERSION).write_text(
-            BOOTSTRAP_SHA256 + "\n", encoding="utf-8", newline="\n"
-        )
+        marker = Path(reflib_dir, BOOTSTRAP_MARKER_PREFIX + BOOTSTRAP_VERSION)
+        if not read_scope.may_follow(marker):
+            raise WGSExtractError(
+                f"Bootstrap marker {marker} is outside the allowed folders."
+            )
+        marker.write_text(BOOTSTRAP_SHA256 + "\n", encoding="utf-8", newline="\n")
         Path(dest_path).unlink()
         manifest_path(Path(dest_path)).unlink(missing_ok=True)
         logging.info("Bootstrap extraction complete.")
@@ -543,6 +572,10 @@ def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
     dest_dir are rejected; links and special files are skipped, as is macOS
     AppleDouble/Finder metadata.
     """
+    if not read_scope.may_follow(archive_path) or not read_scope.may_follow(dest_dir):
+        raise WGSExtractError(
+            "Bootstrap archive or destination is outside the allowed folders."
+        )
     dest_root = Path(dest_dir).resolve()
     with tarfile.open(archive_path, "r:*") as archive:
         for member in archive:
@@ -553,11 +586,14 @@ def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
                 or "__MACOSX" in name.parts
             ):
                 continue
-            target = (dest_root / name).resolve()
+            raw_target = dest_root / name
+            target = raw_target.resolve()
             if (
                 name.is_absolute()
                 or ".." in name.parts
                 or not target.is_relative_to(dest_root)
+                or not read_scope.may_follow(raw_target)
+                or not read_scope.may_follow(target)
             ):
                 raise WGSExtractError(f"Unsafe path in archive: {member.name}")
             if member.isdir():
@@ -566,32 +602,51 @@ def extract_archive_keep_existing(archive_path: str, dest_dir: str) -> None:
             if not member.isfile():
                 logging.warning("Skipping non-regular archive member: %s", member.name)
                 continue
-            if target.exists():
+            if target.exists() or raw_target.is_symlink():
                 continue
             source = archive.extractfile(member)
             if source is None:
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_name(target.name + ".partial")
-            try:
-                with source, open(partial, "wb") as out:
-                    shutil.copyfileobj(source, out, 1024 * 1024)
-                partial.replace(target)
-            finally:
-                partial.unlink(missing_ok=True)
+            with source:
+                if (
+                    partial.is_symlink()
+                    or not partial.resolve().is_relative_to(dest_root)
+                    or not read_scope.may_follow(partial)
+                    or not read_scope.may_follow(partial.resolve())
+                ):
+                    raise WGSExtractError(
+                        f"Unsafe extraction partial path: {member.name}"
+                    )
+                opened = False
+
+                def _open_partial(path: str, flags: int) -> int:
+                    nonlocal opened
+                    fd = os.open(
+                        path,
+                        flags | getattr(os, "O_NOFOLLOW", 0),
+                        0o666,
+                    )
+                    opened = True
+                    return fd
+
+                try:
+                    with open(partial, "wb", opener=_open_partial) as out:
+                        shutil.copyfileobj(source, out, 1024 * 1024)
+                    partial.replace(target)
+                except OSError as exc:
+                    if not opened and exc.errno == errno.ELOOP:
+                        raise WGSExtractError(
+                            f"Unsafe extraction partial path: {member.name}"
+                        ) from exc
+                    raise
+                finally:
+                    if opened:
+                        partial.unlink(missing_ok=True)
 
 
-# Written once a bootstrap is fully extracted, e.g. ``.bootstrap-0.2.0``.
-BOOTSTRAP_MARKER_PREFIX = ".bootstrap-"
-# Libraries extracted before the marker existed: files spread across the
-# archive, so an interrupted extraction is not taken for a finished one, and
-# that no command deletes (unlike genomes/*_ncnt.csv, removed with a genome).
-_LEGACY_BOOTSTRAP_SENTINELS = (
-    "chm13v2-grch38.chain",
-    "hg19-chm13v2.chain",
-    "microarray/raw_file_templates/head/MyHeritage_V2.csv",
-    "xgen_plus_spikein.GRCh38num.bed",
-)
+_LEGACY_BOOTSTRAP_SENTINELS = LEGACY_BOOTSTRAP_SENTINELS
 
 
 def _bootstrap_has_leftover_archive(root: Path) -> bool:
@@ -641,33 +696,6 @@ def bootstrap_installed_version(reflib_dir: str) -> str | None:
     )
 
 
-# Bootstrap files and subtrees whose content legitimately updates between
-# bootstrap releases (e.g. v0.2.0/v0.3.0 -> v0.4.0) and should replace the
-# older copy on flatten.
-_BOOTSTRAP_REPLACE_FILES = frozenset({"00README.txt"})
-_BOOTSTRAP_REPLACE_PREFIXES = ("microarray/raw_file_templates/",)
-
-
-def normalize_bootstrap_layout(reflib_dir: str) -> None:
-    nested = str(Path(reflib_dir, "reference"))
-    if Path(nested).is_dir():
-        _merge_directory(
-            nested,
-            reflib_dir,
-            replace_files=_BOOTSTRAP_REPLACE_FILES,
-            replace_prefixes=_BOOTSTRAP_REPLACE_PREFIXES,
-        )
-        _remove_empty_directories(nested)
-        if Path(nested).is_dir() and not os.listdir(nested):
-            Path(nested).rmdir()
-    _remove_macos_metadata(reflib_dir)
-    # The archive still carries an empty ref/; downloads now go in downloads/.
-    legacy = Path(reflib_dir, LEGACY_DOWNLOADS_DIR)
-    if legacy.is_dir() and not legacy.is_symlink() and not os.listdir(legacy):
-        with contextlib.suppress(OSError):  # something was just written there
-            legacy.rmdir()
-
-
 def install_bootstrap_support_files(reflib_dir: str) -> bool:
     ok = install_ploidy_files(reflib_dir)
     if ok:
@@ -677,14 +705,17 @@ def install_bootstrap_support_files(reflib_dir: str) -> bool:
 
 def install_ploidy_files(reflib_dir: str) -> bool:
     outputs = {
-        "GRCh37": str(Path(reflib_dir, "ploidy_hg19.txt")),
-        "GRCh38": str(Path(reflib_dir, "ploidy_hg38.txt")),
+        "GRCh37": Path(reflib_dir, "ploidy_hg19.txt"),
+        "GRCh38": Path(reflib_dir, "ploidy_hg38.txt"),
     }
+    for output in outputs.values():
+        if not read_scope.may_follow(output):
+            raise WGSExtractError(
+                f"Ploidy file {output} is outside the allowed folders."
+            )
     ok = True
     for alias, output in outputs.items():
-        existing = (
-            Path(output).read_text(encoding="utf-8") if Path(output).is_file() else None
-        )
+        existing = output.read_text(encoding="utf-8") if output.is_file() else None
         if existing is not None and existing != _OLD_PLOIDY_TEMPLATES[alias]:
             logging.info("Ploidy file already installed: %s", output)
             continue
@@ -714,86 +745,3 @@ def _ploidy_content(alias: str) -> str:
     except (OSError, subprocess.SubprocessError):
         logging.debug("Could not query bcftools built-in ploidy for %s.", alias)
     return _PLOIDY_TEMPLATES[alias]
-
-
-def _merge_directory(
-    src: str,
-    dst: str,
-    *,
-    replace_files: frozenset[str] = frozenset(),
-    replace_prefixes: tuple[str, ...] = (),
-    _rel: str = "",
-) -> None:
-    Path(dst).mkdir(parents=True, exist_ok=True)
-    for name in os.listdir(src):
-        source = str(Path(src, name))
-        if name.startswith("._") or name == ".DS_Store":
-            _remove_path(source)
-            continue
-        rel_path = f"{_rel}/{name}" if _rel else name
-        target = str(Path(dst, name))
-        if Path(source).is_dir() and not Path(source).is_symlink():
-            if Path(target).is_symlink():
-                logging.warning(
-                    "Leaving bootstrap directory in place; target is a symlink: %s",
-                    target,
-                )
-                continue
-            _merge_directory(
-                source,
-                target,
-                replace_files=replace_files,
-                replace_prefixes=replace_prefixes,
-                _rel=rel_path,
-            )
-            if not os.listdir(source):
-                Path(source).rmdir()
-        elif not Path(target).exists() and not Path(target).is_symlink():
-            shutil.move(source, target)
-        elif (
-            (
-                rel_path in replace_files
-                or any(rel_path.startswith(prefix) for prefix in replace_prefixes)
-            )
-            and Path(source).is_file()
-            and not Path(source).is_symlink()
-            and Path(target).is_file()
-            and not Path(target).is_symlink()
-        ):
-            Path(source).replace(target)
-        elif (
-            Path(source).is_file()
-            and Path(target).is_file()
-            and filecmp.cmp(source, target, shallow=False)
-        ):
-            Path(source).unlink()
-        else:
-            logging.warning("Leaving duplicate bootstrap file in place: %s", source)
-
-
-def _remove_macos_metadata(root: str) -> None:
-    if not Path(root).is_dir():
-        return
-    for current_dir, dirs, files in os.walk(root):
-        for file_name in files:
-            if file_name.startswith("._") or file_name == ".DS_Store":
-                _remove_path(str(Path(current_dir, file_name)))
-        for directory in list(dirs):
-            if directory == "__MACOSX":
-                _remove_path(str(Path(current_dir, directory)))
-                dirs.remove(directory)
-
-
-def _remove_empty_directories(root: str) -> None:
-    if not Path(root).is_dir():
-        return
-    for current_dir, _, _ in os.walk(root, topdown=False):
-        if current_dir != root and not os.listdir(current_dir):
-            Path(current_dir).rmdir()
-
-
-def _remove_path(path: str) -> None:
-    if Path(path).is_dir() and not Path(path).is_symlink():
-        shutil.rmtree(path)
-    elif Path(path).exists():
-        Path(path).unlink()

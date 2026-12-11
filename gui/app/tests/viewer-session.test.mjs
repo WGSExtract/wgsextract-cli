@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -287,6 +287,146 @@ test("Next honors the volume's native case rules and denies traversal even withi
         assert.deepEqual(result, { problem: "trackDenied" });
     }
     assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
+});
+
+test("#2223, #2368: contextual viewer names online-only files and reads only the approved paths", async (t) => {
+    const f = await fixture(t);
+    const fileId = "b".repeat(64);
+    const requested = await realpath(f.input);
+    let resolverCalls = 0;
+    const defaultRunProcess = f.context.runProcess;
+    f.context.runProcess = async (script, args, options) => {
+        resolverCalls++;
+        return defaultRunProcess(script, args, options);
+    };
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": {
+            people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }],
+            unassigned: [],
+        },
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+        "/v1/jobs/in-job": { id: "in-job", status: "succeeded", result: { inputs: [{ role: "input", path: f.input, size_bytes: 5 }] } },
+    });
+    const selections = [
+        [{ source: "library", fileId }, f.input],
+        [{ source: "result", jobId: "res-job", outputIndex: 0 }, requested],
+        [{ source: "job-input", jobId: "in-job" }, requested],
+    ];
+    for (const [selection, named] of selections) {
+        assert.deepEqual(await (await next(selection)).json(), { problem: "trackOnlineOnly", fileName: "sample.bam", onlineOnlyPaths: [named] });
+    }
+    assert.equal(resolverCalls, 0);
+    for (const approvedOnlineOnly of ["all", ["--mito-origin"], ["relative/hg38.fa.fai"], [""], [`${f.input}\0extra`]]) {
+        assert.equal((await next({ source: "library", fileId, approvedOnlineOnly })).status, 400);
+    }
+    const tooMany = Array.from({ length: 65 }, (_, n) => path.join(f.root, `approved-${n}.fa`));
+    assert.deepEqual(await (await next({ source: "library", fileId, approvedOnlineOnly: tooMany })).json(), { problem: "onlineOnlyTooMany" });
+
+    // Retrying with the named path opens the viewer and forwards the exact approved files via a private temp file.
+    const seenApprovals = [];
+    const seenFiles = [];
+    f.context.runProcess = async (script, args, options) => {
+        const flags = args.slice(2);
+        assert.equal(flags.length, 2);
+        assert.equal(flags[0], "--approved-online-only-file");
+        const approvalsFile = flags[1];
+        seenFiles.push(approvalsFile);
+        if (process.platform !== "win32") {
+            assert.equal((await stat(approvalsFile)).mode & 0o777, 0o600);
+            assert.equal((await stat(path.dirname(approvalsFile))).mode & 0o777, 0o700);
+        }
+        seenApprovals.push(JSON.parse(await readFile(approvalsFile, "utf8")));
+        return defaultRunProcess(script, args, options);
+    };
+    for (const [selection, named] of selections) {
+        const opened = await (await next({ ...selection, approvedOnlineOnly: [named] })).json();
+        assert.ok(opened.id && opened.files, opened.problem);
+        await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
+    }
+    assert.deepEqual(seenApprovals, [[...new Set([f.input, requested])], [requested], [requested]]);
+    for (const approvalsFile of seenFiles) {
+        await assert.rejects(() => stat(approvalsFile), { code: "ENOENT" });
+        await assert.rejects(() => stat(path.dirname(approvalsFile)), { code: "ENOENT" });
+    }
+
+    // viewer-reference names a reference file the track's approval doesn't cover; approving it proceeds.
+    const outsideNext = await contextViewer(t, f, {
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    const dictionary = path.join(f.root, "reference", "hs38.dict");
+    f.context.runProcess = async (script, args, options) => {
+        const flagIndex = args.indexOf("--approved-online-only-file");
+        const approvals = flagIndex >= 0 ? JSON.parse(await readFile(args[flagIndex + 1], "utf8")) : [];
+        if (!approvals.includes(dictionary)) {
+            return { exitCode: 0, stdout: JSON.stringify({ problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] }), stderr: "" };
+        }
+        return defaultRunProcess(script, args, options);
+    };
+    const selection = { source: "result", jobId: "res-job", outputIndex: 0 };
+    const problem = await (await outsideNext(selection)).json();
+    assert.deepEqual(problem, { problem: "trackOnlineOnly", fileName: "hs38.dict", onlineOnlyPaths: [dictionary] });
+    const unrelated = await (await outsideNext({ ...selection, approvedOnlineOnly: [path.join(f.root, "reference", "other.dict")] })).json();
+    assert.deepEqual(unrelated, problem);
+    const confirmed = await (await outsideNext({ ...selection, approvedOnlineOnly: problem.onlineOnlyPaths })).json();
+    assert.ok(confirmed.id && confirmed.files, confirmed.problem);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
+});
+
+test("#2404: 32 long FASTA plus index approvals fit within the Windows command-line budget and clean up on failure", async (t) => {
+    const f = await fixture(t);
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/res-job": { id: "res-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    // Build 64 absolute paths (~535 chars each) that exceed Windows's 32,767-char CreateProcess limit if passed in argv.
+    const longBase = path.join(f.root, "reference", "genomes", ...Array.from({ length: 12 }, () => "nested-reference-archive"));
+    const longApprovals = [];
+    for (let index = 0; index < 32; index += 1) {
+        const stem = `hg38-reference-${String(index).padStart(2, "0")}-`;
+        const padLength = Math.max(1, 533 - longBase.length - 1 - stem.length - ".fa".length);
+        const fasta = path.join(longBase, `${stem}${"x".repeat(padLength)}.fa`);
+        longApprovals.push(fasta, `${fasta}.fai`);
+    }
+    assert.equal(longApprovals.length, 64);
+    assert.ok(longApprovals.every((file) => file.length >= 530 && file.length <= 545), `unexpected path length: ${longApprovals[0].length}`);
+    const inlineCmdLength = longApprovals.reduce((sum, file) => sum + "--approved-online-only ".length + file.length + 1, 0);
+    assert.ok(inlineCmdLength > 32_767, `expected inline argv > 32,767 chars, got ${inlineCmdLength}`);
+
+    const defaultRunProcess = f.context.runProcess;
+    let observedApprovalsFile;
+    let observedCommandLineLength = 0;
+    f.context.runProcess = async (script, args, options) => {
+        const flagIndex = args.indexOf("--approved-online-only-file");
+        assert.ok(flagIndex >= 0, "expected approvals to be passed via --approved-online-only-file");
+        observedApprovalsFile = args[flagIndex + 1];
+        const winWrapper = [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+            `${script.slice(0, -3)}.ps1`, ...args,
+        ];
+        observedCommandLineLength = winWrapper.map((part) => (/\s/.test(part) ? `"${part}"` : part)).join(" ").length;
+        const parsed = JSON.parse(await readFile(observedApprovalsFile, "utf8"));
+        assert.deepEqual(parsed, longApprovals);
+        return defaultRunProcess(script, args, options);
+    };
+
+    const opened = await (await next({ source: "result", jobId: "res-job", outputIndex: 0, approvedOnlineOnly: longApprovals })).json();
+    assert.ok(opened.id && opened.files, opened.problem);
+    assert.ok(observedCommandLineLength < 32_767, `expected command line < 32,767 chars, got ${observedCommandLineLength}`);
+    assert.ok(observedApprovalsFile);
+    await assert.rejects(() => stat(observedApprovalsFile), { code: "ENOENT" });
+    await assert.rejects(() => stat(path.dirname(observedApprovalsFile)), { code: "ENOENT" });
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: opened.id }));
+
+    // Temp file and directory are removed even when the resolver subprocess fails.
+    let failedApprovalsFile;
+    f.context.runProcess = async (_script, args) => {
+        failedApprovalsFile = args[args.indexOf("--approved-online-only-file") + 1];
+        throw new Error("simulated spawn failure");
+    };
+    const failed = await (await next({ source: "result", jobId: "res-job", outputIndex: 0, approvedOnlineOnly: longApprovals })).json();
+    assert.deepEqual(failed, { problem: "libraryUnavailable" });
+    assert.ok(failedApprovalsFile);
+    await assert.rejects(() => stat(failedApprovalsFile), { code: "ENOENT" });
+    await assert.rejects(() => stat(path.dirname(failedApprovalsFile)), { code: "ENOENT" });
 });
 
 function nextPost(body) {
@@ -1051,4 +1191,93 @@ test("dbSNP rsID search rejects wrong-build databases and escaping symlinks and 
     const escaped = await (await f.open()).json();
     assert.equal(escaped.files.rsids.available, false);
     assert.equal(escaped.files.rsids.notices[0].code, "rsidIndexInvalid");
+});
+
+test("#2253: local viewer track omits online-only optional annotation files without opening them", async (t) => {
+    const f = await geneFixture(t, "chr1", 248956422);
+    const downloads = path.dirname(f.table);
+    const genesPath = f.table;
+    await writeFile(genesPath, "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t100\t200\n");
+
+    const cytoPath = path.join(downloads, "cytobands_hg38.tsv");
+    const cytoLines = [];
+    for (const [chr, length] of cytobandChromosomeLengths("hg38")) {
+        cytoLines.push(`${chr}\t0\t${length}\tp11\tgneg`);
+    }
+    await writeFile(cytoPath, `${cytoLines.join("\n")}\n`);
+
+    const transcriptsSource = path.resolve("../../tests/fixtures/viewer_transcripts/transcripts_hg38.bed.gz");
+    const transcriptsPath = path.join(downloads, "transcripts_hg38.bed.gz");
+    await copyFile(transcriptsSource, transcriptsPath);
+    await copyFile(`${transcriptsSource}.tbi`, `${transcriptsPath}.tbi`);
+
+    const dbsnpPath = path.join(downloads, "dbsnp_common_hg38.vcf.gz");
+    await writeFile(dbsnpPath, minimalBgzf("##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\trs1\tA\tG\t.\t.\t.\n"));
+    await writeFile(`${dbsnpPath}.tbi`, minimalTabix(["chr1"], "vcf"));
+
+    const gnomadPath = path.join(downloads, "gnomad_hg38.vcf.gz");
+    await writeFile(gnomadPath, minimalBgzf("##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\t.\t.\n"));
+    await writeFile(`${gnomadPath}.tbi`, minimalTabix(["chr1"], "vcf"));
+
+    const rsidPath = path.join(downloads, "dbsnp_common_hg38.rsid.sqlite");
+    writeRsidSqlite(rsidPath, "hg38", [[1001, "1", 100]]);
+
+    const optionalPaths = [genesPath, cytoPath, transcriptsPath, dbsnpPath, gnomadPath, rsidPath];
+    const canonicalOptional = new Set(await Promise.all(optionalPaths.map((file) => realpath(file))));
+    const checked = [];
+    let optionalOffline = true;
+    f.context.isOnlineOnlyPath = async (filePath) => {
+        checked.push(filePath);
+        return optionalOffline && canonicalOptional.has(filePath);
+    };
+
+    // Removing read bits proves open() is never invoked (otherwise readers would emit *Invalid on EACCES).
+    if (process.platform !== "win32") {
+        for (const file of optionalPaths) await chmod(file, 0o000);
+        t.after(async () => {
+            for (const file of optionalPaths) await chmod(file, 0o644).catch(() => {});
+        });
+    }
+
+    const assertOptionalOmitted = (opened) => {
+        assert.equal(opened.problem, undefined);
+        assert.deepEqual(opened.files.genes, { features: [], notices: [{ code: "geneMapMissing", fileName: "genes_hg38.tsv" }] });
+        assert.equal(opened.files.cytobands.features.length, 0);
+        assert.equal(opened.files.cytobands.notices[0].code, "cytobandMissing");
+        assert.equal(opened.files.transcripts.url, undefined);
+        assert.equal(opened.files.transcripts.notices[0].code, "transcriptsMissing");
+        assert.deepEqual(opened.files.tracks.map((track) => track.name), ["sample.bam"]);
+        assert.equal(opened.files.rsids.available, false);
+        assert.equal(opened.files.rsids.notices[0].code, "rsidMissing");
+    };
+
+    const session = await (await f.open()).json();
+    assertOptionalOmitted(session);
+    for (const target of canonicalOptional) {
+        assert.ok(checked.includes(target), `expected cloud check for ${target}`);
+    }
+
+    // Confirming the primary file must NOT implicitly approve auto-discovered online-only
+    // optional annotations/tables (dbSNP, gnomAD, genes, cytobands, transcripts, rsIDs).
+    const fileId = "b".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }], unassigned: [] },
+    });
+    const confirmed = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
+    assertOptionalOmitted(confirmed);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
+
+    // Once optional files are locally available, they load normally.
+    optionalOffline = false;
+    if (process.platform !== "win32") {
+        for (const file of optionalPaths) await chmod(file, 0o644);
+    }
+    const hydrated = await (await next({ source: "library", fileId, approvedOnlineOnly: [f.input] })).json();
+    assert.equal(hydrated.problem, undefined);
+    assert.equal(hydrated.files.genes.features.length, 1);
+    assert.equal(hydrated.files.cytobands.features.length, 1);
+    assert.ok(hydrated.files.transcripts.url);
+    assert.equal(hydrated.files.rsids.available, true);
+    assert.deepEqual(hydrated.files.tracks.map((track) => track.name), ["sample.bam", "dbSNP", "gnomAD"]);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: hydrated.id }));
 });

@@ -32,4 +32,8 @@ ENTRIES: dict[str, CommandHelp] = {
         "The entry's catalog and wgsextract.sample.toml.",
         'wgsextract mygenomes set "Joe Bloggs" --sex Male --first-tested 2021',
     ),
+    "mygenomes migrate": _h(
+        "Rewrites retired command names in manifests and job records.",
+        "wgsextract mygenomes migrate",
+    ),
 }

@@ -24,7 +24,7 @@ from wgsextract_cli.core.settings_schema import (
 
 from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
-from .guided_results import source_path
+from .guided_results import source_paths
 from .job_record import (
     FINISHED,
     Job,
@@ -128,7 +128,10 @@ def _keep_result(job: Job) -> bool:
 
 class JobHistory:
     def __init__(
-        self, directory: Path, allowed: Iterable[str], policy: JobHistoryPolicy
+        self,
+        directory: Path,
+        allowed: Iterable[str] | Callable[[], Iterable[str] | None],
+        policy: JobHistoryPolicy,
     ) -> None:
         self.directory = directory
         self.policy = policy
@@ -136,7 +139,25 @@ class JobHistory:
         self._lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
-        self._resolve = lineage_path_resolver(allowed)
+        if callable(allowed):
+            cache: (
+                tuple[tuple[str, ...] | None, Callable[[str, str | None], str | None]]
+                | None
+            ) = None
+
+            def resolve(value: str, root: str | None = None) -> str | None:
+                nonlocal cache
+                raw = allowed()
+                current = None if raw is None else tuple(raw)
+                cached = cache
+                if cached is None or cached[0] != current:
+                    cached = (current, lineage_path_resolver(current or ()))
+                    cache = cached
+                return cached[1](value, root)
+
+            self._resolve: Callable[[str, str | None], str | None] = resolve
+        else:
+            self._resolve = lineage_path_resolver(allowed)
         self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
@@ -257,7 +278,7 @@ class JobHistory:
         log = _file_stat(self.directory / f"{job.id}.log")
         rerun = _file_stat(path.with_suffix(".rerun"))
         keep_result = _keep_result(job)
-        source = source_path(job, self._resolve) if keep_result else None
+        guided_paths = source_paths(job, self._resolve) if keep_result else ()
         coverage = coverage_receipt(job.view(full=True), self._resolve)
         if coverage is not None and (
             coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
@@ -306,10 +327,13 @@ class JobHistory:
                 for result in results
             ),
         )
-        if source is not None:
-            db.execute(
+        if guided_paths:
+            db.executemany(
                 "INSERT OR REPLACE INTO guided_sources VALUES (?, ?, ?)",
-                (os.fsencode(source), job.finished or "", job.id),
+                (
+                    (os.fsencode(source), job.finished or "", job.id)
+                    for source in guided_paths
+                ),
             )
         if coverage is not None:
             evidence, summary = coverage
@@ -402,7 +426,7 @@ class JobHistory:
         candidates = [
             (job.finished or "", job.id)
             for job in pending
-            if source_path(job, self._resolve) == path
+            if path in source_paths(job, self._resolve)
         ]
         with self._lock, closing(sqlite3.connect(self.path)) as db:
             candidates.extend(
@@ -855,6 +879,24 @@ def _wait_condition(
         lock.wait(remaining)
 
 
+def _wait_for_removable(
+    manager: JobManager, job_ids: list[str], deadline: float
+) -> None:
+    retryable = manager._unsaved.keys() & job_ids
+
+    def busy() -> bool:
+        # If a save is in flight when removal starts, give it a chance to
+        # succeed before requesting a retry. Request at most one per job.
+        ready = (retryable & manager._unsaved.keys()) - manager._saving
+        if ready:
+            retryable.difference_update(ready)
+            manager._save_requested = True
+            manager._lock.notify_all()
+        return any(_is_busy(manager, job_id) for job_id in job_ids)
+
+    _wait_condition(manager._lock, busy, deadline)
+
+
 def _prepare_removal_targets(
     manager: JobManager,
     job_ids: list[str] | None,
@@ -922,17 +964,7 @@ def remove_job_history(
             if not reserved:
                 return []
             manager._removing.update(reserved)
-            if any(
-                job_id in manager._unsaved and job_id not in manager._saving
-                for job_id in reserved
-            ):
-                manager._save_requested = True
-                manager._lock.notify_all()
-            _wait_condition(
-                manager._lock,
-                lambda: any(_is_busy(manager, job_id) for job_id in reserved),
-                deadline,
-            )
+            _wait_for_removable(manager, reserved, deadline)
             if all_finished:
                 newly_active = [
                     job_id for job_id in reserved if _is_active(manager, job_id)

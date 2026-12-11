@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { launchBrowser, assertMainFits } from "./browser.mjs";
+import { launchBrowser, assertMainFits, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test(
@@ -62,7 +62,7 @@ test(
       return route.fulfill({ json: { problem: "trackMissing" } });
     });
 
-    await page.goto(`${url}/next/#tools/gene?person=first`);
+    await page.goto(`${url}/next/gene/${slugFor("first")}`);
     await page.getByLabel("Gene symbol").fill("RNF53");
     await page.getByLabel("Aligned reads (BAM or CRAM)").selectOption(reads.id);
     const vcf = page.getByLabel("Variants (VCF)");
@@ -77,14 +77,14 @@ test(
     await page.getByLabel("Show", { exact: true }).selectOption("clinvar_plp");
     await page.getByText("Showing 1 of 2 variants.").waitFor();
     await page.getByText("Where each annotation comes from").click();
-    await page.getByText("##fixture_clinvar").waitFor();
+    await page.getByText("##fixture_clinvar").waitFor(); // locator-guard: dynamic — fixture result value
     await page.getByRole("button", { name: "Export TSV" }).click();
     await page.getByText(/Saved 1 rows/).waitFor();
     assert.deepEqual(requests, [
       { gene: "RNF53", alignment: reads.location, vcf: calls.location, minDepth: 20 },
       { gene: "RNF53", alignment: reads.location, vcf: calls.location, minDepth: 20, export: "clinvar-plp" },
     ]);
-    await page.getByRole("button", { name: "Open in genome viewer: chr17:130", exact: true }).click();
+    await page.getByRole("button", { name: "Open in genome viewer: chr17:130", exact: true }).click(); // locator-guard: dynamic — fixture variant position
     await page
       .getByRole("alert")
       .getByText(/was moved/)

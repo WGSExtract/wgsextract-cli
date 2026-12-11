@@ -17,16 +17,16 @@ function op(name: string, properties: Description["params"]["properties"], destr
 
 test("#2195: destructive confirmation is driven by the op-level schema flag, not a hard-coded list", () => {
   assert.equal(needsDestructiveConfirmation(op("custom/remove", {}, true)), true);
-  assert.equal(needsDestructiveConfirmation(op("bam/unindex", {}, true)), true);
-  assert.equal(needsDestructiveConfirmation(op("bam/unindex", {}, false)), false);
-  assert.equal(needsDestructiveConfirmation(op("bam/index", {}, false)), false);
+  assert.equal(needsDestructiveConfirmation(op("reads/unindex", {}, true)), true);
+  assert.equal(needsDestructiveConfirmation(op("reads/unindex", {}, false)), false);
+  assert.equal(needsDestructiveConfirmation(op("reads/index", {}, false)), false);
   assert.equal(needsDestructiveConfirmation(undefined), false);
-  assert.equal(needsDestructiveConfirmation(op("bam/unindex", {}, true), true), false);
+  assert.equal(needsDestructiveConfirmation(op("reads/unindex", {}, true), true), false);
 });
 
 test("#2195: canRerun blocks destructive operations and server-flagged destructive jobs", () => {
   for (const destructiveOp of [
-    "bam/unindex",
+    "reads/unindex",
     "vcf/unindex",
     "sample/unset",
     "bam/remove-source",
@@ -38,7 +38,7 @@ test("#2195: canRerun blocks destructive operations and server-flagged destructi
   }
   assert.equal(canRerun({ op: "ref/gene-map", destructive: true }), false);
   assert.equal(canRerun({ op: "ref/gene-map" }), true);
-  assert.equal(canRerun({ op: "bam/index" }), true);
+  assert.equal(canRerun({ op: "reads/index" }), true);
 });
 
 test("#2195: buildDestructivePlan uses server-derived removal_targets instead of inferring from extensions", () => {
@@ -46,7 +46,7 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
 
   // CRAM content named sample.bam: server detects CRAM and returns sample.crai, not sample.bai/sample.csi.
   const cramAsBamPlan = buildDestructivePlan(
-    op("bam/unindex", { input: { type: "string", format: "path" } }),
+    op("reads/unindex", { input: { type: "string", format: "path" } }),
     { input: "/fixture/sample.bam" },
     "Remove alignment index",
     ["sample.bam.crai", "sample.crai", "sample.bam.bai", "sample.bam.csi"]
@@ -58,7 +58,7 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
 
   // BAM content named other.cram: server detects BAM and returns other.bai/other.csi, not other.crai.
   const bamAsCramPlan = buildDestructivePlan(
-    op("bam/unindex", { input: { type: "string", format: "path" } }),
+    op("reads/unindex", { input: { type: "string", format: "path" } }),
     { input: "/fixture/other.cram" },
     "Remove alignment index",
     ["other.cram.csi", "other.csi", "other.cram.bai", "other.bai", "other.cram.crai"]
@@ -73,7 +73,7 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
 
   // Without server targets, does not fabricate extension-inferred short filenames.
   const fallbackBam = buildDestructivePlan(
-    op("bam/unindex", { input: { type: "string", format: "path" } }),
+    op("reads/unindex", { input: { type: "string", format: "path" } }),
     { input: "/fixture/sample.bam" },
     "Remove alignment index"
   );
@@ -131,22 +131,24 @@ test("#2195: buildDestructivePlan uses server-derived removal_targets instead of
   assert.deepEqual(genericPlan.items, ["Assembly: GRCh38", "Delete files"]);
 });
 
-test("#2195: destructive confirmation and allow-removals API help copy are localized in all four locales", () => {
-  const bamOp = op("bam/unindex", { input: { type: "string", format: "path" } });
+test("#2195: destructive confirmation and allow-removals help copy are localized in all four locales", () => {
+  const bamOp = op("reads/unindex", { input: { type: "string", format: "path" } });
   const expected = [
-    ["en", "Selected file", "Cancel", /API/],
-    ["de", "Ausgewählte Datei", "Abbrechen", /API/],
-    ["fr", "Fichier sélectionné", "Annuler", /API/],
-    ["pt-BR", "Arquivo selecionado", "Cancelar", /API/],
+    ["en", "Selected file", "Cancel", /confirmation/i],
+    ["de", "Ausgewählte Datei", "Abbrechen", /Bestätigung/i],
+    ["fr", "Fichier sélectionné", "Annuler", /confirmation/i],
+    ["pt-BR", "Arquivo selecionado", "Cancelar", /confirmação/i],
   ] as const;
   try {
-    for (const [locale, fileLabel, cancelLabel, apiPattern] of expected) {
+    for (const [locale, fileLabel, cancelLabel, confirmPattern] of expected) {
       setLocale(locale);
       const plan = buildDestructivePlan(bamOp, { input: "/fixture/sample.bam" }, "Remove");
       assert.equal(plan.targets[0]?.label, fileLabel);
       assert.equal(plan.cancelLabel, cancelLabel);
       assert.doesNotMatch(plan.title, /%\{/);
-      assert.match(message("next.settings.allowRemovalsHelp"), apiPattern);
+      const help = message("next.settings.allowRemovalsHelp");
+      assert.match(help, confirmPattern);
+      assert.doesNotMatch(help, /\b(API|CLI|server)\b/i);
     }
   } finally {
     setLocale("en");

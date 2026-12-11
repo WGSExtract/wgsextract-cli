@@ -5,6 +5,10 @@ name: GitHub Pages
 # mockups (gui/mockups) under app/mockups/, with previews of the mockups/*
 # branches under app/mockups/preview/<name>/. mockup_previews.yml starts this
 # workflow on main when such a branch is pushed or deleted.
+#
+# The user docs' screenshot (gui/docs/readme-screenshot.png) is retaken from the
+# newest published release's own Linux package. A published release starts this
+# workflow, so the picture follows each release.
 
 on:
   push:
@@ -33,9 +37,11 @@ on:
       - "gui/scripts/build_site.py"
       - "gui/scripts/site_*.py"
       - "gui/scripts/validate_site_sources.py"
+      - "gui/app/scripts/capture-docs-screenshot.mjs"
       - "gui/mockups/**"
       - "scripts/build_mockup_previews.py"
       - "scripts/maintainer_git.py"
+      - "scripts/update_site_release.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -47,6 +53,9 @@ concurrency:
 
 jobs:
   build:
+    needs: screenshot
+    # The site publishes with or without a new screenshot.
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       pages: read
@@ -71,6 +80,11 @@ jobs:
       - name: Install site build dependencies
         run: python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
 
+      - name: Pin site pages to the newest published complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --pin-to-verified
+
       - name: Build static site
         run: python scripts/build_site.py
 
@@ -81,6 +95,14 @@ jobs:
           rm -rf site/app
           cp -R gui/site site/app
           rm -f site/app/.nojekyll
+
+      - name: Use the newest release's screenshot
+        if: needs.screenshot.outputs.artifact-name != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.screenshot.outputs.artifact-name }}
+          path: gui/docs
 
       - name: Render Markdown documentation to HTML
         run: python3 scripts/build_docs_html.py
@@ -116,7 +138,8 @@ jobs:
 
   deploy:
     needs: build
-    if: needs.build.outputs.artifact-id != '' && needs.build.outputs.artifact-name != ''
+    # Without !cancelled(), a failed screenshot job would skip this job too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.artifact-id != '' && needs.build.outputs.artifact-name != '' }}
     permissions:
       pages: write
       id-token: write
@@ -160,7 +183,8 @@ jobs:
   # wgse.bio and wgsextract.github.io can serve them directly without project
   # Pages once project Pages on this repository is turned off.
   sync-main-site:
-    if: github.ref == 'refs/heads/main'
+    needs: screenshot
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: main-site
@@ -199,11 +223,22 @@ jobs:
         with:
           python-version: "3.13"
 
+      - if: steps.key.outputs.set == 'true' && needs.screenshot.outputs.artifact-name != ''
+        name: Use the newest release's screenshot
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.screenshot.outputs.artifact-name }}
+          path: repo/gui/docs
+
       - if: steps.key.outputs.set == 'true'
         name: Build and sync HTML into wgsextract-cli/
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd repo
           python -m pip install --quiet -e . 'markdown-it-py>=3,<5'
+          python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --pin-to-verified
           python scripts/build_site.py
           python3 gui/scripts/validate_site_sources.py
           python3 gui/scripts/build_site.py
@@ -224,3 +259,87 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qm "docs: sync rendered CLI and app HTML from wgsextract-cli"
           git push origin HEAD
+
+  # This may fail without stopping the site: the pages then keep the committed
+  # screenshot. The cache keeps it to one capture per release.
+  screenshot:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-name: ${{ steps.upload.outcome == 'success' && steps.release.outputs.artifact || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the newest published complete release
+        id: release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --print-verified-tag)
+          test -n "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "artifact=docs-screenshot-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore this release's screenshot
+        id: cache
+        if: steps.release.outputs.tag != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/docs-screenshot
+          key: docs-screenshot-${{ steps.release.outputs.tag }}-${{ hashFiles('gui/app/scripts/capture-docs-screenshot.mjs') }}
+
+      - name: Set up the app toolchain
+        id: toolchain
+        if: steps.release.outputs.tag != '' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: ./.github/actions/setup-gui
+        with:
+          npm-install: ci-ignore-scripts
+
+      - name: Photograph the released app
+        id: capture
+        if: steps.toolchain.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          package="$RUNNER_TEMP/app.deb"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern '*_amd64.deb' --output "$package"
+          dpkg-deb -x "$package" "$RUNNER_TEMP/app"
+          (cd gui/app && npx playwright install --with-deps chromium)
+          # The capture runs the released app, which needs no token.
+          env -u GH_TOKEN node gui/app/scripts/capture-docs-screenshot.mjs \
+            --app "$RUNNER_TEMP/app/usr/lib/WGSExtract" \
+            --out out/docs-screenshot/readme-screenshot.png
+
+      - name: Keep the screenshot for later deployments
+        if: steps.capture.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/docs-screenshot
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Hand the screenshot to the site builds
+        id: upload
+        if: steps.cache.outputs.cache-hit == 'true' || steps.capture.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.release.outputs.artifact }}
+          path: out/docs-screenshot/readme-screenshot.png
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Warn when the site keeps the committed screenshot
+        if: steps.upload.outcome != 'success'
+        run: echo "::warning::Could not photograph the newest release, so the user docs keep the committed gui/docs/readme-screenshot.png."

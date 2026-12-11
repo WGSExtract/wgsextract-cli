@@ -1,6 +1,6 @@
 # Resuming long workflows
 
-A whole-genome `realign`, `vcf deepvariant` or `analyze comprehensive` runs
+A whole-genome `reads realign`, `vcf deepvariant` or `analyze comprehensive` runs
 for hours as a series of steps. Each records its completion, so a run stopped
 by a crash, Ctrl-C, an out-of-memory kill or a reboot resumes when you rerun
 the same command. Steps that finished are skipped, and the run restarts at
@@ -8,7 +8,7 @@ the first step that didn't.
 
 | Command | Steps | Journal |
 |---|---|---|
-| `realign` | `extract` (BAM/CRAM to FASTQ), `align` (map, mark duplicates, sort), `index` | `<output>.steps.json`, e.g. `sample_aligned.bam.steps.json` |
+| `reads realign` | `extract` (BAM/CRAM to FASTQ), `align` (map, mark duplicates, sort), `index` | `<output>.steps.json`, e.g. `sample_aligned.bam.steps.json` |
 | `vcf deepvariant` | `stage_reads` (compatibility mode only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
 | `analyze comprehensive` | `info`, `mt-haplogroup`, `y-haplogroup`, `snp`, `indel`, then `annotate:<vcf>` and `discovery:<vcf>` for each VCF | `analyze.steps.json` in the output folder (each batch sample's own folder) |
 | `vcf chain-annotate` | Optional `select`, each annotation in order (e.g. `clinvar:1`), and `trim` if needed | `chain_annotate.steps.json` in the output folder |
@@ -94,7 +94,7 @@ publication and any requested table export. It writes the plan to
 `chain_annotate.plan.manifest.json` without running the steps or changing
 the resume journal or the published outputs.
 
-With `--tmp-dir` or `temp_directory`, a failed `realign` retains completed
+With `--tmp-dir` or `temp_directory`, a failed `reads realign` retains completed
 FASTQs in its run workspace. Rerunning the same command reuses those files
 after checking the journal's inputs, tools and output fingerprints, even
 though the new run gets a different workspace. On POSIX, the retained
@@ -106,8 +106,8 @@ regenerated. Use `--force-extract`,
 `--force-step extract`, or `--force` to explicitly regenerate the pair.
 Temporary FASTQs are removed after the resumed alignment succeeds.
 
-Without `--tmp-dir`, `realign` keeps its FASTQs in the output folder between
-steps, since they are also usable inputs (`align --r1 --r2`). They stay there
+Without `--tmp-dir`, `reads realign` keeps its FASTQs in the output folder between
+steps, since they are also usable inputs (`reads align --r1 --r2`). They stay there
 when a later step fails, so a rerun skips `extract`, and are removed once the
 alignment succeeds. `--keep-fastq` keeps them as results. Other commands keep
 all temporary work in the `--tmp-dir` workspace (or, without one, a hidden
@@ -240,7 +240,7 @@ Each of the three commands takes these options:
 | `--dry-run` | Print each step, whether it would run or be skipped, and why. Realign also estimates disk space by stage and filesystem. |
 
 ```console
-$ wgsextract realign --input sample_hg19.bam --ref hs38.fa --dry-run
+$ wgsextract reads realign --input sample_hg19.bam --ref hs38.fa --dry-run
 realign plan (sample_hg19_aligned.bam.steps.json):
   extract  skip  complete (2026-11-05T02:16:41+00:00)
   align    run   an earlier run was interrupted during it
@@ -261,7 +261,7 @@ mounts and keep the output directory and its journal together; realign does
 not move your source or relocate checkpoints across volumes for you.
 
 ```sh
-wgsextract realign --input /data/source.bam --ref /references/hs38.fa \
+wgsextract reads realign --input /data/source.bam --ref /references/hs38.fa \
   --outdir /data/realigned --tmp-dir /scratch/wgse \
   --format CRAM --dry-run
 ```
@@ -328,7 +328,7 @@ depend on the tool's environment.
   `align` (one pipeline from FASTQ to sorted, duplicate-marked BAM) is redone
   from its start. Only DeepVariant's `make_examples` shards resume within a
   step.
-- `realign` keeps its extracted FASTQs only until the alignment is complete.
+- `reads realign` keeps its extracted FASTQs only until the alignment is complete.
   When they are temporary, they are deleted after the alignment, and the
   journal notes that. A later `--force-step align` therefore extracts them
   again.

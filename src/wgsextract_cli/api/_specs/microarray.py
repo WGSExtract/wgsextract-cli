@@ -49,7 +49,7 @@ def _formats_type(text: str) -> str:
 @dataclass(frozen=True, kw_only=True)
 class MicroarrayParams(DownloadParams):
     """Generate a combined 23andMe-style kit and the selected vendor or AADR
-    formats from a BAM, CRAM or VCF.
+    formats from a BAM, CRAM, VCF/gVCF, or diploid consensus FASTA (.dfna).
 
     Fields left at ``None`` fall back to config.toml (``microarray_*``
     settings) and then to the documented default. Missing public liftOver
@@ -58,7 +58,7 @@ class MicroarrayParams(DownloadParams):
 
     COMMAND = "microarray"
 
-    input: Path = input_param("BAM, CRAM or VCF to genotype.")
+    input: Path = input_param("BAM, CRAM, VCF/gVCF, or dFASTA (.dfna) to genotype.")
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()

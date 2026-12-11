@@ -1,4 +1,4 @@
-"""``fastq merge`` and ``fastq split``: one sample's FASTQs by lane, run and mate.
+"""``fastq merge`` and ``reads split``: one sample's FASTQs by lane, run and mate.
 
 Vendors deliver a sample as many files (one pair per lane, as Nucleus does, or
 per sequencing run), as one interleaved file, or, at worst, as one file mixing
@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.fastq import FastqMergeParams, FastqSplitParams
+from wgsextract_cli.api._specs.fastq import FastqMergeParams
+from wgsextract_cli.api._specs.reads import ReadsSplitParams
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.fastq_reads import (
     FastqFile,
@@ -101,7 +102,7 @@ class _Output:
     mate: int | None = None
 
 
-def _outdir(params: FastqMergeParams | FastqSplitParams) -> Path:
+def _outdir(params: FastqMergeParams | ReadsSplitParams) -> Path:
     folder = Path(params.outdir) if params.outdir else Path(params.input).parent
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -263,7 +264,7 @@ def _interleave(output: _Output, staging: Path, threads: str) -> _BgzfWriter:
     return writer
 
 
-def run_split(params: FastqSplitParams) -> None:
+def run_split(params: ReadsSplitParams) -> None:
     verify_dependencies(["bgzip"])
     source = Path(params.input)
     verify_paths_exist({"--input": str(source)})
@@ -364,4 +365,4 @@ def _check_pairs(
 
 
 cmd_merge = cli_handler(FastqMergeParams, run_merge)
-cmd_split = cli_handler(FastqSplitParams, run_split)
+cmd_split = cli_handler(ReadsSplitParams, run_split)

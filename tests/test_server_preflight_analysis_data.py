@@ -1,15 +1,34 @@
 """Operation-specific FASTA and support-data checks through HTTP preflight."""
 
+import hashlib
 import json
+import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
+from uuid import uuid4
 
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
+import pytest
+
+from tests.htslib_helpers import (
+    needs_htslib,
+    needs_tools,
+    sam_to_bam,
+    write_build_vcf,
+    write_fasta,
+)
 from tests.server_helpers import _serve
-from wgsextract_cli.core import haplogrep_trees
+from wgsextract_cli.core import (
+    ancestry_reference,
+    haplogrep_trees,
+    pgs_reference,
+)
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+from wgsextract_cli.core.ref_library.assets import reference_dict_path
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_record import Job, save_record
 
 
 @needs_tools("samtools")
@@ -29,9 +48,9 @@ def test_2110_batch_preflight_does_not_require_a_fasta_for_bam_coverage_or_y(
     with _serve(tmp_path, [tmp_path]) as client:
         for op, requires_fasta in (
             ("info/coverage-sample", False),
-            ("lineage/y-haplogroup", False),
-            ("lineage/mt-haplogroup", True),
-            ("qc/ancestry", True),
+            ("lineage/y", False),
+            ("lineage/mt", True),
+            ("ancestry/admixture", True),
         ):
             status, body = client.request(
                 "POST", "/estimate", {"op": op, "params": {"input": str(bam)}}
@@ -62,8 +81,8 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
     )
     with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, name in (
-            ("lineage/mt-haplogroup", "Haplogrep tree"),
-            ("lineage/y-haplogroup", "Yleaf"),
+            ("lineage/mt", "Haplogrep tree"),
+            ("lineage/y", "Yleaf"),
             ("microarray", "hg38ToHg19.over.chain.gz"),
         ):
             status, body = client.request(
@@ -85,7 +104,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(calls), "network": "full", "download": True},
             },
         )
@@ -106,7 +125,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(calls), "ref": str(selected)},
             },
         )
@@ -135,7 +154,7 @@ def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
             "POST",
             "/estimate",
             {
-                "op": "lineage/mt-haplogroup",
+                "op": "lineage/mt",
                 "params": {"input": str(bam), "ref": str(mito)},
             },
         )
@@ -155,18 +174,535 @@ def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nY\t2\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
-    write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
+    # #2291: the worker uses the only FASTA beside the input, once a library is set.
+    (tmp_path / "refs").mkdir()
+    with get_config_path().open("a", encoding="utf-8") as settings_file:
+        settings_file.write(
+            f"\nreference_library = {json.dumps(str(tmp_path / 'refs'))}\n"
+        )
+    reload_settings()
+    mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
     with _serve(tmp_path, [tmp_path]) as client:
 
         def diagnostics() -> set[str]:
             status, body = client.request(
                 "POST",
                 "/estimate",
-                {"op": "lineage/y-haplogroup", "params": {"input": str(calls)}},
+                {"op": "lineage/y", "params": {"input": str(calls)}},
             )
             assert status == 200
             return {row["code"] for row in body["diagnostics"]}
 
-        assert "reference_unconfirmed" in diagnostics()
+        assert "reference_mismatch" in diagnostics()
+        mito.unlink()
         write_fasta(tmp_path / "paternal.fa", {"chrY": "A" * 300})
         assert not {"reference_unconfirmed", "reference_mismatch"} & diagnostics()
+
+
+@needs_htslib
+def test_2177_first_run_pgs_preflight_review_and_consented_launch(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = tmp_path / "sample.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=249250621,assembly=GRCh37>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    worker = [
+        sys.executable,
+        "-c",
+        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
+    ]
+    params = {
+        "input": str(calls),
+        "outdir": str(outdir),
+        "build": "GRCh37",
+        "trait": "height",
+    }
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        status, preflight = client.request(
+            "POST", "/estimate", {"op": "health/pgs", "params": params}
+        )
+        assert status == 200 and not preflight["ready"]
+        missing = next(
+            d for d in preflight["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert missing["download"] == {
+            "kind": "analysis",
+            "id": "health/pgs",
+            "label": "Polygenic score data",
+        }
+
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": params},
+        )
+        assert status == 200 and plan["kind"] == "public-download"
+        assert set(plan["origins"]) == {
+            "https://www.pgscatalog.org",
+            "https://ftp.ebi.ac.uk",
+        }
+        assert set(plan["files"]) == {"PGS000297.json", "PGS000297_GRCh37.txt.gz"}
+        assert plan["licences"]
+        assert not (outdir / "pgs_catalog").exists()
+
+        # Wrong plan is rejected.
+        assert (
+            client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "health/pgs",
+                    "options": params,
+                    "plan": "0" * 64,
+                    "network": "full",
+                    "allow_large_download": False,
+                },
+                headers={"X-WGSE-Job-ID": str(uuid4())},
+            )[0]
+            == 409
+        )
+
+        # Approved launch runs directly without a failed job first.
+        job_id = str(uuid4())
+        origin = {"surface": "tools", "people": ["Fixture"]}
+        status, launched = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "health/pgs",
+                "options": params,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={
+                "X-WGSE-Job-ID": job_id,
+                "X-WGSE-Origin": quote(json.dumps(origin)),
+            },
+        )
+        assert status == 202 and launched["id"] == job_id
+        _, full = client.request("GET", f"/jobs/{job_id}?wait=10&full=1")
+        assert full["status"] == "succeeded"
+        assert full["params"]["download"] is True
+        assert full["params"]["network"] == "full"
+        assert full["origin"] == {"surface": "tools"}
+
+    # Offline listener policy refuses consented download launch.
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": params},
+        )
+        assert status == 200
+        status, refused = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "health/pgs",
+                "options": params,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": False,
+            },
+            headers={"X-WGSE-Job-ID": str(uuid4())},
+        )
+        assert (status, refused["error"]["code"]) == (403, "download_network_blocked")
+
+
+@needs_htslib
+def test_2202_preflight_and_review_cover_lineage_microarray_and_annotations(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = tmp_path / "calls.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422,assembly=GRCh38>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    kit = tmp_path / "kit.txt"
+    kit.write_text(
+        "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n", encoding="utf-8"
+    )
+
+    # Save a failed Y-haplogroup job to verify rerun review works too.
+    jobs_dir = tmp_path / "state" / "jobs"
+    jobs_dir.mkdir(parents=True)
+    failed_y = Job(
+        id="failed-y-run",
+        op="lineage/y",
+        kind="job",
+        status="failed",
+        params={"input": str(calls), "outdir": str(tmp_path), "network": "off"},
+    )
+    save_record(jobs_dir, failed_y.record())
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Lineage, ancestry (including RAW kit), microarray, and liftover report analysis download targets.
+        for op, req_params, expected_id in (
+            ("lineage/mt", {"input": str(calls)}, "lineage/mt"),
+            ("lineage/y", {"input": str(calls)}, "lineage/y"),
+            ("microarray", {"input": str(calls)}, "microarray"),
+            ("ancestry/admixture", {"input": str(kit)}, "ancestry/admixture"),
+            (
+                "microarray/liftover",
+                {"input": str(kit), "source_build": "37", "target": "38"},
+                "microarray/liftover",
+            ),
+        ):
+            status, body = client.request(
+                "POST", "/estimate", {"op": op, "params": req_params}
+            )
+            assert status == 200 and not body["ready"], (op, body)
+            missing = next(
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            )
+            assert missing["download"]["kind"] == "analysis"
+            assert missing["download"]["id"] == expected_id
+
+            status, plan = client.request(
+                "POST",
+                "/downloads",
+                {"kind": "analysis", "id": expected_id, "options": req_params},
+            )
+            assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            assert plan["origins"] and plan["files"] and plan["folders"]
+            assert plan["licences"]
+
+        # Failed Y-haplogroup rerun review works via GET /jobs/<id>/rerun?download=1.
+        status, rerun_plan = client.request(
+            "GET", f"/jobs/{failed_y.id}/rerun?download=1"
+        )
+        assert status == 200 and rerun_plan["kind"] == "public-download"
+        assert rerun_plan["download_bytes"] and rerun_plan["licences"]
+
+        # Annotation tools report scoped resource download targets and review via POST /downloads.
+        for op, extra, expected_resource, expected_options in (
+            ("vcf/clinvar", {}, "clinvar", None),
+            ("vcf/revel", {}, "revel", None),
+            ("vcf/phylop", {}, "phylop", {"build": "hg38"}),
+            ("vcf/spliceai", {}, "spliceai", None),
+            ("vcf/gtex", {}, "gtex", None),
+            ("vcf/regulatory", {}, "regulatory", None),
+        ):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {"op": op, "params": {"vcf_input": str(calls), **extra}},
+            )
+            assert status == 200 and not body["ready"], (op, body)
+            missing = next(
+                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+            )
+            assert missing["download"]["kind"] == "resource"
+            assert missing["download"]["id"] == expected_resource
+            assert missing["download"].get("options") == expected_options
+
+            review_body: dict[str, object] = {
+                "kind": "resource",
+                "id": expected_resource,
+            }
+            if expected_options:
+                review_body["options"] = expected_options
+            status, plan = client.request("POST", "/downloads", review_body)
+            assert status == 200 and plan["kind"] == "public-download", (op, plan)
+            assert plan["origins"] and plan["files"] and plan["folders"]
+            assert plan["licences"]
+
+        # Explicit user-supplied annotation file skips missing public-data diagnostic.
+        custom = tmp_path / "custom_clinvar.vcf.gz"
+        custom.write_bytes(b"")
+        status, custom_body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/clinvar",
+                "params": {"vcf_input": str(calls), "clinvar_file": str(custom)},
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in custom_body["diagnostics"]
+        )
+
+        # Unapproved analysis ops (or custom Y tree files) are refused.
+        assert (
+            client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "vcf/clinvar",
+                    "options": {"vcf_input": str(calls)},
+                },
+            )[0]
+            == 409
+        )
+        assert not list(library.iterdir())
+
+
+@needs_htslib
+def test_2224_pgs_calibration_prerequisites_follow_checksum_eligibility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    custom = tmp_path / "custom_score.txt"
+    custom.write_text(
+        "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\teffect_weight\n1\t2\tG\t0.1\n",
+        encoding="utf-8",
+    )
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Custom GRCh38 scoring file (not in pgs_reference.SCORES) stays runnable offline.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "health/pgs",
+                "params": {
+                    "input": str(calls),
+                    "outdir": str(outdir),
+                    "build": "GRCh38",
+                    "scoring_file": str(custom),
+                },
+            },
+        )
+        assert status == 200
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        # Uncalibrated Catalog score on GRCh38 requires Catalog files only, not calibration refs.
+        uncalibrated = {
+            "input": str(calls),
+            "outdir": str(outdir),
+            "build": "GRCh38",
+            "pgs_id": "PGS000001",
+        }
+        status, body = client.request(
+            "POST", "/estimate", {"op": "health/pgs", "params": uncalibrated}
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" not in missing["message"]
+        assert "HGDP+1KG ancestry reference" not in missing["message"]
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": uncalibrated},
+        )
+        assert status == 200
+        assert set(plan["files"]) == {"PGS000001.json", "PGS000001_GRCh38.txt.gz"}
+
+        # Calibrated curated score on GRCh38 requires Catalog + calibration + ancestry refs.
+        calibrated = {
+            "input": str(calls),
+            "outdir": str(outdir),
+            "build": "GRCh38",
+            "trait": "height",
+        }
+        status, body = client.request(
+            "POST", "/estimate", {"op": "health/pgs", "params": calibrated}
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" in missing["message"]
+        assert "HGDP+1KG ancestry reference" in missing["message"]
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "health/pgs", "options": calibrated},
+        )
+        assert status == 200
+        assert {
+            "PGS000297.json",
+            "PGS000297_GRCh38.txt.gz",
+            pgs_reference.NAME,
+            ancestry_reference.NAME,
+        } <= set(plan["files"])
+
+        # Custom scoring file whose SHA-256 IS in pgs_reference.SCORES requires calibration refs.
+        digest = hashlib.sha256(custom.read_bytes()).hexdigest()
+        monkeypatch.setitem(pgs_reference.SCORES, digest, "PGS000297")
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "health/pgs",
+                "params": {
+                    "input": str(calls),
+                    "outdir": str(outdir),
+                    "build": "GRCh38",
+                    "scoring_file": str(custom),
+                },
+            },
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "PGS calibration reference" in missing["message"]
+
+
+@needs_htslib
+def test_2224_mtdna_licence_disclosure_and_config_default_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "reference"
+    library.mkdir()
+    get_config_path().write_text(
+        f"reference_library = {json.dumps(str(library))}\n"
+        'haplogrep_tree = "mitotree-rcrs"\n',
+        encoding="utf-8",
+    )
+    reload_settings()
+    calls = write_build_vcf(tmp_path / "calls.vcf", "GRCh38")
+
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        # Preflight honors haplogrep_tree from config.toml.
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "lineage/mt", "params": {"input": str(calls)}},
+        )
+        assert status == 200 and not body["ready"]
+        missing = next(
+            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
+        )
+        assert "mitotree-rcrs@" in missing["message"]
+
+        # Review returns audited licence/terms metadata, never just the tree display name.
+        for tree_id, expected_substring in (
+            ("phylotree-fu-rcrs", "LICENSE"),
+            ("phylotree-rcrs", "see source"),
+            ("mitotree-rcrs", "CC-BY-NC-ND-4.0"),
+        ):
+            status, plan = client.request(
+                "POST",
+                "/downloads",
+                {
+                    "kind": "analysis",
+                    "id": "lineage/mt",
+                    "options": {"input": str(calls), "tree": tree_id},
+                },
+            )
+            assert status == 200
+            tree_name = haplogrep_trees.MANIFEST["trees"][tree_id]["name"]
+            assert plan["licences"] != [tree_name]
+            assert expected_substring in plan["licences"][0]
+
+        # Unknown licence falls back to "licence: see source", not display name.
+        copy = {k: {**v} for k, v in haplogrep_trees.MANIFEST["trees"].items()}
+        copy["phylotree-rcrs"].pop("license", None)
+        monkeypatch.setitem(haplogrep_trees.MANIFEST, "trees", copy)
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {
+                "kind": "analysis",
+                "id": "lineage/mt",
+                "options": {"input": str(calls), "tree": "phylotree-rcrs"},
+            },
+        )
+        assert status == 200 and plan["licences"] == ["licence: see source"]
+
+
+def _buildless_y_vcf_estimate(tmp_path: Path, chr_y: int) -> list[dict[str, str]]:
+    """lineage/y's /estimate for a VCF whose only ##contig is chrY (no build
+    in its header), with only hg38 installed."""
+    library = tmp_path / "refs"
+    library.mkdir()
+    hg38 = library / REF_GENOME_FILENAMES["hg38"]
+    hg38.write_text(">chr1\nACGT\n", encoding="utf-8")
+    lengths = {"chr1": 248956422, "chrY": 57227415}
+    Path(f"{hg38}.fai").write_text(
+        "".join(f"{name}\t{ln}\t6\t60\t61\n" for name, ln in lengths.items()),
+        encoding="utf-8",
+    )
+    Path(reference_dict_path(hg38)).write_text(
+        "".join(f"@SQ\tSN:{name}\tLN:{ln}\n" for name, ln in lengths.items()),
+        encoding="utf-8",
+    )
+    calls = tmp_path / "y.vcf"
+    calls.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=chrY,length={chr_y}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrY\t2781480\t.\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    with get_config_path().open("a", encoding="utf-8") as settings_file:
+        settings_file.write(f"\nreference_library = {json.dumps(str(library))}\n")
+    reload_settings()
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "lineage/y", "params": {"input": str(calls)}},
+        )
+    assert status == 200
+    return [
+        row
+        for row in body["diagnostics"]
+        if row["code"].startswith(("reference_", "assembly_mismatch"))
+    ]
+
+
+@needs_tools("bcftools")
+def test_2291_a_buildless_hg19_y_vcf_is_checked_against_the_guessed_hg38_fasta(
+    tmp_path: Path,
+) -> None:
+    # hg19's chrY: execution keeps hg38, as nothing it reads names hg19.
+    rows = _buildless_y_vcf_estimate(tmp_path, 59373566)
+
+    assert {(row["code"], row["severity"]) for row in rows} == {
+        ("reference_unconfirmed", "warning"),
+        ("reference_mismatch", "error"),
+    }
+
+
+@needs_tools("bcftools")
+def test_2291_a_buildless_y_vcf_fitting_the_guessed_fasta_only_warns(
+    tmp_path: Path,
+) -> None:
+    rows = _buildless_y_vcf_estimate(tmp_path, 57227415)
+
+    assert [(row["code"], row["severity"]) for row in rows] == [
+        ("reference_unconfirmed", "warning")
+    ]
+    assert "needs the VCF's records" in rows[0]["message"]
+    assert rows[0]["path"].endswith(REF_GENOME_FILENAMES["hg38"])

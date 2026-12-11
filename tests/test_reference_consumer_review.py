@@ -10,7 +10,7 @@ from tests.ancestry_helpers import NAME, build
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from wgsextract_cli import api
-from wgsextract_cli.commands.qc.ancestry import vcf_genotypes
+from wgsextract_cli.commands.ancestry.admixture import vcf_genotypes
 from wgsextract_cli.core.ancestry_reference import AncestryReference
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.main import main
@@ -147,8 +147,8 @@ def test_1026_qc_ancestry_recognizes_point_only_gvcf_headers(
         ),
         rows,
     )
-    result = api.qc.ancestry(
-        api.QcAncestryParams(
+    result = api.ancestry.admixture(
+        api.AncestryAdmixtureParams(
             input=Path(vcf),
             ref=world["fasta"],
             build="hg38",

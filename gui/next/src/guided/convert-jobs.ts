@@ -1,5 +1,5 @@
-import { childPath, outputParent, runFolder, type ConversionParameters } from "./convert.ts";
-import { request, RequestError, startOperation } from "./operations.ts";
+import { acceptsFastq, childPath, outputParent, runFolder, type ConversionParameters } from "./convert.ts";
+import { request, RequestError, startOperation, type Parameters } from "./operations.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 const statuses: readonly string[] = ["queued", "running", "succeeded", "failed", "cancelled", "interrupted"];
@@ -8,11 +8,13 @@ export function isJobStatus(value: unknown): value is JobStatus {
   return typeof value === "string" && statuses.includes(value);
 }
 
+export type TrackConversion = (key: string, id: string, status?: JobStatus, scoped?: boolean) => void;
+
 export type ConvertSubmission =
   | { state: "pending" }
   | { state: "uncertain"; id: string; params: ConversionParameters }
   | { state: "rejected"; code?: string }
-  | { state: "submitted"; id: string; status?: JobStatus; statusUnavailable?: boolean }
+  | { state: "submitted"; id: string; status?: JobStatus; statusUnavailable?: boolean; scoped?: boolean }
   | undefined;
 
 export function isActive(status?: JobStatus) {
@@ -34,12 +36,14 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
   return startOperation(op, conversionJobParams(op, params, id), id);
 }
 
-export function conversionJobParams(op: string, params: ConversionParameters, id: string) {
-  const outdir = runFolder(params.outdir ?? outputParent(params.input), id);
+export function conversionJobParams(op: string, params: ConversionParameters, id: string): Parameters {
+  const { input, ...options } = params;
+  const outdir = runFolder(params.outdir ?? outputParent(input), id);
   return {
-    ...params,
-    outdir,
+    ...(op === "bam/to-ubam" && acceptsFastq(input) ? { r1: input } : { input }),
     ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
+    ...options,
+    outdir,
   };
 }
 
@@ -92,6 +96,42 @@ export function watchConversion(
     controller.abort();
     clearTimeout(timer);
   };
+}
+
+export function createConversionTracker(
+  conversions: Map<string, ConvertSubmission>,
+  watchers: Map<string, () => void>,
+  signal: AbortSignal,
+  onSucceeded: (id: string) => void
+) {
+  const track: TrackConversion = (key, id, status, scoped) => {
+    if (signal.aborted) return;
+    watchers.get(key)?.();
+    watchers.delete(key);
+    conversions.set(key, { state: "submitted", id, status, scoped });
+    if (status === "succeeded") onSucceeded(id);
+    if (!isActive(status)) return;
+    watchers.set(
+      key,
+      watchConversion(
+        id,
+        (next) => {
+          conversions.set(key, { state: "submitted", id, status: next, scoped });
+          if (!isActive(next)) watchers.delete(key);
+          if (next === "succeeded") onSucceeded(id);
+        },
+        (missing) => {
+          const submission = conversions.get(key);
+          if (submission?.state === "submitted" && submission.id === id) {
+            conversions.set(key, { ...submission, statusUnavailable: true });
+          }
+          if (missing) watchers.delete(key);
+        },
+        true
+      )
+    );
+  };
+  return track;
 }
 
 export function statusText(status?: JobStatus) {

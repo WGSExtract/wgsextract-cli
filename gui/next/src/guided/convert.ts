@@ -9,6 +9,14 @@ export function acceptsAlignment(path: string) {
   return alignmentKind(path) !== undefined;
 }
 
+export function acceptsFastq(path: string) {
+  return /\.(?:fq|fastq)(?:\.(?:gz|bgz))?$/i.test(path);
+}
+
+export function acceptsConversionSource(path: string) {
+  return acceptsAlignment(path) || acceptsFastq(path);
+}
+
 export const conversions = [
   {
     op: "bam/to-cram",
@@ -31,7 +39,7 @@ export const conversions = [
     for: "CRAM",
   },
   {
-    op: "bam/sort",
+    op: "reads/sort",
     get label() {
       return message("next.data.convert.sorted-bam");
     },
@@ -61,7 +69,7 @@ export const conversions = [
     for: "both",
   },
   {
-    op: "extract/bam-subset",
+    op: "reads/subset",
     get label() {
       return message("next.data.convert.subset-reads");
     },
@@ -76,6 +84,7 @@ export type Conversion = (typeof conversions)[number]["op"];
 export type ConversionParameters = Parameters & { input: string; outdir?: string };
 
 export function conversionChoices(input: string) {
+  if (acceptsFastq(input)) return conversions.filter(({ op }) => op === "bam/to-ubam");
   const kind = alignmentKind(input);
   return kind ? conversions.filter((choice) => choice.for === "both" || choice.for === kind) : [];
 }
@@ -111,7 +120,7 @@ export function convertRequest(options: {
     if (!Number.isSafeInteger(threads) || threads < 1) return;
     params.threads = threads;
   }
-  if (op === "extract/bam-subset") {
+  if (op === "reads/subset") {
     if (percent === undefined || !validPercent(percent)) return;
     params.fraction = percent / 100;
   }

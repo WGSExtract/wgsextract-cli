@@ -6,7 +6,7 @@ their annotations, and how well your reads cover each exon. **Show gene** reads
 files on this computer with `wgsextract info gene`. It does not download data
 or send information about your genome.
 
-In New UI, open **All tools → Gene page**. Choose a person to add their reads
+In New UI, search for **Look up a gene or variant**. Choose a person to add their reads
 and variants from the Library, or leave it on **Reference only**. Returning
 to the page in the same app session restores the last gene you inspected,
 its Library selection, and the transcript and variant filter.
@@ -93,7 +93,7 @@ command that provides it:
 | Consequences and impacts | `wgsextract vep run --vcf-input VCF` |
 | ClinVar significance | `wgsextract vcf clinvar --vcf-input VCF` |
 | gnomAD frequencies (needed to pick out rare variants) | `wgsextract vcf gnomad --vcf-input VCF` |
-| Research-only ACMG classes | `wgsextract vcf acmg --vcf-input VCF` |
+| Research-only ACMG classes | `wgsextract health acmg --vcf-input VCF` |
 | A VCF | `wgsextract vcf call --input BAM` |
 
 When required reference files are missing (such as **Gene Maps** from

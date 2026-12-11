@@ -2,7 +2,7 @@ import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Person } from "../library.ts";
-import type { Progress } from "../jobs/api.ts";
+import type { OnlineOnlyApproval, Progress } from "../jobs/api.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import type { RepairHint } from "../repair.ts";
 
@@ -19,6 +19,13 @@ export interface Description extends Operation {
   command?: string;
 }
 
+export interface PublicDownloadTarget {
+  kind: "analysis" | "resource" | "reference";
+  id: string;
+  label: string;
+  options?: Record<string, string | boolean>;
+}
+
 export interface Diagnostic {
   code: string;
   field?: string;
@@ -26,6 +33,7 @@ export interface Diagnostic {
   message: string;
   repair_op?: string;
   repair?: RepairHint;
+  download?: PublicDownloadTarget;
   path?: string;
   tool?: string;
   environment?: string;
@@ -49,6 +57,11 @@ export interface Estimate {
   }> | null;
   uncertainty: string[];
   removal_targets?: string[];
+  retains_combined_kit?: boolean;
+  /** Approves exactly the online-only files this check named (#2375) and its `online_only_references`. */
+  online_only_digest?: string;
+  /** The folders or manifests that left the job's reference FASTA unconfirmed (#2411); absent from older CLIs. */
+  online_only_references?: string[];
 }
 
 export interface Capabilities {
@@ -105,8 +118,49 @@ export const start = (
   params: Params,
   id: string,
   signal?: AbortSignal,
-  origin: SubmissionOrigin = { surface: "tools" }
-) => request<{ id: string }>(opPath(op), signal, params, id, origin);
+  origin: SubmissionOrigin = { surface: "tools" },
+  onlineOnly?: OnlineOnlyApproval
+) => request<{ id: string }>(`${opPath(op)}${onlineOnlyQuery(onlineOnly)}`, signal, params, id, origin);
+
+function onlineOnlyQuery(onlineOnly: OnlineOnlyApproval | undefined) {
+  if (!onlineOnly) return "";
+  const query = new URLSearchParams({ allow_online_only: "1" });
+  if (onlineOnly.digest) query.set("online_only_digest", onlineOnly.digest);
+  return `?${query}`;
+}
+
+export function toolOrigin(
+  person: string | null,
+  file: string | null,
+  library: Person[] | undefined,
+  selection: { person?: { name: string } }[],
+  params: Params
+): SubmissionOrigin {
+  const selectedName = library?.find(({ id }) => id === person)?.name;
+  const surface = person ? "person" : file ? "library" : "tools";
+  const fields = [
+    "input",
+    "inputs",
+    "vcf_input",
+    "vcf_inputs",
+    "input2",
+    "r1",
+    "r2",
+    "proband",
+    "mother",
+    "father",
+    "alignment",
+    "gvcf",
+  ];
+  const paths = new Set(fields.flatMap((field) => params[field] ?? []));
+  const matches = library?.filter(({ files }) => files.some(({ path }) => path && paths.has(path))) ?? [];
+  const people = [
+    ...(selectedName ? [selectedName] : []),
+    ...matches.map(({ name }) => name),
+    ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
+  ];
+  return { surface, people };
+}
 
 export function toolStarter(
   op: string,
@@ -115,32 +169,8 @@ export function toolStarter(
   library: Person[] | undefined,
   selection: { person?: { name: string } }[]
 ) {
-  const selectedName = library?.find(({ id }) => id === person)?.name;
-  const surface = person ? "person" : file ? "library" : "tools";
-  return (params: Params, id: string) => {
-    const fields = [
-      "input",
-      "inputs",
-      "vcf_input",
-      "vcf_inputs",
-      "input2",
-      "r1",
-      "r2",
-      "proband",
-      "mother",
-      "father",
-      "alignment",
-      "gvcf",
-    ];
-    const paths = new Set(fields.flatMap((field) => params[field] ?? []));
-    const matches = library?.filter(({ files }) => files.some(({ path }) => path && paths.has(path))) ?? [];
-    const people = [
-      ...(selectedName ? [selectedName] : []),
-      ...matches.map(({ name }) => name),
-      ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
-    ];
-    return start(op, params, id, undefined, { surface, people });
-  };
+  return (params: Params, id: string, onlineOnly?: OnlineOnlyApproval) =>
+    start(op, params, id, undefined, toolOrigin(person, file, library, selection, params), onlineOnly);
 }
 type BatchMemberRequest = { id: string; params: Params };
 type BatchRequest = { op: string; jobs: BatchMemberRequest[] } | { jobs: (BatchMemberRequest & { op: string })[] };
@@ -166,10 +196,11 @@ export const lookupJob = (id: string, signal?: AbortSignal) =>
   request<ToolJob>(`jobs/${encodeURIComponent(id)}`, signal);
 
 export type PickerEntry = BrowseEntry & { absolute: string };
-export const browsePicker = (location: Location | undefined, signal: AbortSignal) => {
+export const browsePicker = (location: Location | undefined, signal: AbortSignal, metadataOnly = false) => {
   const query = new URLSearchParams(
     location ? { root: location.root, path: location.path, picker: "1" } : { picker: "1" }
   );
+  if (metadataOnly) query.set("files", "all");
   return request<Omit<FolderListing, "entries"> & { entries: PickerEntry[]; folder?: string }>(
     `browse?${query}`,
     signal

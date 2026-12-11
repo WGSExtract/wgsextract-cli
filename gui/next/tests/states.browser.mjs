@@ -14,7 +14,7 @@ test(
     page.on("request", (request) => {
       if (request.method() !== "GET") mutations.push(request.url());
     });
-    await page.goto(`${url}/next/#states`);
+    await page.goto(`${url}/next/states`);
     const main = page.getByRole("main");
     await main.getByRole("heading", { name: "Empty, loading and error states" }).waitFor();
     await main.getByRole("heading", { name: "Add your first genome" }).waitFor();
@@ -25,12 +25,12 @@ test(
     assert.equal(await main.getByRole("button", { name: "Allow once" }).isDisabled(), true);
     assert.equal(await main.getByRole("alert").count(), 0);
     await assertMainFits(page);
-    await main.getByText("No result manifest was recorded for this job.").waitFor();
+    await main.getByText("No result details were recorded for this job.").waitFor();
     await main.getByRole("link", { name: "Review reference data" }).press("Enter");
-    await page.waitForURL(/#references\/genomes$/);
+    await page.waitForURL(/\/next\/references\/genomes$/);
     await page.goBack();
     await main.getByRole("link", { name: "Try an example" }).press("Enter");
-    await page.waitForURL(/#references\/examples$/);
+    await page.waitForURL(/\/next\/references\/examples$/);
     assert.deepEqual(mutations, []);
   }
 );
@@ -53,12 +53,12 @@ test(
       },
       { times: 1 }
     );
-    await page.goto(`${url}/next/#library`);
+    await page.goto(`${url}/next/`);
     await page.getByRole("main").getByRole("status").getByText("Loading library…", { exact: false }).waitFor();
     respond.resolve();
     await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
     await page.getByRole("heading", { name: "Add your first genome" }).waitFor();
     await page.getByRole("link", { name: "Try an example" }).click();
-    await page.waitForURL(/#references\/examples$/);
+    await page.waitForURL(/\/next\/references\/examples$/);
   }
 );

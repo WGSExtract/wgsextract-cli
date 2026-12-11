@@ -7,7 +7,6 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.extract import (
-    BamSubsetParams,
     CustomParams,
     ExtractRegionParams,
     MitoFastaParams,
@@ -19,6 +18,7 @@ from wgsextract_cli.api._specs.extract import (
     YMtExtractParams,
     _ExtractParams,
 )
+from wgsextract_cli.api._specs.reads import ReadsSubsetParams
 from wgsextract_cli.cli.registration.extract import register as register
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.alignment.publication import (
@@ -26,6 +26,7 @@ from wgsextract_cli.core.alignment.publication import (
     retired_alignment_indexes,
     staged_alignment_output,
 )
+from wgsextract_cli.core.alignment.sambamba import run_sam_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.command_messages.extract import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -38,6 +39,11 @@ from wgsextract_cli.core.output_checks import (
     warn_if_no_reads,
     warn_if_no_variants,
 )
+from wgsextract_cli.core.raw.dfasta_evidence import (
+    extract_dfasta_consensus_fasta,
+    extract_dfasta_region_vcf,
+)
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.catalog import catalog_genome_for
 from wgsextract_cli.core.ref_library.models import sequence_lengths
@@ -51,7 +57,6 @@ from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
-    get_sam_index_cmd,
     run_command,
     run_pipeline,
 )
@@ -80,7 +85,7 @@ _SAMTOOLS = ["samtools"]
 _CALLING_TOOLS = ["samtools", "bcftools", "tabix"]
 
 
-def _setup(params: _ExtractParams, tools: list[str]) -> BaseArgs:
+def _setup(params: _ExtractParams | ReadsSubsetParams, tools: list[str]) -> BaseArgs:
     verify_dependencies(tools)
     log_dependency_info(tools)
     base = base_args(
@@ -91,6 +96,7 @@ def _setup(params: _ExtractParams, tools: list[str]) -> BaseArgs:
         memory=params.memory,
         region=getattr(params, "region", None),
         budget_memory=isinstance(params, UnmappedParams) and params.fastq,
+        y_mt_reference=isinstance(params, YMtExtractParams),
     )
     current_result().set_reference(base.ref)
     return base
@@ -194,7 +200,7 @@ def _extract_regions(
             + (["-L", bed] if bed else [])
             + ["-o", staged, input_path, *regions]
         )
-        run_command(get_sam_index_cmd(staged, threads=base.threads))
+        run_sam_index(staged, threads=base.threads)
     if contents:
         warn_if_no_reads(out_bam, contents, empty_hint)
 
@@ -281,8 +287,19 @@ def _warn_if_female(input_path: str, outdir: str, reference: str | None = None) 
 
 
 def run_mito_fasta(params: MitoFastaParams) -> None:
-    base = _setup(params, _CALLING_TOOLS)
     input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        out_fasta = derive_output_path(input_path, outdir, "_MT.fasta")
+        extract_dfasta_consensus_fasta(input_path, ["chrM"], out_fasta)
+        _published(out_fasta, "mt_fasta")
+        return
+    base = _setup(params, _CALLING_TOOLS)
     ref = require_reference(base.ref, "mitochondrial extraction", input_path)
 
     print_warning("ButtonMitoFASTA", threads=base.threads)
@@ -323,8 +340,52 @@ def run_mito_fasta(params: MitoFastaParams) -> None:
 
 
 def run_mito_vcf(params: MitoVcfParams) -> None:
-    base = _setup(params, _CALLING_TOOLS)
     input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        verify_dependencies(["bcftools", "samtools", "tabix"])
+        log_dependency_info(["bcftools", "samtools", "tabix"])
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        Path(outdir).mkdir(parents=True, exist_ok=True)
+        out_vcf = derive_output_path(input_path, outdir, "_MT.vcf.gz")
+        if params.ref is not None and params.ref.expanduser().is_file():
+            with DiploidFastaReader(input_path) as reader:
+                chr_m = (
+                    reader.resolve_contig("MT")
+                    if reader.indexed
+                    else next(
+                        (
+                            h.name
+                            for h, _, _ in reader.iter_contigs()
+                            if h.name.lower() in ("chrm", "mt", "m")
+                        ),
+                        None,
+                    )
+                )
+            if chr_m is None:
+                raise WGSExtractError(
+                    f"{input_path} has no mitochondrial contig (chrM/MT)."
+                )
+            extract_dfasta_region_vcf(
+                input_path, params.ref.expanduser(), [chr_m], out_vcf, haploid=True
+            )
+        else:
+            from wgsextract_cli.commands._lineage.dfasta_mt import dfasta_mt_vcf
+            from wgsextract_cli.core.atomic_output import safe_output
+
+            with scratch_directory(outdir, prefix=".dfasta_mt_vcf_") as work:
+                raw_vcf, _mapped = dfasta_mt_vcf(
+                    input_path, params.ref, Path(work), str(Path(work, "mt.vcf.gz"))
+                )
+                with safe_output(out_vcf) as staged:
+                    run_command(["bcftools", "view", "-Oz", "-o", staged, raw_vcf])
+                ensure_vcf_indexed(out_vcf)
+        _published(out_vcf, "mt_vcf")
+        return
+    base = _setup(params, _CALLING_TOOLS)
     ref = require_reference(base.ref, "mitochondrial extraction", input_path)
 
     print_warning("ButtonMitoVCF", threads=base.threads)
@@ -365,7 +426,7 @@ def run_mt_bam(params: MtBamParams) -> None:
     _published(out_file, "mt_bam")
 
 
-def run_bam_subset(params: BamSubsetParams) -> None:
+def run_bam_subset(params: ReadsSubsetParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
     if params.wes:
@@ -407,7 +468,7 @@ def run_bam_subset(params: BamSubsetParams) -> None:
     _published(out_file, "subset_bam")
 
 
-def _wes_subset(params: BamSubsetParams, base: BaseArgs, input_path: str) -> None:
+def _wes_subset(params: ReadsSubsetParams, base: BaseArgs, input_path: str) -> None:
     """The reads in the library's exome regions, optionally a fraction of them."""
     from wgsextract_cli.core.wes_regions import wes_bed
 
@@ -427,7 +488,7 @@ def _wes_subset(params: BamSubsetParams, base: BaseArgs, input_path: str) -> Non
                         + [*base.cram_opt, "-@", base.threads, "-L", bed]
                         + ["-o", staged, "--", input_path]
                     )
-                    run_command(get_sam_index_cmd(staged, threads=base.threads))
+                    run_sam_index(staged, threads=base.threads)
                 warn_if_no_reads(out_file, "reads in the exome regions")
             else:
                 _extract_regions(
@@ -528,7 +589,7 @@ def run_y_mt_extract(params: YMtExtractParams) -> None:
     if params.t2t:
         from ._extract_yfull import y_mt_t2t
 
-        y_mt_t2t(base, input_path, params.threads)
+        y_mt_t2t(base, input_path, params.threads, ref=params.ref)
         return
 
     selection = y_selection(input_path, base, params.y_scope, mt=True)
@@ -660,7 +721,7 @@ def run_custom(params: CustomParams) -> None:
 cmd_mito_fasta = cli_handler(MitoFastaParams, run_mito_fasta)
 cmd_mito_vcf = cli_handler(MitoVcfParams, run_mito_vcf)
 cmd_mt_bam = cli_handler(MtBamParams, run_mt_bam)
-cmd_bam_subset = cli_handler(BamSubsetParams, run_bam_subset)
+cmd_bam_subset = cli_handler(ReadsSubsetParams, run_bam_subset)
 cmd_ydna_bam = cli_handler(YdnaBamParams, run_ydna_bam)
 cmd_ydna_vcf = cli_handler(YdnaVcfParams, run_ydna_vcf)
 cmd_y_mt_extract = cli_handler(YMtExtractParams, run_y_mt_extract)

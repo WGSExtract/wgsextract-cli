@@ -68,7 +68,7 @@ wgsextract example-genome list
 wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam --dry-run
 wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam
 
-pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam align --platform hifi --ref /path/to/hs38.fa
+pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam reads align --platform hifi --ref /path/to/hs38.fa
 pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam vcf sv --pacbio --ref /path/to/hs38.fa
 ```
 
@@ -82,7 +82,7 @@ the Python types in `core/sample_document.py` (`scripts/regen.py` regenerates it
 It describes the TOML document below, not the JSON view returned by `sample show`.
 Unknown document keys and detected facts remain compatible with schema version 1.
 Python writers use fact-name-specific value types, so a `sex` record accepts
-`"Male"` or `"Female"`, while an ancestry record accepts numeric proportions.
+`"Male"` or `"Female"`, while an ancestry record accepts numeric mixture shares.
 The CLI still normalizes user override aliases such as `m` and `nanopore`.
 
 ```toml
@@ -142,7 +142,7 @@ at = "2026-11-04T22:31:02+00:00"
   outside the generic fingerprint's three windows.
 - `fingerprint`: the file's [content fingerprint](result-manifest.md) when its
   facts were detected. If the file is replaced or changed (for example by
-  `realign` into the same name), its facts no longer match and are detected
+  `reads realign` into the same name), its facts no longer match and are detected
   again on next use. A fact from an older detector version is also detected
   again.
 - `[outputs]`: the [result manifests](result-manifest.md) that `--genome` runs
@@ -150,14 +150,14 @@ at = "2026-11-04T22:31:02+00:00"
 
 | Fact | Detected by | Used by |
 | :--- | :--- | :--- |
-| `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y-haplogroup`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `typing str`, `vcf trio` (proband) |
-| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `align` |
+| `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
+| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `reads align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
-| `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `vcf snp`/`indel`, `microarray` and `lineage` |
+| `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `vcf snp`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
 | `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |
-| `somalier_sex` | `qc relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
-| `superpopulation` | `qc relate` with `ref somalier --install` | shown by `sample show` |
-| `ancestry` | `qc ancestry` (K=7 reference proportions of at least 0.5%) | the personal report; shown by `sample show` |
+| `somalier_sex` | `ancestry relate` (chrX heterozygosity, chrY depth) | checked against `sex`: a disagreement is a `sex_mismatch` warning |
+| `superpopulation` | `ancestry relate` with `ref somalier --install` | shown by `sample show` |
+| `ancestry` | `ancestry admixture` (K=7 reference mixture shares of at least 0.5%) | the personal report; shown by `sample show` |
 | `contamination` | `qc contamination` (VerifyBamID2 FREEMIX) | the contamination warning of `vcf snp`/`indel`, `microarray` and `lineage`; confidence labels of rare and clinical findings in the genome folder; the personal report |
 
 ### Sex evidence and Unknown ploidy
@@ -214,7 +214,7 @@ sex-independent custom ploidy file. Autosomal-only regions and sex-independent
 ploidy need no sex scan.
 For whole-file calls, the alignment's header supplies the called contigs.
 Autosomal-only trio calls likewise do not require a proband sex.
-`typing str` likewise refuses Unknown sex-dependent repeat ploidy; its
+`health repeats` likewise refuses Unknown sex-dependent repeat ploidy; its
 run-specific `--sex male|female` option is an explicit declaration.
 
 ## Commands

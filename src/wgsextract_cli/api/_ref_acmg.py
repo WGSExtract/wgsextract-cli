@@ -50,7 +50,7 @@ class RefAcmgDataParams(_ConfiguredLibrary):
     site_data: str | None = param(
         None,
         help="per-run: don't build gnomAD and SpliceAI (877 GB streamed, 29 GB "
-        "downloaded for a genome); vcf acmg reads each input's own sites of "
+        "downloaded for a genome); health acmg reads each input's own sites of "
         "them. library builds them. Default: as the folder was built, else library.",
         choices=("library", "per-run"),
     )

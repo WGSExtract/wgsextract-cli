@@ -149,14 +149,14 @@ everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 | --- | --- | --- | --- |
 | First-run setup | `deps/check`, `ref/library-list`, `example-genome/list` | `ref/library` (install), `example-genome/download` | Workspace choice writes config; `ref bootstrap` is CLI-only by design |
 | My genomes (home) | `sample/show` per genome, `GET /v1/jobs?status=` | — | **Gap:** no “list the library” op; see below |
-| Add files | `info` (query, cached `.wgse_info.json`), `bam/identify` | `info/calculate-coverage`, `bam/index` | **Gap:** browsing allowed folders from a phone |
+| Add files | `info` (query, cached `.wgse_info.json`), `bam/identify` | `info/calculate-coverage`, `reads/index` | **Gap:** browsing allowed folders from a phone |
 | File detail | `info`, `sample/show`, `GET /v1/manifest`, `GET /v1/report` | `info/calculate-coverage`, `report` | Coverage chart from `info` (detailed) |
 | DNA-test files | `ref/status` | `microarray` (`formats` from the destination picker), `ref/microarray-targets` if missing | Destination → format keys: GEDmatch `all`, MyHeritage `myheritage_v2`, FTDNA `ftdna_v3`, … |
-| Ancestry & lineage | manifests of earlier runs | `lineage/y-haplogroup`, `lineage/mt-haplogroup`, `lineage/y-str`, `qc/ancestry` (PR #683), `qc/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
+| Ancestry & lineage | manifests of earlier runs | `lineage/y`, `lineage/mt`, `lineage/y-str`, `ancestry/admixture` (PR #683), `ancestry/relate` | K=7/K=12 with 95% intervals from `<stem>.ancestry.tsv` |
 | Convert | `ref/status` | `bam/to-cram`, `bam/to-bam`, `bam/unalign`, `bam/to-ubam`, `vcf/snp` + `vcf/indel` | |
 | Jobs | `GET /v1/jobs`, `/jobs/{id}/events`, `/jobs/{id}/log?tail=` | `DELETE /v1/jobs/{id}` (cancel), `POST /v1/jobs/{id}/rerun` (resume) | `interrupted` jobs rerun from their last step ([step-resume](../../docs/step-resume.md)) |
 | Reference genomes | `ref/library-list`, `ref/status` | `ref/library`, `ref/index`, `ref/verify`, `ref/count-ns`, `ref/clinvar`, `ref/gnomad`, `ref/cadd`, `vep/download`, `vep/verify` | Removing data (`delete` on `ref/*` resources, `vep/delete`) is `destructive`: refused unless the server allows it, and from a phone it needs approval on the computer |
-| Advanced tools | `GET /v1/ops/{op}` (JSON Schema → form) | any op, e.g. `realign`, `align`, `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/sv`, `qc/contamination`, `vep/run`, `vcf/table` | `dry_run` where offered (realign, downloads) for the preview; `GET /v1/variants` for tables |
+| Advanced tools | `GET /v1/ops/{op}` (JSON Schema → form) | any op, e.g. `reads/realign`, `reads/align`, `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/sv`, `qc/contamination`, `vep/run`, `vcf/table` | `dry_run` where offered (realign, downloads) for the preview; `GET /v1/variants` for tables |
 | Settings | config | — | Folders map to `dataset_library`, `reference_library`, `output_directory`, `server_allowed_paths`; Diagnostics uses `deps/check` and `support` |
 | Phone access | — | — | New; §7 |
 
@@ -167,7 +167,7 @@ everything else is a job followed with `GET /v1/jobs/{id}/events` (SSE).
 2. *Folder browsing* within allowed folders, for adding files from a phone.
 3. *System status:* free disk per volume, CPU/RAM load, GPU, for preflight and
    the dashboard.
-4. *Preflight as data:* the estimates `realign` and friends print
+4. *Preflight as data:* the estimates `reads realign` and friends print
    ([resource_estimates.md](../../docs/resource_estimates.md)) returned as JSON
    before a job starts (e.g. extend `dry_run`).
 5. *Structured progress:* step names and fractions in `progress` events so the

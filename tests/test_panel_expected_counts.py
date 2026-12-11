@@ -64,8 +64,8 @@ def test_1429_gnomad_expected_counts_are_not_fetched_without_consent(
         "MTHFR\tNM_005957.5\tMANE Select\t+\t1\t1\tchr1\t11796321\t11796330\t11796321\t11796330\t\n",
         encoding="utf-8",
     )
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=vcf,
             exons=exons,
@@ -115,8 +115,8 @@ def test_1429_cached_expected_counts_compare_only_exact_transcript_matches(
     )
 
     def audit(expected: bool) -> dict[str, Any]:
-        result = api.panel.audit(
-            api.PanelAuditParams(
+        result = api.health.panel_audit(
+            api.HealthPanelAuditParams(
                 panel=panel,
                 vcf_input=vcf,
                 exons=exons,

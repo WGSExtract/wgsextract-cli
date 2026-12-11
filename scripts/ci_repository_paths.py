@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
+from collections.abc import Collection
 from pathlib import PurePosixPath
 
+from scripts.ci_test_markers import has_test_marker
+
 # These pre-existing modules use other lanes intentionally. New CI policy tests
-# use CI_TESTS; workflow-specific path filters may still select these modules.
+# use a CI_POLICY marker; workflow-specific path filters may still select these modules.
 _OTHER_LANE_TESTS = frozenset(
     {
         "tests/test_ci_failure_regressions.py",
@@ -21,7 +25,7 @@ _OTHER_LANE_TESTS = frozenset(
 )
 
 
-def violations(paths: list[str], ci_tests: tuple[str, ...]) -> list[str]:
+def violations(paths: list[str], ci_tests: Collection[str]) -> list[str]:
     problems = []
     for path in sorted(set(paths)):
         file = PurePosixPath(path)
@@ -31,9 +35,7 @@ def violations(paths: list[str], ci_tests: tuple[str, ...]) -> list[str]:
             and path not in ci_tests
             and path not in _OTHER_LANE_TESTS
         ):
-            problems.append(
-                f"{path}: register in CI_TESTS (scripts/ci_select_tests.py)"
-            )
+            problems.append(f"{path}: declare CI_POLICY = True at module level")
         if file.parts and file.parts[0] in {"out", "tmp", "scratch"}:
             problems.append(f"{path}: keep local outputs and scratch files untracked")
         if file.parent == PurePosixPath("."):
@@ -44,13 +46,28 @@ def violations(paths: list[str], ci_tests: tuple[str, ...]) -> list[str]:
     return problems
 
 
+def git_ci_policy_tests(ref: str, paths: Collection[str]) -> frozenset[str]:
+    """Read only changed test blobs from Git, never import PR code."""
+    marked = set()
+    for path in paths:
+        file = PurePosixPath(path)
+        if not file.is_relative_to("tests") or file.suffix != ".py":
+            continue
+        result = subprocess.run(
+            ["git", "show", f"{ref}:{path}"], capture_output=True, check=False
+        )
+        if result.returncode == 0 and has_test_marker(result.stdout, "CI_POLICY"):
+            marked.add(path)
+    return frozenset(marked)
+
+
 def main() -> None:
-    from scripts.ci_select_tests import CI_TESTS
+    from scripts.ci_select_tests import ci_policy_tests
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*")
     args = parser.parse_args()
-    if problems := violations(args.paths, CI_TESTS):
+    if problems := violations(args.paths, ci_policy_tests()):
         parser.exit(1, "\n".join(problems) + "\n")
 
 

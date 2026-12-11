@@ -414,7 +414,14 @@ def run_granite_qc(params: VcfGraniteQcParams) -> None:
     detection = identify_vcf_reference(vcf_path)
     if detection.build:
         ref_lib = resolve_reference_library(None)
-        lib = ReferenceLibrary(ref_lib, detection.signature, input_path=str(vcf_path))
+        # The FASTA only names the reference in the result; verifying its
+        # checksum would read it all (and download it if it is online-only).
+        lib = ReferenceLibrary(
+            ref_lib,
+            detection.signature,
+            input_path=str(vcf_path),
+            verify_download=False,
+        )
         if lib.fasta and Path(lib.fasta).is_file():
             current_result().set_reference(lib.fasta, detection.build)
 

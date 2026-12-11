@@ -27,7 +27,7 @@ The sidebar includes both file-type groups and task pages:
   Transform** turns a .dfna back into a gVCF.
 - **Ancestral Roots**, an admixture calculator, estimates your shares of 7 continental and 12
   sub-continental reference components from a BAM/CRAM, VCF or microarray
-  RAW file (the CLI's `qc ancestry`). The result opens as a card. It needs
+  RAW file (the CLI's `ancestry admixture`). The result opens as a card. It needs
   the **Ancestral Roots Reference** from **Reference Data**, or allow its download
   on the page. **BAM / CRAM: Analyze & Report: Haplogroup Analysis** runs it
   too, before the Y and mtDNA haplogroups.

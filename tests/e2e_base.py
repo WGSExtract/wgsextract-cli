@@ -307,8 +307,17 @@ class E2EBase:
     # --- BAM ---
     def test_06_bam_sort_chrm(self) -> None:
         self.run_real(
-            "06 bam sort (chrM)",
-            ["bam", "sort", "--region", "chrM", "--input", "{input}", "--ref", "{ref}"],
+            "06 reads sort (chrM)",
+            [
+                "reads",
+                "sort",
+                "--region",
+                "chrM",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+            ],
             "GenSortedBAM",
             min_duration=300 if self.REGION is None else 0,
         )

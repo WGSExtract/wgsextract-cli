@@ -30,6 +30,12 @@ export const text = {
   get personUnavailable() {
     return message("next.shell.personUnavailable");
   },
+  get linkAmbiguous() {
+    return message("next.shell.linkAmbiguous");
+  },
+  get jobAmbiguous() {
+    return message("next.jobs.resultAmbiguous");
+  },
   get useDifferentFile() {
     return message("next.shell.useDifferentFile");
   },
@@ -38,6 +44,9 @@ export const text = {
   },
   get people() {
     return message("next.shell.people");
+  },
+  get person() {
+    return message("next.library.summary.person");
   },
   get jobs() {
     return message("next.shell.jobs");
@@ -78,8 +87,8 @@ export const text = {
   get skip() {
     return message("next.shell.skip");
   },
-  get preview() {
-    return message("next.shell.preview");
+  get disconnected() {
+    return message("next.shell.disconnected");
   },
   get local() {
     return message("next.shell.local");
@@ -95,6 +104,21 @@ export const text = {
   },
   get onComputer() {
     return message("next.shell.onComputer");
+  },
+  get onlineOnly() {
+    return message("next.shell.onlineOnly");
+  },
+  get unknown() {
+    return message("next.values.unknown");
+  },
+  makeAvailableFirst: (name: string) => message("next.shell.makeAvailableFirst", { name }),
+  get onlineOnlyDownloadTitle() {
+    return message("next.shell.onlineOnlyDownloadTitle");
+  },
+  onlineOnlyDownloadBody: (name: string) => message("next.shell.onlineOnlyDownloadBody", { name }),
+  onlineOnlyUnconfirmedReference: (name: string) => message("next.shell.onlineOnlyUnconfirmedReference", { name }),
+  get downloadAndContinue() {
+    return message("next.shell.downloadAndContinue");
   },
   get search() {
     return message("next.shell.search");

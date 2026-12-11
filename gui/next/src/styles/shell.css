@@ -143,8 +143,14 @@ button:disabled {
     animation: none;
   }
 }
-.job-count {
+.job-indicators {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-inline-start: auto;
+  flex: none;
+}
+.job-count {
   min-width: 20px;
   padding-inline: 5px;
   border-radius: var(--r-pill);
@@ -156,6 +162,8 @@ button:disabled {
   text-align: center;
 }
 .avatar {
+  position: relative;
+  overflow: hidden;
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -227,6 +235,9 @@ button:disabled {
   gap: 6px;
   padding: 4px 8px;
   color: var(--c-text-3);
+}
+.computer-status[data-disconnected] .status {
+  color: var(--c-warn);
 }
 select {
   padding: 4px 8px;
@@ -368,7 +379,7 @@ progress {
   width: 100%;
   height: 5px;
   margin-top: 4px;
-  accent-color: var(--v2-cyan);
+  accent-color: var(--c-primary);
 }
 progress[value] {
   appearance: none;
@@ -382,11 +393,20 @@ progress[value]::-webkit-progress-bar {
 }
 progress[value]::-webkit-progress-value {
   border-radius: var(--r-pill);
-  background: var(--v2-helix);
+  background: var(--c-primary);
 }
 progress[value]::-moz-progress-bar {
   border-radius: var(--r-pill);
-  background: var(--v2-helix);
+  background: var(--c-primary);
+}
+.sidebar progress {
+  accent-color: #7fb2ff;
+}
+.sidebar progress[value]::-webkit-progress-value {
+  background: #7fb2ff;
+}
+.sidebar progress[value]::-moz-progress-bar {
+  background: #7fb2ff;
 }
 .disk-note {
   max-width: none;

@@ -4,9 +4,12 @@ import platform
 import shutil
 import signal
 import socket
+import stat
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
+from contextvars import Context
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +33,18 @@ _POWERSHELL_TEST_MODULES = frozenset(
         "test_windows_uninstall.py",
     }
 )
+
+
+try:
+    from hypothesis.configuration import set_hypothesis_home_dir
+except ImportError:  # pragma: no cover - Hypothesis is a dev dependency
+    pass
+else:
+    # Keep Hypothesis's cache out of the repository tree, where repository-wide
+    # scanners would read it.
+    set_hypothesis_home_dir(
+        str(Path(__file__).resolve().parents[1] / "out" / ".hypothesis")
+    )
 
 
 @pytest.fixture(params=["native", "windows-polling"])
@@ -93,6 +108,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("wgsextract", "WGS Extract real-data test inputs")
+    group.addoption(
+        "--job-server-model-profile",
+        choices=("ci", "long"),
+        default="ci",
+        help="Select the job-server state machine's example budget.",
+    )
     group.addoption(
         "--ci-tier",
         choices=("all", "core", "integration"),
@@ -180,23 +201,121 @@ def pytest_collection_modifyitems(
     config.hook.pytest_deselected(items=deselected)
 
 
+_StateEntry = tuple[int, int, int]
+_StateSnapshot = dict[str, _StateEntry]
+
 _CHECKOUT_STATE = repo_root() / "state"
-_CHECKOUT_STATE_EXISTED = _CHECKOUT_STATE.exists()
+_CHECKOUT_STATE_SNAPSHOT = pytest.StashKey[_StateSnapshot]()
+
+
+def _snapshot_state(root: Path) -> _StateSnapshot:
+    """Snapshot relative paths under ``root`` with (entry type, mtime_ns, size)."""
+    try:
+        root_stat = root.lstat()
+    except FileNotFoundError:
+        return {}
+    entries: _StateSnapshot = {
+        ".": (stat.S_IFMT(root_stat.st_mode), root_stat.st_mtime_ns, root_stat.st_size)
+    }
+    if not stat.S_ISDIR(root_stat.st_mode):
+        return entries
+
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        current, prefix = stack.pop()
+        try:
+            with os.scandir(current) as children:
+                entries_list = list(children)
+        except (FileNotFoundError, PermissionError):
+            continue
+        for child in entries_list:
+            rel = f"{prefix}/{child.name}" if prefix else child.name
+            try:
+                child_stat = child.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            entries[rel] = (
+                stat.S_IFMT(child_stat.st_mode),
+                child_stat.st_mtime_ns,
+                child_stat.st_size,
+            )
+            if stat.S_ISDIR(child_stat.st_mode):
+                stack.append((Path(child.path), rel))
+    return entries
+
+
+def _state_changes(before: _StateSnapshot, after: _StateSnapshot) -> list[str]:
+    """Return relative paths that are new or modified in ``after``."""
+    changed = sorted(rel for rel, meta in after.items() if before.get(rel) != meta)
+    children = [rel for rel in changed if rel != "."]
+    return children or changed
+
+
+# Repository scans (import graph, test inputs) shared by workers and sessions.
+_REPO_SCANS = repo_root() / "out" / "test-fixtures" / "repo-scan"
+_REPO_SCAN_WARMUP = pytest.StashKey["subprocess.Popen[bytes]"]()
+
+
+def _start_repo_scan_warmup(config: pytest.Config) -> None:
+    """Under xdist, scan the checkout once while the workers collect, so that
+    no worker's first CI-policy test builds it. Only for whole-folder runs:
+    a run of named modules may not scan the repository at all."""
+    if not config.getoption("numprocesses", None) or not any(
+        Path(config.invocation_params.dir, arg.split("::")[0]).is_dir()
+        for arg in config.args
+    ):
+        return
+    config.stash[_REPO_SCAN_WARMUP] = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "scripts.ci_scan_cache",
+            str(_REPO_SCANS),
+            str(repo_root()),
+        ],
+        cwd=repo_root(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Initialize real/session test defaults explicitly, not during config import."""
-    if sys.platform == "darwin" and not hasattr(session.config, "workerinput"):
-        sweep_unwritten_openmp_registrations(Path("/private/tmp"))
+    from scripts import ci_scan_cache
+
+    ci_scan_cache.DIRECTORY = _REPO_SCANS
+    if not hasattr(session.config, "workerinput"):
+        if sys.platform == "darwin":
+            sweep_unwritten_openmp_registrations(Path("/private/tmp"))
+        session.config.stash[_CHECKOUT_STATE_SNAPSHOT] = _snapshot_state(
+            _CHECKOUT_STATE
+        )
+        _start_repo_scan_warmup(session.config)
     reload_settings()
 
 
+@pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Fail the run if a test recorded a run in the checkout's state/."""
-    if not _CHECKOUT_STATE_EXISTED and _CHECKOUT_STATE.exists():
+    warmup = session.config.stash.get(_REPO_SCAN_WARMUP, None)
+    if warmup is not None and warmup.poll() is None:
+        warmup.kill()
+        warmup.wait()
+    before = session.config.stash.get(_CHECKOUT_STATE_SNAPSHOT, None)
+    if before is None:
+        return
+    changes = _state_changes(before, _snapshot_state(_CHECKOUT_STATE))
+    if changes:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
-        print(f"\nA test wrote {_CHECKOUT_STATE}; point state_directory at tmp_path.")
+        shown = ", ".join(changes[:10])
+        if len(changes) > 10:
+            shown += f" (+{len(changes) - 10} more)"
+        print(
+            f"\nA test wrote {_CHECKOUT_STATE} ({shown}); "
+            "point state_directory at tmp_path."
+        )
 
 
 _REAL_CONFIG = get_config_path()
@@ -321,6 +440,23 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
+
+
+@pytest.fixture(scope="session")
+def packaged_templates() -> Iterator[Context]:
+    """Reuse packaged microarray template IDs across modules and workers."""
+    from tests.microarray_template_cache import packaged_template_context
+
+    with packaged_template_context() as context:
+        yield context
+
+
+@pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])
+def shared_catalog(request: pytest.FixtureRequest) -> bool:
+    """Run a library server test both with people kept in library.json (no My
+    Genomes root) and in the shared genome-config.toml catalogs, as
+    `wgsextract serve` runs it."""
+    return bool(request.param)
 
 
 @pytest.fixture

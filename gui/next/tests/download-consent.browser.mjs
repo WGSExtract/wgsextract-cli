@@ -62,7 +62,7 @@ test(
         },
       });
     });
-    await page.goto(`${url}/next/#jobs`);
+    await page.goto(`${url}/next/jobs`);
     const history = page.getByRole("region", { name: "History" });
     await history.getByRole("listitem").last().waitFor();
     assert.equal(await history.getByText("Recovery options").count(), 1);
@@ -70,9 +70,9 @@ test(
     const resume = history.getByRole("button", { name: "Resume download…" });
     const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
     await resume.click();
-    await dialog.getByText("https://public.example", { exact: true }).waitFor();
+    await dialog.getByText("https://public.example", { exact: true }).waitFor(); // locator-guard: dynamic — runtime URL
     await dialog.getByText(/won’t send your samples or results/).waitFor();
-    await dialog.getByText("/fixtures/references", { exact: true }).waitFor();
+    await dialog.getByText("/fixtures/references", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     const cancel = dialog.getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.evaluate((button) => document.activeElement === button), true);
     const captures = fileURLToPath(new URL("../../../out/w2c/", import.meta.url));
@@ -92,7 +92,7 @@ test(
     await dialog.waitFor();
     await page.screenshot({ path: `${captures}/download-consent-dark.png`, animations: "disabled" });
     await dialog.getByRole("button", { name: "Allow and resume" }).click();
-    await page.getByText("The server accepted the new job.").waitFor();
+    await page.getByText("Queued the new job.").waitFor();
     assert.deepEqual(approvals, ["fixture-approval"]);
   }
 );

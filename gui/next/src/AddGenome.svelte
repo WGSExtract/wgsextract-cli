@@ -4,7 +4,9 @@
   import { Plus, Upload } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
+  import FolderScanImport from "./FolderScanImport.svelte";
   import Status from "./components/Status.svelte";
+  import LibraryDialog from "./LibraryDialog.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
@@ -15,7 +17,6 @@
     fileIssue,
     fileKind,
     personHref,
-    referenceHref,
     referenceIssue,
     relativeFolder,
   } from "./routes/library/model.ts";
@@ -61,6 +62,9 @@
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
   let picking = $state(false);
+  let scanningFolder = $state(false);
+  let creatingPerson = $state(false);
+  let createdPerson = $state<{ id: string; name: string }>();
   let dragOver = $state(false);
   let dropHelp = $state(false);
   let droppedReports = $state<string[]>([]);
@@ -76,9 +80,9 @@
   const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
+  const intakeBusy = $derived(saving || refreshing);
   const canSave = $derived(
-    !saving &&
-      !refreshing &&
+    !intakeBusy &&
       !requiresReview &&
       wanted.length > 0 &&
       wanted.every(
@@ -86,7 +90,7 @@
           !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))
       )
   );
-  const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
+  const returnTo = $derived(initialPerson ? personHref(initialPerson) : "/next/");
   const known = $derived(
     new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
   );
@@ -142,14 +146,22 @@
   });
 
   async function pick(mode: "files" | "folder") {
+    if (intakeBusy) return;
+    scanningFolder = false;
     pickerMode = mode;
     picking = true;
     await tick();
     pickerHeading?.focus();
   }
 
+  function openFolderScan() {
+    if (intakeBusy) return;
+    picking = false;
+    scanningFolder = true;
+  }
+
   function drag(event: DragEvent) {
-    if (!event.dataTransfer?.types.includes("Files")) return;
+    if (intakeBusy || !event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
     dragOver = event.type === "dragover";
     if (event.type === "drop") {
@@ -314,7 +326,7 @@
     ondragleave={drag}
     ondrop={drag}
   >
-    <Upload size={20} aria-hidden="true" />
+    <Upload size={18} aria-hidden="true" />
     <div>
       <strong>{text.dropFiles}</strong>
       <p>{text.dropHelp}</p>
@@ -322,21 +334,30 @@
     <div class="drop-actions">
       <button
         class="ui-button"
+        data-kind="primary"
         data-size="small"
         type="button"
-        disabled={saving || refreshing}
-        onclick={() => pick("files")}
+        disabled={intakeBusy}
+        onclick={openFolderScan}
       >
+        {message("next.scan.scanFolderAction")}
+      </button>
+      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("files")}>
         {text.browseForFiles}
+      </button>
+      <button class="ui-button" data-size="small" type="button" disabled={intakeBusy} onclick={() => pick("folder")}>
+        {text.browseForFolder}
       </button>
       <button
         class="ui-button"
         data-size="small"
         type="button"
-        disabled={saving || refreshing}
-        onclick={() => pick("folder")}
+        disabled={intakeBusy}
+        onclick={() => {
+          creatingPerson = true;
+        }}
       >
-        {text.browseForFolder}
+        {message("next.library.personCreate.withoutFiles")}
       </button>
     </div>
     <details class="file-help">
@@ -351,6 +372,35 @@
           <span class="filename">{name}</span> · {text.skipReport}
         </li>{/each}
     </ul>
+  {/if}
+  {#if createdPerson}
+    <p class="add-receipt" role="status">
+      {message("next.library.personCreate.createdNamed", { name: createdPerson.name })}
+      <a class="ui-button" data-size="small" href={personHref(createdPerson)}>
+        {text.openNamedPerson(createdPerson.name)}
+      </a>
+    </p>
+  {/if}
+  {#if creatingPerson}
+    <LibraryDialog
+      action={{ kind: "new_person" }}
+      {version}
+      cancel={() => {
+        creatingPerson = false;
+      }}
+      reload={() => {
+        creatingPerson = false;
+        void reload();
+      }}
+      saved={(_msg: string, options?: { person?: { id: string; name: string } }) => {
+        creatingPerson = false;
+        createdPerson = options?.person;
+        void reload();
+      }}
+    />
+  {/if}
+  {#if scanningFolder}
+    <FolderScanImport {people} {initialPerson} {version} signal={scope.signal} {refresh} />
   {/if}
   {#if picking}
     <AddFilePicker
@@ -382,7 +432,7 @@
               data-size="small"
               data-kind="quiet"
               type="button"
-              disabled={saving || refreshing}
+              disabled={intakeBusy}
               onclick={() => pick(pickerMode)}
             >
               {text.changeSelection}
@@ -402,7 +452,7 @@
             {@const folder = relativeFolder(members[0].folder)}
             <li>
               <div class="file-line">
-                <span class="tag">{members[0].file.kind === "RAW" ? "KIT" : members[0].file.kind}</span>
+                <span class="tag">{members[0].file.kind === "RAW" ? "MICROARRAY" : members[0].file.kind}</span>
                 <strong class="filename">{group.name}</strong>
                 <span class="file-path">
                   {[
@@ -456,7 +506,7 @@
                     ? text.addSaved
                     : message("next.intake.partialPair", { file: receipts[0].file.name })}
                   {#if savedPersonId !== receipt.person_id}
-                    <a class="ui-button" data-size="small" href={personHref(receipt.person_id)}>
+                    <a class="ui-button" data-size="small" href={personHref(owner ?? receipt.person_id)}>
                       {owner ? text.openNamedPerson(owner.name) : text.openPerson}
                     </a>
                   {/if}
@@ -479,7 +529,7 @@
                     {text.whoseFile}
                     <select
                       value={choice.personId}
-                      disabled={saving || refreshing || Boolean(receipt)}
+                      disabled={intakeBusy || Boolean(receipt)}
                       onchange={(event) => assign(editable, event.currentTarget.value)}
                     >
                       <option value="">{text.newPerson}</option>
@@ -493,7 +543,7 @@
                         value={choice.name}
                         maxlength="120"
                         required
-                        disabled={saving || refreshing}
+                        disabled={intakeBusy}
                         oninput={(event) => {
                           for (const member of editable) member.name = event.currentTarget.value;
                         }}
@@ -505,15 +555,14 @@
                   {#if file && fileIssue(file)}
                     <p><Status tone="needs_fix">{fileIssue(file)}</Status></p>
                     {#if file.readiness?.index === "missing"}<p class="file-path">{text.indexHelp}</p>{/if}
-                    {#if referenceIssue(file) && file.ref}<a href={referenceHref(file.ref)}>
-                        {text.referenceNeeded(file.ref)}
-                      </a>{/if}
+                  {:else if file && referenceIssue(file) && file.ref}
+                    <p class="file-path">{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
                   {/if}
                   {#if choice.file.kind === "VCF" || choice.file.kind === "gVCF"}
                     <PersonSuggestions
                       file={choice.file}
                       {people}
-                      saving={saving || refreshing}
+                      saving={intakeBusy}
                       choosePerson={(id: string) => {
                         choice.personId = id;
                       }}
@@ -568,7 +617,12 @@
             </button>
           {:else if savedPersonId}
             <a class="ui-button" data-kind="quiet" href={returnTo}>{text.done}</a>
-            <a class="ui-button" data-kind="primary" bind:this={nextAction} href={personHref(savedPersonId)}>
+            <a
+              class="ui-button"
+              data-kind="primary"
+              bind:this={nextAction}
+              href={personHref(savedPerson ?? savedPersonId)}
+            >
               {savedPerson ? text.openNamedPerson(savedPerson.name) : text.openPerson}
             </a>
           {:else}

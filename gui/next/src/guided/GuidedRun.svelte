@@ -1,11 +1,23 @@
+<script module lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+
+  // Only approved download runs need their random output folder retained across navigation.
+  const approvedPlanIds = new SvelteMap<string, string>();
+</script>
+
 <script lang="ts">
   import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import FailureNotice from "../jobs/FailureNotice.svelte";
+  import type { PublicDownloadTarget } from "../tools/api.ts";
+  import type { InputSchema } from "../tools/schema.ts";
+  import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
+  import { selectionFor, selectionKey, unresolvedDownload } from "../tools/public-data.ts";
+  import { childPath } from "./convert.ts";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
-  import { jobLink, offersOperation, RequestError, startOperation, type Parameters } from "./operations.ts";
+  import { jobLink, operationSchema, RequestError, startOperation, type Parameters } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
   import { usePreflight } from "./preflight.svelte.ts";
 
@@ -21,6 +33,7 @@
     runs: Map<string, AncestryRun>;
   } = $props();
   let operation = $state<"checking" | "ready" | "missing" | "error">("checking");
+  let schema = $state.raw<InputSchema>();
   let check = $state(0);
   let watchError = $state(false);
   let refreshJob = $state(0);
@@ -30,15 +43,31 @@
   const job = $derived(run?.state === "submitted" ? run.job : undefined);
   const terminal = $derived(isTerminal(job));
   const locked = $derived(run?.state === "pending" || run?.state === "uncertain" || (Boolean(id) && !terminal));
-  let nextId = $state(makeJobId());
-  const planned = $derived(
-    typeof params?.input === "string"
-      ? { ...params, outdir: runFolder(params.input, nextId), network: "off" }
-      : undefined
+  let nextId = $derived.by(() => {
+    const requestKey = key;
+    return untrack(() => approvedPlanIds.get(requestKey)) ?? makeJobId();
+  });
+  const planned = $derived.by<Parameters | undefined>(() => {
+    const properties = schema?.properties;
+    if (!properties || typeof params?.input !== "string") return;
+    const values = {
+      ...params,
+      outdir:
+        typeof params.outdir === "string"
+          ? childPath(params.outdir, `ancestry-${nextId}`)
+          : runFolder(params.input, nextId),
+      network: "off",
+    };
+    return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));
+  });
+  const downloadTarget = $derived<PublicDownloadTarget>({ kind: "analysis", id: op, label });
+  // A returning run must recover independently of whether preflight still needs the download.
+  const recovering = $derived(
+    Boolean(planned && untrack(() => unresolvedDownload(selectionKey(selectionFor(downloadTarget, planned)))))
   );
   const preflight = usePreflight(
     () => op,
-    () => (operation === "ready" && !locked ? planned : undefined)
+    () => (operation === "ready" && !locked && !recovering ? planned : undefined)
   );
 
   $effect(() => {
@@ -46,9 +75,13 @@
     if (check < 0) return;
     const controller = new AbortController();
     operation = "checking";
-    void offersOperation(name, controller.signal)
-      .then((offered) => {
-        if (!controller.signal.aborted) operation = offered ? "ready" : "missing";
+    schema = undefined;
+    void operationSchema(name, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) {
+          schema = value;
+          operation = value ? "ready" : "missing";
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) operation = "error";
@@ -83,12 +116,22 @@
     };
   });
 
+  function resetPlan() {
+    approvedPlanIds.delete(key);
+    nextId = makeJobId();
+  }
+
+  function downloadStarted(jobId: string) {
+    resetPlan();
+    runs.set(key, { state: "submitted", id: jobId });
+  }
+
   async function submit() {
-    if (!planned || locked || operation !== "ready" || !preflight.ready) return;
+    if (!planned || locked || recovering || operation !== "ready" || !preflight.ready) return;
     const requestKey = key;
     const jobId = nextId;
     const values = planned;
-    nextId = makeJobId();
+    resetPlan();
     runs.set(requestKey, { state: "pending" });
     try {
       const id = await startOperation(op, values, jobId);
@@ -109,7 +152,7 @@
     class="ui-button"
     data-kind="primary"
     type="button"
-    disabled={!params || locked || operation !== "ready" || !preflight.ready}
+    disabled={!params || locked || recovering || operation !== "ready" || !preflight.ready}
     onclick={submit}
   >
     {run?.state === "pending"
@@ -149,7 +192,7 @@
   {#if run?.state === "uncertain"}
     <p role="alert">
       {message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")}
-      <a href="#jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
+      <a href="/next/jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
     </p>
   {:else if run?.state === "rejected"}
     <FailureNotice
@@ -163,4 +206,24 @@
     />
   {/if}
 </div>
-{#if !locked}<Preflight check={preflight} {op} />{/if}
+{#key key}
+  {#if recovering}
+    <PublicDataPrompt
+      target={downloadTarget}
+      params={planned}
+      disabled
+      onStarted={downloadStarted}
+      onRecoveryMissing={resetPlan}
+    />
+  {:else if !locked}
+    <Preflight
+      check={preflight}
+      {op}
+      params={planned}
+      origin={{ surface: "guided" }}
+      disabled={operation !== "ready"}
+      onApproving={() => approvedPlanIds.set(key, nextId)}
+      onStarted={downloadStarted}
+    />
+  {/if}
+{/key}

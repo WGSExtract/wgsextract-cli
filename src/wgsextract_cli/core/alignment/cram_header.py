@@ -6,6 +6,8 @@ import zlib
 from pathlib import Path
 from typing import BinaryIO
 
+from wgsextract_cli.core.paths import dataless_read_refused
+
 _HEADER_LIMIT = 64 << 20
 
 
@@ -105,10 +107,25 @@ def _sam_header(stream: BinaryIO, limit: int) -> str | None:
     return data[4 : 4 + text_size].rstrip(b"\0").decode("utf-8")
 
 
+def read_cram_header_stream(
+    stream: BinaryIO, *, limit: int = _HEADER_LIMIT
+) -> str | None:
+    """Return local SAM text from an already-open CRAM stream, or None if unverified."""
+    try:
+        stream.seek(0)
+        return _sam_header(stream, limit)
+    except (OSError, ValueError, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
+        return None
+
+
 def read_cram_header(path: Path, *, limit: int = _HEADER_LIMIT) -> str | None:
     """Return local SAM text from the first block, or None if unverified."""
     try:
         with path.open("rb") as stream:
-            return _sam_header(stream, limit)
-    except (OSError, ValueError, zlib.error):
+            return read_cram_header_stream(stream, limit=limit)
+    except (OSError, ValueError, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
         return None

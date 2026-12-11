@@ -9,16 +9,25 @@ import re
 import stat
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
+from wgsextract_cli.core.dataless_io import without_dataless_materialization
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.paths import (
+    dataless_read_refused,
+    is_cloud_offline,
+    online_only_message,
+)
 
 from .library import _id, _kind, _linked, _visible, file_stamp
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
+
+if TYPE_CHECKING:
+    from .http_api import Handler, Server
 
 if sys.platform == "win32":
     from ._viewer_windows import open_windows_viewer, windows_directory
@@ -56,6 +65,7 @@ class GenomeSelection:
     info: os.stat_result
     fingerprint: str
     file_version: str
+    online_only: bool = False
 
 
 def _denied() -> RequestError:
@@ -64,6 +74,10 @@ def _denied() -> RequestError:
 
 def _missing() -> RequestError:
     return RequestError(404, "not_found", "This location is no longer available.")
+
+
+def _online_only(name: str) -> RequestError:
+    return RequestError(409, "file_online_only", online_only_message(name))
 
 
 def _changed() -> RequestError:
@@ -102,11 +116,19 @@ def _selection(
 
 
 @contextmanager
-def _directory(root: Path, parts: tuple[str, ...]) -> Iterator[int | Path]:
+def _directory(
+    root: Path, parts: tuple[str, ...], *, pin: bool = True
+) -> Iterator[int | Path]:
+    """Hold the no-reparse chain from ``root`` to ``parts`` open.
+
+    On Windows ``pin`` also denies write sharing on that chain, which keeps
+    entries from being renamed in while scandir reopens the directory. Writers
+    that rename into the directory pass ``pin=False``: Windows refuses a rename
+    target folder that another handle opened without write sharing.
+    """
     try:
         if sys.platform == "win32":
-            # Keep the no-reparse chain pinned while scandir reopens the directory.
-            with windows_directory(root, parts, pin=True):
+            with windows_directory(root, parts, pin=pin):
                 yield root.joinpath(*parts)
             return
         if (
@@ -154,7 +176,16 @@ def canonical_library_scope(guard: PathGuard) -> PathGuard:
                     roots.append(root)
         except (OSError, RequestError):
             roots.append(root)
-    return PathGuard(roots) if tuple(roots) != guard.roots else guard
+    return (
+        PathGuard(
+            roots,
+            allow_destructive=guard.allow_destructive,
+            allow_reference_removal=guard.allow_reference_removal,
+            catalog_root=guard.catalog_root,
+        )
+        if tuple(roots) != guard.roots
+        else guard
+    )
 
 
 def _entry_info(directory: int | Path, name: str) -> os.stat_result:
@@ -163,10 +194,46 @@ def _entry_info(directory: int | Path, name: str) -> os.stat_result:
     return (directory / name).lstat()
 
 
-def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
+def _is_cloud_reparse(info: os.stat_result) -> bool:
+    return bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ) and not _linked(info)
+
+
+def _disallowed_link(info: os.stat_result, *, cloud_reparse: bool = False) -> bool:
+    return stat.S_ISLNK(info.st_mode) or (
+        _linked(info)
+        and not (cloud_reparse and getattr(info, "st_reparse_tag", 0) == 0)
+    )
+
+
+def _verified_cloud_reparse(
+    directory: int | Path, name: str, info: os.stat_result
+) -> bool:
+    """Confirm a zero-tag reparse point from DirEntry.stat when lstat zeroes it."""
+    if stat.S_ISLNK(info.st_mode) or not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        and getattr(info, "st_reparse_tag", 0) == 0
+    ):
+        return False
+    target = name.casefold() if os.name == "nt" else name
+    try:
+        with os.scandir(directory) as listing:
+            for item in listing:
+                candidate = item.name.casefold() if os.name == "nt" else item.name
+                if candidate == target:
+                    return _is_cloud_reparse(item.stat(follow_symlinks=False))
+    except OSError:
+        return False
+    return False
+
+
+def _same_file(
+    before: os.stat_result, after: os.stat_result, *, cloud_reparse: bool = False
+) -> bool:
     return (
         stat.S_ISREG(after.st_mode)
-        and not _linked(after)
+        and not _disallowed_link(after, cloud_reparse=cloud_reparse)
         and os.path.samestat(before, after)
         and before.st_mtime_ns == after.st_mtime_ns
         and before.st_ctime_ns == after.st_ctime_ns
@@ -176,11 +243,20 @@ def _same_file(before: os.stat_result, after: os.stat_result) -> bool:
 
 @contextmanager
 def _open_file(
-    directory: int | Path, root: Path, parts: tuple[str, ...], info: os.stat_result
+    directory: int | Path,
+    root: Path,
+    parts: tuple[str, ...],
+    info: os.stat_result,
+    *,
+    cloud_reparse: bool = False,
 ) -> Iterator[BinaryIO]:
     if sys.platform == "win32":
         with open_windows_viewer(root, parts) as stream:
-            if not _same_file(info, _entry_info(directory, parts[-1])):
+            if not _same_file(
+                info,
+                _entry_info(directory, parts[-1]),
+                cloud_reparse=cloud_reparse,
+            ):
                 raise _changed()
             yield stream
         return
@@ -189,10 +265,10 @@ def _open_file(
         parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
     )
     with os.fdopen(descriptor, "rb") as stream:
-        if not _same_file(info, os.fstat(descriptor)):
+        if not _same_file(info, os.fstat(descriptor), cloud_reparse=cloud_reparse):
             raise _changed()
         yield stream
-        if not _same_file(info, os.fstat(descriptor)):
+        if not _same_file(info, os.fstat(descriptor), cloud_reparse=cloud_reparse):
             raise _changed()
 
 
@@ -209,17 +285,38 @@ def _fingerprint(stream: BinaryIO, info: os.stat_result) -> str:
     return digest.hexdigest()
 
 
+class BrowseFileOpener(Protocol):
+    def __call__(
+        self,
+        directory: int | Path,
+        root: Path,
+        parts: tuple[str, ...],
+        info: os.stat_result,
+        *,
+        cloud_reparse: bool = False,
+    ) -> AbstractContextManager[BinaryIO]: ...
+
+
 def _file_kind(
     directory: int | Path,
     root: Path,
     parts: tuple[str, ...],
     info: os.stat_result,
+    *,
+    cloud_reparse: bool = False,
+    open_file: BrowseFileOpener = _open_file,
 ) -> GenomeKind | None:
-    if not stat.S_ISREG(info.st_mode) or _linked(info):
+    if not stat.S_ISREG(info.st_mode) or _disallowed_link(
+        info, cloud_reparse=cloud_reparse
+    ):
         return None
+    if is_cloud_offline(info):
+        return _kind(Path(parts[-1]), allow_read=False)
 
     def read_head(path: Path) -> bytes:
-        with _open_file(directory, root, parts, info) as stream:
+        with open_file(
+            directory, root, parts, info, cloud_reparse=cloud_reparse
+        ) as stream:
             return stream.read(_SAMPLE)
 
     return _kind(Path(parts[-1]), read_head)
@@ -231,6 +328,17 @@ def _file_version(
     digest = hashlib.sha256(os.fsencode(root.joinpath(*parts)))
     digest.update(f":{file_stamp(info)}:{fingerprint}".encode())
     return digest.hexdigest()
+
+
+@contextmanager
+def _report_dataless_read_refusal(name: str) -> Iterator[None]:
+    # Report a refused read before the directory scope maps it to a path error.
+    try:
+        yield
+    except OSError as error:
+        if dataless_read_refused(error):
+            raise _online_only(name) from error
+        raise
 
 
 @contextmanager
@@ -247,26 +355,40 @@ def opened_genome(
         raise RequestError(400, "usage", "Choose a supported genome file.")
     if allowed_storage is not None and not allowed_storage(root.joinpath(*parts)):
         raise _denied()
-    with _directory(root, parts[:-1]) as directory:
+    with (
+        _directory(root, parts[:-1]) as directory,
+        _report_dataless_read_refusal(parts[-1]),
+    ):
         info = _entry_info(directory, parts[-1])
-        if _linked(info):
+        if stat.S_ISLNK(info.st_mode):
             raise _denied()
-        kind = _file_kind(directory, root, parts, info)
+        if is_cloud_offline(info):
+            raise _online_only(parts[-1])
+        cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
+        if _disallowed_link(info, cloud_reparse=cloud_reparse):
+            raise _denied()
+        kind = _file_kind(directory, root, parts, info, cloud_reparse=cloud_reparse)
         if kind is not None:
-            with _open_file(directory, root, parts, info) as stream:
+            with _open_file(
+                directory, root, parts, info, cloud_reparse=cloud_reparse
+            ) as stream:
                 fingerprint = _fingerprint(stream, info)
                 path = root.joinpath(*parts)
                 if sys.platform == "win32":
                     # The pinned file supplies the real spelling, not a caller's
                     # case or short-name alias. Case-distinct entries stay distinct.
                     path = path.resolve(strict=True)
-                    if not guard.allows(path) or not _same_file(info, path.lstat()):
+                    if not guard.allows(path) or not _same_file(
+                        info, path.lstat(), cloud_reparse=cloud_reparse
+                    ):
                         raise _changed()
                 elif sys.platform == "darwin":
                     supplied = path
                     path = _apple_path(stream.fileno())
-                    if not _same_file(info, path.lstat()) or not _same_file(
-                        info, supplied.lstat()
+                    if not _same_file(
+                        info, path.lstat(), cloud_reparse=cloud_reparse
+                    ) or not _same_file(
+                        info, supplied.lstat(), cloud_reparse=cloud_reparse
                     ):
                         raise _changed()
                 stream.seek(0)
@@ -283,11 +405,67 @@ def opened_genome(
     raise RequestError(400, "usage", "Choose a supported genome file.")
 
 
-def genome_selection(
+def _resolve_online_only(
     guard: PathGuard, root_id: str, relative: str, *, durable: bool = False
+) -> GenomeSelection | None:
+    root, parts = _selection(guard, root_id, relative, durable=durable)
+    if not parts:
+        raise RequestError(400, "usage", "Choose a supported genome file.")
+    with _directory(root, parts[:-1]) as directory:
+        info = _entry_info(directory, parts[-1])
+        if stat.S_ISLNK(info.st_mode):
+            raise _denied()
+        cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
+        if _disallowed_link(info, cloud_reparse=cloud_reparse):
+            raise _denied()
+        if not is_cloud_offline(info):
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise _denied()
+        kind = _kind(Path(parts[-1]), allow_read=False)
+        if kind is None:
+            raise RequestError(400, "usage", "Choose a supported genome file.")
+        path = root.joinpath(*parts)
+        if sys.platform == "win32":
+            resolved = path.resolve(strict=True)
+            if not guard.allows(resolved) or not _same_file(
+                info, resolved.lstat(), cloud_reparse=cloud_reparse
+            ):
+                raise _changed()
+            path = resolved
+        return GenomeSelection(
+            root,
+            path,
+            kind,
+            info,
+            fingerprint="",
+            file_version="",
+            online_only=True,
+        )
+
+
+def genome_selection(
+    guard: PathGuard,
+    root_id: str,
+    relative: str,
+    *,
+    durable: bool = False,
+    allow_online_only: bool = False,
 ) -> GenomeSelection:
-    with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
-        return selection
+    if allow_online_only:
+        offline = _resolve_online_only(guard, root_id, relative, durable=durable)
+        if offline is not None:
+            return offline
+    try:
+        with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
+            return selection
+    except RequestError as error:
+        if allow_online_only and error.code == "file_online_only":
+            # Recheck the placeholder without retrying the content open.
+            offline = _resolve_online_only(guard, root_id, relative, durable=durable)
+            if offline is not None:
+                return offline
+        raise
 
 
 @contextmanager
@@ -295,13 +473,28 @@ def open_library_resource(root: Path, parts: tuple[str, ...]) -> Iterator[Binary
     """Open a known regular resource without following links under its root."""
     with _directory(root, parts[:-1]) as directory:
         info = _entry_info(directory, parts[-1])
-        if not stat.S_ISREG(info.st_mode) or _linked(info):
+        if is_cloud_offline(info):
+            raise _online_only(parts[-1])
+        cloud_reparse = _verified_cloud_reparse(directory, parts[-1], info)
+        if not stat.S_ISREG(info.st_mode) or _disallowed_link(
+            info, cloud_reparse=cloud_reparse
+        ):
             raise _denied()
-        with _open_file(directory, root, parts, info) as stream:
+        with _open_file(
+            directory, root, parts, info, cloud_reparse=cloud_reparse
+        ) as stream:
             yield stream
 
 
-def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
+@without_dataless_materialization()
+def browse(
+    guard: PathGuard,
+    root_id: str,
+    relative: str,
+    *,
+    all_files: bool = False,
+    open_file: BrowseFileOpener = _open_file,
+) -> LibraryBrowse:
     if not root_id:
         if relative:
             raise _denied()
@@ -332,8 +525,12 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                 truncated = True
                 continue
             try:
+                item_info = item.stat(follow_symlinks=False)
+                if _linked(item_info):
+                    continue
+                item_cloud_reparse = _is_cloud_reparse(item_info)
                 info = _entry_info(directory, item.name)
-                if _linked(info):
+                if _disallowed_link(info, cloud_reparse=item_cloud_reparse):
                     continue
                 if stat.S_ISDIR(info.st_mode):
                     entries.append(
@@ -345,19 +542,63 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                         }
                     )
                     continue
-                kind = _file_kind(directory, root, child, info)
-                if kind:
-                    with _open_file(directory, root, child, info) as stream:
-                        fingerprint = _fingerprint(stream, info)
+                if all_files:
+                    if stat.S_ISREG(info.st_mode):
+                        entries.append(
+                            {
+                                "root": root_id,
+                                "path": path,
+                                "name": item.name,
+                                "kind": "file",
+                                "size_bytes": info.st_size,
+                            }
+                        )
+                    continue
+                online_only = is_cloud_offline(item_info) or is_cloud_offline(info)
+                if not online_only:
+                    try:
+                        kind = _file_kind(
+                            directory,
+                            root,
+                            child,
+                            info,
+                            cloud_reparse=item_cloud_reparse,
+                            open_file=open_file,
+                        )
+                        if kind is None:
+                            continue
+                        with open_file(
+                            directory,
+                            root,
+                            child,
+                            info,
+                            cloud_reparse=item_cloud_reparse,
+                        ) as stream:
+                            fingerprint = _fingerprint(stream, info)
+                    except OSError as error:
+                        if not dataless_read_refused(error):
+                            raise
+                        online_only = True
+                    else:
+                        entries.append(
+                            {
+                                "root": root_id,
+                                "path": path,
+                                "name": item.name,
+                                "kind": kind,
+                                "file_version": _file_version(
+                                    root, child, info, fingerprint
+                                ),
+                            }
+                        )
+                if online_only and (kind := _kind(Path(item.name), allow_read=False)):
                     entries.append(
                         {
                             "root": root_id,
                             "path": path,
                             "name": item.name,
                             "kind": kind,
-                            "file_version": _file_version(
-                                root, child, info, fingerprint
-                            ),
+                            "online_only": True,
                         }
                     )
             except (OSError, ValueError, RequestError):
@@ -366,3 +607,43 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
         key=lambda entry: (entry["kind"] != "directory", entry["name"].casefold())
     )
     return {"entries": entries, "truncated": truncated}
+
+
+def state_dir_in_library_roots(server: Server) -> bool:
+    """Return True when the server state directory is inside a genome or browse root."""
+    state = canonical_library_scope(
+        PathGuard([server.library_registry.path.parent])
+    ).roots[0]
+    return any(
+        canonical_library_scope(guard).allows(state)
+        for guard in (server.guard, server.browse_guard)
+    )
+
+
+def require_local_library_edit(
+    http: Handler,
+    query: dict[str, list[str]],
+    *,
+    subject: str = "Library edits",
+    query_message: str | None = None,
+) -> None:
+    """Enforce loopback, bearer token, isolated state dir, and empty query for edits."""
+    server = http.server
+    if not server.loopback:
+        raise RequestError(
+            403, "library_read_only", f"{subject} require a local server."
+        )
+    if not server.token:
+        raise RequestError(401, "unauthorized", f"{subject} require a server token.")
+    if state_dir_in_library_roots(server):
+        raise RequestError(
+            403,
+            "library_read_only",
+            f"{subject} need state outside the genome folders.",
+        )
+    if query:
+        raise RequestError(
+            400,
+            "usage",
+            query_message or f"{subject} do not accept query parameters.",
+        )

@@ -16,7 +16,7 @@ The Windows x86-64 `wgse-minimap2` recipe provides the same choice for
 Windows x86-64 Pixi environment includes it too.
 
 Optional macOS arm64 (macOS 13+) rebuilds of the aligners WGS Extract uses,
-published as `macos-aligners-*` prereleases. `wgsextract align` and `realign`
+published as `macos-aligners-*` prereleases. `wgsextract reads align` and `reads realign`
 run them in place of their upstream aligners when they're on `PATH`, and
 `wgse-bwa-mem3` with `--compat` in place of bwa or bwa-mem2 (see
 [hardware and acceleration](../docs/hardware.md#apple-silicon-metal)).
@@ -252,7 +252,7 @@ samples against the index). Mate rescue also steps the lazy-F loops of the
 windows it aligns together in turn, and `--metal`'s CPU threads seed the pairs
 they take from the GPU's queue 8 at a time with the CPU backend's interleaved
 walks. Each gives upstream's exact results. WGS Extract builds the file only
-with `wgsextract ref dense-sa`, and its `align` and `realign` read it only with
+with `wgsextract ref dense-sa`, and its `reads align` and `reads realign` read it only with
 `--dense-suffix-array` (or `dense_suffix_array = true` in `config.toml`);
 otherwise they pass `--dense-sa off` (docs/hardware.md).
 
@@ -847,7 +847,7 @@ R10.4.1, GIAB 2025.01) that overlap a 750 kb window of each of chr1–22 and X;
 the short reads are the first 1M of the HG002 pairs above. With 4 threads the
 ONT alignments were the same as with 9.
 
-Building the index from the FASTA reference, as `wgsextract align` does, is
+Building the index from the FASTA reference, as `wgsextract reads align` does, is
 where 0.1.0 saves most: upstream sketches each chromosome on one thread and
 selects `mid_occ` serially, so its `map-hifi` index was ready after 31.0 s,
 against 7.4 s for 0.1.0. Loading a `.mmi` and computing its statistics took
@@ -1177,7 +1177,7 @@ time in one round and the same in the other. It peaked at 7.5 GiB against
 
 On the same machine and tier, bwa-mem3 0.16.0 `--compat=bwa-mem` on the CPU
 (as `wgse-bwa-mem3`, below) took 97.7 s and 761 s of CPU time, with the same records
-as BWA: faster than `wgse-bwa --cuda`. So `align` and `realign` on Linux run
+as BWA: faster than `wgse-bwa --cuda`. So `reads align` and `reads realign` on Linux run
 bwa-mem3 in bwa's place first when it's installed and fits, and `wgse-bwa`'s
 GPU backend next (#736; [hardware guide](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).
 
@@ -1190,7 +1190,7 @@ build does (#727). Its conda package (`packaging/wgse-bwa-mem3`, with the CUDA
 backend) is built by the same workflow as `wgse-bwa`'s and published next to it
 in the `linux-aligners-*` prereleases; `packaging/wgse-bwa` leaves it out
 (`-DWGSE_BWA_MEM3=OFF`), and it builds without `wgse-bwa` (`-DWGSE_BWA=OFF`).
-On `PATH`, `align` and `realign` run it in Bioconda's bwa-mem3's place
+On `PATH`, `reads align` and `reads realign` run it in Bioconda's bwa-mem3's place
 ([docs/hardware.md](../docs/hardware.md#bwa-mem3-on-linux)), with
 `--backend auto`. It needs an x86-64-v3 (AVX2) CPU. Install it as `wgse-bwa`
 above, in its own environment:
@@ -1283,7 +1283,7 @@ Its conda package (`packaging/wgse-minimap2`, 0.4.0, with the CUDA backend
 below) is built by the same workflow and published next to `wgse-bwa` in the
 `linux-aligners-*` prereleases (first in `linux-aligners-3`; the commands below
 use `linux-aligners-4`).
-On `PATH`, `align` and `realign` run it in minimap2's place. For long reads
+On `PATH`, `reads align` and `reads realign` run it in minimap2's place. For long reads
 they add `--backend auto`, so it uses the GPU when one is usable
 ([docs/hardware.md](../docs/hardware.md#nvidia-gpus-without-parabricks-wgse-bwa---cuda)).
 Install it as `wgse-bwa-mem3` above, in its own environment:
@@ -1355,7 +1355,7 @@ with no read left to map), at about 12 G cells/s.
 
 #### ONT chaining and qualification scope
 
-These are **slice mapping measurements**, not whole-genome `realign` timings:
+These are **slice mapping measurements**, not whole-genome `reads realign` timings:
 they load an existing index and exclude CRAM decoding, methylation-tag
 preservation, sorting and output encoding. Do not apply their speedup directly
 to the whole-genome CPU realignment in [docs/ont.md](../docs/ont.md#whole-genome-ont-requirements).
@@ -1475,10 +1475,9 @@ all four executables, and publishes them when run with a `macos-aligners-N` tag.
 ## Benchmarking on GitHub runners
 
 `.github/workflows/aligner_bench.yml` times both aligners and checks their
-alignments on GitHub-hosted Macs. Standard arm64 runners (`macos-15`,
-`macos-26`, `macos-latest`) are virtual M1s with 3 cores and 7 GiB of RAM, so
-they also show how the aligners behave on small Macs. Run it from Actions >
-Aligner Bench, or:
+alignments on GitHub-hosted Macs. The standard arm64 runner (`macos-26`) is a
+virtual M1 with 3 cores and 7 GiB of RAM, so it also shows how the aligners
+behave on small Macs. Run it from Actions > Aligner Bench, or:
 
 ```bash
 gh workflow run aligner_bench.yml -f variants=main,my-branch -f tiers=small,medium \
@@ -1500,7 +1499,7 @@ gh run watch "$(gh run list --workflow aligner_bench.yml --limit 1 --json databa
   config, such as an out-of-memory kill, is reported but does not fail the job.
   `+ARG` passes an extra argument to the aligner's `mem` command; such runs
   are checked only against runs with the same arguments.
-- `runners`: runner labels; larger runners such as `macos-15-xlarge` work when
+- `runners`: runner labels; larger runners such as `macos-26-xlarge` work when
   the organisation pays for them.
 - `rounds`, `threads`, `balloon_mib` (RAM to wire for the whole job, to act
   like a smaller Mac; a runner can wire about 4.9 GiB), and timeouts.

@@ -79,7 +79,7 @@ async function aboutPage(t, { settings = {}, docsStatus = 200, locale = "en-US" 
 
 test("#2204: About dialog shows local app, bundle and CLI versions, copies them and consent-gates the project link", async (t) => {
   const { page, url, outbound, openedLinks, setDocsStatus } = await aboutPage(t, { docsStatus: 403 });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   const aboutSection = page.getByRole("region", { name: "About" });
   await aboutSection.getByRole("button", { name: "Open About" }).click();
 
@@ -147,16 +147,16 @@ test("#2204: About dialog shows localized labels and fallbacks when CLI version 
       cliVersion: undefined,
     },
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   await page.locator('html[lang="de"]').waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
 
-  const dialog = page.getByRole("dialog", { name: "Über WGS Extract" });
+  const dialog = page.getByRole("dialog", { name: "Über WGS Extract" }); // locator-guard: dynamic — translation under test
   await dialog.waitFor();
   const list = dialog.locator("dl.about-versions");
   assert.deepEqual(await list.locator("dt").allTextContents(), ["App-Version", "Paketversion", "CLI-Version"]);
   assert.deepEqual(await list.locator("dd").allTextContents(), ["0.14.0 (Entwicklung)", "0.14.0", "Nicht verfügbar"]);
-  await dialog.getByRole("button", { name: "Versionen kopieren" }).click();
+  await dialog.getByRole("button", { name: "Versionen kopieren" }).click(); // locator-guard: dynamic — translation under test
   await dialog.getByRole("status").filter({ hasText: "Versionen kopiert." }).waitFor();
   assert.deepEqual(await page.evaluate(() => globalThis.__copiedText), [
     "App version: 0.14.0 (dev)\nBundle version: 0.14.0\nCLI version: unknown",

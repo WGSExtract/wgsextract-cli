@@ -26,6 +26,7 @@ from typing import TextIO
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core import execution_context, online_only
 from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.chromosomes import vendor_chrom as vendor_chrom
 from wgsextract_cli.core.microarray.coordinates import (
@@ -97,21 +98,12 @@ def _chrom_from_liftover(chrom: str) -> str:
     return chromosome_name(chrom, prefixed=False)
 
 
-def _iter_template_search_dirs(
-    templates_dir: TemplateSearchInput,
-) -> Iterator[str]:
+def _iter_template_search_dirs(templates_dir: TemplateSearchInput) -> Iterator[str]:
     if not templates_dir:
         return
-
-    search_dirs: Sequence[TemplateSearchPath | None]
     if isinstance(templates_dir, (str, os.PathLike)):
-        search_dirs = (templates_dir,)
-    else:
-        search_dirs = templates_dir
-
-    for search_dir in search_dirs:
-        if search_dir:
-            yield os.fspath(search_dir)
+        templates_dir = (templates_dir,)
+    yield from (os.fspath(path) for path in templates_dir if path)
 
 
 def _resolve_templates_roots(templates_dir: TemplateSearchInput) -> list[str]:
@@ -226,12 +218,21 @@ def _delta_base_path(
     return Path(packaged)
 
 
+def _may_read_template_body(path: str) -> bool:
+    return online_only.may_read(path) and not (
+        online_only.guards_reference_reads()
+        and execution_context.is_unapproved_online_only(path)
+    )
+
+
 def delta_bases(path: str | Path) -> list[Path]:
     """The base bodies a delta body is decoded from, nearest first, so a
     change to any of them makes what was built from it stale."""
     bases: list[Path] = []
     current = str(path)
     while current.endswith(DELTA_SUFFIX) and len(bases) < _MAX_DELTA_DEPTH:
+        if not _may_read_template_body(current):
+            break
         try:
             with gzip.open(current, "rt", encoding="utf-8") as f:
                 header = f.readline().rstrip("\n").split("\t")
@@ -327,6 +328,8 @@ def _valid_delta_chain(path: str) -> bool:
     """Whether a delta body's #base chain resolves to an installed base."""
     current = path
     for _ in range(_MAX_DELTA_DEPTH):
+        if not _may_read_template_body(current):
+            return False
         if not current.endswith(DELTA_SUFFIX):
             return Path(current).exists()
         try:
@@ -338,7 +341,11 @@ def _valid_delta_chain(path: str) -> bool:
         if header[0] != "#base" or info is None or info["parts"] != 1:
             return False
         current = str(_delta_base_path(current, header[1], info))
-    return not current.endswith(DELTA_SUFFIX) and Path(current).exists()
+    return (
+        not current.endswith(DELTA_SUFFIX)
+        and _may_read_template_body(current)
+        and Path(current).exists()
+    )
 
 
 def _select_template_root(

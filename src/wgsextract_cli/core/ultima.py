@@ -146,7 +146,7 @@ def alignment_flow_data(alignment: PathInput, reference: PathInput | None) -> Fl
         logging.warning(
             f"{alignment} is from an Ultima sequencer but its reads have no "
             f"{missing}, so they are called as ordinary short reads. Realigning "
-            "the sequencer's own BAM/CRAM with `wgsextract realign` keeps them."
+            "the sequencer's own BAM/CRAM with `wgsextract reads realign` keeps them."
         )
     return data
 

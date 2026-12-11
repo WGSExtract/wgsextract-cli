@@ -102,12 +102,24 @@ show required fields first and keep all supported fields reachable. Ignore
 unknown vendor metadata and test for schema drift against the supported CLI.
 Grouping is presentational: no change to CLI validation or scientific defaults.
 
-Use hash routes under `/next/` so desktop navigation, Reload and Back don’t
-depend on server history rewrites. The scaffold has Library, a per-person
-Library view and Settings; reserve distinct routes for person detail,
-person-scoped results/tasks, Jobs and Tools as those views land. Learn's
-bundled lessons and glossary use `#learn/<lesson>/<section>` and
-`#learn/glossary/<term>` for deep links. They fetch no public content;
+Use History API path routes under `/next/` (such as `/next/people/<slug>`,
+`/next/tasks`, `/next/task/<task>/<person>/<file>`, `/next/jobs/<short-id>`,
+`/next/gene`, `/next/programs` and `/next/references/genomes`), with the Node
+app server, Tauri shell, phone access and dev server serving `index.html` for
+any `/next/*` path. People and files use readable `<name>-<suffix>` slugs
+derived deterministically from their stable IDs (looked up by suffix so renames
+keep links working), or just the short suffix when **Settings → Display → Use
+names in links** is turned off. Query strings stay for real parameters
+(`?tool=…`, `?op=…`, `?genome=…`), not identity. The task registry in
+`src/tasks/registry.ts` lists every task, its goal group, the file kinds it
+reads and the tool forms it wraps; the Tasks page, task pages, the person
+page's short list and search all read it. Guided pages share the task header
+in `TaskPage.svelte` and the source card in `guided/SourceField.svelte`.
+**All options** adds schema-backed fields to the guided run, without mounting
+another source picker or submitter. The option drafts stay active when the
+section closes. Explicit tool or operation links still open the full form.
+Learn's bundled lessons and glossary use `/next/learn/<lesson>/<section>` and
+`/next/learn/glossary/<term>` for deep links. They fetch no public content;
 an explicit documentation click goes through the desktop's
 consent-gated `/api/docs/open` with an exact public URL allowlist.
 Long-running job state belongs to the data layer, not a particular route.
@@ -213,7 +225,7 @@ The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
 For the guided ancestry workflow, `--mock-guided` allows same-origin
-submissions for `qc/ancestry` and the two lineage operations on the
+submissions for `ancestry/admixture` and the two lineage operations on the
 loopback mock. The preview does not fetch models or read real genomes.
 The guided form uses a new output directory per run under `WGSEv6` beside
 the source, so operations with fixed report names cannot overwrite one
@@ -279,11 +291,11 @@ the Phase 0 scaffold.
 ### Guided conversion
 
 Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
-`bam/sort`, `bam/unalign`, `bam/to-ubam`, `extract/bam-subset`) with networking
+`reads/sort`, `bam/unalign`, `bam/to-ubam`, `reads/subset`) with networking
 off. Each run writes into a separate `convert-*` directory under the selected
 folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
 BAM/CRAM files assigned to that person. The task leaves the source in place
-and does not claim read-for-read verification. Links use `#jobs/<id>`; when
+and does not claim read-for-read verification. Links use `/next/jobs/<id>`; when
 the Jobs view is present, let it handle this route before the preview fallback.
 The same-origin bridge must forward the conversion's `X-WGSE-Job-ID` header
 unchanged so a lost reply can be recovered without starting a second job.

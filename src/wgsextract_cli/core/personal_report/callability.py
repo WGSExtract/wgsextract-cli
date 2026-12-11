@@ -1,6 +1,6 @@
 """Personal-report exon callability: what the ClinVar section's silence means.
 
-Reads the newest ``vcf callability`` run (its ``exon_callability`` JSON) and
+Reads the newest ``health callability`` run (its ``exon_callability`` JSON) and
 gives each gene its technical state and a result: reported, not reported (every
 coding exon read, nothing found; never a negative result), not readable or not
 run. See docs/exon-callability.md.
@@ -37,7 +37,7 @@ from .context import (
     _section,
 )
 
-COMMAND = "vcf callability"
+COMMAND = "health callability"
 ROLE = "exon_callability"
 RESULTS = ("reported", "not_readable", "not_run", "not_reported")
 # ClinVar section warnings that leave its findings incomplete.
@@ -179,7 +179,7 @@ def _exon_callability(
             )
         _missing(
             section,
-            "Exon callability (vcf callability)",
+            "Exon callability (health callability)",
             ctx.command_for(COMMAND, ctx.vcf, "vcf.gz"),
         )
         return section
@@ -193,7 +193,7 @@ def _exon_callability(
             ReportWarningDocument(
                 code="callability_unreadable",
                 message=f"The exon callability document ({ctx.rel(path)}) is "
-                "missing or unreadable; rerun vcf callability.",
+                "missing or unreadable; rerun health callability.",
             )
         )
         return section

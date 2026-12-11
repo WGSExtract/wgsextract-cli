@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { toolTaskHref } from "../tasks/routes.ts";
   import { message } from "../locale.ts";
-  import { BookOpen, Eye, HardDrive, LockKeyhole, ShieldCheck, Terminal, TriangleAlert, WifiOff } from "@lucide/svelte";
+  import { BookOpen, Eye, HardDrive, LockKeyhole, Package, ShieldCheck, TriangleAlert, WifiOff } from "@lucide/svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
@@ -10,7 +11,7 @@
   import { statesText as text } from "./states.ts";
 
   let { canAdd }: { canAdd: boolean } = $props();
-  const examples = [
+  const examples = $derived([
     {
       context: "Adding a file from a folder that isn’t allowed",
       kind: "failed",
@@ -19,7 +20,7 @@
       description: "It can only read folders you’ve allowed. The file hasn’t been added.",
       code: "path_not_allowed",
       action: "Review allowed folders",
-      href: "#settings",
+      href: "/next/settings",
     },
     {
       context: "Starting a realign when the workspace disk is nearly full",
@@ -29,7 +30,7 @@
       description:
         "Nothing was started. Choose an allowed output folder with more free space and check the inputs again.",
       action: "Open Realign",
-      href: "#tools/realign",
+      href: toolTaskHref("realign"),
     },
     {
       context: message("next.context.openingCram"),
@@ -39,7 +40,7 @@
       description: message("next.context.cramReferenceHelp"),
       code: "reference_missing",
       action: message("next.settings.reviewReferences"),
-      href: recoveryLink("reference_missing")?.href ?? "#references/genomes",
+      href: recoveryLink("reference_missing")?.href ?? "/next/references/genomes",
     },
     {
       context: "Genome viewer, when a file moved or its index is missing",
@@ -47,21 +48,21 @@
       title: "The viewer couldn’t open a file",
       description: "If the file moved, add it from the new place. If the index is missing, review the file in Library.",
       action: "Open Library",
-      href: "#library",
+      href: "/next/",
     },
     {
-      context: "Any task, when an analysis tool is missing",
+      context: "Any task, when a required program is missing",
       kind: "info",
-      icon: Terminal,
-      title: "A tool this task needs isn’t installed",
+      icon: Package,
+      title: "A program this task needs isn’t installed",
       description: "Without its required software, this task can’t start. Other tasks still work.",
       action: "See what’s missing",
-      href: "#tools/programs",
+      href: "/next/programs",
     },
     {
       context: "When the connection to the computer is delayed",
       kind: "delayed",
-      title: "Lost the connection to the server",
+      title: jobsText.disconnected,
       description: "Job status is unknown while reconnecting.",
     },
     {
@@ -80,7 +81,7 @@
       description: "Deleting from a phone would need approval here. Phone requests are not available in this app.",
       action: "Allow once",
     },
-  ] as const;
+  ] as const);
 </script>
 
 <div class="jobs-page">
@@ -113,9 +114,9 @@
               {#if "code" in entry}<code>{entry.code}</code>{/if}
             {/snippet}
             {#snippet icon()}
-              {#if "icon" in entry}<entry.icon size={19} />
-              {:else if entry.kind === "delayed"}<WifiOff size={19} />
-              {:else}<TriangleAlert size={19} />{/if}
+              {#if "icon" in entry}<entry.icon size={18} />
+              {:else if entry.kind === "delayed"}<WifiOff size={18} />
+              {:else}<TriangleAlert size={18} />{/if}
             {/snippet}
             {#snippet actions()}
               {#if "href" in entry}<a class="job-button" href={entry.href}>{entry.action}</a>
@@ -128,7 +129,7 @@
         <p>{message("next.ui.jobs.statesPage.jobs-when-an-operation-stops-and")}</p>
         <StateNotice kind="interrupted" title={message("next.ui.jobs.statesPage.realignment-interrupted")}>
           {#snippet description()}{message("next.ui.jobs.statesPage.a-supported-workflow-can-reuse-steps")}{/snippet}
-          {#snippet actions()}<a class="job-button" href="#jobs">
+          {#snippet actions()}<a class="job-button" href="/next/jobs">
               {message("next.ui.jobs.statesPage.review-jobs")}
             </a>{/snippet}
         </StateNotice>
@@ -143,7 +144,7 @@
       <div class="state-example">
         <p>{message("next.context.jobWithoutResult")}</p>
         <StateNotice kind="info" title={jobsText.unavailableResult}>
-          {#snippet actions()}<a class="job-button" href="#jobs">
+          {#snippet actions()}<a class="job-button" href="/next/jobs">
               {message("next.ui.jobs.jobResult.open-jobs")}
             </a>{/snippet}
         </StateNotice>

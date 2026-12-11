@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../../../tasks/routes.ts";
   import { message } from "../../../../locale.ts";
   import ExternalLink from "../../ExternalLink.svelte";
   import SectionHeading from "../../SectionHeading.svelte";
@@ -8,12 +9,12 @@
   <SectionHeading anchor="sample" title={message("next.ui.routes.sequencing.from-saliva-or-blood-to-raw")} />
   <p>
     {message("next.ui.routes.sequencing.labs-extract-dna-deoxyribonucleic-acid-from")}
-    <a class="v2-term" href="#learn/glossary/fastq">{message("next.ui.routes.sequencing.fastq")}</a>
+    <a class="v2-term" href="/next/learn/glossary/fastq">{message("next.ui.routes.sequencing.fastq")}</a>
     {message("next.ui.routes.sequencing.fasta-with-quality-scores-files")}
   </p>
   <p>
     {message("next.ui.routes.sequencing.consumer-kits-like-alex-s-andme")}
-    <a class="v2-term" href="#learn/glossary/chip">{message("next.ui.routes.sequencing.microarray")}</a>
+    <a class="v2-term" href="/next/learn/glossary/chip">{message("next.ui.routes.sequencing.microarray")}</a>
     {message("next.ui.routes.sequencing.chip-that-probes-fixed-markers-whole")}
   </p>
 </section>
@@ -21,13 +22,13 @@
   <SectionHeading anchor="reads" title={message("next.ui.routes.sequencing.reading-both-ends-of-each-dna")} />
   <p>
     {message("next.ui.routes.sequencing.each-sequenced-snippet-is-a")}
-    <a class="v2-term" href="#learn/glossary/reads">{message("next.ui.routes.sequencing.read")}</a>{message(
+    <a class="v2-term" href="/next/learn/glossary/reads">{message("next.ui.routes.sequencing.read")}</a>{message(
       "next.ui.routes.sequencing.reginald-s-genome-holds-million-of"
     )}
   </p>
   <p>
     {message("next.ui.routes.sequencing.most-short-read-runs-are")}
-    <a class="v2-term" href="#learn/glossary/paired">{message("next.ui.routes.sequencing.paired-end")}</a>
+    <a class="v2-term" href="/next/learn/glossary/paired">{message("next.ui.routes.sequencing.paired-end")}</a>
     {message("next.ui.routes.sequencing.bp-two-reads-of-base-pairs")}
   </p>
 </section>
@@ -35,24 +36,24 @@
   <SectionHeading anchor="platforms" title={message("next.ui.routes.sequencing.short-reads-and-long-reads")} />
   <ul>
     <li>
-      <a class="v2-term" href="#learn/glossary/illumina">{message("next.ui.routes.sequencing.illumina")}</a>
+      <a class="v2-term" href="/next/learn/glossary/illumina">{message("next.ui.routes.sequencing.illumina")}</a>
       {message("next.ui.routes.sequencing.produces-accurate-bp-short-reads-at")}
     </li>
     <li>
-      <a class="v2-term" href="#learn/glossary/pacbio">{message("next.ui.routes.sequencing.pacbio-hifi")}</a>
+      <a class="v2-term" href="/next/learn/glossary/pacbio">{message("next.ui.routes.sequencing.pacbio-hifi")}</a>
       {message("next.ui.routes.sequencing.pacific-biosciences-high-fidelity-reads-circularized")}
     </li>
     <li>
-      <a class="v2-term" href="#learn/glossary/ont">{message("next.ui.routes.sequencing.oxford-nanopore-ont")}</a>
+      <a class="v2-term" href="/next/learn/glossary/ont">{message("next.ui.routes.sequencing.oxford-nanopore-ont")}</a>
       {message("next.ui.routes.sequencing.measures-changes-in-electrical-current-as")}
     </li>
   </ul>
   <p>
-    <a class="v2-term" href="#learn/glossary/longreads">{message("next.ui.routes.sequencing.long-reads")}</a>
+    <a class="v2-term" href="/next/learn/glossary/longreads">{message("next.ui.routes.sequencing.long-reads")}</a>
     {message("next.ui.routes.sequencing.span-repeats-and-structural-rearrangements-directly")}
-    <a class="v2-term" href="#learn/glossary/n50">{message("next.ui.routes.sequencing.n50")}</a>
+    <a class="v2-term" href="/next/learn/glossary/n50">{message("next.ui.routes.sequencing.n50")}</a>
     {message("next.ui.routes.sequencing.half-of-all-sequenced-bases-sit")}
-    <a class="v2-term" href="#learn/glossary/methylation">{message("next.ui.routes.sequencing.methylation")}</a>
+    <a class="v2-term" href="/next/learn/glossary/methylation">{message("next.ui.routes.sequencing.methylation")}</a>
     {message("next.ui.routes.sequencing.marks-that-standard-illumina-amplification-erases")}
   </p>
   <figure data-diagram="short-vs-long-reads" class="v2-diagram">
@@ -109,7 +110,7 @@
 <section class="v2-section" id="depth" tabindex="-1">
   <SectionHeading anchor="depth" title={message("next.ui.routes.sequencing.depth-and-coverage")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/depth">{message("next.ui.routes.sequencing.depth")}</a>
+    <a class="v2-term" href="/next/learn/glossary/depth">{message("next.ui.routes.sequencing.depth")}</a>
     {message("next.ui.routes.sequencing.is-the-number-of-usable-reads")}
   </p>
   <p>
@@ -382,7 +383,7 @@
   <p>
     <strong>{message("next.ui.routes.sequencing.try-it")}</strong>
     {message("next.ui.routes.sequencing.open")}
-    <a class="v2-link" href="#tools/coverage">{message("next.ui.routes.sequencing.detailed-coverage")}</a>
+    <a class="v2-link" href={toolTaskHref("coverage")}>{message("next.ui.routes.sequencing.detailed-coverage")}</a>
     {message("next.ui.routes.sequencing.and-choose-an-aligned-file-to")}
   </p>
 </section>
@@ -390,23 +391,23 @@
   <SectionHeading anchor="quality" title={message("next.ui.routes.sequencing.base-mapping-and-genotype-quality")} />
   <ul>
     <li>
-      <a class="v2-term" href="#learn/glossary/phred">{message("next.ui.routes.sequencing.base-quality")}</a>
+      <a class="v2-term" href="/next/learn/glossary/phred">{message("next.ui.routes.sequencing.base-quality")}</a>
       {message("next.ui.routes.sequencing.uses-the-logarithmic-phred-scale-per")}
     </li>
     <li>
-      {message("next.ui.routes.sequencing.mapping-quality")}<a class="v2-term" href="#learn/glossary/mapq">
+      {message("next.ui.routes.sequencing.mapping-quality")}<a class="v2-term" href="/next/learn/glossary/mapq">
         {message("next.ui.routes.sequencing.mapq")}
       </a>{message("next.ui.routes.sequencing.scores-confidence-in-where-the-whole")}
     </li>
     <li>
-      {message("next.ui.routes.sequencing.genotype-quality")}<a class="v2-term" href="#learn/glossary/gq">
+      {message("next.ui.routes.sequencing.genotype-quality")}<a class="v2-term" href="/next/learn/glossary/gq">
         GQ
       </a>{message("next.ui.routes.sequencing.scores-how-strongly-stacked-reads-favor")}
     </li>
   </ul>
   <p>
     {message("next.ui.routes.sequencing.high-scores-do-not-rule-out")}
-    <a class="v2-term" href="#learn/glossary/contamination">
+    <a class="v2-term" href="/next/learn/glossary/contamination">
       {message("next.ui.routes.sequencing.contamination")}
     </a>
     {message("next.ui.routes.sequencing.from-another-person-s-dna-roughly")}
@@ -416,21 +417,21 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.sequencing.try-it-2")} />
   <p>
     {message("next.ui.routes.sequencing.open")}
-    <a class="v2-link" href="#tools/read-quality">{message("next.ui.routes.sequencing.read-quality")}</a>
+    <a class="v2-link" href={toolTaskHref("read-quality")}>{message("next.ui.routes.sequencing.read-quality")}</a>
     {message("next.ui.routes.sequencing.for-fastq-inputs-or")}
-    <a class="v2-link" href="#tools/coverage">{message("next.ui.routes.sequencing.detailed-coverage")}</a>
+    <a class="v2-link" href={toolTaskHref("coverage")}>{message("next.ui.routes.sequencing.detailed-coverage")}</a>
     {message("next.ui.routes.sequencing.for-aligned-files")}
   </p>
   <h2>{message("next.ui.routes.sequencing.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="#learn/glossary/reads">{message("next.ui.routes.sequencing.read-2")}</a><a
+    <a class="v2-link" href="/next/learn/glossary/reads">{message("next.ui.routes.sequencing.read-2")}</a><a
       class="v2-link"
-      href="#learn/glossary/depth"
+      href="/next/learn/glossary/depth"
     >
       {message("next.ui.routes.sequencing.depth")}
-    </a><a class="v2-link" href="#learn/glossary/phred">
+    </a><a class="v2-link" href="/next/learn/glossary/phred">
       {message("next.ui.routes.sequencing.phred")}
-    </a><a class="v2-link" href="#learn/glossary/mapq">{message("next.ui.routes.sequencing.mapq")}</a>
+    </a><a class="v2-link" href="/next/learn/glossary/mapq">{message("next.ui.routes.sequencing.mapq")}</a>
   </div>
   <h2>{message("next.ui.routes.sequencing.further-reading")}</h2>
   <p>

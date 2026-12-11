@@ -32,7 +32,7 @@ def _config(text: str) -> Path:
 
 
 def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
-    return parser.parse_args(*parser.build_parser(), argv)
+    return parser.parse_args(*parser.build_parser(lazy=True), argv)
 
 
 def test_2082_child_cli_inherits_explicit_working_copy_options(tmp_path, monkeypatch):
@@ -216,13 +216,24 @@ def test_1746_interrupt_config_prompt_without_enter(tmp_path):
     import select
 
     config_path = tmp_path / "missing.toml"
+    # With no config file to set state_directory in, the CLI would keep its
+    # command-name migration marker in the checkout's state/; keep it here.
+    launcher = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from wgsextract_cli.core import last_run\n"
+        "from wgsextract_cli.main import main\n"
+        "last_run._default_state_directory = lambda: Path(sys.argv[1])\n"
+        "main(sys.argv[2:])\n"
+    )
     master, terminal = pty.openpty()
     try:
         with subprocess.Popen(
             [
                 sys.executable,
-                "-m",
-                "wgsextract_cli.main",
+                "-c",
+                launcher,
+                str(tmp_path / "state"),
                 "--config",
                 str(config_path),
                 "config",
@@ -356,7 +367,11 @@ def test_genome_keeps_an_input_in_any_spelling_argparse_accepts(genome, argv):
             "proband",
             "p.vcf.gz",
         ),
-        (["align", "--r1", "a_R1.fq.gz", "--r2", "a_R2.fq.gz"], "r1", "a_R1.fq.gz"),
+        (
+            ["reads", "align", "--r1", "a_R1.fq.gz", "--r2", "a_R2.fq.gz"],
+            "r1",
+            "a_R1.fq.gz",
+        ),
     ],
 )
 def test_genome_keeps_command_inputs_the_user_gave(genome, argv, field, expected):
@@ -419,10 +434,24 @@ def _required_args(command: argparse.ArgumentParser) -> list[str]:
 COMMAND_PATHS = [path for path, _ in _commands(parser.build_parser()[0])]
 
 
+@pytest.fixture(scope="module")
+def _shared_parser() -> tuple[
+    tuple[argparse.ArgumentParser, argparse.ArgumentParser],
+    dict[tuple[str, ...], argparse.ArgumentParser],
+]:
+    from wgsextract_cli.core.config import settings_suspended
+
+    with settings_suspended():
+        built = parser.build_parser()
+    return built, dict(_commands(built[0]))
+
+
 @pytest.mark.parametrize("path", COMMAND_PATHS, ids=" ".join)
-def test_global_options_parse_the_same_before_or_after_the_command(path):
-    built = parser.build_parser()
-    required = _required_args(dict(_commands(built[0]))[path])
+def test_global_options_parse_the_same_before_or_after_the_command(
+    path, _shared_parser
+):
+    built, commands_by_path = _shared_parser
+    required = _required_args(commands_by_path[path])
     before, explicit = parser.parse_args(*built, [*GLOBALS, *path, *required])
     assert before.input == "in.bam" and before.parent_pid == 7
     for split in range(1, len(path) + 1):

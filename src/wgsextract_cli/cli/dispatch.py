@@ -59,12 +59,22 @@ _NO_ALIGNMENT_PREFLIGHT = {
 }
 
 
+_NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
+    {
+        ("qc", "fake-data"),
+        ("reads", "archive"),
+        ("reads", "restore"),
+        ("reads", "split"),
+    }
+)
+
+
 def checks_alignment_input(path: str) -> bool:
     """Whether the command at ``path`` (e.g. 'vcf snp') runs ``samtools
     quickcheck`` on a BAM/CRAM ``--input`` before its handler starts."""
-    words = path.split()
+    words = tuple(path.split())
     exempt = not words or words[0] in _NO_ALIGNMENT_PREFLIGHT
-    return not exempt and words != ["qc", "fake-data"]
+    return not exempt and words not in _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS
 
 
 def reports_status(args: object) -> bool:
@@ -84,7 +94,7 @@ INPUT_ARGS = {
 
 
 def input_role(command: str, dest: str) -> str:
-    if command == "fastq restore" and dest == "input":
+    if command == "reads restore" and dest == "input":
         return "fastq_archive"
     return INPUT_ARGS[dest]
 
@@ -126,13 +136,21 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
     root.addHandler(tail)
     from wgsextract_cli.core.atomic_output import output_publication_scope
 
-    cancel = execution_context.current().cancel or _SignalCancelToken()
+    context = execution_context.current()
+    cancel = context.cancel or _SignalCancelToken()
     with (
         reserved as stdout,
         collecting(result, as_json=as_json),
         execution_context.bound(
             cancel=cancel,
-            process_scope=execution_context.current().process_scope or object(),
+            process_scope=context.process_scope or object(),
+            cli_run=True,
+            approved_online_only=context.approved_online_only
+            if context.server_job
+            else frozenset(
+                execution_context.online_only_key(path)
+                for path in getattr(args, "allow_online_only", ())
+            ),
         ),
         network_options(
             getattr(args, "network", None), getattr(args, "allow_large_download", False)
@@ -307,7 +325,10 @@ def _run(
 
 def command_reads_urls(args: argparse.Namespace) -> bool:
     """Whether the command's --input may be an http(s) URL."""
-    return getattr(args, "command", None) == "realign"
+    return (
+        getattr(args, "command", None) == "reads"
+        and getattr(args, "reads_cmd", None) == "realign"
+    )
 
 
 def _run_command(
@@ -344,7 +365,9 @@ def _run_command(
             "output_directory"
         )
     private = getattr(args, "_private_provenance", False)
-    offline_preview = result.command == "realign" and getattr(args, "dry_run", False)
+    offline_preview = result.command == "reads realign" and getattr(
+        args, "dry_run", False
+    )
     if not private:
         result.provenance.params = params_from_args(args)
     for dest in () if private else INPUT_ARGS:
@@ -364,14 +387,13 @@ def _run_command(
         if manifest_outdir:
             result.set_manifest_dir(manifest_outdir)
     input_path = None if private else getattr(args, "input", None)
-    command = getattr(args, "command", None) or ""
     status = reports_status(args)
     if (
         input_path
         and not status
         and not (offline_preview and is_url(input_path))
         and "input" in explicit_dests
-        and checks_alignment_input(f"{command} {getattr(args, 'qc_cmd', '') or ''}")
+        and checks_alignment_input(result.command)
         and Path(input_path).suffix.lower() in {".bam", ".cram"}
     ):
         from wgsextract_cli.core.alignment.input import validate_alignment_input

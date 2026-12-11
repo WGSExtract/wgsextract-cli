@@ -2,7 +2,6 @@
 
 import contextlib
 import gzip
-import hashlib
 import json
 import logging
 import re
@@ -10,13 +9,14 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from http.client import HTTPException
 from pathlib import Path
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.bgzf import bgzip_command
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.network_policy import require_network
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 SOURCE_URL = "https://ybrowse.org/gbrowse2/gff/snps_hg38.vcf.gz"
@@ -52,11 +52,7 @@ def guarded_snapshot_paths(root: Path) -> Iterator[Path]:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return reference_sha256(path)
 
 
 @contextlib.contextmanager
@@ -346,13 +342,14 @@ def publish(
     return destination
 
 
-def current_version(root: Path) -> str | None:
+def current_version(root: Path, *, guard_reads: bool = False) -> str | None:
     """The version ``root/current.json`` names, None when it names none."""
-    require_allowed_paths((root, root / "current.json"))
+    pointer = root / "current.json"
+    require_allowed_paths((root, pointer))
+    guard = reference_read(pointer) if guard_reads else contextlib.nullcontext()
     try:
-        version = json.loads((root / "current.json").read_text(encoding="utf-8"))[
-            "version"
-        ]
+        with guard:
+            version = json.loads(pointer.read_text(encoding="utf-8"))["version"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if isinstance(version, str) and re.fullmatch(r"[a-f0-9]{64}", version):
@@ -360,9 +357,18 @@ def current_version(root: Path) -> str | None:
     return None
 
 
-def _validate_resource(directory: Path) -> dict[str, object]:
+def read_snapshot_manifest(directory: Path, *, guard_reads: bool) -> dict[str, Any]:
+    path = directory / "manifest.json"
+    guard = reference_read(path) if guard_reads else contextlib.nullcontext()
+    with guard:
+        return cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+
+
+def _validate_resource(
+    directory: Path, *, guard_reads: bool = False
+) -> dict[str, object]:
     try:
-        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        manifest = read_snapshot_manifest(directory, guard_reads=guard_reads)
         if (
             manifest["schema"] != 1
             or manifest["assembly"] != "GRCh38"
@@ -379,16 +385,18 @@ def _validate_resource(directory: Path) -> dict[str, object]:
             for name in RESOURCE_FILES
         ):
             raise ValueError("resource checksum mismatch")
-        return cast(dict[str, object], manifest)
+        return manifest
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise WGSExtractError(
             f"Invalid yBrowse resource in {directory}: {exc}. Reinstall explicitly."
         ) from exc
 
 
-def installed_snapshot(library: Path) -> tuple[Path, dict[str, object]]:
+def installed_snapshot(
+    library: Path, *, guard_reads: bool = False
+) -> tuple[Path, dict[str, object]]:
     root = library / "ybrowse" / "hg38"
-    version = current_version(root)
+    version = current_version(root, guard_reads=guard_reads)
     if version is None:
         raise WGSExtractError(
             "No verified GRCh38 yBrowse resource. Install explicitly with "
@@ -396,4 +404,4 @@ def installed_snapshot(library: Path) -> tuple[Path, dict[str, object]]:
         )
     directory = root / version
     require_allowed_paths(resource_paths(directory))
-    return directory, _validate_resource(directory)
+    return directory, _validate_resource(directory, guard_reads=guard_reads)

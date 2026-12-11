@@ -31,8 +31,8 @@ GIB = 1024**3
 
 
 def _align(reads, ref, out, *, native="off", prefer=None):
-    result = api.align.align(
-        api.AlignParams(
+    result = api.reads.align(
+        api.ReadsAlignParams(
             r1=Path(reads.r1),
             r2=Path(reads.r2),
             ref=Path(ref),
@@ -385,8 +385,8 @@ def test_issue968_multithreaded_real_metal_gate_and_speed_preference(
     )
     assert set(staged.provenance.params["thread_plan"].values()) == {2}
     assert _samtools("view", staged_path) == _samtools("view", ordinary)
-    realigned = api.align.realign(
-        api.RealignParams(
+    realigned = api.reads.realign(
+        api.ReadsRealignParams(
             input=ordinary,
             r1=Path(reads.r1),
             r2=Path(reads.r2),

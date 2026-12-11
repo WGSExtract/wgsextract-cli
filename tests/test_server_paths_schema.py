@@ -58,8 +58,11 @@ def test_1786_folder_policy_refuses_nul_in_run_and_request_paths(tmp_path):
 @pytest.mark.parametrize(
     ("op", "field"),
     [
-        *(("align", f) for f in ("r1", "r2", "input", "ref", "outdir")),
-        *(("realign", f) for f in ("input", "r1", "r2", "input_ref", "ref", "outdir")),
+        *(("reads/align", f) for f in ("r1", "r2", "input", "ref", "outdir")),
+        *(
+            ("reads/realign", f)
+            for f in ("input", "r1", "r2", "input_ref", "ref", "outdir")
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -80,7 +83,7 @@ def test_1924_server_rejects_an_unsafe_alignment_sample(tmp_path):
     sample = "sample\tname"
     with pytest.raises(RequestError) as refused:
         params_from_json(
-            find("align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
+            find("reads/align"), {"r1": str(tmp_path / "reads.fq"), "sample": sample}
         )
     assert (refused.value.status, refused.value.code) == (400, "usage")
     assert repr(sample) in str(refused.value)
@@ -219,7 +222,7 @@ def test_vcf_paths_cover_every_resource():
     # PR #452 review: <ref>/pharmcat is the pipeline's default folder.
     for field in ("pharmcat_dir", "ref"):
         with pytest.raises(RequestError, match="can't be set by a server request"):
-            params_from_json(find("vcf/pharmcat"), {field: r"C:\data\pc"})
+            params_from_json(find("health/pgx"), {field: r"C:\data\pc"})
 
 
 def test_1290_gene_panel_checks_reference_index_path(tmp_path):
@@ -283,8 +286,8 @@ def test_path_guard_covers_every_repair_path(op, field, value):
 
 def test_repair_paths_cover_every_file():
     assert {(op, item.name) for op, item in _REPAIR_PATHS} == {
-        ("repair/ftdna-bam", "input"), ("repair/ftdna-bam", "output"),
-        ("repair/ftdna-bam", "ref"), ("repair/ftdna-bam", "outdir"),
+        ("reads/repair", "input"), ("reads/repair", "output"),
+        ("reads/repair", "ref"), ("reads/repair", "outdir"),
         ("repair/ftdna-vcf", "input"), ("repair/ftdna-vcf", "output"),
         ("repair/ftdna-vcf", "outdir"),
     }  # fmt: skip
@@ -405,7 +408,7 @@ def test_path_guard_covers_every_typing_path(op, field, value):
     # (an HLA index or STR catalog included) must be inside an allowed folder.
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     allowed = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
-    if op == "typing/target-cnv":
+    if op == "health/target-cnv":
         allowed["bed"] = r"C:\data\targets.bed"
     guard.check(params_from_json(find(op), allowed))
     with pytest.raises(RequestError) as refused:
@@ -415,10 +418,10 @@ def test_path_guard_covers_every_typing_path(op, field, value):
 
 def test_typing_paths_cover_every_file():
     assert {(op, item.name) for op, item in _TYPING_PATHS} == {
-        *((f"typing/{name}", f) for name in ("cyp2d6", "hla", "smn", "str", "target-cnv")
+        *((f"health/{name}", f) for name in ("cyp2d6", "hla", "smn", "repeats", "target-cnv")
           for f in ("input", "ref", "outdir")),
-        ("typing/hla", "hla_index"), ("typing/str", "catalog"),
-        ("typing/target-cnv", "bed"),
+        ("health/hla", "hla_index"), ("health/repeats", "catalog"),
+        ("health/target-cnv", "bed"),
     }  # fmt: skip
 
 
@@ -550,7 +553,7 @@ def test_1477_server_rejects_external_pharmcat_alignment_sidecars(
         (allowed / name).symlink_to(outside)
     except OSError:
         pytest.skip("can't create symlinks here")
-    op = find("vcf/pharmcat")
+    op = find("health/pgx")
     params = params_from_json(
         op,
         {
@@ -581,7 +584,7 @@ def test_every_path_of_every_operation_must_be_inside_an_allowed_folder(
     else:
         guard = PathGuard([_DATA], allow_destructive=True, pathmod=_RecordingFlavour())
         body = {**_base_request(op), **_COMPANIONS.get((op, field), {})}
-        if (op, field) == ("vcf/pharmcat", "alignment_reference"):
+        if (op, field) == ("health/pgx", "alignment_reference"):
             body["alignment"] = _DATA + r"\sample.bam"
         outside_path = (
             "E:/elsewhere/x.vcf.gz"

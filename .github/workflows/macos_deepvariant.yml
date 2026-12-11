@@ -70,37 +70,10 @@ jobs:
       - uses: ./.github/actions/compiler-cache
         with:
           scope: deepvariant-metal
-          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml') }}
+          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml', 'scripts/macos-build/deepvariant.sh', 'scripts/macos-build/common.sh') }}
 
-      - name: Build
-        run: |
-          cmake -S native/deepvariant -B out/build -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/build -j "$(sysctl -n hw.ncpu)"
-          cmake --install out/build --prefix out/prefix
-
-      - name: Test and package
-        run: |
-          binary=out/prefix/bin/wgse-deepvariant
-          otool -L "$binary"
-          if otool -L "$binary" | tail -n +2 | grep -Ev '^\s+(/usr/lib/|/System/Library/)'; then
-            echo "wgse-deepvariant links a non-system library" >&2
-            exit 1
-          fi
-          native/deepvariant/tests/smoke.sh "$PWD/$binary" "$PWD/out/weights" "$PWD/out/smoke"
-          # "wgse-deepvariant 0.1.0 (DeepVariant 1.10.0, build ...)"
-          version=$("$binary" --version | sed -n '1s/^[^ ]* \([^ ]*\) .*/\1/p')
-          test -n "$version"
-          mkdir -p out/packages
-          package="wgse-deepvariant-$version-macos-arm64"
-          mkdir -p "out/stage/$package"
-          cp -R out/prefix/bin out/prefix/share "out/stage/$package/"
-          tar -C out/stage -czf "out/packages/$package.tar.gz" "$package"
-          # Google distributes the models under DeepVariant's BSD-3-Clause licence.
-          weights=wgse-deepvariant-weights-1.10.0-wgs
-          mkdir -p "out/stage/$weights"
-          cp -R out/weights/. "out/stage/$weights/"
-          cp out/prefix/share/licenses/wgse-deepvariant/DeepVariant-LICENSE "out/stage/$weights/LICENSE"
-          tar -C out/stage -czf "out/packages/$weights.tar.gz" "$weights"
+      - name: Build and test
+        run: bash scripts/macos-build/deepvariant.sh "$PWD/out" "$(sysctl -n hw.ncpu)" "$PWD/out/weights"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -112,7 +85,7 @@ jobs:
         with:
           phase: save
           scope: deepvariant-metal
-          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml') }}
+          recipe: ${{ hashFiles('native/deepvariant/**/CMakeLists.txt', '.github/workflows/macos_deepvariant.yml', 'scripts/macos-build/deepvariant.sh', 'scripts/macos-build/common.sh') }}
 
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''

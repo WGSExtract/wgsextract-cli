@@ -1,8 +1,9 @@
 export const isVcf = (path: string) => /\.vcf(?:\.(?:gz|bgz))?$/i.test(path.trim());
+const isDfastaPath = (path: string) => /\.dfna(?:\.(?:gz|bgz))?$/i.test(path.trim());
 
 export function ancestrySource(path: string) {
   const value = path.trim();
-  if (isVcf(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
+  if (isVcf(value) || isDfastaPath(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
   if (/\.(?:(?:txt|csv|tsv|raw)(?:\.gz)?|zip)$/i.test(value)) return "kit";
 }
 
@@ -13,14 +14,14 @@ export function supportsLineage(path: string, line: "y" | "mt") {
 export const lineageOptions = [
   {
     key: "y",
-    op: "lineage/y-haplogroup",
+    op: "lineage/y",
     title: "Paternal line",
     description: "Y-DNA, father to son",
     score: "qc_score",
   },
   {
     key: "mt",
-    op: "lineage/mt-haplogroup",
+    op: "lineage/mt",
     title: "Maternal line",
     description: "mtDNA, mother to children",
     score: "haplogroup_quality",
@@ -60,11 +61,16 @@ export function runFolder(input: string, id: string, prefix = "ancestry") {
   return `${workspace}${separator}${prefix}-${id}`;
 }
 
-export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {
-  const prefix = `ancestry_k${level}_`;
+/** K=7, K=12, or the optional regional view of named regions. */
+export type AncestryView = 7 | 12 | "regions";
+
+export function ancestryRows(metrics: Record<string, unknown>, view: AncestryView) {
+  const prefix = view === "regions" ? "ancestry_regions_" : `ancestry_k${view}_`;
   return Object.entries(metrics)
     .flatMap(([key, value]) => {
-      if (!key.startsWith(prefix) || /_(lower|upper)$/.test(key) || !proportion(value)) return [];
+      // `ancestry_regions_version` names the reference file, not a region.
+      if (!key.startsWith(prefix) || key === `${prefix}version` || /_(lower|upper)$/.test(key) || !proportion(value))
+        return [];
       const lower = metrics[`${key}_lower`],
         upper = metrics[`${key}_upper`];
       return [

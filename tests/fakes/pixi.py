@@ -1,110 +1,27 @@
 """Test stand-ins for pixi."""
 
 import json
+import os
+import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from wgsextract_cli.core import execution_context, pixi_tools
+from tests.fakes.pixi_cli import run_pixi
+from wgsextract_cli.core import execution_context, pixi_lock, pixi_tools
 from wgsextract_cli.core.operation_signals import CancelToken
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.runtime import source_checkout_root
 
-_FAKE_PIXI = """\
-import json, os, shutil, subprocess, sys
-
-state = json.load(open({state!r}))
-sub, rest = sys.argv[1], sys.argv[2:]
-manifest, env, flags, command = None, "default", set(), []
-i = 0
-while i < len(rest):
-    arg = rest[i]
-    if arg == "--manifest-path":
-        manifest, i = rest[i + 1], i + 2
-    elif arg.startswith("--manifest-path="):
-        manifest, i = arg.split("=", 1)[1], i + 1
-    elif arg in ("-e", "--environment"):
-        env, i = rest[i + 1], i + 2
-    elif arg.startswith("--"):
-        flags.add(arg)
-        i += 1
-    else:
-        command = rest[i:]
-        break
-
-
-def norm(path):
-    return os.path.normcase(os.path.abspath(path))
-
-
-def discover():
-    here = os.getcwd()
-    while True:
-        if os.path.isfile(os.path.join(here, "pixi.toml")):
-            return os.path.join(here, "pixi.toml")
-        if os.path.dirname(here) == here:
-            return None
-        here = os.path.dirname(here)
-
-
-manifest = manifest or discover()
-if manifest is None or (
-    state["manifest"] is not None and norm(manifest) != norm(state["manifest"])
-):
-    sys.exit("Error: could not find a pixi workspace")
-if sub == "info":
-    if state["info_stdout"] is not None:
-        print(state["info_stdout"])
-    else:
-        envs = [{{"name": n, "prefix": e["prefix"]}} for n, e in state["envs"].items()]
-        print(json.dumps({{"environments_info": envs}}))
-    sys.exit(0)
-if env not in state["envs"]:
-    sys.exit(f"Error: unknown environment '{{env}}'")
-prefix = state["envs"][env]["prefix"]
-marker = os.path.join(prefix, "conda-meta", "pixi")
-if sub in ("install", "list", "run") and "--no-install" not in flags:
-    os.makedirs(os.path.dirname(marker), exist_ok=True)
-    open(marker, "w").write("{{}}")
-if sub == "clean":
-    # pixi removes the environment; here its install marker is enough.
-    if os.path.isfile(marker):
-        os.remove(marker)
-elif sub == "list":
-    # pixi sizes the app's editable source as "./" from the current directory,
-    # walking all of it; past the limit, stand in for that taking too long.
-    limit = state["list_walk_limit"]
-    if limit is not None and sum(len(f) for _, _, f in os.walk(".")) > limit:
-        sys.exit("pixi list: still sizing ./")
-    if state["list_stdout"] is not None:
-        print(state["list_stdout"])
-        sys.exit(state["list_returncode"])
-    print(json.dumps([{{"name": p}} for p in state["envs"][env]["locked"]]))
-elif sub == "run":
-    if state["run_stdout"] is not None:
-        print(state["run_stdout"])
-        sys.exit(0)
-    # Activated even when missing: --no-install then runs the command with
-    # the host's programs, as pixi does.
-    bins = ["Library/bin", "Scripts", "bin", "."] if os.name == "nt" else ["bin"]
-    bins = bins if os.path.isfile(marker) else []
-    path = os.pathsep.join(
-        [os.path.join(prefix, b) for b in bins] + [os.environ.get("PATH", "")]
-    )
-    exe = shutil.which(command[0], path=path)
-    if exe is None and command[0] == "python" and state["host_python"]:
-        exe = sys.executable  # the host's Python
-    if exe is None:
-        sys.exit(f"pixi: {{command[0]}}: command not found")
-    environ = dict(os.environ, PATH=path, CONDA_PREFIX=prefix, PIXI_ENVIRONMENT_NAME=env)
-    code = subprocess.run([exe, *command[1:]], env=environ).returncode
-    sys.exit(128 - code if code < 0 else code)  # a signal, as a shell reports it
-"""
+_FAKE_PIXI_CLI = Path(__file__).with_name("pixi_cli.py").read_text(encoding="utf-8")
+_read_checkout_sizes = cache(pixi_lock.read_locked_environment_sizes)
 
 # An environment's Python: this interpreter, reporting the environment as its prefix.
 _ENV_PYTHON = """\
@@ -154,7 +71,7 @@ class FakePixi:
         self.exe = python_tool(
             bindir or root / "pixi-bin",
             "pixi",
-            _FAKE_PIXI.format(state=str(self._state)),
+            f"import sys\nsys.argv.insert(1, {str(self._state)!r})\n" + _FAKE_PIXI_CLI,
         )
 
     def _save(self) -> None:
@@ -235,12 +152,136 @@ def gate_pixi_query(
     return reached, release
 
 
-@pytest.fixture
-def fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
-    """Run outside any Pixi environment, with only host programs on PATH."""
+def _make_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
     root = source_checkout_root()
     pixi = FakePixi(tmp_path / "pixi", root / "pixi.toml" if root else None)
     monkeypatch.setenv("PIXI_EXE", str(pixi.exe))
     monkeypatch.setenv("PATH", str(pixi.host_bin))
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
+    return pixi
+
+
+@pytest.fixture
+def fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
+    """Run outside any Pixi environment, with only host programs on PATH."""
+    return _make_fake_pixi(tmp_path, monkeypatch)
+
+
+def _in_process_pixi_probe(
+    state_file: Path, command: Sequence[str], cwd: Path
+) -> subprocess.CompletedProcess[str] | None:
+    """Handle read-only ``pixi run --no-install`` environment probes in-process."""
+    rest = list(command[2:])
+    manifest: str | Path | None = None
+    env = "default"
+    flags: set[str] = set()
+    argv: list[str] = []
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--manifest-path":
+            manifest, i = rest[i + 1], i + 2
+        elif arg.startswith("--manifest-path="):
+            manifest, i = arg.split("=", 1)[1], i + 1
+        elif arg in ("-e", "--environment"):
+            env, i = rest[i + 1], i + 2
+        elif arg.startswith("--"):
+            flags.add(arg)
+            i += 1
+        else:
+            argv = rest[i:]
+            break
+    if "--no-install" not in flags:
+        return None
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    manifest = manifest or next(
+        (p / "pixi.toml" for p in (cwd, *cwd.parents) if (p / "pixi.toml").is_file()),
+        None,
+    )
+    if manifest is None or (
+        state["manifest"] is not None
+        and os.path.normcase(os.path.abspath(cwd / manifest))
+        != os.path.normcase(os.path.abspath(cwd / state["manifest"]))
+    ):
+        return subprocess.CompletedProcess(
+            command, 1, "", "Error: could not find a pixi workspace\n"
+        )
+    if env not in state["envs"]:
+        return subprocess.CompletedProcess(
+            command, 1, "", f"Error: unknown environment '{env}'\n"
+        )
+    if state["run_stdout"] is not None:
+        return subprocess.CompletedProcess(command, 0, state["run_stdout"] + "\n", "")
+    if (
+        len(argv) >= 3
+        and argv[:2] == ["python", "-c"]
+        and "def _probe_environment(" in argv[2]
+    ):
+        prefix = state["envs"][env]["prefix"]
+        marker = Path(prefix, "conda-meta", "pixi")
+        bins = ["Library/bin", "Scripts", "bin", "."] if os.name == "nt" else ["bin"]
+        bins = bins if marker.is_file() else []
+        path = os.pathsep.join(
+            [os.path.join(prefix, b) for b in bins] + [os.environ.get("PATH", "")]
+        )
+        exe = shutil.which("python", path=path)
+        if exe is None and state["host_python"]:
+            exe = sys.executable
+        if exe is None:
+            return subprocess.CompletedProcess(
+                command, 1, "", "pixi: python: command not found\n"
+            )
+        found = (
+            pixi_tools._probe_environment(prefix, argv[3:], os.name == "nt")
+            if marker.is_file()
+            else None
+        )
+        return subprocess.CompletedProcess(
+            command, 0 if found else 1, f"{found or ''}\n", ""
+        )
+    return None
+
+
+@pytest.fixture(name="fake_pixi")
+def fast_fake_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakePixi:
+    """Skip process startup for metadata and read-only probes, leaving install and tool launches real."""
+    pixi = _make_fake_pixi(tmp_path, monkeypatch)
+    capture = pixi_tools.run_captured
+    read_sizes = pixi_lock.read_locked_environment_sizes
+    checkout = source_checkout_root()
+
+    pixi_exe = os.path.normcase(os.path.abspath(pixi.exe))
+
+    def query(
+        command: Sequence[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if (
+            len(command) >= 2
+            and os.path.normcase(os.path.abspath(command[0])) == pixi_exe
+        ):
+            cwd = Path(kwargs["cwd"]) if kwargs.get("cwd") else Path.cwd()
+            if command[1] in {"info", "list"}:
+                kwargs["checkpoint"]()
+                result = run_pixi(pixi._state, command[1:], cwd)
+                kwargs["checkpoint"]()
+                return subprocess.CompletedProcess(
+                    command, result.returncode, result.stdout, result.stderr
+                )
+            if command[1] == "run":
+                kwargs["checkpoint"]()
+                probed = _in_process_pixi_probe(pixi._state, command, cwd)
+                if probed is not None:
+                    kwargs["checkpoint"]()
+                    return probed
+        return capture(command, **kwargs)
+
+    def load_sizes(path: Path) -> dict[tuple[str, str], int]:
+        # Only the shipped lock is immutable. Temporary lockfiles still go
+        # through the real parser on every cache miss.
+        if checkout is not None and path == checkout / "pixi.lock":
+            return _read_checkout_sizes(path)
+        return read_sizes(path)
+
+    monkeypatch.setattr(pixi_tools, "run_captured", query)
+    monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
     return pixi

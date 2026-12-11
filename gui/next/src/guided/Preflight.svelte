@@ -1,60 +1,107 @@
 <script lang="ts">
-  import { estimatedBytes, type Preflight } from "./preflight.svelte.ts";
+  import { estimateParts } from "./estimate-format.ts";
+  import type { Preflight } from "./preflight.svelte.ts";
+  import type { JobsApi } from "../jobs/api.ts";
   import FailureNotice from "../jobs/FailureNotice.svelte";
-  import EstimateSummary from "./EstimateSummary.svelte";
+  import type { SubmissionOrigin } from "../jobs/origin.ts";
   import { message } from "../locale.ts";
+  import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
+  import { downloadTarget } from "../tools/public-data.ts";
+  import type { Params } from "../tools/schema.ts";
+  import EstimateSummary from "./EstimateSummary.svelte";
 
   let {
     check,
     op,
     compact = false,
     part = "all",
-  }: { check: Preflight; op?: string; compact?: boolean; part?: "all" | "summary" | "notices" } = $props();
+    params,
+    origin,
+    api,
+    disabled = false,
+    allowDownloads = true,
+    onApproving,
+    onStarted,
+    onDownloaded,
+  }: {
+    check: Preflight;
+    op?: string;
+    compact?: boolean;
+    part?: "all" | "summary" | "notices";
+    params?: Params;
+    origin?: SubmissionOrigin;
+    api?: JobsApi;
+    disabled?: boolean;
+    allowDownloads?: boolean;
+    onApproving?: () => void;
+    onStarted?: (id: string) => void;
+    onDownloaded?: () => void;
+  } = $props();
   const outcome = $derived(check.current);
   const checked = $derived(outcome?.state === "checked" ? outcome.estimate : undefined);
+  const hasSummary = $derived(
+    outcome?.state === "checking" ||
+      outcome?.state === "unavailable" ||
+      outcome?.state === "rejected" ||
+      (checked !== undefined && estimateParts(checked).length > 0)
+  );
 </script>
 
-{#snippet recheck()}
+{#snippet checkAgain()}
   <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>
-    {message("next.ui.guided.preflight.recheck-estimate")}
+    {message("next.ui.guided.preflight.check-again")}
   </button>
 {/snippet}
 
-{#if part !== "notices"}<div class="preflight" class:compact>
+{#if part !== "notices" && hasSummary}
+  <div class="preflight" class:compact>
     {#if outcome?.state === "checking"}
       <small role="status">{message("next.ui.guided.preflight.checking-local-inputs-and-disk-space")}</small>
     {:else if outcome?.state === "unavailable"}
       <small role="status">{message("next.ui.guided.preflight.offline-estimate-unavailable")}</small>
-      {@render recheck()}
+      {@render checkAgain()}
     {:else if outcome?.state === "rejected"}
       <FailureNotice diagnostic={outcome.error} {op} announce="alert" inline />
-      {@render recheck()}
-    {:else if outcome?.state === "checked"}
-      {@const estimate = outcome.estimate}
-      {#if !compact}<EstimateSummary {check} />{/if}
-      <div class="space-check">
-        {#each estimate.disk ?? [] as disk (disk)}
-          <small title={disk.paths.join("\n")}>
-            {message("next.ui.guided.preflight.capacity", {
-              available: estimatedBytes(disk.available_bytes),
-              needed: estimatedBytes(disk.estimated_bytes),
-            })}
-          </small>
-        {/each}
-        {#if compact && !estimate.disk?.length}<small>
-            {message("next.ui.guided.preflight.disk-space-available-unknown")}
-          </small>{/if}
-        {@render recheck()}
-      </div>
+      {@render checkAgain()}
+    {:else if checked}
+      <EstimateSummary estimate={checked} />
     {/if}
-  </div>{/if}
+  </div>
+{/if}
 {#if part !== "summary" && checked && (checked.diagnostics.length || !checked.ready)}
   <div class="preflight-notices" class:separate={part === "notices"}>
     {#if checked.diagnostics.length}
       <ul aria-label={message("next.context.checkResults")}>
         {#each checked.diagnostics as item (item)}
+          {@const target = allowDownloads ? downloadTarget(item) : undefined}
           <li>
-            <FailureNotice diagnostic={item} {op} inline kind={item.severity === "warning" ? "info" : "failed"} />
+            <FailureNotice
+              diagnostic={item}
+              {op}
+              inline
+              kind={item.severity === "warning" ? "info" : "failed"}
+              actions={target ? downloadAction : undefined}
+            />
+            {#snippet downloadAction()}
+              {#if target}
+                <PublicDataPrompt
+                  {target}
+                  {params}
+                  {origin}
+                  {api}
+                  {disabled}
+                  diagnostics={checked.diagnostics}
+                  primary={item.severity !== "warning"}
+                  {onApproving}
+                  {onStarted}
+                  onInteractionChange={check.downloadInteractionChanged}
+                  onDownloaded={() => {
+                    check.recheck();
+                    onDownloaded?.();
+                  }}
+                />
+              {/if}
+            {/snippet}
           </li>
         {/each}
       </ul>
@@ -71,17 +118,6 @@
     gap: 4px;
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  .space-check {
-    display: grid;
-    justify-items: start;
-    gap: 4px;
-  }
-  .compact .space-check {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
   }
   ul {
     list-style: none;

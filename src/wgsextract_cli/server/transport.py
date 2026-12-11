@@ -9,6 +9,19 @@ from typing import Annotated, Literal, TypedDict
 from wgsextract_cli.core.certification import CertificationLabel
 from wgsextract_cli.core.output_schema import Constraints
 
+from .download_transport import (
+    DownloadRerun as DownloadRerun,
+)
+from .download_transport import (
+    OfflineRerun as OfflineRerun,
+)
+from .download_transport import (
+    PublicDownloadTarget as PublicDownloadTarget,
+)
+from .download_transport import (
+    ReferenceDownload as ReferenceDownload,
+)
+
 Kind = Literal["query", "job"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
 Timestamp = Annotated[str, Constraints(format="date-time")]
@@ -21,21 +34,23 @@ class ErrorDetail(TypedDict):
     message: str
 
 
-class Error(TypedDict):
+class ErrorRequired(TypedDict):
     error: ErrorDetail
 
 
-class OfflineRerun(TypedDict):
-    kind: Literal["offline"]
+class OnlineOnlyDisclosure(TypedDict):
+    """The online-only files a 409 ``file_online_only`` or
+    ``reference_unconfirmed`` names, the folders or manifests that left a
+    reference FASTA unconfirmed, and the digest to send back as
+    ``online_only_digest`` to approve exactly them."""
 
-
-class DownloadRerun(TypedDict):
-    kind: Literal["public-download"]
-    plan: str
-    origins: list[str]
     files: list[str]
-    folders: list[str]
-    download_bytes: int | None
+    references: list[str]
+    digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+
+
+class Error(ErrorRequired, total=False):
+    online_only: OnlineOnlyDisclosure
 
 
 class Capabilities(TypedDict):
@@ -53,8 +68,8 @@ class DiagnosticRequired(TypedDict):
 
 
 ReadinessRepair = Literal[
-    "bam/index",
-    "bam/sort",
+    "reads/index",
+    "reads/sort",
     "vcf/index",
     "vcf/bgzf",
     "vcf/sort",
@@ -77,6 +92,7 @@ class RepairHint(RepairTarget, total=False):
 class Diagnostic(DiagnosticRequired, total=False):
     repair_op: ReadinessRepair
     repair: RepairHint
+    download: PublicDownloadTarget
     path: str
     tool: str
     environment: str
@@ -120,6 +136,12 @@ class EstimateRequired(TypedDict):
 
 class Estimate(EstimateRequired, total=False):
     removal_targets: list[str]
+    # Present only for microarray when its saved CombinedKit output is known.
+    retains_combined_kit: bool
+    # Approves exactly the online-only files this check named (#2375) and
+    # the unconfirmed references in online_only_references (#2411).
+    online_only_digest: Annotated[str, Constraints(pattern="^[a-f0-9]{64}$")]
+    online_only_references: list[str]
 
 
 class Health(TypedDict):
@@ -127,7 +149,7 @@ class Health(TypedDict):
     version: str
 
 
-GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]
 
 
 class LibraryFileRequired(TypedDict):
@@ -135,16 +157,17 @@ class LibraryFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    status: Literal["ready", "needs_fix"]
+    status: Literal["ready", "needs_fix", "online_only"]
 
 
 class LibraryReadiness(TypedDict, total=False):
     repairs: list[RepairHint]
-    index: Literal["present", "missing"]
+    index: Literal["present", "missing", "stale"]
     index_blocker: str
     variant_problem: str
     variant_check_pending: bool
     plain_vcf: bool
+    fastq_uncompressed: bool
     quick_compress: bool
     quick_sort: bool
     possible_source_names: list[str]
@@ -238,6 +261,36 @@ class LibraryFile(LibraryFileRequired, total=False):
     job: str
     active_job: str
     compressed_copy_id: str
+    origin: Literal["lab", "generated"]
+    primary: bool
+
+
+AvatarMediaType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/heic",
+    "image/heif",
+]
+
+
+class LibraryAvatar(TypedDict):
+    path: str
+    mtime: int
+    media_type: AvatarMediaType
+    etag: str
+    removable: bool
+
+
+class LibraryAvatarUpdate(TypedDict):
+    avatar: LibraryAvatar
+
+
+class LibraryAvatarRemoval(TypedDict):
+    removed: bool
+    avatar: LibraryAvatar | None
 
 
 class LibraryPersonRequired(TypedDict):
@@ -249,9 +302,12 @@ class LibraryPersonRequired(TypedDict):
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
     relationship: str
+    first_tested: str
     folder: str
     location: str
     sex_evidence: LibrarySex
+    avatar: LibraryAvatar
+    catalog_unreadable: bool
 
 
 class Library(TypedDict):
@@ -280,11 +336,13 @@ class BrowseEntryRequired(TypedDict):
     root: str
     path: str
     name: str
-    kind: GenomeKind | Literal["directory"]
+    kind: GenomeKind | Literal["directory", "file"]
 
 
 class BrowseEntry(BrowseEntryRequired, total=False):
+    size_bytes: int
     file_version: LibraryVersion
+    online_only: bool
 
 
 class LibraryBrowse(TypedDict):
@@ -331,6 +389,19 @@ class LibraryRevision(TypedDict):
     version: LibraryVersion
 
 
+class LibraryPersonCreateRequired(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryPersonCreate(LibraryPersonCreateRequired, total=False):
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+
+
+class LibraryPersonCreated(LibraryRevision):
+    person_id: str
+
+
 class LibraryPersonUpdateRequired(LibraryRevision):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
     note: Annotated[str, Constraints(pattern="^.{0,500}$")]
@@ -338,14 +409,75 @@ class LibraryPersonUpdateRequired(LibraryRevision):
 
 class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
     relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+    first_tested: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
 class LibraryConfirmation(LibraryRevision):
     confirmed: Literal[True]
 
 
+class LibraryPersonRemove(LibraryConfirmation, total=False):
+    delete_outputs: bool
+    delete_file_ids: Annotated[
+        list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)
+    ]
+
+
+class LibraryPersonRemoved(LibraryRevision, total=False):
+    deleted: list[str]
+
+
+class LibraryRemovableFile(TypedDict):
+    id: LibraryVersion
+    name: str
+    path: str
+    size_bytes: int
+    indexes: list[str]
+
+
+class LibraryRemovableOutputs(TypedDict):
+    version: LibraryVersion
+    destructive_allowed: bool
+    files: list[LibraryRemovableFile]
+
+
+class LibraryPrimaryUpdateRequired(LibraryRevision):
+    file_id: LibraryVersion
+
+
+class LibraryPrimaryUpdate(LibraryPrimaryUpdateRequired, total=False):
+    mate_file_id: LibraryVersion
+
+
+class LibraryFileOriginUpdate(LibraryRevision):
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+    origin: Literal["lab", "generated"]
+
+
 class LibraryVisibility(LibraryConfirmation):
     listed: bool
+
+
+class LibraryBatchVisibility(LibraryConfirmation):
+    listed: bool
+    file_ids: Annotated[list[LibraryVersion], Constraints(minItems=1, uniqueItems=True)]
+
+
+class LibraryOriginUpdate(LibraryRevision):
+    origin: Literal["lab", "generated"]
+
+
+class LibraryFileMoveRequired(LibraryRevision):
+    pass
+
+
+class LibraryFileMove(LibraryFileMoveRequired, total=False):
+    person_id: str
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+
+
+class LibraryFileMoved(LibraryRevision):
+    person_id: str
 
 
 class Index(TypedDict):
@@ -472,11 +604,6 @@ class JobDetailRequired(JobRequired):
     supports_step_resume: bool
     output_count: int
     warning_count: int
-
-
-class ReferenceDownload(TypedDict):
-    code: str
-    library: str
 
 
 class JobInputs(TypedDict):

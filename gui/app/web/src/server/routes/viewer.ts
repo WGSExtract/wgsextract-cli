@@ -5,14 +5,16 @@ import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { requireNetworkChoice } from "../network-settings.js";
 import { appSupportDirectory } from "../paths.js";
-import { pickPath } from "../path-picker.js";
+import { browserPicker, pickPath } from "../path-picker.js";
 import { RemoteViewer } from "../remote-viewer.js";
 import { RemoteViewerConnection } from "../remote-viewer-connection.js";
+import { isLocalDesktopRequest } from "../request-guard.js";
 import { optionalString, requiredString } from "../request-bodies.js";
 import { requireViewerLoopback, ViewerFiles } from "../viewer-files.js";
 import { openContextViewer } from "../viewer-context.js";
 import { lookupViewerRsid } from "../viewer-rsids.js";
 import { checkLibraryTracks, openLibraryViewer, viewerLibraries } from "../viewer-session.js";
+import { browserPathOptions, selectedBrowsePath, typedPickerPath } from "./browser-path-picker.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute, readBody } from "./json.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -96,6 +98,15 @@ export function viewerRoutes(context: RequestHandlerContext) {
             requireRemoteViewer();
             requireViewerLoopback(request);
             const body = await readBody(request, context);
+            const options = browserPathOptions(context, request);
+            const title = requiredString(body, "title");
+            // Importing credentials must stay local, including when the client browses before importing.
+            if (!isLocalDesktopRequest(request)) throw new HttpError(403, "Viewer import is only available on this computer.");
+            const picker = browserPicker(options);
+            if (body.selection === undefined && picker) {
+                json(response, { picker });
+                return;
+            }
             const owner = requiredString(body, "requestID");
             const generation = remoteViewer.beginImport(owner);
             const close = () => {
@@ -104,12 +115,21 @@ export function viewerRoutes(context: RequestHandlerContext) {
             response.once("close", close);
             try {
                 if (response.destroyed) throw new HttpError(409, "remoteConnectionChanged");
-                const picked = await pickPath({ kind: "file", title: requiredString(body, "title"), nativePicker: context.nativePicker });
-                if (picked.cancelled) {
+                const picked = body.selection === undefined ? await pickPath({ kind: "file", title, ...options }) : undefined;
+                if (picked && "picker" in picked) {
+                    json(response, picked);
+                    return;
+                }
+                const file = picked && !picked.cancelled ? picked.path
+                    : picker === "browse" && body.selection !== undefined ? await selectedBrowsePath(context, body.selection, "file")
+                    : picker === "manual" && body.selection !== undefined ? await typedPickerPath(requiredString(body, "selection"), "file")
+                    : undefined;
+                if (!file) {
                     json(response, await remoteViewer.connection.status());
                     return;
                 }
-                const status = await remoteViewer.connection.import(picked.path, generation);
+                if (!picked && path.extname(file).toLowerCase() !== ".toml") throw new HttpError(400, "remoteConfigurationInvalid");
+                const status = await remoteViewer.connection.import(file, generation);
                 json(response, status);
             } finally {
                 response.off("close", close);

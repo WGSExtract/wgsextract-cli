@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, webkit } from "playwright";
+import { slugFor } from "./browser.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -31,7 +32,7 @@ try {
     new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort()
   );
   const shot = (name) => page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
-  const go = (hash) => page.goto(new URL(hash, url).href);
+  const go = (route) => page.goto(new URL(route.replace(/^\/+/, ""), url).href);
 
   async function request(path, data) {
     const result = await page.evaluate(
@@ -51,13 +52,13 @@ try {
     return result.body;
   }
 
-  await go("#library");
+  await go("");
   const offline = page.getByRole("button", { name: "Stay offline" });
   await Promise.race([offline.waitFor(), page.getByRole("heading", { name: "Library", exact: true }).waitFor()]);
   if (await offline.isVisible()) {
     await offline.click();
     await offline.waitFor({ state: "hidden" });
-    await go("#library");
+    await go("");
   }
   const fileRow = page.getByRole("row").filter({ hasText: "reginald-mcdonald.GRCh38.30x.cram" });
   await fileRow.waitFor();
@@ -67,7 +68,7 @@ try {
   assert.ok(source?.location);
   const params = { input: source.location, ref: resolve(values.ref) };
   const caveat = page.getByText("Average depth does not guarantee usable calls at the selected markers.");
-  await go("#dna-test");
+  await go("dna-test");
   await caveat.waitFor();
 
   async function coverageJob(operation, options) {
@@ -76,7 +77,7 @@ try {
     while (Date.now() < deadline) {
       const job = await request(`/api/next/jobs/${id}`);
       if (job.status === "succeeded") {
-        await go(`#jobs/${id}`);
+        await go(`jobs/${id}`);
         return;
       }
       assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
@@ -87,19 +88,19 @@ try {
 
   await coverageJob("coverage-sample", { region: "chr1:101-200", table_format: "tsv" });
   const result = page.getByRole("region", { name: "Coverage result" });
-  await result.getByText("Region: chr1:101-200 · Sampled").waitFor();
-  await result.getByRole("cell", { name: "≈ 100%" }).waitFor();
+  await result.getByText("Region: chr1:101-200 · Sampled").waitFor(); // locator-guard: dynamic — composed fixture region and coverage status
+  await result.getByRole("cell", { name: "≈ 100%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
   await shot("sampled-job-result");
 
   await coverageJob("calculate-coverage", { with_bins: true, table_format: "tsv" });
-  await result.getByText("Whole file · Measured").waitFor();
+  await result.getByText("Whole file · Measured").waitFor(); // locator-guard: dynamic — assembled from fixture values and UI strings
   await result.getByText("Reference N gaps not excluded", { exact: true }).first().waitFor();
-  await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor();
-  await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor();
+  await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
+  await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("exact-job-result");
 
-  await go(`#person/${person.id}`);
+  await go(`people/${slugFor(person.id)}`);
   await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
@@ -110,14 +111,14 @@ try {
   await coverage.locator("summary").filter({ hasText: "Chromosome coverage" }).click();
   const table = coverage.getByRole("table", { name: "Chromosome coverage" });
   await table.getByRole("rowheader", { name: "chr1", exact: true }).waitFor();
-  assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0);
+  assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0); // locator-guard: dynamic — fixture result value
   await shot("person-table");
 
-  await go("#library");
-  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor();
+  await go("");
+  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
   await shot("library-measured");
 
-  await go(`#dna-test/${person.id}`);
+  await go(`dna-test/${slugFor(person.id)}`);
   await caveat.waitFor();
   await shot("dna-test-measured");
   console.log(`Installed coverage checks passed in ${values.browser}.`);

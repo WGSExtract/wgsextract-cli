@@ -1,12 +1,15 @@
 import os
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
+from tests.home_isolation import state_directory_setting
 from wgsextract_cli.commands._extract_helpers import cleanup_files, derive_output_path
 from wgsextract_cli.core import config, paths, tool_commands
 from wgsextract_cli.core.alignment import samtools_commands as samtools_commands
@@ -27,6 +30,13 @@ from wgsextract_cli.core.utils import (
     run_command,
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, verify_paths_exist
+
+
+def test_is_cloud_offline_treats_unavailable_windows_attributes_as_clear() -> None:
+    info = cast(
+        os.stat_result, SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=None)
+    )
+    assert not paths.is_cloud_offline(info)
 
 
 def test_1682_sqlite_unc_uri_puts_the_share_in_the_path() -> None:
@@ -139,6 +149,18 @@ def test_samtools_pathlike_commands_and_alternate_index(
     ]
 
 
+def test_samtools_index_positional_output_works_with_samtools_1_10(
+    tmp_path: Path,
+) -> None:
+    bam = FilePath(tmp_path / "sample.bam")
+    index = FilePath(tmp_path / "staged.bai")
+    cmd = samtools_commands.get_sam_index_cmd(
+        bam, "2", index=index, prefer_sambamba=False
+    )
+    # contract: samtools 1.10 accepts a positional output, not index -o.
+    assert cmd == ["samtools", "index", "-@", "2", os.fspath(bam), os.fspath(index)]
+
+
 @pytest.mark.parametrize("link", ["hardlink", "symlink"])
 def test_output_guard_rejects_aliases(tmp_path: Path, link: str) -> None:
     source = tmp_path / "sample.bam"
@@ -220,11 +242,14 @@ def test_expansion_preserves_command_syntax_and_empty_settings() -> None:
     assert expand_path("~/reference") == str(Path.home() / "reference")
 
 
-def test_unresolved_config_home_does_not_block_cli_startup() -> None:
+def test_unresolved_config_home_does_not_block_cli_startup(tmp_path: Path) -> None:
     missing = "~wgsextract-no-such-user-101/reference"
     settings_file = config.get_config_path()
     settings_file.parent.mkdir(parents=True, exist_ok=True)
-    settings_file.write_text(f'reference_library = "{missing}"\n', encoding="utf-8")
+    settings_file.write_text(
+        state_directory_setting(tmp_path) + f'reference_library = "{missing}"\n',
+        encoding="utf-8",
+    )
     result = run_command(
         [sys.executable, "-m", "wgsextract_cli.main", "config"],
         capture_output=True,

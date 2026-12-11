@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import sys
 import threading
@@ -29,7 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request
 
-from wgsextract_cli.core.cancellable_http import cancellable_http
+from wgsextract_cli.core.cancellable_http import RedirectRefused, cancellable_http
 from wgsextract_cli.core.cancellable_http import open_http as urlopen
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -43,11 +44,15 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.pinned_folder import open_staged
 from wgsextract_cli.core.stop import wait_for_futures
 
 CONNECTIONS = 8
 SEGMENTED_MIN_SIZE = 1024**3
 SEGMENT_SIZE = 256 * 1024**2
+# Names a resumable download's staged files in refusals.
+PARTIAL_LABEL = "download partial file"
 ATTEMPTS = 5
 TIMEOUT_SECONDS = 60
 USER_AGENT = (
@@ -83,8 +88,10 @@ def _backoff(attempt: int) -> float:
 
 
 def _transient(error: Exception) -> bool:
-    """A failure worth retrying the piece for: a dropped or refused connection,
-    or a server that is busy (429, 5xx), not one that refuses the file (4xx)."""
+    """Retry dropped or refused connections and busy servers (429, 5xx),
+    but not redirect policy refusals or permanent HTTP errors."""
+    if isinstance(error, RedirectRefused):
+        return False
     if isinstance(error, HTTPError):
         return retryable_http_status(error.code)
     return isinstance(error, (*_RESUMABLE, URLError))
@@ -252,7 +259,7 @@ def _load_state(
     path: str, url_digest: str, expected: Revision | None = None
 ) -> tuple[Revision, dict[str, int]] | None:
     try:
-        with open(path, encoding="utf-8") as f:
+        with reference_read(path), open(path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError, RecursionError):
         return None
@@ -327,7 +334,8 @@ def download_segmented(
         # A sparse segmented partial must never look like a single download.
         Path(partial + ".source").unlink(missing_ok=True)
         Path(state_path).unlink(missing_ok=True)
-        with open(partial, "wb") as f:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        with open_staged(partial, flags, "wb", label=PARTIAL_LABEL) as f:
             f.truncate(size)
         received = {str(start): 0 for start in starts}
     else:
@@ -339,11 +347,10 @@ def download_segmented(
         with lock:
             snapshot = dict(received)
         tmp = state_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(
-                {"url_sha256": url_digest, **remote.to_json(), "received": snapshot},
-                f,
-            )
+        state = {"url_sha256": url_digest, **remote.to_json(), "received": snapshot}
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        with open_staged(tmp, flags, "wb", label=PARTIAL_LABEL) as f:
+            f.write(json.dumps(state).encode())
         Path(tmp).replace(state_path)
 
     def fetch(start: int) -> None:
@@ -376,7 +383,12 @@ def download_segmented(
                         raise RangesUnsupported(location)
                     if range_start(response.headers.get("Content-Range")) != pos:
                         raise RemoteChanged(location)
-                    with open(partial, "r+b") as f:
+                    with (
+                        reference_read(partial),
+                        open_staged(
+                            partial, os.O_RDWR, "r+b", label=PARTIAL_LABEL
+                        ) as f,
+                    ):
                         f.seek(pos)
                         while pos < end:
                             if stop.is_set():

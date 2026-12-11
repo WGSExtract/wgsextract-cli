@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.fake_tool_launchers import python_tool
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from wgsextract_cli.core import runtime, windows_arm64
 from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.managed_binaries import MANAGED_BINARIES, managed_binary
@@ -212,20 +212,20 @@ def test_needs_names_a_tool_an_option_asks_for(host, multiqc_env, capsys):
 def test_needs_leaves_a_tool_the_user_installs_to_them(host, capsys):
     """Dorado's licence must be accepted, which ref needs never does for the
     user: the app asks the user to install it (the Tools page asks first)."""
-    (item,) = _needs(capsys, "basecall", "--input", "pod5")
+    (item,) = _needs(capsys, "reads", "basecall", "--input", "pod5")
 
     assert item["name"] == "dorado" and item["installArguments"] is None
 
 
 _PLINK2_CHECK = (
-    "score", "pgs", "--build", "GRCh38", "--pgs-id", "PGS000001",
+    "health", "pgs", "--build", "GRCh38", "--pgs-id", "PGS000001",
     "--plink2-check", "--input", "x.vcf.gz",
 )  # fmt: skip
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows downloads plink2")
 def test_plink2_installs_from_its_own_environment(host, fake_pixi, capsys):
-    """score pgs --plink2-check offers plink2's Pixi environment (Linux, macOS)."""
+    """health pgs --plink2-check offers plink2's Pixi environment (Linux, macOS)."""
     fake_pixi.env("plink2", locked=("plink2",), installed=False)
 
     row = _row(_json(capsys, "deps", "list")[1], "plink2")
@@ -362,7 +362,7 @@ def test_needs_matches_a_caller_whatever_its_case(host, fake_pixi, capsys):
     fake_pixi.env("expansionhunter", locked=("expansionhunter",), installed=False)
 
     missing = _needs(
-        capsys, "typing", "str", "--caller", "expansionhunter", "--input", "x.bam"
+        capsys, "health", "repeats", "--caller", "expansionhunter", "--input", "x.bam"
     )
 
     assert [item["name"] for item in missing] == ["ExpansionHunter"]
@@ -405,16 +405,18 @@ def test_needs_whatshap_when_no_phaser_is_installed(host, fake_pixi, capsys):
 def test_needs_pharmcats_own_environment(host, fake_pixi, capsys):
     fake_pixi.env("pharmcat", locked=("pandas",), installed=False)
 
-    missing = _needs(capsys, "vcf", "pharmcat", "--vcf-input", "x.vcf.gz")
+    missing = _needs(capsys, "health", "pgx", "--vcf-input", "x.vcf.gz")
 
     (item,) = [item for item in missing if item["name"] == "pharmcat_python"]
     assert item["installArguments"] == ["deps", "install", "pharmcat_python"]
 
 
 def test_needs_trusts_an_executable_the_user_named(host, capsys):
-    """basecall --dorado-path is checked by basecall itself."""
-    named = _needs(capsys, "basecall", "--dorado-path", "dorado", "--input", "pod5")
-    unnamed = _needs(capsys, "basecall", "--input", "pod5")
+    """reads basecall --dorado-path is checked by basecall itself."""
+    named = _needs(
+        capsys, "reads", "basecall", "--dorado-path", "dorado", "--input", "pod5"
+    )
+    unnamed = _needs(capsys, "reads", "basecall", "--input", "pod5")
 
     assert "dorado" not in [item["name"] for item in named]
     assert "dorado" in [item["name"] for item in unnamed]

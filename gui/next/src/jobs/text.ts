@@ -138,9 +138,6 @@ export const jobsText = {
   },
   queuePosition: (position: number) => message("next.jobs.queuePosition", { position }),
   queueEta: (time: string) => message("next.jobs.queueEta", { time }),
-  get etaUnknown() {
-    return message("next.jobs.etaUnknown");
-  },
   get alternate() {
     return message("next.jobs.alternate");
   },
@@ -263,6 +260,9 @@ export const jobsText = {
   },
   get downloadFolders() {
     return message("next.jobs.downloadFolders");
+  },
+  get downloadLicence() {
+    return message("next.jobs.downloadLicence");
   },
   downloadFiles: (count: number) => message("next.jobs.downloadFiles", { count }),
   get downloadBlocked() {

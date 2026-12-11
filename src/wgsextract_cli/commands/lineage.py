@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.lineage import MtHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.cli.registration.lineage import register as register
 from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
@@ -21,10 +21,11 @@ from wgsextract_cli.core.genotype_qc import MTDNA, warn_low_depth
 from wgsextract_cli.core.haplogrep_trees import (
     DEFAULT_TREE,
     ensure_tree,
+    reference_library_for,
     write_config,
 )
 from wgsextract_cli.core.paths import absolute_path, java_local_path
-from wgsextract_cli.core.ref_library.assets import resolve_reference_library
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.ref_library.mitochondrial import (
     CHM13_CHRM,
     CHM13_CHRM_MD5,
@@ -67,6 +68,7 @@ from ._lineage.chm13 import (
     map_to_rcrs,
     site_depths,
 )
+from ._lineage.dfasta_mt import dfasta_mt_vcf
 from ._lineage.ydna import (
     extract_vcf_chromosome,
     resolve_lineage_tool,
@@ -162,21 +164,23 @@ def _require_one_sample(header: str) -> None:
         )
 
 
-def _reference_library(ref: Path | None) -> str:
-    return resolve_reference_library(ref if ref is not None and ref.is_dir() else None)
-
-
-def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -> None:
-    """``lineage mt-haplogroup``; ``tree_links`` prints a tree link (CLI only)."""
+def run_mt_haplogroup(params: LineageMtParams, *, tree_links: bool = False) -> None:
+    """``lineage mt``; ``tree_links`` prints a tree link (CLI only)."""
     input_file = str(params.input)
     outdir_arg = str(params.outdir) if params.outdir else None
     verify_paths_exist({"--input": input_file})
     input_lower = input_file.lower()
     is_alignment = input_lower.endswith((".bam", ".cram"))
-    if not is_alignment and not is_vcf_path(input_file, bcf=False):
-        raise WGSExtractError("--input must be a BAM, CRAM or VCF file.")
-    if is_alignment and params.sample is not None:
+    is_dfasta = is_dfasta_path(input_file)
+    if not is_alignment and not is_dfasta and not is_vcf_path(input_file, bcf=False):
+        raise WGSExtractError("--input must be a BAM, CRAM, VCF, or dFASTA file.")
+    if (is_alignment or is_dfasta) and params.sample is not None:
         raise WGSExtractError("--sample requires VCF input.")
+    if is_dfasta and params.contamination:
+        raise WGSExtractError(
+            "--contamination needs heteroplasmy levels (FORMAT/AF) from a BAM, CRAM, "
+            "or heteroplasmy VCF; a diploid consensus FASTA does not store allele fractions."
+        )
 
     logging.info("Running mtDNA haplogroup analysis...")
 
@@ -191,7 +195,7 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
             _haplocheck_path(params.haplocheck_path), "haplocheck.jar"
         )
         tools.append("haplocheck")
-    if is_alignment:
+    if is_alignment or is_dfasta:
         tools.append("samtools")
     verify_dependencies(["bcftools"] + (["samtools"] if "samtools" in tools else []))
     log_dependency_info(tools)
@@ -297,6 +301,10 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
                         )
                     ).name
             input_file = temp_vcf
+        elif is_dfasta:
+            input_file, mapped = dfasta_mt_vcf(
+                input_file, params.ref, Path(tmp), temp_vcf
+            )
         else:
             # Filter VCF to chrM to avoid Haplogrep errors on large VCFs
             from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
@@ -322,7 +330,9 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
                 _require_heteroplasmy_levels(temp_vcf)
                 contamination_vcf = temp_vcf
 
-        tree = ensure_tree(params.tree or DEFAULT_TREE, _reference_library(params.ref))
+        tree = ensure_tree(
+            params.tree or DEFAULT_TREE, reference_library_for(params.ref)
+        )
         # Haplogrep 3 reads its configuration from its working directory.
         write_config(tree, Path(tmp))
         logging.info(LOG_MESSAGES["running_haplogrep"].format(input=input_file))
@@ -369,12 +379,12 @@ def run_mt_haplogroup(params: MtHaplogroupParams, *, tree_links: bool = False) -
         current_result().add_output(path, role)
 
 
-cmd_mtdna = cli_handler(MtHaplogroupParams, run_mt_haplogroup, tree_links="tree_links")
+cmd_mtdna = cli_handler(LineageMtParams, run_mt_haplogroup, tree_links="tree_links")
 
 
 def _call_heteroplasmies(
     haplocheck_cmd: list[str],
-    params: MtHaplogroupParams,
+    params: LineageMtParams,
     alignment: str,
     fasta: str,
     chr_m: str,
@@ -500,7 +510,7 @@ def _require_rcrs(
 
 
 def alignment_mito_problem(alignment: str, ref: str | None) -> str | None:
-    """Why ``lineage mt-haplogroup`` would refuse this BAM/CRAM's chrM, or None
+    """Why ``lineage mt`` would refuse this BAM/CRAM's chrM, or None
     (also when that can't be told here: the command reports it then)."""
     try:
         lib = ReferenceLibrary(
@@ -589,7 +599,7 @@ def _mito_check(
         "Haplogrep classifies, so the haplogroup would be wrong. Use an "
         "alignment or VCF made against a reference whose chrM is the rCRS "
         "(hg38, hs37d5, or CHM13v2.0's rCRS analysis set), or CHM13v2.0's own "
-        "chrM; `wgsextract realign` re-maps a BAM or CRAM.",
+        "chrM; `wgsextract reads realign` re-maps a BAM or CRAM.",
         origin,
     )
 

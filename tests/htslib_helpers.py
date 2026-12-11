@@ -37,6 +37,17 @@ def bgzip_index(plain_vcf: str | Path, out: str | Path | None = None) -> str:
     return out
 
 
+def write_build_vcf(path: Path, build: str = "GRCh38") -> Path:
+    length = 248956422 if build == "GRCh38" else 249250621
+    path.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=1,length={length},assembly={build}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def write_fasta(
     path: Path, seqs: Mapping[str, str], *, assembly: str | None = None
 ) -> Path:
@@ -112,7 +123,8 @@ def reference_for_vcf(path: Path, vcf: str | Path, *resources: str | Path) -> Pa
                 chrom, pos, _, ref, *_ = line.split("\t")
                 chrom = match_chromosome_name(chrom, lengths) or chrom
                 for offset, base in enumerate(ref):
-                    edits[chrom][int(pos) - 1 + offset] = base
+                    if base != "A":
+                        edits[chrom][int(pos) - 1 + offset] = base
     bgzip = get_tool_path("bgzip")
     samtools = get_tool_path("samtools")
     assert bgzip is not None and samtools is not None
@@ -234,8 +246,39 @@ def snp_sample(
     bam = sam_to_bam(lines, work / "s.bam")
     cram = str(work / "s.cram")
     samtools = get_tool_path("samtools")
-    run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
-    run_command([samtools, "index", cram])
+    assert samtools is not None
+    if not cacheable_tool(samtools):
+        run_command([samtools, "view", "-C", "-T", str(fasta), "-o", cram, bam])
+        run_command([samtools, "index", cram])
+    else:
+        fasta_path = fasta.resolve()
+        fasta_digest = hashlib.sha256(fasta.read_bytes()).digest()
+        key = (
+            Path(bam).read_bytes()
+            + b"\0"
+            + str(fasta_path).encode()
+            + b"\0"
+            + fasta_digest
+        )
+
+        def build_cram(root: Path) -> None:
+            run_command(
+                [
+                    samtools,
+                    "view",
+                    "-C",
+                    "-T",
+                    str(fasta),
+                    "-o",
+                    str(root / "s.cram"),
+                    bam,
+                ]
+            )
+            run_command([samtools, "index", str(root / "s.cram")])
+
+        prepared = prepared_files(key, samtools, ("s.cram", "s.cram.crai"), build_cram)
+        copy_prepared(prepared / "s.cram", Path(cram))
+        copy_prepared(prepared / "s.cram.crai", Path(cram + ".crai"))
     return Namespace(ref=str(fasta), bam=bam, cram=cram, calls=calls)
 
 

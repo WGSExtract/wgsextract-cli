@@ -16,6 +16,8 @@ import pytest
 from scripts.ci_impact_fetch import fetch
 from scripts.ci_impact_observations import SCHEMA
 
+CI_POLICY = True
+
 
 @pytest.mark.parametrize(
     "newest",

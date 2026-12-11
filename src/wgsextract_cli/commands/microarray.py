@@ -4,7 +4,6 @@ import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -61,22 +60,24 @@ from wgsextract_cli.core.microarray.targets import (
 )
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
-    _resolve_templates_roots,
     get_template_format,
 )
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw.dfasta_targets import (
+    dfasta_contig_lengths,
+    dfasta_temp_gvcf_in_scratch,
+    extract_dfasta_target_vcf,
+    prepare_dfasta_microarray_params,
+    resolve_dfasta_library_args,
+)
+from wgsextract_cli.core.raw.reader import is_dfasta_file
 from wgsextract_cli.core.ref_library.assets import input_stem
+from wgsextract_cli.core.ref_library.resolver import LibraryRoots
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import FileRecord, current_result
 from wgsextract_cli.core.sample_ploidy import ploidy_args, sex_samples_args
-from wgsextract_cli.core.table_writer import (
-    Column,
-    check_format,
-    provenance,
-    table_path,
-    write_table,
-)
+from wgsextract_cli.core.table_writer import check_format, provenance, table_path
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -102,7 +103,9 @@ from ._microarray.outputs import (
     _convert_microarray_outputs,
     _liftover_chain_for,
 )
+from ._microarray.outputs import _export_genotypes as _export_genotypes
 from ._microarray.outputs import _template_search_roots as _template_search_roots
+from ._microarray.outputs import target_root as _microarray_target_root
 from ._microarray.vcf import (
     _alignment_chromosomes,
     _prepare_microarray_vcf,
@@ -116,14 +119,31 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     """Where the genome-wide target is built: beside a FASTA kept outside the
     library when chip templates are found from there (the target is built from
     those), else in the library."""
-    if lib.beside_fasta and lib.root:
-        library = absolute_path(lib.root)
-        if any(
-            not absolute_path(t).is_relative_to(library)
-            for t in _resolve_templates_roots(lib.beside_fasta)
-        ):
-            return lib.beside_fasta
-    return lib.root
+    return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
+
+
+def _aadr_panels(formats: str) -> list[str]:
+    return [panel for key in formats.split(",") if (panel := aadr_panel(key))]
+
+
+def _legacy_calls_in_scratch(aadr_panels: list[str]) -> bool:
+    return bool(aadr_panels)
+
+
+def _supports_aadr_2m(build: str) -> bool:
+    return is_hg37_build(build) or is_hg38_build(build)
+
+
+def retains_combined_kit(build: str | None, formats: str) -> bool | None:
+    """Whether a successful run registers its CombinedKit as a saved output."""
+    if not build:
+        return None
+    panels = _aadr_panels(formats)
+    if "2m" in panels and not _supports_aadr_2m(build):
+        return None
+    # run_chm13 registers its kit explicitly; legacy calling with AADR works
+    # in scratch, whose kit record_kept excludes even with a genotype table.
+    return is_t2t_build(build) or not _legacy_calls_in_scratch(panels)
 
 
 def run_microarray(params: MicroarrayParams) -> None:
@@ -156,7 +176,11 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     table_format = params.table_format
     check_format(table_format)
     is_vcf = is_vcf_path(input_path)
-    if params.sample and not is_vcf:
+    is_dfasta = not is_vcf and is_dfasta_file(input_path)
+    is_variant_input = is_vcf or is_dfasta
+    if is_dfasta:
+        params = prepare_dfasta_microarray_params(params)
+    elif params.sample and not is_vcf:
         raise UsageError(
             "--sample picks one sample of a multi-sample VCF; BAM/CRAM input "
             "is called as one sample."
@@ -171,9 +195,16 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     calling_outdir = outdir
     logging.debug(f"Output directory: {str(absolute_path(outdir))}")
 
-    md5_sig = calculate_bam_md5(input_path, None)
+    ref_hint, md5_sig = (
+        resolve_dfasta_library_args(params.ref, input_path)
+        if is_dfasta
+        else (
+            str(params.ref) if params.ref else None,
+            calculate_bam_md5(input_path, None),
+        )
+    )
     lib = ReferenceLibrary(
-        str(params.ref) if params.ref else None, md5_sig, input_path=input_path
+        ref_hint, md5_sig, input_path=None if is_dfasta else input_path
     )
 
     ref_fasta = lib.fasta
@@ -182,14 +213,14 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         raise WGSExtractError(f"--ref-vcf-tab not found: {params.ref_vcf_tab}")
     ploidy_file = str(params.ploidy_file) if params.ploidy_file else lib.ploidy_file
     requested = params.formats.split(",")
-    aadr_panels = [panel for key in requested if (panel := aadr_panel(key))]
+    aadr_panels = _aadr_panels(params.formats)
     legacy_requested = any(aadr_panel(key) is None for key in requested)
     lifter = None
     aadr_chain_file = None
     if aadr_panels:
         validate_aadr_sample_id(params.aadr_sample_id)
         if "2m" in aadr_panels:
-            if not (is_hg37_build(lib.build or "") or is_hg38_build(lib.build or "")):
+            if not _supports_aadr_2m(lib.build or ""):
                 raise WGSExtractError(
                     "AADR 2M requires GRCh37 or GRCh38; its CHM13/T2T "
                     "projection is not supported."
@@ -226,7 +257,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             "or supported CHM13 for no-call masking."
         )
 
-    vcf_sample, gvcf = None, False
+    vcf_sample, gvcf = None, is_dfasta
     if is_vcf:
         vcf_sample, gvcf, params = _vcf_input_layout(params)
     base_name = input_stem(input_path)
@@ -234,7 +265,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         base_name += "_" + re.sub(r"[^A-Za-z0-9._-]", "_", vcf_sample)
 
     def check_depth() -> None:
-        if not is_vcf:
+        if not is_variant_input:
             warn_low_depth(
                 input_path,
                 region_targets(params.region),
@@ -250,7 +281,18 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         check_depth()
         try:
             chm13_params = params
-            if vcf_sample:
+            if is_dfasta:
+                temp_gvcf = dfasta_temp_gvcf_in_scratch(
+                    cleanup,
+                    input_path,
+                    ref_fasta,
+                    outdir,
+                    region=params.region,
+                    threads=threads,
+                    prefix="wgse_dfasta_chm13_",
+                )
+                chm13_params = replace(params, input=temp_gvcf)
+            elif vcf_sample:
                 chm13_params = replace(
                     params,
                     input=Path(
@@ -284,9 +326,11 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         return
 
     # Calling an alignment needs its build's ploidy; an unrecognised build is
-    # refused rather than called all-diploid (#1334). A VCF isn't called.
+    # refused rather than called all-diploid (#1334). A VCF or dFASTA isn't called.
     ploidy = (
-        [] if is_vcf else ploidy_args(None, ploidy_file, lib, options="--ploidy-file")
+        []
+        if is_variant_input
+        else ploidy_args(None, ploidy_file, lib, options="--ploidy-file")
     )
     if legacy_requested:
         lib.liftover_chain = _liftover_chain_for(lib, download=params.download is True)
@@ -328,7 +372,11 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         raise WGSExtractError(f"--ref-vcf-tab not found: {ref_vcf_tab}")
     Path(outdir).mkdir(parents=True, exist_ok=True)
     input_chroms = None
-    if params.region and not is_vcf:
+    if params.region and is_dfasta:
+        region_args = bcftools_region_args(
+            params.region, lengths=dfasta_contig_lengths(input_path) or None
+        )
+    elif params.region and not is_vcf:
         input_chroms = _alignment_chromosomes(input_path, ref_fasta)
         region_args = bcftools_region_args(
             params.region, lengths=dict.fromkeys(input_chroms)
@@ -359,11 +407,13 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
     )
     if vcf_sample:
         inputs["vcf_sample_preparation_policy"] = "contig-aware-v1"
-    if is_vcf:
+    if is_variant_input:
         inputs["vcf_snp_evidence_policy"] = "original-record-alleles-v1"
         # Outputs from before issue #1242 called unindexed VCFs without
         # matching their contig names to the targets'.
         inputs["vcf_preparation_policy"] = "indexed-contig-normalization-v1"
+    if is_dfasta:
+        inputs["dfasta_target_extraction_policy"] = "indexed-site-vcf-v1"
     units, unit_formats = _output_units(
         params, outdir, base_name, indel_bindings, bool(aadr_panels), table_format
     )
@@ -434,13 +484,13 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         return
     check_depth()
 
-    if aadr_panels:
+    if _legacy_calls_in_scratch(aadr_panels):
         calling_outdir, ref_vcf_tab, legacy_target, legacy_workdir = _aadr_targets(
             aadr_panels,
             outdir,
             ref_vcf_tab,
             lifter,
-            is_vcf=is_vcf,
+            is_vcf=is_variant_input,
             legacy_requested=legacy_requested,
             explicit_target=bool(params.ref_vcf_tab),
             lib=lib,
@@ -462,10 +512,10 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
 
     print_warning("ButtonMicroarray", threads=threads)
 
-    # 1. Variant Calling or VCF Extraction
+    # 1. Variant Calling or VCF/dFASTA Extraction
     out_vcf = str(Path(calling_outdir, f"{base_name}_combined.vcf.gz"))
     combined_vcf = out_vcf
-    if not is_vcf:
+    if not is_variant_input:
         warn_about_alignment(input_path, ref_fasta)
     calling_input, sample = input_path, vcf_sample
     if is_vcf:
@@ -473,28 +523,46 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         calling_input, sample = prepare_input_vcf(
             input_path, vcf_sample, outdir, cleanup, select_sample=bool(indel_bindings)
         )
+    elif is_dfasta and indel_bindings:
+        calling_input = str(
+            dfasta_temp_gvcf_in_scratch(
+                cleanup,
+                input_path,
+                ref_fasta,
+                outdir,
+                region=params.region,
+                threads=threads,
+                prefix="wgse_dfasta_indels_",
+            )
+        )
     calling_params = replace(params, input=Path(calling_input))
 
     start_vcf = time.time()
     indel_calls = None
 
-    out_vcf, ref_vcf_tab = _prepare_microarray_vcf(
-        params=calling_params,
-        outdir=calling_outdir,
-        base_name=base_name,
-        is_vcf=is_vcf,
-        ref_vcf_tab=ref_vcf_tab,
-        region_args=region_args,
-        ploidy_args=ploidy + sex_args,
-        ref_fasta=ref_fasta,
-        threads=threads,
-        start_vcf=start_vcf,
-        out_vcf=out_vcf,
-        input_chroms=input_chroms,
-        # A working copy already contains only the selected sample.
-        sample=sample,
-        gvcf=gvcf,
-    )
+    if is_dfasta:
+        tabs = [ref_vcf_tab] + ([legacy_target] if legacy_target else [])
+        extract_dfasta_target_vcf(
+            input_path, ref_fasta, tabs, out_vcf, region=params.region, threads=threads
+        )
+    else:
+        out_vcf, ref_vcf_tab = _prepare_microarray_vcf(
+            params=calling_params,
+            outdir=calling_outdir,
+            base_name=base_name,
+            is_vcf=is_vcf,
+            ref_vcf_tab=ref_vcf_tab,
+            region_args=region_args,
+            ploidy_args=ploidy + sex_args,
+            ref_fasta=ref_fasta,
+            threads=threads,
+            start_vcf=start_vcf,
+            out_vcf=out_vcf,
+            input_chroms=input_chroms,
+            # A working copy already contains only the selected sample.
+            sample=sample,
+            gvcf=gvcf,
+        )
     record_kept(combined_vcf, outdir, "combined_vcf")
     if out_vcf != combined_vcf:
         record_kept(out_vcf, outdir, "annotated_vcf")
@@ -513,7 +581,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         params=params,
         outdir=calling_outdir,
         base_name=base_name,
-        is_vcf=is_vcf,
+        is_vcf=is_variant_input,
         out_vcf=out_vcf,
         ref_fasta=ref_fasta,
         ref_vcf_tab=ref_vcf_tab,
@@ -543,7 +611,7 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         combined_kit_txt=combined_kit_txt,
         ref_fasta=ref_fasta,
         start_total=start_total,
-        aadr_vcf=out_vcf if is_vcf and aadr_panels else None,
+        aadr_vcf=out_vcf if is_variant_input and aadr_panels else None,
         aadr_workdir=calling_outdir if aadr_panels else None,
         aadr_liftover=lifter,
         indel_calls=indel_calls,
@@ -713,37 +781,6 @@ def _finish_run(
             tally=tallies.get(key),
             autosomal=autosomal,
         )
-
-
-GENOTYPE_TABLE = (
-    Column("rsid", "TEXT", "Target ID: an rsID or a vendor probe ID."),
-    Column("chrom", "TEXT", "Chromosome, as in the input."),
-    Column(
-        "pos",
-        "INTEGER",
-        "1-based position in the input's build (GRCh37 for CHM13 inputs).",
-    ),
-    Column("genotype", "TEXT", "Called alleles, e.g. AG; -- is a no-call."),
-)
-
-
-def _export_genotypes(
-    combined_kit_txt: str, path: str, table_format: str, metadata: dict[str, str]
-) -> None:
-    """Save the combined kit's genotypes (every target, before liftover and
-    vendor formatting) as a typed table."""
-
-    def rows() -> Iterator[tuple[str, str, int, str]]:
-        with open(combined_kit_txt, encoding="utf-8") as kit:
-            for line in kit:
-                if line.startswith("#") or not line.strip():
-                    continue
-                rsid, chrom, pos, genotype = line.rstrip("\n").split("\t")[:4]
-                yield rsid, chrom, int(pos), genotype
-
-    count = write_table(path, GENOTYPE_TABLE, rows(), table_format, metadata=metadata)
-    current_result().add_output(path, "genotype_table", metrics={"rows": count})
-    logging.info(f"Genotype table saved to {path}")
 
 
 def _vcf_input_layout(

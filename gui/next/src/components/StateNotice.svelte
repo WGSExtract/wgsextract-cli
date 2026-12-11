@@ -27,10 +27,10 @@
 <div class="state-notice" class:inline data-kind={kind} role={announce}>
   <span class="state-icon" aria-hidden="true">
     {#if icon}{@render icon()}
-    {:else if kind === "delayed"}<WifiOff size={19} />
-    {:else if kind === "interrupted"}<Clock3 size={19} />
-    {:else if kind === "failed"}<TriangleAlert size={19} />
-    {:else}<Info size={19} />{/if}
+    {:else if kind === "delayed"}<WifiOff size={18} />
+    {:else if kind === "interrupted"}<Clock3 size={18} />
+    {:else if kind === "failed"}<TriangleAlert size={18} />
+    {:else}<Info size={18} />{/if}
   </span>
   <div class="state-copy">
     <strong>{title}</strong>

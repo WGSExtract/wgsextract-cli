@@ -118,7 +118,7 @@ def duplicates_unmarked_message(alignment: PathInput) -> str:
         f"No read in a sample of {alignment} is marked as a duplicate, so "
         "duplicates were probably never marked (WGS Extract v4 didn't mark "
         "them): PCR and optical copies of a fragment count as independent "
-        "evidence, inflating depth and confidence. `wgsextract realign` marks them."
+        "evidence, inflating depth and confidence. `wgsextract reads realign` marks them."
     )
 
 

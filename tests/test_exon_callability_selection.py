@@ -87,7 +87,7 @@ def test_1880_cli_assesses_genes_outside_acmg_from_configured_library(
         encoding="utf-8",
     )
     main([
-        "vcf", "callability", "--config", str(config), "--vcf-input", str(gvcf),
+        "health", "callability", "--config", str(config), "--vcf-input", str(gvcf),
         "--genes", "BRCA1,CYP21A2", "--genes", "STAR", "--outdir", str(tmp_path),
     ])  # fmt: skip
     document = _read(tmp_path)
@@ -103,14 +103,14 @@ def test_1880_chr4_slice_can_use_mane_when_bundled_model_has_no_chr4(
     installed_library: Path, tmp_path: Path
 ) -> None:
     gvcf = _gvcf(tmp_path / "chr4.g.vcf", "chr4", 190_214_555)
-    options = api.VcfCallabilityParams(vcf_input=gvcf, outdir=tmp_path)
-    api.vcf.callability(
+    options = api.HealthCallabilityParams(vcf_input=gvcf, outdir=tmp_path)
+    api.health.callability(
         replace(options, gene_list="acmg-sf-3.3", ref=tmp_path / "empty", network="off")
     )
     bundled = _read(tmp_path)
     assert bundled["exon_model"]["name"] == "exons_hg38.tsv.gz"
     assert {gene["state"] for gene in bundled["genes"]} == {"not_run"}
-    api.vcf.callability(replace(options, genes=("HTT",), ref=installed_library))
+    api.health.callability(replace(options, genes=("HTT",), ref=installed_library))
     (gene,) = _read(tmp_path)["genes"]
     assert (gene["gene"], gene["state"]) == ("HTT", "callable")
 
@@ -136,8 +136,8 @@ def test_1880_panel_includes_all_resolved_group_genes_once(
         ),
         encoding="utf-8",
     )
-    result = api.vcf.callability(
-        api.VcfCallabilityParams(
+    result = api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=gvcf, panel=path, ref=installed_library, outdir=tmp_path
         )
     )
@@ -159,8 +159,8 @@ def test_1880_gene_file_accepts_hgnc_ids_and_respects_explicit_exons(
     gene_file.write_text("HGNC:1100, star # a comment\n", encoding="utf-8")
     exons = tmp_path / "own-exons.tsv.gz"
     exons.write_bytes(mane_data)
-    api.vcf.callability(
-        api.VcfCallabilityParams(
+    api.health.callability(
+        api.HealthCallabilityParams(
             vcf_input=gvcf, genes=("STAR",), gene_file=gene_file, exons=exons,
             ref=tmp_path, outdir=tmp_path,
         )
@@ -209,20 +209,20 @@ def mane_server(
 def test_1880_missing_mane_stays_offline_until_explicit_download(
     gvcf: Path, mane_server: list[str], tmp_path: Path
 ) -> None:
-    options = api.VcfCallabilityParams(
+    options = api.HealthCallabilityParams(
         vcf_input=gvcf, genes=("STAR",), ref=tmp_path, outdir=tmp_path
     )
-    result = api.vcf.callability(options, check=False)
+    result = api.health.callability(options, check=False)
     assert result.error is not None
     assert (
         MANE_FILENAME in result.error.message and "--download" in result.error.message
     )
     assert not mane_server
     assert not (tmp_path / "exon_callability.json").exists()
-    api.vcf.callability(replace(options, download=True, network="full"))
+    api.health.callability(replace(options, download=True, network="full"))
     assert mane_server == [f"/panel-reference-1/{MANE_FILENAME}"]
     assert _read(tmp_path)["genes"][0]["state"] == "callable"
-    api.vcf.callability(replace(options, network="off"))
+    api.health.callability(replace(options, network="off"))
     assert len(mane_server) == 1
 
 
@@ -232,12 +232,12 @@ def test_1880_built_in_list_does_not_need_the_mane_download(
 ) -> None:
     outdir = tmp_path / "allowed"
     outdir.mkdir()
-    options = api.VcfCallabilityParams(
+    options = api.HealthCallabilityParams(
         vcf_input=gvcf, ref=tmp_path, outdir=outdir, download=True, network="off"
     )
     with read_scope.limited_to_folders([outdir]):
-        api.vcf.callability(replace(options, gene_list="acmg-sf-3.3"))
-        refused = api.vcf.callability(replace(options, genes=("STAR",)), check=False)
+        api.health.callability(replace(options, gene_list="acmg-sf-3.3"))
+        refused = api.health.callability(replace(options, genes=("STAR",)), check=False)
     assert refused.error is not None
     assert "outside allowed folders" in refused.error.message
     assert not mane_server
@@ -250,7 +250,7 @@ def test_1880_cli_does_not_silently_ignore_an_explicit_gene_list(
 ) -> None:
     with pytest.raises(SystemExit) as exc:
         main([
-            "vcf", "callability", "--vcf-input", str(gvcf), "--gene-list", "acmg-sf-3.3",
+            "health", "callability", "--vcf-input", str(gvcf), "--gene-list", "acmg-sf-3.3",
             "--genes", "BRCA1", "--outdir", str(tmp_path),
         ])  # fmt: skip
     assert exc.value.code != 0

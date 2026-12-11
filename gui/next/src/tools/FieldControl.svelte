@@ -10,25 +10,27 @@
   import { choiceLabel } from "./recipe-copy.ts";
   let {
     field,
+    idPrefix = "",
     op,
     value,
+    retainsCombinedKit,
     error,
     disabled,
     update,
   }: {
     field: PresentedField;
+    idPrefix?: string;
     op: string;
     value?: Draft;
+    retainsCombinedKit?: boolean;
     error?: string;
     disabled: boolean;
     update: (value: Draft) => void;
   } = $props();
-  const id = $derived(`tool-field-${field.name}`);
+  const id = $derived(`${idPrefix}tool-field-${field.name}`);
   const schema = $derived(field.schema);
   const type = $derived(fieldType(schema));
-  const help = $derived(
-    field.presentation?.help ?? (field.advanced ? (schema["x-ui-help"] ?? schema.description) : undefined)
-  );
+  const help = $derived(field.presentation?.help ?? field.help);
   const custom = $derived(
     field.presentation?.control &&
       (field.presentation.control === "switch"
@@ -75,7 +77,7 @@
     {#if help}<small id={`${id}-help`}>{help}</small>{/if}
   </div>
   <div class="control">
-    {#if field.name === "ref" && (op === "align" || op === "realign") && schema.format === "path"}
+    {#if field.name === "ref" && (op === "reads/align" || op === "reads/realign") && schema.format === "path"}
       <InstalledReference {value} {disabled} {choose} />
     {/if}
     {#if custom}
@@ -84,6 +86,7 @@
         presentation={custom}
         {id}
         {value}
+        {retainsCombinedKit}
         {disabled}
         {update}
         description={describedBy}
@@ -104,7 +107,11 @@
             ? message("next.ui.tools.fieldControl.choose-an-option")
             : schema.default == null
               ? message("next.ui.tools.fieldControl.use-default")
-              : message("next.ui.tools.fieldControl.default-value1", { value1: schema.default ? "Yes" : "No" })}
+              : message("next.ui.tools.fieldControl.default-value1", {
+                  value1: schema.default
+                    ? message("next.ui.tools.fieldControl.yes")
+                    : message("next.ui.tools.fieldControl.no"),
+                })}
         </option>
         <option value="true">{message("next.ui.tools.fieldControl.yes")}</option>
         <option value="false">{message("next.ui.tools.fieldControl.no")}</option>
@@ -127,7 +134,7 @@
               : message("next.ui.tools.fieldControl.use-default")}
         </option>
         {#each schema.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{field.presentation ? choiceLabel(String(option)) : String(option)}</option>
+          <option value={String(option)}>{choiceLabel(String(option))}</option>
         {/each}
       </select>
     {:else if type === "array" && schema.items?.enum?.length}
@@ -143,7 +150,7 @@
         onchange={(event) => update([...event.currentTarget.selectedOptions].map((option) => option.value).join("\n"))}
       >
         {#each schema.items.enum.filter(isScalar) as option (option)}
-          <option value={String(option)}>{String(option)}</option>
+          <option value={String(option)}>{choiceLabel(String(option))}</option>
         {/each}
       </select>
     {:else if type === "array"}

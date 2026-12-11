@@ -4,8 +4,8 @@ import argparse
 
 from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.lineage import (
-    MtHaplogroupParams,
-    YHaplogroupParams,
+    LineageMtParams,
+    LineageYParams,
     YPrivateParams,
     YStrParams,
 )
@@ -20,7 +20,7 @@ from wgsextract_cli.core.command_messages.lineage import CLI_HELP
 
 _REVIEWED = "2026-11-25"
 CERTIFICATION = {
-    "lineage y-haplogroup": tested(
+    "lineage y": tested(
         _REVIEWED,
         "test_lineage_chm13_parity.py",
         "Fixture lineage results compared across reference builds.",
@@ -28,7 +28,7 @@ CERTIFICATION = {
     "lineage y-str": tested(
         _REVIEWED, "test_ystr.py", "Fixture Y-STR outputs and no-call cases."
     ),
-    "lineage mt-haplogroup": tested(
+    "lineage mt": tested(
         _REVIEWED,
         "test_lineage_haplogroups.py",
         "Fixture mitochondrial input and lineage checks.",
@@ -41,10 +41,10 @@ CERTIFICATION = {
 }
 
 NEEDS = {
-    "lineage y-haplogroup": _n(MINUTES, "bcftools", "samtools"),
+    "lineage y": _n(MINUTES, "bcftools", "samtools"),
     "lineage y-private": _n(MINUTES, "bcftools", "bgzip", "samtools", "tabix"),
     "lineage y-str": _n(MINUTES, *_SAM, optional="bcftools"),
-    "lineage mt-haplogroup": _n(
+    "lineage mt": _n(
         MINUTES,
         "bcftools",
         "haplogrep3",
@@ -80,9 +80,9 @@ def register(
     )
     lin_subs = parser.add_subparsers(dest="lin_cmd", required=True)
     ydna_parser = lin_subs.add_parser(
-        "y-haplogroup", parents=[base_parser], help=CLI_HELP["cmd_lineage-y-haplogroup"]
+        "y", parents=[base_parser], help=CLI_HELP["cmd_lineage-y"]
     )
-    add_arguments(ydna_parser, YHaplogroupParams)
+    add_arguments(ydna_parser, LineageYParams)
     ydna_parser.set_defaults(func=cmd_ydna)
     ydna_parser.add_argument(
         "--tree-links", action="store_true", help="Print YFull and FTDNA tree links."
@@ -98,11 +98,11 @@ def register(
         )
     )
     mtdna_parser = lin_subs.add_parser(
-        "mt-haplogroup",
+        "mt",
         parents=[base_parser],
-        help=CLI_HELP["cmd_lineage-mt-haplogroup"],
+        help=CLI_HELP["cmd_lineage-mt"],
     )
-    add_arguments(mtdna_parser, MtHaplogroupParams)
+    add_arguments(mtdna_parser, LineageMtParams)
     mtdna_parser.set_defaults(func=cmd_mtdna)
     mtdna_parser.add_argument(
         "--tree-links",

@@ -1,6 +1,7 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { request } from "./operations.ts";
 import { conversions } from "./convert.ts";
+import { hirisplexOp } from "./hirisplex-s.ts";
 import type { YResultJob } from "../sample-sex.ts";
 import { isStringArray } from "../json.ts";
 
@@ -11,32 +12,27 @@ export type SavedResult = Summary &
     result?: {
       metrics?: Record<string, unknown>;
       details?: Record<string, unknown>;
-      outputs?: { path: string; label?: string; size_bytes?: number | null }[];
+      outputs?: { path: string; role?: string; label?: string; size_bytes?: number | null }[];
     };
   };
 
-const ops = new Set([
-  ...conversions.map(({ op }) => op),
-  "qc/ancestry",
-  "lineage/y-haplogroup",
-  "lineage/mt-haplogroup",
-]);
+const ops = new Set([...conversions.map(({ op }) => op), "ancestry/admixture", "lineage/y", "lineage/mt"]);
 
 export function resultRevision(jobs: readonly Summary[]) {
   return jobs
-    .filter(({ op, status }) => ops.has(op) && status === "succeeded")
+    .filter(({ op, status }) => (ops.has(op) || op === hirisplexOp) && status === "succeeded")
     .map(({ id }) => id)
     .sort()
     .join(",");
 }
 
-async function readResults(source: string, signal: AbortSignal) {
+async function readResults(source: string, signal: AbortSignal, operations: ReadonlySet<string>) {
   const listing = (await request(`/v1/jobs?${new URLSearchParams({ source })}`, { signal })) as
     { jobs?: Summary[] } | undefined;
   if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
   return Promise.all(
     listing.jobs
-      .filter(({ op, status }) => ops.has(op) && status === "succeeded")
+      .filter(({ op, status }) => operations.has(op) && status === "succeeded")
       .map(async ({ id, op }) => {
         const saved = (await request(`/v1/jobs/${encodeURIComponent(id)}`, { signal })) as SavedResult | undefined;
         if (saved?.id !== id || saved.op !== op || saved.status !== "succeeded" || !saved.result) {
@@ -50,7 +46,12 @@ async function readResults(source: string, signal: AbortSignal) {
 export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
 type Query = { revision: string; lookup: ResultLookup };
 
-export function useSavedResults(getSources: () => string[], getRevision: () => string, enabled: () => boolean) {
+export function useSavedResults(
+  getSources: () => string[],
+  getRevision: () => string,
+  enabled: () => boolean,
+  operations: ReadonlySet<string> = ops
+) {
   const queries = new SvelteMap<string, Query>();
   let retry = $state(0);
   const revision = $derived(`${retry}:${getRevision()}`);
@@ -74,7 +75,7 @@ export function useSavedResults(getSources: () => string[], getRevision: () => s
         while (!controller.signal.aborted && next < sources.length) {
           const source = sources[next++];
           try {
-            update(source, { state: "ready", jobs: await readResults(source, signal) });
+            update(source, { state: "ready", jobs: await readResults(source, signal, operations) });
           } catch {
             update(source, { state: "unavailable" });
           }

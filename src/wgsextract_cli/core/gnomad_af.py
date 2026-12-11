@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import logging
+import os
 import shutil
 import subprocess
 import tempfile
@@ -19,8 +20,10 @@ from pathlib import Path
 from typing import IO
 from urllib.request import Request
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import (
     CancelEvent,
@@ -34,6 +37,8 @@ from wgsextract_cli.core.execution_context import (
 )
 from wgsextract_cli.core.gnomad_fields import GNOMAD_JOINT_FAF95
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
+from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.resource_mirrors import mirror_chunks, mirror_for
@@ -189,6 +194,17 @@ def _start_stages(
     return split, query, compress
 
 
+def _open_part_nofollow(path: Path, *, write: bool) -> IO[bytes]:
+    _require_allowed_path(path, allow_symlink=False)
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_TRUNC) if write else os.O_RDONLY
+    try:
+        return open_staged(
+            path, flags, "wb" if write else "rb", label="gnomAD v4.1 path"
+        )
+    except StagedPathError as exc:
+        raise WGSExtractError(str(exc)) from exc
+
+
 def _stream_gnomad_contig(
     url: str,
     part: str,
@@ -202,21 +218,25 @@ def _stream_gnomad_contig(
     The download is fed to bcftools here (not opened by htslib) so progress is
     exact, and so a cut-off download fails instead of leaving a short table.
     """
-    partial = part + ".partial"
+    part_path = Path(part)
+    partial_path = Path(part + ".partial")
     staging = Path(part + ".mirror")
+    _require_allowed_path(part_path, allow_symlink=False)
+    _require_allowed_path(partial_path, allow_symlink=False)
+    _require_allowed_path(staging, allow_symlink=False)
     mirror = mirror_for(url) if use_mirrors else None
     if mirror is None:
         require_network("gnomAD allele-frequency contig")
     reported = 0
     download_error: list[str] = []
-    restriction: NetworkRestricted | None = None
+    restriction: NetworkRestricted | OnlineOnlyError | None = None
 
     def cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
     with (
-        open(partial, "wb") as out,
-        tempfile.TemporaryFile(dir=Path(part).parent) as err,
+        _open_part_nofollow(partial_path, write=True) as out,
+        tempfile.TemporaryFile(dir=part_path.parent) as err,
     ):
         split, query, compress = _start_stages(out, err)
         assert split.stdin is not None
@@ -268,7 +288,7 @@ def _stream_gnomad_contig(
                 pass  # bcftools exited; its status says why
             except DownloadCancelled:
                 pass
-            except NetworkRestricted as error:
+            except (NetworkRestricted, OnlineOnlyError) as error:
                 restriction = error
             except (OSError, HTTPException) as e:
                 if not cancelled():
@@ -302,11 +322,14 @@ def _stream_gnomad_contig(
         detail = err.read().decode(errors="replace").strip().splitlines()[-3:]
     # Closed first: Windows can't rename or delete an open file.
     if ok:
-        Path(partial).replace(part)
-        if staging.is_dir():
+        _require_allowed_path(part_path, allow_symlink=False)
+        _require_allowed_path(partial_path, allow_symlink=False)
+        partial_path.replace(part_path)
+        if not staging.is_symlink() and staging.is_dir():
             shutil.rmtree(staging)
         return None
-    Path(partial).unlink()
+    if not partial_path.is_symlink():
+        partial_path.unlink(missing_ok=True)
     if restriction is not None:
         raise restriction
     if cancelled():
@@ -326,6 +349,75 @@ def _stream_gnomad_contig(
     )
 
 
+def gnomad_v4_parts_dir(reflib: PathInput) -> Path:
+    """Staging folder for per-contig gnomAD v4.1 BGZF parts."""
+    return download_path(reflib, f".gnomad_hg38_parts_v{_TABLE_SCHEMA}")
+
+
+def gnomad_v4_table_path(reflib: PathInput) -> Path:
+    """Final path written for the gnomAD v4.1 frequency table."""
+    dest = download_path(reflib, GNOMAD_AF_TABLE)
+    if dest.exists():
+        return dest
+    return gnomad_v4_parts_dir(reflib).parent / GNOMAD_AF_TABLE
+
+
+def gnomad_v4_contig_paths(parts_dir: Path, contig: str) -> tuple[Path, Path, Path]:
+    """Completed part, partial write target and mirror staging dir for one contig."""
+    part = parts_dir / f"{contig}.tsv.gz"
+    return (part, Path(f"{part}.partial"), Path(f"{part}.mirror"))
+
+
+def gnomad_v4_guarded_paths(reflib: PathInput) -> tuple[Path, ...]:
+    """Paths read or written while building the gnomAD v4.1 table."""
+    parts_dir = gnomad_v4_parts_dir(reflib)
+    tables = dict.fromkeys(
+        (download_path(reflib, GNOMAD_AF_TABLE), gnomad_v4_table_path(reflib))
+    )
+    paths: list[Path] = []
+    for table in tables:
+        paths.extend(
+            (
+                table,
+                Path(f"{table}.tbi"),
+                Path(f"{table}.partial"),
+                Path(f"{table}.partial.tbi"),
+            )
+        )
+    paths.append(parts_dir)
+    for contig in GNOMAD_V4_CONTIGS:
+        part, partial, staging = gnomad_v4_contig_paths(parts_dir, contig)
+        paths.extend((part, partial, staging))
+        if not parts_dir.is_symlink() and not staging.is_symlink() and staging.is_dir():
+            with suppress(OSError):
+                paths.extend(sorted(staging.iterdir()))
+    return tuple(dict.fromkeys(paths))
+
+
+def _require_allowed_path(path: Path, *, allow_symlink: bool = True) -> None:
+    if not allow_symlink and path.is_symlink():
+        raise WGSExtractError(f"gnomAD v4.1 path ({path}) must not be a symbolic link.")
+    if not read_scope.may_follow(path):
+        raise WGSExtractError(
+            f"gnomAD v4.1 path ({path}) is outside the allowed folders."
+        )
+
+
+def _require_gnomad_v4_paths(reflib: PathInput) -> None:
+    """Validate every gnomAD v4.1 table, contig part and staging path."""
+    parts_dir = gnomad_v4_parts_dir(reflib)
+    no_symlink: set[Path] = {parts_dir}
+    for contig in GNOMAD_V4_CONTIGS:
+        no_symlink.update(gnomad_v4_contig_paths(parts_dir, contig))
+    for guarded in gnomad_v4_guarded_paths(reflib):
+        is_staging = (
+            guarded in no_symlink
+            or guarded.parent.parent == parts_dir
+            or guarded.name.endswith((".partial", ".partial.tbi"))
+        )
+        _require_allowed_path(guarded, allow_symlink=not is_staging)
+
+
 def build_gnomad_af(
     reflib_dir: str,
     workers: int = 6,
@@ -341,7 +433,10 @@ def build_gnomad_af(
     Contigs stream in parallel (the build is network-bound) into resumable
     per-contig parts, which are then concatenated (BGZF allows that) and indexed.
     """
-    dest = str(download_path(reflib_dir, GNOMAD_AF_TABLE))
+    dest_path = download_path(reflib_dir, GNOMAD_AF_TABLE)
+    _require_allowed_path(dest_path)
+    _require_allowed_path(Path(f"{dest_path}.tbi"))
+    dest = str(dest_path)
     installed = _installed_table_header(dest)
     if installed.is_current or (installed.is_pre_faf and not download):
         if not Path(dest + ".tbi").is_file():
@@ -361,11 +456,11 @@ def build_gnomad_af(
             f"gnomAD v4.1 table ({dest}) {problem}. "
             f"To stream the public VCFs, run: {GNOMAD_V4_REBUILD}"
         )
+    _require_gnomad_v4_paths(reflib_dir)
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     # Older parts don't have the same columns and may have unsplit alleles.
-    parts_dir = str(download_path(reflib_dir, f".gnomad_hg38_parts_v{_TABLE_SCHEMA}"))
-    if not Path(dest).exists():
-        dest = str(Path(parts_dir).parent / GNOMAD_AF_TABLE)
+    parts_dir = str(gnomad_v4_parts_dir(reflib_dir))
+    dest = str(gnomad_v4_table_path(reflib_dir))
     Path(parts_dir).mkdir(parents=True, exist_ok=True)
 
     def part_path(contig: str) -> str:
@@ -405,7 +500,9 @@ def build_gnomad_af(
             try:
                 error = _stream_gnomad_contig(urls[contig], part, cancel_event, count)
             except OSError as e:
-                Path(part + ".partial").unlink(missing_ok=True)
+                partial_part = Path(part + ".partial")
+                if not partial_part.is_symlink():
+                    partial_part.unlink(missing_ok=True)
                 error = str(e)
             if error is None:
                 return None
@@ -449,15 +546,16 @@ def build_gnomad_af(
         )
         return False
 
+    _require_gnomad_v4_paths(reflib_dir)
     partial = dest + ".partial"
-    with open(partial, "wb") as out:
+    with _open_part_nofollow(Path(partial), write=True) as out:
         header = popen(["bgzip", "-c"], stdin=subprocess.PIPE, stdout=out)
         header.communicate(_GNOMAD_V4_HEADER.encode())
         if header.returncode != 0:
             raise WGSExtractError("bgzip failed to write the gnomAD table header.")
         out.flush()
         for contig in GNOMAD_V4_CONTIGS:
-            with open(part_path(contig), "rb") as part:
+            with _open_part_nofollow(Path(part_path(contig)), write=False) as part:
                 shutil.copyfileobj(part, out, 8 << 20)
     logging.info(f"Indexing {GNOMAD_AF_TABLE}...")
     partial_index = Path(partial + ".tbi")
@@ -471,7 +569,10 @@ def build_gnomad_af(
         logging.error(f"Preparing or publishing {dest} failed: {e}")
         return False
     finally:
-        Path(partial).unlink(missing_ok=True)
-        partial_index.unlink(missing_ok=True)
+        if not Path(partial).is_symlink():
+            Path(partial).unlink(missing_ok=True)
+        if not partial_index.is_symlink():
+            partial_index.unlink(missing_ok=True)
+    _require_allowed_path(Path(parts_dir), allow_symlink=False)
     shutil.rmtree(parts_dir)
     return True

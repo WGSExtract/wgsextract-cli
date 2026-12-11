@@ -15,11 +15,14 @@ from collections.abc import Iterator, Sequence
 from functools import partial
 from pathlib import Path
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.annotation_resources import _check_indexed
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import build_lock
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
     verify_indexed_download,
@@ -117,7 +120,11 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
             vcf and any(Path(f"{vcf}{ext}").is_file() for ext in (".tbi", ".csi"))
         )
         sqlite_file = find_dbsnp_sqlite(reflib, build)
-        sqlite_ok = bool(sqlite_file and validate_rsid_sqlite(sqlite_file, build))
+        sqlite_ok = bool(
+            sqlite_file
+            and read_scope.may_follow(sqlite_file)
+            and validate_rsid_sqlite(sqlite_file, build, guard_reads=True)
+        )
         result[build] = {
             "vcf": str(vcf) if vcf else "",
             "indexed": indexed,
@@ -128,13 +135,16 @@ def dbsnp_status(reflib: str | Path) -> dict[str, dict[str, object]]:
     return result
 
 
-def validate_rsid_sqlite(sqlite_path: Path, build: str | None = None) -> bool:
+def validate_rsid_sqlite(
+    sqlite_path: Path, build: str | None = None, *, guard_reads: bool = False
+) -> bool:
     """Return True if ``sqlite_path`` is a complete, readable rsID lookup DB."""
     if not sqlite_path.is_file():
         return False
     try:
-        uri = f"file:{sqlite_path.resolve().as_posix()}?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        uri = f"{sqlite_path.resolve().as_uri()}?mode=ro"
+        guard = reference_read(sqlite_path) if guard_reads else contextlib.nullcontext()
+        with guard, contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
             meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
             if meta.get("schema_version") != DBSNP_SCHEMA_VERSION:
                 return False
@@ -322,7 +332,7 @@ def build_rsid_sqlite(
 def _verify_md5(path: Path, expected_md5: str, filename: str) -> None:
     logging.info("Verifying MD5 of %s...", filename)
     digest = hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as handle:
+    with reference_read(path), path.open("rb") as handle:
         while chunk := handle.read(8 << 20):
             digest.update(chunk)
     actual = digest.hexdigest().lower()
@@ -337,7 +347,7 @@ def _check_vcf_complete(vcf_path: Path) -> None:
     size = vcf_path.stat().st_size
     if size < len(_BGZF_EOF):
         raise WGSExtractError(f"{vcf_path.name} is truncated (too small for BGZF).")
-    with vcf_path.open("rb") as handle:
+    with reference_read(vcf_path), vcf_path.open("rb") as handle:
         handle.seek(-len(_BGZF_EOF), 2)
         if handle.read() != _BGZF_EOF:
             raise WGSExtractError(
@@ -355,6 +365,8 @@ def _vcf_ready(vcf_path: Path) -> bool:
     try:
         _check_vcf_complete(vcf_path)
         return True
+    except OnlineOnlyError:
+        raise
     except (OSError, subprocess.SubprocessError, WGSExtractError):
         return False
 
@@ -427,6 +439,8 @@ def install_dbsnp(
                     )
                 try:
                     _check_vcf_complete(vcf_path)
+                except OnlineOnlyError:
+                    raise
                 except (OSError, subprocess.SubprocessError, WGSExtractError) as exc:
                     for path in (vcf_path, tbi_path):
                         path.unlink(missing_ok=True)

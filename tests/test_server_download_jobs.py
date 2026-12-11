@@ -15,12 +15,15 @@ from uuid import uuid4
 
 import pytest
 
+from tests.consent_downloads import assert_reviewed_download
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.http_server import RangeServer, serving
 from tests.server_helpers import Client, _serve
 from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
+from wgsextract_cli.api._specs._examples_catalog import COLLECTION_DIR, EXAMPLES_BY_ID
 from wgsextract_cli.commands.ref import library_commands
-from wgsextract_cli.core import mini_genome
+from wgsextract_cli.core import mini_genome, ybrowse_grch37
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server import library_browse, library_lineage
@@ -46,7 +49,7 @@ def test_2009_pgs_retry_discloses_catalog_data_without_reusing_approval(tmp_path
     saved.mkdir(parents=True)
     original = Job(
         id="interrupted-pgs",
-        op="score/pgs",
+        op="health/pgs",
         kind="job",
         status="interrupted",
         params={
@@ -518,7 +521,15 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
                 f'reference_fasta = "{fasta.as_posix()}"\n'
             )
         reload_settings()
-        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+        trace = tmp_path / "consent-access.json"
+        first_url = source.url_for("first/first.fa.gz")
+        worker = recorded_worker(
+            trace,
+            "from wgsextract_cli.commands.ref import library_commands\n"
+            f"library_commands.get_available_genomes = lambda: {catalog!r}",
+            online_only=[fasta],
+        )
+        with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
             selector = {"kind": "reference", "id": "first"}
             status, plan = client.request("POST", "/downloads", selector)
             assert status == 200
@@ -527,6 +538,15 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert plan["folders"] == [str(genomes)]
             assert plan["files"] == ["first.fa.gz"]
             assert plan["download_bytes"] is None
+            # A same-origin URL change must invalidate approval even when
+            # everything displayed in the review is unchanged.
+            with monkeypatch.context() as changed_url:
+                changed_url.setitem(
+                    catalog[0], "url", source.url_for("alternate/first.fa.gz")
+                )
+                status, changed_plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and changed_plan["plan"] != plan["plan"]
+            assert {**changed_plan, "plan": plan["plan"]} == plan
             request = {
                 "op": "ref/library",
                 "params": {"install": "first", "ref": str(tmp_path)},
@@ -584,6 +604,9 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert (status, duplicate["error"]["code"]) == (409, "job_id_in_use")
             _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
             assert done["status"] == "succeeded", done
+            assert_reviewed_download(
+                trace, origins=plan["origins"], fixture_urls=[first_url]
+            )
             assert (genomes / "first.fa.gz.fai").is_file()
             assert not (genomes / "second.fa.gz").exists()
             assert not (input_library / "first.fa.gz").exists()
@@ -986,7 +1009,12 @@ def test_2002_offline_install_does_not_contact_public_source(tmp_path):
 def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
     source = tmp_path / "snapshot.vcf"
     source.touch()
-    with _serve(tmp_path, [tmp_path]) as client:
+    chain = ybrowse_grch37.library_chain(tmp_path)
+    chain.parent.mkdir()
+    chain.write_bytes(b"synthetic chain placeholder")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[chain])
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         for options, lane in (
             ({}, "download"),
             ({"snapshot": str(source)}, None),
@@ -999,16 +1027,32 @@ def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
             )
             assert status == 200
             assert job.get("lane") == lane
+            read_worker_access(trace).assert_disclosed()
+            trace.unlink()
 
 
 def test_2002_failed_forced_download_is_not_replayed_as_a_non_forced_resume(tmp_path):
-    with _serve(tmp_path, [tmp_path]) as client:
+    example_id = "phase3-chrmt-vcf"
+    dest = tmp_path / COLLECTION_DIR / example_id
+    dest.mkdir(parents=True)
+    cached = dest / Path(EXAMPLES_BY_ID[example_id].files[0].url_path).name
+    cached.write_bytes(b"synthetic cached payload")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[cached])
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
         _, refused = client.request(
             "POST",
             "/ops/example-genome/download?wait=10",
-            {"target_root": str(tmp_path), "force": True, "network": "off"},
+            {
+                "example_ids": [example_id],
+                "target_root": str(tmp_path),
+                "force": True,
+                "network": "off",
+            },
         )
         assert refused["status"] == "failed" and refused["lane"] == "download"
+        read_worker_access(trace).assert_disclosed()
+        assert cached.read_bytes() == b"synthetic cached payload"
         status, response = client.request(
             "POST",
             f"/jobs/{refused['id']}/rerun?resume=1&download=1",
@@ -1028,3 +1072,163 @@ def test_1998_estimate_sizes_pinned_annotations_without_installing(tmp_path):
         assert estimate["download_bytes"] == 403_173_321
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not library.exists()
+
+
+def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / "reference"
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+    cases = [
+        ("bootstrap", {}, "https://github.com", True),
+        ("ancestry", {}, "https://github.com", True),
+        ("clinvar", {}, "https://ftp.ncbi.nlm.nih.gov", True),
+        ("revel", {}, "https://www.openbioinformatics.org", True),
+        ("gnomad", {"release": "2.1.1"}, "https://storage.googleapis.com", True),
+        ("gnomad", {"release": "4.1"}, "https://storage.googleapis.com", True),
+        ("cadd", {"build": "hg38"}, "https://krishna.gs.washington.edu", True),
+        ("cadd", {"build": "hg19"}, "https://krishna.gs.washington.edu", True),
+        ("gerp", {"build": "hg38"}, "https://ftp.ensembl.org", True),
+        ("gerp", {"build": "hg19"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("phylop", {"build": "hg38"}, "https://hgdownload.soe.ucsc.edu", True),
+        ("spliceai", {}, "https://ftp.ensembl.org", True),
+        ("alphamissense", {}, "https://storage.googleapis.com", True),
+        ("pharmgkb", {}, "https://api.clinpgx.org", False),
+    ]
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        plans: dict[tuple[str, str], dict[str, object]] = {}
+        for resource_id, options, expected_origin, sized in cases:
+            body: dict[str, object] = {"kind": "resource", "id": resource_id}
+            if options:
+                body["options"] = options
+            status, plan = client.request("POST", "/downloads", body)
+            assert status == 200, (resource_id, options, plan)
+            assert plan["kind"] == "public-download"
+            assert expected_origin in plan["origins"], (resource_id, plan["origins"])
+            assert plan["files"] and plan["folders"]
+            if sized:
+                assert isinstance(plan["download_bytes"], int)
+                assert plan["download_bytes"] > 0
+            else:
+                assert plan["download_bytes"] is None
+            plans[(resource_id, json.dumps(options, sort_keys=True))] = plan
+
+        # Distinct build / release options yield distinct reviewed plans.
+        gnomad_41_plan = plans[("gnomad", '{"release": "4.1"}')]
+        assert (
+            plans[("gnomad", '{"release": "2.1.1"}')]["plan"] != gnomad_41_plan["plan"]
+        )
+        assert str((library / "downloads").resolve()) in gnomad_41_plan["folders"]
+        assert (
+            plans[("cadd", '{"build": "hg38"}')]["plan"]
+            != plans[("cadd", '{"build": "hg19"}')]["plan"]
+        )
+        assert (
+            plans[("gerp", '{"build": "hg38"}')]["plan"]
+            != plans[("gerp", '{"build": "hg19"}')]["plan"]
+        )
+        # Disallowed options are rejected without starting jobs.
+        for bad in (
+            {"kind": "resource", "id": "clinvar", "options": {"delete": True}},
+            {"kind": "resource", "id": "gnomad", "options": {"release": "9.9"}},
+            {"kind": "resource", "id": "bootstrap", "options": {"ref": str(tmp_path)}},
+        ):
+            status, error = client.request("POST", "/downloads", bad)
+            assert (status, error["error"]["code"]) == (400, "usage")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not library.exists()
+
+
+def test_2194_gnomad_v4_refuses_symlinked_legacy_ref_outside_scope(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE, build_gnomad_af
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    allowed = tmp_path / "allowed"
+    library = allowed / "reference"
+    outside = tmp_path / "outside"
+    library.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    legacy_table = outside / GNOMAD_AF_TABLE
+    legacy_table.write_bytes(b"pre-faf-placeholder")
+    (library / "ref").symlink_to(outside, target_is_directory=True)
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+
+    with _serve(allowed, [allowed], network="full") as client:
+        status, error = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+        status, error = client.request(
+            "POST",
+            "/ops/ref/gnomad",
+            {
+                "ref": str(library),
+                "release": "4.1",
+                "download": True,
+                "network": "full",
+            },
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            build_gnomad_af(str(library), download=True)
+
+    # An in-scope legacy ref/ holding an existing table is disclosed in plan folders.
+    (library / "ref").unlink()
+    in_scope_ref = library / "ref"
+    in_scope_ref.mkdir()
+    (in_scope_ref / GNOMAD_AF_TABLE).write_bytes(b"pre-faf-placeholder")
+    with _serve(allowed, [allowed], network="off") as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200, plan
+        assert str(in_scope_ref.resolve()) in plan["folders"]
+
+    # A symlinked per-contig .partial inside the parts folder pointing outside
+    # allowed roots is refused at both /ops and /downloads admission and runtime.
+    from wgsextract_cli.core.gnomad_af import gnomad_v4_parts_dir
+
+    parts_dir = gnomad_v4_parts_dir(library)
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"untouched")
+    (parts_dir / "chr1.tsv.gz.partial").symlink_to(secret)
+    with _serve(allowed, [allowed], network="full") as client:
+        for path, body in (
+            (
+                "/downloads",
+                {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+            ),
+            (
+                "/ops/ref/gnomad",
+                {
+                    "ref": str(library),
+                    "release": "4.1",
+                    "download": True,
+                    "network": "full",
+                },
+            ),
+        ):
+            status, error = client.request("POST", path, body)
+            assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(
+            WGSExtractError, match="symbolic link|outside the allowed folders"
+        ):
+            build_gnomad_af(str(library), download=True)
+    assert secret.read_bytes() == b"untouched"

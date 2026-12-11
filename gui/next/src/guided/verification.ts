@@ -5,8 +5,12 @@ import { request, RequestError, startOperation } from "./operations.ts";
 export const verifyOp = "bam/verify-conversion";
 export const moveOp = "bam/remove-source";
 
-export function isWholeAlignmentConversion(op: string) {
-  return op === "bam/to-cram" || op === "bam/to-bam";
+export function isScopedConversion(params?: Record<string, unknown>) {
+  return Boolean(params?.region || params?.gene);
+}
+
+export function isWholeAlignmentConversion(op: string, scoped = false) {
+  return !scoped && (op === "bam/to-cram" || op === "bam/to-bam");
 }
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -162,8 +166,20 @@ const refusals = new Map([
   [403, ["destructive", "path_not_allowed", "bad_host", "bad_origin"]],
   [404, ["unknown_op", "not_found"]],
   [409, ["conversion_required", "verification_required", "in_use", "workspace_busy"]],
-  [503, ["busy", "stopping", "job_server_unavailable"]],
+  [503, ["busy", "stopping", "job_server_unavailable", "job_server_restarting"]],
 ]);
+
+const retryableMoveRefusals = new Set([
+  "busy",
+  "in_use",
+  "workspace_busy",
+  "job_server_unavailable",
+  "job_server_restarting",
+]);
+
+export function canRetryMove(move: FollowUp | undefined): boolean {
+  return move?.state === "refused" && retryableMoveRefusals.has(move.code);
+}
 
 export async function submitFollowUp(op: FollowUpOp, parent: string, id: string): Promise<FollowUp> {
   try {

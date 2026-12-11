@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import zipfile
 
-from tests.smoke_utils import run_cli
+from tests.microarray_cli_helpers import cached_cli as cached_cli
 
 
-def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path):
+def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path, cached_cli):
     # File 1: AncestryDNA 5-column male export reporting PAR explicitly as chr 25
     # and doubled homozygous calls on non-PAR X (23) and Y (24).
     ancestry = tmp_path / "male_ancestry.txt"
@@ -74,7 +74,7 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path):
         zf.writestr("male_23andme.txt", "\n".join(t23_lines) + "\n")
 
     outdir = tmp_path / "out"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -158,7 +158,9 @@ def test_microarray_compare_reconciles_par_and_male_haploid_x(tmp_path):
     assert "XY" in html_text
 
 
-def test_microarray_compare_omits_inline_mismatches_at_100_or_more(tmp_path):
+def test_microarray_compare_omits_inline_mismatches_at_100_or_more(
+    tmp_path, cached_cli
+):
     f1 = tmp_path / "sample_a.csv"
     f2 = tmp_path / "sample_b.csv"
     rows1 = ["RSID,CHROMOSOME,POSITION,RESULT"]
@@ -174,7 +176,7 @@ def test_microarray_compare_omits_inline_mismatches_at_100_or_more(tmp_path):
     f2.write_text("\n".join(rows2) + "\n", encoding="utf-8")
 
     outdir = tmp_path / "out_many"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -199,7 +201,9 @@ def test_microarray_compare_omits_inline_mismatches_at_100_or_more(tmp_path):
     assert "rs_mm_0" not in html_text
 
 
-def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(tmp_path):
+def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(
+    tmp_path, cached_cli
+):
     # GRCh37 Female vs GRCh38 Male -> triggers both build_mismatch (rsID fallback)
     # and sex_mismatch warnings, plus pairs SNV with SNV and InDel with InDel at a
     # duplicate coordinate.
@@ -227,7 +231,7 @@ def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(tmp_path)
     f38.write_text("\n".join(lines38) + "\n", encoding="utf-8")
 
     outdir = tmp_path / "out_diff"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -264,7 +268,7 @@ def test_microarray_compare_build_mismatch_sex_mismatch_and_duplicates(tmp_path)
     assert not (outdir / "female_hg19_vs_male_hg38_compare.html").exists()
 
 
-def test_microarray_compare_female_diploid_x_and_mixed_indel(tmp_path):
+def test_microarray_compare_female_diploid_x_and_mixed_indel(tmp_path, cached_cli):
     f1 = tmp_path / "female1.txt"
     f2 = tmp_path / "female2.txt"
     rows1 = ["# build 37", "rs_mi\t1\t10000\tII"]
@@ -282,7 +286,7 @@ def test_microarray_compare_female_diploid_x_and_mixed_indel(tmp_path):
     f2.write_text("\n".join(rows2) + "\n", encoding="utf-8")
 
     outdir = tmp_path / "out_f"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -421,7 +425,9 @@ def test_microarray_compare_strand_quirk_conditional_normalization(
     assert [m.rsid for m in summary.mismatch_records] == ["rs_q3"]
 
 
-def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_path):
+def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(
+    tmp_path, cached_cli
+):
     # 1. Same-build duplicate coordinates: exercises _pair_bucket() across
     #    exact rsID pairing, SNV/InDel class pairing with differing vendor IDs,
     #    and called-first ordering when one duplicate is a no-call.
@@ -443,7 +449,7 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
         encoding="utf-8",
     )
     outdir_dup = tmp_path / "out_dup"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -466,7 +472,7 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
     assert (outdir_dup / "dup1_vs_dup2_compare.html").is_file()
 
     # Re-running with --no-html retires the stale HTML file.
-    rc, _, stderr = run_cli(
+    rc, _, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -496,7 +502,7 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
         encoding="utf-8",
     )
     outdir_par = tmp_path / "out_hg18"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -527,7 +533,7 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
     )
     mix2.write_text("# build 37\ni_snv\t1\t30000\tAA\n", encoding="utf-8")
     outdir_mix = tmp_path / "out_mix"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",
@@ -554,7 +560,7 @@ def test_microarray_compare_duplicate_coords_hg18_par2_self_and_retire_html(tmp_
 
     # 3. Self-comparison completes cleanly at 100% match.
     outdir_self = tmp_path / "out_self"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = cached_cli(
         [
             "microarray",
             "compare",

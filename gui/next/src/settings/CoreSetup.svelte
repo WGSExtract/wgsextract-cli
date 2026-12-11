@@ -44,7 +44,7 @@
           if (event.type === "output") log = appendLog(log, event.text);
           if (event.type === "step-start") {
             step = event.step.id;
-            log = appendLog(log, `\n${event.step.label ?? step}\n`);
+            log = appendLog(log, `\n${event.step.label || t.setupStepFallback}\n`);
           }
           if (event.type === "step-complete") {
             steps[event.result.id] = event.result.status;
@@ -63,6 +63,10 @@
       active = undefined;
       step = "";
     }
+  }
+
+  export function retryPlan() {
+    if (!checking && !setup && error) void load();
   }
 
   onMount(() => void load());
@@ -88,14 +92,14 @@
     {#if setup.steps.some(({ id }) => id === "xcode-command-line-tools")}<p>{t.setupAppleDownload}</p>{/if}
     {#if !installAllowed(settings.network)}
       <p>{t.installOffline}</p>
-      <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+      <a class="ui-button" data-size="small" href="/next/settings/network">{t.networkSettings}</a>
     {/if}
     <details open={!!active || !!error || undefined}>
       <summary>{t.setupSteps}</summary>
       <ul>
         {#each setup.steps as item (item.id)}
           <li>
-            {item.label ?? item.id}
+            {item.label || t.setupStepFallback}
             {#if step === item.id}<strong> · {t.installRunning}</strong>
             {:else if steps[item.id]}<span> · {t.setupStepStatus(steps[item.id])}</span>{/if}
           </li>
@@ -111,8 +115,6 @@
         </button>
       {/if}
     </div>
-  {:else if error}
-    <button class="utility-button" type="button" onclick={load}>{t.check}</button>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />

@@ -11,6 +11,7 @@ on:
       - "gui/**"
       - "scripts/gen_server_openapi.py"
       - "scripts/installlab/gui/wgsextract-plan.json"
+      - "scripts/merge_builtin_strings.py"
       - "src/wgsextract_cli/server/http_api.py"
       - "src/wgsextract_cli/server/transport*.py"
       - "src/wgsextract_cli/core/output_schema.py"
@@ -123,13 +124,18 @@ jobs:
       - name: Check Tools recipes against this checkout's CLI
         run: npm --prefix next run test:tools -- python3
 
-  # The serial Next browser suite takes 9 to 15 minutes on a hosted runner, too
-  # long to share the Classic job's time limit, so it runs on its own runner.
+  # The serial Next browser suite takes about 17 minutes on a hosted runner, too
+  # long for one job's step limit, so Node's --test-shard splits its files
+  # across two runners. No required check names this job.
   next-browser:
     if: ${{ github.event.pull_request.draft != true }}
-    name: GUI new UI browser tests (Linux)
+    name: GUI new UI browser tests (Linux, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2 ]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,30 +159,40 @@ jobs:
 
       - name: Test the new UI against the mock server
         timeout-minutes: 20
-        run: npm --prefix next run test:browser
+        working-directory: gui/next
+        env:
+          BROWSER_SHARD: ${{ matrix.shard }}/2
+        # Keep in step with test:browser in package.json; npm would append
+        # --test-shard after the file pattern, where Node ignores it.
+        run: node --test --test-concurrency=1 --test-shard="$BROWSER_SHARD" "tests/*.browser.mjs"
 
   test:
     if: ${{ github.event.pull_request.draft != true }}
     name: GUI test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The job timeout also counts time queued for a hosted runner, and macOS
+    # queues have outlasted 15 minutes (#2371). Step timeouts bound the run.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, windows-latest ]
+        os: [ macos-26, windows-latest ]
     steps:
       - name: Checkout code
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up the app toolchain
+        timeout-minutes: 8
         uses: ./.github/actions/setup-gui
         with:
           npm-install: ci-ignore-scripts
           cli-python: "true"
 
       - name: Run tests
+        timeout-minutes: 10
         env:
           CHOKIDAR_USEPOLLING: "1"
         run: python3 tools/tasks.py test

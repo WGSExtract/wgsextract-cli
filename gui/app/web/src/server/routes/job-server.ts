@@ -4,8 +4,7 @@ import { HttpError } from "../errors.js";
 import { json, readJSONBody } from "../http.js";
 import { withJobSubmission } from "../job-admission-gate.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
-import { isNumericLoopback } from "../local-job-server-url.js";
-import { hasLoopbackRequestHost } from "../request-guard.js";
+import { allowedPhotoMediaTypes, isLocalDesktopRequest } from "../request-guard.js";
 import { requestObject } from "../request-bodies.js";
 import type { RequestHandlerContext } from "./context.js";
 import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
@@ -20,15 +19,23 @@ const workingCopies = "/v1/working-copies";
 const jobHistoryEntry = /^\/v1\/job-history\/[A-Za-z0-9-]+$/;
 const jobHistoryRemove = "/v1/job-history/remove";
 const alternateOutput = /^\/v1\/jobs\/[A-Za-z0-9-]+\/alternate-output$/;
-const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/remove)?$/;
-const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
+const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/(?:remove|primary))?$/;
+const libraryPersonPhoto = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/photo$/;
+const libraryRemovableOutputs = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/removable-outputs$/;
+const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/(?:visibility|origin|person)$/;
+const libraryFilesVisibility = "/v1/library/files/visibility";
+const libraryFilesOrigin = "/v1/library/files/origin";
 const librarySuggest = "/v1/library/suggest";
+const libraryDeepScan = /^\/v1\/library\/scan\/[a-f0-9]{32}$/;
+const photoMaxBodyBytes = 20 * 1024 * 1024;
 const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest", "/v1/job-history",
     workingCopies,
 ]);
 const posts = new Set([
-    "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove, "/v1/library/register", librarySuggest,
+    "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove,
+    "/v1/library/register", "/v1/library/scan", "/v1/library/import",
+    "/v1/library/people", librarySuggest, libraryFilesVisibility, libraryFilesOrigin,
 ]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
 const removeSource = "/v1/ops/bam/remove-source";
@@ -38,32 +45,32 @@ function isAllowed(method: string, pathname: string) {
     // Enumerate the conversion follow-ups explicitly. The authenticated CLI
     // still checks the opt-in, confirmation and receipt before any move.
     if (pathname === verifyConversion || pathname === removeSource) return method === "GET" || method === "POST";
+    if (libraryPersonPhoto.test(pathname)) return method === "GET" || method === "HEAD" || method === "POST" || method === "DELETE";
     if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname) || artifactRoute.test(pathname)
-        || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
+        || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname) || libraryRemovableOutputs.test(pathname)
+        || libraryDeepScan.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname)
         || alternateOutput.test(pathname) || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
     return method === "DELETE" && (
         job.test(pathname) || pathname === librarySuggest || workingCopy.test(pathname) || jobHistoryEntry.test(pathname)
+        || libraryDeepScan.test(pathname)
     );
 }
 
-function isJobSubmission(method: string, pathname: string) {
+function usesJobAdmissionGate(method: string, pathname: string) {
     return method === "POST" && (
         operation.test(pathname) ||
         pathname === "/v1/jobs/analysis-batch" ||
+        pathname === librarySuggest ||
         jobRerunRoute.test(pathname) ||
         alternateOutput.test(pathname)
     );
 }
 
-function isLoopback(address: string | undefined) {
-    return address !== undefined && isNumericLoopback(address.replace(/^::ffff:/i, ""));
-}
-
 export async function serveJobServerBridge(
     request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
-    if (!hasLoopbackRequestHost(request) || !isLoopback(request.socket.remoteAddress) || !isLoopback(request.socket.localAddress)) {
+    if (!isLocalDesktopRequest(request)) {
         throw new HttpError(403, "The desktop job bridge is only available on loopback.", "bad_host");
     }
     const method = request.method ?? "";
@@ -81,8 +88,23 @@ export async function serveJobServerBridge(
     if ((url.pathname === jobHistoryRemove || jobHistoryEntry.test(url.pathname)) && url.search) {
         throw new HttpError(400, "Job history removal does not accept query parameters.", "usage");
     }
-    if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1") {
-        throw new HttpError(400, "Alternate output only accepts the preflight flag.", "usage");
+    if (libraryDeepScan.test(url.pathname) && url.search) {
+        throw new HttpError(400, "Folder scans do not accept query parameters.", "usage");
+    }
+    if (libraryRemovableOutputs.test(url.pathname) && url.search) {
+        throw new HttpError(400, "Removable outputs preview does not accept query parameters.", "usage");
+    }
+    if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1" &&
+        !/^\?allow_online_only=1(?:&online_only_digest=[a-f0-9]{64})?$/.test(url.search)) {
+        throw new HttpError(400, "Alternate output only accepts the preflight or online-only approval.", "usage");
+    }
+
+    const photoRoute = libraryPersonPhoto.test(url.pathname);
+    const photoUpload = method === "POST" && photoRoute;
+    const photoRead = (method === "GET" || method === "HEAD") && photoRoute;
+    if (photoUpload && url.search) throw new HttpError(400, "Photo upload does not accept query parameters.", "usage");
+    if (method === "DELETE" && photoRoute && url.search) {
+        throw new HttpError(400, "Photo removal does not accept query parameters.", "usage");
     }
 
     const jobServer = context.jobServer;
@@ -91,10 +113,17 @@ export async function serveJobServerBridge(
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
     try {
-        const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
-        const body = parameters && JSON.stringify(offlineParameters(url.pathname, parameters));
+        let parameters: Record<string, unknown> | undefined;
+        let body: string | Buffer | undefined;
+        if (photoUpload) {
+            body = await readBinaryBody(request, photoMaxBodyBytes);
+        } else if (method === "POST") {
+            parameters = requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber));
+            body = JSON.stringify(offlineParameters(url.pathname, parameters));
+        }
         if (controller.signal.aborted) return;
         await withCurrentWorkspace(context, () => {
+            const gated = usesJobAdmissionGate(method, url.pathname);
             const run = async () => {
                 if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
                 const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
@@ -109,21 +138,31 @@ export async function serveJobServerBridge(
                     await guardedRerun(address, url.pathname, parameters ?? {}, response, signal, async (target) => {
                         if (signal.aborted) return;
                         if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
-                        await forward(request, response, method, url, target, address, undefined, signal);
+                        await forward(request, response, method, url, target, address, undefined, signal, {
+                            clientSignal: controller.signal, upstreamSignal: AbortSignal.timeout(15_000),
+                        });
                     });
                 } else if (picker) {
                     return json(response, await browsePicker(address, url.searchParams, signal));
                 } else if (artifact) {
                     const target = await savedArtifact(address, url, signal);
-                    await forward(request, response, method, url, target, address, undefined, signal);
+                    await forward(request, response, method, url, target, address, undefined, signal, {
+                        clientSignal: controller.signal, upstreamSignal: signal,
+                    });
+                } else if (photoRead) {
+                    await forwardPersonPhoto(request, response, method, `${url.pathname}${url.search}`, address, signal);
                 } else {
                     const search = url.pathname === "/v1/estimate"
                         ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
                         : url.search;
-                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal);
+                    await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal, {
+                        clientSignal: controller.signal,
+                        upstreamSignal: gated ? undefined : signal,
+                        binaryUpload: photoUpload,
+                    });
                 }
             };
-            return isJobSubmission(method, url.pathname)
+            return gated
                 ? withJobSubmission(jobServer, run, { signal: controller.signal })
                 : run();
         }, request);
@@ -143,11 +182,117 @@ function offlineParameters(pathname: string, parameters: Record<string, unknown>
     return parameters;
 }
 
+async function readBinaryBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
+    const contentLength = request.headers["content-length"];
+    if (typeof contentLength === "string" && /^\d+$/.test(contentLength.trim()) && Number(contentLength) > maxBytes) {
+        throw new HttpError(413, "Photo exceeds the 20 MiB size limit.", "too_large");
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of request) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        size += buffer.length;
+        if (size > maxBytes) {
+            throw new HttpError(413, "Photo exceeds the 20 MiB size limit.", "too_large");
+        }
+        chunks.push(buffer);
+    }
+    if (size === 0) {
+        throw new HttpError(400, "Photo upload cannot be empty.", "usage");
+    }
+    return Buffer.concat(chunks, size);
+}
+
+export interface OpenedPersonPhoto {
+    upstream: IncomingMessage;
+    status: number;
+    headers: Record<string, string>;
+    bodyless: boolean;
+}
+
+/** Open and validate a person photo response from the local CLI server.
+ * ``headerSignal`` bounds waiting for response headers; ``signal`` cancels
+ * the upstream connection when the client disconnects. */
+export async function openPersonPhoto(
+    request: IncomingMessage, method: string, target: string,
+    address: JobServerAddress, signal: AbortSignal, headerSignal?: AbortSignal,
+): Promise<OpenedPersonPhoto> {
+    const headers: Record<string, string> = {};
+    for (const name of ["if-none-match", "if-modified-since"]) {
+        const value = request.headers[name];
+        if (typeof value === "string" && value.length <= 256) headers[name] = value;
+    }
+    const upstream = await openJobServerResponse(address, method, target, headers, undefined, signal, headerSignal)
+        .catch(() => { throw unavailable(502); });
+    const status = upstream.statusCode ?? 502;
+    const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+    const outHeaders: Record<string, string> = {
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-cache",
+    };
+    for (const name of ["etag", "last-modified"]) {
+        const value = upstream.headers[name];
+        if (typeof value === "string") outHeaders[name] = value;
+    }
+    if (status === 304) {
+        return { upstream, status: 304, headers: outHeaders, bodyless: true };
+    }
+    const contentLength = upstream.headers["content-length"];
+    if (typeof contentLength === "string") outHeaders["content-length"] = contentLength;
+    const allowedType = status === 200
+        ? Boolean(contentType && allowedPhotoMediaTypes.has(contentType))
+        : contentType === "application/json";
+    if ((status >= 300 && status < 400) || !contentType || !allowedType) {
+        upstream.destroy();
+        throw unavailable(502);
+    }
+    outHeaders["content-type"] = contentType;
+    if (status !== 200) outHeaders["cache-control"] = "no-store";
+    return { upstream, status, headers: outHeaders, bodyless: method === "HEAD" };
+}
+
+/** Stream an opened person photo (or 304/HEAD/error) to the client response. */
+export async function sendOpenedPersonPhoto(
+    photo: OpenedPersonPhoto, response: ServerResponse, signal: AbortSignal,
+) {
+    try {
+        if (photo.bodyless) {
+            photo.upstream.resume();
+            response.writeHead(photo.status, photo.headers);
+            response.end();
+            return;
+        }
+        response.writeHead(photo.status, photo.headers);
+        response.flushHeaders();
+        await pipeline(photo.upstream, response, { signal });
+    } catch (error) {
+        photo.upstream.destroy();
+        throw error;
+    }
+}
+
+/** Stream a guarded person photo (or 304/error) from the local CLI server. */
+export async function forwardPersonPhoto(
+    request: IncomingMessage, response: ServerResponse, method: string, target: string,
+    address: JobServerAddress, signal: AbortSignal, headerSignal?: AbortSignal,
+) {
+    const photo = await openPersonPhoto(request, method, target, address, signal, headerSignal);
+    await sendOpenedPersonPhoto(photo, response, signal);
+}
+
 async function forward(
     request: IncomingMessage, response: ServerResponse, method: string, url: URL, target: string,
-    address: JobServerAddress, body: string | undefined, signal: AbortSignal,
+    address: JobServerAddress, body: string | Buffer | undefined, signal: AbortSignal,
+    delivery: { clientSignal: AbortSignal; upstreamSignal: AbortSignal | undefined; binaryUpload?: boolean },
 ) {
     const headers: Record<string, string> = {};
+    const { clientSignal, upstreamSignal, binaryUpload = false } = delivery;
+    if (binaryUpload) {
+        const contentType = request.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+        headers["content-type"] = contentType && (contentType === "application/octet-stream" || allowedPhotoMediaTypes.has(contentType))
+            ? contentType
+            : "application/octet-stream";
+    }
     const id = request.headers["x-wgse-job-id"];
     if (method === "POST" && (operation.test(url.pathname) || alternateOutput.test(url.pathname)) &&
         typeof id === "string") headers["x-wgse-job-id"] = id;
@@ -157,8 +302,23 @@ async function forward(
     }
     const lastEventID = request.headers["last-event-id"];
     if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
-    const upstream = await openJobServerResponse(address, method, target, headers, body, signal)
-        .catch(() => { throw unavailable(502); });
+    // A gated request without an upstream signal stays open until the CLI answers, even after the
+    // renderer disconnects, so an allowed-folder restart cannot stop the CLI before it records the
+    // job or finishes the library comparison.
+    const upstream = await openJobServerResponse(address, method, target, headers, body, upstreamSignal)
+        .catch(() => {
+            if (clientSignal.aborted) return undefined;
+            throw unavailable(502);
+        });
+    if (!upstream) return;
+    if (clientSignal.aborted) {
+        upstream.destroy();
+        return;
+    }
+    if (signal.aborted) {
+        upstream.destroy();
+        throw unavailable(502);
+    }
     const status = upstream.statusCode ?? 502;
     const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
     if ((status >= 300 && status < 400) || !contentType || !responseTypes.has(contentType)) {

@@ -23,9 +23,11 @@ export type ViewerEntry = (
   locus?: string;
   build?: ViewerBuild;
   backLabel?: string;
+  /** The online-only files the person approved after the viewer named them. */
+  approvedOnlineOnly?: readonly string[];
 };
 export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => boolean;
-export type ViewerResult = ViewerPresentation | { problem: string };
+export type ViewerResult = ViewerPresentation | { problem: string; fileName?: string; onlineOnlyPaths?: string[] };
 export type ViewerLabels = {
   locale: string;
   direction: string;
@@ -41,6 +43,16 @@ export function viewerFormat(name: string) {
 
 export function libraryViewerEntry(file: GenomeFile, context?: string): ViewerEntry {
   return { source: "library", fileId: file.id, name: file.name, context, file };
+}
+
+/** The entry with more approved online-only files; the viewer reads no other online-only file. */
+export function approveOnlineOnly(entry: ViewerEntry, files: readonly string[]): ViewerEntry {
+  return { ...entry, approvedOnlineOnly: [...new Set([...(entry.approvedOnlineOnly ?? []), ...files])] };
+}
+
+/** The Library entry with its own online-only file approved, as the Library names it. */
+export function approveOnlineOnlyTrack(entry: ViewerEntry): ViewerEntry {
+  return approveOnlineOnly(entry, entry.file?.location ? [entry.file.location] : []);
 }
 
 export function viewerReturnLabel(entry: ViewerEntry, person?: string) {
@@ -69,7 +81,12 @@ export function resolveViewer(entry: ViewerEntry) {
       : entry.source === "result"
         ? { source: "result", jobId: entry.jobId, outputIndex: entry.outputIndex }
         : { source: "job-input", jobId: entry.jobId };
-  return viewerPost<ViewerResult>("open-context", { ...selection, locus: entry.locus, build: entry.build });
+  return viewerPost<ViewerResult>("open-context", {
+    ...selection,
+    locus: entry.locus,
+    build: entry.build,
+    ...(entry.approvedOnlineOnly?.length ? { approvedOnlineOnly: entry.approvedOnlineOnly } : {}),
+  });
 }
 
 export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {

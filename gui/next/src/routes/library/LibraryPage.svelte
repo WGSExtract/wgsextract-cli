@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, Terminal, Wrench } from "@lucide/svelte";
+  import { ListChecks, ListTodo, UserPlus, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
@@ -18,7 +18,7 @@
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
-  import { fileIssue, needsReferenceDownload } from "./model.ts";
+  import { fileIssue } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
 
   let {
@@ -36,6 +36,7 @@
     review,
     unlist,
     restore,
+    createPerson,
     installed,
     historyRevision,
     quickFix,
@@ -58,6 +59,7 @@
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
     restore?: (file: GenomeFile) => void;
+    createPerson?: () => void;
     installed: boolean;
     historyRevision: string;
     quickFix?: QuickFix;
@@ -68,9 +70,6 @@
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
-  const downloadSize = $derived(
-    singleFix && needsReferenceDownload(singleFix) ? singleFix.readiness?.reference_download_bytes : undefined
-  );
   const history = useSavedResults(
     () =>
       people.flatMap(({ files }) =>
@@ -118,18 +117,18 @@
 
 {#if rail.attention}
   <aside class="notice library-notice">
-    <Terminal size={19} aria-hidden="true" />
+    <ListTodo size={18} aria-hidden="true" />
     <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
-    <a class="ui-button" data-size="small" href="#jobs">{message("next.intake.reviewJobs")}</a>
+    <a class="ui-button" data-size="small" href="/next/jobs">{message("next.intake.reviewJobs")}</a>
   </aside>
 {/if}
 {#if !people.length && !files.length}
-  <LibraryEmpty {canAdd} />
+  <LibraryEmpty {canAdd} {createPerson} />
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
-      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={19} aria-hidden="true" />
-      {:else}<Wrench size={19} aria-hidden="true" />{/if}
+      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={18} aria-hidden="true" />
+      {:else}<Wrench size={18} aria-hidden="true" />{/if}
       <div>
         {#if batch.progress}
           <strong role="status">{batch.progress.label}</strong>
@@ -165,7 +164,7 @@
       {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
       {#if needsFix.length}
         <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
-          {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
+          {text.reviewFix}
         </button>
         <button
           type="button"
@@ -210,6 +209,13 @@
       {/snippet}
     </BatchOutcomes>
   {/if}
+  {#if createPerson}
+    <div class="library-actions">
+      <button type="button" class="ui-button" data-size="small" onclick={createPerson}>
+        <UserPlus size={16} aria-hidden="true" />{message("next.library.personCreate.action")}
+      </button>
+    </div>
+  {/if}
   <GenomeTable
     {people}
     {unassigned}
@@ -242,7 +248,7 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="#learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
+    <a href="/next/learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
     {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
   </p>
 {/if}

@@ -18,6 +18,8 @@ from tests.test_ci_changes import (
     workflow_shell as workflow_shell,
 )
 
+CI_POLICY = True
+
 
 @LINUX_BASH
 @pytest.mark.parametrize("failures", [2, 3])
@@ -238,6 +240,7 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
             ),
             "ROUTED": "true",
             "EVENT_NAME": "pull_request",
+            "BUGFIX_RED_GREEN": "false",
         },
         capture_output=True,
         text=True,
@@ -263,6 +266,7 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
             ),
             "ROUTED": "true",
             "EVENT_NAME": "pull_request",
+            "BUGFIX_RED_GREEN": "false",
         },
         capture_output=True,
         text=True,
@@ -270,6 +274,51 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
     )
     assert result.returncode != 0
     assert "ready-gate" in result.stderr
+
+
+@LINUX_BASH
+@pytest.mark.parametrize(
+    ("event", "route", "replay", "expected"),
+    [
+        ("pull_request", "true", "success", True),
+        ("pull_request", "true", "skipped", False),
+        ("pull_request", "true", "failure", False),
+        ("pull_request", "true", "cancelled", False),
+        ("pull_request", "false", "skipped", True),
+        ("pull_request", "", "skipped", False),
+        ("merge_group", "", "skipped", True),
+    ],
+)
+def test_2290_required_only_accepts_a_skip_when_bugfix_replay_is_not_routed(
+    event: str, route: str, replay: str, expected: bool
+) -> None:
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            workflow_shell("Require routing and every selected required job to pass"),
+        ],
+        env={
+            **os.environ,
+            "NEEDS_RESULTS": json.dumps(
+                {
+                    "changes": "success",
+                    "ready-gate": "success" if event == "pull_request" else "skipped",
+                    "bugfix-red-green": replay,
+                }
+            ),
+            "ROUTED": "true",
+            "EVENT_NAME": event,
+            "QUEUE_RUNNERS": "[]",
+            "BUGFIX_RED_GREEN": route,
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert (result.returncode == 0) is expected
+    if not expected:
+        assert "Required checks did not pass: bugfix-red-green" in result.stderr
 
 
 def test_949_landing_uses_required_instead_of_a_separate_area_gate_check() -> None:

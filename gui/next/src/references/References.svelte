@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
+  import { jobTitle } from "../jobs/details.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
   import { jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
@@ -360,10 +361,10 @@
 >
   {#snippet actions()}
     {#if examples}
-      <a class="ui-button" href="#references/data">{t.backToReferences}</a>
+      <a class="ui-button" href="/next/references/data">{t.backToReferences}</a>
     {:else}
       {#if section === "data"}
-        <a class="ui-button" href="#references/examples">{t.examplesLink}</a>
+        <a class="ui-button" href="/next/references/examples">{t.examplesLink}</a>
       {/if}
       <button type="button" class="ui-button" disabled={loading || removing} onclick={load}>
         {t.refresh}
@@ -384,10 +385,10 @@
   {#if actionStatus}
     <p role="status" class="note">
       {actionStatus}
-      <a href={checkJob ? jobHref(checkJob) : "#jobs"}>{checkJob ? t.result : t.jobs}</a>
+      <a href={checkJob ? jobHref(checkJob) : "/next/jobs"}>{checkJob ? t.result : t.jobs}</a>
     </p>
   {/if}
-  {#if actionError}<p role="alert" class="note">{actionError} <a href="#jobs">{t.jobs}</a></p>{/if}
+  {#if actionError}<p role="alert" class="note">{actionError} <a href="/next/jobs">{t.jobs}</a></p>{/if}
 
   <ReferenceTransfers
     {store}
@@ -471,7 +472,7 @@
   {#if stopTarget}
     {@const job = stopTarget}
     <h2>{t.stopTransfer}</h2>
-    <p>{job.reference_download?.code ?? job.op}</p>
+    <p>{job.reference_download?.code ?? jobTitle(job)}</p>
     <div class="job-row job-dialog-actions">
       <button type="button" class="job-button" onclick={() => stopDialog?.close()}>{j.keepRunning}</button>
       <button

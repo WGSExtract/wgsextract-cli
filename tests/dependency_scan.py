@@ -14,6 +14,7 @@ import textwrap
 import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import tool_catalog
@@ -80,7 +81,57 @@ def _resolve(node: ast.expr, scope: dict[str, Any]) -> Any:
 
 
 @functools.cache
+def _file_tree(filename: str) -> ast.Module | None:
+    try:
+        return ast.parse(Path(filename).read_bytes(), filename=filename)
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
+@functools.cache
+def _file_top_defs(filename: str) -> dict[tuple[int, str], ast.AST] | None:
+    tree = _file_tree(filename)
+    if tree is None:
+        return None
+    defs: dict[tuple[int, str], ast.AST] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs[(node.lineno, node.name)] = node
+        elif isinstance(node, ast.ClassDef):
+            for member in node.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    defs[(member.lineno, member.name)] = member
+    return defs
+
+
+@functools.cache
+def _file_nested_defs(filename: str) -> dict[tuple[int, str], list[ast.AST]] | None:
+    tree = _file_tree(filename)
+    if tree is None:
+        return None
+    defs: dict[tuple[int, str], list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defs.setdefault((node.lineno, node.name), []).append(node)
+        elif isinstance(node, ast.Lambda):
+            defs.setdefault((node.lineno, "<lambda>"), []).append(node)
+    return defs
+
+
+@functools.cache
 def _definition(func: Callable[..., Any]) -> ast.AST | None:
+    code = getattr(func, "__code__", None)
+    if code is not None:
+        key = (code.co_firstlineno, code.co_name)
+        top = _file_top_defs(code.co_filename)
+        if top is not None:
+            if (match := top.get(key)) is not None:
+                return match
+            nested = _file_nested_defs(code.co_filename)
+            if nested is not None:
+                matches = nested.get(key)
+                if matches is not None and len(matches) == 1:
+                    return matches[0]
     try:
         tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
     except (OSError, SyntaxError, TypeError):
@@ -106,7 +157,7 @@ def _defaults(expr: ast.AST) -> set[str]:
 def _strings(
     expr: ast.AST,
     func: types.FunctionType,
-    body: ast.AST,
+    assignments: Mapping[str, list[ast.expr]],
     depth: int = 0,
     defaults: set[str] | None = None,
 ) -> set[str]:
@@ -128,12 +179,8 @@ def _strings(
             elif isinstance(value, (list, tuple)):
                 found.update(v for v in value if isinstance(v, str))
             elif depth < 2:
-                for assign in ast.walk(body):
-                    if isinstance(assign, ast.Assign) and any(
-                        isinstance(t, ast.Name) and t.id == node.id
-                        for t in assign.targets
-                    ):
-                        found |= _strings(assign.value, func, body, depth + 1, defaults)
+                for assigned in assignments.get(node.id) or ():
+                    found |= _strings(assigned, func, assignments, depth + 1, defaults)
     return found
 
 
@@ -143,9 +190,23 @@ def _params(definition: ast.AST) -> list[str]:
     return []
 
 
+def _code_has_name(code: types.CodeType, name: str) -> bool:
+    if name in code.co_names:
+        return True
+    return any(
+        _code_has_name(const, name)
+        for const in code.co_consts
+        if isinstance(const, types.CodeType)
+    )
+
+
 @functools.cache
 def _forwarded_param(func: types.FunctionType) -> int | None:
     """Index of the parameter ``func`` hands to verify_dependencies, if any."""
+    if not func.__module__.startswith("wgsextract_cli"):
+        return None
+    if not _code_has_name(func.__code__, "verify_dependencies"):
+        return None
     definition = _definition(func)
     if definition is None:
         return None
@@ -187,15 +248,21 @@ def _function_scan(func: types.FunctionType) -> tuple[Scan, list[types.FunctionT
     body = _definition(func)
     if body is None:
         return raw, targets
+    nodes = list(ast.walk(body))
+    assignments: dict[str, list[ast.expr]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            for name in {t.id for t in node.targets if isinstance(t, ast.Name)}:
+                assignments.setdefault(name, []).append(node.value)
 
     def check(expr: ast.AST) -> None:
         defaults: set[str] = set()
-        found = _strings(expr, func, body, 0, defaults)
+        found = _strings(expr, func, assignments, 0, defaults)
         raw.checked |= found - defaults
         raw.optional |= defaults
 
     scope = func.__globals__
-    for node in ast.walk(body):
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             raw.mentioned.add(node.value)
         if not isinstance(node, ast.Call):
@@ -205,11 +272,13 @@ def _function_scan(func: types.FunctionType) -> tuple[Scan, list[types.FunctionT
             if name in CHECKS:
                 check(node.args[0])
             elif name in PROBES | RUNNERS:
-                raw.optional |= _strings(node.args[0], func, body)
+                raw.optional |= _strings(node.args[0], func, assignments)
             elif name == "print_warning":
-                raw.warning_keys |= _strings(node.args[0], func, body)
+                raw.warning_keys |= _strings(node.args[0], func, assignments)
         target = _resolve(node.func, scope)
-        if isinstance(target, types.FunctionType):
+        if isinstance(target, types.FunctionType) and target.__module__.startswith(
+            "wgsextract_cli"
+        ):
             targets.append(target)
             index = _forwarded_param(target)
             if index is not None:
@@ -218,7 +287,9 @@ def _function_scan(func: types.FunctionType) -> tuple[Scan, list[types.FunctionT
                     check(expr)
         for arg in node.args:
             callback = _resolve(arg, scope)
-            if isinstance(callback, types.FunctionType):
+            if isinstance(
+                callback, types.FunctionType
+            ) and callback.__module__.startswith("wgsextract_cli"):
                 targets.append(callback)
     return raw, targets
 
@@ -229,25 +300,32 @@ def _scan(
     vocab: Mapping[str, str],
 ) -> Scan:
     raw = Scan()
-    seen: set[types.FunctionType] = set()
+    seen: set[Any] = set()
     queue: list[Any] = [handler]
     while queue:
-        func = inspect.unwrap(queue.pop())
+        item = queue.pop()
+        if item in seen:
+            continue
+        seen.add(item)
+        func = inspect.unwrap(item)
         if isinstance(func, functools.partial):
             func = func.func
-        if (
-            not isinstance(func, types.FunctionType)
-            or func in seen
-            or not func.__module__.startswith("wgsextract_cli")
+        if not isinstance(func, types.FunctionType) or not func.__module__.startswith(
+            "wgsextract_cli"
         ):
             continue
-        seen.add(func)
+        if func is not item:
+            if func in seen:
+                continue
+            seen.add(func)
         direct, targets = lookup(func)
         raw.checked.update(direct.checked)
         raw.optional.update(direct.optional)
         raw.mentioned.update(direct.mentioned)
         raw.warning_keys.update(direct.warning_keys)
-        queue.extend(targets)
+        for target in targets:
+            if target not in seen:
+                queue.append(target)
 
     def names(raw_names: set[str]) -> set[str]:
         return {vocab[t] for t in raw_names if t in vocab}

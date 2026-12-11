@@ -22,6 +22,7 @@ from pyliftover import LiftOver
 
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.library_cache import microarray_cache_root, short_key
+from wgsextract_cli.core.online_only import reference_read
 
 # Codes double as the output sort order, matching legacy chr_to_int(): MT before X/Y.
 _CHROMS = (*(f"chr{i}" for i in range(1, 23)), "chrM", "chrX", "chrY")
@@ -180,7 +181,7 @@ def project_coordinates(
         rows, counts = _project(coordinates, chain, preserve_rcrs)
         return iter(rows), counts
     chain_digest = hashlib.sha256()
-    with Path(chain).open("rb") as source:
+    with reference_read(chain), Path(chain).open("rb") as source:
         while chunk := source.read(1024 * 1024):
             chain_digest.update(chunk)
     digest = hashlib.sha256(_MAGIC + chain_digest.digest())

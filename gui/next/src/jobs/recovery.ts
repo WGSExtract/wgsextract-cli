@@ -10,7 +10,9 @@ export function needsPublicData(job: Job) {
 }
 
 export function publicDataHref(job: Pick<Job, "op" | "reference_download">) {
-  return job.op === "ref/library" || Boolean(job.reference_download) ? "#references/genomes" : "#references/data";
+  return job.op === "ref/library" || Boolean(job.reference_download)
+    ? "/next/references/genomes"
+    : "/next/references/data";
 }
 
 export function canReviewDownload(job: Job) {
@@ -27,7 +29,7 @@ export function canResumeDownload(job: Job) {
 
 // These operations put their main output in outdir. Operations that write next
 // to an input or expose independent output paths need their own recovery flow.
-const redirectable = new Set(["align", "realign", "bam/sort", "microarray"]);
+const redirectable = new Set(["reads/align", "reads/realign", "reads/sort", "microarray"]);
 
 export function canRedirect(job: Job) {
   return (
@@ -44,7 +46,7 @@ export function diskShortfall(code?: string) {
 // `job.destructive === true` from the server.
 const nonRerunnableOps = new Set([
   "bam/remove-source",
-  "bam/unindex",
+  "reads/unindex",
   "vcf/unindex",
   "sample/unset",
   "ref/library-delete",

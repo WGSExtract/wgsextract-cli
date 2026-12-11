@@ -1,5 +1,6 @@
 import type { PathPickResponse } from "../../../shared/types.js";
 import { api } from "./api.js";
+import { bundlePickerFile, openBrowserPathPicker } from "./browser-path-picker.js";
 import { desktopText } from "./desktop-text.js";
 import { errorMessage } from "./model.js";
 import { captureBundleToken, isBundleSwitching, isBundleTokenCurrent } from "./operations-state.js";
@@ -17,17 +18,13 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
         return null;
     }
     try {
-        const result = await api<PathPickResponse>("/api/path/pick", {
-            method: "POST",
-            bundleGeneration: isBundlePicker ? null : bundle.bundleGeneration,
-            body: {
-                kind,
-                title: pathPickerTitle(spec),
-                defaultPath: pathPickerDefaultPath(spec, currentValue, state),
-                ...(spec?.multiple ? { multiple: true } : {}),
-            },
-        });
-        if (!canProceed() || result.cancelled) {
+        const result = await requestPickedPath({
+            kind,
+            title: pathPickerTitle(spec),
+            defaultPath: pathPickerDefaultPath(spec, currentValue, state),
+            ...(spec?.multiple ? { multiple: true } : {}),
+        }, isBundlePicker ? null : bundle.bundleGeneration, canProceed);
+        if (!canProceed() || !result || result.cancelled) {
             return null;
         }
         if (Array.isArray(result.paths) && result.paths.length > 0) {
@@ -42,6 +39,25 @@ export async function chooseLocalPath(spec: PathPickerSpec, currentValue: unknow
         }
         return null;
     }
+}
+
+export async function requestPickedPath(
+    body: { kind: string; title: string; defaultPath: string; multiple?: boolean },
+    bundleGeneration: number | null,
+    canProceed: () => boolean,
+) {
+    const request = (data: object) => api<PathPickResponse>("/api/path/pick", { body: data, bundleGeneration });
+    const result = await request(body);
+    if (!result.picker || !canProceed()) return result;
+    const selection = await openBrowserPathPicker(result.picker, {
+        title: body.title,
+        text: desktopText,
+        browse: (url, signal) => api(url, { signal }),
+        directory: body.kind === "directory",
+        ...(body.multiple ? { multiple: true } : {}),
+        ...(body.kind === "bundle" ? { matchesFile: bundlePickerFile } : {}),
+    });
+    return selection && canProceed() ? request({ ...body, selection }) : undefined;
 }
 
 function pathPickerTitle(spec: PathPickerSpec) {

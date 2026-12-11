@@ -1,76 +1,15 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
-  import { SvelteURLSearchParams } from "svelte/reactivity";
   import type { GenomeFile, Person } from "../library.ts";
-  import { catalog } from "../tools/catalog.ts";
-  import { compatibleFile } from "../tools/context.ts";
-  import { accessText } from "../routes/access/text.ts";
+  import { navigate } from "../router.ts";
+  import { searchEntries } from "../search.ts";
   import { text } from "../strings.ts";
-  import { personHref } from "../routes/library/model.ts";
 
   let { people, unassigned, canAdd }: { people: Person[]; unassigned: GenomeFile[]; canAdd: boolean } = $props();
   let dialog: HTMLDialogElement;
   let query = $state("");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  const destinations = $derived([
-    ...people.map((person) => ({
-      key: `person:${person.id}`,
-      name: person.name,
-      detail: person.relationship,
-      href: personHref(person.id),
-    })),
-    ...[
-      [text.library, "#library"],
-      [text.jobs, "#jobs"],
-      [text.allTools, "#tools"],
-      [accessText.viewer.title, "#viewer"],
-      [text.referenceGenomes, "#references/genomes"],
-      [text.references, "#references/data"],
-      [text.programTools, "#tools/programs"],
-      [text.learn, "#learn"],
-      [accessText.phone.title, "#phone"],
-      [text.settings, "#settings"],
-      ...(canAdd ? [[text.add, "#add"]] : []),
-    ].map(([name, href]) => ({ key: href, name, href, detail: undefined })),
-  ]);
-  const results = $derived.by(() => {
-    const term = query.trim().toLocaleLowerCase();
-    if (!term) return destinations.slice(0, 30);
-    const files = [
-      ...people.flatMap((person) => person.files.map((file) => fileEntry(file, person))),
-      ...unassigned.map((file) => fileEntry(file)),
-    ];
-    const tools = catalog.map(({ slug, label, group, keywords }) => ({
-      key: `tool:${slug}`,
-      name: label,
-      detail: group,
-      keywords,
-      href: `#tools/${slug}`,
-    }));
-    return [...destinations, ...files, ...tools]
-      .filter(
-        (entry) =>
-          entry.href &&
-          `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry && typeof entry.keywords === "string" ? entry.keywords : ""}`
-            .toLocaleLowerCase()
-            .includes(term)
-      )
-      .slice(0, 30);
-  });
-
-  function fileEntry(file: GenomeFile, person?: Person) {
-    const inspect = catalog
-      .find(({ slug }) => slug === "file-info")
-      ?.ops.some((op) => compatibleFile(file, op, "input"));
-    const query = new SvelteURLSearchParams({ file: file.id });
-    if (person) query.set("person", person.id);
-    return {
-      key: `file:${file.id}`,
-      name: file.name,
-      detail: person?.name ?? text.unassigned,
-      href: inspect ? `#tools/file-info?${query}` : person ? personHref(person.id) : "#library",
-    };
-  }
+  const results = $derived(searchEntries(query, people, unassigned, canAdd));
 
   function open() {
     if (dialog.open) return;
@@ -112,7 +51,7 @@
 </button>
 <dialog class="library-dialog search-dialog" aria-label={text.searchLabel} bind:this={dialog}>
   <div class="search-field">
-    <Search size={17} aria-hidden="true" />
+    <Search size={16} aria-hidden="true" />
     <!-- svelte-ignore a11y_autofocus (The user explicitly opened the search palette.) -->
     <input
       autofocus
@@ -122,7 +61,7 @@
       bind:value={query}
       onkeydown={(event) => {
         if (event.key === "Enter" && results[0]) {
-          location.hash = results[0].href;
+          navigate(results[0].href);
           dialog.close();
         }
         if (event.key === "ArrowDown" && results.length) {

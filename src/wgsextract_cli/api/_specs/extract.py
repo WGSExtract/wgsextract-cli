@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import messages
-from wgsextract_cli.core.command_messages.extract import CLI_HELP
+from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.y_contigs import Y_SCOPES
 
@@ -42,6 +42,57 @@ def _ybrowse_paths(enabled: bool) -> Iterator[tuple[str, Path]]:
 
 
 @dataclass(frozen=True, kw_only=True)
+class HirisPlexParams(Params):
+    """Export a CSV for Erasmus MC's third-party HIrisPlex-S calculator.
+    WGS Extract makes no prediction and sends nothing. Uploading the CSV
+    yourself sends these genotypes to Erasmus MC.
+    """
+
+    COMMAND = "extract hirisplex-s"
+
+    input: Path = input_param("Local BAM, CRAM, VCF/BCF, .dfna or microarray file.")
+    outdir: Path | None = outdir_param()
+    ref: Path | None = ref_param()
+    build: str | None = param(
+        None,
+        help="Input assembly: GRCh37, GRCh38 or T2T CHM13 v2.0 (default: detect).",
+        metavar="BUILD",
+    )
+    sample: str | None = param(
+        None,
+        help="Select one sample from a multi-sample VCF/BCF.",
+        sample_role="input_selector",
+    )
+    min_dp: int = param(
+        10, help="Mark sites with known depth below this as NA (0 disables the cut)."
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.build is not None and canonical_build(self.build, exact=True) is None:
+            raise UsageError("--build must be GRCh37, GRCh38 or T2T CHM13 v2.0.")
+        if self.min_dp < 0:
+            raise UsageError("--min-dp must be non-negative.")
+
+    def output_folder(self) -> Path:
+        if self.outdir is not None:
+            return self.outdir.expanduser().absolute()
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        return (
+            Path(folder).expanduser().absolute()
+            if folder
+            else self.input.expanduser().absolute().parent / "WGSEv6"
+        )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if self.outdir is None:
+            yield "outdir", self.output_folder()
+
+
+@dataclass(frozen=True, kw_only=True)
 class _ExtractParams(Params):
     input: Path = input_param("BAM or CRAM to extract from.")
     ref: Path | None = ref_param()
@@ -70,49 +121,6 @@ class MtBamParams(_ExtractParams):
     """The chrM reads as ``<input>_mtDNA.bam``."""
 
     COMMAND = "extract mt-bam"
-
-
-@dataclass(frozen=True, kw_only=True)
-class BamSubsetParams(_ExtractParams):
-    """A random fraction of the reads as ``<input>_subset.bam``, optionally
-    limited to a region or gene; or with ``wes`` the reads in the reference
-    library's exome (WES) regions for the input's build as ``<input>_WES.bam``
-    (``<input>_WES_subset.bam`` with a fraction too). ``fraction`` or ``wes``
-    is required."""
-
-    COMMAND = "extract bam-subset"
-
-    fraction: float | None = param(
-        None,
-        help=CLI_HELP["arg_fraction"],
-        flags=("--fraction", "-f"),
-        doc="Fraction of the reads to keep, e.g. 0.1 for 10%.",
-    )
-    wes: bool = param(
-        False,
-        help=CLI_HELP["arg_wes"],
-        action="store_true",
-        doc="Keep only the reads in the reference library's exome (WES) regions "
-        "for the input's build (GRCh37 or GRCh38), matched to its contig names.",
-    )
-    region: str | None = param(
-        None,
-        help=SHARED_CLI_HELP["arg_region"],
-        flags=("-r", "--region"),
-        may_name_file=True,
-    )
-    gene: str | None = param(None, help=_GENE_HELP, doc=_GENE_DOC)
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        if self.fraction is None and not self.wes:
-            raise UsageError("--fraction or --wes is required.")
-        if self.fraction is not None and not 0 < self.fraction <= 1:
-            raise UsageError("--fraction must be above 0 and at most 1.")
-        if self.wes and (self.region or self.gene):
-            raise UsageError(
-                "--wes selects the exome regions; it takes no --region or --gene."
-            )
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -9,8 +9,11 @@ import pytest
 
 from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.prepared_data import sparse_truncate
-from tests.test_alignment_commands import _samtools, _short_reads
+from tests.test_alignment_commands import _samtools
+from tests.test_native_aligners import _prepared_short_reads
 from tests.test_staged_alignment import _align, _stage_reads
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands._extract_helpers import paired_fastq_stream
 from wgsextract_cli.commands.align import read_group, run_streamed_alignment
 from wgsextract_cli.commands.alignment.short_reads import bwa_index_suffixes
@@ -21,7 +24,19 @@ from wgsextract_cli.core.staged_alignment import (
     staged_output_directory,
     workspace_path,
 )
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _staged_bwa_baseline(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    root = tmp_path_factory.mktemp("staged-bwa-baseline")
+    with pytest.MonkeyPatch.context() as mp:
+        install_tool_version_cache(mp)
+        reads = _prepared_short_reads(root, index_bwa=True)
+        baseline, _ = _align(reads, reads.ref, root / "baseline")
+    return _samtools("view", baseline), _samtools("view", "-h", baseline)
 
 
 @pytest.mark.parametrize(
@@ -127,8 +142,7 @@ def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_dis
         shutil, "disk_usage", lambda _: usage._replace(free=4 * 1024**3)
     )
     read_count = 280
-    reads = _short_reads(tmp_path)
-    run_command(["bwa", "index", reads.ref])
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
     mapper = [
         "bwa", "mem", "-t", "1", "-R", read_group("reads"),
         Path(reads.ref), Path(reads.r1), Path(reads.r2),
@@ -181,9 +195,11 @@ def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_dis
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(tmp_path):
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
+def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(
+    tmp_path, _staged_bwa_baseline
+):
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
+    baseline_records, _ = _staged_bwa_baseline
     unused = Path(reads.ref + ".0123")
     unused.write_bytes(b"mem2 index")
     with pytest.raises(WGSExtractError):
@@ -195,7 +211,7 @@ def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(tmp_path):
     _stage_reads(tmp_path, reads)
 
     assert (workspace / "parts.json").read_bytes() == checkpoint
-    assert _samtools("view", tmp_path / "staged.bam") == _samtools("view", baseline)
+    assert _samtools("view", tmp_path / "staged.bam") == baseline_records
 
 
 @pytest.mark.parametrize("index_suffix", [".0123", ".bwt.2bit.64"])
@@ -203,8 +219,7 @@ def test_issue1206_bwa_resume_ignores_changed_mem2_sidecar(tmp_path):
 def test_issue1206_resume_rejects_same_size_edit_outside_sampled_index_blocks(
     tmp_path, index_suffix
 ):
-    reads = _short_reads(tmp_path)
-    run_command(["bwa-mem2", "index", reads.ref])
+    reads = _prepared_short_reads(tmp_path, index_mem2=True)
     index = Path(reads.ref + index_suffix)
     # Extend the real index, leaving the part the mapper loads unchanged.
     sparse_truncate(index, 128 * 1024**2)
@@ -226,12 +241,14 @@ def test_issue1206_resume_rejects_same_size_edit_outside_sampled_index_blocks(
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1206_stream_resume_still_warns_about_discarded_reads(tmp_path):
-    reads = _short_reads(tmp_path)
-    baseline, _ = _align(reads, reads.ref, tmp_path / "baseline")
+def test_issue1206_stream_resume_still_warns_about_discarded_reads(
+    tmp_path, _staged_bwa_baseline
+):
+    reads = _prepared_short_reads(tmp_path, index_bwa=True)
+    _, baseline_with_header = _staged_bwa_baseline
     bam = sam_to_bam(
         [
-            *_samtools("view", "-h", baseline).splitlines(),
+            *baseline_with_header.splitlines(),
             "extra\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tIIII",
         ],
         tmp_path / "mixed.bam",

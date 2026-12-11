@@ -1,22 +1,34 @@
 """Bounded local FASTA metadata for preflight; never follow header URIs."""
 
-from itertools import islice
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
+from wgsextract_cli.core import execution_context, read_scope, sample_workspace
 from wgsextract_cli.core.calling_reference import alignment_reference_problems
+from wgsextract_cli.core.paths import is_cloud_offline_path
+from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 from wgsextract_cli.core.ref_library.assets import (
-    header_sequences,
-    is_fasta_path,
-    read_fai_lengths,
+    ReferenceProbe,
+    ReferenceProbeLimit,
     reference_dict_path,
-    reference_genomes_dir,
-    resolve_reference_library,
 )
-from wgsextract_cli.core.variant_files import match_chromosome_name
+from wgsextract_cli.core.ref_library.bounded import (
+    ProbedReference,
+    YMtReferenceSelection,
+    local_metadata,
+    resolve_bounded_realign_source,
+    select_y_mt_reference,
+)
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
+from wgsextract_cli.core.variant_files import (
+    calculate_bam_md5,
+    match_chromosome_name,
+)
 
 from .operations import PathGuard
-
-_MAX_REFERENCE_METADATA = 8 << 20
+from .preflight_analysis_data import Asset
+from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
+from .transport import Diagnostic
 
 
 def reference_incompatible(
@@ -51,75 +63,200 @@ def reference_incompatible(
     )
 
 
+def _guarded(guard: PathGuard | None) -> AbstractContextManager[None]:
+    return nullcontext() if guard is None else read_scope.limited_to(guard.allows)
+
+
+# Operations whose worker passes a VCF input's signature to ReferenceLibrary
+# (commands/microarray.py); every worker passes a BAM or CRAM's.
+_VCF_SIGNATURE_OPERATIONS = frozenset({"microarray"})
+# Operations whose worker selects its FASTA with base_args(), whose
+# resolve_reference() passes no input path: nothing beside the input, no build
+# from its header or name.
+_BASE_ARGS_OPERATIONS = frozenset(
+    {
+        "bam/to-bam",
+        "bam/to-cram",
+        "bam/unalign",
+        "reads/sort",
+        "reads/subset",
+        "reads/unsort",
+        *(
+            f"extract/{name}"
+            for name in (
+                "custom",
+                "mito-fasta",
+                "mito-vcf",
+                "mt-bam",
+                "region",
+                "unmapped",
+                "ydna-bam",
+                "ydna-vcf",
+            )
+        ),
+    }
+)
+
+
 def local_reference(
     specified: Path | None,
     input_path: Path,
-    lengths: dict[str, int],
-    sequences: list[dict[str, str]],
-    guard: PathGuard,
+    header: str,
+    guard: PathGuard | None,
     *,
-    allow_subset: bool = False,
-) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
-    if specified is not None:
-        if not guard.allows(specified):
-            return None, {}, []
-        if specified.is_file():
-            return specified, *_reference_metadata(specified, guard)
-    if not lengths:
-        return None, {}, []
-    library = specified or Path(resolve_reference_library())
-    parents = (input_path.parent, library, Path(reference_genomes_dir(library)))
-    for folder in dict.fromkeys(parents):
-        if not guard.allows(folder) or not folder.is_dir():
-            continue
-        try:
-            for candidate in islice(folder.iterdir(), 256):
-                if (
-                    not is_fasta_path(candidate)
-                    or not guard.allows(candidate)
-                    or not candidate.is_file()
-                ):
-                    continue
-                known, dictionary = _reference_metadata(candidate, guard)
-                if (
-                    (known == lengths or allow_subset)
-                    and known
-                    and not reference_incompatible(
-                        sequences, lengths, known, dictionary, allow_subset=allow_subset
+    operation: str,
+    alignment: bool = True,
+    dfasta: bool = False,
+) -> ProbedReference:
+    """The FASTA ``operation``'s worker selects with ``ReferenceLibrary`` for
+    ``input_path`` (or ``specified`` itself, as ``resolve_reference()`` falls
+    back to), with its bounded local ``.fai`` lengths and ``.dict`` rows,
+    whether or not they match the input. Unconfirmed when selecting it or
+    reading those indexes reaches a probe bound; ``needs_records`` when it is
+    a guess that a buildless VCF's records may swap."""
+    signature = alignment or operation in _VCF_SIGNATURE_OPERATIONS
+    md5_sig = calculate_bam_md5("", header=header) if signature else None
+    with _guarded(guard):
+        probe = ReferenceProbe()
+        ref_spec = specified
+        if dfasta:
+            with (
+                execution_context.bound(approved_online_only=frozenset()),
+                sample_workspace.recording_paused(),
+            ):
+                try:
+                    resolved = resolve_ref_for_dfna(
+                        specified, str(input_path), probe=probe
                     )
-                ):
-                    return candidate, known, dictionary
-        except OSError:
-            continue
-    return None, {}, []
-
-
-def _reference_metadata(
-    reference: Path, guard: PathGuard
-) -> tuple[dict[str, int], list[dict[str, str]]]:
-    fai = Path(f"{reference}.fai")
-    dictionary = Path(reference_dict_path(reference))
-    sequences = []
-    if _inspectable(dictionary, guard):
-        try:
-            with dictionary.open(encoding="utf-8") as stream:
-                sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
-        except (OSError, UnicodeError):
-            pass
-    lengths = read_fai_lengths(reference) if _inspectable(fai, guard) else {}
-    return lengths or {
-        row["SN"]: int(row["LN"])
-        for row in sequences
-        if "SN" in row and row.get("LN", "").isdigit()
-    }, sequences
-
-
-def _inspectable(path: Path, guard: PathGuard) -> bool:
-    try:
-        return (
-            guard.allows(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_REFERENCE_METADATA
+                except ReferenceProbeLimit as limit:
+                    return ProbedReference(None, {}, [], limit.path)
+                except OSError:
+                    resolved = None
+                if resolved:
+                    ref_spec = Path(resolved)
+        fasta, unconfirmed, needs_records, build = resolve_metadata_reference(
+            ref_spec,
+            md5_sig=md5_sig,
+            header=header,
+            input_path=None if operation in _BASE_ARGS_OPERATIONS else input_path,
+            probe=probe,
         )
-    except OSError:
-        return False
+        if unconfirmed is not None:
+            return ProbedReference(None, {}, [], unconfirmed)
+        if fasta is None and needs_records is not None:
+            # The records may name a build whose FASTA the library has.
+            return ProbedReference(None, {}, [], needs_records)
+        if (
+            fasta is None
+            and specified is not None
+            and read_scope.may_follow(specified)
+            and specified.is_file()
+        ):
+            fasta = specified
+        if fasta is None:
+            return ProbedReference(None, {}, [])
+        lengths, dictionary, beyond = local_metadata(fasta)
+    if beyond is not None:
+        return ProbedReference(None, {}, [], beyond)
+    return ProbedReference(
+        fasta, lengths, dictionary, needs_records=needs_records, build=build
+    )
+
+
+def y_mt_reference(
+    specified: Path | None, header: str, guard: PathGuard, *, cram: bool
+) -> YMtReferenceSelection:
+    """Y/MT extraction's source FASTA within the request's allowed folders."""
+    with _guarded(guard):
+        return select_y_mt_reference(
+            specified, header, probe=ReferenceProbe(), cram_evidence=cram
+        )
+
+
+def realign_source_reference(
+    input_ref: Path | None, target: Path | None, header: str, guard: PathGuard
+) -> ProbedReference:
+    """``reads realign``'s FASTA for decoding a CRAM input within ``guard``;
+    see ``resolve_bounded_realign_source``."""
+    with _guarded(guard):
+        return resolve_bounded_realign_source(input_ref, target, header)
+
+
+def t2t_diagnostics(
+    path: Path,
+    specified: Path | None,
+    guard: PathGuard,
+    prerequisites: set[Asset],
+) -> list[Diagnostic]:
+    """Check that T2T CHM13 v2.0 is installed and indexed for YFull realignment."""
+    from wgsextract_cli.commands._extract_yfull import (
+        T2T_CODE,
+        T2T_FASTA,
+        find_t2t_reference,
+    )
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+
+    fasta = find_t2t_reference(specified, allowed=guard.allows)
+    if fasta is None:
+        urls = tuple(
+            str(row["url"])
+            for row in get_available_genomes()
+            if row.get("code") == T2T_CODE and row.get("url")
+        )
+        prerequisites.add(Asset(T2T_CODE, urls))
+        repair = reference_download_hint(path, T2T_CODE)
+        return [
+            {
+                "code": "reference_unconfirmed",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) is not installed. "
+                    "Download it from Reference data to realign Y and mtDNA reads for YFull."
+                ),
+                "path": str(path),
+                "repair_op": repair["op"],
+                "repair": repair,
+            }
+        ]
+    # An online-only FASTA isn't sniffed for BGZF; admission names it.
+    sidecars = (
+        (
+            Path(f"{fasta}.fai"),
+            Path(reference_dict_path(fasta)),
+            Path(f"{fasta}.gzi"),
+        )
+        if is_cloud_offline_path(fasta)
+        else fasta_sidecars(fasta)
+    )
+    if not sidecars:
+        return [
+            {
+                "code": "reference_metadata_unavailable",
+                "field": "ref",
+                "severity": "error",
+                "message": (
+                    f"T2T CHM13 v2.0 ({T2T_FASTA}) cannot be indexed in place "
+                    "(it may be ordinary gzip instead of BGZF, or unreadable). "
+                    "Recompress it as BGZF or decompress it, or reinstall "
+                    f"{T2T_CODE} from Reference data."
+                ),
+                "path": str(fasta),
+            }
+        ]
+    missing = [
+        item.name for item in sidecars if not guard.allows(item) or not item.is_file()
+    ]
+    if missing:
+        issue: Diagnostic = {
+            "code": "reference_metadata_unavailable",
+            "field": "ref",
+            "severity": "error",
+            "message": f"T2T CHM13 v2.0 ({T2T_FASTA}) is missing local sidecars: {', '.join(missing)}.",
+            "path": str(fasta),
+        }
+        if index_repair := fasta_index_hint(fasta, guard):
+            issue["repair_op"] = index_repair["op"]
+            issue["repair"] = index_repair
+        return [issue]
+    return []

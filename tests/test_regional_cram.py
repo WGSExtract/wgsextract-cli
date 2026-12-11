@@ -127,7 +127,7 @@ def test_854_yhap_cram_uses_only_indexed_y_evidence(
     caplog.set_level(logging.DEBUG)
     run_wgsextract(
         "lineage",
-        "y-haplogroup",
+        "y",
         "--input",
         str(cram),
         "--ref",

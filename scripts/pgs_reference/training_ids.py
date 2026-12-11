@@ -1,4 +1,4 @@
-"""The `qc ancestry` reference's training samples, by ID (issue #617).
+"""The `ancestry admixture` reference's training samples, by ID (issue #617).
 
 ancestry-ref-1 stores the training samples' PCA scores in training order but
 not their IDs. ``build.py prepare`` (scripts/ancestry_reference/) chose them

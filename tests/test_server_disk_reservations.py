@@ -35,15 +35,23 @@ def test_1997_disks_reports_allowed_filesystem_capacity(
 _DISK_JOB = """
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
 request = json.loads(sys.stdin.readline())
 print(json.dumps({"event": "progress", "stage": "waiting"}), flush=True)
-if request["op"] == "bam/sort":
+if request["op"] == "reads/sort":
+    # Like the real worker, stop when the server closes stdin to cancel.
+    cancelled = threading.Event()
+    threading.Thread(
+        target=lambda: (sys.stdin.read(), cancelled.set()), daemon=True
+    ).start()
     outdir = Path(request["params"]["outdir"])
     name = Path(request["params"]["input"]).name
     while not (outdir / f"finish-{name}").exists():
+        if cancelled.is_set():
+            sys.exit(130)
         time.sleep(0.01)
     print(json.dumps({"event": "result", "result": {"status": "ok"}}), flush=True)
 else:
@@ -112,17 +120,17 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
         assert set(disks()) == {str(work), str(temp)}
         first_status, first = client.request(
             "POST",
-            "/ops/bam/sort",
+            "/ops/reads/sort",
             {"input": str(input_), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         later = work / "queued.bam"
         _, second = client.request(
             "POST",
-            "/ops/bam/sort",
+            "/ops/reads/sort",
             {"input": str(later), "outdir": str(work), "threads": 2, "memory": "512M"},
         )
         queued_status, queued = client.request(
-            "POST", "/ops/bam/index", {"input": str(input_)}
+            "POST", "/ops/reads/index", {"input": str(input_)}
         )
         assert second["status"] == "queued"
         wait_until_ready(first["id"])
@@ -168,7 +176,7 @@ def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
         automatic = work / "automatic.bam"
         automatic.write_bytes(input_.read_bytes())
         _, sorting = client.request(
-            "POST", "/ops/bam/sort", {"input": str(automatic), "outdir": str(work)}
+            "POST", "/ops/reads/sort", {"input": str(automatic), "outdir": str(work)}
         )
         wait_until_ready(sorting["id"])
         assert all(disk["reserved_bytes"] is None for disk in disks().values())
@@ -213,7 +221,7 @@ def test_1997_interrupted_job_recovery_does_not_restore_reservations(
 ) -> None:
     job = Job(
         "20261203-111200-112233",
-        "bam/sort",
+        "reads/sort",
         "job",
         {"input": str(work / "sample.bam"), "outdir": str(work)},
         status="running",
@@ -226,3 +234,26 @@ def test_1997_interrupted_job_recovery_does_not_restore_reservations(
         assert interrupted["status"] == "interrupted"
         _, disk = http.request("GET", "/disks")
         assert disk["disks"][0]["reserved_bytes"] == 0
+
+
+@pytest.mark.parametrize("op_name", ["reads/align", "reads/realign"])
+def test_2181_alignment_fallback_reserves_reference_folder(
+    op_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.server import disk_reservations
+    from wgsextract_cli.server.operations import find
+
+    # No input file: the per-job estimator cannot inspect it, so the fallback runs.
+    monkeypatch.setattr(disk_reservations, "configured_temp_directory", lambda: None)
+    ref = tmp_path / "ref" / "hs38.fa"
+    ref.parent.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    with_ref = disk_reservations.estimate_job_disk(
+        find(op_name), {"ref": str(ref)}, str(out), [str(out)]
+    )
+    without_ref = disk_reservations.estimate_job_disk(
+        find(op_name), {}, str(out), [str(out)]
+    )
+    assert with_ref.unknown_device is False
+    assert without_ref.unknown_device is True

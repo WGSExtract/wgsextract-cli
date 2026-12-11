@@ -15,10 +15,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_mtDNA.bam (+ .bai).",
         "wgsextract extract mt-bam --input sample.cram",
     ),
-    "extract bam-subset": _h(
-        "<input stem>_subset.bam (+ .bai).",
-        "wgsextract extract bam-subset --input sample.cram --fraction 0.1",
-    ),
     "extract ydna-bam": _h(
         "<input stem>_Y.bam (+ .bai).",
         "wgsextract extract ydna-bam --input sample.cram",
@@ -42,6 +38,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "<input stem>_<region>.bam (+ .bai).",
         "wgsextract extract custom --input sample.cram --region chr17:43044295-43125483",
         "wgsextract extract custom --input sample.cram --gene BRCA1",
+    ),
+    "extract hirisplex-s": _h(
+        "{name}_hirisplex-s.csv (41 allele counts; no sample name or path).",
+        "wgsextract extract hirisplex-s --input sample.vcf.gz",
     ),
     "extract region": _h(
         "Per chosen format: <input stem>_mtDNA|Y|Y_MT|autosomes_X.bam (+ .bai), "

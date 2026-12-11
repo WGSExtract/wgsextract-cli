@@ -19,6 +19,12 @@ from statistics import median
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.chromosomes import match_chromosome_name
+from wgsextract_cli.core.raw.diploid_codes import INSERTION_FLAG_LOWER
+from wgsextract_cli.core.raw.reader import (
+    DFASTA_SUFFIXES,
+    DiploidFastaReader,
+    is_dfasta_path,
+)
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -113,6 +119,59 @@ def _alignment_calls(
     return calls, total_reads
 
 
+def _dfasta_calls(
+    path: Path, positions: set[int], *, min_reads: int
+) -> tuple[dict[int, Call], str]:
+    """Read haploid Y marker calls directly from a diploid consensus FASTA."""
+    if not positions:
+        raise WGSExtractError("The Y marker panel contains no positions.")
+    calls: dict[int, Call] = {}
+    nominal_reads = max(min_reads, 1)
+    with DiploidFastaReader(path) as reader:
+        if reader.indexed:
+            name = reader.resolve_contig("Y")
+            if not name:
+                raise WGSExtractError("Input dFASTA has no Y chromosome.")
+            contig_len = reader.contig_lengths[name]
+            site_keys = [
+                (name, pos) for pos in sorted(positions) if 1 <= pos <= contig_len
+            ]
+            fetched = reader.fetch_sites(site_keys, include_insertions=False)
+            for (_, pos), site_call in fetched.items():
+                ch = site_call.code
+                if ch.upper() == "N":
+                    continue
+                if ch in INSERTION_FLAG_LOWER or ch not in ("A", "C", "G", "T"):
+                    calls[pos] = Call(
+                        "NA", 0, 100.0, "Ambiguous or unsupported Y genotype"
+                    )
+                else:
+                    calls[pos] = Call(ch, nominal_reads, 100.0)
+        else:
+            found_y = False
+            for header, seq, _ins in reader.iter_contigs():
+                if not match_chromosome_name("Y", [header.name]):
+                    continue
+                found_y = True
+                seq_len = len(seq)
+                for pos in sorted(positions):
+                    if pos < 1 or pos > seq_len:
+                        continue
+                    ch = seq[pos - 1]
+                    if ch.upper() == "N":
+                        continue
+                    if ch in INSERTION_FLAG_LOWER or ch not in ("A", "C", "G", "T"):
+                        calls[pos] = Call(
+                            "NA", 0, 100.0, "Ambiguous or unsupported Y genotype"
+                        )
+                    else:
+                        calls[pos] = Call(ch, nominal_reads, 100.0)
+                break
+            if not found_y:
+                raise WGSExtractError("Input dFASTA has no Y chromosome.")
+    return calls, "dFASTA"
+
+
 def analyze(
     input_path: Path,
     output: Path,
@@ -146,6 +205,7 @@ def analyze(
             "Invalid Yleaf read/quality/majority/prediction threshold."
         )
     is_vcf = is_vcf_path(input_path)
+    is_dfasta = is_dfasta_path(input_path)
     if vcf_sample is not None and not is_vcf:
         raise WGSExtractError("--sample requires VCF input.")
     if assume_reference and (no_ref_inference or not is_vcf):
@@ -153,9 +213,13 @@ def analyze(
             "--assume-reference requires VCF input and cannot be combined with "
             "--no-ref-inference."
         )
-    if not is_vcf and input_path.suffix.lower() not in (".bam", ".cram"):
+    if (
+        not is_vcf
+        and not is_dfasta
+        and input_path.suffix.lower() not in (".bam", ".cram")
+    ):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF."
+            "Native Yleaf accepts BAM, CRAM, dFASTA, or single-sample VCF/BCF."
         )
     if (
         is_vcf and not no_ref_inference or input_path.suffix.lower() == ".cram"
@@ -211,7 +275,7 @@ def analyze(
         markers = read_markers(marker_file)
     predictor = Predictor(selected.tree_file, selected.qc)
     sample = input_path.name
-    for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram"):
+    for suffix in (*VCF_SUFFIXES, ".bcf", ".bam", ".cram", *DFASTA_SUFFIXES):
         if sample.lower().endswith(suffix):
             sample = sample[: -len(suffix)]
             break
@@ -261,6 +325,11 @@ def analyze(
                                 ),
                             )
                 total_reads = "VCF"
+            elif is_dfasta:
+                calls, total_reads = _dfasta_calls(
+                    input_path, {m.pos for m in markers}, min_reads=min_reads
+                )
+                marker_depths = {}
             else:
                 calls, total_reads = _alignment_calls(
                     input_path, {m.pos for m in markers}, Path(temp), reference, quality
@@ -286,7 +355,7 @@ def analyze(
                 calls,
                 min_reads=min_reads,
                 majority=majority,
-                report_absence=is_vcf,
+                report_absence=is_vcf or is_dfasta,
             )
         ordered = write_marker_tables(folder, sample, predictor.tree, passing, failed)
         haplotypes = link_markers(

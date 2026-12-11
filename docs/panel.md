@@ -2,13 +2,13 @@
 
 A **research panel** is a file that says which genes, sites and allele
 combinations you want to examine, and which filters a variant must pass to
-count. `wgsextract panel check` validates one and resolves its genes.
-`panel audit --research-panel` applies it to a genome
+count. `wgsextract health panel check` validates one and resolves its genes.
+`health panel audit --research-panel` applies it to a genome
 ([#1287, declarative research panel audit](https://github.com/WGSExtract/wgsextract-cli/issues/1287)).
 
 > **Research use only; not a diagnosis.** A panel records its author's
 > hypotheses. A variant that "qualifies" only passes the panel's filters;
-> nothing in a panel check or audit says that it causes or predicts any
+> nothing in checking or auditing a panel says that it causes or predicts any
 > condition. Every output carries `research_only: true` and the
 > `panel_research_only` warning. Don't act on panel results without a clinical
 > genetics professional.
@@ -21,7 +21,7 @@ their terms (including CC BY-SA share-alike) apply to your file.
 ## Check a panel
 
 ```console
-$ wgsextract panel check --panel my_panel.toml
+$ wgsextract health panel check --panel my_panel.toml
 Example research panel (example-panel 0.1.0): a valid wgsextract.panel/1 research panel.
 SHA-256: 9ac1…
 Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
@@ -32,7 +32,7 @@ Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
 - Genes resolve in the panel's `build`, else hg38; `--build hg19` or
   `--build t2t` resolves them in another build.
 - An invalid panel exits 1 with error code `panel_invalid` and lists every
-  problem with its location (below). `--json` (or `api.panel.check`) gives
+  problem with its location (below). `--json` (or `api.health.panel_check`) gives
   the same list in `details.problems`.
 - A valid panel exits 0. `details` holds the panel's id, version and SHA-256;
   each gene's resolution, HGNC ID, spans and coding length; each group's
@@ -48,12 +48,12 @@ Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
 | `panel_gene_ambiguous` | A synonym of several genes. Give the symbol. |
 | `panel_gene_alias` | A synonym of one gene, which is used instead. |
 | `panel_gene_noncoding` | The gene has no coding sequence, so coding filters can't qualify its variants. |
-| `panel_haplotype_pharmcat_gene` | A haplotype watches a gene whose star alleles PharmCAT calls. The watch is allowed, but `wgsextract vcf pharmcat` handles that gene's exceptions and copy-number alleles; this watch only matches the panel's combinations. |
+| `panel_haplotype_pharmcat_gene` | A haplotype watches a gene whose star alleles PharmCAT calls. The watch is allowed, but `wgsextract health pgx` handles that gene's exceptions and copy-number alleles; this watch only matches the panel's combinations. |
 | `panel_build_differs` | `--build` differs from the panel's build, so its sites and haplotypes can't be audited on that build. |
 
 ## Export a gene BED
 
-`panel bed --panel FILE` takes the resolved genes from a JSON or TOML panel's
+`health panel bed --panel FILE` takes the resolved genes from a JSON or TOML panel's
 groups and haplotype watches, skipping unresolved names with warnings. It
 doesn't turn standalone sites into gene targets. You can also give
 `--genes`, `--gene-file` or `--preset`. Coordinates use `--build`, the
@@ -65,7 +65,7 @@ symbol in column 4. Padding is then zero; nonzero `--pad-kb` and presets
 that define multi-gene spans are rejected. Overlapping genes stay separate:
 
 ```console
-wgsextract panel bed --genes CYP21A2,TNXB --no-merge
+wgsextract health panel bed --genes CYP21A2,TNXB --no-merge
 ```
 
 ## The format: `wgsextract.panel/1`
@@ -272,11 +272,11 @@ the new keys the legacy report and allele table are unchanged.
 Set `deletion_weight` and/or `duplication_weight` on a group (0 to 1,
 default 0). A called CN0 contributes twice the deletion weight, CN1 once,
 CN2 neither, and CN3+ contributes one duplication weight regardless of
-the estimated number of extra copies. `panel check` validates the weights
+the estimated number of extra copies. `health panel check` validates the weights
 without reading sample data.
 
 Before reviewing variants or depth calls, choose a control pool independently
-of the observed outcomes. `panel bed --no-merge --control-pool N` can generate
+of the observed outcomes. `health panel bed --no-merge --control-pool N` can generate
 one BED for both the panel genes and controls, with one exact, nonoverlapping,
 0-based half-open RefSeq span per row. It selects controls offline, using the
 bundled conservative GIAB v3.5 segmental-duplication and low-mappability
@@ -291,15 +291,15 @@ if any. Use the same design and WGS alignment for the entire screen.
 An overlapping panel (such as `CYP21A2,TNXB`) can be exported exactly
 without controls, but cannot be used as-is for a joint target-CNV audit.
 Padded, merged, partial, duplicated and multi-locus targets are also not
-accepted. The placement in `panel check` gives exact spans on the panel's
+accepted. The placement in `health panel check` gives exact spans on the panel's
 build. For example:
 
 ```console
-wgsextract panel bed --panel my_panel.json --no-merge --control-pool 500 \
+wgsextract health panel bed --panel my_panel.json --no-merge --control-pool 500 \
   --seed 1 --outdir design
-wgsextract typing target-cnv --input sample.bam --ref matching.fa.gz \
+wgsextract health target-cnv --input sample.bam --ref matching.fa.gz \
   --bed design/*_exact_controls500_seed1.bed --outdir depth
-wgsextract panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
+wgsextract health panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
   --gvcf sample.g.vcf.gz --null-sets 2000 --research-panel \
   --target-cnv depth/sample.target-cnv.tsv \
   --target-cnv-manifest depth/manifests/sample.target-cnv.tsv.manifest.json
@@ -307,7 +307,7 @@ wgsextract panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
 
 Both local files are required for nonzero weights. Audit checks the manifest
 against the TSV checksum, caller, assembly, and the alignment's read-group
-sample ID (which must match the VCF sample). Rerun `typing target-cnv` if an
+sample ID (which must match the VCF sample). Rerun `health target-cnv` if an
 older manifest lacks this provenance. These inputs are never fetched or sent
 anywhere.
 
@@ -374,7 +374,7 @@ bases. Allele names are the panel author's labels and get no interpretation.
 ## Audit a sample
 
 ```console
-wgsextract panel audit --panel my_panel.toml --vcf-input sample.vcf.gz \
+wgsextract health panel audit --panel my_panel.toml --vcf-input sample.vcf.gz \
   --gvcf sample.g.vcf.gz --research-panel
 ```
 
@@ -401,7 +401,7 @@ are `trans` (`biallelic`). A gene's phase and a haplotype watch's named allele
 match are separate results.
 Haplotype watches show `ambiguous_phase` when more than one orientation is
 possible, even if only one matches the named patterns. For pharmacogenes,
-prefer `vcf pharmcat` for star alleles and copy-number exceptions.
+prefer `health pgx` for star alleles and copy-number exceptions.
 
 The results are a JSON document, a variant TSV (or `--format parquet`), and a
 result manifest. They are research-only, not a diagnosis. No files, variants,
@@ -426,7 +426,7 @@ gVCF is supplied. It excludes genes with at least half their CDS in
 segmental duplications, and all panel genes from the control pool. Use
 `calibration.exclude_genes` in the panel TOML or JSON to exclude additional
 symbols, synonyms or HGNC IDs from every control pool without adding them
-to a target group. `panel check` reports the resolved symbols and warns
+to a target group. `health panel check` reports the resolved symbols and warns
 about unresolved or ambiguous names. Controls are drawn without replacement
 within quantile bins of coding length and the same chromosome class.
 With a third-party VCF, pass `--sex male` or `--sex female` (`M` and `F`

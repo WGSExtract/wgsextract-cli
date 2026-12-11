@@ -59,10 +59,10 @@ async function clickRead(viewer) {
 }
 
 try {
-    await page.goto(`${origin}/next/#setup`);
+    await page.goto(`${origin}/next/setup`);
     const offline = page.getByRole("button", { name: "Stay offline", exact: true });
     if (await offline.waitFor({ timeout: 3_000 }).then(() => true, () => false)) await offline.click();
-    await page.goto(`${origin}/next/#library`);
+    await page.goto(`${origin}/next/`);
     await page.getByRole("link", { name: /Reginald/i }).first().click();
     const opener = page.getByRole("button", { name: `Open ${path.basename(cram)} in genome viewer` });
     await opener.click();
@@ -73,7 +73,7 @@ try {
     const cramLabel = alignmentTrack.getByText(`Reginald · ${path.basename(cram)}`, { exact: true });
     await cramLabel.waitFor();
     const pileup = page.getByRole("link", { name: "Learn about reads and depth" });
-    assert.equal(await pileup.getAttribute("href"), "#learn/sequencing/diagram-read-pileup");
+    assert.equal(await pileup.getAttribute("href"), "/next/learn/sequencing/diagram-read-pileup");
     await clickRead(viewer);
     await page.screenshot({ path: path.join(out, "viewer-cram.png"), fullPage: true, animations: "disabled" });
 
@@ -103,7 +103,7 @@ try {
     await page.getByRole("button", { name: "Back to Alex" }).click();
     assert.equal(await unindexed.evaluate((button) => button === document.activeElement), true);
 
-    await page.goto(`${origin}/next/#viewer`);
+    await page.goto(`${origin}/next/viewer`);
     await page.getByText("Choose files manually", { exact: true }).click();
     await page.getByLabel(/Local reference FASTA and index/).setInputFiles([fasta, `${fasta}.fai`, `${fasta}.gzi`]);
     await page.getByLabel(/Reads, variants and their indexes/).setInputFiles([bam, `${bam}.bai`]);

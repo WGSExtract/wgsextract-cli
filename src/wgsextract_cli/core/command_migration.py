@@ -1,0 +1,699 @@
+"""One-time on-disk migration of retired CLI command paths and HTTP op names.
+
+This module holds the single table of retired command paths and HTTP op names
+from issue #2181 and rewrites existing result manifests, personal reports,
+saved server job records, last-run records and dependent cohort SHA-256
+bindings on disk in place.
+
+It is scheduled to be deleted in a later release once existing workspaces have
+migrated. No CLI alias, HTTP alias or read-time fallback exists: readers only
+understand current command paths and op names.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+from ._command_migration_rewrite import (
+    _HEX64_RX,
+    _is_network_root,
+    _migrate_paths_with_digests,
+    _repair_cohorts_in_roots,
+    _resolve_root,
+    _resolved_excludes,
+)
+from ._command_migration_rewrite import (
+    MigrationSummary as MigrationSummary,
+)
+
+# Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
+# extends the fields rewritten, so the automatic one-time migration runs once
+# after upgrade.
+MIGRATION_VERSION = 3
+
+MARKER_SCHEMA = "wgsextract.command-migration/1"
+MARKER_FILENAME = "command-migration.json"
+DIGEST_JOURNAL_FILENAME = "command-migration.digests.jsonl"
+_AUTO_LOCK_TIMEOUT = 10.0
+_EXPLICIT_LOCK_TIMEOUT = 120.0
+
+# Retired CLI command path -> current CLI command path.
+# Only include commands renamed in landed/current phases; later phases append here.
+RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
+    {
+        # Phase 1: ancestry, lineage, health
+        "qc ancestry": "ancestry admixture",
+        "qc relate": "ancestry relate",
+        "qc roh": "ancestry roh",
+        "lineage y-haplogroup": "lineage y",
+        "lineage mt-haplogroup": "lineage mt",
+        "vcf acmg": "health acmg",
+        "vcf pharmcat": "health pgx",
+        "vcf callability": "health callability",
+        "typing cyp2d6": "health cyp2d6",
+        "typing hla": "health hla",
+        "typing smn": "health smn",
+        "typing str": "health repeats",
+        "typing paraphase": "health paralogs",
+        "typing target-cnv": "health target-cnv",
+        "score pgs": "health pgs",
+        "panel bed": "health panel bed",
+        "panel check": "health panel check",
+        "panel audit": "health panel audit",
+        # Phase 2: reads
+        "align": "reads align",
+        "realign": "reads realign",
+        "basecall": "reads basecall",
+        "bam sort": "reads sort",
+        "bam unsort": "reads unsort",
+        "bam index": "reads index",
+        "bam unindex": "reads unindex",
+        "bam merge": "reads merge",
+        "fastq split": "reads split",
+        "extract bam-subset": "reads subset",
+        "repair ftdna-bam": "reads repair",
+        "fastq archive": "reads archive",
+        "fastq restore": "reads restore",
+    }
+)
+
+# Retired HTTP op name ("group/verb") -> current HTTP op name.
+RENAMED_OPS: Mapping[str, str] = MappingProxyType(
+    {
+        old.replace(" ", "/"): new.replace(" ", "/")
+        for old, new in RENAMED_COMMANDS.items()
+    }
+)
+
+
+def migrate_paths(
+    roots: Sequence[Path], *, exclude_dirs: Sequence[Path] = ()
+) -> MigrationSummary:
+    """Walk ``roots`` and atomically rewrite retired command/op names in place."""
+    summary, _, _ = _migrate_paths_with_digests(
+        roots,
+        version=MIGRATION_VERSION,
+        renamed_commands=RENAMED_COMMANDS,
+        renamed_ops=RENAMED_OPS,
+        exclude_dirs=exclude_dirs,
+    )
+    return summary
+
+
+@contextlib.contextmanager
+def _acquire_jobs_dir_lock(jobs_dir: Path) -> Iterator[bool]:
+    """Hold ``jobs_dir/owner.guard`` across migration when ``jobs_dir`` exists."""
+    guard = jobs_dir / "owner.guard"
+    with contextlib.ExitStack() as stack:
+        acquired = True
+        try:
+            if (
+                jobs_dir.is_dir()
+                and not jobs_dir.is_symlink()
+                and not guard.is_symlink()
+            ):
+                if not guard.exists():
+                    with contextlib.suppress(FileExistsError):
+                        os.close(
+                            os.open(guard, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o666)
+                        )
+                from wgsextract_cli.core.file_lock import try_local_lock
+
+                acquired = stack.enter_context(try_local_lock(guard))
+        except OSError:
+            acquired = True
+        yield acquired
+
+
+def _append_local_root(
+    target: list[Path],
+    raw: str | os.PathLike[str],
+    *,
+    warn_on_network: bool = False,
+) -> None:
+    """Append ``raw`` as a local ``Path`` only if it is not a UNC/device path."""
+    if _is_network_root(raw):
+        if warn_on_network:
+            logging.warning(
+                "Skipping network/device path during command-name migration: %s",
+                os.fspath(raw),
+            )
+        return
+    target.append(Path(os.path.expanduser(os.fspath(raw))))
+
+
+def _default_targets(
+    *,
+    library: Path | None = None,
+    extra_roots: Sequence[Path] = (),
+    state_dir: Path | None = None,
+    warn_network_explicit: bool = False,
+) -> tuple[list[Path], list[Path], list[Path], Path]:
+    from wgsextract_cli.core.config import (
+        configured_mygenomes_library,
+        ensure_settings_loaded,
+        mygenomes_library,
+        settings,
+    )
+    from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    ensure_settings_loaded()
+    configured_roots: list[Path] = []
+    optional_roots: list[Path] = []
+
+    if library is not None:
+        _append_local_root(
+            configured_roots, library, warn_on_network=warn_network_explicit
+        )
+    elif explicit_lib := configured_mygenomes_library():
+        _append_local_root(configured_roots, explicit_lib)
+    elif fallback_lib := mygenomes_library():
+        _append_local_root(optional_roots, fallback_lib)
+
+    if outdir := settings.get("output_directory"):
+        _append_local_root(configured_roots, str(outdir))
+
+    allowed = settings.get("server_allowed_paths") or []
+    if isinstance(allowed, str):
+        allowed = [allowed]
+    for raw_allowed in allowed:
+        if isinstance(raw_allowed, str) and raw_allowed.strip():
+            _append_local_root(configured_roots, raw_allowed)
+
+    for extra in extra_roots:
+        _append_local_root(
+            configured_roots, extra, warn_on_network=warn_network_explicit
+        )
+
+    try:
+        workspace = users_workspace()
+        if not _is_network_root(workspace) and workspace.is_dir():
+            optional_roots.append(workspace)
+    except OSError as exc:
+        logging.warning(
+            "Skipping inaccessible users workspace during migration: %s", exc
+        )
+
+    resolved_state = state_dir or state_directory()
+    jobs_dir = resolved_state / "server" / "jobs"
+    for candidate in (
+        jobs_dir,
+        resolved_state / "last-run.json",
+        resolved_state / "last-failed-run.json",
+    ):
+        _append_local_root(optional_roots, candidate)
+
+    excludes: list[Path] = []
+    for key in ("reference_library", "reference_genome_library", "temp_directory"):
+        if value := settings.get(key):
+            _append_local_root(excludes, str(value))
+    return configured_roots, optional_roots, excludes, jobs_dir
+
+
+def marker_path(state_dir: Path | None = None) -> Path:
+    from wgsextract_cli.core.last_run import state_directory
+
+    return (state_dir or state_directory()) / MARKER_FILENAME
+
+
+def _read_marker(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (
+        isinstance(data, dict)
+        and data.get("schema") == MARKER_SCHEMA
+        and isinstance(data.get("version"), int)
+        and data["version"] >= MIGRATION_VERSION
+    ):
+        return data
+    return None
+
+
+def _marker_strings(marker: Mapping[str, Any] | None, key: str) -> set[str]:
+    raw = marker.get(key) if marker else None
+    return (
+        {item for item in raw if isinstance(item, str) and item}
+        if isinstance(raw, list)
+        else set()
+    )
+
+
+def _marker_digests(marker: Mapping[str, Any] | None) -> dict[str, str]:
+    raw = marker.get("migrated_digests") if marker else None
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        k: v
+        for k, v in raw.items()
+        if isinstance(k, str)
+        and isinstance(v, str)
+        and _HEX64_RX.fullmatch(k) is not None
+        and _HEX64_RX.fullmatch(v) is not None
+    }
+
+
+def _digest_journal_path(marker: Path) -> Path:
+    return marker.with_name(DIGEST_JOURNAL_FILENAME)
+
+
+def _read_digest_journal(path: Path) -> dict[str, str]:
+    """Recover pre-rewrite digest transitions written before an interrupted pass."""
+    digests: dict[str, str] = {}
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return digests
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        old_sha, new_sha = entry.get("old"), entry.get("new")
+        if (
+            isinstance(old_sha, str)
+            and isinstance(new_sha, str)
+            and _HEX64_RX.fullmatch(old_sha) is not None
+            and _HEX64_RX.fullmatch(new_sha) is not None
+        ):
+            digests[old_sha] = new_sha
+    return digests
+
+
+def _append_digest_journal(path: Path, old_sha: str, new_sha: str) -> None:
+    """Persist one digest transition to disk before replacing the manifest."""
+    line = json.dumps({"old": old_sha, "new": new_sha}) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(line)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError as exc:
+        logging.warning(
+            "Could not append command migration digest journal %s: %s", path, exc
+        )
+        raise
+
+
+def _write_marker(
+    path: Path,
+    summary: MigrationSummary,
+    *,
+    migrated_roots: Sequence[str],
+    skipped_files: Sequence[str],
+    missing_roots: Sequence[str],
+    migrated_digests: Mapping[str, str],
+) -> bool:
+    payload: dict[str, Any] = {
+        "schema": MARKER_SCHEMA,
+        "version": summary.version,
+        "finished": datetime.now(timezone.utc).isoformat(),
+        "migrated_roots": sorted(set(migrated_roots)),
+        "missing_roots": sorted(set(missing_roots)),
+        "skipped_files": sorted(set(skipped_files)),
+        "scanned": summary.scanned,
+        "rewritten": summary.rewritten,
+        "unchanged": summary.unchanged,
+        "skipped": summary.skipped,
+    }
+    if migrated_digests:
+        payload["migrated_digests"] = dict(sorted(migrated_digests.items()))
+    encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        from wgsextract_cli.core.atomic_output import atomic_write
+
+        atomic_write(path, encoded)
+        return True
+    except OSError as exc:
+        logging.warning("Could not write command migration marker %s: %s", path, exc)
+        return False
+
+
+def _log_summary(summary: MigrationSummary) -> None:
+    log = (
+        logging.info
+        if (summary.rewritten or summary.skipped or summary.skipped_roots)
+        else logging.debug
+    )
+    skipped_roots_note = (
+        f", skipped {len(summary.skipped_roots)} locked folder(s)"
+        if summary.skipped_roots
+        else ""
+    )
+    log(
+        "Command-name migration (v%d): scanned %d JSON file(s), "
+        "rewrote %d, left %d unchanged, skipped %d%s.",
+        summary.version,
+        summary.scanned,
+        summary.rewritten,
+        summary.unchanged,
+        summary.skipped,
+        skipped_roots_note,
+    )
+    if summary.skipped_files:
+        logging.warning(
+            "Command-name migration skipped %d file(s) (read-only, unreadable or "
+            "checksum-protected); resolve them and run 'wgsextract mygenomes migrate'.",
+            len(summary.skipped_files),
+        )
+    if summary.missing_roots:
+        logging.warning(
+            "Command-name migration could not reach %d configured folder(s) (%s); "
+            "once available, run 'wgsextract mygenomes migrate'.",
+            len(summary.missing_roots),
+            ", ".join(summary.missing_roots),
+        )
+
+
+def _partition_targets(
+    configured_roots: Sequence[Path],
+    optional_roots: Sequence[Path],
+    excludes: Sequence[Path],
+    *,
+    already_migrated: set[str] | None = None,
+) -> tuple[list[Path], tuple[str, ...]]:
+    excluded = _resolved_excludes(excludes)
+    selected: list[Path] = []
+    seen: set[Path] = set()
+    missing: list[str] = []
+
+    for root, record_missing in (
+        *((r, True) for r in configured_roots),
+        *((r, False) for r in optional_roots),
+    ):
+        if _is_network_root(root):
+            continue
+        try:
+            exists = root.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            if record_missing:
+                missing.append(str(root))
+            continue
+        resolved = _resolve_root(root, excluded)
+        if resolved is None or resolved in seen:
+            continue
+        if already_migrated is not None and str(resolved) in already_migrated:
+            continue
+        seen.add(resolved)
+        selected.append(root)
+    return selected, tuple(dict.fromkeys(missing))
+
+
+def _merge_summaries(
+    summaries: Sequence[MigrationSummary],
+    *,
+    version: int,
+    missing_roots: tuple[str, ...],
+    skipped_roots: tuple[str, ...],
+) -> MigrationSummary:
+    return MigrationSummary(
+        version=version,
+        scanned=sum(item.scanned for item in summaries),
+        rewritten=sum(item.rewritten for item in summaries),
+        unchanged=sum(item.unchanged for item in summaries),
+        skipped=sum(item.skipped for item in summaries),
+        roots=tuple(dict.fromkeys(r for item in summaries for r in item.roots)),
+        skipped_files=tuple(
+            dict.fromkeys(f for item in summaries for f in item.skipped_files)
+        ),
+        missing_roots=missing_roots,
+        skipped_roots=skipped_roots,
+    )
+
+
+@contextlib.contextmanager
+def _migration_lock(marker: Path, *, timeout: float) -> Iterator[None]:
+    """Serialize marker read, file rewrites and marker publication across processes."""
+    from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    lock_target = marker.parent.resolve() / marker.name
+    guard = Path(f"{lock_target}.guard")
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive_lock(lock_target, timeout=timeout))
+        except WGSExtractError as exc:
+            if isinstance(exc.__cause__, PermissionError):
+                raise PermissionError(str(exc)) from exc.__cause__
+            raise WGSExtractError(
+                f"Timed out after {timeout:g}s waiting for command-name migration "
+                f"lock ({guard}): another migration is still running. Wait for it "
+                "to finish and run 'wgsextract mygenomes migrate' if needed."
+            ) from None
+        yield
+
+
+def _migrate_jobs_pass(
+    *,
+    jobs_dir: Path,
+    jobs_resolved: Path,
+    excludes: Sequence[Path],
+    prior_digests: Mapping[str, str],
+) -> tuple[MigrationSummary | None, dict[str, str], str | None]:
+    """Migrate ``jobs_dir`` under ``owner.guard``, releasing the lock immediately after."""
+    with _acquire_jobs_dir_lock(jobs_dir) as locked:
+        if locked:
+            summary, digests, _ = _migrate_paths_with_digests(
+                [jobs_dir],
+                version=MIGRATION_VERSION,
+                renamed_commands=RENAMED_COMMANDS,
+                renamed_ops=RENAMED_OPS,
+                exclude_dirs=excludes,
+                prior_digests=prior_digests,
+            )
+            return summary, digests, None
+    logging.info(
+        "Skipping %s during command-name migration because a wgsextract "
+        "server holds its lock; stop the server and run 'wgsextract "
+        "mygenomes migrate' if old job records remain.",
+        jobs_dir,
+    )
+    return None, {}, str(jobs_resolved)
+
+
+def _run_migration_locked(
+    *,
+    marker: Path,
+    library: Path | None,
+    extra_roots: Sequence[Path],
+    state_dir: Path | None,
+    incremental: bool,
+) -> MigrationSummary | None:
+    existing = _read_marker(marker)
+    journal = _digest_journal_path(marker)
+    journal_digests = _read_digest_journal(journal)
+    already_migrated = _marker_strings(existing, "migrated_roots")
+    prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
+    prior_digests = {**_marker_digests(existing), **journal_digests}
+
+    configured_roots, optional_roots, excludes, jobs_dir = _default_targets(
+        library=library,
+        extra_roots=extra_roots,
+        state_dir=state_dir,
+        warn_network_explicit=not incremental,
+    )
+    jobs_resolved = _resolve_root(jobs_dir, _resolved_excludes(excludes))
+    needs_jobs = jobs_resolved is not None and not (
+        incremental and existing is not None and str(jobs_resolved) in already_migrated
+    )
+
+    # Pass 1: migrate state/server/jobs in its own short pass holding owner.guard
+    # only for that walk so a concurrently starting server isn't blocked by library walks.
+    passes: list[MigrationSummary] = []
+    jobs_digests: dict[str, str] = {}
+    skipped_roots: list[str] = []
+
+    if needs_jobs and jobs_resolved is not None:
+        jobs_summary, jobs_digests, skipped_root = _migrate_jobs_pass(
+            jobs_dir=jobs_dir,
+            jobs_resolved=jobs_resolved,
+            excludes=excludes,
+            prior_digests=prior_digests,
+        )
+        if jobs_summary is not None:
+            passes.append(jobs_summary)
+        if skipped_root is not None:
+            skipped_roots.append(skipped_root)
+
+    # Pass 2: migrate all non-jobs roots with jobs_dir excluded (owner.guard released).
+    other_excludes = [*excludes, jobs_dir]
+    targets, missing_roots = _partition_targets(
+        configured_roots,
+        optional_roots,
+        other_excludes,
+        already_migrated=already_migrated
+        if (incremental and existing is not None)
+        else None,
+    )
+
+    if (
+        incremental
+        and existing is not None
+        and not targets
+        and not passes
+        and not journal_digests
+    ):
+        return None
+
+    def _record_journal(old_sha: str, new_sha: str) -> None:
+        _append_digest_journal(journal, old_sha, new_sha)
+
+    other_digests: dict[str, str] = {}
+    rewritten_by_path: dict[Path, tuple[str, str]] = {}
+    if targets or (not passes and not journal_digests):
+        other_summary, other_digests, rewritten_by_path = _migrate_paths_with_digests(
+            targets,
+            version=MIGRATION_VERSION,
+            renamed_commands=RENAMED_COMMANDS,
+            renamed_ops=RENAMED_OPS,
+            exclude_dirs=other_excludes,
+            prior_digests=prior_digests,
+            missing_roots=missing_roots,
+            on_before_rewrite=_record_journal,
+        )
+        passes.append(other_summary)
+
+    # Pass 3: when non-jobs manifests were rewritten (now or recovered from the
+    # crash journal), rescan cohort documents in already-migrated roots so
+    # reverse-order and interrupted-pass cohort SHA-256 bindings get repaired.
+    all_digests = {**prior_digests, **jobs_digests, **other_digests}
+    if (other_digests or journal_digests) and already_migrated:
+        just_scanned = {r for item in passes for r in item.roots}
+        cohort_rescan_roots = [
+            Path(root_str)
+            for root_str in sorted(already_migrated)
+            if root_str not in just_scanned
+        ]
+        if cohort_rescan_roots:
+            passes.append(
+                _repair_cohorts_in_roots(
+                    cohort_rescan_roots,
+                    version=MIGRATION_VERSION,
+                    exclude_dirs=other_excludes,
+                    rewritten_by_path=rewritten_by_path,
+                    prior_digests=all_digests,
+                )
+            )
+
+    summary = _merge_summaries(
+        passes,
+        version=MIGRATION_VERSION,
+        missing_roots=missing_roots,
+        skipped_roots=tuple(skipped_roots),
+    )
+    _log_summary(summary)
+    if _write_marker(
+        marker,
+        summary,
+        migrated_roots=sorted(already_migrated | set(summary.roots)),
+        skipped_files=sorted(prior_skipped | set(summary.skipped_files)),
+        missing_roots=sorted(set(summary.missing_roots)),
+        migrated_digests=all_digests,
+    ):
+        with contextlib.suppress(OSError):
+            journal.unlink()
+    return summary
+
+
+def _run_migration(
+    *,
+    library: Path | None,
+    extra_roots: Sequence[Path],
+    state_dir: Path | None,
+    incremental: bool,
+    lock_timeout: float | None = None,
+) -> MigrationSummary | None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    marker = marker_path(state_dir)
+    timeout = (
+        lock_timeout
+        if lock_timeout is not None
+        else (_AUTO_LOCK_TIMEOUT if incremental else _EXPLICIT_LOCK_TIMEOUT)
+    )
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(_migration_lock(marker, timeout=timeout))
+        except WGSExtractError as exc:
+            if incremental:
+                logging.warning(
+                    "%s Skipping automatic migration for now; it will retry "
+                    "on the next start.",
+                    exc,
+                )
+                return None
+            raise
+        except OSError as exc:
+            if incremental:
+                logging.warning(
+                    "Could not acquire command-name migration lock for %s: %s; "
+                    "skipping automatic migration.",
+                    marker,
+                    exc,
+                )
+                return None
+            raise WGSExtractError(
+                f"Could not acquire command-name migration lock for {marker}: {exc}"
+            ) from exc
+
+        return _run_migration_locked(
+            marker=marker,
+            library=library,
+            extra_roots=extra_roots,
+            state_dir=state_dir,
+            incremental=incremental,
+        )
+
+
+def ensure_migrated(
+    *,
+    extra_roots: Sequence[Path] = (),
+    state_dir: Path | None = None,
+    lock_timeout: float | None = None,
+) -> MigrationSummary | None:
+    """Run one-time on-disk migration for any roots not yet recorded in the marker."""
+    return _run_migration(
+        library=None,
+        extra_roots=extra_roots,
+        state_dir=state_dir,
+        incremental=True,
+        lock_timeout=lock_timeout,
+    )
+
+
+def migrate_workspace(
+    extra_paths: Sequence[Path] = (),
+    *,
+    library: Path | None = None,
+    state_dir: Path | None = None,
+    lock_timeout: float | None = None,
+) -> MigrationSummary:
+    """Explicitly migrate manifests and saved job records (for scripts/CLI)."""
+    summary = _run_migration(
+        library=library,
+        extra_roots=extra_paths,
+        state_dir=state_dir,
+        incremental=False,
+        lock_timeout=lock_timeout,
+    )
+    assert summary is not None
+    return summary

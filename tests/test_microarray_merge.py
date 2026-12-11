@@ -5,11 +5,8 @@ from __future__ import annotations
 import json
 import zipfile
 
-from tests.smoke_utils import run_cli
-
-
-def _merge(*args: object) -> tuple[int, str, str]:
-    return run_cli(["microarray", "merge", *(str(a) for a in args)])
+from tests.microarray_cli_helpers import cached_cli as cached_cli
+from tests.microarray_cli_helpers import merge_cli as merge_cli
 
 
 def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
@@ -24,7 +21,7 @@ def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
     return out
 
 
-def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path):
+def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path, merge_cli):
     # File 1: AncestryDNA 5-col male (explicit chr 25 PAR, doubled non-PAR X/Y/MT)
     f1 = tmp_path / "ancestry_male.txt"
     f1_lines = [
@@ -83,7 +80,9 @@ def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path):
 
     # 1) Default policy: nocall
     out_nc = tmp_path / "out_nocall"
-    rc, stdout, stderr = _merge(f1, f2_zip, f3, "--outdir", out_nc, "--card", "--json")
+    rc, stdout, stderr = merge_cli(
+        f1, f2_zip, f3, "--outdir", out_nc, "--card", "--json"
+    )
     assert rc == 0, stderr
     details = json.loads(stdout)["details"]
     assert details["build"] == "GRCh37"
@@ -129,7 +128,7 @@ def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path):
 
     # 2) Priority policy: File 1 wins conflicts
     out_pr = tmp_path / "out_priority"
-    rc, stdout, stderr = _merge(
+    rc, stdout, stderr = merge_cli(
         f1,
         f2_zip,
         f3,
@@ -150,7 +149,7 @@ def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path):
 
     # 3) Majority policy: 2-of-3 GG wins on rs102, 2-way tie rs103 falls back to --
     out_maj = tmp_path / "out_majority"
-    rc, stdout, stderr = _merge(
+    rc, stdout, stderr = merge_cli(
         f1,
         f2_zip,
         f3,
@@ -171,7 +170,7 @@ def test_microarray_merge_par_haploid_x_and_conflict_policies(tmp_path):
     assert rows_maj[("X", 250000, "snv")] == ("rs_par2", "--")
 
 
-def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
+def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path, merge_cli):
     files = []
     for i in range(11):
         p = tmp_path / f"kit_{i}.txt"
@@ -182,16 +181,18 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
         files.append(p)
 
     # Fewer than 2 files -> usage error (exit 2)
-    rc, _, _ = _merge(files[0])
+    rc, _, _ = merge_cli(files[0])
     assert rc == 2
 
     # More than 10 files -> usage error (exit 2)
-    rc, _, _ = _merge(*files)
+    rc, _, _ = merge_cli(*files)
     assert rc == 2
 
     # Exactly 10 files -> succeeds cleanly with all 10 unique markers + 1 shared
     out10 = tmp_path / "out_10"
-    rc, stdout, stderr = _merge(*files[:10], "--outdir", out10, "--no-html", "--json")
+    rc, stdout, stderr = merge_cli(
+        *files[:10], "--outdir", out10, "--no-html", "--json"
+    )
     assert rc == 0, stderr
     d10 = json.loads(stdout)["details"]
     assert len(d10["inputs"]) == 10
@@ -205,7 +206,7 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
     hg38.write_text(
         "# reference human assembly build 38\nrs1\t1\t10000\tAA\n", encoding="utf-8"
     )
-    rc, _, stderr = _merge(files[0], hg38, "--outdir", tmp_path / "m")
+    rc, _, stderr = merge_cli(files[0], hg38, "--outdir", tmp_path / "m")
     assert rc == 1
     assert "different reference genome builds" in stderr
 
@@ -213,12 +214,14 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
     # must be rejected instead of silently merged as GRCh37.
     unknown_build = tmp_path / "kit_unknown_build.txt"
     unknown_build.write_text("rs1\t1\t10000\tAA\n", encoding="utf-8")
-    rc, _, stderr = _merge(files[0], unknown_build, "--outdir", tmp_path / "m_unk")
+    rc, _, stderr = merge_cli(files[0], unknown_build, "--outdir", tmp_path / "m_unk")
     assert rc == 1
     assert "Cannot determine the reference genome build" in stderr
 
 
-def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
+def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
+    tmp_path, merge_cli
+):
     # Real GRCh37 marker present in packaged 23andMe_V4 and Ancestry_V2ab templates:
     # rs3131972 at chr1:752721, PLUS a colliding InDel at the same position to
     # verify vendor template export keeps the SNV call (AG) instead of II.
@@ -234,7 +237,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     )
 
     outdir = tmp_path / "out_vendor"
-    rc, stdout, stderr = _merge(
+    rc, stdout, stderr = merge_cli(
         k1, k2, "--formats", "23andme_v4,ancestry_v2", "--outdir", outdir, "--json"
     )
     assert rc == 0, stderr
@@ -253,21 +256,21 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     assert "(<0.01%)" not in html_text  # escaped as (&lt;0.01%)
 
     # Re-running with --no-html and no --formats retires stale HTML AND stale vendor files.
-    rc, _, stderr = _merge(k1, k2, "--outdir", outdir, "--no-html")
+    rc, _, stderr = merge_cli(k1, k2, "--outdir", outdir, "--no-html")
     assert rc == 0, stderr
     assert not (outdir / "k1_merged_merge.html").exists()
     assert not v4_path.exists()
     assert not anc_path.exists()
 
     # Overwriting or retiring an input file via --output is refused cleanly (exit 2).
-    rc, _, stderr = _merge(k1, k2, "--output", k1)
+    rc, _, stderr = merge_cli(k1, k2, "--output", k1)
     assert rc == 2
     assert "overwrite an input file" in stderr
     assert k1.is_file()
 
     # PR #1849 regression: --output matching an input with another vendor format
     # must NOT delete the input through stale-file retirement.
-    rc, _, stderr = _merge(k1, k2, "--output", k1, "--formats", "ancestry")
+    rc, _, stderr = merge_cli(k1, k2, "--output", k1, "--formats", "ancestry")
     assert rc == 2
     assert "matches an input file" in stderr
     assert k1.is_file()
@@ -278,7 +281,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
         '# build 37\nRSID,CHROMOSOME,POSITION,RESULT\n"rs1","1","10000","AA"\n',
         encoding="utf-8",
     )
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         ftdna_in, k2, "--output", tmp_path / "protect", "--formats", "ancestry"
     )
     assert rc == 2
@@ -289,7 +292,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     # (on case-insensitive filesystems, K1.TXT resolves to the same file as k1.txt).
     k1_upper = tmp_path / "K1.TXT"
     if k1_upper.exists() and k1_upper.samefile(k1):
-        rc, _, stderr = _merge(k1, k2, "--output", k1_upper)
+        rc, _, stderr = merge_cli(k1, k2, "--output", k1_upper)
         assert rc == 2
         assert "overwrite an input file" in stderr
         assert k1.is_file()
@@ -322,7 +325,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
         encoding="utf-8",
     )
     out_nc_indel = tmp_path / "out_nc_indel"
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         nc1, nc2, "--formats", "23andme_v4", "--no-html", "--outdir", out_nc_indel
     )
     assert rc == 0, stderr
@@ -344,14 +347,14 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(tmp_path):
     g2 = tmp_path / "g38_2.txt"
     g1.write_text("# build 38\nrs1\t1\t10000\tAA\n", encoding="utf-8")
     g2.write_text("# build 38\nrs1\t1\t10000\tAA\n", encoding="utf-8")
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         g1, g2, "--formats", "23andme_v3", "--outdir", tmp_path / "out_g38"
     )
     assert rc == 1
     assert "GRCh38" in stderr
 
 
-def test_microarray_merge_sex_mismatch_and_100_conflict_omission(tmp_path):
+def test_microarray_merge_sex_mismatch_and_100_conflict_omission(tmp_path, merge_cli):
     f_fem = tmp_path / "female.txt"
     f_mal = tmp_path / "male.txt"
     fem_lines = ["# build 37"]
@@ -370,17 +373,7 @@ def test_microarray_merge_sex_mismatch_and_100_conflict_omission(tmp_path):
     f_mal.write_text("\n".join(mal_lines) + "\n", encoding="utf-8")
 
     outdir = tmp_path / "out_many"
-    rc, stdout, stderr = run_cli(
-        [
-            "microarray",
-            "merge",
-            str(f_fem),
-            str(f_mal),
-            "--outdir",
-            str(outdir),
-            "--json",
-        ]
-    )
+    rc, stdout, stderr = merge_cli(f_fem, f_mal, "--outdir", outdir, "--json")
     assert rc == 0, stderr
     payload = json.loads(stdout)
     warning_codes = {w["code"] for w in payload["warnings"]}
@@ -500,7 +493,7 @@ def test_microarray_merge_strand_quirk_conditional_normalization(tmp_path, monke
     assert by_id["rs_extra"] == "GG"
 
 
-def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
+def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path, merge_cli):
     # 1. Explicit chr 25 outside GRCh37 PAR1/PAR2 (e.g. X:2852900) overlapping
     #    chr X in another vendor must merge into ONE row (no duplicate X rows).
     # 2. Intra-file conflicting duplicates in F1 (AA + GG) vs clean GG in F2/F3:
@@ -523,7 +516,7 @@ def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
     f3.write_text("# build 37\nrs_dup_a\t1\t50000\tGG\n", encoding="utf-8")
 
     out_maj = tmp_path / "out_maj"
-    rc, stdout, stderr = _merge(
+    rc, stdout, stderr = merge_cli(
         f1, f2, f3, "--conflict", "majority", "--no-html", "--outdir", out_maj, "--json"
     )
     assert rc == 0, stderr
@@ -546,7 +539,7 @@ def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
 
     # Under priority, F1 self-conflicts so earliest unambiguous F2 (GG) wins.
     out_pr = tmp_path / "out_pr"
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         f1, f2, "--conflict", "priority", "--no-html", "--outdir", out_pr
     )
     assert rc == 0, stderr
@@ -556,7 +549,7 @@ def test_microarray_merge_out_of_par_25_and_intra_file_duplicates(tmp_path):
     )
 
 
-def test_microarray_merge_four_common_vendor_styles(tmp_path):
+def test_microarray_merge_four_common_vendor_styles(tmp_path, merge_cli):
     # Verify all four common vendor superkit styles (23andme, ancestry, ftdna,
     # myheritage) write the full union in each vendor's native format.
     a1 = tmp_path / "m1.txt"
@@ -585,7 +578,7 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     a2.write_text("\n".join(lines2) + "\n", encoding="utf-8")
 
     outdir = tmp_path / "out_styles"
-    rc, stdout, stderr = _merge(
+    rc, stdout, stderr = merge_cli(
         a1,
         a2,
         "--formats",
@@ -633,7 +626,7 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     # PR #1849 regression: explicit sole --formats 23andme uses native single-letter
     # male haploid encoding (matching multi-vendor --formats 23andme,ancestry).
     out_23_only = tmp_path / "out_23_only"
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         a1,
         a2,
         "--formats",
@@ -658,7 +651,7 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     g38_a.write_text("# build 38\nrs1\t1\t10000\tAG\n", encoding="utf-8")
     g38_b.write_text("# build 38\nrs1\t1\t10000\tAG\n", encoding="utf-8")
     out_ftdna38 = tmp_path / "out_ftdna38"
-    rc, _, stderr = _merge(
+    rc, _, stderr = merge_cli(
         g38_a,
         g38_b,
         "--formats",
@@ -674,6 +667,125 @@ def test_microarray_merge_four_common_vendor_styles(tmp_path):
     assert "# Reference human assembly: GRCh38\n" in ftdna38_path.read_text(
         encoding="utf-8"
     )
-    rc, _, stderr = _merge(ftdna38_path, a1, "--outdir", tmp_path / "out_mixed")
+    rc, _, stderr = merge_cli(ftdna38_path, a1, "--outdir", tmp_path / "out_mixed")
     assert rc == 1
     assert "different reference genome builds" in stderr
+
+
+def test_microarray_merge_and_compare_byte_identical_cached_vs_streaming(
+    tmp_path, monkeypatch, ram
+):
+    from wgsextract_cli.core import config
+    from wgsextract_cli.core.microarray import revisions
+    from wgsextract_cli.core.microarray.raw_compare import compare_raw_files
+    from wgsextract_cli.core.microarray.raw_compare_render import (
+        render_raw_compare_html,
+        render_raw_compare_text,
+        write_mismatches_tsv,
+    )
+    from wgsextract_cli.core.microarray.raw_merge import merge_raw_files
+    from wgsextract_cli.core.microarray.raw_merge_render import (
+        render_raw_merge_html,
+        render_raw_merge_text,
+        write_conflicts_tsv,
+        write_merged_superkit,
+    )
+
+    body_dir = tmp_path / "raw_file_templates" / "body"
+    body_dir.mkdir(parents=True)
+    for name, offset in (("LDNA_V1", 0), ("Nucleus_V1", 10)):
+        (body_dir / f"{name}.txt").write_text(
+            "".join(f"rs{i + offset}\t1\t{1000 + i}\n" for i in range(50)),
+            encoding="utf-8",
+        )
+    roots = [str(body_dir.parent)]
+
+    f1 = tmp_path / "kit1.txt"
+    f2 = tmp_path / "kit2.txt"
+    f1.write_text(
+        "# build 37\n"
+        "rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tAG\n"
+        "rs2\t1\t2000\tAA\n"
+        "rs3\t1\t3000\t--\n"
+        "rs_par\t25\t150000\tCT\n"
+        "rs_y\t24\t7985781\tG\n",
+        encoding="utf-8",
+    )
+    f2.write_text(
+        "# build 37\n"
+        "rsid\tchromosome\tposition\tgenotype\n"
+        "rs1\t1\t1000\tGA\n"
+        "rs2\t1\t2000\tGG\n"
+        "rs3\t1\t3000\tCC\n"
+        "rs_par\tX\t150000\tCT\n"
+        "rs_y\tY\t7985781\tG\n",
+        encoding="utf-8",
+    )
+
+    revisions.load_catalogue.cache_clear()
+    monkeypatch.delitem(config.settings, "memory_limit", raising=False)
+    required = revisions.template_cache_required_bytes(
+        revisions.selected_template_rows(roots)
+    )
+    parsed: list[str] = []
+    real_rows = revisions.template_rows
+    monkeypatch.setattr(
+        revisions,
+        "template_rows",
+        lambda name, path: parsed.append(path) or real_rows(name, path),
+    )
+
+    def run_pair(available_bytes: int, label: str) -> dict[str, bytes | dict]:
+        ram(available_bytes)
+        out = tmp_path / label
+        out.mkdir()
+        parsed.clear()
+        m_summary, m_rows = merge_raw_files(
+            [f1, f2], template_roots=roots, merged_on="2026-12-08"
+        )
+        merge_parses = len(parsed)
+        parsed.clear()
+        c_summary = compare_raw_files(
+            f1, f2, template_roots=roots, compared_on="2026-12-08"
+        )
+        compare_parses = len(parsed)
+
+        superkit = out / "merged.txt"
+        conflicts = out / "conflicts.tsv"
+        mismatches = out / "mismatches.tsv"
+        write_merged_superkit(superkit, m_summary, m_rows, version="test")
+        write_conflicts_tsv(conflicts, m_summary)
+        write_mismatches_tsv(mismatches, c_summary)
+        return {
+            "merge_parses": {"count": merge_parses},
+            "compare_parses": {"count": compare_parses},
+            "superkit": superkit.read_bytes(),
+            "conflicts": conflicts.read_bytes(),
+            "merge_html": render_raw_merge_html(m_summary, version="test").encode(),
+            "merge_text": render_raw_merge_text(m_summary).encode(),
+            "merge_dict": m_summary.to_dict(),
+            "mismatches": mismatches.read_bytes(),
+            "compare_html": render_raw_compare_html(c_summary, version="test").encode(),
+            "compare_text": render_raw_compare_text(c_summary).encode(),
+            "compare_dict": c_summary.to_dict(),
+        }
+
+    cached = run_pair(required, "cached")
+    streamed = run_pair(required - 1, "streamed")
+    assert cached["merge_parses"] == {"count": 2}
+    assert streamed["merge_parses"] == {"count": 4}
+    assert cached["compare_parses"] == {"count": 2}
+    assert streamed["compare_parses"] == {"count": 4}
+    for key in (
+        "superkit",
+        "conflicts",
+        "merge_html",
+        "merge_text",
+        "merge_dict",
+        "mismatches",
+        "compare_html",
+        "compare_text",
+        "compare_dict",
+    ):
+        assert cached[key] == streamed[key], key

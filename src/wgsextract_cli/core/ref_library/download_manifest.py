@@ -4,8 +4,9 @@ import hashlib
 import json
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import BinaryIO
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import (
@@ -16,6 +17,7 @@ from wgsextract_cli.core.atomic_output import (
 )
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import current
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -34,6 +36,14 @@ def genome_source_manifest_folder(library: Path, genome_name: str) -> Path:
     return library / "manifests" / "downloads" / genome_name
 
 
+def genome_source_manifest_key(library: Path, genome_name: str, url: str) -> Path:
+    return (
+        genome_source_manifest_folder(library, genome_name)
+        / hashlib.sha256(url.encode()).hexdigest()
+        / genome_name
+    )
+
+
 def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
     path = manifest_path(dest)
     if not read_scope.may_follow(path):
@@ -41,7 +51,8 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
             f"Download manifest {path} is outside the allowed folders."
         )
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        with reference_read(path):
+            record = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, RecursionError) as exc:
@@ -69,14 +80,22 @@ def recorded_sha256(dest: Path, *, url: str | None = None) -> str | None:
 
 
 def file_digest(path: Path, cancel: CancelEvent | None = None) -> tuple[str, int]:
+    with reference_read(path), path.open("rb") as stream:
+        return stream_digest(stream, cancel, name=path.name)
+
+
+def stream_digest(
+    stream: BinaryIO, cancel: CancelEvent | None = None, *, name: str
+) -> tuple[str, int]:
+    """SHA-256 and size of an open file, read from its start."""
+    stream.seek(0)
     digest = hashlib.sha256()
     size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(4 << 20):
-            if cancel is not None and cancel.is_set():
-                raise DownloadCancelled(f"Checksum cancelled for {path.name}.")
-            digest.update(chunk)
-            size += len(chunk)
+    while chunk := stream.read(4 << 20):
+        if cancel is not None and cancel.is_set():
+            raise DownloadCancelled(f"Checksum cancelled for {name}.")
+        digest.update(chunk)
+        size += len(chunk)
     return digest.hexdigest(), size
 
 
@@ -98,10 +117,18 @@ def publish_first_use(
     etag: str,
     cancel: CancelEvent | None,
     *,
+    digest: tuple[str, int],
+    require_published: Callable[[], None],
     refresh: bool = False,
     warn_on_record: bool = True,
 ) -> None:
-    sha256, size = file_digest(staged, cancel)
+    """Publish ``staged``, whose SHA-256 and size are ``digest``, to ``dest``.
+
+    ``require_published`` runs right after the rename, inside the publication
+    lock. If it raises, the previous ``dest`` and manifest are restored and no
+    new manifest is left.
+    """
+    sha256, size = digest
     record = {
         "verification": _METHOD,
         "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
@@ -127,16 +154,22 @@ def publish_first_use(
                     ) as work:
                         sidecar = Path(work, path.name)
                         atomic_write(sidecar, data, new_mode=0o644)
+
+                        def finalize() -> None:
+                            require_published()
+                            checkpoint()
+
                         publish_output_set(
                             {sidecar: path, staged: dest},
                             checkpoint=checkpoint,
-                            finalize=checkpoint,
+                            finalize=finalize,
                             allow_empty=True,
                             retain_staged_on_error=True,
                         )
                 else:
 
                     def commit_manifest() -> None:
+                        require_published()
                         checkpoint()
                         atomic_write(path, data, new_mode=0o644)
 
@@ -152,8 +185,14 @@ def publish_first_use(
                 f"{dest.name} differs from the first-use SHA-256 in {path}."
             )
         else:
-            checkpoint()
-            staged.replace(dest)
+            publish_output_set(
+                {staged: dest},
+                checkpoint=checkpoint,
+                finalize=require_published,
+                preserve_permissions=False,
+                allow_empty=True,
+                retain_staged_on_error=True,
+            )
     if warn_on_record:
         warn_unpinned(key, sha256)
 
@@ -175,19 +214,29 @@ def verify_if_recorded(dest: Path, *, url: str | None = None) -> bool:
     return True
 
 
-def verify_indexed_download(dest: Path) -> None:
-    verify_if_recorded(dest)
+def indexed_download_files(
+    dest: Path, *, is_file: Callable[[Path], bool] = Path.is_file
+) -> Iterator[Path]:
+    """The payload and existing indexes whose receipts are checked together."""
+    yield dest
     for suffix in (".tbi", ".csi"):
         index = Path(f"{dest}{suffix}")
-        if index.is_file():
-            verify_if_recorded(index)
+        if is_file(index):
+            yield index
+
+
+def verify_indexed_download(dest: Path) -> None:
+    for path in indexed_download_files(dest):
+        verify_if_recorded(path)
 
 
 def stage_installed_manifest(
     source_key: Path, installed: Path, cancel: CancelEvent | None
 ) -> None:
     """Derive a record for installed bytes that differ from the raw download."""
-    record = json.loads(manifest_path(source_key).read_text(encoding="utf-8"))
+    receipt = manifest_path(source_key)
+    with reference_read(receipt):
+        record = json.loads(receipt.read_text(encoding="utf-8"))
     record["sha256"], record["size"] = file_digest(installed, cancel)
     record["etag"] = None
     _write_staged_record(installed, record)

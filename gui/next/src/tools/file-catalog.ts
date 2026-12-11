@@ -15,7 +15,7 @@ export const fileTools = [
     get label() {
       return message("next.data.file-catalog.split-fastq-file");
     },
-    ops: ["fastq/split"],
+    ops: ["reads/split"],
     group: "Files",
   },
   {

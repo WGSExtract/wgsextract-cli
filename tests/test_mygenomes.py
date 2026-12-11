@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -489,3 +491,309 @@ def test_y_only_and_mtdna_files_have_a_build(tmp_path):
     assert build(_fasta(tmp_path / "yoruba_mtdna.fa", 16571), "fasta") == "hg19"
     assert build(_fasta(tmp_path / "other.fa", 16000), "fasta") is None
     assert build(_fasta(tmp_path / "two.fa", 16569, records=2), "fasta") is None
+
+
+def test_set_primary_preserves_implicit_lab_origin_in_legacy_folder(
+    tmp_path: Path, library: Path
+) -> None:
+    """Setting a default on an uncatalogued file in a legacy folder keeps its lab origin."""
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import set_primary
+
+    legacy_folder = library / "LegacyPerson"
+    legacy_folder.mkdir(parents=True)
+    lab_bam = _data(legacy_folder / "sample.bam", 200)
+    gen_vcf = _data(legacy_folder / "sample_VarQC.vcf.gz", 200)
+
+    legacy = load_entry(legacy_folder, "LegacyPerson")
+    assert legacy.created == ""
+    assert set_primary(legacy, lab_bam, library=library) == "alignment"
+    assert set_primary(legacy, gen_vcf, library=library) == "vcf"
+    lab_record = legacy.find(lab_bam)
+    gen_record = legacy.find(gen_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    assert gen_record is not None and gen_record.origin == "generated"
+
+    # A catalog-created entry still treats uncatalogued in-folder files as generated.
+    created = create_entry("CreatedPerson", "genome", library)
+    out_bam = _data(created.folder / "derived.bam", 200)
+    assert set_primary(created, out_bam, library=library) == "alignment"
+    out_record = created.find(out_bam)
+    assert out_record is not None and out_record.origin == "generated"
+
+
+def test_entry_from_raw_handles_malformed_shapes(tmp_path: Path) -> None:
+    """Malformed-but-valid TOML shapes (e.g. files = true) do not raise TypeError."""
+    from wgsextract_cli.core.mygenomes.catalog import entry_from_raw
+
+    folder = tmp_path / "Bad"
+    folder.mkdir()
+    parsed = entry_from_raw(folder, "Bad", {"files": True, "entry": True})
+    assert parsed.name == "Bad"
+    assert parsed.files == []
+    assert parsed.excluded == []
+
+    parsed_list = entry_from_raw(
+        folder, "Bad", {"files": [True, "bad"], "entry": {"excluded": True}}
+    )
+    assert parsed_list.files == []
+    assert parsed_list.excluded == []
+
+
+def test_online_only_catalog_refuses_remove_and_preserves_lab_file(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When genome-config.toml is online-only, listing still works without opening
+    it, but generated-output eligibility and entry removal fail closed so a local
+    lab-marked file whose name looks generated is never deleted."""
+    from tests.test_online_only_files import (
+        _CLOUD_REPARSE_TAG,
+        _cloud_stat_key,
+        _forbid_reads,
+        _patch_cloud_stats,
+    )
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import (
+        add_files,
+        catalog_file,
+        entry_generated_outputs,
+        remove_entry,
+    )
+    from wgsextract_cli.core.paths import FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    alice = create_entry("Alice", "genome", library)
+    lab_vcf = _vcf(alice.folder / "sample_VarQC.vcf.gz", "ALICE")
+    add_files(alice, [catalog_file(lab_vcf, library)])
+    rec = alice.find(lab_vcf)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            _cloud_stat_key(alice.config_path.stat()): (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
+    )
+    attempts = _forbid_reads(monkeypatch, {alice.config_path})
+
+    # Metadata-only listing still works without hydrating genome-config.toml.
+    listed = _mg(library, "list")
+    assert [row["id"] for row in listed["entries"]] == ["Alice"]
+
+    loaded = load_entry(alice.folder, alice.id)
+    assert loaded.config_online_only is True
+
+    with pytest.raises(WGSExtractError, match="online-only"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="online-only"):
+        remove_entry(loaded, delete_outputs=False)
+    with pytest.raises(WGSExtractError, match="online-only"):
+        remove_entry(loaded, delete_outputs=True)
+
+    code, result = _cli(
+        "--json",
+        "mygenomes",
+        "remove",
+        "Alice",
+        "--delete-outputs",
+        "--mygenomes-library",
+        str(library),
+    )
+    assert code != 0
+    assert "online-only" in json.dumps(result)
+    assert lab_vcf.exists()
+    assert alice.folder.is_dir()
+    assert attempts == []
+
+
+def test_unreadable_catalog_refuses_generated_outputs_and_remove(
+    library: Path,
+) -> None:
+    """A corrupt or schema-invalid genome-config.toml fails closed before
+    generated-output checks or removal."""
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import (
+        add_files,
+        catalog_file,
+        entry_generated_outputs,
+        remove_entry,
+    )
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    alice = create_entry("Alice", "genome", library)
+    lab_vcf = _vcf(alice.folder / "sample_VarQC.vcf.gz", "ALICE")
+    add_files(alice, [catalog_file(lab_vcf, library)])
+    rec = alice.find(lab_vcf)
+    assert rec is not None
+    rec.origin = "lab"
+    alice.save()
+
+    loaded = load_entry(alice.folder, alice.id)
+
+    alice.config_path.write_text("files = true\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="unreadable"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()
+
+    alice.config_path.write_text("[entry\nbroken = true\n", encoding="utf-8")
+    with pytest.raises(WGSExtractError, match="Failed to read"):
+        entry_generated_outputs(loaded)
+    with pytest.raises(WGSExtractError, match="Failed to read"):
+        remove_entry(loaded, delete_outputs=True)
+    assert lab_vcf.exists()
+
+
+def test_catalog_save_refuses_to_overwrite_a_concurrent_edit(tmp_path: Path) -> None:
+    from wgsextract_cli.core.genome_library import (
+        GENOME_CONFIG_NAME,
+        GenomeConfigChanged,
+    )
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    stale = load_entry(created.folder, created.id)
+    concurrent = load_entry(created.folder, created.id)
+    concurrent.note = "set from the CLI"
+    concurrent.save()
+    edited = created.config_path.read_bytes()
+
+    stale.note = "set from the New UI"
+    with pytest.raises(GenomeConfigChanged):
+        stale.save()
+
+    assert created.config_path.read_bytes() == edited
+    assert [p.name for p in created.folder.iterdir()] == [GENOME_CONFIG_NAME]
+
+
+def test_catalog_save_failing_midway_keeps_the_previous_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    before = created.config_path.read_bytes()
+
+    def failing_fsync(descriptor: int) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(genome_library.os, "fsync", failing_fsync)
+    created.note = "never written"
+    with pytest.raises(OSError, match="disk full"):
+        created.save()
+
+    assert created.config_path.read_bytes() == before
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+class _SharingViolation(PermissionError):
+    """What Windows raises when another handle holds a rename's file open."""
+
+    winerror = 32
+
+
+def test_2269_catalog_save_waits_for_a_windows_reader_to_close_the_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    # Another program reading the catalog, without delete sharing.
+    reader = created.config_path.open("rb")
+    real_replace = os.replace
+    replaced: list[str] = []
+
+    def windows_replace(source: Path, target: Path) -> None:
+        replaced.append(Path(target).name)
+        if not reader.closed:
+            raise _SharingViolation(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(genome_library.os, "replace", windows_replace)
+    monkeypatch.setattr(paths.time, "sleep", lambda seconds: reader.close())
+    created.note = "saved once the reader closed"
+    created.save()
+
+    assert replaced == [genome_library.GENOME_CONFIG_NAME] * 2
+    assert load_entry(created.folder, created.id).note == created.note
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+@pytest.mark.parametrize(
+    ("platform", "attempts"),
+    [("win32", 5), ("linux", 1)],
+)
+def test_2269_catalog_save_held_open_fails_after_bounded_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, attempts: int
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    before = created.config_path.read_bytes()
+    replaced: list[str] = []
+
+    def held_replace(source: Path, target: Path) -> None:
+        replaced.append(Path(target).name)
+        raise _SharingViolation(13, "The file is in use by another process")
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(genome_library.os, "replace", held_replace)
+    monkeypatch.setattr(paths.time, "sleep", lambda seconds: None)
+    assert paths.WINDOWS_FILE_IN_USE_ATTEMPTS == 5
+    created.note = "never written"
+    with pytest.raises(PermissionError):
+        created.save()
+
+    assert len(replaced) == attempts
+    assert created.config_path.read_bytes() == before
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]
+
+
+def test_2269_catalog_save_retry_still_refuses_an_edit_made_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wgsextract_cli.core import genome_library, paths
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+
+    created = create_entry("Jane", "genome", tmp_path)
+    real_replace = os.replace
+    held = [True]
+
+    def windows_replace(source: Path, target: Path) -> None:
+        if held[0]:
+            raise _SharingViolation(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    def cli_edit_while_waiting(seconds: float) -> None:
+        held[0] = False
+        concurrent = load_entry(created.folder, created.id)
+        concurrent.note = "set from the CLI"
+        concurrent.save()
+
+    monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(genome_library.os, "replace", windows_replace)
+    monkeypatch.setattr(paths.time, "sleep", cli_edit_while_waiting)
+    created.note = "set from the New UI"
+    with pytest.raises(genome_library.GenomeConfigChanged):
+        created.save()
+
+    assert load_entry(created.folder, created.id).note == "set from the CLI"
+    assert [p.name for p in created.folder.iterdir()] == [
+        genome_library.GENOME_CONFIG_NAME
+    ]

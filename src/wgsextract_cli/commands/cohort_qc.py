@@ -27,7 +27,7 @@ from wgsextract_cli.core.utils import UsageError
 def _qc_result(artifact: Artifact, command: str, label: str) -> dict[str, Any]:
     verify_artifact(artifact, label)
     data = read_json(artifact.path)
-    if data.get("command") != command or data.get("status") != "ok":
+    if str(data.get("command") or "") != command or data.get("status") != "ok":
         raise ValueError
     return data
 
@@ -81,7 +81,7 @@ def _read_relatedness(
     primary_sample_names: Sequence[list[str]],
     minimum: float,
 ) -> dict[int, dict[str, object]]:
-    qc = _qc_result(relatedness.result, "qc relate", "the relatedness result")
+    qc = _qc_result(relatedness.result, "ancestry relate", "the relatedness result")
     for table, role in (
         (relatedness.samples, "relate_samples"),
         (relatedness.pairs, "relate_pairs"),
@@ -134,7 +134,7 @@ def _read_relatedness(
     for source, rows in observations.items():
         observed_names = {row["sample"] for row in rows}
         prefix = f"{input_stem(source)}_"
-        # qc relate applies its prefix to all samples from a file, or to none.
+        # ancestry relate applies its prefix to all samples from a file, or to none.
         prefixed = {prefix + name for name in originals[source]}
         if source not in complete_origins:
             observed_names.intersection_update(originals[source] | prefixed)

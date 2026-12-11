@@ -7,7 +7,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser, slugFor } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
@@ -43,62 +43,67 @@ test(
                 {
                   code: "index_missing",
                   message: "No usable index.",
-                  repair_op: "bam/index",
+                  repair_op: "reads/index",
                   path: body.params.input,
                 },
               ]
             : [],
-          output_bytes: { "bam/to-cram": 3500, "bam/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
+          output_bytes: { "bam/to-cram": 3500, "reads/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
           temp_bytes: null,
           wall_time_class: body.op === "bam/unalign" ? "under_hour" : null,
           disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
         },
       });
     });
-    await page.goto(`${url}/next/#convert`);
+    await page.goto(`${url}/next/task/convert`);
     await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
     const action = page.getByRole("region", { name: "Conversion action" });
     const formats = page.getByRole("group", { name: "Convert to" });
-    await formats.getByRole("radio", { name: /^CRAM.*3\.5 kB.*Unknown/ }).waitFor();
+    const defaultFormat = formats.getByRole("radio", { name: /^CRAM.*3\.5 kB/ });
+    await defaultFormat.waitFor();
+    assert.equal(await defaultFormat.isChecked(), true);
+    await action.getByRole("button", { name: "Convert", exact: true }).click({ trial: true });
     await formats.getByRole("radio", { name: /^BAM.*5\.2 kB/ }).waitFor();
     await formats.getByRole("radio", { name: /^FASTQ.*7\.9 kB.*Under an hour/ }).waitFor();
-    await action.getByText(/9 kB available/).waitFor();
+    assert.equal(await formats.getByText(/Unknown|Select to estimate/i).count(), 0);
+    await action.getByText(/Output: 3\.5 kB.*Disk 9 kB available · 2 kB needed/).waitFor();
+    assert.equal(await action.locator(".estimate-summary").count(), 1);
+    assert.equal(await action.getByText(/Unknown|0 bytes|Recheck estimate/i).count(), 0);
     assert.equal(await page.getByRole("radio", { name: /Subset reads/ }).isVisible(), false);
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     const versions = page.getByRole("group", { name: "CRAM version" });
     const estimate = page.waitForRequest(
       (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON().params.cram_version === "2.1"
     );
-    await versions.getByRole("radio", { name: "Server default" }).press("ArrowRight");
+    await versions.getByRole("radio", { name: "Default" }).press("ArrowRight");
     assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
     await estimate;
     await page.getByRole("radio", { name: /Subset reads/ }).check();
-    await page
-      .getByRole("status")
-      .filter({ hasText: /Output: Unknown/ })
-      .waitFor();
+    await action.getByText("Disk 9 kB available · 2 kB needed", { exact: true }).waitFor();
+    assert.equal(await action.locator(".estimate-summary").count(), 1);
+    assert.equal(await action.getByText(/Output:|Temporary space:|Time:|Unknown|Recheck estimate/i).count(), 0);
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
     await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();
-    assert.equal(await action.getByText("No usable index.").count(), 0);
+    assert.equal(await action.getByText("No usable index.").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     await action.getByText("New folder under /blocked.").waitFor();
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/elsewhere");
     assert.equal(await convert.isDisabled(), true);
-    await page.getByText("Output is outside allowed folders").waitFor();
+    await page.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/invalid");
-    await page.getByText("The selected settings are invalid").waitFor();
+    await page.getByText("The selected settings are invalid").waitFor(); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/unavailable");
     await page.getByText("Offline estimate unavailable.").waitFor();
-    assert.equal(await page.getByText("Internal service detail").count(), 0);
+    assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
-      checks.find((body) => body.op === "extract/bam-subset" && body.params.outdir.startsWith("/unavailable/"))?.params
+      checks.find((body) => body.op === "reads/subset" && body.params.outdir.startsWith("/unavailable/"))?.params
         .network,
       "off"
     );
-    await page.getByText(/More options · Subset reads selected/).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("textbox", { name: "From", exact: true }).focus();
     await page.keyboard.press("Tab");
     assert.equal(await formats.evaluate((group) => group.contains(document.activeElement)), true);
@@ -123,7 +128,7 @@ test(
     const person = library.people.find((person) =>
       person.files.find((file) => file.tag === "BAM" && file.status === "ready")
     );
-    await page.goto(`${url}/next/#person/${encodeURIComponent(person.id)}`);
+    await page.goto(`${url}/next/people/${slugFor(person.id)}`);
     await page.getByRole("link", { name: "Convert", exact: true }).click();
     await page.getByRole("heading", { name: `Convert ${person.name}’s BAM` }).waitFor();
     await page
@@ -148,7 +153,7 @@ test(
     await page.getByText("Change source", { exact: true }).click();
     await page.getByRole("link", { name: "Use a different file" }).click();
     await source.fill("/data/fixture.bam");
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     const percent = page.getByLabel("Reads to keep (%)");
     await percent.fill("100");
@@ -156,13 +161,13 @@ test(
     await percent.fill("25");
     await page.getByText(/A subset leaves reads out by design/).waitFor();
     assert.equal(await page.getByRole("button", { name: /delete|trash|remove/i }).count(), 0);
-    const endpoint = `${url}/v1/ops/extract/bam-subset`;
+    const endpoint = `${url}/v1/ops/reads/subset`;
     await page.route(endpoint, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await route.fulfill({ status: 409, json: { error: { code: "workspace_busy" } } });
     });
     await run.click();
-    await page.getByText(/The workspace is busy/).waitFor();
+    await page.getByText(/Your files folder is busy/).waitFor();
     await page.unroute(endpoint);
     let firstId;
     await page.route(endpoint, async (route) => {
@@ -171,9 +176,36 @@ test(
       await route.abort();
     });
     await run.click();
+    let blockRetryEstimate = true;
+    const estimateEndpoint = `${url}/v1/estimate`;
+    await page.route(estimateEndpoint, (route) =>
+      blockRetryEstimate
+        ? route.fulfill({
+            json: {
+              ready: false,
+              diagnostics: [
+                {
+                  code: "index_missing",
+                  message: "No usable index.",
+                  repair_op: "reads/index",
+                  path: "/data/fixture.bam",
+                },
+              ],
+            },
+          })
+        : route.continue()
+    );
     const checkSubmission = page.getByRole("button", { name: "Check submission" });
     await checkSubmission.click();
     await page.getByText(/No job was found with this ID/).waitFor();
+    const retryButton = page.getByRole("button", { name: "Retry this submission" });
+    await page.getByRole("link", { name: "Open index repair" }).waitFor();
+    assert.equal(await retryButton.isDisabled(), true);
+    assert.equal(await checkSubmission.isDisabled(), false);
+    blockRetryEstimate = false;
+    await checkSubmission.click();
+    await retryButton.and(page.locator(":enabled")).waitFor();
+    await page.unroute(estimateEndpoint);
     await page.unroute(endpoint);
     let receipt;
     await page.route(endpoint, async (route) => {
@@ -182,7 +214,7 @@ test(
       receipt = { ok: response.ok(), body: await response.json(), request: route.request() };
       await route.abort();
     });
-    await page.getByRole("button", { name: "Retry this submission" }).click();
+    await retryButton.click();
     await checkSubmission.click();
     const viewJob = page.getByRole("link", { name: "View job" });
     await viewJob.waitFor();
@@ -201,15 +233,15 @@ test(
     await source.fill("/data/fixture.bam");
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     await viewJob.waitFor();
-    assert.equal(await viewJob.getAttribute("href"), `#jobs/${job.id}`);
+    assert.equal(await viewJob.getAttribute("href"), `/next/jobs/${job.id.slice(0, 8)}`);
     assert.equal(await run.isDisabled(), true);
     await viewJob.click();
     await page.getByRole("heading", { name: "Random read subset", exact: true }).waitFor();
-    assert.ok(page.url().endsWith(`#jobs/${job.id}`));
+    assert.ok(page.url().endsWith(`/next/jobs/${job.id.slice(0, 8)}`));
     await page.goBack();
     await page.getByRole("heading", { name: "Convert genome files" }).waitFor();
     await source.fill("/data/fixture.bam");
-    await page.getByText("More options", { exact: true }).click();
+    await page.getByText("All options", { exact: true }).click();
     await page.getByRole("radio", { name: /Subset reads/ }).check();
     await viewJob.click();
     await page.reload();
@@ -223,7 +255,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const page = await openPage(t);
   const input = "/data/Alice/reads.bam";
   const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
-  const sorted = { ...summary, id: "saved-sort", op: "bam/sort" };
+  const sorted = { ...summary, id: "saved-sort", op: "reads/sort" };
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
@@ -267,22 +299,130 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
     })
   );
 
-  await page.goto(`${url}/next/#convert/alice/reads`);
+  await page.goto(`${url}/next/task/convert/${slugFor("alice")}/${slugFor("reads")}`);
   await page.reload();
-  await page.getByText("More options", { exact: true }).click();
+  await page.getByText("All options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
   const saved = page.getByRole("link", { name: "View saved result" });
   await saved.waitFor();
-  assert.equal(await saved.getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 
-  await page.goto(`${url}/next/#person/alice`);
+  await page.goto(`${url}/next/people/${slugFor("alice")}`);
   const row = page.getByRole("row").filter({ hasText: "Unaligned BAM conversion" });
   await row.waitFor();
-  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `/next/jobs/${summary.id}`);
   const sortedRow = page.getByRole("row").filter({ hasText: "Sorted BAM conversion" });
   await sortedRow.waitFor();
-  assert.equal(await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${sorted.id}`);
+  assert.equal(
+    await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"),
+    `/next/jobs/${sorted.id}`
+  );
+});
+
+test("a saved FASTQ-to-uBAM result reopens after reloading Convert", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const r1 = "/data/reads_R1.fq.gz";
+  const summary = { id: "fastq-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route("**/v1/jobs?source=*", (route) =>
+    route.fulfill({
+      json: { jobs: new URL(route.request().url()).searchParams.get("source") === r1 ? [summary] : [] },
+    })
+  );
+  await page.route(`**/v1/jobs/${summary.id}`, (route) =>
+    route.fulfill({
+      json: {
+        ...summary,
+        params: { r1, r2: "/data/reads_R2.fq.gz" },
+        result: { outputs: [{ path: "/data/WGSEv6/reads.unaligned.bam" }] },
+      },
+    })
+  );
+
+  await page.goto(`${url}/next/task/convert`);
+  await page.reload();
+  await page.getByRole("textbox", { name: "From", exact: true }).fill(r1);
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${summary.id}`);
+  assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
+});
+
+test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const name = "reads_R1.fastq.bgz";
+  const r1 = `/data/Alice/${name}`;
+  const r2 = "/data/Alice/reads_R2.fastq.bgz";
+  const outName = "reads.unaligned.bam";
+  const op = "bam/to-ubam";
+  let job;
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
+  });
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "alice",
+            name: "Alice",
+            files: [{ id: "reads", location: r1, name, kind: "FASTQ", size_bytes: 300, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`**/v1/ops/${op}`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      const path = { type: "string", format: "path" };
+      return route.fulfill({ json: { op, params: { properties: { r1: path, r2: path } } } });
+    }
+    const id = request.headers()["x-wgse-job-id"];
+    const params = request.postDataJSON();
+    job = {
+      id,
+      op,
+      status: "succeeded",
+      created: "2026-01-01",
+      params,
+      result: { outputs: [{ path: `${params.outdir}/${outName}` }] },
+    };
+    await route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/v1/jobs/*", (route) =>
+    job && route.request().url().endsWith(`/jobs/${job.id}`) ? route.fulfill({ json: job }) : route.continue()
+  );
+  await page.route("**/v1/jobs?source=*", (route) => {
+    const source = new URL(route.request().url()).searchParams.get("source");
+    const jobs = job && [job.params.r1, job.params.r2].includes(source) ? [job] : [];
+    return route.fulfill({ json: { jobs } });
+  });
+
+  await page.goto(`${url}/next/people/${slugFor("alice")}`);
+  const link = page.getByRole("complementary").getByRole("link", { name: "Convert", exact: true });
+  await link.click();
+  await page.waitForURL(new RegExp(`/next/task/convert/[^/]*${slugFor("alice")}/[^/]*${slugFor("reads")}$`));
+  await page.getByRole("region", { name: "Source file" }).getByText(name, { exact: true }).waitFor();
+  await page.getByText("All options", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Read 2", exact: true }).fill(r2);
+  const action = page.getByRole("region", { name: "Conversion action" });
+  await action.getByRole("button", { name: "Convert", exact: true }).click();
+  await action.getByRole("link", { name: "View job" }).waitFor();
+  assert.deepEqual(job.params, { r1, r2, network: "off", outdir: `/data/Alice/WGSEv6/convert-${job.id}` });
+
+  await page.reload();
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `/next/jobs/${job.id.slice(0, 8)}`);
+  await page.getByText(outName, { exact: true }).waitFor();
 });
 
 test(
@@ -291,7 +431,7 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await openPage(t);
-    await page.goto(`${url}/next/#convert/not-in-library`);
+    await page.goto(`${url}/next/task/convert/not-in-library`);
     await page.getByText("This person isn’t available in the library.").waitFor();
     assert.equal(await page.getByLabel("From").count(), 0);
     await page.getByRole("link", { name: "Use a different file" }).click();
@@ -343,14 +483,14 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
       },
     })
   );
-  await page.goto(`${url}/next/#convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("link", { name: "Library", exact: true }).click();
-  assert.equal(await page.getByText("new-output.bam").count(), 0);
+  assert.equal(await page.getByText("new-output.bam").count(), 0); // locator-guard: dynamic — fixture filename
   finished = true;
-  await page.getByText("new-output.bam").waitFor();
+  await page.getByText("new-output.bam").waitFor(); // locator-guard: dynamic — fixture filename
 });
 
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
@@ -522,7 +662,7 @@ async function conversionFollowUps(t, options = {}) {
   await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
     route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` })
   );
-  await page.goto(`${url}/next/#convert`);
+  await page.goto(`${url}/next/task/convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
   await page.getByRole("button", { name: "Convert", exact: true }).click();
   await page.getByText(/^Running · /).waitFor();
@@ -570,8 +710,8 @@ test(
       await page.getByText(label, { exact: true }).waitFor();
     }
     await moveButton.click();
-    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor();
-    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor();
+    await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
+    await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor(); // locator-guard: dynamic — fixture path
     await dialog.getByText(/Don’t overwrite an existing file/).waitFor();
     const cancel = dialog.getByRole("button", { name: "Cancel" });
     assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
@@ -595,10 +735,10 @@ test(
 
     flow.setRefusal("in_use");
     await flow.confirm();
-    await page.getByText(/Another job is using the server/).waitFor();
+    await page.getByText(/Another job is running/).waitFor();
     flow.setRefusal("verification_required");
     await flow.confirm();
-    await page.getByText(/This verification receipt is no longer current/).waitFor();
+    await page.getByText(/This verification is no longer current/).waitFor();
     assert.equal(await moveButton.count(), 0);
     const old = flow.verificationId();
     await page.getByRole("button", { name: "Verify again", exact: true }).click();
@@ -619,16 +759,16 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const disabled = await conversionFollowUps(t, { allowed: false });
-    await disabled.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+    await disabled.page.getByText(/Allow confirmed removals/).waitFor();
     assert.equal(await disabled.moveButton.count(), 0);
     const race = await conversionFollowUps(t);
     race.setRefusal("busy");
     await race.confirm();
-    await race.page.getByText(/did not start the request/).waitFor();
+    await race.page.getByText(/so nothing was started/).waitFor();
     assert.equal(await race.moveButton.count(), 1);
     race.setRefusal("destructive");
     await race.confirm();
-    await race.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+    await race.page.getByText(/Allow confirmed removals/).waitFor();
     assert.equal(await race.moveButton.count(), 0);
   }
 );
@@ -643,3 +783,129 @@ test("a lost response to a guided move is reconciled, never submitted again", { 
   await flow.page.getByText(flow.recovery, { exact: true }).waitFor();
   assert.equal(flow.moveAttempts(), 1);
 });
+
+test(
+  "#2285: preflight recovers automatically after a transient 503 and shows Check again only on failure",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await openPage(t);
+    let cramAttempts = 0;
+    let rejectBam = true;
+    await page.route(`${url}/v1/estimate`, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.op === "bam/to-cram") {
+        cramAttempts += 1;
+        if (cramAttempts === 1) {
+          return route.fulfill({ status: 503, json: { error: { message: "Temporary outage" } } });
+        }
+      }
+      if (body.op === "reads/sort" && rejectBam) {
+        return route.fulfill({ status: 403, json: { error: { message: "Output is outside allowed folders" } } });
+      }
+      await route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: [],
+          output_bytes: 3500,
+          temp_bytes: null,
+          wall_time_class: null,
+          disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/task/convert`);
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    const action = page.getByRole("region", { name: "Conversion action" });
+    const convert = page.getByRole("button", { name: "Convert", exact: true });
+    const checkAgain = action.getByRole("button", { name: "Check again", exact: true });
+
+    await action.getByText("Offline estimate unavailable.").waitFor();
+    await checkAgain.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+
+    // Without touching any inputs, automatic backoff retries and enables Run once 200 returns.
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(cramAttempts, 2);
+    assert.equal(await checkAgain.count(), 0);
+    assert.equal(await action.getByText("Offline estimate unavailable.").count(), 0);
+
+    // On a 4xx rejection (no auto-retry), Check again stays available and recovers when clicked.
+    await page.getByRole("group", { name: "Convert to" }).getByRole("radio", { name: /^BAM/ }).check();
+    await action.getByText("Output is outside allowed folders").waitFor(); // locator-guard: dynamic — mocked API error
+    await checkAgain.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    rejectBam = false;
+    await checkAgain.click();
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(await checkAgain.count(), 0);
+  }
+);
+
+test(
+  "#2285: preflight refreshes on window focus and debounces visibilitychange + focus",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t, ["--mock-guided"]);
+    const page = await openPage(t);
+    let ready = false;
+    let cramCalls = 0;
+    await page.route(`${url}/v1/estimate`, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.op === "bam/to-cram") cramCalls += 1;
+      await route.fulfill({
+        json: {
+          ready,
+          diagnostics: ready
+            ? []
+            : [
+                {
+                  code: "index_missing",
+                  message: "No usable index.",
+                  repair_op: "reads/index",
+                  path: body.params.input,
+                },
+              ],
+          output_bytes: 3500,
+          temp_bytes: null,
+          wall_time_class: null,
+          disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
+        },
+      });
+    });
+
+    await page.goto(`${url}/next/task/convert`);
+    await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+    const action = page.getByRole("region", { name: "Conversion action" });
+    const convert = page.getByRole("button", { name: "Convert", exact: true });
+
+    const repairLink = page
+      .getByRole("list", { name: "Check results" })
+      .getByRole("link", { name: "Open index repair" });
+    await repairLink.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    assert.equal(await action.getByRole("button", { name: "Check again", exact: true }).count(), 0);
+
+    // Returning via window focus alone rechecks and enables Run without editing inputs.
+    const callsBeforeFocus = cramCalls;
+    ready = true;
+    await page.evaluate(() => {
+      globalThis.dispatchEvent(new globalThis.Event("focus"));
+    });
+    await convert.and(page.locator(":enabled")).waitFor();
+    assert.equal(cramCalls, callsBeforeFocus + 1);
+
+    // Back-to-back visibilitychange + focus coalesce into a single refresh.
+    const callsBeforeCoalesce = cramCalls;
+    ready = false;
+    await page.evaluate(() => {
+      document.dispatchEvent(new globalThis.Event("visibilitychange"));
+      globalThis.dispatchEvent(new globalThis.Event("focus"));
+    });
+    await repairLink.waitFor();
+    assert.equal(await convert.isDisabled(), true);
+    await page.waitForTimeout(500);
+    assert.equal(cramCalls, callsBeforeCoalesce + 1);
+  }
+);

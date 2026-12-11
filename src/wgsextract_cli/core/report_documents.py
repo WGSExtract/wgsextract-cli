@@ -316,6 +316,15 @@ class ReportAncestryComponentDocument(TypedDict):
     reference_populations: str
 
 
+class ReportAncestryRegionDocument(TypedDict):
+    name: str
+    region: str
+    proportion: Annotated[float, Constraints(minimum=0, maximum=1)]
+    lower: Annotated[float, Constraints(minimum=0, maximum=1)]
+    upper: Annotated[float, Constraints(minimum=0, maximum=1)]
+    reference_populations: str
+
+
 class ReportAncestryRequired(ReportSectionDocument):
     note: str
     components: list[ReportAncestryComponentDocument]
@@ -325,6 +334,7 @@ class ReportAncestryRequired(ReportSectionDocument):
 class ReportAncestryFields(TypedDict, total=False):
     evidence: str | None
     metrics: dict[str, object]
+    regions: list[ReportAncestryRegionDocument]
 
 
 class ReportAncestryDocument(ReportAncestryRequired, ReportAncestryFields):
@@ -698,7 +708,7 @@ class ReportResearchSection(TypedDict, total=False):
     acmg_research: Annotated[
         ReportAcmgDocument,
         Constraints(
-            description="fastVEP's automated ACMG/AMP classes (vcf acmg), research use only and not a diagnosis. Present only when vcf acmg ran."
+            description="fastVEP's automated ACMG/AMP classes (health acmg), research use only and not a diagnosis. Present only when health acmg ran."
         ),
     ]
     panel_audit: Annotated[
@@ -723,14 +733,14 @@ class ReportSectionsDocument(
     mitochondrial: Annotated[
         ReportMitochondrialDocument,
         Constraints(
-            description="mtDNA heteroplasmy evidence (lineage mt-haplogroup --contamination) at reviewed disease and MT-RNR1 aminoglycoside-risk variants."
+            description="mtDNA heteroplasmy evidence (lineage mt --contamination) at reviewed disease and MT-RNR1 aminoglycoside-risk variants."
         ),
     ]
     repeat_expansions: ReportSectionDocument
     exon_callability: Annotated[
         ReportCallabilityDocument,
         Constraints(
-            description="Which coding exons of the gene list the sample's gVCF could read (vcf callability), and what the ClinVar section's silence means per gene."
+            description="Which coding exons of the gene list the sample's gVCF could read (health callability), and what the ClinVar section's silence means per gene."
         ),
     ]
 

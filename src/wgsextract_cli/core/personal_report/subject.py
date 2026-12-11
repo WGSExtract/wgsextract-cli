@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import alignment_samples, read_header
+from wgsextract_cli.core.raw._io import peek_dfna_header
+from wgsextract_cli.core.raw.reader import is_dfasta_path
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.step_identity import file_fingerprint
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import is_vcf_path
@@ -26,8 +29,30 @@ def vcf_names(path: Path) -> list[str]:
     return header_samples(header) if header else []
 
 
+def dfasta_names(path: Path) -> list[str]:
+    if (
+        not is_dfasta_path(path)
+        or not read_scope.may_follow(path)
+        or not path.is_file()
+    ):
+        return []
+    header = peek_dfna_header(path)
+    if header is not None:
+        name = header.modifiers.get("name", "").strip()
+        if name:
+            return [name]
+    return [input_stem(path)]
+
+
 def report_vcf_sample(path: Path | None, requested: str | None) -> str | None:
     """Resolve the report subject from its own callset, when readable."""
+    if path is not None and is_dfasta_path(path):
+        names = dfasta_names(path)
+        if requested is not None and names and requested not in names:
+            raise UsageError(
+                f"Sample {requested!r} is not in {path.name} (found {names[0]!r})."
+            )
+        return names[0] if names else requested
     names = vcf_names(path) if path is not None else []
     return names[vcf_sample_index(names, requested, path=path)] if names else requested
 
@@ -120,6 +145,8 @@ def workspace_matches(
         return (
             alignment_matches(path, sample, sources)
             if path.suffix.lower() in ALIGNMENTS
+            else dfasta_names(path) == [sample]
+            if is_dfasta_path(path)
             else vcf_names(path) == [sample]
         )
 
@@ -147,11 +174,14 @@ def workspace_matches(
                 for name in files
                 if (path := root / name).suffix.lower() in ALIGNMENTS
                 or is_vcf_path(path)
+                or is_dfasta_path(path)
             )
         genomic = {
             path
             for path in paths
-            if path.suffix.lower() in ALIGNMENTS or is_vcf_path(path)
+            if path.suffix.lower() in ALIGNMENTS
+            or is_vcf_path(path)
+            or is_dfasta_path(path)
         }
         return bool(genomic) and all(matches(path) for path in genomic)
     except OSError:
@@ -187,7 +217,7 @@ def source_vcf_matches(
     """Only attach findings from the report's selected person."""
     verified = False
     for path in source.sample_files():
-        names = vcf_names(path)
+        names = dfasta_names(path) if is_dfasta_path(path) else vcf_names(path)
         if (
             names
             and sample is not None

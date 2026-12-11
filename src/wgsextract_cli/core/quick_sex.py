@@ -49,7 +49,16 @@ _REFERENCED_CRAM_TIME_LIMIT = 30.0
 _VARIANTS_PER_WINDOW = 128
 _ALIGNMENT_METHOD = "chrX/chrY depth"
 _VARIANT_METHOD = "non-PAR chrX/chrY genotypes"
-_KIT_METHOD = "DNA-test kit sex-chromosome markers"
+_DFASTA_METHOD = "non-PAR chrX/chrY consensus calls"
+_KIT_METHOD = "microarray sex-chromosome markers"
+_DFASTA_MAX_UNINDEXED_BYTES = 2 * 1024 * 1024
+_DFASTA_HET_CHARS = frozenset("RYSWKMryswkm")
+_LEGACY_METHODS = {
+    "DNA-test kit sex-chromosome markers": _KIT_METHOD,
+    "insufficient DNA-test kit sex-chromosome markers": (
+        "insufficient microarray sex-chromosome markers"
+    ),
+}
 _BASES = frozenset("ACGT")
 _GVCF_ALTS = {"<NON_REF>", "<*>"}
 _REFERENCE_ALTS = _GVCF_ALTS | {"."}
@@ -72,10 +81,12 @@ class SexEvidence:
             if fact.confidence == "medium"
             else "low"
         )
+        method = fact.method or (
+            "declared" if fact.source == "override" else "recorded evidence"
+        )
         return cls(
             str(fact.value),
-            fact.method
-            or ("declared" if fact.source == "override" else "recorded evidence"),
+            _LEGACY_METHODS.get(method, method),
             confidence,
             fact.source == "override",
         )
@@ -320,6 +331,93 @@ def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
     return SexEvidence(method="insufficient or conflicting non-PAR genotypes")
 
 
+def _dfasta_window_stats(seq: str) -> tuple[int, int]:
+    """Return ``(called_bases, het_snv_bases)`` in a ``.dfna`` sequence slice."""
+    unread = seq.count("N") + seq.count("n")
+    called = len(seq) - unread
+    if called <= 0:
+        return 0, 0
+    hets = sum(seq.count(ch) for ch in _DFASTA_HET_CHARS)
+    return called, hets
+
+
+def _dfasta(path: Path) -> SexEvidence:
+    """Bounded non-PAR chrX/chrY sex screening on an indexed (or tiny) ``.dfna``."""
+    from wgsextract_cli.core.raw.reader import DiploidFastaReader
+
+    for suffix in (".fai", ".gzi"):
+        sidecar = Path(f"{path}{suffix}")
+        if sidecar.exists() and not read_scope.may_follow(sidecar):
+            return SexEvidence(method="the input is unavailable for sex screening")
+
+    with DiploidFastaReader(path) as reader:
+        if reader.indexed:
+            by_chrom = {
+                contig_key(name): (name, length)
+                for name, length in reader.contig_lengths.items()
+            }
+            x_name, x_len = by_chrom.get("X", ("", 0))
+            y_name, y_len = by_chrom.get("Y", ("", 0))
+            if not same_sex_assembly(x_len, y_len):
+                return SexEvidence(
+                    method="missing recognised chrX/chrY assembly coordinates"
+                )
+            x_bounds = nonpar_interval("X", x_len)
+            y_bounds = nonpar_interval("Y", y_len)
+            if x_bounds is None or y_bounds is None:
+                return SexEvidence(
+                    method="missing recognised chrX/chrY assembly coordinates"
+                )
+            x_entry = reader.main_contigs[x_name]
+            y_entry = reader.main_contigs[y_name]
+            x_called = x_hets = 0
+            for start, end in coverage_windows(*x_bounds, count=4, width=500_000):
+                c, h = _dfasta_window_stats(
+                    reader.fetch_raw_slice(x_entry, start - 1, end)
+                )
+                x_called += c
+                x_hets += h
+            y_called = y_total = 0
+            for start, end in coverage_windows(*y_bounds, count=4, width=500_000):
+                seg = reader.fetch_raw_slice(y_entry, start - 1, end)
+                c, _ = _dfasta_window_stats(seg)
+                y_called += c
+                y_total += len(seg)
+        elif (
+            not reader.compressed and path.stat().st_size <= _DFASTA_MAX_UNINDEXED_BYTES
+        ):
+            x_seq = y_seq = ""
+            for header, seq, _ins in reader.iter_contigs():
+                key = contig_key(header.name)
+                if key == "X":
+                    x_seq = seq
+                elif key == "Y":
+                    y_seq = seq
+            if not x_seq or not y_seq:
+                return SexEvidence(
+                    method="missing recognised chrX/chrY assembly coordinates"
+                )
+            if same_sex_assembly(len(x_seq), len(y_seq)):
+                if xb := nonpar_interval("X", len(x_seq)):
+                    x_seq = x_seq[xb[0] - 1 : xb[1]]
+                if yb := nonpar_interval("Y", len(y_seq)):
+                    y_seq = y_seq[yb[0] - 1 : yb[1]]
+            x_called, x_hets = _dfasta_window_stats(x_seq)
+            y_called, _ = _dfasta_window_stats(y_seq)
+            y_total = len(y_seq)
+        else:
+            return SexEvidence(method="no local index; sex was not checked")
+
+    y_frac = (y_called / y_total) if y_total > 0 else 0.0
+    if x_called >= 50:
+        x_het_rate = x_hets / x_called
+        if x_het_rate < 0.0002 and y_called >= 50 and y_frac >= 0.05:
+            return SexEvidence("Male", _DFASTA_METHOD, "medium")
+        if x_het_rate >= 0.0002 and y_total >= 50 and y_frac < 0.01:
+            return SexEvidence("Female", _DFASTA_METHOD, "medium")
+    return SexEvidence(method="insufficient or conflicting non-PAR consensus calls")
+
+
 def detect_sex(
     path: Path,
     *,
@@ -338,9 +436,11 @@ def detect_sex(
             sex = quick_raw_sex(path)
             if sex:
                 return SexEvidence(sex.split()[0], _KIT_METHOD, "medium")
-            return SexEvidence(
-                method="insufficient DNA-test kit sex-chromosome markers"
-            )
+            return SexEvidence(method="insufficient microarray sex-chromosome markers")
+        from wgsextract_cli.core.raw.reader import is_dfasta_path
+
+        if is_dfasta_path(path):
+            return _dfasta(path)
         kind = path.suffix.lower()[1:]
         if is_vcf_path(path):
             kind = "bcf" if kind == "bcf" else "vcf"

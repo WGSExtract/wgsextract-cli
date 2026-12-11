@@ -23,6 +23,8 @@ from tests.test_ci_changes import (
     workflow_shell as workflow_shell,
 )
 
+CI_POLICY = True
+
 
 @pytest.mark.parametrize(
     ("buckets", "ready"),

@@ -1,4 +1,6 @@
 import type { GenomeFile, Person } from "./library.ts";
+import { activeLocale, message } from "./locale.ts";
+import { toolTaskHref } from "./tasks/routes.ts";
 
 export interface SexEvidence {
   value: string;
@@ -7,7 +9,7 @@ export interface SexEvidence {
   declared: boolean;
 }
 
-export const yDnaOperations = new Set(["lineage/y-haplogroup", "lineage/y-str", "lineage/y-private"]);
+export const yDnaOperations = new Set(["lineage/y", "lineage/y-str", "lineage/y-private"]);
 
 export function sampleSex(person: Person): SexEvidence | undefined {
   if (person.sex_evidence) return person.sex_evidence;
@@ -77,7 +79,7 @@ export function yResultForceNote(job?: YResultJob) {
 }
 
 export function historicYResultNotice(job: YResultJob, person?: Person, file?: GenomeFile) {
-  if (job.op !== "lineage/y-haplogroup") return;
+  if (job.op !== "lineage/y") return;
   if (person && job.result?.metrics?.vcf_multisample === true) return message("next.library.sex.multisample");
   if (yResultForceNote(job)) return;
   const source = file?.y_sex_evidence ?? file?.sex_evidence;
@@ -90,10 +92,9 @@ export function historicYResultNotice(job: YResultJob, person?: Person, file?: G
   }
 }
 
-export function maternalTool(person?: string | null, file?: string | null) {
-  const query = new URLSearchParams();
-  if (person) query.set("person", person);
-  if (file) query.set("file", file);
-  return `#tools/mt-haplogroup${query.size ? `?${query}` : ""}`;
+export function maternalTool(
+  person?: Pick<Person, "id" | "name"> | string | null,
+  file?: Pick<GenomeFile, "id" | "name"> | string | null
+) {
+  return toolTaskHref("mt-haplogroup", { person, file });
 }
-import { activeLocale, message } from "./locale.ts";

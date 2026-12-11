@@ -51,6 +51,10 @@
     {#each consent.folders as folder (folder)}<dd>{folder}</dd>{/each}
     <dt>{t.transferSize}</dt>
     <dd>{consent.downloadBytes ? t.cachedAmount(referenceSize(consent.downloadBytes)) : t.unknownTransferSize}</dd>
+    {#if consent.licences?.length}
+      <dt>{text.downloadLicence}</dt>
+      {#each consent.licences as licence (licence)}<dd>{licence}</dd>{/each}
+    {/if}
   </dl>
   <details>
     <summary>{text.downloadFiles(consent.files.length)}</summary>
@@ -67,7 +71,7 @@
       {text.cancel}
     </button>
     {#if consent.mode === "blocked"}
-      <a class="ui-button" href="#settings/network">{text.openSettings}</a>
+      <a class="ui-button" href="/next/settings/network">{text.openSettings}</a>
     {:else if consent.approval}
       {@const approval = consent.approval}
       <button class="job-button" type="button" disabled={busy} onclick={() => accept(approval)}>{acceptLabel}</button>

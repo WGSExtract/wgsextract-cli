@@ -31,6 +31,7 @@ from wgsextract_cli.core.native_aligners import (
     NativeAlignerUnusable,
     installed_build,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.utils import UsageError
@@ -68,11 +69,16 @@ def interval_of(path: Path) -> int:
     return int(match[1])
 
 
+def sampling_index(ref: str) -> Path:
+    return Path(f"{ref}.sa")
+
+
 def index_sampling(ref: str) -> tuple[int, int] | None:
     """The BWA index's suffix-array sample interval and sequence length
     (from the ``.sa`` header), or None without a readable index."""
+    path = sampling_index(ref)
     try:
-        with open(f"{ref}.sa", "rb") as handle:
+        with reference_read(path), open(path, "rb") as handle:
             header = handle.read(7 * 8)
     except OSError:
         return None

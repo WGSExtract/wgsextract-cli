@@ -61,6 +61,8 @@ export type ProcessResult = {
 export type ProcessRun = Promise<ProcessResult> & {
     /** Resolves only once the spawned child process is confirmed to have exited (or failed before spawning). */
     exited?: Promise<void>;
+    /** Retries tree termination after an earlier stop failure, when safe to do so. */
+    terminate?: () => Promise<void>;
 };
 
 export type RunProcess = (
@@ -196,10 +198,29 @@ export interface ConfigSaveResponse {
     keyCount: number;
 }
 
+export interface BrowseLocation {
+    root: string;
+    path: string;
+}
+
+export interface BrowsePickerEntry extends BrowseLocation {
+    absolute: string;
+    name: string;
+    kind: string;
+}
+
+export interface BrowsePickerListing {
+    entries: BrowsePickerEntry[];
+    folder?: string;
+    truncated: boolean;
+}
+
 export interface PathPickResponse {
+    picker?: "browse" | "manual";
     cancelled?: boolean;
     path?: string;
     paths?: string[];
+    canonicalPath?: string;
 }
 
 export interface FileStateResponse {

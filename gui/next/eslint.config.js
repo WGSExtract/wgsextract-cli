@@ -13,6 +13,8 @@ export default defineConfig([
     files: ["**/*.ts", "**/*.svelte"],
     extends: [ts.configs.recommendedTypeChecked],
     languageOptions: { parserOptions: projectOptions },
+    // Handle a missing value explicitly instead of asserting it away.
+    rules: { "@typescript-eslint/no-non-null-assertion": "error" },
   },
   ...svelte.configs.recommended,
   {

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextvars import Context
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,14 @@ from typing import Any
 import psutil
 import pytest
 
-from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
+from tests.fake_tool_launchers import (
+    python_tool,
+    require_bare_name_fakes,
+)
+from tests.fakes.in_process_cli import run_cli_in_process, spawn_hooks_context
 from tests.htslib_helpers import needs_tools
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api.benchmark import BenchmarkParams
 from wgsextract_cli.api.benchmark import benchmark as run_benchmark
@@ -182,6 +189,8 @@ def test_cpu_frequency_handles_psutil_exception(monkeypatch) -> None:
     assert benchmark._cpu_frequency() is None
 
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "bwa")
 
 
@@ -209,6 +218,7 @@ time.sleep(60)
         deadline = time.monotonic() + 30
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(0.05)
+        time.sleep(0.15)
         token.cancel()
 
     watcher = threading.Thread(target=cancel_once_the_child_runs)
@@ -250,29 +260,66 @@ class BenchmarkRun:
         return {result["slug"]: result for result in self.document["results"]}
 
 
-def _benchmark(outdir: Path, *argv: str) -> BenchmarkRun:
+def _benchmark(outdir: Path, *argv: str, packaged_templates: Context) -> BenchmarkRun:
     """A real smoke benchmark on generated data, as the user runs it."""
-    completed = subprocess.run(
-        [sys.executable, "-m", "wgsextract_cli.main", "benchmark", "--profile",
-         "smoke", "--dataset", "fake", "--outdir", str(outdir), *argv],
-        capture_output=True, text=True, encoding="utf-8", check=False,
-    )  # fmt: skip
-    assert completed.returncode == 0, completed.stdout + completed.stderr
+    cli_argv = [
+        "benchmark",
+        "--profile",
+        "smoke",
+        "--dataset",
+        "fake",
+        "--outdir",
+        str(outdir),
+        *argv,
+    ]
+    with (
+        pytest.MonkeyPatch.context() as mp,
+        spawn_hooks_context(in_process_cli=True, cache_bwa_index=True),
+    ):
+        install_tool_version_cache(mp)
+        completed = packaged_templates.run(
+            lambda: run_cli_in_process(
+                cli_argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        )
+    stdout = str(completed._stdout_data or "")
+    stderr = str(completed._stderr_data or "")
+    assert completed.returncode == 0, stdout + stderr
     (run_dir,) = (outdir / "runs").iterdir()
-    return BenchmarkRun(completed.stdout, run_dir)
+    return BenchmarkRun(stdout, run_dir)
 
 
 @pytest.fixture(scope="module")
-def core_run(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkRun:
+def core_run(
+    tmp_path_factory: pytest.TempPathFactory, packaged_templates: Context
+) -> BenchmarkRun:
     return _benchmark(
-        tmp_path_factory.mktemp("core"), "--suite", "core", "--region", "chrX"
+        tmp_path_factory.mktemp("core"),
+        "--suite",
+        "core",
+        "--region",
+        "chrX",
+        packaged_templates=packaged_templates,
     )
 
 
 @pytest.fixture(scope="module")
-def heavy_run(tmp_path_factory: pytest.TempPathFactory) -> BenchmarkRun:
+def heavy_run(
+    tmp_path_factory: pytest.TempPathFactory,
+    core_run: BenchmarkRun,
+    packaged_templates: Context,
+) -> BenchmarkRun:
+    del core_run
     return _benchmark(
-        tmp_path_factory.mktemp("heavy"), "--threads", "1", "--region", "chrM:1-9000"
+        tmp_path_factory.mktemp("heavy"),
+        "--threads",
+        "1",
+        "--region",
+        "chrM:1-9000",
+        packaged_templates=packaged_templates,
     )
 
 

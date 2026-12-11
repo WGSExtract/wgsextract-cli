@@ -127,10 +127,10 @@ for package in ("wgsextract_cli.commands._lineage", "wgsextract_cli.commands._mi
 
 
 def test_1785_legacy_param_pickle_path_and_source_discovery() -> None:
-    legacy = pickle.loads(b"cwgsextract_cli.api.align\nAlignParams\n.")
-    assert legacy is api.AlignParams
-    assert "class AlignParams(" in inspect.getsource(legacy)
-    params = api.AlignParams(r1="sample.fastq")
+    legacy = pickle.loads(b"cwgsextract_cli.api.reads\nReadsAlignParams\n.")
+    assert legacy is api.ReadsAlignParams
+    assert "class ReadsAlignParams(" in inspect.getsource(legacy)
+    params = api.ReadsAlignParams(r1="sample.fastq")
     assert pickle.loads(pickle.dumps(params)) == params
 
 

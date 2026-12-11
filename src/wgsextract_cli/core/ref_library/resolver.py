@@ -3,26 +3,36 @@ import logging
 import os
 import subprocess
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import read_scope, sample_workspace
+from wgsextract_cli.core import (
+    execution_context,
+    online_only,
+    read_scope,
+    sample_workspace,
+)
 from wgsextract_cli.core.alignment.metadata import (
     get_bam_header,
     get_vcf_build,
+    vcf_metadata_build_hint,
 )
 from wgsextract_cli.core.builds import (
-    HG37_BUILD_ALIASES,
-    HG38_BUILD_ALIASES,
     build_from_chr1_length,
     build_from_path,
     canonical_build,
-    is_hg37_build,
-    is_hg38_build,
 )
 from wgsextract_cli.core.constants import REF_GENOME_FILENAMES
+from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.paths import PathInput, expand_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    find_liftover_chain,
+    resolve_annotation_track,
+)
 from wgsextract_cli.core.ref_library.assets import (
+    ReferenceProbe,
+    ReferenceProbeLimit,
     build_hint,
     fasta_build,
     fasta_index_build,
@@ -31,8 +41,10 @@ from wgsextract_cli.core.ref_library.assets import (
     find_reference_target_tab,
     is_fasta_path,
     library_of_genomes_dir,
+    online_only_fasta_candidates,
     read_fai_lengths,
     reference_dict_path,
+    reference_directory_entries,
     reference_fasta_candidates,
     reference_genomes_dir,
     resolve_input_reference_fasta,
@@ -41,8 +53,10 @@ from wgsextract_cli.core.ref_library.assets import (
 )
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
+from wgsextract_cli.core.sample_context import WorkspaceBeyondBounds, known_within
 
 _UNKNOWN_SIGNATURE = "0" * 32
+_PREFLIGHT_PROBE = ReferenceProbe()
 
 
 @functools.cache
@@ -84,7 +98,9 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
     if not root:
         configured = settings.get("reference_library")
         root = expand_path(configured) if configured else None
-    if not root or not (Path(root).is_file() and is_fasta_path(root)):
+    if root and (is_network_path(root) or not read_scope.may_follow(root)):
+        return LibraryRoots(None)
+    if not root or not (is_fasta_path(root) and Path(root).is_file()):
         return LibraryRoots(root)
     fasta_dir = Path(root).parent
     # A FASTA in a library's genomes folder belongs to that library, whose root
@@ -96,9 +112,173 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
     configured = settings.get("reference_library")
     if isinstance(configured, str) and configured:
         library = expand_path(configured)
-        if Path(library).is_dir() and library != str(fasta_dir):
+        if (
+            not is_network_path(library)
+            and read_scope.may_follow(library)
+            and Path(library).is_dir()
+            and library != str(fasta_dir)
+        ):
             return LibraryRoots(library, root, str(fasta_dir))
     return LibraryRoots(str(fasta_dir), root)
+
+
+def reference_search_dirs(
+    root: PathInput, input_path: PathInput | None = None
+) -> list[str]:
+    """Reference search folders in worker precedence: library first, then beside the input."""
+    candidates = [str(root), reference_genomes_dir(root)]
+    if input_path:
+        candidates.append(str(Path(input_path).parent))
+    return list(
+        dict.fromkeys(path for path in candidates if read_scope.may_follow(path))
+    )
+
+
+def default_reference_fasta(
+    root: PathInput,
+    root_path: PathInput | None = None,
+    input_path: PathInput | None = None,
+    *,
+    probe: ReferenceProbe | None = None,
+) -> str | None:
+    """Default reference FASTA using worker precedence: known library names, then library scan, then beside the input."""
+    for search_dir in reference_search_dirs(root):
+        if not Path(search_dir).is_dir():
+            continue
+        for file_name in REF_GENOME_FILENAMES.values():
+            potential = str(Path(search_dir, file_name))
+            if read_scope.may_follow(potential) and Path(potential).exists():
+                return potential
+    return (
+        find_reference_fasta(root, input_path, root_path, probe=probe)
+        or resolve_input_reference_fasta(input_path, probe=probe)
+        or None
+    )
+
+
+def build_from_signature(md5_sig: str | None) -> str | None:
+    """Identify the canonical build for a known reference sequence-dictionary MD5."""
+    if not md5_sig:
+        return None
+    from wgsextract_cli.core.constants import REFERENCE_MODELS
+
+    model = REFERENCE_MODELS.get(md5_sig)
+    if not model:
+        return None
+    build = canonical_build(model[0]) or model[0]
+    logging.debug(f"ReferenceLibrary: Identified build as {build} from MD5")
+    return build
+
+
+def _own_build(fasta: str, probe: ReferenceProbe | None) -> str | None:
+    """The build a FASTA is re-resolved by: its own chr1 length, else its
+    name (human_g1k_v37 names no build)."""
+    return fasta_index_build(fasta, probe=probe) or build_from_path(Path(fasta).name)
+
+
+def reresolve_reference_for_build(
+    root: PathInput,
+    guessed: str | None,
+    build: str | None,
+    *,
+    explicit: bool = False,
+    warn: bool = True,
+    probe: ReferenceProbe | None = None,
+) -> str | None:
+    """Swap a guessed FASTA for one of the detected build when they disagree.
+
+    A FASTA the user named is kept (with a warning); a guessed one with no
+    replacement is dropped, so commands ask for --ref instead of calling
+    variants against the wrong build."""
+    target = canonical_build(build)
+    if not guessed or not target:
+        return guessed
+    path_build = _own_build(guessed, probe)
+    if not path_build or path_build == target:
+        return guessed
+
+    if explicit:
+        if warn:
+            logging.warning(
+                f"{guessed} looks like {path_build}, but the input is {build}; "
+                "using it as given."
+            )
+        return guessed
+    logging.debug(
+        f"Build mismatch detected (Build={build}, Path={guessed}). Re-resolving FASTA..."
+    )
+    for search_dir in reference_search_dirs(root):
+        if not Path(search_dir).is_dir():
+            continue
+        for key, file_name in REF_GENOME_FILENAMES.items():
+            if build_from_path(f"{key} {file_name}") != target:
+                continue
+            potential = str(Path(search_dir, file_name))
+            if read_scope.may_follow(potential) and Path(potential).exists():
+                return potential
+    if warn:
+        logging.warning(
+            f"The input is {build}, but the reference library has no {build} "
+            f"genome (it has {Path(guessed).name}); pass --ref <FASTA>."
+        )
+    return None
+
+
+class ReferenceSelection(NamedTuple):
+    """Preflight's view of ``ReferenceLibrary``'s FASTA: the same FASTA, or
+    ``unconfirmed``, the index, manifest or folder beyond the probe's bounds.
+    ``needs_records`` is an input VCF whose header names no build: execution
+    reads its records for one, which may swap or drop ``fasta``, a guess."""
+
+    fasta: Path | None
+    unconfirmed: Path | None = None
+    needs_records: Path | None = None
+    # The worker's dispatch build, not necessarily the FASTA's own build.
+    build: str | None = None
+
+
+def resolve_metadata_reference(
+    root_path: PathInput | None,
+    *,
+    md5_sig: str | None,
+    header: str = "",
+    input_path: PathInput | None = None,
+    probe: ReferenceProbe = _PREFLIGHT_PROBE,
+    use_online_approvals: bool = False,
+    warn_build_mismatch: bool = False,
+) -> ReferenceSelection:
+    """``ReferenceLibrary``'s FASTA in probe mode: no samtools, sample-fact
+    writes or reads beyond ``probe``'s bounds. Only a worker may use the
+    job's existing approvals to read online-only metadata."""
+    with (
+        nullcontext()
+        if use_online_approvals
+        else execution_context.bound(approved_online_only=frozenset()),
+        sample_workspace.recording_paused(),
+    ):
+        try:
+            library = ReferenceLibrary(
+                root_path,
+                md5_sig,
+                skip_full_search=True,
+                input_path=input_path,
+                verify_download=False,
+                header=header,
+                probe=probe,
+                warn_build_mismatch=warn_build_mismatch,
+            )
+        except ReferenceProbeLimit as limit:
+            return ReferenceSelection(None, limit.path)
+        except OSError as error:  # an unlistable folder stops execution too
+            # Without a filename, the library root stands in: still unconfirmed.
+            filename = error.filename or library_roots(root_path).root or root_path
+            return ReferenceSelection(None, Path(filename or "."))
+    fasta, needs_records = library.fasta, library.needs_records
+    return ReferenceSelection(
+        Path(fasta) if fasta else None,
+        needs_records=Path(needs_records) if needs_records else None,
+        build=None if library.build_needs_records else library.build,
+    )
 
 
 class ReferenceLibrary:
@@ -116,7 +296,12 @@ class ReferenceLibrary:
         input_path: PathInput | None = None,
         *,
         verify_download: bool = True,
+        header: str | None = None,
+        probe: ReferenceProbe | None = None,
+        warn_build_mismatch: bool = False,
     ) -> None:
+        """``header`` is the input's, when the caller has read it; ``probe``
+        bounds every read, for preflight."""
         from wgsextract_cli.core.config import settings
 
         root_path = expand_path(root_path) if root_path is not None else None
@@ -125,11 +310,14 @@ class ReferenceLibrary:
             configured = settings.get("reference_library")
             if (
                 isinstance(configured, str)
+                and not is_network_path(configured)
+                and read_scope.may_follow(expand_path(configured))
                 and not Path(expand_path(configured)).is_dir()
             ):
                 _warn_missing_configured_library(expand_path(configured))
         library = library_roots(root_path)
         self.root: str | None = library.root
+        self.beside_fasta = library.beside_fasta
         self.md5: str | None = md5_sig
         self.input_path: str | None = input_path
         if isinstance(self.input_path, str):
@@ -154,6 +342,12 @@ class ReferenceLibrary:
         self._confirmed_input_build: str | None = None
         self._validated_fasta_build: str | None = None
         self._assembly_build: str | None = None
+        self._probe = probe
+        self._warn_build_mismatch = probe is None or warn_build_mismatch
+        # A buildless VCF's records may change the dispatch build even when
+        # they cannot change the selected FASTA (e.g. an explicit --ref).
+        self.build_needs_records: str | None = None
+        self.needs_records: str | None = None
 
         if not self.root:
             return
@@ -161,7 +355,6 @@ class ReferenceLibrary:
         self.fasta = library.fasta
         if self.fasta and not read_scope.may_follow(self.fasta):
             self.fasta = None
-        self.beside_fasta = library.beside_fasta
 
         explicit_fasta = bool(self.fasta)
         signature_match = False
@@ -174,10 +367,22 @@ class ReferenceLibrary:
         header_target = input_path or (
             root_path if root_path and Path(root_path).is_file() else None
         )
-        self.build = self._detect_build(header_target, root_path)
+        if header_target != input_path or (header is None and probe is not None):
+            # ``header`` is the input's; a probe never runs samtools.
+            header = None if probe is None else ""
+        self.build = self._detect_build(header_target, root_path, header)
         if not signature_match:
+            if (
+                self.build_needs_records
+                and self.fasta
+                and not explicit_fasta
+                and _own_build(self.fasta, probe)
+            ):
+                self.needs_records = self.build_needs_records
             self._reresolve_fasta_for_build(explicit_fasta)
 
+        if probe is not None:
+            return
         self._resolve_vep_cache(settings.get("vep_cache_directory"))
 
         if not self.fasta:
@@ -195,25 +400,19 @@ class ReferenceLibrary:
         if skip_full_search:
             return
 
-        self._resolve_ref_vcf_tab()
+        self.ref_vcf_tab = self.resolve_ref_vcf_tab()
         self._resolve_annotation_files()
 
     # --- FASTA resolution -------------------------------------------------
 
     def verify_fasta(self) -> None:
         """Check a resolved managed FASTA before analysis, not during preflight."""
-        from .download_manifest import verify_if_recorded
-
         if self.fasta:
-            verify_if_recorded(Path(self.fasta))
+            verify_reference_fasta(Path(self.fasta))
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
-        return [
-            path
-            for path in (self.root, reference_genomes_dir(self.root))
-            if read_scope.may_follow(path)
-        ]
+        return reference_search_dirs(self.root)
 
     def matching_alignment_fastas(self, lengths: dict[str, int]) -> list[str]:
         """Find indexed library FASTAs with exactly the alignment's names and lengths."""
@@ -242,27 +441,17 @@ class ReferenceLibrary:
         library, else beside the input (a dataset that ships its reference)."""
         if not self.md5 or self.md5 == _UNKNOWN_SIGNATURE:
             return None
-        search_dirs = self._genome_dirs()
-        if self.input_path:
-            search_dirs.append(str(Path(self.input_path).parent))
-        fasta = find_fasta_by_signature(search_dirs, self.md5)
+        assert self.root is not None
+        search_dirs = reference_search_dirs(self.root, self.input_path)
+        fasta = find_fasta_by_signature(search_dirs, self.md5, probe=self._probe)
         if fasta:
             logging.debug(f"ReferenceLibrary: {fasta} matches signature {self.md5}")
         return fasta
 
     def _default_fasta(self, root_path: str | None) -> str | None:
-        for search_dir in self._genome_dirs():
-            if not Path(search_dir).is_dir():
-                continue
-            for file_name in REF_GENOME_FILENAMES.values():
-                potential = str(Path(search_dir, file_name))
-                if read_scope.may_follow(potential) and Path(potential).exists():
-                    return potential
         assert self.root is not None
-        return (
-            find_reference_fasta(self.root, self.input_path, root_path)
-            or resolve_input_reference_fasta(self.input_path)
-            or None
+        return default_reference_fasta(
+            self.root, root_path, self.input_path, probe=self._probe
         )
 
     def _reresolve_fasta_for_build(self, explicit: bool) -> None:
@@ -271,49 +460,25 @@ class ReferenceLibrary:
         A FASTA the user named is kept (with a warning); a guessed one with no
         replacement is dropped, so commands ask for --ref instead of calling
         variants against the wrong build."""
-        target = canonical_build(self.build)
-        guessed = self.fasta
-        if not guessed or not target:
-            return
-        # The FASTA's own chr1 length, else its name (human_g1k_v37 names no build).
-        path_build = fasta_index_build(guessed) or build_from_path(Path(guessed).name)
-        if not path_build or path_build == target:
-            return
-
-        if explicit:
-            logging.warning(
-                f"{self.fasta} looks like {path_build}, but the input is {self.build}; "
-                "using it as given."
-            )
-            return
-        logging.debug(
-            f"Build mismatch detected (Build={self.build}, Path={self.fasta}). Re-resolving FASTA..."
+        assert self.root is not None
+        self.fasta = reresolve_reference_for_build(
+            self.root,
+            self.fasta,
+            self.build,
+            explicit=explicit,
+            warn=self._warn_build_mismatch,
+            probe=self._probe,
         )
-        for search_dir in self._genome_dirs():
-            if not Path(search_dir).is_dir():
-                continue
-            for key, file_name in REF_GENOME_FILENAMES.items():
-                if build_from_path(f"{key} {file_name}") != target:
-                    continue
-                potential = str(Path(search_dir, file_name))
-                if read_scope.may_follow(potential) and Path(potential).exists():
-                    self.fasta = potential
-                    return
-        logging.warning(
-            f"The input is {self.build}, but the reference library has no {self.build} "
-            f"genome (it has {Path(guessed).name}); pass --ref <FASTA>."
-        )
-        self.fasta = None
 
     # --- Build detection --------------------------------------------------
 
     def _detect_build(
-        self, header_target: str | None, root_path: str | None
+        self, header_target: str | None, root_path: str | None, header: str | None
     ) -> str | None:
         from wgsextract_cli.core.variant_files import is_vcf_path
 
         sample = header_target if header_target == self.input_path else None
-        fact = sample_workspace.known("build", sample) if sample else None
+        fact = self._known_build(sample) if sample else None
         build = None
         is_vcf = bool(header_target and is_vcf_path(header_target))
         if fact is not None:
@@ -321,9 +486,19 @@ class ReferenceLibrary:
             if fact.confidence == "high":
                 self._confirmed_input_build = build
         elif header_target:
-            build, method, confidence = self._build_from_header(header_target, is_vcf)
+            # With no sample input, the header probe opens the explicit reference.
+            with (
+                online_only.reference_read(header_target)
+                if sample is None and header is None
+                else nullcontext()
+            ):
+                build, method, confidence = self._build_from_header(
+                    header_target, is_vcf, header, probe=self._probe is not None
+                )
             if confidence == "high":
                 self._confirmed_input_build = build
+            if self._probe is not None and is_vcf and not build:
+                self.build_needs_records = header_target
             if sample and build:
                 sample_workspace.record(
                     "build", sample, build, method=method, confidence=confidence
@@ -336,29 +511,29 @@ class ReferenceLibrary:
             self.confirmed_build
             or self._build_from_signature()
             or build
-            or (fasta_build(self.fasta) if self.fasta else None)
+            or (fasta_build(self.fasta, probe=self._probe) if self.fasta else None)
             or build_hint(self.resource_roots[0], self.input_path, root_path)
             or None
         )
 
-    def _build_from_signature(self) -> str | None:
-        if not self.md5:
-            return None
-        from wgsextract_cli.core.constants import REFERENCE_MODELS
+    def _known_build(self, sample: str) -> sample_workspace.Fact | None:
+        max_bytes = self._probe.max_index_bytes if self._probe is not None else None
+        if max_bytes is None:
+            return sample_workspace.known("build", sample)
+        try:
+            return known_within("build", sample, max_bytes=max_bytes)
+        except WorkspaceBeyondBounds as beyond:
+            raise ReferenceProbeLimit(beyond.path) from None
 
-        model = REFERENCE_MODELS.get(self.md5)
-        if not model:
-            return None
-        build = canonical_build(model[0]) or model[0]
-        logging.debug(f"ReferenceLibrary: Identified build as {build} from MD5")
-        return build
+    def _build_from_signature(self) -> str | None:
+        return build_from_signature(self.md5)
 
     @staticmethod
     def _build_from_header(
-        header_target: str, is_vcf: bool
+        header_target: str, is_vcf: bool, header: str | None, *, probe: bool
     ) -> tuple[str | None, str, sample_workspace.Confidence]:
         try:
-            header = get_bam_header(header_target)
+            header = get_bam_header(header_target) if header is None else header
         except (
             OSError,
             subprocess.SubprocessError,
@@ -373,7 +548,10 @@ class ReferenceLibrary:
             if build := build_from_chr1_length(lengths):
                 return build, "VCF header contig lengths", "high"
             return (
-                get_vcf_build(header_target, header=header),
+                # A probe never reads the VCF's records or other FASTAs.
+                vcf_metadata_build_hint(header)
+                if probe
+                else get_vcf_build(header_target, header=header),
                 "VCF reference hint",
                 "low",
             )
@@ -410,7 +588,9 @@ class ReferenceLibrary:
             self._assembly_build
             or self._confirmed_input_build
             or self._validated_fasta_build
-            or (fasta_index_build(self.fasta) if self.fasta else None)
+            or (
+                fasta_index_build(self.fasta, probe=self._probe) if self.fasta else None
+            )
         )
 
     @property
@@ -460,13 +640,16 @@ class ReferenceLibrary:
                 self.vep_cache = vep_sub
                 return
 
-    def _resolve_ref_vcf_tab(self) -> None:
+    def resolve_ref_vcf_tab(self, *, probe: ReferenceProbe | None = None) -> str | None:
         """Microarray target: All_SNPs_<build>_ref.tab.gz, else a generic SNP VCF.
 
         Never the bootstrap's snps_<build>.vcf.gz: it holds only Y-chromosome SNPs,
         so every kit made from it was empty. Without a genome-wide target,
         microarray builds one from the chip templates.
         """
+        if not self.fasta:
+            return None
+        probe = probe if probe is not None else self._probe
         subdirs = ["microarray", "", *DOWNLOAD_DIRS]
         tab_names: list[str] = []
         if self.build:
@@ -499,88 +682,51 @@ class ReferenceLibrary:
             dirs = [str(Path(root, d)) for d in subdirs]
             walk = [str(Path(root, d)) for d in walk_subdirs]
             yield self._first_existing_file(dirs, tab_names)
-            yield self._walk_for_file(walk, tab_names)
+            yield self._walk_for_file(walk, tab_names, probe)
             if root == self.resource_roots[0]:
-                yield resolve_input_target_tab(self.input_path)
+                yield resolve_input_target_tab(self.input_path, probe=probe)
             yield self._first_existing_file(dirs, generic_names)
-            yield find_reference_target_tab(root, self.build or "")
-            yield self._walk_for_file(walk, generic_names)
+            yield find_reference_target_tab(root, self.build or "", probe=probe)
+            yield self._walk_for_file(walk, generic_names, probe)
 
         # Every candidate in the FASTA's folder comes before the library's.
-        self.ref_vcf_tab = next(
+        return next(
             (found for root in self.resource_roots for found in search(root) if found),
-            resolve_input_target_tab(self.input_path) or None,
+            None,
         )
 
     def _resolve_annotation_files(self) -> None:
-        from wgsextract_cli.core.config import settings
-
-        # Per resource root: the root, then downloads/ and ref/ as one place,
-        # so a better-ranked name (gnomAD v4.1 over v2.1.1) wins across both.
-        groups = [
-            [str(Path(root, d)) for d in group]
-            for root in self.resource_roots
-            for group in ([""], DOWNLOAD_DIRS)
-        ]
-        dirs = [d for group in groups for d in group]
-        vcf_exts = [".vcf.gz", ".vcf.bgz"]
-        tsv_exts = [".tsv.gz", ".vcf.gz"]
-        self.clinvar_vcf = self._resolve_annotation_file(
-            settings.get("clinvar_vcf_path"), "clinvar", [".vcf.gz"], groups
+        self.clinvar_vcf = resolve_annotation_track(
+            "clinvar", self.resource_roots, self.build
         )
-        self.revel_file = self._resolve_annotation_file(
-            settings.get("revel_tsv_path"), "revel", tsv_exts, groups
+        self.revel_file = resolve_annotation_track(
+            "revel", self.resource_roots, self.build
         )
-        self.phylop_file = self._resolve_annotation_file(
-            settings.get("phylop_tsv_path"), "phylop", [".bw", *tsv_exts], groups
+        self.phylop_file = resolve_annotation_track(
+            "phylop", self.resource_roots, self.build
         )
-        self.cadd_file = self._resolve_annotation_file(
-            settings.get("cadd_tsv_path"), "cadd", [".tsv.gz"], groups
+        self.cadd_file = resolve_annotation_track(
+            "cadd", self.resource_roots, self.build
         )
-        self.cadd_indel_file = self._resolve_annotation_file(
-            settings.get("cadd_indel_tsv_path"), "cadd_indel", [".tsv.gz"], groups
+        self.cadd_indel_file = resolve_annotation_track(
+            "cadd_indel", self.resource_roots, self.build
         )
-        self.gerp_file = self._resolve_annotation_file(
-            settings.get("gerp_bigwig_path"), "gerp", [".bw", ".bigWig"], groups
+        self.gerp_file = resolve_annotation_track(
+            "gerp", self.resource_roots, self.build
         )
-        # The v4.1 allele-frequency table (`ref gnomad --release 4.1`) wins over
-        # the v2.1.1 exome VCF when both are installed.
-        self.gnomad_vcf = self._resolve_annotation_file(
-            settings.get("gnomad_vcf_path"),
-            "gnomad",
-            [".tsv.gz", ".vcf.bgz", ".vcf.gz"],
-            groups,
+        self.gnomad_vcf = resolve_annotation_track(
+            "gnomad", self.resource_roots, self.build
         )
-        self.spliceai_vcf = self._resolve_annotation_file(
-            settings.get("spliceai_vcf_path"), "spliceai", vcf_exts, groups
+        self.spliceai_vcf = resolve_annotation_track(
+            "spliceai", self.resource_roots, self.build
         )
-        self.alphamissense_vcf = self._resolve_annotation_file(
-            settings.get("alphamissense_vcf_path"),
-            "alphamissense",
-            [".tsv.gz", *vcf_exts],
-            groups,
+        self.alphamissense_vcf = resolve_annotation_track(
+            "alphamissense", self.resource_roots, self.build
         )
-
-        configured_pharmgkb = settings.get("pharmgkb_vcf_path")
-        if (
-            isinstance(configured_pharmgkb, str)
-            and configured_pharmgkb
-            and Path(configured_pharmgkb).exists()
-        ):
-            self.pharmgkb_vcf = configured_pharmgkb
-        elif self.build:
-            pharmgkb_exts = [".vcf.gz", ".vcf.bgz", ".tsv.gz"]
-            self.pharmgkb_vcf = self._resolve_annotation_file(
-                None, "pharmgkb", pharmgkb_exts, groups
-            ) or self._first_existing_file(
-                dirs, [f"pharmgkb{ext}" for ext in pharmgkb_exts]
-            )
-
-        if self.build and is_hg38_build(self.build):
-            self.liftover_chain = self._first_existing_file(
-                self._resource_dirs("", *DOWNLOAD_DIRS, "microarray"),
-                ["hg38ToHg19.over.chain.gz"],
-            )
+        self.pharmgkb_vcf = resolve_annotation_track(
+            "pharmgkb", self.resource_roots, self.build
+        )
+        self.liftover_chain = find_liftover_chain(self.resource_roots, self.build)
 
     @property
     def resource_roots(self) -> list[str]:
@@ -610,58 +756,61 @@ class ReferenceLibrary:
     @staticmethod
     def _first_existing_file(search_dirs: list[str], names: list[str]) -> str | None:
         for search_dir in search_dirs:
-            if not Path(search_dir).is_dir():
+            if not read_scope.may_follow(search_dir) or not Path(search_dir).is_dir():
                 continue
             for name in names:
                 potential = str(Path(search_dir, name))
-                if Path(potential).exists():
+                if read_scope.may_follow(potential) and Path(potential).exists():
                     return potential
         return None
 
     @staticmethod
-    def _walk_for_file(search_roots: list[str], names: list[str]) -> str | None:
-        for search_root in search_roots:
-            if not Path(search_root).is_dir():
-                continue
-            for current_dir, _, files in os.walk(search_root):
-                for name in names:
-                    if name in files:
-                        return str(Path(current_dir, name))
-        return None
-
-    def _resolve_annotation_file(
-        self,
-        configured_path: object,
-        prefix: str,
-        extensions: list[str],
-        search_groups: list[list[str]],
+    def _walk_for_file(
+        search_roots: list[str], names: list[str], probe: ReferenceProbe | None
     ) -> str | None:
-        """Resolve an annotation file across folder groups and build aliases:
-        group by group, the best-ranked name in any folder of a group."""
-        if (
-            isinstance(configured_path, str)
-            and configured_path
-            and Path(configured_path).exists()
-        ):
-            return configured_path
-
-        if not self.build:
+        if not names:
             return None
-
-        aliases = [self.build]
-        if is_hg38_build(self.build):
-            aliases.extend([*sorted(HG38_BUILD_ALIASES), "GRCh38"])
-        elif is_hg37_build(self.build):
-            aliases.extend([*sorted(HG37_BUILD_ALIASES), "GRCh37"])
-        names = [f"{prefix}_{alias}{ext}" for alias in aliases for ext in extensions]
-        names.extend(f"{prefix}{ext}" for ext in extensions)
-
-        for group in search_groups:
+        remaining = probe
+        pending = list(reversed([Path(root) for root in search_roots]))
+        while pending:
+            directory = pending.pop()
+            try:
+                entries = reference_directory_entries(directory, remaining)
+            except OSError:
+                if probe is not None:
+                    raise
+                continue  # os.walk's default for an unreadable directory
+            if remaining is not None:
+                remaining = remaining._replace(
+                    max_entries=remaining.max_entries - len(entries)
+                )
+            by_name = {path.name: path for path in entries}
             for name in names:
-                found = self._first_existing_file(group, [name])
-                if found:
-                    return found
+                path = by_name.get(name)
+                if path is not None and read_scope.may_follow(path) and path.is_file():
+                    return str(path)
+            pending.extend(
+                path
+                for path in reversed(entries)
+                if not path.is_symlink() and path.is_dir()
+            )
         return None
+
+
+def verify_reference_fasta(fasta: Path) -> None:
+    """Verify a managed FASTA without recalling unapproved files."""
+    from .download_manifest import manifest_path, verify_if_recorded
+
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(online_only_fasta_candidates(fasta))
+    elif context.server_job and any(
+        map(execution_context.is_unapproved_online_only, (fasta, manifest_path(fasta)))
+    ):
+        # Admission can leave a library FASTA undisclosed. This check is only
+        # verification; a tool that needs it still has its own read guard.
+        return
+    verify_if_recorded(fasta)
 
 
 def header_contig_lengths(header: str) -> dict[str, int]:

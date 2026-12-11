@@ -43,7 +43,7 @@ def _build_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class MtHaplogroupParams(DownloadParams):
+class LineageMtParams(DownloadParams):
     """Predict the mtDNA haplogroup with Haplogrep 3 from a BAM/CRAM (chrM
     called first; needs the reference) or a VCF, into
     ``haplogrep_results.txt``; a missing tree needs ``download`` permission.
@@ -59,9 +59,9 @@ class MtHaplogroupParams(DownloadParams):
     rotation. One the header MD5, the reference or a VCF's REF alleles can't
     confirm as the rCRS is warned of (``mt_reference_unconfirmed``)."""
 
-    COMMAND = "lineage mt-haplogroup"
+    COMMAND = "lineage mt"
 
-    input: Path = input_param("BAM, CRAM or VCF with chrM/MT.", _REQUIRED)
+    input: Path = input_param("BAM, CRAM, VCF, or dFASTA with chrM/MT.", _REQUIRED)
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -99,13 +99,13 @@ class MtHaplogroupParams(DownloadParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class YHaplogroupParams(DownloadParams):
+class LineageYParams(DownloadParams):
     """Predict the Y haplogroup with the bundled native Yleaf from a BAM, CRAM
     or VCF/BCF. Outputs go to ``yleaf/`` in the output folder."""
 
-    COMMAND = "lineage y-haplogroup"
+    COMMAND = "lineage y"
 
-    input: Path = input_param("BAM, CRAM or VCF/BCF.", _REQUIRED)
+    input: Path = input_param("BAM, CRAM, dFASTA, or VCF/BCF.", _REQUIRED)
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
@@ -213,7 +213,7 @@ class YPrivateParams(DownloadParams):
     COMMAND = "lineage y-private"
 
     input: Path = input_param(
-        "Indexed BAM or CRAM, or VCF/BCF with FORMAT/AD.", _REQUIRED
+        "Indexed BAM or CRAM, dFASTA, or VCF/BCF with FORMAT/AD.", _REQUIRED
     )
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"

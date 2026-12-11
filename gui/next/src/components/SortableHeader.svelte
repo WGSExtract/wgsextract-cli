@@ -38,11 +38,11 @@
   >
     <span>{label}</span>
     {#if direction === "ascending"}
-      <ArrowUp size={13} class="table-sort-icon" aria-hidden="true" />
+      <ArrowUp size={16} class="table-sort-icon" aria-hidden="true" />
     {:else if direction === "descending"}
-      <ArrowDown size={13} class="table-sort-icon" aria-hidden="true" />
+      <ArrowDown size={16} class="table-sort-icon" aria-hidden="true" />
     {:else}
-      <ArrowUpDown size={13} class="table-sort-icon table-sort-icon-idle" aria-hidden="true" />
+      <ArrowUpDown size={16} class="table-sort-icon table-sort-icon-idle" aria-hidden="true" />
     {/if}
   </button>
 </th>

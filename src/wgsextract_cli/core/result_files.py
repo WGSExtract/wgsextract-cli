@@ -6,6 +6,7 @@ import hashlib
 import os
 import stat
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 
 from wgsextract_cli.core.artifacts import ArtifactRecord
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.paths import is_cloud_offline
 from wgsextract_cli.core.provenance_records import Fingerprint
 from wgsextract_cli.core.result_warnings import Scalar
 
@@ -84,7 +86,9 @@ def file_kind(path: str | os.PathLike[str]) -> str:
     return "other"
 
 
-def fingerprint(path: str | os.PathLike[str]) -> str | None:
+def fingerprint(
+    path: str | os.PathLike[str], *, verify_reference: bool = False
+) -> str | None:
     """A cheap content fingerprint, ``wgse-fp1:<sha256 hex>``.
 
     Hashes the size and the first, middle and last MiB (the whole file when it
@@ -94,11 +98,22 @@ def fingerprint(path: str | os.PathLike[str]) -> str | None:
     Use ``wgsextract sign`` for full-content digests. None for unreadable
     files and anything but a regular file: opening a FIFO, ``/dev/stdin`` or a
     process substitution would block or drain the input the command needs.
+
+    Result recording skips placeholders. Reference verification must compare a
+    recorded fingerprint, so it instead guards the read and uses approved bytes.
     """
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode) or (
+            not verify_reference and is_cloud_offline(info)
+        ):
             return None
-        with open(path, "rb") as stream:
+        guard: AbstractContextManager[None] = nullcontext()
+        if verify_reference:
+            from wgsextract_cli.core.online_only import reference_read
+
+            guard = reference_read(path)
+        with guard, open(path, "rb") as stream:
             size = os.fstat(stream.fileno()).st_size
             digest = hashlib.sha256(b"wgse-fp1\0" + str(size).encode() + b"\0")
             if size <= FULL_FINGERPRINT_LIMIT:

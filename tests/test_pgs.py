@@ -8,25 +8,40 @@ import subprocess
 from dataclasses import replace
 from http.client import IncompleteRead
 from pathlib import Path
+from typing import Any
 from urllib.response import addinfourl
 
 import numpy as np
 import pytest
 
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import atomic_fixture_cache, shared_basetemp_cache
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, pgs_reference, results
 from wgsextract_cli.core.pgs import CURATED
 from wgsextract_cli.main import main
 
 FIXTURES = Path(__file__).parent / "fixtures" / "pgs"
-pytestmark = pytest.mark.skipif(
-    not shutil.which("bcftools") or not shutil.which("samtools"),
-    reason="PGS tests need real bcftools and samtools",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        not shutil.which("bcftools") or not shutil.which("samtools"),
+        reason="PGS tests need real bcftools and samtools",
+    ),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+_PGS_WORLD_CACHE_DIR: Path | None = None
+_PGS_WORLD_META_MEM: dict[str, dict[str, Any]] = {}
 
 
-def _params(outdir: Path, **options: object) -> api.ScorePgsParams:
-    return api.ScorePgsParams(
+@pytest.fixture(scope="session", autouse=True)
+def _init_pgs_world_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    global _PGS_WORLD_CACHE_DIR
+    _PGS_WORLD_CACHE_DIR = shared_basetemp_cache(tmp_path_factory, "pgs-world")
+
+
+def _params(outdir: Path, **options: object) -> api.HealthPgsParams:
+    return api.HealthPgsParams(
         input=FIXTURES / "variants.vcf",
         build="GRCh38",
         scoring_file=FIXTURES / "additive.txt",
@@ -40,13 +55,15 @@ def _reference(folder: Path) -> Path:
     sequence = list("A" * 100)
     sequence[19] = "C"
     sequence[39] = "G"
-    ref.write_text(">chr1\n" + "".join(sequence) + "\n", encoding="utf-8")
-    subprocess.run(["samtools", "faidx", str(ref)], check=True)
+    ref.write_text(">chr1\n" + "".join(sequence) + "\n", encoding="utf-8", newline="\n")
+    Path(f"{ref}.fai").write_text(
+        "chr1\t100\t6\t100\t101\n", encoding="utf-8", newline="\n"
+    )
     return ref
 
 
 def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
-    result = api.score.pgs(_params(tmp_path))
+    result = api.health.pgs(_params(tmp_path))
     assert result.metrics["score_sum"] == pytest.approx(1.0)
     assert result.metrics["variants_matched"] == 2
     assert result.metrics["variants_total"] == 6
@@ -72,7 +89,7 @@ def test_617_missing_site_is_unmatched_never_hom_ref(tmp_path: Path) -> None:
 def test_617_confident_bed_does_not_override_explicit_no_call(tmp_path: Path) -> None:
     bed = tmp_path / "confident.bed"
     bed.write_text("chr1\t0\t80\n", encoding="utf-8")
-    result = api.score.pgs(
+    result = api.health.pgs(
         _params(tmp_path, ref=_reference(tmp_path), confident_bed=bed)
     )
     assert result.metrics["score_sum"] == pytest.approx(2.7)
@@ -87,7 +104,7 @@ def test_617_confident_bed_does_not_override_explicit_no_call(tmp_path: Path) ->
 def test_617_reference_block_only_covers_its_interval(tmp_path: Path) -> None:
     gvcf = FIXTURES / "sample.vcf"
     params = replace(_params(tmp_path), input=gvcf, ref=_reference(tmp_path))
-    result = api.score.pgs(params)
+    result = api.health.pgs(params)
     assert result.metrics["score_sum"] == pytest.approx(1.2)
     assert result.details["match_counts"]["callable_reference"] == 1
     # A gVCF that doesn't list a base read nothing there (#863).
@@ -109,7 +126,7 @@ def test_863_gvcf_blocks_need_quality_and_reads_to_be_hom_ref(tmp_path: Path) ->
         "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
         "1\t70\tA\tC\t1\n1\t90\tA\tC\t1\n", encoding="utf-8"
     )  # fmt: skip
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(_params(tmp_path), input=gvcf, scoring_file=scoring,
                 ref=_reference(tmp_path))
     )  # fmt: skip
@@ -143,9 +160,17 @@ def _gvcf_score(
         "1\t20\tC\tT\t1\n2\t5\tA\tC\t1\n", encoding="utf-8"
     )  # fmt: skip
     ref = tmp_path / "reference.fa"
-    ref.write_text(">chr1\n" + "C" * 100 + "\n>chr2\n" + "A" * 100 + "\n", encoding="utf-8")  # fmt: skip
-    subprocess.run(["samtools", "faidx", str(ref)], check=True)
-    return api.score.pgs(
+    ref.write_text(
+        ">chr1\n" + "C" * 100 + "\n>chr2\n" + "A" * 100 + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    Path(f"{ref}.fai").write_text(
+        "chr1\t100\t6\t100\t101\nchr2\t100\t113\t100\t101\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return api.health.pgs(
         replace(_params(tmp_path), input=gvcf, scoring_file=scoring, ref=ref)
     )
 
@@ -240,7 +265,7 @@ def test_617_unsorted_scores_seek_across_fasta_blocks(
     scoring.write_text(text, encoding="utf-8")
     bed = tmp_path / "confident.bed"
     bed.write_text(f"chr1\t0\t{len(sequence)}\n", encoding="utf-8")
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(_params(tmp_path), scoring_file=scoring, confident_bed=bed, ref=ref)
     )
     assert result.metrics["score_sum"] == pytest.approx(1.0)
@@ -254,7 +279,7 @@ def test_617_confident_bed_cannot_rescue_spanning_deletion(tmp_path: Path) -> No
     vcf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bed = tmp_path / "confident.bed"
     bed.write_text("chr1\t0\t80\n", encoding="utf-8")
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(
             _params(tmp_path), input=vcf, confident_bed=bed, ref=_reference(tmp_path)
         )
@@ -277,10 +302,10 @@ def test_617_palindromic_strand_is_not_inferred_from_matching_alleles(
         (FIXTURES / "sample.vcf").read_text(encoding='utf-8').replace("\tA\tG\t", "\tA\tT\t"), encoding="utf-8"
     )  # fmt: skip
     params = replace(_params(tmp_path), input=vcf, scoring_file=scoring)
-    result = api.score.pgs(params)
+    result = api.health.pgs(params)
     assert result.metrics["score_sum"] == pytest.approx(0.5)
     assert result.details["match_counts"]["strand_ambiguous"] == 1
-    kept = api.score.pgs(replace(params, keep_ambiguous=True))
+    kept = api.health.pgs(replace(params, keep_ambiguous=True))
     assert kept.metrics["score_sum"] == pytest.approx(1.5)
     assert "pgs_ambiguous_strand_assumed" in {w.code for w in kept.warnings}
 
@@ -305,7 +330,7 @@ def test_617_sample_filters_exclude_genotypes_and_reference_blocks(
     vcf.write_text("\n".join(lines) + "\n", encoding="utf-8")
     bed = tmp_path / "confident.bed"
     bed.write_text("chr1\t0\t80\n", encoding="utf-8")
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(
             _params(tmp_path),
             input=vcf,
@@ -326,7 +351,7 @@ def test_617_confident_bed_uses_configured_reference(tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text(f"reference_fasta = {json.dumps(str(reference))}\n", encoding='utf-8')  # fmt: skip
     api.use_config(config)
-    result = api.score.pgs(_params(tmp_path, confident_bed=bed))
+    result = api.health.pgs(_params(tmp_path, confident_bed=bed))
     assert result.metrics["score_sum"] == pytest.approx(2.7)
     assert any(
         f.role == "reference" and Path(f.path) == reference for f in result.inputs
@@ -335,7 +360,7 @@ def test_617_confident_bed_uses_configured_reference(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not shutil.which("plink2"), reason="optional plink2 not installed")
 def test_617_optional_plink_checks_matched_calls(tmp_path: Path) -> None:
-    result = api.score.pgs(_params(tmp_path, plink2_check=True))
+    result = api.health.pgs(_params(tmp_path, plink2_check=True))
     assert result.details["plink2_crosscheck"]["score_sum"] == pytest.approx(1.0)
     assert result.details["plink2_crosscheck"]["absolute_difference"] <= 1e-6
 
@@ -371,8 +396,8 @@ def test_617_download_retries_and_records_catalog_licence(
 
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
-    result = api.score.pgs(
-        api.ScorePgsParams(
+    result = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             pgs_id=pgs_id,
@@ -389,8 +414,8 @@ def test_617_download_retries_and_records_catalog_licence(
         pytest.fail("#1052: cached PGS scoring must not refresh without --download")
 
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", offline)
-    cached = api.score.pgs(
-        api.ScorePgsParams(
+    cached = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             pgs_id=pgs_id,
@@ -482,8 +507,8 @@ def test_617_truncated_catalog_download_retries_before_scoring(
 
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
-    result = api.score.pgs(
-        api.ScorePgsParams(
+    result = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             pgs_id=pgs_id,
@@ -526,8 +551,8 @@ def test_617_bad_catalog_download_never_replaces_a_good_cached_copy(
 
     monkeypatch.setattr("wgsextract_cli.core.pgs.http_response", response)
     monkeypatch.setattr("time.sleep", lambda _: None)
-    result = api.score.pgs(
-        api.ScorePgsParams(
+    result = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             pgs_id=pgs_id,
@@ -552,8 +577,8 @@ def test_617_custom_file_overrides_catalog_and_configures_gate(tmp_path: Path) -
         encoding="utf-8",
     )
     api.use_config(config)
-    result = api.score.pgs(
-        api.ScorePgsParams(
+    result = api.health.pgs(
+        api.HealthPgsParams(
             input=FIXTURES / "sample.vcf",
             build="GRCh38",
             pgs_id="PGS000018",
@@ -568,8 +593,8 @@ def test_617_custom_file_overrides_catalog_and_configures_gate(tmp_path: Path) -
 
 def test_617_wrong_scoring_build_is_refused(tmp_path: Path) -> None:
     with pytest.raises(api.CommandFailed, match="scoring build"):
-        api.score.pgs(
-            api.ScorePgsParams(
+        api.health.pgs(
+            api.HealthPgsParams(
                 input=FIXTURES / "sample.vcf",
                 build="GRCh37",
                 scoring_file=FIXTURES / "additive.txt",
@@ -597,7 +622,7 @@ def test_617_compression_does_not_change_the_score_output_stem(
             ],
             check=True,
         )
-    result = api.score.pgs(replace(_params(tmp_path), input=source))
+    result = api.health.pgs(replace(_params(tmp_path), input=source))
     assert {
         Path(output.path).name
         for output in result.outputs
@@ -612,7 +637,7 @@ def test_617_missing_column_error_does_not_list_present_columns(tmp_path: Path) 
         "#genome_build=GRCh38\nchr_name\tchr_position\teffect_allele\n1\t10\tG\n",
         encoding="utf-8",
     )
-    result = api.score.pgs(
+    result = api.health.pgs(
         replace(_params(tmp_path), scoring_file=scoring), check=False
     )
     assert result.status == "failed"
@@ -627,7 +652,7 @@ def test_617_cli_json_reports_sum_and_structured_warnings(
 ) -> None:
     main(
         [
-            "score",
+            "health",
             "pgs",
             "--input",
             str(FIXTURES / "sample.vcf"),
@@ -679,21 +704,22 @@ def test_617_curated_ids_match_catalog_traits() -> None:
 TRAINING = 40  # reference training samples: 20 "EUR" around PC 0, 20 "AFR" at PC1 = 10
 
 
-def _calibrated_world(
-    folder: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    offset_pc: float = 0.0,
-    calibrate_rows: int = 40,
-    whole_genome: bool = False,
-    development: frozenset[str] | None = frozenset({"EUR"}),
-) -> dict:
-    """A fake genome with the ancestry reference beside it (5 PCs; the
-    sample's projection is ``offset_pc`` on PC1), a 40-row scoring file at its
-    sites, and a PGS reference for that file pinned in place of the published
-    one, developed in ``development``. Its model: Z_norm2 = (calibrated score
-    - 1) / 2 at any PCs. ``whole_genome`` spreads the sites over 22 small
-    autosomes, so a variants-only VCF of them passes as a whole genome."""
+_WORLD_TEMPLATE_NAMES = (
+    "ref.fa",
+    "ref.fa.fai",
+    "ancestry/wgsextract-ancestry-hgdp1kg-v1.npz",
+    "score.txt",
+    f"pgs/{pgs_reference.NAME}",
+    "sample.vcf.gz",
+    "sample.vcf.gz.tbi",
+    "world_meta.json",
+    "genotypes.npy",
+)
+
+
+def _build_calibrated_world_files(
+    folder: Path, *, offset_pc: float, calibrate_rows: int, whole_genome: bool
+) -> None:
     from tests.ancestry_helpers import build, calls_vcf
 
     shape = (
@@ -728,7 +754,7 @@ def _calibrated_world(
         pca_region=np.array(["EUR"] * 20 + ["AFR"] * 20),
     )
     np.savez_compressed(npz, **arrays)  # type: ignore[arg-type]
-    monkeypatch.setattr(ancestry_reference, "SHA256", _sha(npz))
+    ancestry_sha = _sha(npz)
 
     rows = [
         (site, g)
@@ -740,6 +766,7 @@ def _calibrated_world(
         f.write("#genome_build=GRCh38\n#trait_reported=Synthetic\n#license=CC0-1.0\n")
         f.write("chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n")
         f.writelines(f"{c}\t{p}\t{alt}\t{ref}\t0.1\n" for (c, p, ref, alt), _ in rows)
+    scoring_sha = _sha(scoring)
     mask = np.zeros(40, dtype=bool)
     mask[:calibrate_rows] = True
     populations = {}
@@ -760,14 +787,14 @@ def _calibrated_world(
         "version": 1,
         "build": "GRCh38",
         "method": "test",
-        "ancestry_reference_sha256": _sha(npz),
+        "ancestry_reference_sha256": ancestry_sha,
         "n_popcomp": 5,
         "n_normalization": 4,
         "frequency_regions": ["AFR", "EUR"],
         "populations": populations,
         "scores": {
             "PGS999999": {
-                "scoring_file_sha256": _sha(scoring),
+                "scoring_file_sha256": scoring_sha,
                 "rows": 40,
                 "calibration_rows": calibrate_rows,
                 "model": {
@@ -790,7 +817,7 @@ def _calibrated_world(
             }
         },
     }
-    (folder / "pgs").mkdir()
+    (folder / "pgs").mkdir(exist_ok=True)
     reference = folder / "pgs" / pgs_reference.NAME
     np.savez_compressed(
         reference,
@@ -800,22 +827,112 @@ def _calibrated_world(
         training_rows=np.arange(TRAINING, dtype=np.int32),
         info=np.array(json.dumps(info)),
     )
-    monkeypatch.setattr(pgs_reference, "SHA256", _sha(reference))
-    monkeypatch.setattr(pgs_reference, "SCORES", {_sha(scoring): "PGS999999"})
+    pgs_sha = _sha(reference)
+    calls_vcf(world, folder / "sample.vcf.gz", variants_only=False)
+    expected = sum(0.1 * g for _, g in rows)
+    np.save(folder / "genotypes.npy", world["genotypes"])
+    meta = {
+        "contigs": list(world["contigs"]),
+        "length": world["length"],
+        "sites": [[int(c), int(p), ref, alt] for c, p, ref, alt in world["sites"]],
+        "expected": float(expected),
+        "scored": [[f"chr{c}", str(p)] for (c, p, _, _), _ in rows],
+        "ancestry_sha": ancestry_sha,
+        "pgs_sha": pgs_sha,
+        "scoring_sha": scoring_sha,
+    }
+    (folder / "world_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def _calibrated_world(
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    offset_pc: float = 0.0,
+    calibrate_rows: int = 40,
+    whole_genome: bool = False,
+    development: frozenset[str] | None = frozenset({"EUR"}),
+    readonly: bool = False,
+) -> dict:
+    """A fake genome with the ancestry reference beside it (5 PCs; the
+    sample's projection is ``offset_pc`` on PC1), a 40-row scoring file at its
+    sites, and a PGS reference for that file pinned in place of the published
+    one, developed in ``development``. Its model: Z_norm2 = (calibrated score
+    - 1) / 2 at any PCs. ``whole_genome`` spreads the sites over 22 small
+    autosomes, so a variants-only VCF of them passes as a whole genome."""
+    from tests import ancestry_helpers
+
+    cache_dir = _PGS_WORLD_CACHE_DIR or (folder.parent / ".pgs-world-cache")
+    key = f"pgs-calibrated-world:v1:{offset_pc!r}:{calibrate_rows}:{whole_genome}"
+    template = atomic_fixture_cache(
+        cache_dir,
+        key.encode("utf-8"),
+        source_files=(Path(__file__), Path(ancestry_helpers.__file__)),
+        tools=("samtools", "bgzip", "tabix"),
+        names=_WORLD_TEMPLATE_NAMES,
+        build=lambda staging: _build_calibrated_world_files(
+            staging,
+            offset_pc=offset_pc,
+            calibrate_rows=calibrate_rows,
+            whole_genome=whole_genome,
+        ),
+    )
+    cache_id = str(template)
+    meta = _PGS_WORLD_META_MEM.get(cache_id)
+    if meta is None:
+        raw_meta = json.loads(
+            (template / "world_meta.json").read_text(encoding="utf-8")
+        )
+        raw_meta["genotypes"] = np.load(template / "genotypes.npy")
+        raw_meta["sites"] = [tuple(row) for row in raw_meta["sites"]]
+        raw_meta["scored"] = [tuple(row) for row in raw_meta["scored"]]
+        raw_meta["contigs"] = tuple(raw_meta["contigs"])
+        _PGS_WORLD_META_MEM[cache_id] = raw_meta
+        meta = raw_meta
+
+    if readonly:
+        target = template
+    else:
+        target = folder
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "ancestry").mkdir(exist_ok=True)
+        (target / "pgs").mkdir(exist_ok=True)
+        for rel in (
+            "ref.fa",
+            "ref.fa.fai",
+            "ancestry/wgsextract-ancestry-hgdp1kg-v1.npz",
+            "score.txt",
+            f"pgs/{pgs_reference.NAME}",
+            "sample.vcf.gz",
+            "sample.vcf.gz.tbi",
+        ):
+            shutil.copy2(template / rel, target / rel)
+
+    monkeypatch.setattr(ancestry_reference, "SHA256", meta["ancestry_sha"])
+    monkeypatch.setattr(pgs_reference, "SHA256", meta["pgs_sha"])
+    monkeypatch.setattr(pgs_reference, "SCORES", {meta["scoring_sha"]: "PGS999999"})
     monkeypatch.setattr(
         pgs_reference,
         "DEVELOPMENT_ANCESTRY",
         {} if development is None else {"PGS999999": development},
     )
-    vcf = calls_vcf(world, folder / "sample.vcf.gz", variants_only=False)
-    expected = sum(0.1 * g for _, g in rows)
+    fasta = target / "ref.fa"
+    world = {
+        "fasta": fasta,
+        "contigs": meta["contigs"],
+        "length": meta["length"],
+        "reflib": target,
+        "sha256": meta["ancestry_sha"],
+        "sites": meta["sites"],
+        "genotypes": meta["genotypes"],
+    }
     return {
         "world": world,
-        "fasta": world["fasta"],
-        "vcf": vcf,
-        "scoring": scoring,
-        "expected": expected,
-        "scored": [(f"chr{c}", str(p)) for (c, p, _, _), _ in rows],
+        "fasta": fasta,
+        "vcf": target / "sample.vcf.gz",
+        "scoring": target / "score.txt",
+        "expected": meta["expected"],
+        "scored": list(meta["scored"]),
     }
 
 
@@ -826,8 +943,8 @@ def _sha(path: Path) -> str:
 
 
 def _calibrated(world: dict, outdir: Path, **options: object) -> object:
-    return api.score.pgs(
-        api.ScorePgsParams(
+    return api.health.pgs(
+        api.HealthPgsParams(
             input=world["vcf"],
             build="GRCh38",
             scoring_file=world["scoring"],
@@ -841,12 +958,8 @@ def _calibrated(world: dict, outdir: Path, **options: object) -> object:
 
 def _drop_scored(world: dict, count: int, plain: Path) -> None:
     """Drop the first ``count`` scored sites from the sample's VCF."""
-    lines = subprocess.run(
-        ["bcftools", "view", str(world["vcf"])],
-        capture_output=True,
-        encoding="utf-8",
-        check=True,
-    ).stdout.splitlines()
+    with gzip.open(world["vcf"], "rt", encoding="utf-8") as stream:
+        lines = stream.read().splitlines()
     dropped = set(world["scored"][:count])
     plain.write_text(
         "\n".join(
@@ -921,7 +1034,7 @@ def test_617_uncalibrated_scoring_file_never_downloads_the_reference(
         raise AssertionError("download attempted")
 
     monkeypatch.setattr("wgsextract_cli.core.pgs_reference.download_file", no_network)
-    result = api.score.pgs(_params(tmp_path, min_match=0.1))
+    result = api.health.pgs(_params(tmp_path, min_match=0.1))
     assert result.details["percentile_status"] == "reference_calibration_unavailable"
     assert result.details["percentile"] is None
 
@@ -1090,7 +1203,7 @@ def test_617_pr925_score_declares_the_library_folders_it_downloads_into(
     """PR #925 review: first-use reference downloads into the shared library
     weren't declared, so the server could run two such jobs at once."""
     world = _calibrated_world(tmp_path / "genome", monkeypatch)
-    params = api.ScorePgsParams(
+    params = api.HealthPgsParams(
         input=world["vcf"],
         build="GRCh38",
         scoring_file=world["scoring"],

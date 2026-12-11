@@ -1,12 +1,13 @@
-import { apiStream, api } from "./api.js";
+import { apiStream } from "./api.js";
 import { errorMessage } from "./model.js";
+import { desktopText } from "./desktop-text.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { captureBundleToken, isBundleTokenCurrent, type BundleToken } from "./operations-state.js";
 import { formatLinkedMoveFolder } from "../../../shared/workspace-move-message.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { appendTerminal } from "./terminal.js";
-import type { PathPickResponse } from "../../../shared/types.js";
+import { requestPickedPath } from "./path-picker.js";
 import { createModalFocusBinder } from "./modal-focus.js";
 import { delegateControls } from "./delegated-controls.js";
 
@@ -79,19 +80,15 @@ async function chooseWorkspaceLocation() {
     }
     const location = state.workspaceLocation;
     try {
-        const result = await api<PathPickResponse>("/api/path/pick", {
-            method: "POST",
-            bundleGeneration: bundle.bundleGeneration,
-            body: {
-                kind: "directory",
-                title: state.labels.workspaceLocationFolderLabel,
-                defaultPath: state.workspaceLocationDraft || location?.workspaceRoot || location?.defaultRoot || "",
-            },
-        });
+        const result = await requestPickedPath({
+            kind: "directory",
+            title: state.labels.workspaceLocationFolderLabel ?? desktopText("desktop.picker.directory"),
+            defaultPath: state.workspaceLocationDraft || location?.workspaceRoot || location?.defaultRoot || "",
+        }, bundle.bundleGeneration, () => isBundleTokenCurrent(bundle));
         if (!isBundleTokenCurrent(bundle)) {
             return;
         }
-        if (!result.cancelled && result.path) {
+        if (result && !result.cancelled && result.path) {
             state.workspaceLocationDraft = result.path;
             scheduleRender();
         }

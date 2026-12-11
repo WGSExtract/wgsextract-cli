@@ -1,7 +1,9 @@
 import { HttpError } from "./errors.js";
+import type { JobServerAddress } from "./job-server-client.js";
 import type { JobServer } from "./job-server.js";
 
 const defaultSubmissionWaitMs = 5_000;
+const defaultResultDrainWaitMs = 2_000;
 
 interface Gate {
     activeSubmissions: number;
@@ -9,6 +11,8 @@ interface Gate {
     restartRunning: boolean;
     restartQueue: Array<() => void>;
     submissionWaiters: Set<() => void>;
+    resultReaders: Map<JobServerAddress, number>;
+    resultDrainWaiters: Map<JobServerAddress, Set<() => void>>;
 }
 
 const gates = new WeakMap<JobServer, Gate>();
@@ -22,6 +26,8 @@ function gateFor(server: JobServer): Gate {
             restartRunning: false,
             restartQueue: [],
             submissionWaiters: new Set(),
+            resultReaders: new Map(),
+            resultDrainWaiters: new Map(),
         };
         gates.set(server, gate);
     }
@@ -98,6 +104,71 @@ export async function withJobSubmission<T>(
         gate.activeSubmissions -= 1;
         wakeNextRestart(gate);
     }
+}
+
+/**
+ * Acquires a reader lease for a caller that will follow and read final results
+ * from a specific `JobServerAddress`. Acquire inside `withJobSubmission` once a
+ * job is accepted so there is no gap between admission and result reads.
+ */
+export function acquireJobResultLease(server: JobServer, address: JobServerAddress): () => void {
+    const gate = gateFor(server);
+    gate.resultReaders.set(address, (gate.resultReaders.get(address) ?? 0) + 1);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const remaining = (gate.resultReaders.get(address) ?? 0) - 1;
+        if (remaining > 0) {
+            gate.resultReaders.set(address, remaining);
+            return;
+        }
+        gate.resultReaders.delete(address);
+        const waiters = gate.resultDrainWaiters.get(address);
+        if (!waiters) return;
+        gate.resultDrainWaiters.delete(address);
+        for (const wake of waiters) wake();
+    };
+}
+
+/**
+ * Waits up to `waitMs` for in-flight result readers on `address` to finish
+ * (called after confirming no jobs remain active). Returns true when all readers
+ * have released, or false if readers are still active when the wait expires.
+ */
+export async function waitForJobResultReaders(
+    server: JobServer,
+    address: JobServerAddress,
+    waitMs = defaultResultDrainWaitMs,
+): Promise<boolean> {
+    const gate = gates.get(server);
+    if (!gate || (gate.resultReaders.get(address) ?? 0) === 0) return true;
+    const deadline = Date.now() + waitMs;
+    while ((gate.resultReaders.get(address) ?? 0) > 0) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return false;
+        await new Promise<void>((resolve) => {
+            let waiters = gate.resultDrainWaiters.get(address);
+            if (!waiters) {
+                waiters = new Set();
+                gate.resultDrainWaiters.set(address, waiters);
+            }
+            const cleanup = () => {
+                clearTimeout(timer);
+                const current = gate.resultDrainWaiters.get(address);
+                current?.delete(onWake);
+                if (current && current.size === 0) gate.resultDrainWaiters.delete(address);
+            };
+            const onWake = () => {
+                cleanup();
+                resolve();
+            };
+            const timer = setTimeout(onWake, remaining);
+            timer.unref();
+            waiters.add(onWake);
+        });
+    }
+    return true;
 }
 
 /**

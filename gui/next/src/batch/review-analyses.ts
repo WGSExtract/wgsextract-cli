@@ -25,22 +25,20 @@ type Transfer = { selection: DownloadSelection; consent: DownloadConsent; comple
 class BlockedDownload extends Error {}
 
 function formattedTotal(total: { known: number; count: number; unknown: number }, format: (value: number) => string) {
-  const unknown = t.unknown(total.unknown);
-  if (!total.count) return unknown;
+  if (!total.count || total.known <= 0) return undefined;
   const known = format(total.known);
-  return total.unknown ? t.total(known, unknown) : known;
+  return total.unknown ? t.total(known, t.unknown(total.unknown)) : known;
 }
 
 function formattedTime(time: ReturnType<typeof analysisTotals>["time"]) {
-  const unknown = t.unknown(time.unknown);
-  if (!time.count) return unknown;
+  if (!time.count) return undefined;
   const hours = (value: number) => duration(value * 3_600);
   const known = !Number.isFinite(time.upper)
     ? t.atLeast(hours(time.lower))
     : time.lower
       ? t.timeRange(hours(time.lower), hours(time.upper))
       : t.upTo(hours(time.upper));
-  return time.unknown ? t.total(known, unknown) : known;
+  return time.unknown ? t.total(known, t.unknown(time.unknown)) : known;
 }
 
 async function lookup<T>(path: `/api/${string}` | `/v1/${string}`, signal: AbortSignal): Promise<T> {
@@ -235,24 +233,23 @@ export async function reviewAnalyses(
     checked.filter(({ item }) => item.eligibility.kind === "eligible").map(({ estimate }) => estimate)
   );
   const skipped = existing.size;
+  const estimateRows = items.some(({ eligibility }) => eligibility.kind === "eligible")
+    ? [
+        { label: t.localTime, value: formattedTime(totals.time) },
+        { label: t.localOutput, value: formattedTotal(totals.output, bytes) },
+        { label: t.localTemp, value: formattedTotal(totals.temp, bytes) },
+      ].filter((row): row is { label: string; value: string } => Boolean(row.value))
+    : [];
   return {
     title: t.confirm(analysis.title),
     activity: analysis.title,
     explanation: t.explanation,
     items,
     notes,
-    durableAnalysis: ["lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray"].includes(analysis.op)
-      ? analysis.op
-      : undefined,
+    durableAnalysis: ["lineage/mt", "lineage/y", "microarray"].includes(analysis.op) ? analysis.op : undefined,
     staleReason: t.sourceChanged,
     skippedLabel: t.skipped(skipped),
-    estimates: items.some(({ eligibility }) => eligibility.kind === "eligible")
-      ? [
-          { label: t.localTime, value: formattedTime(totals.time) },
-          { label: t.localOutput, value: formattedTotal(totals.output, bytes) },
-          { label: t.localTemp, value: formattedTotal(totals.temp, bytes) },
-        ]
-      : undefined,
+    estimates: estimateRows.length ? estimateRows : undefined,
     consent: transfers.length ? downloadDisclosure(transfers.map(({ consent }) => consent)) : undefined,
   };
 }

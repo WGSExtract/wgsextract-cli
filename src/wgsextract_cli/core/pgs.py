@@ -34,6 +34,8 @@ from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import Reference as Reference
 from wgsextract_cli.core.pgs_inputs import check_build
+from wgsextract_cli.core.raw.dfasta_evidence import load_dfasta_pgs_calls
+from wgsextract_cli.core.raw.reader import is_dfasta_path
 from wgsextract_cli.core.reference_resolver import header_contig_lengths
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS, Thresholds
@@ -54,7 +56,7 @@ CATALOG_DEFAULT_LICENSE = "PGS obtained from the Catalog should be cited appropr
 CATALOG_ORIGIN = "https://www.pgscatalog.org"
 WEIGHTS_ROOT = "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores"
 # An authors' licence that is CC BY 4.0 alone, however it is spelled, only
-# asks for attribution (the citation `score pgs` reports), so it restricts no
+# asks for attribution (the citation `health pgs` reports), so it restricts no
 # use. Licences with NC, ND or SA terms, or any further text, don't match.
 ATTRIBUTION_LICENSE = re.compile(
     r"(creative commons attribution 4\.0( international)?( license)?"
@@ -479,6 +481,16 @@ class Genotypes:
         self.db.execute(
             "CREATE TABLE calls (chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, gt TEXT, filter TEXT)"
         )
+        self.is_dfasta = is_dfasta_path(vcf)
+        if self.is_dfasta:
+            if sample is not None:
+                raise UsageError("--sample requires VCF input.")
+            positions = pgs_sites.load(self.db, (scoring.sites() for scoring in scores))
+            self.is_gvcf = False
+            self.sample, self.blocked, self.spanning_variants = load_dfasta_pgs_calls(
+                vcf, self.db, build, positions
+            )
+            return
         read = run_command(
             ["bcftools", "view", "-h", str(vcf)], capture_output=True, check=False
         )
@@ -636,6 +648,8 @@ class Genotypes:
                 return None, "no_call"
         if states is not None:
             return self._evidence_reference(variant, states, reference, None)
+        if self.is_dfasta:
+            return None, "missing"
         reason = "confident_reference" if confident is not None else ""
         if reason and reference is not None:
             base = reference.base(chrom, pos)

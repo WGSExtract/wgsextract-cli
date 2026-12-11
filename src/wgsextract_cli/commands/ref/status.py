@@ -53,7 +53,13 @@ from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
-from .managed_resources import managed_inventory, test_genome_inventory, verify_resource
+from .managed_resources import (
+    GNOMAD_RELEASE_EXTENSIONS,
+    managed_inventory,
+    resource_disk_sizes,
+    test_genome_inventory,
+    verify_resource,
+)
 
 # Annotation data the ref commands download into <library>/ref, as
 # (key, label, file extensions, builds): <key>_<build><ext>, tabix-indexed
@@ -75,9 +81,10 @@ def run_status(params: RefStatusParams, values: bool = False) -> None:
     """``values``: print the CLI's compact JSON for GUI data sources."""
     if params.verify_resource:
         resource = verify_resource(
-            _resolve_reference_library(params.ref),
+            resolve_status_library(params.ref),
             params.verify_resource,
             params.resource_build,
+            release=params.resource_release,
         )
         current_result().set_details(resource)
         human_output(f"Verified {params.verify_resource}.")
@@ -105,7 +112,7 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 
 
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
-    reflib = _resolve_reference_library(params.ref)
+    reflib = resolve_status_library(params.ref)
     if params.inventory_only:
         genomes_dir = Path(reference_genomes_dir(reflib))
         annotations_allowed = read_scope.may_follow(reflib)
@@ -133,7 +140,9 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 "available": genomes_available,
             },
             "annotations": _annotation_status(reflib) if available else {},
+            "gnomadReleases": _gnomad_release_status(reflib) if available else {},
             "managedResources": managed_inventory(reflib) if available else {},
+            "resourceSizes": resource_disk_sizes(reflib) if available else {},
             "bootstrap": _bootstrap_status(reflib) if available else {},
             "testGenome": test_genome_inventory(
                 Path(resolve_mygenomes_library(params.mygenomes_library))
@@ -241,10 +250,24 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 
 def _ancestry_status(reflib: str) -> dict[str, Any]:
     path = ancestry_reference.path(reflib)
+    regions = ancestry_reference.regions_path(reflib)
+    painting = ancestry_reference.painting_path(reflib)
     return {
         "installed": read_scope.may_follow(path)
         and ancestry_reference.installed(reflib),
         "file": str(path),
+        # The optional regional view (#2349), installed beside the base file.
+        "regions": {
+            "installed": read_scope.may_follow(regions)
+            and ancestry_reference.regions_installed(reflib),
+            "file": str(regions),
+        },
+        # The chromosome painting reference (#2353), which --paint needs.
+        "painting": {
+            "installed": read_scope.may_follow(painting)
+            and ancestry_reference.painting_installed(reflib),
+            "file": str(painting),
+        },
     }
 
 
@@ -289,6 +312,9 @@ def ref_status_values(status: dict[str, Any]) -> dict[str, str]:
         "library.aadrInstalled": _json_bool(status["aadr"]["installed"]),
         "library.somalierInstalled": _json_bool(status["somalier"]["installed"]),
         "library.ancestryInstalled": _json_bool(status["ancestry"]["installed"]),
+        "library.ancestryRegionsInstalled": _json_bool(
+            status["ancestry"]["regions"]["installed"]
+        ),
         "library.regulatoryInstalled": _json_bool(status["regulatory"]["installed"]),
         "library.gtexInstalled": _json_bool(status["gtex"]["installed"]),
         **{
@@ -333,6 +359,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
     human_output(f"AADR 2M panel: {_path_status(status['aadr'])}")
     human_output(f"somalier sites/1KG: {_path_status(status['somalier'])}")
     human_output(f"Ancestry reference: {_path_status(status['ancestry'])}")
+    human_output(f"Ancestry regions: {_path_status(status['ancestry']['regions'])}")
     sv_tables = [
         f"{k.rsplit('_', 1)[0]} ({display_build(k.rsplit('_', 1)[1]) or k.rsplit('_', 1)[1]})"
         if "_" in k
@@ -358,7 +385,7 @@ def print_ref_status(status: dict[str, Any]) -> None:
         human_output(f"  {labels[key]:<14}{cells[0]:<14}{cells[1]}")
     acmg = status["acmgData"]
     human_output(
-        "ACMG data (vcf acmg): "
+        "ACMG data (health acmg): "
         + (
             f"installed for {_chromosome_span(acmg['chromosomes'])}"
             + (
@@ -421,32 +448,48 @@ def _annotation_label(entry: dict[str, Any]) -> str:
 
 
 def _annotation_status(reflib: str) -> dict[str, dict[str, dict[str, Any]]]:
-    status: dict[str, dict[str, dict[str, Any]]] = {}
-    for key, _label, extensions, builds in ANNOTATION_DATA:
-        status[key] = {}
-        for build in builds:
-            # downloads/ and ref/ as one place, ranked by extension, then the root.
-            candidates = [
-                *(
-                    str(Path(directory, f"{key}_{build}{extension}"))
-                    for extension in extensions
-                    for directory in download_dirs(reflib)
-                ),
-                *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
-            ]
-            path = first_existing_file(
-                p for p in candidates if read_scope.may_follow(p)
-            )
-            # bigWig files carry their own index; the rest need a tabix sidecar.
-            indexed = bool(path) and (
-                path.endswith(".bw")
-                or any(
-                    read_scope.may_follow(path + index) and Path(path + index).is_file()
-                    for index in (".tbi", ".csi")
-                )
-            )
-            status[key][build] = {"file": path, "installed": indexed}
-    return status
+    return {
+        key: {
+            build: _annotation_build_status(reflib, key, build, extensions)
+            for build in builds
+        }
+        for key, _label, extensions, builds in ANNOTATION_DATA
+    }
+
+
+def _gnomad_release_status(reflib: str) -> dict[str, dict[str, dict[str, Any]]]:
+    """gnomAD state per release: 2.1.1 VCFs, or the v4.1 table (hg38 only)."""
+    return {
+        release: {
+            build: _annotation_build_status(reflib, "gnomad", build, extensions)
+            for build in (("hg38",) if release == "4.1" else ("hg19", "hg38"))
+        }
+        for release, extensions in GNOMAD_RELEASE_EXTENSIONS.items()
+    }
+
+
+def _annotation_build_status(
+    reflib: str, key: str, build: str, extensions: tuple[str, ...]
+) -> dict[str, Any]:
+    # downloads/ and ref/ as one place, ranked by extension, then the root.
+    candidates = [
+        *(
+            str(Path(directory, f"{key}_{build}{extension}"))
+            for extension in extensions
+            for directory in download_dirs(reflib)
+        ),
+        *(str(Path(reflib, f"{key}_{build}{e}")) for e in extensions),
+    ]
+    path = first_existing_file(p for p in candidates if read_scope.may_follow(p))
+    # bigWig files carry their own index; the rest need a tabix sidecar.
+    indexed = bool(path) and (
+        path.endswith(".bw")
+        or any(
+            read_scope.may_follow(path + index) and Path(path + index).is_file()
+            for index in (".tbi", ".csi")
+        )
+    )
+    return {"file": path, "installed": indexed}
 
 
 def _acmg_status(reflib: str) -> dict[str, Any]:
@@ -489,7 +532,7 @@ def _ybrowse_status(reflib: str, build: str = "hg38") -> dict[str, Any]:
     from wgsextract_cli.core.ybrowse import current_version
 
     root = Path(reflib, "ybrowse", build)
-    version = current_version(root)
+    version = current_version(root, guard_reads=True)
     if version and (root / version / "manifest.json").is_file():
         return {"installed": True, "file": str(root / version)}
     return {"installed": False, "file": ""}
@@ -521,7 +564,7 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
 
 
 def _pharmcat_status(reflib: str) -> dict[str, Any]:
-    from wgsextract_cli.commands.vcf.pharmcat import PIPELINE_FILES
+    from wgsextract_cli.commands.health.pharmcat import PIPELINE_FILES
 
     path = str(settings.get("pharmcat_directory") or str(Path(reflib, "pharmcat")))
     installed = all(Path(path, n).is_file() for n in PIPELINE_FILES)
@@ -589,7 +632,7 @@ def _index_build_active(lock: Path) -> bool:
         return True
 
 
-def _resolve_reference_library(ref: Path | None) -> str:
+def resolve_status_library(ref: Path | None) -> str:
     """``ref``, else config reference_library, else reference_fasta's library,
     else the default library."""
     if ref:

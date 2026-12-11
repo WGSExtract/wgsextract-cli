@@ -24,7 +24,7 @@ AUTOMATIC = {
     "ref/status": "Reference status check",
     "ref/library-list": "Reference library refresh",
     "example-genome/list": "Example list refresh",
-    "deps/list": "Analysis tools check",
+    "deps/list": "Installed programs check",
 }
 
 
@@ -88,12 +88,12 @@ def operation_label(op: str) -> str:
     labels = {
         "info/coverage-sample": "Quick coverage estimate",
         "info/calculate-coverage": "Full coverage",
-        "qc/relate": "Relatedness",
-        "lineage/y-haplogroup": "Y haplogroup",
-        "lineage/mt-haplogroup": "mtDNA haplogroup",
-        "microarray": "DNA-test export",
-        "bam/sort": "Sort alignment",
-        "bam/index": "Index alignment",
+        "ancestry/relate": "Relatedness",
+        "lineage/y": "Y haplogroup",
+        "lineage/mt": "mtDNA haplogroup",
+        "microarray": "Microarray export",
+        "reads/sort": "Sort alignment",
+        "reads/index": "Index alignment",
         "vcf/sort": "Sort VCF",
     }
     return labels.get(op) or op.replace("/", " · ").replace("-", " ").capitalize()
@@ -112,7 +112,7 @@ def origin_label(job: Job) -> str:
             return f"Batch: Prepare a sample batch ({origin['position']} of {origin['total']})"
         return "Batch: Prepare a sample batch"
     source = {
-        "tools": "All tools",
+        "tools": "Tasks",
         "person": f"{origin['people'][0]}'s page"
         if origin.get("people")
         else "Person page",

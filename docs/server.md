@@ -16,7 +16,7 @@ $ wgsextract serve --allow ~/wgs
 WGS Extract server on http://127.0.0.1:41873/v1
 Token: 3q2Kx...
   (also in ~/.../state/server/server.json, readable by you only)
-Allowed folders: /home/me/wgs
+Allowed folders: /home/<user>/wgs
 Try: curl -H 'Authorization: Bearer 3q2Kx...' http://127.0.0.1:41873/v1/ops
 Stop with Ctrl-C.
 ```
@@ -46,11 +46,11 @@ you start yourself:
 - **Paths are guarded.** Every path parameter must be absolute. Network and
   device paths (`\\host\share`, `//host/share`, `\\?\…`, `\\.\…`) are
   refused on every system before anything is opened, since Windows sends your
-  sign-in credentials to any host whose share it opens. A path must lie
-  inside an allowed folder as written (with `..` removed); only then are its
-  symlinks resolved, and the result must lie inside one too. The
-  allowed folders are those given with `--allow`, the `server_allowed_paths`
-  setting, and the `dataset_library`, `reference_library`,
+  sign-in credentials to any host whose share it opens. A path with a `..`
+  component is refused (400 `usage`). A path must lie inside an allowed folder
+  as written; only then are its symlinks resolved, and the result must lie
+  inside one too. The allowed folders are those given with `--allow`, the
+  `server_allowed_paths` setting, and the `dataset_library`, `reference_library`,
   `reference_genome_library` and `output_directory` settings. Of the settings, only the folders that exist
   are allowed; a missing `--allow` folder stops the server. Folders a
   command derives from a path are checked too: a `ref` FASTA in a
@@ -75,7 +75,7 @@ you start yourself:
   samtools and tabix after `--`.
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
-  `--allow-destructive`: `bam unindex`, `sample unset`,
+  `--allow-destructive`: `reads unindex`, `sample unset`,
   `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
@@ -167,9 +167,17 @@ external locations or replace config values.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
-| `POST /v1/library/people/{id}` | Rename a person or edit their note |
-| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files |
+| `POST /v1/library/scan` | Loopback only. Scan a folder into proposed people and file origins; `depth` is `quick` (default) or `deep` |
+| `GET /v1/library/scan/{id}` | Loopback only. A deep scan's progress and, once it finishes, its plan |
+| `DELETE /v1/library/scan/{id}` | Loopback only. Cancel a deep scan |
+| `POST /v1/library/import` | Loopback only. Add a reviewed scan plan to the My Genomes library |
+| `POST /v1/library/people/{id}` | Rename a person or edit their note, relationship, or `first_tested` metadata |
+| `GET /v1/library/people/{id}/removable-outputs` | Loopback only. List verified generated outputs (and sidecar indexes) that would be deleted with a person |
+| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files, or delete explicitly confirmed generated outputs when `allow_destructive` is enabled |
+| `POST /v1/library/people/{id}/primary` | Set a person's default alignment, VCF, or FASTQ file |
 | `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
+| `POST /v1/library/files/visibility` | Batch-unlist or restore multiple files without deleting them |
+| `POST /v1/library/files/origin` | Mark one or more files as `lab` originals or `generated` outputs |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -222,12 +230,12 @@ with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
-`info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
+`info/chip`, `vcf/snp`, `lineage/mt`, `sample/show`. Parameters
 are the API's Params fields, for example:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  "$URL/ops/vcf/snp" -d '{"input": "/home/me/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
+  "$URL/ops/vcf/snp" -d '{"input": "/home/<user>/wgs/HG002.cram", "region": "chrM", "ploidy": "1"}'
 # 202 {"id":"20260105-100425-986af7","op":"vcf/snp","kind":"job","status":"running",...}
 curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/events"
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
@@ -255,7 +263,7 @@ With the same bearer token, `GET /v1/system` returns `architecture`,
 (`NVIDIA` if a working local probe finds a device). Unavailable readings
 are `null`. No serial numbers, device names, or hostnames are returned.
 
-`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}`. It uses
+`POST /v1/estimate` accepts `{"op": "reads/sort", "params": {…}}`. It uses
 the same parameter defaults, path and output-folder checks, destructive
 permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
 job, create output folders, stage working copies, or contact a download
@@ -299,6 +307,64 @@ and reads the alignment header without decoding reads. It also checks
 VCF/BCF headers and BGZF end markers. These checks cannot verify every
 record or detect corruption in intervening blocks.
 
+Preflight selects the local FASTA by the job's own rules, so it checks the
+FASTA the job will use. It opens no online-only file and no index over 8 MiB,
+and lists at most 256 entries of a folder; reaching either limit first leaves
+the reference unconfirmed. For a VCF whose header names no build, preflight
+checks the FASTA the job would guess and warns (`reference_unconfirmed`),
+since the job reads the VCF's records for its build and may use another.
+Job admission names the online-only files of the FASTA the job will use, and
+lists whole folders to find it. If it still can't confirm that FASTA, it names
+the online-only files of every FASTA the job may use. Only if it can't list a
+folder, or a `manifest.json` beside the input is over 8 MiB or not a regular
+file, does it refuse the job (409 `reference_unconfirmed`) until the
+unconfirmed reference is approved as described below.
+
+A job that would read online-only files is refused with 409
+`file_online_only`. Its body adds `online_only`, with the file names in
+`files` and a `digest` of the list; `POST /v1/estimate` returns the same
+digest as `online_only_digest`. To approve, send `allow_online_only=1` with
+`online_only_digest` set to that digest. Admission lists the files again for
+the approving request and refuses it with the new list and digest unless the
+list is unchanged, so a file that went online-only in between, a different
+FASTA or a moved file is never approved without being shown
+([#2375](https://github.com/WGSExtract/wgsextract-cli/issues/2375)). Reruns,
+alternate output folders and analysis batches take the same parameters; a
+batch's digest covers the online-only files of all its jobs.
+
+The digest also covers every folder or manifest that left one of a job's
+FASTAs unconfirmed. `online_only` names them in `references`, and the
+estimate returns the same names as `online_only_references`. A job with only
+that issue is refused with 409 `reference_unconfirmed`, whose `online_only`
+has no `files`. A job with both is refused with one `file_online_only` that
+names its files and references under one digest, and its message also
+explains the unconfirmed FASTA. So `allow_online_only=1` without the digest
+approves nothing, and a reference that became unconfirmed after the person
+approved the list is shown again before the job runs
+([#2411](https://github.com/WGSExtract/wgsextract-cli/issues/2411)).
+
+The approval covers only the files admission named. Reference discovery during the job skips other online-only
+FASTAs and indexes and doesn't check their download checksums. When admission
+couldn't confirm the FASTA (`reference_unconfirmed`) and the user approved
+it anyway, a tool may still read the FASTA the job selects
+([#2293](https://github.com/WGSExtract/wgsextract-cli/issues/2293)). For an online-only BAM, CRAM or VCF, whose header
+admission doesn't read, admission names every online-only FASTA the job may
+use. `reads align` and `reads realign` stop with an error rather than align to
+an online-only FASTA from a library folder, which admission can't name; choose
+that FASTA as `ref` instead.
+
+The approval also names installed ancestry and PGS calibration assets and
+reference files the job can select without downloading them, such as PhyloP
+and GERP tracks, detailed GIAB masks, PharmCAT references, staged VEP assets,
+and Clair3 model weights. Review also names online-only files that may be
+read when resuming these reference downloads, including partial files and
+checkpoints. If an online-only BAM header or VEP checksum manifest prevents
+review from identifying the exact assets, it lists the online-only candidates
+it can find without opening those files. These checksum checks refuse
+unapproved online-only files even if they were local at admission. This does
+not cover all library reads; for example, an annotation tool's reads of its
+VEP cache may still download files.
+
 Preflight reports missing or unusable sidecar indexes, declared sort order,
 reference mismatches, and unknown builds or unconfirmed local FASTAs. An
 older index is not necessarily stale: preflight checks what the index
@@ -312,7 +378,7 @@ For example:
 
 ```json
 {
-  "op": "bam/index",
+  "op": "reads/index",
   "path": "/genomes/sample.bam",
   "params": {"input": "/genomes/sample.bam"}
 }
@@ -320,8 +386,8 @@ For example:
 
 | Diagnostic | Repair |
 | --- | --- |
-| `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
-| `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
+| `index_missing`, `index_stale`, `index_mismatch` | `reads/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
+| `alignment_not_coordinate_sorted` | `reads/sort` with the mapped alignment. |
 | `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
 | `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
@@ -373,7 +439,7 @@ The worker can still find evidence the bounded check missed.
 The loopback analysis-batch endpoint accepts two distinct request shapes:
 
 - `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}` for
-  `lineage/mt-haplogroup`, `lineage/y-haplogroup`, or `microarray`, with
+  `lineage/mt`, `lineage/y`, or `microarray`, with
   the same operation on every member.
 - `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
   the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
@@ -390,7 +456,7 @@ members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
 interrupts work as it does for other jobs.
 
-For `qc/relate`, set `require_pair` to check for at least two samples, which
+For `ancestry/relate`, set `require_pair` to check for at least two samples, which
 can come from one joint VCF. Leave it omitted for single-sample QC.
 A client can send `pedigree_records` instead of `ped`.
 Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
@@ -663,7 +729,7 @@ were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. A `sample` value that only labels the
-output (for example, in `bam merge`) is not sample selection. Next withholds
+output (for example, in `reads merge`) is not sample selection. Next withholds
 inferred result ownership without changing a file's folder grouping or explicit
 assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
@@ -680,6 +746,10 @@ The scan ignores hidden and temporary entries, symbolic links and junctions
 beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
+
+On Windows and macOS, library scans don't open files marked online-only by
+the filesystem. Library imports refuse a selected online-only file; make it
+available on this device before adding it.
 
 The local view includes a `selection` on a listed file if it can be
 registered through an explicit browse root. It has the same root ID,
@@ -740,6 +810,28 @@ without making another edit.
 - To remove a person, send `{version, confirmed: true}` to their removal
   route. Their files become unassigned, and the same folder group doesn't
   recreate the person automatically. No genome files or results are deleted.
+- To also delete a person's generated outputs, the server must allow
+  destructive requests. Preview them with `removable-outputs`, then send
+  `{version, confirmed: true, delete_outputs: true, delete_file_ids}` to the
+  removal route. Lab files are never deleted. Each output is first moved
+  into a `.wgse-delete-quarantine` folder beside it and checked there. Only
+  the file you reviewed is deleted; a file swapped in meanwhile is put back
+  under its name (409 `library_changed`). If that name has been taken again,
+  the file stays in the quarantine folder and the error
+  (500 `delete_restore_failed`) says where it is. If the server stops
+  mid-deletion, the next deletion in that folder puts leftovers back, or
+  logs a warning naming any it can't. A deletion still running in another
+  server process holds a lock on its slot (`<id>.lock` beside it), and its
+  file is never put back. You can also move them back yourself
+  from `.wgse-delete-quarantine/<id>/`. The quarantine folders are open
+  only to the user running the server (mode 0700, or on Windows an
+  owner-only access list that inherits nothing from the output folder).
+  Nothing is put back from a quarantine folder that another user owns or
+  can change, and deletions in that folder fail (500 `delete_failed`,
+  naming it) until you check and remove it. On a drive that can't restrict
+  folder access, such as a FAT or exFAT drive on Windows, each output is
+  checked once more and deleted by name instead, with a warning in the
+  server log; there, a file swapped in at that moment can still be deleted.
 - To unlist a file, send `{version, confirmed: true, listed: false}` to its
   visibility route. This hides the file's location, including on later scans,
   without altering the file or its association. To see the hidden entries on
@@ -772,6 +864,63 @@ cancelled/interrupted) jobs do not reserve space; leftover partials still
 count toward filesystem use. Restart recovery does not restore reservations
 for interrupted jobs. Both endpoints require the server token; the
 responses may reveal private names and metadata.
+
+On loopback only, `POST /v1/library/scan` scans one local folder in an
+allowed folder (`path`), grouped by `layout` and `origin_mode` as
+`mygenomes scan` groups it, and changes nothing. The plan it returns goes to
+`POST /v1/library/import` once the user has reviewed it. A scan never follows
+a symbolic link or junction and counts the ones it skips in `skipped_links`.
+The scanned folder must still resolve into an allowed folder once the scan
+holds it open. On macOS and Linux every file is opened beneath its held
+folder, so a link swapped in mid-scan fails the open. Windows names folders
+by path: a file opened through a junction swapped in mid-scan must still be
+in an allowed folder, but a folder swapped for one after its check is
+listed, so names and sizes from outside can reach the plan. That needs a
+concurrent local writer in the scanned folder. The allowlist checks paths,
+not every name for an inode: a hard link inside an allowed folder is a regular
+file there and can be scanned and imported even if another name for it is
+outside the allowlist. Only allow folders whose writers you trust.
+On Windows and macOS, if a file is online-only or its read is refused to
+prevent a download, the scan uses its name to propose it with `online_only`
+and leaves it unticked; other files are still scanned. A scan skips the
+My Genomes library, reference libraries and the DNA-test header templates.
+
+- **`quick`** (the default) stops 8 folders deep, after 10,000 folder entries
+  or after 500 genome files, and answers 200 with the plan and `scan_id`. When it stops
+  early, `limited` names the `reason` (`depth`, `entries` or `files`) and the
+  `limit`.
+- **`deep`** has no file limit and stops 64 folders deep or after 2,000,000
+  folder entries. It runs in
+  the background: the request answers 202 with a `scan_id`, `state` and
+  `progress` (folders, entries and genome files so far).
+  `GET /v1/library/scan/{scan_id}` reports the same, with the `plan` once
+  `state` is `done` (or `error` once it is `failed`), and `DELETE` cancels it.
+  One deep scan runs at a time; starting another cancels it, and the new one
+  waits for the cancelled one to stop. None survives a server restart.
+
+Both quick and deep plans can exceed the 1 MiB request limit. The server
+retains one completed quick plan independently of the deep scan. A retained
+plan is released on import, discarded with `DELETE /v1/library/scan/{scan_id}`,
+or replaced by the next successful quick scan or, for a deep plan, the next
+started deep scan. Completed plans expire after 30 minutes and are dropped
+on the next scan access. Import by `scan_id` sends only the user's `decisions`.
+Each decision names a proposal by `key`, the person by `person_id` (or `name`
+for a new one), and the files it gets by the `id` each file has in the plan,
+listed under `lab` or `generated`. A file moved to another proposal is listed
+under that one. One import names at most 50,000 files; more is a 400. The
+server checks that selected files in a retained plan still match the files
+it found at scan time, including those identified by suffix alone. Legacy
+clients can still send an inline `plan`, subject to the same request cap.
+
+For **either depth**, take `version` from `GET /v1/library` **before** the
+scan POST and keep that exact version through review. Send it with the import.
+Under its library lock, the server checks that the submitted version matches
+both the current library and the version recorded when the retained scan
+started. A library refresh does not change the version of a plan already
+made or in progress. On 409 `library_changed`, refresh the library, then scan
+and review again; do not retry the old plan with the new version. Also scan
+again on 404 `not_found` (a retained plan expired or was imported, discarded
+or replaced) or 409 `conflict` (the deep scan has no plan to import).
 
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
@@ -841,7 +990,7 @@ collisions).
   SQLite also interrupts long internal scans. If a query returns `query_limit`,
   try an indexed gene or region filter on the SQLite table.
   A page whose rows have automated ACMG classes
-  (`acmg_*` columns, from [`vcf acmg`](acmg.md)) also has `disclaimer`: they
+  (`acmg_*` columns, from [`health acmg`](acmg.md)) also has `disclaimer`: they
   are research only, not a diagnosis. Boolean query parameters take
   `true`/`false`, `yes`/`no` or `1`/`0`.
 - **Report.** `path` is a sample folder, whose newest
@@ -852,7 +1001,7 @@ collisions).
 
 ```sh
 curl -H "Authorization: ******" \
-  "$URL/variants?path=/home/me/wgs/HG002/HG002_variants.sqlite&clinvar=Pathogenic&min_confidence=high"
+  "$URL/variants?path=/home/<user>/wgs/HG002/HG002_variants.sqlite&clinvar=Pathogenic&min_confidence=high"
 # 200 {"path": "...", "rows": [{"chrom": "chr17", "pos": 43094464, "gene": "BRCA1", ...}], "next_cursor": null}
 ```
 
@@ -916,6 +1065,12 @@ curl -H "Authorization: ******" \
 - **Guarded download plan.** HTTP discovery and `--ready-json` advertise
   `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
   public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  For an offline retry or a download resume that would verify an online-only
+  reference file, GET can instead return 409 `file_online_only` or
+  `reference_unconfirmed` with the file approval disclosure. Send
+  `allow_online_only=1` and the disclosed `online_only_digest` to recheck the
+  review. This is separate from consent for the public download plan; a
+  subsequent POST must confirm both when both apply.
   Plans are available for previously started, unfinished catalog reference
   installs and HTTP example downloads, not forced replacements or Aspera
   transfers. After disclosing the plan and obtaining fresh consent, add its
@@ -948,7 +1103,7 @@ curl -H "Authorization: ******" \
   the API's `CancelToken`: tools stop, including running containers, and the
   manifest is written with status `cancelled` (exit code 130). If the job is
   still running 30 seconds later, it is killed. As on the CLI, partial
-  outputs are kept unless the `atomic_outputs` setting is on. `align` is an
+  outputs are kept unless the `atomic_outputs` setting is on. `reads align` is an
   always-atomic exception: its failed or cancelled validation/writes preserve
   previous completed outputs.
 - **Persistence.** Job records are kept in `<state>/server/jobs/<id>.json`,
@@ -961,7 +1116,7 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
-For new `qc/ancestry` results, `result.details.reference_populations` maps
+For new `ancestry/admixture` results, `result.details.reference_populations` maps
 each reported `ancestry_k7_*` or `ancestry_k12_*` component metric to the
 ordered names of the top populations recorded by that run's reference
 panel. These names describe the reference component, not the sample or
@@ -984,10 +1139,10 @@ The verification job reports `result.details.verification`:
 
 | Conversion | What the server verifies | Can remove source? |
 | --- | --- | --- |
-| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
+| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must byte-match a fresh sambamba or samtools rebuild and have no competing sidecar. | Yes, only if all checks pass. |
 | `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
 | `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
-| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+| `reads/subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
 
 An equivalent job reports `status: "equivalent"`, `removable: true`, the
 source, output and index identities, and `records` and `flag_counts` (counts
@@ -1196,7 +1351,7 @@ example:
   "mcpServers": {
     "wgsextract": {
       "command": "wgsextract",
-      "args": ["serve", "--mcp", "--allow", "/home/me/wgs"]
+      "args": ["serve", "--mcp", "--allow", "/home/<user>/wgs"]
     }
   }
 }
@@ -1245,7 +1400,7 @@ $ wgsextract serve --mcp-transport http --allow ~/wgs
 WGS Extract MCP server (streamable HTTP) on http://127.0.0.1:41874/mcp (read-only queries)
 Token: 9fJw2...
   (also in ~/.../state/server/mcp.json, readable by you only)
-Allowed folders: /home/me/wgs
+Allowed folders: /home/<user>/wgs
 ```
 
 Point your client at the URL and send the token as a bearer token, for

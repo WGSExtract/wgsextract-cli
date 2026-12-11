@@ -161,9 +161,9 @@ def _alignment_items(path: str, command: str) -> list[Item]:
         ]
     kind = "CRAM" if path.lower().endswith(".cram") else "BAM"
     found = Item("input", path, RUNNABLE, detail=f"{kind} header read", path=path)
-    fix = ["bam", "index", "--input", path]
+    fix = ["reads", "index", "--input", path]
     index = alignment_index(path)
-    # These read only the header (bam index rebuilds the index): theirs is
+    # These read only the header (reads index rebuilds the index): theirs is
     # only reported.
     reads_index = command not in HEADER_ONLY_COMMANDS
     if index is None:

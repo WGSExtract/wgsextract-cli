@@ -164,7 +164,7 @@ def _cram_reference(job: AlignJob) -> None:
         raise UsageError(
             f"{reads} is a CRAM, and --ref doesn't match the reference it was "
             "encoded with. Pass that FASTA with --input-ref, or realign the CRAM "
-            f"with 'wgsextract realign --input {reads} --ref <reference>', which "
+            f"with 'wgsextract reads realign --input {reads} --ref <reference>', which "
             "also finds it in the reference library."
         )
     job.input_ref = str(fasta)
@@ -178,7 +178,7 @@ def _refuse_short_read_alignment_file(job: AlignJob) -> None:
         if reads and _is_alignment_file(reads):
             raise UsageError(
                 f"{reads} is a BAM/CRAM/SAM file, and short reads align from "
-                f"FASTQ. Realign its reads with 'wgsextract realign --input "
+                f"FASTQ. Realign its reads with 'wgsextract reads realign --input "
                 f"{reads} --ref <reference>', or pass --platform for long "
                 "(ONT or PacBio) reads."
             )

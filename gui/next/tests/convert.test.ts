@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { conversionJobParams } from "../src/guided/convert-jobs.ts";
 import { conversionChoices, convertRequest, outputParent, runFolder } from "../src/guided/convert.ts";
 import {
+  canRetryMove,
+  isScopedConversion,
+  isWholeAlignmentConversion,
   keepFollowUpVisible,
+  moveOp,
   readEvidence,
   readRecovery,
   recoveryLocation,
+  submitFollowUp,
+  verifyOp,
   visiblePath,
   type FollowUp,
   type FollowUpJob,
 } from "../src/guided/verification.ts";
+import { followUpError } from "../src/guided/verification-copy.ts";
 
 test("guided Convert switches from CRAM to BAM without passing CRAM-only settings", () => {
   const input = "/samples/fixture.cram";
@@ -20,7 +28,7 @@ test("guided Convert switches from CRAM to BAM without passing CRAM-only setting
 
 test("guided Convert sends a fraction for read subsets and refuses invalid or nonlocal inputs", () => {
   const input = "/samples/fixture.bam";
-  const op = "extract/bam-subset";
+  const op = "reads/subset";
   for (const percent of [0, 100, NaN, undefined]) {
     assert.equal(convertRequest({ input, op, percent }), undefined);
   }
@@ -34,6 +42,43 @@ test("guided Convert puts each run in a new child folder without nesting WGSEv6"
   assert.equal(runFolder(outputParent("/WGSEv6/fixture.cram"), "one"), "/WGSEv6/convert-one");
   assert.equal(runFolder(outputParent("C:\\fixture.bam"), "two"), "C:\\WGSEv6\\convert-two");
   assert.equal(runFolder("D:\\", "three"), "D:\\convert-three");
+});
+
+test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", () => {
+  const input = "/samples/reads_R1.fq.gz";
+  const op = "bam/to-ubam";
+  assert.deepEqual(
+    conversionChoices(input).map(({ op }) => op),
+    [op]
+  );
+  const request = convertRequest({ input, op });
+  assert.ok(request);
+  const plan = conversionJobParams(op, { ...request, r2: "/samples/reads_R2.fq.gz" }, "one");
+  assert.equal(plan.input, undefined);
+  assert.equal(plan.r1, input);
+  assert.equal(plan.r2, "/samples/reads_R2.fq.gz");
+  assert.equal(plan.outdir, "/samples/WGSEv6/convert-one");
+});
+
+for (const suffix of [".fastq.bgz", ".fq.bgz"]) {
+  test(`guided Convert accepts ${suffix} as read 1 for FASTQ-to-uBAM`, () => {
+    const input = `/samples/reads_R1${suffix}`;
+    const op = "bam/to-ubam";
+    assert.deepEqual(
+      conversionChoices(input).map((choice) => choice.op),
+      [op]
+    );
+    const request = convertRequest({ input, op });
+    assert.ok(request);
+    assert.equal(conversionJobParams(op, request, "one").r1, input);
+  });
+}
+
+test("guided Convert does not treat a region or gene conversion as the whole alignment", () => {
+  for (const scope of [{ region: "chr1:100-200" }, { gene: "BRCA1" }]) {
+    assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion(scope)), false);
+  }
+  assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion({})), true);
 });
 
 test("guided Convert only treats matching, complete, successful verification as evidence", () => {
@@ -104,4 +149,41 @@ test("guided Convert keeps ambiguous moves visible but unlocks conversion after 
 test("confirming a move preserves significant spaces and distinguishes file paths with invisible controls", () => {
   assert.equal(visiblePath("/data/Sample  A.bam"), "/data/Sample  A.bam");
   assert.equal(visiblePath("/data/Sample\nA\u202E.bam"), '"/data/Sample\\nA\\u{202e}.bam"');
+});
+
+test("#2254: submitFollowUp treats pre-admission 503 job_server_restarting as refused and retryable", async (t) => {
+  const previousFetch = globalThis.fetch;
+  const previousWindow = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { __GFC_API_TOKEN__: "unit-test-token" },
+  });
+  const responseStatus = 503;
+  let responseCode = "job_server_restarting";
+  globalThis.fetch = () =>
+    Promise.resolve(
+      Response.json(
+        { error: { code: responseCode, message: "Applying folder permissions; please retry." } },
+        { status: responseStatus }
+      )
+    );
+  t.after(() => {
+    globalThis.fetch = previousFetch;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
+  });
+
+  const verifyRefused = await submitFollowUp(verifyOp, "convert-1", "verify-1");
+  assert.deepEqual(verifyRefused, { state: "refused", code: "job_server_restarting" });
+  assert.equal(keepFollowUpVisible("convert-1", new Map([["bam/verify-conversion:convert-1", verifyRefused]])), false);
+  assert.match(followUpError(verifyOp, verifyRefused.code), /folder changes/i);
+
+  const moveRefused = await submitFollowUp(moveOp, "verify-1", "move-1");
+  assert.deepEqual(moveRefused, { state: "refused", code: "job_server_restarting" });
+  assert.equal(canRetryMove(moveRefused), true);
+  assert.match(followUpError(moveOp, moveRefused.code), /folder changes/i);
+
+  // Unknown 503 errors still fall back to tracking so an admitted job is never resent.
+  responseCode = "unexpected_503";
+  assert.deepEqual(await submitFollowUp(verifyOp, "convert-1", "verify-2"), { state: "tracking", id: "verify-2" });
+  assert.equal(canRetryMove({ state: "refused", code: "stopping" }), false);
 });

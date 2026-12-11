@@ -15,6 +15,7 @@ from wgsextract_cli.commands.registry import (
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.paths import ONLINE_ONLY_APPROVAL_FLAG
 from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
@@ -78,7 +79,7 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # Apple Silicon: bcftools calls variants with wgse-mimalloc when installed: "auto" or "off"
 # mimalloc = "auto"
 
-# --- Y haplogroup trees (lineage y-haplogroup) ---
+# --- Y haplogroup trees (lineage y) ---
 # y_tree = "yfull"  # or yfull_v10, ftdna, isogg, or a [y_trees] id (end of file)
 
 # --- Variant Processing ---
@@ -244,7 +245,7 @@ class WgsArgumentParser(argparse.ArgumentParser):
         token = _global_values.set({})
         try:
             result = super().parse_known_args(args, namespace)
-            _reject_conflicting_globals(_global_values.get() or {})
+            _finish_globals(result[0], _global_values.get() or {})
             return result
         finally:
             _global_values.reset(token)
@@ -326,12 +327,17 @@ _global_values: ContextVar[_GlobalValues | None] = ContextVar(
 )
 
 
-def _reject_conflicting_globals(seen: _GlobalValues) -> None:
-    """Exit with a usage error if two command levels end up with different
-    values for a global option. Within one level the last occurrence wins, as
-    usual for argparse, so only each level's final value counts."""
-    for levels in seen.values():
+def _finish_globals(namespace: argparse.Namespace, seen: _GlobalValues) -> None:
+    """Combine repeatable options; reject conflicting single values."""
+    for dest, levels in seen.items():
         (first_action, first_shown, first_value), *_ = levels.values()
+        if isinstance(first_action, _GlobalAppend):
+            setattr(
+                namespace,
+                dest,
+                [item for _, _, values in levels.values() for item in values],
+            )
+            continue
         for parser, (action, shown, value) in levels.items():
             if value != first_value:
                 error = argparse.ArgumentError(
@@ -344,7 +350,7 @@ def _reject_conflicting_globals(seen: _GlobalValues) -> None:
 
 class _GlobalOption(argparse.Action):
     """Mixin for global options: store as the base action does, and record
-    the value per command level for _reject_conflicting_globals."""
+    the value per command level for _finish_globals."""
 
     is_global = True  # help.py lists these once, not per command
     advanced_global = False
@@ -367,6 +373,19 @@ class _GlobalOption(argparse.Action):
 
 class _GlobalStore(_GlobalOption, argparse._StoreAction):
     pass
+
+
+class _GlobalAppend(_GlobalOption, argparse._AppendAction):
+    def __call__(  # type: ignore[no-untyped-def]
+        self, parser, namespace, values, option_string=None
+    ) -> None:
+        argparse._AppendAction.__call__(self, parser, namespace, values, option_string)
+        if (seen := _global_values.get()) is not None:
+            seen.setdefault(self.dest, {})[parser] = (
+                self,
+                option_string or self.dest,
+                getattr(namespace, self.dest),
+            )
 
 
 class _GlobalStoreTrue(_GlobalOption, argparse._StoreTrueAction):
@@ -594,6 +613,7 @@ def add_shared_arguments(
     )
     actions = {
         "store": _GlobalStore,
+        "append": _GlobalAppend,
         "store_true": _GlobalStoreTrue,
         argparse.BooleanOptionalAction: _GlobalBoolean,
     }
@@ -698,6 +718,14 @@ def add_shared_arguments(
         action="store_true",
         help="Confirm bulk transfers in low network mode; does not replace other opt-ins.",
     )
+    add(
+        ONLINE_ONLY_APPROVAL_FLAG,
+        action="append",
+        type=_online_only_approval_path,
+        advanced=True,
+        metavar="PATH",
+        help="Allow downloading this exact online-only reference file for this run (repeatable).",
+    )
     # Internal flags let workflows and the desktop app read result documents
     # without changing stdout, link child runs and carry server read scope.
     add("--result-file", dest="_result_file", metavar="PATH", help=argparse.SUPPRESS)
@@ -723,6 +751,17 @@ def add_shared_arguments(
             "before or after the command; 'wgsextract --help' lists them all.",
             width=76,
         )
+
+
+def _online_only_approval_path(value: str) -> str:
+    from wgsextract_cli.core.online_only import reference_approval_path
+    from wgsextract_cli.core.paths import expand_path
+    from wgsextract_cli.core.utils import UsageError
+
+    try:
+        return str(reference_approval_path(expand_path(value)))
+    except UsageError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def _thread_count_arg(value: str) -> int | None:

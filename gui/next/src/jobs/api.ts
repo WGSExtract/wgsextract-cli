@@ -177,17 +177,56 @@ export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set(
   };
 }
 
+/**
+ * The online-only files a 409 `file_online_only` named, the folders or manifests that left the job's reference
+ * FASTA unconfirmed (none from older CLIs), and the digest that approves exactly them.
+ */
+export interface OnlineOnlyDisclosure {
+  files: string[];
+  references: string[];
+  digest: string;
+}
+
+/** Approves a rerun's online-only files: the disclosure's digest, absent from older CLIs. */
+export interface OnlineOnlyApproval {
+  digest?: string;
+}
+
+export function readOnlineOnlyDisclosure(value: unknown): OnlineOnlyDisclosure | undefined {
+  if (!value || typeof value !== "object" || !("files" in value) || !("digest" in value)) return;
+  const { files, digest } = value;
+  const references: unknown = "references" in value ? value.references : [];
+  const names = (list: unknown): list is string[] =>
+    Array.isArray(list) && list.every((name) => typeof name === "string");
+  if (names(files) && names(references) && typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
+    return { files, references, digest };
+}
+
 export class JobRequestError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly consent?: DownloadConsent;
+  readonly onlineOnly?: OnlineOnlyDisclosure;
 
-  constructor(status: number, code?: string, consent?: DownloadConsent, message?: string) {
+  constructor(
+    status: number,
+    code?: string,
+    consent?: DownloadConsent,
+    message?: string,
+    onlineOnly?: OnlineOnlyDisclosure
+  ) {
     super(message ?? `Job request failed: ${status}`);
     this.status = status;
     this.code = code;
     this.consent = consent;
+    this.onlineOnly = onlineOnly;
   }
+}
+
+export function onlineOnlyName(message: string | undefined, fallback: string, files?: readonly string[]) {
+  if (files?.length) return files.join(", ");
+  const match = message && /^Make (.+) available on this device first\.?$/.exec(message.trim());
+  return match?.[1] || fallback;
 }
 
 export function jobMayHaveStarted(error: unknown) {
@@ -201,7 +240,7 @@ export function jobMayHaveStarted(error: unknown) {
   return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
 }
 
-export function createJobsApi(demo: boolean, getToken: () => string) {
+export function createJobsApi(demo: boolean, getToken: () => string, onUnauthorized?: () => void) {
   const root = demo ? "/v1/jobs" : "/api/next/jobs";
   const path = (id: string) => `/${encodeURIComponent(id)}`;
 
@@ -212,23 +251,24 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       signal,
       body: JSON.stringify({ outdir }),
     });
-    return checked(response);
+    return checked(response, onUnauthorized);
   }
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
+    const token = getToken();
     const response = await fetch(`${root}${suffix}`, {
       method,
       signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
       redirect: "error",
       cache: "no-store",
       headers: {
-        ...(!demo ? { "x-gfc-token": getToken() } : {}),
+        ...(!demo && token ? { "x-gfc-token": token } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },
     });
-    return checked(response);
+    return checked(response, onUnauthorized);
   }
 
   return {
@@ -307,12 +347,24 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       });
       return desktopJson<{ removed: string[] }>(await checked(response));
     },
-    async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
+    async rerun(
+      id: string,
+      resume: boolean,
+      approval?: string,
+      review = false,
+      onlineOnly?: OnlineOnlyApproval
+    ): Promise<Job> {
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
-        body: JSON.stringify({ resume, approval, ...(review ? { review } : {}) }),
+        body: JSON.stringify({
+          resume,
+          approval,
+          ...(review ? { review } : {}),
+          ...(onlineOnly ? { allowOnlineOnly: true } : {}),
+          ...(onlineOnly?.digest ? { onlineOnlyDigest: onlineOnly.digest } : {}),
+        }),
       });
       return desktopJson<Job>(await checked(response));
     },
@@ -342,15 +394,17 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   };
 }
 
-async function checked(response: Response) {
+async function checked(response: Response, onUnauthorized?: () => void) {
   if (!response.ok) {
+    if (response.status === 401) onUnauthorized?.();
     const problem = (await response.json().catch(() => undefined)) as
-      { error?: Diagnostic; consent?: unknown } | undefined;
+      { error?: Diagnostic; consent?: unknown; online_only?: unknown } | undefined;
     throw new JobRequestError(
       response.status,
       problem?.error?.code,
       readDownloadConsent(problem?.consent),
-      problem?.error?.message
+      problem?.error?.message,
+      readOnlineOnlyDisclosure(problem?.online_only)
     );
   }
   return response;

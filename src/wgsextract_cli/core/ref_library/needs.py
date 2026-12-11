@@ -33,12 +33,12 @@ GENOME_COMMANDS = frozenset(
         "extract mito-fasta",
         "extract mito-vcf",
         "extract ydna-vcf",
-        "lineage mt-haplogroup",
+        "lineage mt",
         "methylation pileup",
         "microarray",
         "qc contamination",
-        "typing cyp2d6",
-        "typing str",
+        "health cyp2d6",
+        "health repeats",
         "vcf call",
         "vcf clair3",
         "vcf cnv",
@@ -69,8 +69,8 @@ ALIGNMENT_AND_VCF_COMMANDS = frozenset({"info gene"})
 HEADER_ONLY_COMMANDS = frozenset(
     {
         "bam identify",
-        "bam index",
-        "bam unindex",
+        "reads index",
+        "reads unindex",
         "sample show",
         "sample set",
         "sample unset",
@@ -671,10 +671,10 @@ def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference
 def ancestry_reference_need(
     command: str, args: argparse.Namespace
 ) -> MissingReference | None:
-    """The HGDP + 1KG reference ``qc ancestry`` (Ancestral Roots) reads,
+    """The HGDP + 1KG reference ``ancestry admixture`` (Ancestral Roots) reads,
     installed by ``wgsextract ref ancestry --install``, when the library lacks
     it and the command line doesn't allow downloading it (``--download``)."""
-    if command != "qc ancestry" or getattr(args, "download", False):
+    if command != "ancestry admixture" or getattr(args, "download", False):
         return None
     from wgsextract_cli.core import ancestry_reference
 

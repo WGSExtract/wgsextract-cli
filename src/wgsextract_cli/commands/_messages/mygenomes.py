@@ -9,4 +9,5 @@ CLI_HELP = {
     "cmd_mygenomes-add": "Add results or an empty entry.",
     "cmd_mygenomes-remove": "Remove an entry or some of its files.",
     "cmd_mygenomes-set": "Change an entry's details.",
+    "cmd_mygenomes-migrate": "Migrate retired command names in manifests and job records.",
 }

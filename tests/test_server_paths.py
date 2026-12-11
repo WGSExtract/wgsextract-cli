@@ -7,7 +7,7 @@ from pathlib import Path as Path
 
 import pytest as pytest
 
-from tests.server_helpers import _serve
+from tests.server_helpers import Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.server_path_cases import _COMPANIONS as _COMPANIONS
@@ -17,6 +17,7 @@ from tests.server_path_cases import _IN, _RecordingFlavour
 from tests.server_path_cases import _base_request as _base_request
 from tests.server_path_cases import _path_value as _path_value
 from wgsextract_cli.api._params import json_schema as json_schema
+from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError
 from wgsextract_cli.server.operations import PathGuard as PathGuard
@@ -72,17 +73,38 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
     assert not (tmp_path / "SHA256SUMS").exists()
 
 
+def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Path):
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    source = work / "test.txt"
+    source.write_text("test", encoding="utf-8")
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"\noutput_directory = {json.dumps(str(work / '..' / 'out'))}\n")
+
+    mcp = Mcp("--allow", str(work), "--allow-jobs")
+    try:
+        started = mcp.call("sign_create", paths=[str(source)])
+        assert not started["isError"], started
+        result = mcp.call(
+            "job_status", job_id=started["structuredContent"]["id"], wait_seconds=30
+        )
+        assert result["structuredContent"]["status"] == "succeeded", result
+        assert (outdir / "SHA256SUMS").is_file()
+    finally:
+        mcp.close()
+
+
 @pytest.mark.parametrize(
     ("op", "params", "status", "code"),
     [
         ("info", {"input": "{outside}/a.bam"}, 403, "path_not_allowed"),
-        ("info", {"input": "{work}/../outside/a.bam"}, 403, "path_not_allowed"),
+        ("info", {"input": "{work}/../outside/a.bam"}, 400, "usage"),
         ("info", {"input": "{work}/escape/a.bam"}, 403, "path_not_allowed"),
         ("info", {"input": "a.bam"}, 400, "usage"),
         # #431: realign reads URLs on the command line; a server would fetch
         # whatever a request names.
         (
-            "realign",
+            "reads/realign",
             {"input": "http://127.0.0.1:9/x.cram", "outdir": "{work}"},
             400,
             "usage",
@@ -107,7 +129,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "usage",
         ),
         (
-            "lineage/mt-haplogroup",
+            "lineage/mt",
             {"input": "{work}/a.bam", "haplogrep_path": "/bin/sh"},
             400,
             "usage",
@@ -120,7 +142,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "path_not_allowed",
         ),
         (
-            "extract/bam-subset",
+            "reads/subset",
             {"input": "{work}/a.bam", "fraction": 0.5, "region": "beds/t.bed"},
             400,
             "usage",
@@ -171,7 +193,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
         # values the schema forbids.
         ("vcf/snp", {}, 400, "usage"),
         (
-            "lineage/y-haplogroup",
+            "lineage/y",
             {"input": "{work}/a.bam", "min_reads": None},
             400,
             "usage",
@@ -230,7 +252,7 @@ def test_path_guard_refuses_network_paths_without_opening_them(path):
 @pytest.mark.parametrize(
     ("op", "body"),
     [
-        ("bam/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
+        ("reads/merge", {"inputs": [_IN, _IN], "output": "D:evil.bam"}),
         ("bam/unalign", {"input": _IN, "r1": "D:evil.fq", "r2": "b.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "D:evil.fq"}),
         ("bam/unalign", {"input": _IN, "r1": "a.fq", "r2": "b.fq", "se": "D:e.fq"}),
@@ -253,11 +275,12 @@ def test_path_guard_refuses_drive_relative_output_names(op, body):
     guard.check(params_from_json(find(op), {**bare, "outdir": r"C:\data"}))
 
 
-def test_server_offers_no_ref_command_that_fetches_a_url_or_saves_config():
-    # #346: ref download fetches any URL and ref bootstrap saves config.toml.
+def test_server_offers_no_ref_command_that_fetches_arbitrary_urls():
+    # #346: ref download fetches any URL; #2194: ref bootstrap is allowed as a
+    # scoped public download and never saves config.toml in server_job mode.
     ref_ops = {name for name in operations() if name.startswith("ref/")}
-    assert {"ref/index", "ref/status", "ref/clinvar"} <= ref_ops
-    assert not ref_ops & {"ref/download", "ref/bootstrap"}
+    assert {"ref/index", "ref/status", "ref/clinvar", "ref/bootstrap"} <= ref_ops
+    assert "ref/download" not in ref_ops
 
 
 def test_server_does_not_offer_benchmark():

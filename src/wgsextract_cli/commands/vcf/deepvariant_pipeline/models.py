@@ -128,13 +128,8 @@ def _refuse_emulated_amd64(image: str, engine: str, found: str) -> None:
         )
 
 
-def _model_type(
-    params: VcfDeepvariantParams,
-    ref: str | None = None,
-    platform: str | None = None,
-) -> str:
-    """Explicit model selectors take precedence over platform defaults: the
-    detected ``platform``, else (given ``ref``) the reads' own."""
+def explicit_model_type(params: VcfDeepvariantParams) -> str | None:
+    """The model selected by options alone, or None if it depends on the reads."""
     model, ont = params.model_type, params.ont
     if (ont or model == "ONT_R104") and (
         params.pacbio or params.wes or (ont and model not in (None, "ONT_R104"))
@@ -151,6 +146,17 @@ def _model_type(
         return str(model)
     if params.wes:
         return "WES"
+    return None
+
+
+def _model_type(
+    params: VcfDeepvariantParams,
+    ref: str | None = None,
+    platform: str | None = None,
+) -> str:
+    """Use the selected model, else detect it from the alignment."""
+    if model := explicit_model_type(params):
+        return model
     input_file = str(params.input)
     detected = platform
     if detected is None and ref:

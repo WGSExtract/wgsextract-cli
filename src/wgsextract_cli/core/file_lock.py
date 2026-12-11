@@ -1,7 +1,10 @@
 """Cooperating builders serialize publication with an exclusive lock file."""
 
+from __future__ import annotations
+
 import contextlib
 import errno
+import functools
 import json
 import logging
 import os
@@ -41,10 +44,13 @@ else:
 
 
 @contextlib.contextmanager
-def try_local_lock(path: Path) -> Iterator[bool]:
-    """Try a local kernel lock; the caller must serialize inode creation/removal."""
+def try_local_lock(path: str | Path, *, dir_fd: int | None = None) -> Iterator[bool]:
+    """Try a local kernel lock; the caller must serialize inode creation/removal.
+
+    ``dir_fd`` opens ``path`` relative to that held directory.
+    """
     flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags)
+    fd = os.open(path, flags, dir_fd=dir_fd)
     try:
         try:
             _try_lock(fd)
@@ -123,12 +129,84 @@ def exclusive_lock(
         yield
 
 
+# Where Linux keeps the ID it gives this installation; containers may lack both.
+MACHINE_ID_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
+
+
+def _machine_id() -> str | None:
+    for source in MACHINE_ID_FILES:
+        try:
+            text = Path(source).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if text.strip():
+            return text.strip()
+    return None
+
+
+@functools.cache
+def _process_identity() -> tuple[str | None, str] | None:
+    """Which machine and process table this process's ID is in: on Linux,
+    the machine ID, or None where the machine has none, and this boot and PID
+    namespace; None where the boot or namespace can't be told. Machines, or
+    containers, that share this computer's name and a library number their
+    processes apart, so a lock record carries these and a process ID from
+    another table is never checked here.
+    gui/app/web/src/server/settings-lock.ts reads the same values."""
+    if sys.platform != "linux":
+        return None
+    try:
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8")
+        namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+    if not boot_id.strip():
+        return None
+    return _machine_id(), f"{boot_id.strip()}/{namespace}"
+
+
+def _same_process_table(owner: dict[str, object]) -> bool:
+    """Whether ``owner``'s process ID can be checked here. A record without
+    a machine ID or PID namespace, from an older release or a computer that
+    can't tell them, is taken to be from this table. One with them is checked
+    when its machine ID matches this process's, or neither has one, and it is
+    from this PID namespace. One naming this machine ID is also checked when
+    it is from before the machine's last reboot: a process from before a
+    reboot has exited, or its ID was reused, which the process ID check tells
+    apart. Without a machine ID, another boot may be another machine's. Where
+    this process can't tell its own boot and namespace, such as on Windows
+    reading a lock from WSL, no record that names them is checked."""
+    machine_id = owner.get("machine_id")
+    namespace = owner.get("pid_namespace")
+    if machine_id is None and namespace is None:
+        return True
+    ours = _process_identity()
+    if ours is None or machine_id != ours[0] or not isinstance(namespace, str):
+        return False
+    if namespace == ours[1]:
+        return True
+    if machine_id is None:
+        return False
+    boot_id, slash, _ = namespace.partition("/")
+    return bool(slash and boot_id) and boot_id != ours[1].partition("/")[0]
+
+
+def _with_process_identity(record: dict[str, object]) -> dict[str, object]:
+    identity = _process_identity()
+    if identity is None:
+        return record
+    machine_id, namespace = identity
+    if machine_id is None:
+        return {**record, "pid_namespace": namespace}
+    return {**record, "machine_id": machine_id, "pid_namespace": namespace}
+
+
 def _abandoned(path: Path, timeout: float) -> bool:
     import psutil
 
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if record["host"] != socket.gethostname():
+        if record["host"] != socket.gethostname() or not _same_process_table(record):
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
         try:
             process = psutil.Process(record["pid"])
@@ -163,6 +241,10 @@ def _heartbeat(path: Path, record: str, stop: threading.Event) -> None:
             logging.warning("Could not refresh builder lock %s", path, exc_info=True)
 
 
+# How often a waiting builder checks whether another run released its lock.
+BUILD_LOCK_POLL_SECONDS = 5.0
+
+
 @contextlib.contextmanager
 def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     """Reclaim dead local owners without expiring live local builders.
@@ -176,11 +258,13 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
     path = Path(lock)
     deadline = time.monotonic() + timeout
     record = json.dumps(
-        {
-            "pid": os.getpid(),
-            "created": psutil.Process().create_time(),
-            "host": socket.gethostname(),
-        }
+        _with_process_identity(
+            {
+                "pid": os.getpid(),
+                "created": psutil.Process().create_time(),
+                "host": socket.gethostname(),
+            }
+        )
     )
     while True:
         acquired = False
@@ -210,7 +294,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
             "Waiting for another run to finish building %s...",
             lock.removesuffix(".lock"),
         )
-        time.sleep(min(5, max(0, deadline - time.monotonic())))
+        time.sleep(min(BUILD_LOCK_POLL_SECONDS, max(0, deadline - time.monotonic())))
     stop = threading.Event()
     body_failed = False
     try:
@@ -249,19 +333,28 @@ _HELD: set[bytes] = set()
 
 def _shared_lock_record() -> bytes:
     return json.dumps(
-        {"pid": os.getpid(), "host": socket.gethostname(), "token": uuid.uuid4().hex}
+        _with_process_identity(
+            {
+                "pid": os.getpid(),
+                "host": socket.gethostname(),
+                "token": uuid.uuid4().hex,
+            }
+        )
     ).encode()
 
 
 def _owner_exited(record: bytes) -> bool:
     """Whether the process that wrote ``record`` has provably exited, or is
     this one and no longer holds the lock (its removal failed). An owner on
-    another computer, or whose process ID is in use, keeps its lock until it
-    is released, so a slow save is never overtaken. Raises ValueError,
-    KeyError or TypeError for a record that is not one."""
+    another computer or machine, in another PID namespace, or whose process
+    ID is in use, keeps its lock until it is released, so a slow save is never
+    overtaken. Raises ValueError, KeyError or TypeError for a record that is
+    not one."""
     owner = json.loads(record)
     pid, host = int(owner["pid"]), str(owner["host"])
     if host.casefold() != socket.gethostname().casefold():
+        return False
+    if not _same_process_table(owner):
         return False
     if pid == os.getpid():
         return record not in _HELD
@@ -276,7 +369,56 @@ def _windows_busy(error: OSError) -> bool:
     return sys.platform == "win32" and isinstance(error, PermissionError)
 
 
-def _create_shared_lock(lock: Path, record: bytes) -> bool:
+# Windows has none; there a lock is only ever named by a verified path.
+_NOFOLLOW: int = getattr(os, "O_NOFOLLOW", 0)
+
+
+class _LockFile:
+    """A shared lock file named by its path, or, with ``dir_fd``, by its name
+    inside that open folder without following links, so a renamed or relinked
+    ancestor can't move it. ``path`` names it in messages either way."""
+
+    def __init__(self, path: Path, dir_fd: int | None = None) -> None:
+        if dir_fd is not None and not _NOFOLLOW:
+            raise OSError(errno.ENOTSUP, "Can't open a lock without following links")
+        self.path = path
+        self.dir_fd = dir_fd
+
+    def __str__(self) -> str:
+        return str(self.path)
+
+    def sibling(self, name: str) -> _LockFile:
+        return _LockFile(self.path.with_name(name), self.dir_fd)
+
+    def create(self) -> int:
+        """Open a new lock for writing; FileExistsError if there is one."""
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if self.dir_fd is None:
+            return os.open(self.path, flags, 0o666)
+        return os.open(self.path.name, flags | _NOFOLLOW, 0o666, dir_fd=self.dir_fd)
+
+    def read(self) -> bytes:
+        if self.dir_fd is None:
+            return self.path.read_bytes()
+        fd = os.open(self.path.name, os.O_RDONLY | _NOFOLLOW, dir_fd=self.dir_fd)
+        with os.fdopen(fd, "rb") as stream:
+            return stream.read()
+
+    def mtime(self) -> float:
+        if self.dir_fd is None:
+            return self.path.stat().st_mtime
+        return os.stat(
+            self.path.name, dir_fd=self.dir_fd, follow_symlinks=False
+        ).st_mtime
+
+    def unlink(self) -> None:
+        if self.dir_fd is None:
+            self.path.unlink()
+        else:
+            os.unlink(self.path.name, dir_fd=self.dir_fd)
+
+
+def _create_shared_lock(lock: _LockFile, record: bytes) -> bool:
     """Create ``lock`` holding ``record``; False if another holds it. One this
     leaves behind on failing, this process reclaims."""
     _HELD.add(record)
@@ -289,21 +431,22 @@ def _create_shared_lock(lock: Path, record: bytes) -> bool:
     return created
 
 
-def _publish_shared_lock(lock: Path, record: bytes) -> bool:
+def _publish_shared_lock(lock: _LockFile, record: bytes) -> bool:
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        fd = lock.create()
     except FileExistsError:
         return False
     try:
         os.write(fd, record)
     except BaseException:
         os.close(fd)
-        lock.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            lock.unlink()
         raise
     os.close(fd)
     # A maker that stalled before writing may have lost its empty lock.
     try:
-        return lock.read_bytes() == record
+        return lock.read() == record
     except FileNotFoundError:
         return False
     except OSError as error:
@@ -312,10 +455,10 @@ def _publish_shared_lock(lock: Path, record: bytes) -> bool:
         return False
 
 
-def _remove_shared_lock(lock: Path, record: bytes) -> bool:
+def _remove_shared_lock(lock: _LockFile, record: bytes) -> bool:
     """Delete ``lock`` if it still holds ``record``; False if it is busy."""
     try:
-        if lock.read_bytes() == record:
+        if lock.read() == record:
             lock.unlink()
     except FileNotFoundError:
         pass
@@ -326,7 +469,7 @@ def _remove_shared_lock(lock: Path, record: bytes) -> bool:
     return True
 
 
-def _release_shared_lock(lock: Path, record: bytes) -> None:
+def _release_shared_lock(lock: _LockFile, record: bytes) -> None:
     try:
         for _ in range(100):
             if _remove_shared_lock(lock, record):
@@ -337,10 +480,10 @@ def _release_shared_lock(lock: Path, record: bytes) -> None:
         _HELD.discard(record)
 
 
-def _remove_if_abandoned(lock: Path) -> None:
+def _remove_if_abandoned(lock: _LockFile) -> None:
     try:
-        record = lock.read_bytes()
-        age = time.time() - lock.stat().st_mtime
+        record = lock.read()
+        age = time.time() - lock.mtime()
     except FileNotFoundError:
         return
     except OSError as error:
@@ -355,10 +498,10 @@ def _remove_if_abandoned(lock: Path) -> None:
         logging.info(f"Removed abandoned lock {lock}")
 
 
-def _reclaim_abandoned_shared_lock(lock: Path) -> None:
+def _reclaim_abandoned_shared_lock(lock: _LockFile) -> None:
     # One reclaimer at a time, so none deletes the lock a saver has just made
     # in place of the abandoned one another reclaimer removed.
-    guard = lock.with_name(f"{lock.name}.reclaim")
+    guard = lock.sibling(f"{lock.path.name}.reclaim")
     record = _shared_lock_record()
     try:
         if not _create_shared_lock(guard, record):
@@ -388,7 +531,39 @@ def shared_file_lock(
     Use ``follow_symlinks=False`` to lock an entry that may itself be removed."""
     target = path.resolve() if follow_symlinks else path.parent.resolve() / path.name
     target.parent.mkdir(parents=True, exist_ok=True)
-    lock = target.with_name(f".{target.name}.lock")
+    lock = _LockFile(target.with_name(f".{target.name}.lock"))
+    with _hold_shared_lock(lock, timeout, busy_with):
+        yield target
+
+
+@contextlib.contextmanager
+def shared_file_lock_at(
+    path: Path,
+    timeout: float = 60,
+    *,
+    dir_fd: int | None = None,
+    busy_with: str | None = None,
+) -> Iterator[Callable[[], None]]:
+    """Hold ``.<name>.lock`` beside ``path`` in a folder the caller has
+    verified, as ``shared_file_lock`` does, without resolving the path or
+    creating any folder. With ``dir_fd``, an open descriptor of that folder,
+    the lock is made inside it by name without following links; ``path`` then
+    only names it in messages.
+
+    Yields a check to call just before publishing: it raises WGSExtractError
+    when the lock no longer holds this writer's record, because someone
+    deleted it by hand and another save may since have taken it."""
+    lock = _LockFile(path.with_name(f".{path.name}.lock"), dir_fd)
+    with _hold_shared_lock(lock, timeout, busy_with) as confirm_held:
+        yield confirm_held
+
+
+@contextlib.contextmanager
+def _hold_shared_lock(
+    lock: _LockFile,
+    timeout: float,
+    busy_with: str | None,
+) -> Iterator[Callable[[], None]]:
     deadline = time.monotonic() + timeout
     busy_since: float | None = None
     while True:
@@ -407,9 +582,13 @@ def shared_file_lock(
                 raise
         if time.monotonic() >= deadline:
             if busy_with is not None:
+                # Its owner may be alive, so only a person can clear it.
+                host = _lock_owner_host(lock) or "any computer sharing this folder"
                 raise WGSExtractError(
-                    f"Timed out waiting for {lock}: another run is {busy_with}. "
-                    "Try again after it finishes."
+                    f"Timed out waiting for {lock}: a WGS Extract run on {host} "
+                    f"is {busy_with}. Try again after it finishes. If no other "
+                    f"WGS Extract run on {host} is {busy_with}, delete {lock} "
+                    "and try again."
                 )
             raise WGSExtractError(
                 f"Timed out waiting for {lock}: another WGS Extract command or "
@@ -417,7 +596,29 @@ def shared_file_lock(
                 "and try again."
             )
         time.sleep(0.02)
+
+    def confirm_held() -> None:
+        try:
+            current = lock.read()
+        except FileNotFoundError:
+            current = b""
+        if current != record:
+            raise WGSExtractError(
+                f"Lost the lock {lock} before saving: it was deleted while this "
+                "run held it, so another run may be saving the same file. "
+                "Nothing was saved; try again."
+            )
+
     try:
-        yield target
+        yield confirm_held
     finally:
         _release_shared_lock(lock, record)
+
+
+def _lock_owner_host(lock: _LockFile) -> str | None:
+    """The computer named in ``lock``, or None when it can't be read."""
+    try:
+        host = json.loads(lock.read())["host"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return host if isinstance(host, str) and host else None

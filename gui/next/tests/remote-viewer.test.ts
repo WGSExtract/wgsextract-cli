@@ -20,7 +20,7 @@ function installFetchStub(
   const previousWindow = globalThis.window;
   Object.defineProperty(globalThis, "location", {
     configurable: true,
-    value: new URL("http://127.0.0.1:8787/next/#viewer"),
+    value: new URL("http://127.0.0.1:8787/next/viewer"),
   });
   Object.defineProperty(globalThis, "window", {
     configurable: true,

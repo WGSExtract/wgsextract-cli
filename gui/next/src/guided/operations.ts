@@ -1,6 +1,8 @@
+import { jobHref } from "../jobs/format.ts";
 import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 
-export type Parameters = Record<string, string | number | boolean>;
+export type { Params as Parameters } from "../tools/schema.ts";
+import type { InputSchema, Params as Parameters } from "../tools/schema.ts";
 
 export function guidedRoute(route: string): { personId?: string } | undefined {
   const [task, personId, extra] = route.split("/");
@@ -9,7 +11,14 @@ export function guidedRoute(route: string): { personId?: string } | undefined {
 }
 
 export function localPath(value: string) {
-  return /^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(value.trim());
+  return localPathProblem(value) === undefined;
+}
+
+export function localPathProblem(value: string): "notLocal" | "parentComponent" | undefined {
+  const path = value.trim();
+  if (!/^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(path)) return "notLocal";
+  // Collapsing a parent component could select a different file through a symlink.
+  if (path.split(path.startsWith("/") ? "/" : /[/\\]/).includes("..")) return "parentComponent";
 }
 
 function headers(): Record<string, string> {
@@ -49,17 +58,20 @@ export async function readJobLog(id: string, signal: AbortSignal) {
   return (await fetchResponse(`/v1/jobs/${encodeURIComponent(id)}/log?tail=50`, { signal })).text();
 }
 
-export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
-  if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return false;
+export async function operationSchema(op: string, signal: AbortSignal): Promise<InputSchema | undefined> {
+  if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return;
   try {
-    const value = (await request(`/v1/ops/${op}`, { signal })) as
-      { op?: string; params?: { properties?: unknown } } | undefined;
-    if (value?.op === op && value.params?.properties) return true;
+    const value = (await request(`/v1/ops/${op}`, { signal })) as { op?: string; params?: InputSchema } | undefined;
+    if (value?.op === op && value.params?.properties) return value.params;
     throw new Error("Missing operation schema");
   } catch (error) {
-    if (error instanceof RequestError && error.status === 404) return false;
+    if (error instanceof RequestError && error.status === 404) return;
     throw error;
   }
+}
+
+export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
+  return Boolean(await operationSchema(op, signal));
 }
 
 export async function startOperation(
@@ -80,4 +92,4 @@ export async function startOperation(
   return value.id;
 }
 
-export const jobLink = (id: string) => `#jobs/${encodeURIComponent(id)}`;
+export const jobLink = (id: string) => jobHref(id);

@@ -25,7 +25,7 @@ packaging/windows/recipes/**/*.patch -text -whitespace
 native/clair3/patches/*.patch -text -whitespace
 
 # Bundled catalogs are pinned by SHA-256 (provenance.json).
-src/wgsextract_cli/commands/genotyping/str_catalog/* text eol=lf
+src/wgsextract_cli/commands/health/str_catalog/* text eol=lf
 src/wgsextract_cli/assets/methylation/hg38-imprinted-dmrs-v1.bed text eol=lf
 
 # Fully generated outputs of scripts/regen.py use LF.
@@ -44,3 +44,6 @@ src/wgsextract_cli/assets/schemas/wgsextract.report.1.schema.json text eol=lf me
 src/wgsextract_cli/assets/schemas/wgsextract.server.responses.1.schema.json text eol=lf merge=generated
 gui/app/shared/generated/result-records.ts text eol=lf merge=generated
 gui/app/shared/generated/report-records.ts text eol=lf merge=generated
+
+# Flat locale tables merge by key when the local driver is installed by just setup.
+gui/resources/BuiltinStrings/strings.*.toml merge=builtin-strings

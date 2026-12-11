@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from wgsextract_cli.commands.genotyping import common
+from wgsextract_cli.commands.health import common
 
 
 def test_outside_calls_are_utf8_and_an_empty_call_removes_a_stale_file(

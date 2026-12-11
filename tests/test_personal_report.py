@@ -16,6 +16,7 @@ import sys as sys
 from contextlib import redirect_stdout as redirect_stdout
 from dataclasses import dataclass as dataclass
 from dataclasses import field as field
+from functools import cache as cache
 from html.parser import HTMLParser as HTMLParser
 from pathlib import Path as Path
 from typing import Any as Any
@@ -175,7 +176,7 @@ def sample(tmp_path: Path) -> Path:
     _manifest(
         folder,
         "haplogrep",
-        "lineage mt-haplogroup",
+        "lineage mt",
         inputs=((cram, "input"),),
         outputs=((haplogrep, "haplogroup_report"),),
         metrics={"haplogroup": "H1a", "haplogroup_quality": 0.95},
@@ -248,7 +249,7 @@ def sample(tmp_path: Path) -> Path:
     _manifest(
         folder,
         "HG002_cyp2d6",
-        "typing cyp2d6",
+        "health cyp2d6",
         inputs=((cram, "input"),),
         outputs=((calls, "cyp2d6_calls"),),
         metrics={
@@ -293,21 +294,21 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
         "wgsextract info --detailed -i HG002.cram",
         "wgsextract qc contamination -i HG002.cram",  # #616
     ]
-    assert hints["lineage"] == ["wgsextract lineage y-haplogroup -i HG002.cram"]
+    assert hints["lineage"] == ["wgsextract lineage y -i HG002.cram"]
     assert hints["pharmacogenomics"] == [
-        "wgsextract vcf pharmcat --vcf-input HG002.vcf.gz",
-        "wgsextract typing hla -i HG002.cram",
+        "wgsextract health pgx --vcf-input HG002.vcf.gz",
+        "wgsextract health hla -i HG002.cram",
     ]
-    assert hints["carrier_screening"] == ["wgsextract typing smn -i HG002.cram"]
-    assert hints["repeat_expansions"] == ["wgsextract typing str -i HG002.cram"]
+    assert hints["carrier_screening"] == ["wgsextract health smn -i HG002.cram"]
+    assert hints["repeat_expansions"] == ["wgsextract health repeats -i HG002.cram"]
     assert hints["microarray"] == ["wgsextract microarray -i HG002.cram"]
     assert hints["clinvar"] == []
     assert hints["exon_callability"] == [  # #1177
         "wgsextract vcf snp -i HG002.cram --reference-evidence gvcf",
-        "wgsextract vcf callability --vcf-input HG002.vcf.gz",
+        "wgsextract health callability --vcf-input HG002.vcf.gz",
     ]
     assert hints["mitochondrial"] == [  # #1175
-        "wgsextract lineage mt-haplogroup -i HG002.cram --contamination"
+        "wgsextract lineage mt -i HG002.cram --contamination"
     ]
     assert hints["structural_variants"] == [  # #618
         "wgsextract vcf sv -i HG002.cram, then "
@@ -414,8 +415,26 @@ def _bgzipped_vcf(path: Path, info: str, rows: list[str]) -> str:
 MUTYH_CALLS = ((45329439, "T", "A"), (45330515, "C", "A"))
 
 
+@cache
+def _report_validator() -> Any:
+    schema = pr.load_schema()
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
+
+
+def _validate_report(document: Any) -> None:
+    _report_validator().validate(document)
+
+
 def _phased_mutyh_report(
-    tmp_path: Path, calls: list[str], calls_from: str = "table"
+    tmp_path: Path,
+    calls: list[str],
+    calls_from: str = "table",
+    *,
+    reference: Path | None = None,
+    clinvar_file: str | None = None,
+    cached_run: tuple[str, Path] | None = None,
 ) -> tuple[dict, str]:
     """Run vcf clinvar and report (CLI) on a one-sample GRCh38 VCF of MUTYH
     calls, each "POS REF ALT FORMAT VALUES" (DP30, GQ99, AD15,15 added),
@@ -423,40 +442,64 @@ def _phased_mutyh_report(
     the HTML page's text. With ``calls_from`` "manifest" the report reads the
     run's manifest findings (its confidence table gone), "truncated" too but
     as if the manifest listed only some."""
-    header = "".join(
-        f"##FORMAT=<ID={tag},Number={number},Type={kind},Description=\"{tag}\">\n"
-        for tag, number, kind in (("GT", 1, "String"), ("PS", 1, "Integer"),
-                                  ("DP", 1, "Integer"), ("GQ", 1, "Integer"),
-                                  ("AD", "R", "Integer"))
-    )  # fmt: skip
-    rows = []
-    for call in calls:
-        pos, ref, alt, keys, values = call.split()
-        ad = ",".join(["15"] * (alt.count(",") + 2))
-        rows.append(
-            f"{pos} . {ref} {alt} 50 PASS . {keys}:DP:GQ:AD {values}:30:99:{ad}"
-        )
-    vcf = _vcf_on_1(tmp_path / "HG002.vcf.gz", header, rows)
-    info = "".join(
-        f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
-        for tag in ("CLNSIG", "CLNDN", "GENEINFO")
-    )
-    known = {
-        (c.split()[0], c.split()[1], a) for c in calls for a in c.split()[2].split(",")
-    }
-    clinvar = _vcf_on_1(
-        tmp_path / "clinvar.vcf.gz",
-        info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
-        [f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
-         for i, (pos, ref, alt) in enumerate(sorted(known))],
-    )  # fmt: skip
     results, out = tmp_path / "clinvar", tmp_path / "report"
-    from tests.htslib_helpers import reference_for_vcf
+    if cached_run is not None:
+        src_vcf, src_results = cached_run
+        dest_vcf = tmp_path / Path(src_vcf).name
+        shutil.copyfile(src_vcf, dest_vcf)
+        shutil.copyfile(f"{src_vcf}.tbi", f"{dest_vcf}.tbi")
+        vcf = str(dest_vcf)
+        shutil.copytree(src_results, results)
+        for manifest in results.glob("manifests/*.manifest.json"):
+            text = manifest.read_text(encoding="utf-8")
+            text = text.replace(
+                json.dumps(str(src_results))[1:-1],
+                json.dumps(str(results))[1:-1],
+            ).replace(
+                json.dumps(str(src_vcf))[1:-1],
+                json.dumps(str(dest_vcf))[1:-1],
+            )
+            manifest.write_text(text, encoding="utf-8")
+    else:
+        header = "".join(
+            f"##FORMAT=<ID={tag},Number={number},Type={kind},Description=\"{tag}\">\n"
+            for tag, number, kind in (("GT", 1, "String"), ("PS", 1, "Integer"),
+                                      ("DP", 1, "Integer"), ("GQ", 1, "Integer"),
+                                      ("AD", "R", "Integer"))
+        )  # fmt: skip
+        rows = []
+        for call in calls:
+            pos, ref, alt, keys, values = call.split()
+            ad = ",".join(["15"] * (alt.count(",") + 2))
+            rows.append(
+                f"{pos} . {ref} {alt} 50 PASS . {keys}:DP:GQ:AD {values}:30:99:{ad}"
+            )
+        vcf = _vcf_on_1(tmp_path / "HG002.vcf.gz", header, rows)
+        if clinvar_file is None:
+            info = "".join(
+                f'##INFO=<ID={tag},Number=.,Type=String,Description="{tag}">\n'
+                for tag in ("CLNSIG", "CLNDN", "GENEINFO")
+            )
+            known = {
+                (c.split()[0], c.split()[1], a)
+                for c in calls
+                for a in c.split()[2].split(",")
+            }
+            clinvar = _vcf_on_1(
+                tmp_path / "clinvar.vcf.gz",
+                info + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n',
+                [f"{pos} {i} {ref} {alt} . . CLNSIG=Pathogenic;CLNDN=MAP;GENEINFO=MUTYH:4595 GT 0/1"
+                 for i, (pos, ref, alt) in enumerate(sorted(known))],
+            )  # fmt: skip
+        else:
+            clinvar = clinvar_file
+        if reference is None:
+            from tests.htslib_helpers import reference_for_vcf
 
-    reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
-    code, log = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
-                     "--outdir", str(results), "--ref", str(reference))  # fmt: skip
-    assert code == 0, log
+            reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
+        code, log = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                         "--outdir", str(results), "--ref", str(reference))  # fmt: skip
+        assert code == 0, log
     if calls_from != "table":
         (manifest,) = results.glob("manifests/clinvar_pathogenic*.manifest.json")
         document = json.loads(manifest.read_text(encoding="utf-8"))
@@ -472,7 +515,7 @@ def _phased_mutyh_report(
     assert code == 0, log
     (document,) = out.glob("*_personal_report.json")
     report = json.loads(document.read_text(encoding="utf-8"))
-    jsonschema.validate(report, pr.load_schema())
+    _validate_report(report)
     (mutyh,) = report["sections"]["clinvar"]["genes"]
     page = _Page()
     page.feed(next(out.glob("*_personal_report.html")).read_text(encoding="utf-8"))
@@ -547,7 +590,7 @@ def _two_people(folder: Path) -> Path:
         _manifest(
             folder,
             f"{person}_haplogrep",
-            "lineage mt-haplogroup",
+            "lineage mt",
             inputs=((cram, "input"),),
             outputs=((_touch(folder / f"{person}_mt.txt"), "haplogroup_report"),),
             metrics={"haplogroup": haplogroup, "haplogroup_quality": 0.95},
@@ -571,7 +614,7 @@ def _acmg_run(
     mutyh_info: str = "",
     hom_ref_samples: frozenset[str] = frozenset(),
 ) -> Path:
-    """A `vcf acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
+    """A `health acmg` run (issue 629) on the sample's VEP VCF: a carried LP in
     MUTYH and P elsewhere, a carried VUS, and an LP the sample doesn't carry.
     ``hom_ref_samples`` do not carry the listed alleles. ``mutyh_info`` is
     added to the MUTYH LP's INFO. Returns the classified VCF."""
@@ -630,7 +673,7 @@ def _acmg_run(
     _manifest(
         folder,
         "acmg",
-        "vcf acmg",
+        "health acmg",
         inputs=((folder / "HG002.vcf.gz", "input"),),
         outputs=((vcf, "annotated_vcf"), (summary, "acmg_summary")),
     )

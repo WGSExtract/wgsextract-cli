@@ -1,6 +1,7 @@
 """Exercise gnomAD v4.1 setup and annotation against local VCFs (#1419)."""
 
 import gzip
+import os
 import subprocess
 from pathlib import Path
 
@@ -336,3 +337,66 @@ def test_1419_gnomad_query_launch_failure_reaps_normalizer(tmp_path, monkeypatch
         assert not server.get_paths
     assert launched and all(process.poll() is not None for process in launched)
     assert not list(tmp_path.rglob("*.partial"))
+
+
+def test_2194_gnomad_v4_refuses_symlinked_contig_part_and_partial(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    allowed = tmp_path / "allowed"
+    library = allowed / "reference"
+    outside = tmp_path / "outside"
+    outside.mkdir(parents=True)
+    parts_dir = gnomad_af.gnomad_v4_parts_dir(library)
+    parts_dir.mkdir(parents=True)
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"do-not-touch")
+
+    monkeypatch.setattr(gnomad_af, "GNOMAD_V4_CONTIGS", ["chr1"])
+    partial = parts_dir / "chr1.tsv.gz.partial"
+    partial.symlink_to(secret)
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(WGSExtractError, match="symbolic link"):
+            gnomad_af.build_gnomad_af(str(library), download=True)
+        with pytest.raises(WGSExtractError, match="symbolic link"):
+            gnomad_af._stream_gnomad_contig(
+                "https://example.invalid/chr1.vcf.bgz",
+                str(parts_dir / "chr1.tsv.gz"),
+                None,
+                lambda _n: None,
+                use_mirrors=False,
+            )
+    assert secret.read_bytes() == b"do-not-touch"
+    partial.unlink()
+
+    # Completed contig parts that are symlinks are also refused before concatenation.
+    in_scope_part = library / "real_part.tsv.gz"
+    in_scope_part.write_bytes(b"fake-bgzf")
+    completed = parts_dir / "chr1.tsv.gz"
+    completed.symlink_to(in_scope_part)
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(WGSExtractError, match="symbolic link"):
+            gnomad_af.build_gnomad_af(str(library), download=True)
+        with pytest.raises(WGSExtractError, match="symbolic link"):
+            gnomad_af._open_part_nofollow(completed, write=False)
+
+
+def test_2364_gnomad_partial_with_another_hard_link_is_not_truncated(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    outside = tmp_path_factory.mktemp("outside") / "secret.txt"
+    outside.write_bytes(b"do-not-touch")
+    partial = tmp_path / "chr1.tsv.gz.partial"
+    try:
+        os.link(outside, partial)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(WGSExtractError, match="hard link"):
+        gnomad_af._open_part_nofollow(partial, write=True)
+
+    assert outside.read_bytes() == b"do-not-touch"

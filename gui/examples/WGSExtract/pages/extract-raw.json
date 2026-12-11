@@ -335,6 +335,105 @@
           }
         }
       ]
+    },
+    {
+      "id": "dfasta-phase",
+      "title": "sections.cli.dfasta-phase.title",
+      "subtitle": "sections.cli.dfasta-phase.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "advancedOnly": true,
+      "controls": [
+        {
+          "id": "dfna_phase_child",
+          "label": "controls.cli.dfna_phase_child.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfna_phase_child.tooltip"
+        },
+        {
+          "id": "dfna_phase_mother",
+          "label": "controls.cli.dfna_phase_mother.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfna_phase_mother.tooltip"
+        },
+        {
+          "id": "dfna_phase_father",
+          "label": "controls.cli.dfna_phase_father.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.dfna_phase_father.tooltip"
+        },
+        {
+          "id": "dfna_phase_unphased",
+          "label": "controls.cli.dfna_phase_unphased.label",
+          "kind": "dropdown",
+          "value": "iupac",
+          "tooltip": "controls.cli.dfna_phase_unphased.tooltip",
+          "options": [
+            {
+              "id": "iupac",
+              "title": "options.cli.dfna_phase_unphased.iupac.title",
+              "selected": true
+            },
+            {
+              "id": "n",
+              "title": "options.cli.dfna_phase_unphased.n.title"
+            }
+          ]
+        },
+        {
+          "id": "dfna_phase_region",
+          "label": "controls.cli.dfna_phase_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_phase_region.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "raw-phase",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.raw-phase.title",
+          "tooltip": "actions.cli.raw-phase.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "phase",
+              "--input",
+              "{{dfna_phase_child}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mother",
+                "{{dfna_phase_mother}}"
+              ],
+              [
+                "--father",
+                "{{dfna_phase_father}}"
+              ],
+              [
+                "--unphased",
+                "{{dfna_phase_unphased}}"
+              ],
+              [
+                "--region",
+                "{{dfna_phase_region}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
     }
   ]
 }

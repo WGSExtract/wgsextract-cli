@@ -35,14 +35,23 @@ export async function readJSONBody(request: IncomingMessage, maxBodyBytes: numbe
 }
 
 /** Serves index.html, embedding the API token only when the page itself has to bootstrap it. */
-export async function serveIndex(filePath: string, apiToken: string | undefined, response: ServerResponse, headOnly: boolean, devReloadId?: string) {
+export async function serveIndex(
+    filePath: string,
+    apiToken: string | undefined,
+    response: ServerResponse,
+    headOnly: boolean,
+    devReloadId?: string,
+    remoteAccess = false,
+) {
     const template = await readFile(filePath, "utf8");
     if (!template.includes(apiTokenMetaPlaceholder)) {
         throw new Error(`${filePath} is missing the API token placeholder.`);
     }
-    const tokenMeta = `<meta name="gfc-api-token" content="${apiToken ?? ""}">`;
-    const devReloadMeta = devReloadId ? `<meta name="gfc-dev-reload" content="${devReloadId}">` : "";
-    const html = template.replace(apiTokenMetaPlaceholder, `${tokenMeta}${devReloadMeta}`);
+    // Never embed the desktop API token on a remote-access page.
+    const tokenMeta = `<meta name="gfc-api-token" content="${remoteAccess ? "" : (apiToken ?? "")}">`;
+    const devReloadMeta = !remoteAccess && devReloadId ? `<meta name="gfc-dev-reload" content="${devReloadId}">` : "";
+    const remoteMeta = remoteAccess ? '<meta name="wgse-remote-access" content="1">' : "";
+    const html = template.replace(apiTokenMetaPlaceholder, `${tokenMeta}${devReloadMeta}${remoteMeta}`);
     response.writeHead(200, {
         "content-type": "text/html; charset=utf-8",
         "content-length": Buffer.byteLength(html),

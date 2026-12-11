@@ -19,13 +19,29 @@ from typing import NamedTuple
 
 import pytest
 
+from tests.fakes.in_process_cli import (
+    install_spawn_hooks,
+    run_cli_in_process,
+    spawn_hooks_context,
+)
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
 from tests.http_server import serving
+from tests.tool_version_cache import install_tool_version_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.alignment import splice as alignment_splice
 from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.chunked_alignment import ChunkPlan, chunked_disk
 from wgsextract_cli.core.resource_estimates import GIB
+from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _cache_minimap2_indexes(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(monkeypatch, cache_minimap2_index=True)
+
 
 COMP = str.maketrans("ACGT", "TGCA")
 MODS = "MM:Z:C+m?,0,1;\tML:B:C,250,10"
@@ -94,10 +110,9 @@ def ont(tmp_path_factory):
         *(f"@SQ\tSN:{n}\tLN:{length}" for n, length in CONTIGS.items()),
         "@RG\tID:r\tPL:ONT\tSM:HG002",
     ]
+    # sam_to_bam supplies the BAI needed by region reads and _serving().
     bam = sam_to_bam([*header, *(r[2] for r in records), *unmapped], root / "x.bam")
-    run_command(["samtools", "index", bam])
-    # Small slices, so that a CRAM's index splits its contigs, and slices
-    # spanning two contigs, as for a whole genome's small contigs.
+    # Small CRAM slices split contigs in the index and can span two contigs.
     cram = str(root / "x.cram")
     run_command(["samtools", "view", "-C", "-T", ref,
                  "--output-fmt-option", "seqs_per_slice=20",
@@ -113,9 +128,15 @@ def _chunk_size(source):
     return str(os.path.getsize(source) // 8)
 
 
+def _two_chunks(source):
+    """A chunk size splitting ``source`` into two or three chunks (still
+    multi-chunk, fewer subprocess rounds where exact 8-chunk counts aren't needed)."""
+    return str(os.path.getsize(source) // 2)
+
+
 def _realign(source, ref, out, *extra):
     run_wgsextract(
-        "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
+        "reads", "realign", "--input", str(source), "--ref", str(ref), "--outdir", str(out),
         "--platform", "ont", "--threads", "2", "--memory", "256M",
         "--no-preflight", *extra,
     )  # fmt: skip
@@ -132,23 +153,45 @@ def _records(path, ref):
     return header, _view("view", "-T", ref, path)
 
 
+@pytest.fixture(scope="module")
+def whole_realign(ont, tmp_path_factory):
+    """One-pass baselines for BAM (from BAM) and CRAM (from CRAM) outputs."""
+    root = tmp_path_factory.mktemp("whole-realign")
+    baselines = {}
+    with (
+        pytest.MonkeyPatch.context() as mp,
+        spawn_hooks_context(cache_minimap2_index=True),
+    ):
+        install_tool_version_cache(mp)
+        for source, output in (("bam", "BAM"), ("cram", "CRAM")):
+            ext = output.lower()
+            out = root / ext
+            _realign(
+                ont[source], ont["ref"], out, "--format", output, "--chunk-size", "0"
+            )
+            aligned = str(out / f"x_aligned.{ext}")
+            baselines[output] = (
+                _records(aligned, ont["ref"]),
+                _view("idxstats", aligned),
+            )
+    return baselines
+
+
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("source", ["bam", "cram"])
 @pytest.mark.parametrize("output", ["BAM", "CRAM"])
 def test_chunked_realign_writes_the_records_of_a_single_pass(
-    tmp_path, ont, source, output
+    tmp_path, ont, whole_realign, source, output
 ):
     ref = ont["ref"]
     ext = output.lower()
-    _realign(ont[source], ref, tmp_path / "whole", "--format", output,
-             "--chunk-size", "0")  # fmt: skip
     _realign(ont[source], ref, tmp_path / "chunked", "--format", output,
              "--chunk-size", _chunk_size(ont[source]))  # fmt: skip
 
-    whole = str(tmp_path / "whole" / f"x_aligned.{ext}")
     chunked = str(tmp_path / "chunked" / f"x_aligned.{ext}")
+    expected_records, expected_idxstats = whole_realign[output]
     header, records = _records(chunked, ref)
-    assert (header, records) == _records(whole, ref)
+    assert (header, records) == expected_records
     lines = records.splitlines()
     primary = [r for r in lines if not int(r.split("\t")[1]) & 0x900]
     # Each read once, the chimera's supplementary record, modification tags.
@@ -158,41 +201,49 @@ def test_chunked_realign_writes_the_records_of_a_single_pass(
     _view("quickcheck", chunked)
     index = chunked + (".crai" if output == "CRAM" else ".bai")
     assert os.path.isfile(index)
-    assert _view("idxstats", chunked) == _view("idxstats", whole)
+    assert _view("idxstats", chunked) == expected_idxstats
     assert not (tmp_path / "chunked" / f"x_aligned.{ext}.chunks").exists()
+
+
+def _cram_records(path, ref):
+    lines = _view("view", "-T", ref, str(path)).splitlines()
+    rows = (line.split("\t") for line in lines)
+    return [(*row[:11], tuple(sorted(row[11:]))) for row in rows]
+
+
+@pytest.fixture(scope="module")
+def default_chunked_cram(ont, tmp_path_factory):
+    root, source = tmp_path_factory.mktemp("default-chunked-cram"), ont["bam"]
+    with (
+        pytest.MonkeyPatch.context() as mp,
+        spawn_hooks_context(cache_minimap2_index=True),
+    ):
+        install_tool_version_cache(mp)
+        _realign(source, ont["ref"], root, "--format", "CRAM",
+                 "--chunk-size", _two_chunks(source))  # fmt: skip
+    output = root / "x_aligned.cram"
+    return _cram_records(output, ont["ref"]), output.stat().st_size
 
 
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("profile", ["archive", "calling", "fast"])
 def test_691_chunked_profiles_keep_supplementary_sequence_qualities_and_modifications(
-    tmp_path, ont, profile
+    tmp_path, ont, default_chunked_cram, profile
 ):
     ref, source = ont["ref"], ont["bam"]
-    _realign(source, ref, tmp_path / "default", "--format", "CRAM",
-             "--chunk-size", _chunk_size(source))  # fmt: skip
     _realign(source, ref, tmp_path / profile, "--output-profile", profile,
-             "--chunk-size", _chunk_size(source))  # fmt: skip
+             "--chunk-size", _two_chunks(source))  # fmt: skip
     output = tmp_path / profile / "x_aligned.cram"
     assert cram_version(str(output)) == (3, 0 if profile == "calling" else 1)
-
-    def records(path):
-        return [
-            (*fields[:11], tuple(sorted(fields[11:])))
-            for line in _view("view", "-T", ref, str(path)).splitlines()
-            if (fields := line.split("\t"))
-        ]
-
-    actual = records(output)
-    assert actual == records(tmp_path / "default" / "x_aligned.cram")
+    expected, default_size = default_chunked_cram
+    actual = _cram_records(output, ref)
+    assert actual == expected
     supplementary = [r for r in actual if int(r[1]) & 0x800]
     assert supplementary and all(len(r[9]) == len(r[10]) == 4000 for r in supplementary)
     assert all(any(tag.startswith("MM:Z:") for tag in r[11]) for r in supplementary)
     _view("quickcheck", str(output))
     if profile == "archive":
-        assert (
-            output.stat().st_size
-            < (tmp_path / "default" / "x_aligned.cram").stat().st_size
-        )
+        assert output.stat().st_size < default_size
 
 
 def _lines(ont, region):
@@ -234,7 +285,7 @@ def test_a_cram_out_of_order_despite_its_header_loses_no_reads(
 
 
 @needs_tools("samtools", "minimap2")
-def test_a_plain_text_crai_plans_chunks(tmp_path, ont):
+def test_a_plain_text_crai_plans_chunks(tmp_path, ont, whole_realign):
     """#578 review: a .crai may be uncompressed; planning read it as gzip
     and the default chunked realign failed."""
     cram = tmp_path / "x.cram"
@@ -243,9 +294,9 @@ def test_a_plain_text_crai_plans_chunks(tmp_path, ont):
         (tmp_path / "x.cram.crai").write_bytes(handle.read())
     size = _chunk_size(str(cram))
     _realign(cram, ont["ref"], tmp_path / "chunked", "--chunk-size", size)
-    _realign(cram, ont["ref"], tmp_path / "whole", "--chunk-size", "0")
-    assert _records(str(tmp_path / "chunked/x_aligned.bam"), ont["ref"]) == _records(
-        str(tmp_path / "whole/x_aligned.bam"), ont["ref"]
+    assert (
+        _records(str(tmp_path / "chunked/x_aligned.bam"), ont["ref"])
+        == whole_realign["BAM"][0]
     )
 
 
@@ -264,7 +315,7 @@ def test_a_cram_with_unplaced_reads_in_several_containers_keeps_them_all(
                  "--output-fmt-option", f"multi_seq_per_slice={multi_ref}",
                  "-o", cram, ont["bam"]])  # fmt: skip
     run_command(["samtools", "index", cram])
-    _realign(cram, ref, tmp_path / "out", "--chunk-size", _chunk_size(cram))
+    _realign(cram, ref, tmp_path / "out", "--chunk-size", _two_chunks(cram))
 
     aligned = str(tmp_path / "out" / "x_aligned.bam")
     for flags in (["-F", "0x900"], ["-f", "4"]):
@@ -299,12 +350,14 @@ def test_an_index_missing_unplaced_containers_fails_before_aligning(
 
 
 @needs_tools("samtools", "minimap2")
-def test_a_realign_journalled_before_the_unplaced_fix_reruns(tmp_path, ont, caplog):
+def test_a_realign_journalled_before_the_unplaced_fix_reruns(
+    tmp_path, ont, clean_chunked_resume, caplog
+):
     """#655 review: a CRAM realigned before the fix may lack unplaced reads;
     its journal must not let a rerun skip the alignment."""
     ref, out = ont["ref"], tmp_path / "out"
+    shutil.copytree(clean_chunked_resume[3], out)
     argv = ("--chunk-size", _chunk_size(ont["cram"]))
-    _realign(ont["cram"], ref, out, *argv)
     journal = out / "x_aligned.bam.steps.json"
     steps = json.loads(journal.read_text(encoding="utf-8"))
     # As the release before the fix wrote it: version 1, keyed with it.
@@ -342,7 +395,7 @@ def test_a_read_only_reference_without_fai_aligns_in_chunks(tmp_path, ont):
     library.chmod(0o555)
     try:
         _realign(ont["bam"], ref, tmp_path / "out",
-                 "--chunk-size", _chunk_size(ont["bam"]))  # fmt: skip
+                 "--chunk-size", _two_chunks(ont["bam"]))  # fmt: skip
     finally:
         library.chmod(0o755)
     assert sorted(p.name for p in library.iterdir()) == ["ref.fa"]
@@ -402,7 +455,7 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         (tmp_path / "die").write_text("", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     with subprocess.Popen(
-        [sys.executable, "-m", "wgsextract_cli.main", "realign", *argv],
+        [sys.executable, "-m", "wgsextract_cli.main", "reads", "realign", *argv],
         env=env,
         cwd=cwd,
         stdout=subprocess.PIPE,
@@ -413,6 +466,71 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
         (tmp_path / "run.pid").write_text(str(run.pid), encoding="utf-8")
         stdout, stderr = run.communicate()
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
+
+
+_LOGGED_TOOLS = frozenset({"samtools", "minimap2", "sambamba"})
+
+
+def _realign_in_process(argv, *, cwd=None):
+    """Run ``reads realign`` in-process, recording tool spawns and stderr."""
+    calls: list[str] = []
+
+    def record_spawn(cmd: list[str]) -> None:
+        if cmd:
+            tool = Path(cmd[0]).name
+            if tool in _LOGGED_TOOLS:
+                calls.append(f"{tool} {' '.join(cmd[1:])}")
+
+    with (
+        pytest.MonkeyPatch.context() as mp,
+        spawn_hooks_context(cache_minimap2_index=True, on_spawn=record_spawn),
+    ):
+        install_tool_version_cache(mp)
+        completed = run_cli_in_process(
+            ["reads", "realign", *argv],
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    return (
+        subprocess.CompletedProcess(
+            completed.args,
+            completed.returncode or 0,
+            str(completed._stdout_data or ""),
+            str(completed._stderr_data or ""),
+        ),
+        calls,
+    )
+
+
+def _chunked_argv(ont, out):
+    return ["--input", ont["cram"], "--ref", ont["ref"], "--outdir", str(out),
+            "--platform", "ont", "--threads", "2", "--memory", "256M",
+            "--chunk-size", _chunk_size(ont["cram"])]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def clean_chunked_resume(ont, tmp_path_factory):
+    root = tmp_path_factory.mktemp("clean-chunked-resume")
+    clean, calls = _realign_in_process(_chunked_argv(ont, root) + ["--no-preflight"])
+    assert clean.returncode == 0, clean.stderr
+    bam = str(root / "x_aligned.bam")
+    return _records(bam, ont["ref"]), _view("idxstats", bam), calls, root
+
+
+@pytest.fixture(scope="module")
+def killed_chunked_states(ont, tmp_path_factory):
+    """Build reusable killed chunked-realign snapshots once per kill point."""
+    if platform.system() == "Windows":
+        return {}
+    states: dict[tuple[str, int], Path] = {}
+    for die, after in ((MAPPING, 3), (GROUP_SORT, 2)):
+        root = tmp_path_factory.mktemp(f"killed-{after}")
+        out = root / "out"
+        _kill_chunked_run(root, ont, out, die, after)
+        states[(die, after)] = out
+    return states
 
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
@@ -430,60 +548,46 @@ def _realign_cli(tmp_path, shims, argv, die, cwd=None):
     ids=["mid-chunk", "mid-assembly", "mid-index"],
 )
 def test_a_killed_chunked_realign_resumes_with_identical_output(
-    tmp_path, ont, die, after
+    tmp_path, ont, clean_chunked_resume, killed_chunked_states, die, after
 ):
     """#431: a whole-genome ONT realign runs for days, and a run killed in
     its last day started over. Now it resumes at its first unfinished chunk
     or output group, and writes the same alignment."""
-    ref = ont["ref"]
-    shims, log = _dying_tools(tmp_path, die, after)
-
-    def realign_to(out, die=False):
-        log.write_text("", encoding="utf-8")
-        argv = ["--input", ont["cram"], "--ref", ref, "--outdir", str(out),
-                "--platform", "ont", "--threads", "2", "--memory", "256M",
-                "--chunk-size", _chunk_size(ont["cram"]), "--no-preflight"]  # fmt: skip
-        run = _realign_cli(tmp_path, shims, argv, die)
-        return run, log.read_text(encoding="utf-8").splitlines()
-
-    clean, clean_calls = realign_to(tmp_path / "clean")
-    assert clean.returncode == 0, clean.stderr
+    records, idxstats, clean_calls, _ = clean_chunked_resume
     out = tmp_path / "out"
-    killed, _ = realign_to(out, die=True)
-    assert killed.returncode != 0
+    argv = [*_chunked_argv(ont, out), "--no-preflight"]
+    if (die, after) in killed_chunked_states:
+        shutil.copytree(killed_chunked_states[(die, after)], out)
+    else:
+        shims, _ = _dying_tools(tmp_path, die, after)
+        killed = _realign_cli(tmp_path, shims, argv, True)
+        assert killed.returncode != 0
     workdir = out / "x_aligned.bam.chunks"
     assembly = workdir / "assembly.bam"
     if assembly.is_file() and die != INDEXING:
         with open(assembly, "ab") as handle:
             handle.write(os.urandom(5000))
 
-    resumed, calls = realign_to(out)
+    resumed, calls = _realign_in_process(argv)
     assert resumed.returncode == 0, resumed.stderr
     assert "Running step align: an earlier run was interrupted" in resumed.stderr
     assert "Resuming the chunked alignment" in resumed.stderr
     # Only the unfinished work runs again; the aligner's index is kept.
     assert not [c for c in calls if " -d " in c and c.startswith("minimap2")]
     redone = [c for c in calls if re.search(die, c)]
-    assert len(redone) == len([c for c in clean_calls if re.search(die, c)]) - (
-        after - 1
-    )
+    matching = sum(1 for c in clean_calls if re.search(die, c))
+    assert len(redone) == matching - (after - 1)
     if die != MAPPING:
         assert not [c for c in calls if re.search(MAPPING, c)]
-    bam, clean_bam = (
-        str(folder / "x_aligned.bam") for folder in (out, tmp_path / "clean")
-    )
-    assert _records(bam, ref) == _records(clean_bam, ref)
-    assert _view("idxstats", bam) == _view("idxstats", clean_bam)
+    bam = str(out / "x_aligned.bam")
+    assert _records(bam, ont["ref"]) == records
+    assert _view("idxstats", bam) == idxstats
     assert not workdir.exists()
 
 
 def _kill_chunked_run(tmp_path, ont, out, die, after):
-    """Run a chunked realign into ``out`` and kill it as ``_dying_tools``
-    does; returns the arguments that rerun it."""
     shims, _ = _dying_tools(tmp_path, die, after)
-    argv = ["--input", ont["cram"], "--ref", ont["ref"], "--outdir", str(out),
-            "--platform", "ont", "--threads", "2", "--memory", "256M",
-            "--chunk-size", _chunk_size(ont["cram"])]  # fmt: skip
+    argv = _chunked_argv(ont, out)
     killed = _realign_cli(tmp_path, shims, [*argv, "--no-preflight"], True)
     assert killed.returncode != 0
     return argv
@@ -497,49 +601,52 @@ class _Usage(NamedTuple):
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("samtools", "minimap2")
-def test_resuming_needs_only_the_disk_space_left_to_fill(tmp_path, ont, monkeypatch):
+def test_resuming_needs_only_the_disk_space_left_to_fill(
+    tmp_path, ont, clean_chunked_resume, killed_chunked_states, monkeypatch
+):
     """#578 review: the preflight asked a resumed run for the whole run's
     space, ignoring the chunks it had kept, so a run killed late on a nearly
     full disk could not resume."""
-    from wgsextract_cli.core.results import CommandResult, collecting
-    from wgsextract_cli.core.utils import WGSExtractError
-
     out = tmp_path / "out"
-    argv = _kill_chunked_run(tmp_path, ont, out, GROUP_SORT, 2)
+    shutil.copytree(killed_chunked_states[(GROUP_SORT, 2)], out)
+    argv = _chunked_argv(ont, out)
     kept = sum(f.stat().st_size for f in out.rglob("*.chunks/**/*") if f.is_file())
     assert kept
-    fresh = CommandResult(command="realign")
+    fresh = CommandResult(command="reads realign")
     with monkeypatch.context() as patch:
         patch.setattr(shutil, "disk_usage", lambda _path: _Usage(1, 1, 0))
         with collecting(fresh), pytest.raises(WGSExtractError, match="GiB disk on"):
-            run_wgsextract("realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:])
+            run_wgsextract(
+                "reads", "realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:]
+            )
     assert fresh.details
     (needed,) = [d["needed_bytes"] for d in fresh.details["host_requirement"]["disk"]]
     # Too little for a fresh run, enough for the rest of this one.
     free = needed - kept / 2
     monkeypatch.setattr(shutil, "disk_usage", lambda _path: _Usage(10 * free, 0, free))
     with pytest.raises(WGSExtractError, match="GiB disk on"):
-        run_wgsextract("realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:])
+        run_wgsextract(
+            "reads", "realign", *argv[:5], str(tmp_path / "fresh"), *argv[6:]
+        )
 
-    run_wgsextract("realign", *argv)
-    clean = tmp_path / "clean"
-    _realign(ont["cram"], ont["ref"], clean, "--chunk-size", _chunk_size(ont["cram"]))
-    assert _records(str(out / "x_aligned.bam"), ont["ref"]) == _records(
-        str(clean / "x_aligned.bam"), ont["ref"]
-    )
+    run_wgsextract("reads", "realign", *argv)
+    assert _records(str(out / "x_aligned.bam"), ont["ref"]) == clean_chunked_resume[0]
 
 
 @pytest.mark.skipif(platform.system() == "Windows", reason="bash PATH shims")
 @needs_tools("samtools", "minimap2")
-def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(tmp_path, ont):
+def test_a_one_pass_rerun_removes_an_interrupted_runs_chunks(
+    tmp_path, ont, killed_chunked_states
+):
     """#578 review: rerunning an interrupted chunked realign in one pass
     (--chunk-size 0) left the chunks' files, up to the output's size, in
     <output>.chunks for good."""
     out = tmp_path / "out"
-    argv = _kill_chunked_run(tmp_path, ont, out, MAPPING, 3)
+    shutil.copytree(killed_chunked_states[(MAPPING, 3)], out)
+    argv = _chunked_argv(ont, out)
     assert (out / "x_aligned.bam.chunks").is_dir()
 
-    run_wgsextract("realign", *argv, "--chunk-size", "0", "--no-preflight")
+    run_wgsextract("reads", "realign", *argv, "--chunk-size", "0", "--no-preflight")
     assert not (out / "x_aligned.bam.chunks").exists()
     _view("quickcheck", str(out / "x_aligned.bam"))
 
@@ -617,7 +724,9 @@ def _serving(ont, source, *, etags=True):
 @needs_tools("samtools", "minimap2")
 @needs_url_samtools
 @pytest.mark.parametrize("source", ["bam", "cram"])
-def test_a_url_realigns_in_chunks_like_the_local_file(tmp_path, ont, source):
+def test_a_url_realigns_in_chunks_like_the_local_file(
+    tmp_path, ont, whole_realign, source
+):
     """#431: the GIAB HG002 ONT CRAM is 104 GB, too big to keep beside its
     realignment on the Mac that runs it. realign now reads it over https by
     range, and resumes a run killed mid-chunk. Without --outdir the output
@@ -631,16 +740,13 @@ def test_a_url_realigns_in_chunks_like_the_local_file(tmp_path, ont, source):
         argv = ["--input", url, "--ref", ont["ref"], "--threads", "2",
                 "--memory", "256M", "--chunk-size", size, "--no-preflight"]  # fmt: skip
         killed = _realign_cli(tmp_path, shims, argv, True, cwd=work)
-        resumed = _realign_cli(tmp_path, shims, argv, False, cwd=work)
+        resumed, _ = _realign_in_process(argv, cwd=work)
     assert killed.returncode != 0
     assert resumed.returncode == 0, resumed.stderr
     assert "Detected ont reads" in resumed.stderr
     assert "Resuming the chunked alignment" in resumed.stderr
 
-    _realign(local, ont["ref"], tmp_path / "local", "--chunk-size", size)
-    assert _records(str(work / "x_aligned.bam"), ont["ref"]) == _records(
-        str(tmp_path / "local" / "x_aligned.bam"), ont["ref"]
-    )
+    assert _records(str(work / "x_aligned.bam"), ont["ref"]) == whole_realign["BAM"][0]
     manifest = json.loads((work / "manifests/x_aligned.bam.manifest.json").read_text(encoding="utf-8"))  # fmt: skip
     assert [i["path"] for i in manifest["inputs"] if i["role"] == "input"] == [url]
     names = (p.name for p in work.iterdir() if not p.name.startswith((".x_", ".wgse_publish-")))  # fmt: skip
@@ -657,10 +763,10 @@ def test_a_changed_url_is_realigned_and_an_unchanged_one_is_not(tmp_path, ont):
     changed one."""
     out = tmp_path / "out"
     with _serving(ont, "cram") as (server, local, url):
-        _realign(url, ont["ref"], out, "--chunk-size", _chunk_size(str(local)))
+        _realign(url, ont["ref"], out, "--chunk-size", _two_chunks(str(local)))
         journal = out / "x_aligned.bam.steps.json"
         first = json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"]  # fmt: skip
-        _realign(url, ont["ref"], out, "--chunk-size", _chunk_size(str(local)))
+        _realign(url, ont["ref"], out, "--chunk-size", _two_chunks(str(local)))
         assert json.loads(journal.read_text(encoding="utf-8"))["steps"]["align"]["run_id"] == first  # fmt: skip
 
         fewer = tmp_path / "fewer.cram"
@@ -725,7 +831,7 @@ def test_a_url_with_a_query_or_credentials_is_refused(tmp_path, ont, suffix):
     with _serving(ont, "cram") as (_, _local, url):
         for address in (url + suffix, url.replace("://", "://user:pw@")):
             with pytest.raises(UsageError, match="public http"):
-                run_wgsextract("realign", "--input", address, "--ref", ont["ref"],
+                run_wgsextract("reads", "realign", "--input", address, "--ref", ont["ref"],
                                "--outdir", str(tmp_path / "out"))  # fmt: skip
     assert not (tmp_path / "out").exists()
 
@@ -740,7 +846,7 @@ def test_a_url_of_short_reads_is_refused(tmp_path, ont):
         pytest.raises(UsageError, match="ONT and PacBio"),
     ):
         run_wgsextract(
-            "realign", "--input", url, "--ref", ont["ref"],
+            "reads", "realign", "--input", url, "--ref", ont["ref"],
             "--outdir", str(tmp_path), "--platform", "illumina",
         )  # fmt: skip
     assert list(tmp_path.iterdir()) == []
@@ -777,7 +883,7 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
             result_file = tmp_path / "result.json"
             done = subprocess.run(
                 [sys.executable, "-m", "wgsextract_cli.main", "--json",
-                 "--result-file", str(result_file), "realign", "--input", address,
+                 "--result-file", str(result_file), "reads", "realign", "--input", address,
                  "--ref", ont["ref"], "--outdir", str(tmp_path / "out")],
                 capture_output=True, encoding="utf-8", errors="replace", cwd=tmp_path,
                 check=False,
@@ -787,10 +893,10 @@ def test_a_signed_url_leaks_its_token_nowhere(tmp_path, ont):
             assert SECRET not in done.stdout + done.stderr
             assert result_file.is_file()
 
-            params = api.RealignParams(input=address, ref=Path(ont["ref"]),
+            params = api.ReadsRealignParams(input=address, ref=Path(ont["ref"]),
                                        outdir=tmp_path / "out")  # fmt: skip
             with pytest.raises(CommandFailed, match="public http") as failed:
-                api.align.realign(params)
+                api.reads.realign(params)
             assert SECRET not in failed.value.result.to_json()
     assert _files_mentioning(tmp_path, SECRET) == []
     assert _files_mentioning(state_directory(), SECRET) == []
@@ -808,7 +914,7 @@ def test_an_unreachable_url_is_named_as_written(tmp_path, ont, url):
     host and port, dropping an IPv6 host's brackets, and a malformed port
     escaped as a bare ValueError instead of "Can't reach"."""
     with pytest.raises(WGSExtractError) as error:
-        run_wgsextract("realign", "--input", url, "--ref", ont["ref"],
+        run_wgsextract("reads", "realign", "--input", url, "--ref", ont["ref"],
                        "--outdir", str(tmp_path / "out"))  # fmt: skip
     assert f"Can't reach {url}" in str(error.value)
 
@@ -837,7 +943,7 @@ os.execv({real!r}, ["minimap2", *args])
 @pytest.mark.skipif(platform.system() == "Windows", reason="Python PATH shims")
 @needs_tools("samtools", "minimap2")
 def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
-    tmp_path, ont, monkeypatch
+    tmp_path, ont, clean_chunked_resume, monkeypatch
 ):
     """#752 review: wgse-minimap2 --backend auto writes the CPU's records, so
     a GPU that was busy when the run was killed and is free when it resumes
@@ -880,9 +986,10 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
             mappings = log.read_text(encoding="utf-8").split() if log.exists() else []
         return mappings
 
+    clean_records, _, clean_calls, _ = clean_chunked_resume
+    expected_chunks = sum(1 for c in clean_calls if re.search(MAPPING, c))
     chunks = ("--chunk-size", _chunk_size(ont["cram"]))
     install(cuda=False)
-    clean = realign_to("clean")
     die.write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError):
         realign_to("out")
@@ -892,7 +999,6 @@ def test_a_resumed_chunked_realign_keeps_chunks_when_the_gpu_comes_back(
     resumed = realign_to("out")
 
     # The two finished chunks are kept; the rest are mapped on the GPU.
-    assert resumed == ["gpu"] * (len(clean) - 2)
+    assert resumed == ["gpu"] * (expected_chunks - 2)
     bam = str(tmp_path / "out/x_aligned.bam")
-    clean_bam = str(tmp_path / "clean/x_aligned.bam")
-    assert _records(bam, ont["ref"]) == _records(clean_bam, ont["ref"])
+    assert _records(bam, ont["ref"]) == clean_records

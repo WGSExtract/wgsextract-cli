@@ -43,7 +43,9 @@ def ready(capsys, *command: str) -> tuple[int, dict]:
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
-    return code, json.loads(capsys.readouterr().out)["details"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["details"] is not None, result["error"]
+    return code, result["details"]
 
 
 def item(details: dict, kind: str, name: str | None = None) -> dict:
@@ -210,7 +212,7 @@ def test_1183_remote_inputs_and_credentials_are_redacted(offline, capsys):
 
 def test_1183_absent_java_blocks_mt_haplogroups(sample, offline, fake_pixi, capsys):
     """Only the host's own programs, none of them Java."""
-    code, details = ready(capsys, "lineage", "mt-haplogroup", "--input", sample.bam)
+    code, details = ready(capsys, "lineage", "mt", "--input", sample.bam)
 
     java = item(details, "tool", "java")
     assert (code, java["status"], java["blocking"]) == (3, "missing", True)
@@ -378,7 +380,7 @@ def test_1183_a_stale_index_doesnt_block_the_command_that_rebuilds_it(
     hour_ago = time.time() - 3600
     os.utime(f"{sample.bam}.bai", (hour_ago, hour_ago))
 
-    code, details = ready(capsys, "bam", "index", "--input", sample.bam)
+    code, details = ready(capsys, "reads", "index", "--input", sample.bam)
 
     index = item(details, "index", "s.bam.bai")
     assert (code, index["status"], index["blocking"]) == (0, "stale", False)

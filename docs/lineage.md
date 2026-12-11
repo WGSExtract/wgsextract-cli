@@ -3,8 +3,8 @@
 ```bash
 wgsextract extract mito-vcf --input sample.cram
 # First use: explicitly allow missing public trees/tables to be downloaded
-wgsextract lineage mt-haplogroup --input sample.cram --download
-wgsextract lineage y-haplogroup --input sample.cram --download
+wgsextract lineage mt --input sample.cram --download
+wgsextract lineage y --input sample.cram --download
 wgsextract lineage y-str --input sample.cram --panel Y-37
 ```
 
@@ -13,9 +13,12 @@ authorizes their public-data downloads; omit it once the needed resources
 are cached in the reference library to run offline. No sample data is uploaded.
 
 Maternal prediction uses Haplogrep 3, with optional haplocheck contamination
-testing. `lineage mt-haplogroup --tree-links` adds the YFull mtDNA branch and
-FTDNA's public mtDNA tree (use its branch search); the corresponding Y command
-adds YFull/FTDNA links.
+testing. `lineage mt --tree-links` adds links to the YFull MTree
+branch, HRAS (`hras.yseq.net`), and FTDNA's public mtDNA tree (use its branch
+search); the corresponding Y command adds YFull YTree, HRAS, and FTDNA links.
+Clicking a link sends only the sample's inferred haplogroup (the terminal
+branch marker when available for Y-DNA) in the URL to the named site; nothing
+is fetched in the background.
 
 Y haplogroups, Y-STRs and private-Y variants require a Y chromosome. The CLI
 checks the sample's declaration and available local evidence before running.
@@ -83,11 +86,11 @@ For kits sold as roughly 2× WGS, check each chromosome's depth. The
 advertised depth usually describes the autosomes.
 
 - **mtDNA:** You may have enough mitochondrial reads for a haplogroup even
-  at 2× autosomal depth. Run `lineage mt-haplogroup` on the alignment and
+  at 2× autosomal depth. Run `lineage mt` on the alignment and
   check mitochondrial coverage before trusting the call.
 - **Y-DNA:** Use sparse Y reads to place a sample on the existing tree.
   Expect a broader branch or no call; use deeper Y data to look for new
-  branches. Try `lineage y-haplogroup --input lowpass.cram --ancient` with
+  branches. Try `lineage y --input lowpass.cram --ancient` with
   a tree that has an ancient panel. The flag selects the panel; it leaves
   `--min-reads` at 10 unless you change it. If you lower that threshold
   to use sparse markers, treat the placement as tentative. With a distinct
@@ -100,7 +103,7 @@ advertised depth usually describes the autosomes.
 
 ## Y haplogroups and STRs
 
-`lineage y-haplogroup` uses native code derived from
+`lineage y` uses native code derived from
 [Yleaf v4.1.6](https://github.com/genid/Yleaf), not an external installation.
 Predictions, marker/QC tables and version provenance go to `<outdir>/yleaf/`;
 the user's directory is never deleted. Missing build tables require explicit
@@ -142,7 +145,7 @@ Modified files retain GPL-3.0-or-later; see [NOTICE](../NOTICE).
 
 `lineage y-str` reports FTDNA Y-12 through Y-111, PowerPlex Y23 and Yfiler Plus
 repeat counts from hg19, hg38 or T2T BAM/CRAM. It needs only samtools, unlike
-`typing str` for disease expansions. `<outdir>/ystr/` holds per-marker TSV,
+`health repeats` for disease expansions. `<outdir>/ystr/` holds per-marker TSV,
 FTDNA-ordered CSV and `run.json`. Reads must span the repeat and both flanks:
 long markers can be no-calls; DYS464, CDY, DYF387S1 and Y-GGAAT-1B07 are not
 callable. Against 1000 Genomes PowerPlex Y23 typings, 99.9% of 30x calls match,
@@ -275,7 +278,7 @@ and `--ybrowse` take primary chrY only.
 For YFull BAM uploads from GRCh38, choose `--y-scope associated`. In the
 desktop app, check **Include Y-associated contigs** and **BAM**, then choose
 **Y-only** or **Y and MT**. This option is off by default and does not change
-native `lineage y-haplogroup` results: the current Yleaf marker panels contain
+native `lineage y` results: the current Yleaf marker panels contain
 only primary-Y positions.
 
 **Differences from WGS Extract v4.** v44.2 always added
@@ -396,7 +399,7 @@ and fetched into the library when explicitly requested/authorized, not bundled.
 
 | Data module | Used by | Licence |
 | --- | --- | --- |
-| `yfull-tree` | `lineage y-haplogroup --tree yfull` (default) | CC-BY-4.0, YFull |
+| `yfull-tree` | `lineage y --tree yfull` (default) | CC-BY-4.0, YFull |
 | `yfull-ybrowse-positions` | Same, unless `--pos-file` is given; `lineage y-private` | CC-BY-SA (version unspecified), Thomas Krahn YSEQ (2022) |
 | Yleaf data `v4.1.6` | Y-haplogroup QC tables and other trees | GPL-3.0-or-later, Yleaf |
 | YBrowse SNP VCF | `ref ybrowse --install`, `extract ydna-vcf --ybrowse`, `lineage y-private` on GRCh38 | CC-BY-SA, Thomas Krahn YSEQ; downloaded on request, not redistributed or in bootstrap since v0.2.0 |

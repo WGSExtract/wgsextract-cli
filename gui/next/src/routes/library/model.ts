@@ -1,29 +1,46 @@
 import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
+import { formatList, message } from "../../locale.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
+import { fileLinkSlug, personLinkSlug, routeHref } from "../../router.ts";
+import { toolTaskHref } from "../../tasks/routes.ts";
 import { text } from "../../strings.ts";
+import { compatibleFile } from "../../tools/context.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
-export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
-export const guidedFileHref = (task: "convert" | "ancestry", person: string, file?: string) =>
-  `#${task}/${encodeURIComponent(person)}${file ? `/${encodeURIComponent(file)}` : ""}`;
-export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
-export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
-export const referenceHref = (code: string) => `#references/genomes?genome=${encodeURIComponent(code)}`;
+export type PersonRef = Pick<Person, "id" | "name"> | string;
+export type FileRef = Pick<GenomeFile, "id" | "name"> | string;
+
+export const personHref = (person: PersonRef) => routeHref(`people/${encodeURIComponent(personLinkSlug(person))}`);
+export const addHref = (person: PersonRef) => routeHref(`add/${encodeURIComponent(personLinkSlug(person))}`);
+export const assignHref = (file: FileRef) => routeHref(`add/file/${encodeURIComponent(fileLinkSlug(file))}`);
+export const referenceHref = (code: string) => routeHref("references/genomes", new URLSearchParams({ genome: code }));
 export function toolFileHref(slug: string, person: Person, candidates: GenomeFile[]) {
-  const query = new URLSearchParams({ person: person.id });
-  if (candidates.length === 1) query.set("file", candidates[0].id);
-  return `#tools/${slug}?${query}`;
+  return toolTaskHref(slug, { person, file: candidates.length === 1 ? candidates[0] : undefined });
 }
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;
 
 export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+export const isDfasta = ({ tag }: GenomeFile) => {
+  const upper = tag.trim().toUpperCase();
+  return upper === "DFASTA" || upper === "DFNA";
+};
+export const isGeneratedSubfolder = (file: GenomeFile) => Boolean(relativeFolder(file.folder));
+export const isGeneratedFile = (file: GenomeFile) =>
+  file.origin === "generated" || (file.origin === undefined && isGeneratedSubfolder(file));
 export const fileUnverified = (file: GenomeFile) =>
-  (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
-  Boolean(file.readiness?.variant_check_pending);
+  file.status !== "online_only" &&
+  !isGeneratedFile(file) &&
+  ((isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
+    Boolean(file.readiness?.variant_check_pending));
+
+export function onlineOnlyReason(files: readonly GenomeFile[]) {
+  const names = [...new Set(files.filter(({ status }) => status === "online_only").map(({ name }) => name))];
+  return names.length ? text.makeAvailableFirst(formatList(names)) : undefined;
+}
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, ({ tag, location, path, selection }) => {
@@ -59,14 +76,14 @@ export function needsReferenceDownload(file: GenomeFile) {
 
 export function fileIssue(file: GenomeFile) {
   if (file.compressed_copy_id) return;
+  if (isGeneratedFile(file)) return;
+  if (file.readiness?.fastq_uncompressed) return message("next.files.fastqUncompressed");
   if (file.readiness?.possible_source_names?.length) return text.readySourceFiles;
   if (file.readiness?.variant_problem) return text.variantCannotUse;
-  const index = file.readiness?.index === "missing";
-  const reference = referenceIssue(file);
+  const index = file.readiness?.index;
   if (file.readiness?.coordinate_sorted === false) return text.needsSorting;
-  if (index && reference) return text.needsIndexReference;
-  if (index) return text.needsIndex;
-  if (reference) return text.needsReference;
+  if (index === "stale") return message("next.files.staleIndex");
+  if (index === "missing") return text.needsIndex;
   if (file.readiness?.index_blocker) return text.needsFix;
   if (file.readiness?.quick_compress) return text.needsCompressedCopy;
   if (file.status === "needs_fix") return text.needsFix;
@@ -97,6 +114,26 @@ export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
 }
 
+export function canMakeDfasta(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    !referenceIssue(file) &&
+    compatibleFile(file, "raw/to-fasta", "input")
+  );
+}
+
+export function canMakeYfull(file: GenomeFile) {
+  return (
+    file.status === "ready" &&
+    !file.compressed_copy_id &&
+    !fileIssue(file) &&
+    (file.tag === "BAM" || !referenceIssue(file)) &&
+    compatibleFile(file, "extract/y-mt-extract", "input")
+  );
+}
+
 export function buildReference(file: GenomeFile) {
   const build = buildName(file.build);
   return [build, file.ref !== build ? file.ref : undefined].filter(Boolean).join(" · ");
@@ -121,9 +158,13 @@ export function fileKind(kind: string) {
     ? text.alignmentSource
     : kind === "RAW"
       ? text.chipSource
-      : kind === "FASTQ"
-        ? text.readsSource
-        : text.callsSource;
+      : kind === "dFASTA"
+        ? "dFASTA"
+        : kind === "FASTQ"
+          ? text.readsSource
+          : kind === "unknown"
+            ? text.unknown
+            : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {

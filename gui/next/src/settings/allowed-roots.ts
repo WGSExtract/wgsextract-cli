@@ -1,15 +1,21 @@
-import { desktop, type DesktopSettings } from "./api.ts";
+import { desktop, type AllowedFolderPick, type DesktopSettings } from "./api.ts";
 import { settingsText as t } from "./strings.ts";
 
-export type AllowedRootsPatch = Pick<DesktopSettings, "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired"> & {
+export type AllowedRootsPatch = Pick<
+  DesktopSettings,
+  "allowedRoots" | "allowedRootLabels" | "rootsRestartRequired" | "removalsRestartRequired"
+> & {
   rootsRestartFailed?: boolean;
 };
 
 export type AllowedRootsTarget = Pick<DesktopSettings, "path" | "target" | "allowedRoots" | "workspaceRevision">;
 
+export type AllowedRootsChange =
+  ({ action: "add" } & AllowedFolderPick) | { action: "remove"; folder: string } | { action: "apply" };
+
 export function updateAllowedRoots(
   target: AllowedRootsTarget,
-  change: { action: "add" | "remove"; folder: string } | { action: "apply" },
+  change: AllowedRootsChange,
   signal?: AbortSignal
 ): Promise<AllowedRootsPatch> {
   return desktop<AllowedRootsPatch>(

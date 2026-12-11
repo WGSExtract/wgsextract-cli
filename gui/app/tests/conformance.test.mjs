@@ -82,7 +82,7 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.14.0 controls start unset and platform-limited sections hide on Windows", async (t) => {
+test("WGSExtract v0.16.1 controls start unset and platform-limited sections hide on Windows", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const pages = bundle.manifest.pages;
@@ -132,7 +132,7 @@ test("#629: ACMG classes run only once research use is ticked and confirmed", as
   assert.match(disabledReason(action, context(false)) ?? "", /research use only, not a diagnosis/);
   assert.equal(disabledReason(action, context(true)), undefined);
   assert.match(action.confirm.message, /not a diagnosis/);
-  assert.match(displayCommand(action.command, context(true)), /vcf acmg --vcf-input \/tmp\/sample_vep\.vcf\.gz --research-acmg/);
+  assert.match(displayCommand(action.command, context(true)), /health acmg --vcf-input \/tmp\/sample_vep\.vcf\.gz --research-acmg/);
   assert.doesNotMatch(displayCommand(action.command, context(false)), /--research-acmg/);
   assert.equal(isActionVisible(action, context(true)), currentSetupPlatform() !== "windows");
 });
@@ -398,7 +398,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 
   const installStep = bundle.manifest.setup.steps.find((step) => step.id === "install-wgsextract");
   assert.equal(installStep.toolName, "WGS Extract CLI");
-  assert.equal(installStep.toolVersion, "v0.14.0");
+  assert.equal(installStep.toolVersion, "v0.16.1");
   assert.equal(installStep.toolVersionFile, "scripts/wgsextract-release-tag.txt");
   assert.equal(bundle.manifest.setup.initialInstallSizeGB, 6);
 
@@ -480,7 +480,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     .sections.find((section) => section.id === "bam-commands")
     .actions.find((action) => action.id === "repair-ftdna-bam");
   assert.equal(repairBamAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
-  assert.deepEqual(repairBamAction.command.arguments, ["repair", "ftdna-bam", "--input", "{{bam_path}}"]);
+  assert.deepEqual(repairBamAction.command.arguments, ["reads", "repair", "--input", "{{bam_path}}"]);
   assert.deepEqual(repairBamAction.command.optionalArguments[0], ["--outdir", "{{out_dir}}"]);
 
   const annotate = bundle.manifest.pages

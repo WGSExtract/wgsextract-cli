@@ -163,7 +163,7 @@
     </div>
     {#if !demo}
       <div class="utility-actions">
-        <a class="ui-button" data-kind="quiet" href="#setup">{t.setupLink}</a>
+        <a class="ui-button" data-kind="quiet" href="/next/setup">{t.setupLink}</a>
         <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
           {t.check}
         </button>
@@ -195,10 +195,9 @@
       {@const showCheck = !install && !remove && !showUpdate && !managedByGroup && tool.status !== "unavailable"}
       {@const hasAction = Boolean(install || remove || showUpdate || showCheck)}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
-        <th scope="row" aria-label={tool.group === "mandatory" ? `${tool.name} ${t.mandatory}` : tool.name}>
+        <th scope="row" aria-label={tool.name}>
           <div class="inventory-row-title">
             <span>{tool.name}</span>
-            {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
           </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
@@ -233,7 +232,7 @@
             {#if install}{@render action(install, "install", focused, members)}{/if}
             {#if remove}{@render action(remove, "remove", false, members)}{/if}
             {#if showUpdate}
-              <a class="utility-button" href="#setup">{t.updateInSetup}</a>
+              <a class="utility-button" href="/next/setup">{t.updateInSetup}</a>
             {/if}
             {#if showCheck}
               <button
@@ -252,7 +251,7 @@
       </tr>
     {/snippet}
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
-    <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
+    <div class="program-inventory-summary"><ToolHealth tools={listed} /></div>
     <section class="utility-section" aria-labelledby="tool-inventory-title">
       <TableControls
         bind:query
@@ -352,7 +351,7 @@
     </section>
   {:else if inventory}
     <p role="alert">{t.checkFailures[inventory.status]}</p>
-    <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+    <a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
     <p class="tools-docs-link">

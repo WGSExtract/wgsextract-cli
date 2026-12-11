@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api._specs.lineage import YHaplogroupParams
+from wgsextract_cli.api._specs.lineage import LineageYParams
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
@@ -22,6 +22,7 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.genotype_qc import CHR_Y, warn_low_depth
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.raw.reader import DiploidFastaReader, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import (
@@ -126,8 +127,8 @@ def _yleaf_build(build: str | None) -> str:
     return "hg38"
 
 
-def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> None:
-    """``lineage y-haplogroup``; ``tree_links`` prints tree links (CLI only)."""
+def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> None:
+    """``lineage y``; ``tree_links`` prints tree links (CLI only)."""
     from wgsextract_cli.ydna.yleaf_native.analysis import CREDIT, analyze
     from wgsextract_cli.ydna.yleaf_native.custom_trees import check_tree_id, file_tree
     from wgsextract_cli.ydna.yleaf_native.trees import (
@@ -142,10 +143,11 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
 
     input_lower = input_file.lower()
     is_vcf = is_vcf_path(input_file)
-    if not is_vcf and not input_lower.endswith((".bam", ".cram")):
+    is_dfasta = is_dfasta_path(input_file)
+    if not is_vcf and not is_dfasta and not input_lower.endswith((".bam", ".cram")):
         raise WGSExtractError(
-            "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF. "
-            "Align FASTQ with `wgsextract align` first."
+            "Native Yleaf accepts BAM, CRAM, dFASTA, or single-sample VCF/BCF. "
+            "Align FASTQ with `wgsextract reads align` first."
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
     check_y_lineage(
@@ -171,20 +173,28 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     )
     if not params.tree_file:
         check_tree_id(params.tree or DEFAULT_TREE)
-    tools = ["samtools", "bcftools"] if is_vcf else ["samtools"]
-    verify_dependencies(tools)
-    log_dependency_info(tools)
+    tools = [] if is_dfasta else (["samtools", "bcftools"] if is_vcf else ["samtools"])
+    if tools:
+        verify_dependencies(tools)
+        log_dependency_info(tools)
 
     outdir = str(absolute_path(outdir_arg or str(Path(input_file).absolute().parent)))
     yleaf_outdir = str(Path(outdir, "yleaf"))
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     logging.debug(f"Output directory: {yleaf_outdir}")
 
-    lib.verify_fasta()
-    build = params.build or (get_vcf_build(input_file) if is_vcf else None)
+    if not is_dfasta:
+        lib.verify_fasta()
+    dfasta_build: str | None = None
+    if is_dfasta:
+        with DiploidFastaReader(input_file) as reader:
+            dfasta_build = reader.build
+    build = (
+        params.build or (get_vcf_build(input_file) if is_vcf else None) or dfasta_build
+    )
     if not build:
         build = lib.build
-    if not is_vcf:
+    if not is_vcf and not is_dfasta:
         warn_low_depth(
             input_file,
             {CHR_Y},
@@ -290,13 +300,15 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     human_output("-" * 30)
     human_output(content)
     if tree_links:
+        from wgsextract_cli.core.lineage_links import link_target
+
         from .links import print_tree_links
 
         for row in rows:
             # The terminal SNP, rather than the long-form lineage, identifies
             # branches in the public trees.
-            print_tree_links(row.get("Hg_marker") or row.get("Hg") or "")
+            print_tree_links(link_target(row.get("Hg"), marker=row.get("Hg_marker")))
     human_output("-" * 30 + "\n")
 
 
-cmd_ydna = cli_handler(YHaplogroupParams, run_y_haplogroup, tree_links="tree_links")
+cmd_ydna = cli_handler(LineageYParams, run_y_haplogroup, tree_links="tree_links")

@@ -1,16 +1,20 @@
+import hashlib
+import io
 import json
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from fnmatch import fnmatch
 from glob import escape
+from itertools import islice
 from os import fspath
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from wgsextract_cli.core import read_scope
+from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -61,17 +65,74 @@ def fasta_prefix(fasta: PathInput) -> str:
     return FASTA_SUFFIX_RE.sub("", fspath(fasta))
 
 
+# A genome's download state beside its FASTA, which no tool reads.
+DOWNLOAD_STATE_SIDECARS = (".partial", ".partial.source", ".partial.segments")
 # Files made from a genome's FASTA beside it: download state, indexes, aligner indexes.
 GENOME_SIDECARS = (
-    ".partial", ".partial.source", ".partial.segments",
+    *DOWNLOAD_STATE_SIDECARS,
     ".fai", ".gzi", ".dict", ".alt",
     ".amb", ".ann", ".bwt", ".pac", ".sa", ".bwa.pending", ".bwa.complete",
     ".0123", ".bwt.2bit.64", ".bwa-mem2.pending", ".bwa-mem2.complete",
 )  # fmt: skip
 
 
+MAX_INDEX_BYTES = 8 << 20
+
+
+class ReferenceProbe(NamedTuple):
+    """Metadata bounds: open no oversized or nonregular index or manifest,
+    and select only from complete listings of up to ``max_entries`` entries.
+    Raise :class:`ReferenceProbeLimit` rather than skipping a candidate.
+    ``max_index_bytes=None`` keeps execution's streaming metadata reads."""
+
+    max_index_bytes: int | None = MAX_INDEX_BYTES
+    max_entries: int = 256
+
+
+# Retry entry-limited searches with a complete listing (islice takes one more
+# than the bound), while still bounding metadata reads.
+DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
+
+
+class ReferenceProbeLimit(Exception):
+    """A reference index or folder ``path`` beyond the probe's bounds, or an
+    input VCF whose build only its records tell."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path} is beyond the reference probe's bounds")
+        self.path = path
+
+
+@contextmanager
+def _open_reference_metadata(
+    path: Path, probe: ReferenceProbe | None
+) -> Iterator[io.TextIOBase]:
+    max_bytes = probe.max_index_bytes if probe is not None else None
+    if max_bytes is None:
+        with path.open(encoding="utf-8") as stream:
+            yield stream
+        return
+    info = path.stat()
+    if stat.S_ISDIR(info.st_mode):
+        raise IsADirectoryError(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+        raise ReferenceProbeLimit(path)
+    # The file may grow after stat(); bound the actual read too.
+    with path.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ReferenceProbeLimit(path)
+    with io.StringIO(raw.decode("utf-8"), newline=None) as text:
+        yield text
+
+
 def genome_restart_dir(fasta: Path) -> Path:
     return fasta.with_name(f".{fasta.name}.restart")
+
+
+def genome_restart_target(fasta: Path, url: str) -> Path:
+    source = hashlib.sha256(url.encode()).hexdigest()
+    return genome_restart_dir(fasta) / source / fasta.name
 
 
 @contextmanager
@@ -138,10 +199,12 @@ def sequence_dictionary(fasta: PathInput) -> list[dict[str, str]] | None:
     dict_path = Path(reference_dict_path(fasta))
     try:
         if dict_path.is_file():
-            text = dict_path.read_text(encoding="utf-8")
+            with online_only.reference_read(dict_path):
+                text = dict_path.read_text(encoding="utf-8")
         else:
-            cmd = ["samtools", "dict", fspath(fasta)]
-            text = run_command(cmd, capture_output=True).stdout
+            with online_only.reference_read(fasta):
+                cmd = ["samtools", "dict", fspath(fasta)]
+                text = run_command(cmd, capture_output=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     return header_sequences(text) or None
@@ -216,7 +279,10 @@ GENOMES_DIR_NAME = "genomes"
 
 def _has_entries(folder: Path) -> bool:
     try:
-        return folder.is_dir() and any(folder.iterdir())
+        if not read_scope.may_follow(folder) or not online_only.may_read(folder):
+            return False
+        with os.scandir(folder) as listing:
+            return next(listing, None) is not None
     except OSError:
         return False
 
@@ -273,7 +339,11 @@ def _default_library_of_genomes_dir(path: Path) -> str | None:
     if path.name.lower() != GENOMES_DIR_NAME:
         return None
     sibling = path.parent / STANDARD_LIBRARY_NAME
-    if sibling.is_dir() and _path_key(default_genomes_dir(sibling)) == _path_key(path):
+    if (
+        read_scope.may_follow(sibling)
+        and sibling.is_dir()
+        and _path_key(default_genomes_dir(sibling)) == _path_key(path)
+    ):
         return str(sibling)
     return str(path.parent)
 
@@ -297,14 +367,27 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
     return str(absolute_path(expand_path(reflib or default_reference_library())))
 
 
-def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
-    """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
+def read_fai_lengths(
+    fasta: PathInput,
+    *,
+    allow_online_only: bool = False,
+    probe: ReferenceProbe | None = None,
+) -> dict[str, int]:
+    """Contig lengths from the FASTA's .fai index; empty if it is missing,
+    unreadable, or online-only without this job's approval (unless
+    ``allow_online_only``, a caller's own consent for this index)."""
     lengths: dict[str, int] = {}
     index = append_suffix(fasta, ".fai")
-    if not read_scope.may_follow(index):
+    if (
+        not read_scope.may_follow(index)
+        or not online_only.may_read(index)
+        or (
+            not allow_online_only and execution_context.is_unapproved_online_only(index)
+        )
+    ):
         return lengths
     try:
-        with index.open(encoding="utf-8") as fai:
+        with _open_reference_metadata(index, probe) as fai:
             for line in fai:
                 cols = line.split("\t")
                 if len(cols) >= 2:
@@ -314,33 +397,94 @@ def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
     return lengths
 
 
-def fasta_build(fasta: PathInput) -> str | None:
+def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+    """Files admission discloses and FASTA readers check, excluding aligner indexes."""
+    from .download_manifest import manifest_path
+
+    candidates = [
+        fasta,
+        Path(f"{fasta}.fai"),
+        Path(reference_dict_path(fasta)),
+        manifest_path(fasta),
+    ]
+    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+        candidates.append(Path(f"{fasta}.gzi"))
+    return tuple(candidates)
+
+
+def reference_files(fasta: PathInput) -> tuple[Path, ...]:
+    """``fasta`` and the files made from it beside it that tools read: its
+    indexes, sequence dictionary, aligner indexes and wgse-bwa's dense
+    suffix-array files (whose capability probe checksums them), by the names
+    wgse-bwa reads for a BWA index, without listing the folder."""
+    from wgsextract_cli.core.dense_suffix_array import INTERVALS, side_file
+
+    return (
+        Path(fasta),
+        Path(reference_dict_path(fasta)),
+        *(
+            Path(f"{fasta}{suffix}")
+            for suffix in GENOME_SIDECARS
+            if suffix not in DOWNLOAD_STATE_SIDECARS
+        ),
+        *(side_file(fspath(fasta), interval) for interval in INTERVALS),
+    )
+
+
+def refuse_unapproved_online_only_reference(fasta: PathInput) -> None:
+    """Stop a tool before it reads an unapproved online-only FASTA or sidecar."""
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(reference_files(fasta))
+    if not context.server_job:
+        return
+    for path in reference_files(fasta):
+        if execution_context.is_unapproved_online_only(path):
+            from wgsextract_cli.core.utils import UsageError
+
+            # Only a server job gets here: name its ref field, not --ref.
+            raise UsageError(
+                f"{path.name} is online-only, and this job wasn't allowed to "
+                f"download it. Make it available on this device, or choose "
+                f"{Path(fasta).name} as ref so the job can ask first."
+            )
+
+
+def fasta_build(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str | None:
     """The build a FASTA declares itself to be ("hg19", "hg38" or "t2t"), from
     its indexes (``fasta_index_build``), the description on its first header
     line, then its name; None when nothing names one. Nothing here reads the
     sequence."""
     return (
-        fasta_index_build(fasta)
-        or build_from_path(_fasta_description(fasta))
+        fasta_index_build(fasta, probe=probe)
+        or build_from_path(_fasta_description(fasta, probe=probe))
         or build_from_path(Path(fasta).name)
     )
 
 
 def fasta_index_build(
-    fasta: PathInput, *, lengths: dict[str, int] | None = None
+    fasta: PathInput,
+    *,
+    lengths: dict[str, int] | None = None,
+    probe: ReferenceProbe | None = None,
 ) -> str | None:
     """Identify a FASTA from indexed contig lengths, a catalog signature or
     a .dict assembly tag; never from its name or description."""
-    lengths = lengths or read_fai_lengths(fasta)
+    lengths = lengths or read_fai_lengths(fasta, probe=probe)
     if build := build_from_chr1_length(lengths):
         return build
     dict_path = Path(reference_dict_path(fasta))
     try:
-        dictionary = (
-            header_sequences(dict_path.read_text(encoding="utf-8"))
-            if read_scope.may_follow(dict_path) and dict_path.is_file()
-            else []
+        readable = (
+            read_scope.may_follow(dict_path)
+            and online_only.may_read(dict_path)
+            and not execution_context.is_unapproved_online_only(dict_path)
+            and dict_path.is_file()
         )
+        dictionary = []
+        if readable:
+            with _open_reference_metadata(dict_path, probe) as stream:
+                dictionary = header_sequences(stream.read())
     except (OSError, UnicodeDecodeError):
         dictionary = []
     lengths = lengths or {
@@ -361,15 +505,20 @@ def fasta_index_build(
     return next(iter(assemblies)) if len(assemblies) == 1 else None
 
 
-def _fasta_description(fasta: PathInput) -> str:
+def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None) -> str:
     """The text after the name on a FASTA's first header line, such as
     Ensembl's "dna:chromosome chromosome:GRCh38:1:..." or NCBI's
-    "Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly"."""
+    "Homo sapiens chromosome 1, GRCh38.p14 Primary Assembly". A probe reads
+    only a regular file: opening a FIFO would block."""
     import gzip
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path):
+    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
+        path
+    ):
+        return ""
+    if probe is not None and not Path(path).is_file():
         return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:
@@ -407,39 +556,64 @@ def verify_sequence_signature(
     return signature
 
 
-def fasta_signature(fasta: PathInput) -> str | None:
-    lengths = read_fai_lengths(fasta)
+def fasta_signature(
+    fasta: PathInput, *, probe: ReferenceProbe | None = None
+) -> str | None:
+    lengths = read_fai_lengths(fasta, probe=probe)
     return sequence_signature(lengths) if lengths else None
 
 
 def find_fasta_by_signature(
-    directories: Iterable[PathInput], signature: str
+    directories: Iterable[PathInput],
+    signature: str,
+    *,
+    probe: ReferenceProbe | None = None,
 ) -> str | None:
-    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM signature."""
+    """Find an indexed FASTA whose sequence dictionary matches a BAM/CRAM
+    signature."""
     for directory in directories:
-        for candidate in reference_fasta_candidates(directory):
-            if fasta_signature(candidate) == signature:
+        for candidate in reference_fasta_candidates(directory, probe=probe):
+            if fasta_signature(candidate, probe=probe) == signature:
                 return candidate
     return None
 
 
-def find_reference_fasta(root: PathInput, *hints: PathInput | None) -> str:
+def library_fasta_by_signature(
+    signature: str, *, probe: ReferenceProbe | None = None
+) -> str | None:
+    """The FASTA ``find_fasta_by_signature`` finds in the configured reference
+    library, else the built-in default one (``resolve_reference_library``)."""
+    reflib = resolve_reference_library()
+    return find_fasta_by_signature(
+        [reflib, reference_genomes_dir(reflib)], signature, probe=probe
+    )
+
+
+def find_reference_fasta(
+    root: PathInput, *hints: PathInput | None, probe: ReferenceProbe | None = None
+) -> str:
     candidates = []
     for directory in [Path(root), Path(reference_genomes_dir(root))]:
-        candidates.extend(reference_fasta_candidates(directory))
+        candidates.extend(reference_fasta_candidates(directory, probe=probe))
     return select_reference_fasta(candidates, *hints)
 
 
-def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
+def resolve_input_reference_fasta(
+    input_path: PathInput | None, *, probe: ReferenceProbe | None = None
+) -> str:
     if not input_path:
         return ""
     directory = Path(input_path).parent
     if not directory.is_dir():
         return ""
     manifest_path = directory / "manifest.json"
-    if read_scope.may_follow(manifest_path) and manifest_path.is_file():
+    if (
+        read_scope.may_follow(manifest_path)
+        and manifest_path.is_file()
+        and not execution_context.is_unapproved_online_only(manifest_path)
+    ):
         try:
-            with manifest_path.open(encoding="utf-8") as manifest_file:
+            with _open_reference_metadata(manifest_path, probe) as manifest_file:
                 manifest: dict[str, Any] = json.load(manifest_file)
             ref_file = manifest.get("files", {}).get("ref")
             if ref_file:
@@ -448,18 +622,34 @@ def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
                     return str(candidate)
         except (OSError, json.JSONDecodeError, TypeError, AttributeError):
             pass
-    return select_reference_fasta(reference_fasta_candidates(directory), input_path)
+    return select_reference_fasta(
+        reference_fasta_candidates(directory, probe=probe), input_path
+    )
 
 
-def reference_fasta_candidates(directory: PathInput) -> list[str]:
-    root = Path(directory)
-    if not read_scope.may_follow(root) or not root.is_dir():
-        return []
+def reference_fasta_candidates(
+    directory: PathInput, *, probe: ReferenceProbe | None = None
+) -> list[str]:
     return [
         str(file)
-        for file in sorted(root.iterdir())
+        for file in sorted(reference_directory_entries(Path(directory), probe))
         if is_fasta_path(file) and read_scope.may_follow(file) and file.is_file()
     ]
+
+
+def reference_directory_entries(root: Path, probe: ReferenceProbe | None) -> list[Path]:
+    if not read_scope.may_follow(root) or not root.is_dir():
+        return []
+    if not online_only.may_read(root):
+        raise ReferenceProbeLimit(root)
+    if probe is None:
+        return list(root.iterdir())
+    # Path.iterdir() lists the whole folder before yielding its first entry.
+    with os.scandir(root) as listing:
+        entries = [Path(entry.path) for entry in islice(listing, probe.max_entries + 1)]
+    if len(entries) > probe.max_entries:
+        raise ReferenceProbeLimit(root)
+    return entries
 
 
 def select_reference_fasta(candidates: list[str], *hints: PathInput | None) -> str:
@@ -522,11 +712,13 @@ def find_annotation_resource(
     return first_matching_file(directories, patterns)
 
 
-def resolve_input_target_tab(input_path: PathInput | None) -> str:
+def resolve_input_target_tab(
+    input_path: PathInput | None, *, probe: ReferenceProbe | None = None
+) -> str:
     if not input_path:
         return ""
     directory = Path(input_path).parent
-    if not directory.is_dir():
+    if not read_scope.may_follow(directory) or not directory.is_dir():
         return ""
     stem = input_stem(input_path)
     exact = first_existing_file(
@@ -541,10 +733,13 @@ def resolve_input_target_tab(input_path: PathInput | None) -> str:
     return first_matching_file(
         [directory],
         ["*.targets.tab.gz", "*.target.tab.gz", "*.snps.tab.gz", *TARGET_PATTERNS],
+        probe=probe,
     )
 
 
-def find_reference_target_tab(reflib: PathInput, build: str) -> str:
+def find_reference_target_tab(
+    reflib: PathInput, build: str, *, probe: ReferenceProbe | None = None
+) -> str:
     directories = [
         reflib,
         *map(str, download_dirs(reflib)),
@@ -556,7 +751,7 @@ def find_reference_target_tab(reflib: PathInput, build: str) -> str:
     named = first_existing_named_file(directories, names)
     if named or build:
         return named
-    return first_matching_file(directories, list(TARGET_PATTERNS))
+    return first_matching_file(directories, list(TARGET_PATTERNS), probe=probe)
 
 
 def input_stem(path: PathInput) -> str:
@@ -584,7 +779,7 @@ def input_stem(path: PathInput) -> str:
 
 def first_existing_file(paths: Iterable[PathInput]) -> str:
     for path in paths:
-        if Path(path).is_file():
+        if read_scope.may_follow(path) and Path(path).is_file():
             return fspath(path)
     return ""
 
@@ -593,22 +788,23 @@ def first_existing_named_file(
     directories: Iterable[PathInput], names: list[str]
 ) -> str:
     for directory in directories:
-        if not Path(directory).is_dir():
+        if not read_scope.may_follow(directory) or not Path(directory).is_dir():
             continue
-        for name in names:
-            path = Path(directory) / name
-            if path.is_file():
-                return str(path)
+        found = first_existing_file(Path(directory, name) for name in names)
+        if found:
+            return found
     return ""
 
 
-def first_matching_file(directories: Iterable[PathInput], patterns: list[str]) -> str:
+def first_matching_file(
+    directories: Iterable[PathInput],
+    patterns: list[str],
+    *,
+    probe: ReferenceProbe | None = None,
+) -> str:
     for directory in directories:
-        if not Path(directory).is_dir():
-            continue
-        for path in sorted(Path(directory).iterdir()):
-            for pattern in patterns:
-                if fnmatch(path.name.lower(), pattern.lower()):
-                    if path.is_file():
-                        return str(path)
+        for path in sorted(reference_directory_entries(Path(directory), probe)):
+            if any(fnmatch(path.name.lower(), pattern.lower()) for pattern in patterns):
+                if read_scope.may_follow(path) and path.is_file():
+                    return str(path)
     return ""

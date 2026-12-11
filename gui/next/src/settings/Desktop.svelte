@@ -7,8 +7,10 @@
   import AllowRemovals from "./AllowRemovals.svelte";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
+  import LinkNamesControl from "./LinkNamesControl.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
+  import RemoteAccess from "./RemoteAccess.svelte";
   import { parityText } from "./parity-text.ts";
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -19,6 +21,8 @@
     changed,
     theme,
     changeTheme,
+    linkNames,
+    changeLinkNames,
     showAbout,
     focusNetwork,
   }: {
@@ -26,6 +30,8 @@
     changed: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     changeTheme: (theme: Theme) => void;
+    linkNames: boolean;
+    changeLinkNames: (next: boolean) => void;
     showAbout: () => void;
     focusNetwork?: boolean;
   } = $props();
@@ -154,9 +160,11 @@
   </div>
   <section class="utility-section" aria-labelledby="analysis-tools-title">
     <h2 id="analysis-tools-title">{t.analysisTools}</h2>
-    <ToolCheck revision={settings.workspaceRevision} class="utility-sheet utility-pad">
-      <a class="ui-button" data-size="small" data-kind="primary" href="#tools/programs">{t.reviewTools}</a>
-    </ToolCheck>
+    <div class="settings-rows">
+      <ToolCheck revision={settings.workspaceRevision}>
+        <a class="ui-button" data-size="small" data-kind="primary" href="/next/programs">{t.reviewTools}</a>
+      </ToolCheck>
+    </div>
   </section>
   <form onsubmit={save}>
     <StorageFolders
@@ -184,7 +192,7 @@
     </StorageFolders>
     <section class="utility-section" aria-labelledby="jobs-title">
       <h2 id="jobs-title">{t.jobs}</h2>
-      <div class="utility-sheet utility-pad">
+      <div class="settings-rows">
         {#if savedMaximum !== undefined}
           <label class="utility-field" for="desktop-concurrency">
             <span>{t.concurrency}<small>{t.concurrencyHelp}</small></span>
@@ -314,9 +322,10 @@
 
   <section class="utility-section" aria-labelledby="display-title">
     <h2 id="display-title">{t.display}</h2>
-    <div class="utility-sheet utility-pad">
+    <div class="settings-rows">
       <ThemeControl {theme} change={changeTheme} />
       <LanguageControl />
+      <LinkNamesControl enabled={linkNames} change={changeLinkNames} />
       <label class="utility-field" for="startup-ui">
         <span>{t.startup}</span>
         <select
@@ -336,16 +345,19 @@
     </div>
   </section>
   <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
+  {#if !settings.remote}
+    <RemoteAccess />
+  {/if}
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
-    <div class="utility-sheet utility-pad">
+    <div class="settings-rows">
       <ProblemReport {settings} />
-      <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
+      <div><a class="ui-button" data-size="small" href="/next/setup">{t.setupLink}</a></div>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">
     <h2 id="settings-about">{t.about}</h2>
-    <div class="utility-sheet utility-pad">
+    <div class="settings-rows">
       <div class="utility-spread">
         <span>{settings.appVersion ? text.aboutVersion(settings.appVersion) : text.title}</span>
         <button class="utility-button" type="button" onclick={showAbout}>{t.updateOpenAbout}</button>

@@ -5,12 +5,14 @@ import logging
 import tempfile
 import zlib
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
 from wgsextract_cli.core.annotation_resources import CancelEvent
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.file_lock import exclusive_lock
@@ -21,6 +23,7 @@ from wgsextract_cli.core.gene_models import (
     from_refgene,
     write_transcripts,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import library_of_genomes_dir
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -70,7 +73,7 @@ class GeneMap:
         self.reflib_dir = reflib_dir
         self.maps: dict[str, dict[str, str]] = {}
 
-    def load(self, build: str = "hg38") -> bool:
+    def load(self, build: str = "hg38", *, guard_reads: bool = False) -> bool:
         build_key = gene_map_build(build)
         if build_key in self.maps:
             return True
@@ -85,7 +88,8 @@ class GeneMap:
         try:
             ranges: dict[str, tuple[str, int, int]] = {}
             stale_rows = 0
-            with open(map_file, encoding="utf-8") as f:
+            guard = reference_read(found) if guard_reads else nullcontext()
+            with guard, found.open(encoding="utf-8") as f:
                 for row in csv.DictReader(f, delimiter="\t"):
                     symbol = (row.get("symbol") or "").upper()
                     chrom = row.get("chrom") or ""
@@ -191,6 +195,10 @@ def resolve_gene_map_reflib(
     return inferred_reflib or configured_reflib
 
 
+def gene_map_source(folder: Path, build: str) -> Path:
+    return folder / f"refGene_{build}.txt.gz"
+
+
 def delete_gene_maps(reflib_dir: str) -> bool:
     """Deletes gene mapping files from the reference library."""
     if not reflib_dir:
@@ -199,7 +207,7 @@ def delete_gene_maps(reflib_dir: str) -> bool:
     for build in GENE_MAP_URLS.keys():
         for folder in download_dirs(reflib_dir):
             tsv_path = Path(folder, f"genes_{build}.tsv")
-            source = folder / f"refGene_{build}.txt.gz"
+            source = gene_map_source(folder, build)
             for path in (
                 tsv_path,
                 source,
@@ -254,7 +262,7 @@ def download_gene_maps(
         logging.info(f"Downloading {build} gene database from UCSC...")
         try:
             checkpoint()
-            source_key = target_dir / f"refGene_{build}.txt.gz"
+            source_key = gene_map_source(target_dir, build)
             with (
                 exclusive_lock(
                     target_dir / f".gene-map-{build}", checkpoint=checkpoint
@@ -274,6 +282,8 @@ def download_gene_maps(
                 _publish_gene_map(build, url, source, source_key, checkpoint)
         except DownloadCancelled:
             return False
+        except OnlineOnlyError:
+            raise
         except (EOFError, OSError, ValueError, WGSExtractError, zlib.error) as e:
             logging.error(f"Failed to setup {build} gene map: {e}")
             success = False

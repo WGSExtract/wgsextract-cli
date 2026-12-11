@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.commands.lineage import alignment_mito_problem
-from wgsextract_cli.core import reference_evidence, variant_confidence
+from wgsextract_cli.core import online_only, reference_evidence, variant_confidence
 from wgsextract_cli.core.artifacts import (
     Producer,
     artifact_from_dict,
@@ -30,6 +30,9 @@ from wgsextract_cli.core.artifacts import (
 from wgsextract_cli.core.config import config_args
 from wgsextract_cli.core.haplogrep_trees import configured_tree_spec
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.annotation_resolver import (
+    require_annotation_fingerprint_access,
+)
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.result_card import CARD_ROLE
 from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
@@ -233,6 +236,15 @@ def detect_vcf_type(vcf_path: str) -> str:
     return "snp-indel"
 
 
+def vcf_workflow_annotations(vcf_type: str) -> tuple[str, ...]:
+    if vcf_type == "snp-indel":
+        return (
+            "clinvar", "revel", "phylop", "cadd", "gerp", "gnomad",
+            "spliceai", "alphamissense", "pharmgkb", "vep",
+        )  # fmt: skip
+    return "clinvar", "gnomad"  # CNVs and SVs
+
+
 def _vcf_output_tag(vcf_path: str, v_type: str) -> str:
     stem = re.sub(r"\.(vcf(\.b?gz)?|bcf)$", "", Path(vcf_path).name, flags=re.I)
     return f"{v_type}_{stem}"
@@ -385,6 +397,7 @@ def run_cli_subcommand(
         "-m",
         "wgsextract_cli.main",
         *config_args(keep_awake=job.keep_awake),
+        *online_only.child_args(),
         *cmd_args,
     ]
 
@@ -547,24 +560,15 @@ def run_vcf_workflow(
     tag = output_tag or _vcf_output_tag(vcf_path, v_type)
     _print(f"\nSub-Stage: Processing {v_type.upper()} ({Path(vcf_path).name})")
 
-    # Define targeted annotations per type
-    if v_type == "snp-indel":
-        # Full chain for SNPs, now including VEP
-        anns = (
-            "clinvar,revel,phylop,cadd,gerp,gnomad,spliceai,alphamissense,pharmgkb,vep"
-        )
-    elif v_type == "cnv":
-        # ClinVar and gnomAD are most relevant for CNVs
-        anns = "clinvar,gnomad"
-    else:  # SV
-        anns = "clinvar,gnomad"
+    annotations = vcf_workflow_annotations(v_type)
 
     # Imported here: vcf.chain -> _vep_run imports detect_vcf_type from this module.
     from wgsextract_cli.commands.vcf.chain import dataset, skip_reason, vep_step_engine
 
     lib = ReferenceLibrary(job.ref, None, input_path=vcf_path)
-    available = [a for a in anns.split(",") if not skip_reason(a, lib)]
+    available = [a for a in annotations if not skip_reason(a, lib)]
     if not available:
+        anns = ",".join(annotations)
         # A discovery filter over unannotated variants would report a misleading 0.
         warn(
             "annotation_skipped",
@@ -603,7 +607,12 @@ def run_vcf_workflow(
     inputs = {"vcf": vcf_path}
     for ann in available:
         if path := dataset(ann, lib):
+            if ann != "vep":
+                require_annotation_fingerprint_access(path)
             inputs[f"dataset:{ann}"] = path
+    if "cadd" in available and (indel := lib.cadd_indel_file):
+        require_annotation_fingerprint_access(indel)
+        inputs["dataset:cadd_indel"] = indel
     annotate_step = Step(
         f"annotate:{tag}",
         inputs=inputs,
@@ -736,8 +745,8 @@ def run_bam_chain(
 
     # 3. mt-haplogroup (Haplogrep 3)
     for name, command in (
-        ("mt-haplogroup", ["lineage", "mt-haplogroup"]),
-        ("y-haplogroup", ["lineage", "y-haplogroup"]),
+        ("mt-haplogroup", ["lineage", "mt"]),
+        ("y-haplogroup", ["lineage", "y"]),
     ):
         # 4. Y-lineage only if it's NOT female
         if name == "y-haplogroup" and gender == "Female":

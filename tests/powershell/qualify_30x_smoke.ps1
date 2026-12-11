@@ -13,7 +13,8 @@ $Text = "reference_library = $($ReferenceLibrary | ConvertTo-Json -Compress)`nst
 function Get-CimInstance {
     param($ClassName, $Property)
     if ($ClassName -eq 'Win32_Process') {
-        Get-Process | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={$_.WorkingSet64}}
+        $Target = if ($Process) { Get-Process -Id $Process.Id -ErrorAction SilentlyContinue } else { @() }
+        $Target | Select-Object @{n='ProcessId';e={$_.Id}}, @{n='ParentProcessId';e={0}}, @{n='CreationDate';e={Get-ProcessStartTimeUtc $_}}, @{n='WorkingSetSize';e={$_.WorkingSet64}}
     } else {
         [pscustomobject]@{ TotalVisibleMemorySize = 8MB; FreePhysicalMemory = 6MB }
     }
@@ -27,7 +28,7 @@ try {
     $Slice = Join-Path $Root 'chr22.bam'
     Invoke-Step 'slice_extract' @($Sam, 'view', '-@', "$Threads", '-b', '--fetch-pairs', '-o', $Slice, $Bam, 'chr22') @($Slice)
     Invoke-Step 'slice_index' @($Sam, 'index', '-@', "$Threads", $Slice) @("$Slice.bai")
-    Invoke-Wgse 'forced_missing_input' @('realign', '--input', (Join-Path $Root 'deliberately-missing.bam'),
+    Invoke-Wgse 'forced_missing_input' @('reads', 'realign', '--input', (Join-Path $Root 'deliberately-missing.bam'),
         '--ref', (Join-Path $Root 'deliberately-missing.fa'), '--outdir', (Join-Path $Root 'forced-failure')) -ExpectedFailure
     Invoke-Wgse 'bwa_index' @('ref', 'index', '--ref', $Reference, '--aligner', 'bwa') -Outputs @("$Reference.bwt")
     Invoke-GenomeQualification 'slice' $Slice $Reference (Join-Path $Root 'slice')

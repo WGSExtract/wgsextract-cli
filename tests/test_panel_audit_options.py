@@ -78,8 +78,8 @@ def test_1886_headerless_x_calibration_uses_workspace_or_sex_flag(
     if declared:
         api.sample.set_overrides(api.sample.SampleSetParams(input=vcf, sex="female"))
     fallback = _read_report(
-        api.panel.audit(
-            api.PanelAuditParams(
+        api.health.panel_audit(
+            api.HealthPanelAuditParams(
                 panel=panel, vcf_input=vcf, exons=exons, research_panel=True
             )
         )
@@ -90,8 +90,8 @@ def test_1886_headerless_x_calibration_uses_workspace_or_sex_flag(
         assert fallback["sex_source"] == "workspace_override"
         assert baseline["observed_allele_copies"] == 3
         skipped = _read_report(
-            api.panel.audit(
-                api.PanelAuditParams(
+            api.health.panel_audit(
+                api.HealthPanelAuditParams(
                     panel=panel, vcf_input=vcf, research_panel=True, no_calibration=True
                 )
             )
@@ -102,6 +102,7 @@ def test_1886_headerless_x_calibration_uses_workspace_or_sex_flag(
         assert baseline["excluded_targets"] == {"G6PD": "chromosome_out_of_scope"}
     out = tmp_path / "male"
     run_wgsextract(
+        "health",
         "panel",
         "audit",
         "--panel",
@@ -148,12 +149,12 @@ def test_1886_controls_resolve_exclusions_and_share_the_panel_gene_cap(
     if cap is not None:
         spec["groups"][0]["dosage"] = {"max_gene_weight": cap}
     panel = _write(tmp_path, spec, ".toml")
-    check = api.panel.check(api.PanelCheckParams(panel=panel))
+    check = api.health.panel_check(api.HealthPanelCheckParams(panel=panel))
     assert check.details is not None
     assert check.details["calibration_excluded_genes"] == ["ISG15", "MTHFR"]
     data = _read_report(
-        api.panel.audit(
-            api.PanelAuditParams(
+        api.health.panel_audit(
+            api.HealthPanelAuditParams(
                 panel=panel, vcf_input=vcf, exons=exons, research_panel=True
             )
         )

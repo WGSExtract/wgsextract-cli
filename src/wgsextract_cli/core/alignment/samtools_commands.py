@@ -278,13 +278,14 @@ def get_sam_sort_cmd(
     sam_input: bool = False,
     write_index: bool = False,
     *,
+    prefer_sambamba: bool = True,
     input_bytes: int | None = None,
     decoded_bytes: int | None = None,
 ) -> list[str]:
     """
     Return a command list for sorting BAM/CRAM read from stdin.
-    Uses sambamba for BAM output when available, else samtools. sambamba sort
-    cannot read SAM, so pass sam_input=True for aligner output streams.
+    Uses sambamba for BAM output when available, unless prefer_sambamba is False.
+    sambamba sort cannot read SAM, so pass sam_input=True for aligner output streams.
     write_index has samtools index the BAM/CRAM as it writes it (written_index).
     """
     from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -294,7 +295,13 @@ def get_sam_sort_cmd(
     threads_val = int(threads)
     mem_val, mem_unit = parse_memory(memory)
 
-    if fmt == "BAM" and not sam_input and not write_index and _use_sambamba():
+    if (
+        prefer_sambamba
+        and fmt == "BAM"
+        and not sam_input
+        and not write_index
+        and _use_sambamba()
+    ):
         total_mem = mem_val * threads_val
         total_mem_str = _format_memory(total_mem, mem_unit)
         cmd = [
@@ -343,15 +350,20 @@ def get_sam_sort_cmd(
     return cmd
 
 
-def get_sam_index_cmd(file_path: PathInput, threads: str = "1") -> list[str]:
-    """
-    Return a command list for indexing BAM/CRAM.
-    Uses sambamba if available (except on macOS) and file is BAM, else samtools.
-    """
+def get_sam_index_cmd(
+    file_path: PathInput,
+    threads: str = "1",
+    *,
+    index: PathInput | None = None,
+    prefer_sambamba: bool = True,
+) -> list[str]:
+    """Build an index command, preferring sambamba for BAM when allowed."""
     file = fspath(file_path)
-    if file.lower().endswith(".bam") and _use_sambamba():
-        return ["sambamba", "index", "-t", threads, file]
-    return ["samtools", "index", "-@", threads, file]
+    output = [] if index is None else [fspath(index)]
+    if prefer_sambamba and file.lower().endswith(".bam") and _use_sambamba():
+        return ["sambamba", "index", "-t", threads, file, *output]
+    # samtools 1.10 accepts a positional output but not index -o.
+    return ["samtools", "index", "-@", threads, file, *output]
 
 
 def get_sam_view_cmd(
@@ -359,12 +371,11 @@ def get_sam_view_cmd(
     fmt: str = "BAM",
     reference: PathInput | None = None,
     is_input_sam: bool = False,
+    *,
+    prefer_sambamba: bool = True,
 ) -> list[str]:
-    """
-    Return a command list for viewing/converting BAM/CRAM.
-    Uses sambamba if available (except on macOS) and fmt is BAM, else samtools.
-    """
-    if fmt == "BAM" and not reference and _use_sambamba():
+    """Build a view command, preferring sambamba for BAM when allowed."""
+    if prefer_sambamba and fmt == "BAM" and not reference and _use_sambamba():
         cmd = ["sambamba", "view", "-t", threads, "-f", "bam"]
         if is_input_sam:
             cmd += ["-S"]

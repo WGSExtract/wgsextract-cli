@@ -1,10 +1,10 @@
-"""`basecall`: Nanopore POD5 signal to an unaligned BAM with ONT's Dorado.
+"""`reads basecall`: Nanopore POD5 signal to an unaligned BAM with ONT's Dorado.
 
 Dorado is an optional tool that users install from ONT's releases; it is
 checked, never installed. With --download, Dorado picks the model for the run's
 chemistry and downloads it into the models folder (the wgsextract cache by default). The
 unaligned BAM keeps Dorado's read tags, MM/ML base modifications included,
-and `align --r1` takes it as Nanopore reads.
+and `reads align --r1` takes it as Nanopore reads.
 """
 
 import logging
@@ -15,12 +15,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api._specs.align import (
+from wgsextract_cli.api._specs.reads import (
     DORADO_MODELS,
-    BasecallParams,
+    ReadsBasecallParams,
     models_directory,
 )
-from wgsextract_cli.cli.registration.basecall import register as register
+from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.commands._extract_helpers import cleanup_files
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled, safe_output
@@ -227,7 +227,7 @@ def dorado_command(
     return command
 
 
-def _alignment_reference(params: BasecallParams, alignment: str) -> str | None:
+def _alignment_reference(params: ReadsBasecallParams, alignment: str) -> str | None:
     if not alignment.lower().endswith(".cram"):
         return None
     ref = resolve_reference(params.ref, None, alignment)
@@ -236,7 +236,7 @@ def _alignment_reference(params: BasecallParams, alignment: str) -> str | None:
     return ref
 
 
-def run_basecall(params: BasecallParams) -> None:
+def run_basecall(params: ReadsBasecallParams) -> None:
     source = Path(params.input).expanduser().absolute()
     codes = modification_codes(params.modified_bases)
     model_folder = check_model(params.model)

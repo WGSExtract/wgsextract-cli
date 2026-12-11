@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import datetime
 import gzip
+import io
 import subprocess
 import tempfile
+import zlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING, BinaryIO
 
+from wgsextract_cli.core.online_only import may_read
+from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
@@ -21,6 +25,9 @@ from .diploid_codes import (
     parse_fasta_header,
     parse_insertion_anchor,
 )
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 
 _WRAP_WIDTH = 80
 
@@ -289,43 +296,101 @@ def sanitize_vcf_header_value(value: str) -> str:
     )
 
 
+def _parse_first_header_chunk(chunk: str) -> FastaHeader | None:
+    for line in chunk.splitlines():
+        if line.startswith(">"):
+            return parse_fasta_header(line)
+        if line.strip():
+            # Non-empty content before any '>' means this is not a FASTA header.
+            return None
+    return None
+
+
+def peek_dfna_header(
+    fasta_path: str | Path, *, max_bytes: int = 8192
+) -> FastaHeader | None:
+    """Read the first ``>`` header line from a plain or gzipped ``.dfna`` file (bounded)."""
+    if not may_read(fasta_path):
+        return None
+    try:
+        with open_text_maybe_gz(fasta_path) as handle:
+            chunk = handle.read(max_bytes)
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+        if dataless_read_refused(error):
+            raise
+        return None
+    return _parse_first_header_chunk(chunk)
+
+
+def peek_dfna_header_stream(
+    stream: BinaryIO, *, max_bytes: int = 8192
+) -> FastaHeader | None:
+    """Bounded ``peek_dfna_header`` from an already-open binary stream."""
+    try:
+        stream.seek(0)
+        magic = stream.read(2)
+        stream.seek(0)
+        if magic == b"\x1f\x8b":
+            with gzip.GzipFile(fileobj=stream, mode="rb") as gz:
+                raw = gz.read(max_bytes)
+        else:
+            raw = stream.read(max_bytes)
+        chunk = raw.decode("utf-8", errors="replace")
+    except (
+        OSError,
+        EOFError,
+        gzip.BadGzipFile,
+        zlib.error,
+        io.UnsupportedOperation,
+    ) as error:
+        if dataless_read_refused(error):
+            raise
+        return None
+    finally:
+        try:
+            stream.seek(0)
+        except (OSError, io.UnsupportedOperation) as error:
+            if isinstance(error, OSError) and dataless_read_refused(error):
+                raise
+    return _parse_first_header_chunk(chunk)
+
+
 def peek_dfna_header_metadata(fasta_path: str | Path) -> dict[str, str]:
     """Read ``[key=value]`` modifiers from the first ``>`` header of a ``.dfna`` file."""
-    with open_text_maybe_gz(fasta_path) as handle:
-        for line in handle:
-            if line.startswith(">"):
-                return parse_fasta_header(line).modifiers
-    return {}
+    header = peek_dfna_header(fasta_path)
+    return dict(header.modifiers) if header is not None else {}
 
 
-def resolve_ref_for_dfna(ref_arg: Path | None, input_fasta: str) -> str | None:
-    """Resolve ``--ref`` for ``raw from-fasta`` using header ``[reference=...]`` when needed."""
-    from wgsextract_cli.core.ref_library.assets import input_stem, reference_genomes_dir
+def resolve_ref_for_dfna(
+    ref_arg: Path | None, input_fasta: str, *, probe: ReferenceProbe | None = None
+) -> str | None:
+    """Resolve ``--ref`` for dFASTA using the header's ``[reference=...]`` when needed."""
+    from wgsextract_cli.core.ref_library.assets import (
+        input_stem,
+        reference_fasta_candidates,
+        reference_genomes_dir,
+    )
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     if ref_arg is not None and ref_arg.is_file():
         return str(ref_arg)
     meta = peek_dfna_header_metadata(input_fasta) if Path(input_fasta).is_file() else {}
     ref_code = meta.get("reference", "").strip()
-    lib = ReferenceLibrary(ref_arg, None)
+    lib = ReferenceLibrary(ref_arg, None, probe=probe)
     if ref_code and lib.root and Path(lib.root).is_dir():
         ref_dir = Path(lib.root)
         genomes_dir = Path(reference_genomes_dir(ref_dir))
         search_dirs = list(dict.fromkeys([ref_dir, genomes_dir, ref_dir / "genomes"]))
         code_l = ref_code.lower()
         for folder in search_dirs:
-            if not folder.is_dir():
-                continue
-            for candidate in sorted(folder.iterdir()):
-                if not candidate.is_file():
-                    continue
-                low = candidate.name.lower()
+            for candidate in reference_fasta_candidates(folder, probe=probe):
+                low = Path(candidate).name.lower()
                 if not low.endswith(
                     (".fa", ".fa.gz", ".fna", ".fna.gz", ".fasta", ".fasta.gz")
                 ):
                     continue
                 if input_stem(candidate).lower() == code_l:
-                    return str(candidate)
+                    return candidate
     return lib.fasta
 
 
@@ -395,13 +460,8 @@ def parse_declared_ln(header: FastaHeader, actual_len: int, *, kind: str) -> Non
         )
 
 
-def _finalize_insertion(
-    anchor: tuple[str, int],
-    header: FastaHeader,
-    chunks: list[str],
-    insertions: dict[tuple[str, int], InsertionContig],
-) -> None:
-    seq = "".join(chunks)
+def build_insertion_contig(header: FastaHeader, seq: str) -> InsertionContig:
+    """Validate and construct an :class:`InsertionContig` from header + sequence."""
     parse_declared_ln(header, len(seq), kind="insertion contig")
     alleles: tuple[str, str] | None = None
     anchor_alleles: tuple[str, str] | None = None
@@ -445,9 +505,16 @@ def _finalize_insertion(
                 f"does not match sequence '{seq}'."
             )
         alleles = (a1, a2) if len(a1) >= len(a2) else (a2, a1)
-    insertions[anchor] = InsertionContig(
-        seq=seq, alleles=alleles, anchor_alleles=anchor_alleles
-    )
+    return InsertionContig(seq=seq, alleles=alleles, anchor_alleles=anchor_alleles)
+
+
+def _finalize_insertion(
+    anchor: tuple[str, int],
+    header: FastaHeader,
+    chunks: list[str],
+    insertions: dict[tuple[str, int], InsertionContig],
+) -> None:
+    insertions[anchor] = build_insertion_contig(header, "".join(chunks))
 
 
 def scan_insertions_and_metadata(

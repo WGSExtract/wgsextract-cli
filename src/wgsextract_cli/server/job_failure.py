@@ -67,7 +67,7 @@ def advice_for(
     ):
         return {"reason": "input_unreadable"}
     if code == "no_y_chromosome" or (
-        op == "lineage/y-haplogroup" and "no y-chromosome markers" in lower
+        op == "lineage/y" and "no y-chromosome markers" in lower
     ):
         return {"reason": "no_y_markers"}
     if code in {"disk_full", "output_disk_full"} or any(
@@ -117,11 +117,9 @@ def advice_line(advice: FailureAdvice) -> str:
     if advice["reason"] == "missing_tool":
         tools = ", ".join(advice.get("tools", []))
         cause = (
-            f"Missing analysis tools: {tools}."
-            if tools
-            else "A required analysis tool is missing."
+            f"Missing programs: {tools}." if tools else "A required program is missing."
         )
-        return f"{cause} Install the missing tools in Settings → Analysis tools, then run again."
+        return f"{cause} Install the missing programs in Installed programs, then run again."
     return {
         "reference_missing": "Reference data is missing. In Reference data, choose what this input needs.",
         "reference_mismatch": "The input and reference do not match. Choose a compatible reference before running again.",

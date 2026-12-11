@@ -1,0 +1,717 @@
+import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+
+const token = "scan-fixture-token";
+const scanId = "d".repeat(32);
+
+function scanFile(id, folder, name, role) {
+  return {
+    id,
+    path: `${folder}/${name}`,
+    name,
+    role,
+    origin: "lab",
+    size: 1024,
+    folder: "",
+    include: true,
+  };
+}
+
+function proposal(key, name, folder, files) {
+  return {
+    key,
+    kind: "genome",
+    name,
+    sample_id: key.toUpperCase(),
+    folder,
+    include: true,
+    lab_count: files.length,
+    generated_count: 0,
+    files,
+  };
+}
+
+function plan(depth, entries, limited) {
+  return {
+    schema: "wgsextract.mygenomes-plan/1",
+    scanned: ["/data/family"],
+    layout: "auto",
+    origin_mode: "auto",
+    depth,
+    ...(limited ? { limited } : {}),
+    entries,
+    singlets: [],
+  };
+}
+
+const alice = proposal("s101", "S101", "/data/family/Alice", [
+  scanFile(0, "/data/family/Alice", "S101_wgs.bam", "alignment"),
+]);
+const bob = proposal("s202", "S202", "/data/family/deep/l1/l2/l3/l4/l5/l6/l7/l8/Bob", [
+  scanFile(1, "/data/family/deep/l1/l2/l3/l4/l5/l6/l7/l8/Bob", "S202_R1.fastq.gz", "fastq"),
+]);
+
+// A job server holding the deep scan until the test lets it finish.
+async function startFixtureServer(t, { people = [], onLibraryGet, onQuickScan, onDeepScan } = {}) {
+  let generation = 1;
+  const version = () => generation.toString(16).padStart(64, "0");
+  // `statusFailures` progress checks fail; `conflicts` imports find the
+  // library changed by another session first; `importRefusals` imports are
+  // refused as given. With `race` set, a progress check is held until a
+  // cancel arrives, then answers "done" before ("get-first") or after
+  // ("delete-first") the cancel's reply.
+  const state = {
+    deepStarts: 0,
+    progressChecks: 0,
+    cancelled: 0,
+    quickStarts: 0,
+    quickId: undefined,
+    finish: false,
+    deepPlan: undefined,
+    statusFailures: 0,
+    cancelFailures: 0,
+    conflicts: 0,
+    importRefusals: [],
+    race: undefined,
+    raceHeld: false,
+    raceAnswered: false,
+    imports: [],
+    importBytes: [],
+    scanBodies: [],
+    scanVersions: [],
+    quickEntries: [alice],
+    quickLimited: { reason: "depth", limit: 8 },
+  };
+  const changeLibrary = () => {
+    generation++;
+  };
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const send = (status, body) =>
+      response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+    if (request.headers.authorization !== `Bearer ${token}`) return send(401, { error: { code: "unauthorized" } });
+    if (request.method === "GET" && url.pathname === "/v1/")
+      return send(200, { name: "wgsextract", version: "fixture" });
+    if (request.method === "GET" && url.pathname === "/v1/library") {
+      onLibraryGet?.();
+      return send(200, { people, unassigned: [], unlisted: [], truncated: false, version: version() });
+    }
+    if (request.method === "GET" && url.pathname === "/v1/disks") return send(200, { disks: [] });
+    if (state.quickId && request.method === "DELETE" && url.pathname === `/v1/library/scan/${state.quickId}`) {
+      const quickId = state.quickId;
+      state.quickId = undefined;
+      return send(200, { scan_id: quickId, state: "cancelled", progress: { folders: 1, entries: 1, files: 1 } });
+    }
+    if (url.pathname === `/v1/library/scan/${scanId}`) {
+      if (request.method === "GET") state.progressChecks += 1;
+      const progress = { folders: 12, entries: 40, files: 1 };
+      if (request.method === "GET" && state.statusFailures > 0) {
+        state.statusFailures -= 1;
+        return send(500, { error: { code: "internal" } });
+      }
+      const done = () =>
+        send(200, {
+          scan_id: scanId,
+          state: "done",
+          progress: { folders: 20, entries: 60, files: 2 },
+          plan: state.deepPlan ?? plan("deep", [alice, bob]),
+        });
+      if (request.method === "GET" && state.race && !state.raceHeld) {
+        state.raceHeld = true;
+        await new Promise((resolve) => (state.releaseHeld = resolve));
+        done();
+        state.raceAnswered = true;
+        return;
+      }
+      if (request.method === "DELETE" && state.cancelFailures > 0) {
+        state.cancelFailures -= 1;
+        return send(500, { error: { code: "internal" } });
+      }
+      if (request.method === "DELETE" && state.race) {
+        state.cancelled += 1;
+        state.deepState = "cancelled";
+        const reply = () => send(200, { scan_id: scanId, state: "cancelled", progress });
+        if (state.race === "get-first") {
+          state.releaseHeld();
+          setTimeout(reply, 200);
+        } else {
+          reply();
+          setTimeout(state.releaseHeld, 200);
+        }
+        return;
+      }
+      if (request.method === "DELETE") {
+        state.cancelled += 1;
+        state.deepState = "cancelled";
+        return send(200, { scan_id: scanId, state: "running", progress });
+      }
+      if (state.deepState === "cancelled") return send(200, { scan_id: scanId, state: "cancelled", progress });
+      if (!state.finish) return send(200, { scan_id: scanId, state: "running", progress });
+      return done();
+    }
+
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const data = raw ? JSON.parse(raw) : {};
+
+    if (request.method === "POST" && url.pathname === "/v1/library/scan") {
+      state.scanBodies.push(data);
+      state.scanVersions.push(version());
+      if (data.depth === "deep") {
+        state.deepStarts += 1;
+        state.deepState = "running";
+        await onDeepScan?.();
+        return send(202, { scan_id: scanId, state: "running", progress: { folders: 0, entries: 0, files: 0 } });
+      }
+      const quickId = (++state.quickStarts).toString(16).padStart(32, "0");
+      const result = { ...plan("quick", state.quickEntries, state.quickLimited), scan_id: quickId, skipped_links: 3 };
+      await onQuickScan?.();
+      if (!response.destroyed) {
+        state.quickId = quickId;
+        return send(200, result);
+      }
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/v1/library/import") {
+      state.imports.push(data);
+      state.importBytes.push(Buffer.byteLength(raw));
+      if (Buffer.byteLength(raw) > 1 << 20) return send(413, { error: { code: "too_large" } });
+      const refusal = state.importRefusals.shift();
+      if (refusal) return send(refusal.status, { error: { code: refusal.code } });
+      if (state.conflicts > 0) {
+        state.conflicts -= 1;
+        generation++;
+      }
+      if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
+      if (data.scan_id === state.quickId && state.quickId) state.quickId = undefined;
+      else if (data.scan_id !== scanId) return send(404, { error: { code: "not_found" } });
+      generation++;
+      return send(200, { version: version(), imported: [] });
+    }
+    if (request.method === "POST" && url.pathname === "/v1/library/people") {
+      if (data.version !== version()) return send(409, { error: { code: "library_changed" } });
+      generation++;
+      const personId = generation.toString(16).padStart(32, "a");
+      people.push({
+        id: personId,
+        name: data.name,
+        ...(data.relationship ? { relationship: data.relationship } : {}),
+        files: [],
+      });
+      return send(200, { person_id: personId, version: version() });
+    }
+    return send(404, { error: { code: "not_found" } });
+  });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      })
+  );
+  const { port } = server.address();
+  const privateDir = await mkdtemp(join(tmpdir(), "wgse-scan-srv-"));
+  await mkdir(privateDir, { recursive: true, mode: 0o700 });
+  t.after(() => rm(privateDir, { recursive: true, force: true }));
+  const discovery = join(privateDir, "server.json");
+  await writeFile(discovery, JSON.stringify({ url: `http://127.0.0.1:${port}/v1`, pid: process.pid, token }), {
+    mode: 0o600,
+  });
+  return { discovery, state, changeLibrary };
+}
+
+test("#2198: create an empty person from the Library and from Add", async (t) => {
+  const { discovery } = await startFixtureServer(t);
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+
+  await page.goto(`${previewUrl}/next/`);
+  await page.getByRole("button", { name: "New person" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a person" });
+  await dialog.waitFor();
+  await dialog.getByLabel("Name").fill("Bob");
+  await dialog.getByLabel("Relationship").fill("Brother");
+  await dialog.getByRole("button", { name: "Create person" }).click();
+  await dialog.waitFor({ state: "detached" });
+  const libraryTable = page.getByRole("table", { name: "Library" });
+  await libraryTable.getByRole("link", { name: "Bob", exact: true }).waitFor(); // locator-guard: dynamic — fixture person name
+  await libraryTable.getByText("No files").waitFor();
+
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Add person without files" }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add a person" });
+  await addDialog.waitFor();
+  await addDialog.getByLabel("Name").fill("Elena");
+  await addDialog.getByRole("button", { name: "Create person" }).click();
+  await addDialog.waitFor({ state: "detached" });
+  await page.getByText("Elena added to the library.").waitFor();
+  // #2309: one folder scan; the separate recursive scan action is gone.
+  const actions = await page.locator(".drop-actions").getByRole("button").allTextContents();
+  assert.deepEqual(actions.map((label) => label.trim()).sort(), [
+    "Add person without files",
+    "Choose a folder",
+    "Choose files",
+    "Scan a folder",
+  ]);
+});
+
+test("#2198: read-only sessions hide empty-person creation and folder scanning", async (t) => {
+  const previewUrl = await startPreview(t, ["--mock-speed", "10"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+
+  await page.goto(`${previewUrl}/next/`);
+  await page.getByRole("heading", { name: "Library" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "New person" }).count(), 0);
+  await page.goto(`${previewUrl}/next/add`);
+  assert.equal(await page.getByRole("button", { name: "Scan a folder" }).count(), 0);
+});
+
+test("#2309: a limited quick scan offers Scan deeper, with progress, cancel and import", async (t) => {
+  const { discovery, state } = await startFixtureServer(t);
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByLabel("Results folder").fill("/data/family");
+  await page.getByRole("button", { name: "Scan folder" }).click();
+
+  // The quick scan says where it stopped and offers a deeper scan
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  await page.getByText("The scan stopped 8 folders deep, so files in deeper folders weren't checked.").waitFor();
+  await page.getByText("Skipped 3 symbolic links. Scan the folders they point to separately").waitFor();
+  assert.equal(state.scanBodies[0].depth, "quick");
+  const deeper = page.getByRole("button", { name: "Scan deeper" });
+
+  // A deep scan shows its progress and can be cancelled, keeping the quick results
+  await deeper.click();
+  await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
+  assert.equal(state.cancelled, 1);
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: bob.name, exact: true }).count(), 0);
+
+  // Scanning deeper again runs to the end and shows what the quick scan missed
+  state.deepState = undefined;
+  await deeper.click();
+  await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  state.finish = true;
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Scan deeper" }).count(), 0);
+  assert.equal(await page.getByText(/The scan stopped/).count(), 0);
+  assert.equal(state.deepStarts, 2);
+  assert.deepEqual(
+    state.scanBodies.map(({ depth }) => depth),
+    ["quick", "deep", "deep"]
+  );
+
+  // The server keeps the deep plan; the import sends only the decisions
+  await page.getByRole("button", { name: "Import selected (2)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  const [sent] = state.imports;
+  assert.equal(sent.scan_id, scanId);
+  assert.equal(sent.plan, undefined);
+  assert.deepEqual(sent.decisions, [
+    { key: "s101", lab: [0], generated: [], name: "S101" },
+    { key: "s202", lab: [1], generated: [], name: "S202" },
+  ]);
+});
+
+async function openScanPage(t, { discovery }) {
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+  await page.goto(`${previewUrl}/next/add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByLabel("Results folder").fill("/data/family");
+  return page;
+}
+
+async function openScan(t, fixture) {
+  const page = await openScanPage(t, fixture);
+  await page.getByRole("button", { name: "Scan folder" }).click();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  return page;
+}
+
+test("#2251: a library refresh while a folder scan is pending blocks import until re-planned", async (t) => {
+  // Pending sex estimation makes the app poll the library while the scan is held.
+  const people = [
+    {
+      id: "d".repeat(32),
+      name: "Dana",
+      files: [{ id: "d".repeat(64), name: "dana.bam", kind: "BAM", size_bytes: 1, status: "ready", sex_pending: true }],
+    },
+  ];
+  let holdScan;
+  let onLibraryGet;
+  const fixture = await startFixtureServer(t, {
+    people,
+    onLibraryGet: () => onLibraryGet?.(),
+    onQuickScan: () => holdScan?.(),
+  });
+  const { state, changeLibrary } = fixture;
+  const page = await openScanPage(t, fixture);
+  const scan = page.getByRole("button", { name: "Scan folder" });
+  const proposal = page.getByRole("checkbox", { name: alice.name, exact: true });
+  const importButton = page.getByRole("button", { name: "Import selected (1)" });
+  const stale = page.getByText("The library changed since this scan. Refresh the library");
+
+  function waitForPollToReachPage() {
+    // The second poll proves the first response already reached the page.
+    return new Promise((resolve) => {
+      let reads = 0;
+      onLibraryGet = () => {
+        if (++reads === 2) resolve();
+      };
+    });
+  }
+
+  holdScan = waitForPollToReachPage;
+  await scan.click();
+  await proposal.waitFor();
+  assert.equal(await importButton.isEnabled(), true);
+  assert.equal(await stale.count(), 0);
+
+  const externalPerson = { id: "e".repeat(32), name: "Alice External", files: [] };
+  holdScan = () => {
+    // The pending scan keeps its old proposal; the fresh scan matches the new owner.
+    people.push(externalPerson);
+    changeLibrary();
+    state.quickEntries = [{ ...alice, existing_person_id: externalPerson.id }];
+    return waitForPollToReachPage();
+  };
+  await scan.click();
+  await stale.waitFor();
+  assert.equal(await importButton.isDisabled(), true);
+  assert.equal(state.imports.length, 0);
+
+  holdScan = undefined;
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  await page.getByText("The library changed since this scan, so the folder was scanned again.").waitFor();
+  assert.equal(state.imports.length, 0);
+  assert.equal(await stale.count(), 0);
+  assert.equal(await page.getByLabel("Add to existing person").inputValue(), externalPerson.id);
+  await importButton.click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  const [sent] = state.imports;
+  assert.equal(sent.version, state.scanVersions.at(-1));
+  assert.deepEqual(sent.decisions, [{ key: "s101", lab: [0], generated: [], person_id: externalPerson.id }]);
+
+  // A deep scan keeps its own start version, even when it finishes after a refresh.
+  await scan.click();
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  changeLibrary();
+  await waitForPollToReachPage();
+  state.finish = true;
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+  await stale.waitFor();
+  const deepImport = page.getByRole("button", { name: "Import selected (2)" });
+  assert.equal(await deepImport.isDisabled(), true);
+  assert.equal(state.imports.length, 1);
+
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  await page.getByText("The library changed since this scan, so the folder was scanned again.").waitFor();
+  assert.equal(state.deepStarts, 2);
+  assert.equal(state.imports.length, 1);
+  await deepImport.click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  assert.equal(state.imports[1].scan_id, scanId);
+  assert.equal(state.imports[1].version, state.scanVersions.at(-1));
+});
+
+test("#2309: an import refused as stale scans again instead of resending its decisions", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+  const rescanned = page.getByText("The library changed since this scan, so the folder was scanned again.");
+
+  // A quick plan: the refused import is followed by a new scan, not a retry
+  state.conflicts = 1;
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await rescanned.waitFor();
+  assert.equal(state.imports.length, 1);
+  assert.deepEqual(
+    state.scanBodies.map(({ depth }) => depth),
+    ["quick", "quick"]
+  );
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  assert.equal(state.imports.length, 2);
+  assert.notEqual(state.imports[1].version, state.imports[0].version);
+
+  // A deep plan scans deep again, and imports the new scan
+  await page.getByRole("button", { name: "Scan folder" }).click();
+  state.finish = true;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+  state.conflicts = 1;
+  await page.getByRole("button", { name: "Import selected (2)" }).click();
+  await rescanned.waitFor();
+  assert.equal(state.deepStarts, 2);
+  assert.equal(state.imports.length, 3);
+  await page.getByRole("button", { name: "Import selected (2)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  assert.equal(state.imports.length, 4);
+  assert.equal(state.imports[3].scan_id, scanId);
+  assert.notEqual(state.imports[3].version, state.imports[2].version);
+
+  // A deep plan the server no longer holds (another scan replaced it, or it
+  // was discarded) is scanned again too
+  for (const refusal of [
+    { status: 404, code: "not_found" },
+    { status: 409, code: "conflict" },
+  ]) {
+    const starts = state.deepStarts;
+    await page.getByRole("button", { name: "Scan folder" }).click();
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+    state.importRefusals.push(refusal);
+    await page.getByRole("button", { name: "Import selected (2)" }).click();
+    await page.getByText("The scan results expired, so the folder was scanned again.").waitFor();
+    assert.equal(await rescanned.count(), 0);
+    assert.equal(state.deepStarts, starts + 2, refusal.code);
+    assert.equal(await page.getByText("Could not import the selected files.").count(), 0);
+  }
+});
+
+test("#2309: a progress check that crosses a cancel never shows the discarded deep plan", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+
+  for (const race of ["get-first", "delete-first"]) {
+    Object.assign(state, { deepState: undefined, race, raceHeld: false, raceAnswered: false });
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    const deadline = Date.now() + 10_000;
+    while (!state.raceHeld && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(state.raceHeld, race);
+    await page.getByRole("button", { name: "Cancel scan" }).click();
+    await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
+    while (!state.raceAnswered && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(state.raceAnswered, race);
+    // The "done" that crossed the cancel arrived and changed nothing
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: bob.name, exact: true }).count(), 0, race);
+    await page.getByRole("button", { name: "Scan deeper" }).waitFor();
+  }
+  assert.equal(state.cancelled, 2);
+
+  // The quick results import as the quick plan
+  state.race = undefined;
+  const quickId = state.quickId;
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  const [sent] = state.imports;
+  assert.equal(sent.scan_id, quickId);
+  assert.equal(sent.plan, undefined);
+  assert.deepEqual(sent.decisions, [{ key: "s101", lab: [0], generated: [], name: "S101" }]);
+});
+
+test("#2309: a failed progress check keeps the deep scan, with Check again and Cancel", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+  const stalled = page.getByText("Couldn't check on the deeper scan, which may still be running.");
+  const checkAgain = page.getByRole("button", { name: "Check again" });
+
+  state.statusFailures = 1;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await stalled.waitFor();
+  await page.getByRole("button", { name: "Cancel scan" }).waitFor();
+  assert.equal(state.cancelled, 0);
+
+  // Checking again picks the scan back up
+  await checkAgain.click();
+  await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  assert.equal(await stalled.count(), 0);
+
+  // Cancelling a stalled scan cancels it and sees it end
+  state.statusFailures = 1;
+  await stalled.waitFor();
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
+  assert.equal(state.cancelled, 1);
+  assert.equal(await checkAgain.count(), 0);
+
+  // Closing the panel cancels a stalled scan too
+  state.deepState = undefined;
+  state.statusFailures = 1;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await stalled.waitFor();
+  await page.getByRole("button", { name: "Choose files" }).click();
+  await page.getByRole("heading", { name: "Scan a folder of genome files" }).waitFor({ state: "detached" });
+  const deadline = Date.now() + 10_000;
+  while (state.cancelled < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(state.cancelled, 2);
+});
+
+test("#2309: Check again shows the finished deep plan after a failed cancel", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+  state.statusFailures = 1;
+  state.cancelFailures = 1;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  const checkAgain = page.getByRole("button", { name: "Check again" });
+  await checkAgain.waitFor();
+
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByRole("alert").getByText("Couldn't cancel the deeper scan. Try again.").waitFor();
+  state.finish = true;
+  await checkAgain.click();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+  assert.equal(state.cancelled, 0);
+});
+
+test("#2309: a deep plan larger than a request imports by scan ID with only the decisions", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const folder = `/data/family/${"long-folder-name-".repeat(12)}`;
+  const many = (key, first) =>
+    proposal(
+      key,
+      key.toUpperCase(),
+      folder,
+      Array.from({ length: 2000 }, (_, n) =>
+        scanFile(first + n, folder, `${key}_${String(n).padStart(5, "0")}_${"x".repeat(80)}.vcf`, "vcf")
+      )
+    );
+  const excluded = many("s303", 0);
+  const included = many("s404", 2000);
+  state.deepPlan = plan("deep", [excluded, included]);
+  assert.ok(Buffer.byteLength(JSON.stringify(state.deepPlan)) > 1 << 20);
+  state.finish = true;
+  const page = await openScan(t, fixture);
+
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await page.getByRole("checkbox", { name: included.name, exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: excluded.name, exact: true }).uncheck();
+  await page.getByRole("button", { name: "Import selected (2000)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  const [sent] = state.imports;
+  assert.equal(sent.scan_id, scanId);
+  assert.equal(sent.plan, undefined);
+  assert.deepEqual(sent.decisions, [
+    { key: "s404", lab: Array.from({ length: 2000 }, (_, n) => 2000 + n), generated: [], name: "S404" },
+  ]);
+  assert.ok(state.importBytes[0] < 64 * 1024, `import body ${state.importBytes[0]} bytes`);
+});
+
+test(
+  "#2464: closing the scan panel before the deep start responds cancels the returned ID",
+  { timeout: 45_000 },
+  async (t) => {
+    const started = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const fixture = await startFixtureServer(t, {
+      onDeepScan: () => {
+        started.resolve();
+        return reply.promise;
+      },
+    });
+    t.after(reply.resolve);
+    const { state } = fixture;
+    const page = await openScan(t, fixture);
+
+    await page.getByRole("button", { name: "Scan deeper" }).click();
+    try {
+      await started.promise;
+      const quickId = state.quickId;
+      const discarded = page.waitForResponse(
+        (response) => response.url().endsWith(`/v1/library/scan/${quickId}`) && response.request().method() === "DELETE"
+      );
+      await page.getByRole("button", { name: "Choose files" }).click();
+      await page.getByRole("heading", { name: "Scan a folder of genome files" }).waitFor({ state: "detached" });
+      assert.equal((await discarded).status(), 200);
+      const cancelled = page.waitForResponse(
+        (response) => response.url().endsWith(`/v1/library/scan/${scanId}`) && response.request().method() === "DELETE"
+      );
+      reply.resolve();
+      assert.equal((await cancelled).status(), 200);
+      assert.equal(state.cancelled, 1);
+      assert.equal(state.progressChecks, 0);
+      assert.equal(state.quickId, undefined);
+    } finally {
+      reply.resolve();
+    }
+  }
+);
+
+test("#2464: cancelling a refreshed deep scan restores a fresh, importable quick plan", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const page = await openScan(t, fixture);
+  const oldQuick = state.quickId;
+  state.finish = true;
+  await page.getByRole("button", { name: "Scan deeper" }).click();
+  await page.getByRole("checkbox", { name: bob.name, exact: true }).waitFor();
+
+  state.finish = false;
+  state.conflicts = 1;
+  await page.getByRole("button", { name: "Import selected (2)" }).click();
+  await page.getByText("Scanning deeper… 12 folders and 1 genome files so far.").waitFor();
+  assert.deepEqual(
+    state.scanBodies.map(({ depth }) => depth),
+    ["quick", "deep", "quick", "deep"]
+  );
+  const freshQuick = state.quickId;
+  assert.notEqual(freshQuick, oldQuick);
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByText("Deeper scan cancelled. These are the quick scan's results.").waitFor();
+  await page.getByRole("checkbox", { name: alice.name, exact: true }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: bob.name, exact: true }).count(), 0);
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  assert.equal(state.imports[1].scan_id, freshQuick);
+  assert.equal(state.imports[1].version, state.scanVersions[2]);
+});
+
+test("#2464: a large non-limited quick plan imports only the selected IDs", async (t) => {
+  const fixture = await startFixtureServer(t);
+  const { state } = fixture;
+  const companions = Array.from({ length: 9000 }, (_, number) => ({
+    ...scanFile(number + 1, alice.folder, `S101_${number}_report.log`, "other"),
+    include: false,
+  }));
+  state.quickEntries = [proposal(alice.key, alice.name, alice.folder, [...alice.files, ...companions])];
+  state.quickLimited = undefined;
+  assert.ok(Buffer.byteLength(JSON.stringify(state.quickEntries)) > 1 << 20);
+  const page = await openScan(t, fixture);
+
+  assert.equal(await page.getByRole("button", { name: "Scan deeper" }).count(), 0);
+  const original = state.quickId;
+  // Replacing a quick plan elsewhere should request fresh review at the same depth.
+  state.quickId = undefined;
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("The scan results expired, so the folder was scanned again.").waitFor();
+  const fresh = state.quickId;
+  assert.notEqual(fresh, original);
+  await page.getByRole("button", { name: "Import selected (1)" }).click();
+  await page.getByText("Imported 0 file(s) into the library.").waitFor();
+  assert.equal(state.deepStarts, 0);
+  const [refused, sent] = state.imports;
+  assert.equal(refused.scan_id, original);
+  assert.equal(sent.scan_id, fresh);
+  assert.equal(sent.plan, undefined);
+  assert.deepEqual(sent.decisions, [{ key: "s101", lab: [0], generated: [], name: "S101" }]);
+  assert.ok(state.importBytes.every((bytes) => bytes < 512));
+});

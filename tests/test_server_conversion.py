@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -15,7 +16,9 @@ from uuid import uuid4
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.consent_worker import read_worker_access, recorded_worker
+from tests.fake_sambamba import fake_sambamba
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
@@ -25,6 +28,7 @@ from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifacts import edge, input_artifact
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.result_files import FileRecord, fingerprint
@@ -97,6 +101,45 @@ def test_1992_saved_conversion_matches_the_current_source_after_restart(
         assert http.request("GET", route(original)) == (200, {"jobs": []})
 
 
+@pytest.mark.parametrize("paired", [False, True], ids=["single-end", "paired-end"])
+def test_fastq_to_ubam_reopens_as_saved_conversion_after_restart(
+    tmp_path: Path, work: Path, paired: bool
+) -> None:
+    r1, r2 = work / "reads_R1.fq", work / "reads_R2.fq"
+    r1.write_text("@read\nACGT\n+\nIIII\n", encoding="ascii")
+    if paired:
+        r2.write_text("@read\nTGCA\n+\nIIII\n", encoding="ascii")
+    sources = [r1, r2] if paired else [r1]
+
+    def route(source: Path) -> str:
+        return f"/jobs?{urlencode({'source': str(source)})}"
+
+    with _serve(tmp_path, [work]) as http:
+        status, job = http.request(
+            "POST",
+            "/ops/bam/to-ubam?wait=60",
+            {
+                "r1": str(r1),
+                **({"r2": str(r2)} if paired else {}),
+                "outdir": str(work / "converted"),
+                "network": "off",
+                "threads": 1,
+            },
+        )
+        assert status == 200 and job["status"] == "succeeded", job
+
+    with _serve(tmp_path, [work]) as http:
+        for source in sources:
+            status, result = http.request("GET", route(source))
+            assert status == 200
+            assert [row["id"] for row in result["jobs"]] == [job["id"]]
+
+        changed = r2 if paired else r1
+        changed.write_text("@replacement\nTGCA\n+\nIIII\n", encoding="ascii")
+        for source in sources:
+            assert http.request("GET", route(source)) == (200, {"jobs": []})
+
+
 def test_1992_guided_convert_runs_offline_without_replacing_its_source(
     tmp_path: Path,
 ) -> None:
@@ -119,7 +162,20 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
     original = Path(bam).read_bytes()
     samtools = get_tool_path("samtools")
     assert samtools is not None
-    with _serve(tmp_path, [tmp_path]) as client:
+    library = tmp_path / "library"
+    genomes = library / "genomes"
+    genomes.mkdir(parents=True)
+    other_ref = write_fasta(genomes / "hg38.fa", {"chr1": "A" * 200})
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[other_ref, Path(f"{other_ref}.fai")])
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], worker_command=worker) as client,
+    ):
 
         def convert(
             op: str, source: str = bam, **options: str | float
@@ -149,6 +205,8 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
             assert status == 202 and queued["id"] == job_id, queued
             status, job = client.request("GET", f"/jobs/{job_id}?wait=30")
             assert status == 200 and job["status"] == "succeeded", job
+            read_worker_access(trace).assert_disclosed()
+            trace.unlink()  # The next conversion must supply its own trace.
             return {
                 item["role"]: Path(item["path"]) for item in job["result"]["outputs"]
             }
@@ -156,8 +214,8 @@ def test_1992_guided_convert_runs_offline_without_replacing_its_source(
         cram = convert("bam/to-cram", cram_version="3.0")["alignment"]
         cram_bytes = cram.read_bytes()
         round_trip = convert("bam/to-bam", str(cram))["alignment"]
-        sorted_bam = convert("bam/sort")["sorted_alignment"]
-        subset = convert("extract/bam-subset", str(cram), fraction=0.5)["subset_bam"]
+        sorted_bam = convert("reads/sort")["sorted_alignment"]
+        subset = convert("reads/subset", str(cram), fraction=0.5)["subset_bam"]
         fastqs = convert("bam/unalign")
         unaligned = convert("bam/to-ubam", str(cram))["unaligned_bam"]
         status, denied = client.request(
@@ -307,7 +365,7 @@ def test_2066_guided_lineage_requires_complete_single_sample_bam(
     report.write_text("Sample\tHaplogroup\nAlice\tH1\n", encoding="utf-8")
     job = _saved_library_result(
         tmp_path,
-        "lineage/mt-haplogroup",
+        "lineage/mt",
         source,
         FileRecord.describe(report, "haplogroup_report"),
         input=source.path,
@@ -435,7 +493,7 @@ def test_2061_an_alignment_with_an_unnamed_read_group_is_not_single_sample(
         assert files[kit.name]["person_sources_complete"] is False
 
 
-@pytest.mark.parametrize("op", ["align", "realign"])
+@pytest.mark.parametrize("op", ["reads/align", "reads/realign"])
 def test_2061_alignment_output_sample_label_keeps_person_lineage(
     tmp_path: Path, work: Path, op: str
 ) -> None:
@@ -457,7 +515,7 @@ def test_2061_alignment_output_sample_label_keeps_person_lineage(
     source, output = records
     assert output.artifact is not None
     output.artifact.sources = [edge(source)]
-    source_param = "r1" if op == "align" else "input"
+    source_param = "r1" if op == "reads/align" else "input"
     _saved_library_result(
         tmp_path,
         op,
@@ -472,7 +530,7 @@ def test_2061_alignment_output_sample_label_keeps_person_lineage(
         assert files["aligned.bam"]["person_sources_complete"] is True
 
 
-@pytest.mark.parametrize("op", ["bam/merge", "bam/to-ubam"])
+@pytest.mark.parametrize("op", ["reads/merge", "bam/to-ubam"])
 def test_2061_bam_output_sample_label_keeps_person_lineage(
     tmp_path: Path, work: Path, op: str
 ) -> None:
@@ -486,9 +544,9 @@ def test_2061_bam_output_sample_label_keeps_person_lineage(
             ],
             work / f"reads-{index}.bam",
         )
-        for index in range(1, 3 if op == "bam/merge" else 2)
+        for index in range(1, 3 if op == "reads/merge" else 2)
     ]
-    params = {"inputs": sources} if op == "bam/merge" else {"input": sources[0]}
+    params = {"inputs": sources} if op == "reads/merge" else {"input": sources[0]}
     with _serve(tmp_path, [work]) as http:
         job = _job(
             http, op, **params, sample="output-label", outdir=str(work), threads=1
@@ -594,6 +652,114 @@ def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_
         ] == str(recovery)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Uses sambamba on Linux")
+@needs_tools("sambamba")
+@pytest.mark.parametrize("crash_during", ["conversion", "verification"])
+def test_conversion_verification_requires_a_matching_bai_after_sambamba_crash(
+    tmp_path, monkeypatch, crash_during
+):
+    # A large gap produces different BAI bytes with the two indexers.
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 100_000})
+    bam = Path(sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate",
+        "@SQ\tSN:chr1\tLN:100000",
+        "r1\t0\tchr1\t10\t60\t1M\t*\t0\t0\tA\tI",
+        "r2\t0\tchr1\t90000\t60\t1M\t*\t0\t0\tA\tI",
+    ], tmp_path / "reads.bam"))  # fmt: skip
+    sambamba = get_tool_path("sambamba")
+    assert sambamba is not None
+    crash = tmp_path / "crash-sambamba"
+    fake_sambamba(
+        tmp_path, monkeypatch, "os.kill(os.getpid(), signal.SIGSEGV)\n",
+        subcommand="index",
+        before=f"if not Path({str(crash)!r}).exists():\n"
+               f"    os.execv({sambamba!r}, [{sambamba!r}, *sys.argv[1:]])\n",
+    )  # fmt: skip
+    with _serve(tmp_path, [tmp_path]) as client:
+        cram_job = _convert(client, bam, ref)
+        cram = Path(cram_job["result"]["outputs"][0]["path"])
+        if crash_during == "conversion":
+            crash.touch()
+        conversion = _convert(client, cram, ref, "bam/to-bam")
+        if crash_during == "conversion":
+            crash.unlink()
+            assert any(
+                w["code"] == "sambamba_fallback"
+                for w in conversion["result"]["warnings"]
+            )
+        else:
+            crash.touch()
+        verification = _verify(client, conversion)
+
+    details = verification["result"]["details"]["verification"]
+    if crash_during == "conversion":
+        assert verification["status"] == "succeeded", verification
+        assert details["removable"] is True
+        assert not any(
+            w["code"] == "sambamba_fallback"
+            for w in verification["result"].get("warnings", [])
+        )
+    else:
+        assert verification["status"] == "failed", verification
+        assert details["removable"] is False
+        assert verification["error"]["code"] == "index_mismatch"
+        assert (
+            "does not match a fresh samtools index" in verification["error"]["message"]
+        )
+        assert any(
+            w["code"] == "sambamba_fallback" for w in verification["result"]["warnings"]
+        )
+    assert cram.is_file()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Uses sambamba on Linux")
+@needs_tools("sambamba")
+def test_conversion_verification_rejects_bai_from_a_different_bam(
+    tmp_path, alignment, monkeypatch
+):
+    bam, ref = alignment
+    other_bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:400",
+            "other\t0\tchr1\t300\t60\t1M\t*\t0\t0\tT\tI",
+        ],
+        tmp_path / "other.bam",
+    )
+    other_index = Path(f"{other_bam}.bai")
+    sambamba = get_tool_path("sambamba")
+    assert sambamba is not None
+    use_wrong_index = tmp_path / "use-wrong-index"
+    fake_sambamba(
+        tmp_path,
+        monkeypatch,
+        f"output.write_bytes(Path({str(other_index)!r}).read_bytes())\n",
+        subcommand="index",
+        before=(
+            f"if not Path({str(use_wrong_index)!r}).exists():\n"
+            f"    os.execv({sambamba!r}, [{sambamba!r}, *sys.argv[1:]])\n"
+        ),
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        cram_job = _convert(client, bam, ref)
+        cram = Path(cram_job["result"]["outputs"][0]["path"])
+        use_wrong_index.touch()
+        conversion = _convert(client, cram, ref, "bam/to-bam")
+        use_wrong_index.unlink()
+        verification = _verify(client, conversion)
+
+    assert verification["status"] == "failed", verification
+    assert verification["error"]["code"] == "index_mismatch"
+    assert (
+        "does not match a fresh sambamba or samtools index"
+        in verification["error"]["message"]
+    )
+    details = verification["result"]["details"]["verification"]
+    assert details["removable"] is False
+    assert Path(details["index"]["path"]).read_bytes() == other_index.read_bytes()
+    assert cram.is_file()
+
+
 def test_2005_changed_original_and_failed_verification_never_authorize_removal(
     tmp_path, alignment
 ):
@@ -625,7 +791,7 @@ def test_2005_lossy_subsets_never_qualify_even_when_they_keep_every_read(
     with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
         conversion = _convert(client, bam, ref, region="chr1")
         # A region-restricted conversion is ineligible independently of the size.
-        subset = _convert(client, bam, ref, "extract/bam-subset", fraction=0.999)
+        subset = _convert(client, bam, ref, "reads/subset", fraction=0.999)
         subset_path = subset["result"]["outputs"][0]["path"]
         counts = [
             run_command(["samtools", "view", "-c", path], capture_output=True).stdout

@@ -30,8 +30,10 @@ from wgsextract_cli.core.download_progress import (
     retryable_http_status,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import reference_read, reference_sha256
 from wgsextract_cli.core.ref_library import download_file
-from wgsextract_cli.core.ref_library.download_manifest import file_digest
+from wgsextract_cli.core.ref_library.download_manifest import file_digest, manifest_path
+from wgsextract_cli.core.ref_library.download_resume import partial_paths
 from wgsextract_cli.core.resource_estimates import (
     GIB,
     estimate_vep_download,
@@ -204,13 +206,13 @@ def _fetch(sources: list[_Source]) -> None:
     todo: list[tuple[str, Path, _Sum]] = []
     for source in sources:
         checkpoint()
-        candidates = (
-            (source.dest, source.dest.with_suffix(""))
-            if source.table
-            else (source.dest,)
-        )
+        candidates = _staged_candidates(source)
         for candidate in candidates:
-            for path in (candidate, *(Path(f"{candidate}{x}") for x in _SIDECARS)):
+            for path in (
+                candidate,
+                _staged_marker(candidate),
+                *partial_paths(candidate),
+            ):
                 _require_in_scope(path)
         if any(_reuse_staged(dest) for dest in candidates):
             continue
@@ -260,7 +262,7 @@ def _fetch(sources: list[_Source]) -> None:
             ):
                 raise WGSExtractError(f"Download failed: {url}")
             atomic_write(
-                Path(f"{dest}.ok"), (file_digest(dest, _Stop())[0] + "\n").encode()
+                _staged_marker(dest), (file_digest(dest, _Stop())[0] + "\n").encode()
             )
         except BaseException as e:
             # A download stopped because another failed fails too; only the
@@ -280,15 +282,22 @@ def _fetch(sources: list[_Source]) -> None:
         future.result()
 
 
-# Files download_file keeps beside a download, and the completion marker.
-_SIDECARS = (".ok", ".partial", ".partial.segments", ".partial.source")
+def _staged_candidates(source: _Source) -> tuple[Path, ...]:
+    return (
+        (source.dest, source.dest.with_suffix("")) if source.table else (source.dest,)
+    )
+
+
+def _staged_marker(dest: Path) -> Path:
+    return Path(f"{dest}.ok")
 
 
 def _reuse_staged(dest: Path) -> bool:
-    marker = Path(f"{dest}.ok")
+    marker = _staged_marker(dest)
     if not (dest.is_file() and marker.is_file()):
         return False
-    expected = marker.read_text(encoding="ascii").strip()
+    with reference_read(marker):
+        expected = marker.read_text(encoding="ascii").strip()
     actual, _ = file_digest(dest, cancel_event())
     if not expected:
         # Older releases wrote an empty marker after checking the publisher sum.
@@ -319,7 +328,7 @@ def _check_download(path: Path, expected: _Sum, filename: str) -> None:
     actual: _Sum
     if isinstance(expected, str):
         digest = hashlib.md5(usedforsecurity=False)
-        with path.open("rb") as f:
+        with reference_read(path), path.open("rb") as f:
             while chunk := f.read(16 << 20):
                 checkpoint()
                 digest.update(chunk)
@@ -331,6 +340,10 @@ def _check_download(path: Path, expected: _Sum, filename: str) -> None:
             f"{filename} failed its checksum (expected {expected}, got "
             f"{actual}); run the download again."
         )
+
+
+# The first retry's wait; each later retry waits twice as long.
+CHECKSUM_RETRY_DELAY_SECONDS = 1.0
 
 
 def _read_checksum_listing(url: str) -> str:
@@ -351,7 +364,7 @@ def _read_checksum_listing(url: str) -> str:
                     raise
             if attempt == attempts:
                 raise
-            time.sleep(2 ** (attempt - 1))
+            time.sleep(CHECKSUM_RETRY_DELAY_SECONDS * 2 ** (attempt - 1))
     raise AssertionError("Checksum listing retry loop did not run")
 
 
@@ -389,10 +402,28 @@ def _expected_sums(
 
 
 def _gunzip(src: Path, dest: Path) -> None:
-    with gzip.open(src, "rb") as f_in, open(dest, "wb") as f_out:
+    with reference_read(src), gzip.open(src, "rb") as f_in, open(dest, "wb") as f_out:
         while chunk := f_in.read(16 << 20):
             checkpoint()
             f_out.write(chunk)
+
+
+def staging_dir(params: VepDownloadParams) -> Path:
+    version = params.version_dir()
+    return version.parent.parent / f".download-{params.species}-{version.name}"
+
+
+def staged_verification_paths(params: VepDownloadParams, mirror: str) -> list[Path]:
+    """The installer's completed files and possible resume files."""
+    _, sources = _sources(mirror, params, staging_dir(params))
+    paths: list[Path] = []
+    for source in sources:
+        for path in _staged_candidates(source):
+            marker = _staged_marker(path)
+            if path.is_file() and marker.is_file():
+                paths.extend((path, marker))
+            paths.extend((manifest_path(path), *partial_paths(path)))
+    return paths
 
 
 def build_vep_rs_cache(params: VepDownloadParams, mirror_root: str) -> None:
@@ -407,7 +438,7 @@ def build_vep_rs_cache(params: VepDownloadParams, mirror_root: str) -> None:
     verify_dependencies(["vep-cache-builder", "samtools"])
     version_dir = params.version_dir()
     engine_root = version_dir.parent.parent
-    work = engine_root / f".download-{params.species}-{version_dir.name}"
+    work = staging_dir(params)
     for path in (engine_root, work, version_dir):
         _require_in_scope(path)
     work.mkdir(parents=True, exist_ok=True)
@@ -498,7 +529,9 @@ def verify_vep_rs_cache(params: VepVerifyParams) -> None:
             f"--assembly {params.assembly}'."
         )
     try:
-        info = json.loads((version_dir / "info.json").read_text(encoding="utf-8"))
+        info_path = version_dir / "info.json"
+        with reference_read(info_path):
+            info = json.loads(info_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise WGSExtractError(f"{version_dir}/info.json is unreadable: {e}") from e
     if info.get("assembly") != params.assembly or info.get("species") != params.species:
@@ -544,8 +577,32 @@ def _checksum_failures(version_dir: Path) -> list[str]:
             path=str(manifest),
         )
         return []
+    bad = []
+    for expected, name in checksum_entries(manifest):
+        checkpoint()
+        path = version_dir / name
+        if not read_scope.may_follow(path):
+            raise WGSExtractError(
+                f"{path} leads outside the folders this server may use."
+            )
+        try:
+            if reference_sha256(path) == expected:
+                continue
+        except OSError:
+            pass
+        bad.append(name)
+    return bad
+
+
+def checksum_entries(
+    manifest: Path, *, max_bytes: int | None = None
+) -> list[tuple[str, str]]:
     entries = []
-    for line in manifest.read_text(encoding="utf-8").splitlines():
+    with reference_read(manifest), manifest.open("rb") as stream:
+        data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    if max_bytes is not None and len(data) > max_bytes:
+        raise ValueError(f"{manifest} exceeds the offline planning limit.")
+    for line in data.decode("utf-8").splitlines():
         if not line.strip():
             continue
         expected, sep, name = line.partition("  ")
@@ -561,22 +618,4 @@ def _checksum_failures(version_dir: Path) -> list[str]:
         entries.append((expected, name))
     if not entries:
         raise WGSExtractError(f"{manifest} lists no files; build the cache again.")
-    bad = []
-    for expected, name in entries:
-        checkpoint()
-        path = version_dir / name
-        if not read_scope.may_follow(path):
-            raise WGSExtractError(
-                f"{path} leads outside the folders this server may use."
-            )
-        digest = hashlib.sha256()
-        try:
-            with open(path, "rb") as f:
-                while chunk := f.read(1 << 20):
-                    digest.update(chunk)
-        except OSError:
-            bad.append(name)
-            continue
-        if digest.hexdigest() != expected:
-            bad.append(name)
-    return bad
+    return entries

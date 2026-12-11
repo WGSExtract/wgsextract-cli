@@ -52,24 +52,26 @@ jobs:
     outputs:
       tag: ${{ steps.check.outputs.tag }}
       date: ${{ steps.check.outputs.date }}
+      needs_pages: ${{ steps.pages-check.outputs.needs_pages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/update_main_site.py
+          sparse-checkout: |
+            scripts/update_main_site.py
+            scripts/update_site_release.py
           sparse-checkout-cone-mode: false
       - name: Is the main site's v6 row behind the latest app release?
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r tag published < <(gh release view -R "$GITHUB_REPOSITORY" \
-            --json tagName,publishedAt -q '.tagName + " " + .publishedAt')
-          assets=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')
-          if ! grep -q '_amd64\.deb$' <<< "$assets"; then
-            echo "Release $tag doesn't carry the app (yet)."
+          tag=$(python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --print-verified-tag)
+          if [ -z "$tag" ]; then
+            echo "No published complete release found (yet)."
             exit 0
           fi
+          published=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json publishedAt -q .publishedAt)
           day=${published%%T*}
           gh api repos/WGSExtract/wgsextract.github.io/contents/README.md \
             -H "Accept: application/vnd.github.raw" > README.md
@@ -78,6 +80,21 @@ jobs:
           if ! cmp -s README.md README.before.md; then
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
             echo "date=$day" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check whether public CLI/app site pages match the verified release
+        id: pages-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(python3 scripts/update_site_release.py --from-github --repo "$GITHUB_REPOSITORY" --verify-urls --print-verified-tag)
+          if [ -z "$tag" ]; then
+            exit 0
+          fi
+          cli_html=$(curl -fsSL https://wgsextract.github.io/wgsextract-cli/ || true)
+          app_html=$(curl -fsSL https://wgsextract.github.io/wgsextract-cli/app/ || true)
+          if { [ -n "$cli_html" ] && ! grep -qF "releases/tag/$tag" <<< "$cli_html"; } ||
+             { [ -n "$app_html" ] && ! grep -qF "releases/tag/$tag" <<< "$app_html"; }; then
+            echo "needs_pages=true" >> "$GITHUB_OUTPUT"
           fi
 
   # The workflow token can't push to WGSExtract/wgsextract.github.io, so this
@@ -133,3 +150,16 @@ jobs:
           git commit -qam "README: v6 is ${TAG#v} ($GITHUB_REPOSITORY release)"
           git push origin HEAD
           echo "wgsextract.github.io now lists v6 ${TAG#v}." >> "$GITHUB_STEP_SUMMARY"
+
+  pages-catchup:
+    needs: main-site-check
+    if: needs.main-site-check.outputs.needs_pages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch GitHub Pages rebuild for the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml -R "$GITHUB_REPOSITORY" --ref main

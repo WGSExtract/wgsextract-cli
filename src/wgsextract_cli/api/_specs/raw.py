@@ -211,3 +211,196 @@ class RawFromFastaParams(Params):
             if path is not None and ".." in path.parts:
                 yield name, absolute_path(path)
         yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RawInfoParams(Params):
+    """Inspect a diploid consensus FASTA (``.dfna`` / ``.dfna.gz``): header
+    provenance, build, index readiness, and (with ``--detailed``) per-contig
+    callability, heterozygosity, indels, sex inference, integrity checks, and
+    an HTML summary.
+    """
+
+    COMMAND = "raw info"
+
+    input: Path = input_param(
+        "Input diploid consensus FASTA file (.dfna, .dfna.gz, or .dfna.bgz)."
+    )
+    detailed: bool = param(
+        False,
+        help="Scan all contigs for base composition, heterozygosity, indels, "
+        "sex inference, integrity checks, and HTML report.",
+        action="store_true",
+    )
+    ref: Path | None = ref_param()
+    verify_md5: bool = param(
+        False,
+        help="Verify each contig's [M5=...] header tag against --ref (implies --detailed).",
+        action="store_true",
+    )
+    html: bool = param(
+        True,
+        help="Write a standalone HTML report in --detailed mode (default: on).",
+        action="boolean_optional",
+    )
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def detailed_html_folder(self) -> Path:
+        """Default destination for detailed HTML reports (``WGSEv6/`` beside ``--input``)."""
+        if self.outdir is not None:
+            return absolute_path(self.outdir)
+        parent = absolute_path(self.input).parent
+        if parent.name.lower() in {"wgsev6", "wgse"}:
+            return parent
+        return parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        if (self.detailed or self.verify_md5) and self.html and self.outdir is None:
+            yield "outdir", self.detailed_html_folder()
+        if self.verify_md5:
+            yield from _yield_ref_companions(self.ref, self.input, dfna_header=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RawCompareParams(Params):
+    """Compare two diploid consensus FASTA files (``.dfna`` / ``.dfna.gz``) or
+    compare a ``.dfna`` file against a consumer microarray RAW file.
+    """
+
+    COMMAND = "raw compare"
+
+    input: Path = input_param(
+        "First file to compare (.dfna/.dfna.gz, or microarray RAW when --input2 is .dfna)."
+    )
+    input2: Path = param(
+        help="Second file to compare (.dfna/.dfna.gz or consumer microarray RAW).",
+        path="file",
+    )
+    region: str | None = param(
+        None,
+        help=SHARED_CLI_HELP["arg_region"],
+        flags=("-r", "--region"),
+    )
+    ref: Path | None = ref_param()
+    max_mismatches: int = param(
+        100_000,
+        help="Maximum discordant rows to write to the mismatches TSV (default: 100000).",
+        minimum=0,
+    )
+    html: bool = param(
+        True,
+        help="Write a standalone HTML comparison report (default: on).",
+        action="boolean_optional",
+    )
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.max_mismatches < 0:
+            raise UsageError("--max-mismatches must be >= 0.")
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("input2", self.input2),
+            ("ref", self.ref),
+            ("outdir", self.outdir),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        if self.outdir is None:
+            yield "outdir", self.output_folder()
+
+
+@dataclass(frozen=True, kw_only=True)
+class RawPhaseParams(Params):
+    """Phase a child's diploid consensus FASTA (``.dfna`` / ``.dfna.gz``) into
+    maternal and paternal haploid FASTAs (``.hfna.gz``) using one or both parent
+    ``.dfna`` files via Mendelian transmission.
+    """
+
+    COMMAND = "raw phase"
+
+    input: Path = input_param(
+        "Child (proband) diploid consensus FASTA (.dfna or .dfna.gz)."
+    )
+    mother: Path | None = param(
+        None,
+        help="Maternal diploid consensus FASTA (.dfna or .dfna.gz).",
+        path="file",
+    )
+    father: Path | None = param(
+        None,
+        help="Paternal diploid consensus FASTA (.dfna or .dfna.gz).",
+        path="file",
+    )
+    region: str | None = param(
+        None,
+        help=SHARED_CLI_HELP["arg_region"],
+        flags=("-r", "--region"),
+    )
+    unphased: str = param(
+        "iupac",
+        help="How to write unphaseable heterozygous sites: iupac (keep code, default) or n (mask as N).",
+        choices=("iupac", "n"),
+    )
+    compress: bool = param(
+        True,
+        help="BGZF-compress outputs as .hfna.gz with .fai/.gzi (default: on).",
+        action="boolean_optional",
+    )
+    html: bool = param(
+        True,
+        help="Write a standalone HTML phasing summary report (default: on).",
+        action="boolean_optional",
+    )
+    threads: int | None = threads_param()
+    outdir: Path | None = outdir_param("WGSEv6/ beside --input")
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.mother is None and self.father is None:
+            raise UsageError(
+                "raw phase requires at least one parent dFASTA (--mother and/or --father)."
+            )
+
+    def output_folder(self) -> Path:
+        """Destination folder: outdir, else output_directory([input]) or WGSEv6/ beside input."""
+        if self.outdir is not None:
+            return Path(self.outdir)
+        from wgsextract_cli.core.config import output_directory
+
+        folder = output_directory([str(self.input)])
+        if folder:
+            return Path(folder)
+        return self.input.expanduser().absolute().parent / "WGSEv6"
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        for name, path in (
+            ("input", self.input),
+            ("mother", self.mother),
+            ("father", self.father),
+            ("outdir", self.outdir),
+        ):
+            if path is not None and ".." in path.parts:
+                yield name, absolute_path(path)
+        if self.outdir is None:
+            yield "outdir", self.output_folder()

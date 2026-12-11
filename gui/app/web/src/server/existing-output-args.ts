@@ -8,13 +8,13 @@ const excludedTopCommands = new Set([
     "help", "config", "deps", "report-issue", "sample", "serve", "ref", "example-genome", "benchmark",
 ]);
 const excludedFullCommands = new Set([
-    "bam index", "bam unindex", "bam unsort", "sign verify",
+    "reads index", "reads unindex", "reads unsort", "sign verify",
 ]);
 const excludedFlags = new Set(["--list", "--list-presets", "--status", "--dry-run", "--delete"]);
 export const forceFlags = new Set(["--force", "--no-resume", "--restart", "--force-extract", "--force-step", "--force-steps"]);
 const commandsSupportingForce = new Set(["qc multiqc", "vep run"]);
 const commandsSupportingRestart = new Set([
-    "realign", "analyze comprehensive", "vcf chain-annotate", "vcf deepvariant",
+    "reads realign", "analyze comprehensive", "vcf chain-annotate", "vcf deepvariant",
 ]);
 
 /** Flags that do not change which logical analysis result a command produces. */

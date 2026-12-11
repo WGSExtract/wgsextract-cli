@@ -30,11 +30,11 @@
     {/each}
   </nav>
 </section>
-<aside class="v2-sheet v2-sheet__pad learn-index-note">
+<aside class="learn-index-note">
   <p><strong>{message("next.ui.routes.index.if-you-aren-t-sure-what")}</strong></p>
   <p>
     {message("next.ui.routes.index.start-with")}
-    <a class="v2-link" href="#learn/files">{message("next.ui.routes.index.your-file-journey")}</a>{message(
+    <a class="v2-link" href="/next/learn/files">{message("next.ui.routes.index.your-file-journey")}</a>{message(
       "next.ui.routes.index.a"
     )}
     <TermLink term="bam" />

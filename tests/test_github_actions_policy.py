@@ -12,6 +12,7 @@ from pathlib import Path as Path
 from typing import cast as cast
 
 import pytest as pytest
+import yaml as yaml
 
 from scripts import validate_github_actions as policy
 from scripts.check_remote_resources import live_test_targets as live_test_targets
@@ -99,6 +100,7 @@ def test_1046_changed_resource_paths_retain_live_pr_behavior_checks(
     assert '--live-tests-base "$BASE_SHA"' in step
 
 
+CI_POLICY = True
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 
@@ -416,6 +418,8 @@ def test_1552_pages_deploy_requires_visible_artifact_from_its_build() -> None:
     assert deploy.startswith("    needs: build\n")
     condition = deploy.split("\n    if: ", 1)[1].splitlines()[0]
     assert set(top_level_conjuncts(condition)) == {
+        "!cancelled()",
+        "needs.build.result == 'success'",
         "needs.build.outputs.artifact-id != ''",
         "needs.build.outputs.artifact-name != ''",
     }
@@ -432,6 +436,17 @@ def test_1552_pages_deploy_requires_visible_artifact_from_its_build() -> None:
     assert "if: steps.check-artifact.outcome == 'failure'" in retry
     assert "continue-on-error:" not in retry + publish
     assert "always()" not in deploy
+
+
+def test_pages_publish_when_the_screenshot_job_fails() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "pages.yml").read_text(encoding="utf-8"))["jobs"]
+    assert jobs["build"]["needs"] == jobs["sync-main-site"]["needs"] == "screenshot"
+    # A failed job skips everything downstream of it unless the condition has a status check.
+    for name in ("build", "deploy", "sync-main-site"):
+        assert "!cancelled()" in top_level_conjuncts(jobs[name]["if"]), name
+    assert "github.ref == 'refs/heads/main'" in top_level_conjuncts(
+        jobs["sync-main-site"]["if"]
+    )
 
 
 def github_glob_matches(path: str, pattern: str) -> bool:
@@ -723,7 +738,6 @@ class QueueServer(GitHub):
 
 def test_1373_only_runs_of_deleted_queue_refs_are_cancelled() -> None:
     live, stale = f"{QUEUE}2-b", f"{QUEUE}1-a"
-    # Run 1 is this run; run 4 is not a queue run.
     server = QueueServer(
         [f"{QUEUE}3-c", live], {1: f"{QUEUE}3-c", 2: live, 3: stale, 4: "main"}
     )

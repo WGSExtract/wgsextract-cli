@@ -4,7 +4,6 @@ import csv
 import gzip
 import json
 import struct
-import subprocess
 from collections import defaultdict
 from dataclasses import replace
 from importlib.resources import files
@@ -15,17 +14,41 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     run_wgsextract,
     sam_to_bam,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli import api
-from wgsextract_cli.commands.genotyping.target_cnv_data import bundled_mask
+from wgsextract_cli.commands.health import _panel_bed_controls, target_cnv_data
+from wgsextract_cli.commands.health.target_cnv_data import bundled_mask
 from wgsextract_cli.core.panel import load_annotations
 
-pytestmark = needs_tools("samtools", "bgzip")
+pytestmark = [
+    needs_tools("samtools", "bgzip"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+_REAL_BUNDLED_MASK = target_cnv_data.bundled_mask
+_BUNDLED_MASK_CACHE: dict[str, target_cnv_data.IntervalMask] = {}
+
+
+def _cached_bundled_mask(build: str) -> target_cnv_data.IntervalMask:
+    cached = _BUNDLED_MASK_CACHE.get(build)
+    if cached is None:
+        cached = _REAL_BUNDLED_MASK(build)
+        _BUNDLED_MASK_CACHE[build] = cached
+    return cached
+
+
+@pytest.fixture(autouse=True)
+def _memoize_bundled_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(target_cnv_data, "bundled_mask", _cached_bundled_mask)
+    monkeypatch.setattr(_panel_bed_controls, "bundled_mask", _cached_bundled_mask)
+    monkeypatch.setitem(globals(), "bundled_mask", _cached_bundled_mask)
+
 
 TARGETS = (
     ("1", 2_000_000, "deletion", 0),
@@ -68,9 +91,7 @@ def _fake_fasta(path, lengths, patches):
         return b"".join(bases[i : i + 80] + b"\n" for i in range(0, len(bases), 80))
 
     block = b"N" * 64_000
-    bgzf_block = subprocess.check_output(["bgzip", "-c"], input=wrap(block))
-    eof = bgzf_block[-28:]
-    bgzf_block = bgzf_block[:-28]
+    compressed_n_block = bgzf_block(wrap(block))
     fai = []
     gzi = []
     uncompressed = 0
@@ -95,7 +116,7 @@ def _fake_fasta(path, lengths, patches):
                         or rows[index - 1][0] + len(rows[index - 1][1]) <= start
                     )
                 ):
-                    handle.write(bgzf_block)
+                    handle.write(compressed_n_block)
                     uncompressed += 64_800
                     continue
                 part = bytearray(block[: end - start])
@@ -110,9 +131,9 @@ def _fake_fasta(path, lengths, patches):
                     j += 1
                 index = j
                 data = (header if not start else b"") + wrap(part)
-                handle.write(subprocess.check_output(["bgzip", "-c"], input=data)[:-28])
+                handle.write(bgzf_block(data))
                 uncompressed += len(data)
-        handle.write(eof)
+        handle.write(BGZF_EOF)
     Path(f"{path}.fai").write_text("".join(fai), encoding="utf-8", newline="\n")
     Path(f"{path}.gzi").write_bytes(
         struct.pack("<Q", len(gzi))
@@ -220,8 +241,8 @@ def test_1884_depth_screen_keeps_masked_gc_baseline_without_calling(
     cnv_fixture: "DepthFixture", tmp_path: Path
 ) -> None:
     bam, _, ref, bed = cnv_fixture
-    result = api.genotyping.target_cnv(
-        api.TypingTargetCnvParams(
+    result = api.health.target_cnv(
+        api.HealthTargetCnvParams(
             input=bam, bed=bed, ref=ref, outdir=tmp_path, threads=1
         )
     )
@@ -240,13 +261,13 @@ def test_1884_depth_screen_keeps_masked_gc_baseline_without_calling(
         assert calls[name]["copy_number"] == "1"
     assert calls["PAR"]["copy_number"] == ""
     assert calls["custom_label"]["state"] == "specialist_caller_required"
-    assert calls["custom_label"]["specialist"] == "typing smn"
+    assert calls["custom_label"]["specialist"] == "health smn"
     assert calls["custom_label"]["copy_number"] == ""
     assert calls["custom_label"]["gc_matched_depth"] == ""
     assert calls["custom_label"]["expected_coverage_bin"] == ""
     pms2 = calls["masked_pms2"]
     assert pms2["state"] == "specialist_caller_required"
-    assert pms2["specialist"] == "typing paraphase --genes pms2"
+    assert pms2["specialist"] == "health paralogs --genes pms2"
     assert pms2["copy_number"] == ""
     assert pms2["confidence"] == ""
     assert pms2["copy_number_estimate"] == ""
@@ -263,7 +284,7 @@ def test_1285_curated_calls_are_reported_but_ambiguous_targets_and_unknown_y_are
 ):
     _, bam, ref, bed = cnv_fixture
     run_wgsextract(
-        "typing",
+        "health",
         "target-cnv",
         "-i",
         str(bam),
@@ -297,8 +318,8 @@ def test_1285_masked_y_in_declared_female_is_not_applicable(cnv_fixture, tmp_pat
     copyfile(bam, female)
     copyfile(f"{bam}.bai", f"{female}.bai")
     api.sample.set_overrides(api.SampleSetParams(input=female, sex="female"))
-    result = api.genotyping.target_cnv(
-        api.TypingTargetCnvParams(
+    result = api.health.target_cnv(
+        api.HealthTargetCnvParams(
             input=female, bed=bed, ref=ref, outdir=tmp_path, threads=1
         )
     )
@@ -316,8 +337,8 @@ def test_1285_unknown_build_has_no_bundled_baseline(tmp_path):
     with pytest.raises(
         api.CommandFailed, match="No target-CNV baseline for build unknown"
     ):
-        api.genotyping.target_cnv(
-            api.TypingTargetCnvParams(input=Path(bam), bed=bed, outdir=tmp_path)
+        api.health.target_cnv(
+            api.HealthTargetCnvParams(input=Path(bam), bed=bed, outdir=tmp_path)
         )
 
 
@@ -343,9 +364,14 @@ def panel_cnv_fixture(
         ),
         encoding="utf-8",
     )
-    result = api.genotyping.target_cnv(
-        api.TypingTargetCnvParams(input=bam, bed=bed, ref=ref, outdir=root, threads=1)
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(target_cnv_data, "bundled_mask", _cached_bundled_mask)
+        mp.setattr(_panel_bed_controls, "bundled_mask", _cached_bundled_mask)
+        result = api.health.target_cnv(
+            api.HealthTargetCnvParams(
+                input=bam, bed=bed, ref=ref, outdir=root, threads=1
+            )
+        )
     assert result.manifest is not None
     tsv = Path(next(f.path for f in result.outputs if f.role == "target_cnv"))
     calls = root / "small.vcf"
@@ -397,8 +423,8 @@ def panel_cnv_fixture(
     return (
         tsv,
         Path(result.manifest),
-        Path(bgzip_index(calls)),
-        Path(bgzip_index(gvcf)),
+        Path(bgzip_index_fast(calls)),
+        Path(bgzip_index_fast(gvcf)),
         model,
     )
 
@@ -431,13 +457,13 @@ def test_1881_seeded_panel_bed_runs_through_target_cnv_and_audit(
     panel = _panel_with_cnv(
         tmp_path, [{"id": "copies", "genes": ["HES4"], "deletion_weight": 1}]
     )
-    params = api.PanelBedParams(
+    params = api.HealthPanelBedParams(
         panel=panel, no_merge=True, control_pool=500, seed=1, ref=ref, outdir=tmp_path
     )
     with pytest.raises(api.CommandFailed, match="requires the panel's GRCh38 build"):
-        api.panel.bed(replace(params, ref=None, build="hg19"))
-    bed = Path(api.panel.bed(params).outputs[0].path)
-    rerun = api.panel.bed(replace(params, outdir=tmp_path / "rerun"))
+        api.health.panel_bed(replace(params, ref=None, build="hg19"))
+    bed = Path(api.health.panel_bed(params).outputs[0].path)
+    rerun = api.health.panel_bed(replace(params, outdir=tmp_path / "rerun"))
     assert bed.read_bytes() == Path(rerun.outputs[0].path).read_bytes()
 
     mask = bundled_mask("hg38")
@@ -452,15 +478,15 @@ def test_1881_seeded_panel_bed_runs_through_target_cnv_and_audit(
         if gene != "HES4":
             assert not mask.overlaps(autosome, int(start), int(end))
 
-    depth = api.genotyping.target_cnv(
-        api.TypingTargetCnvParams(
+    depth = api.health.target_cnv(
+        api.HealthTargetCnvParams(
             input=bam, bed=bed, ref=ref, outdir=tmp_path, threads=1
         )
     )
     assert depth.manifest is not None
     tsv = Path(next(f.path for f in depth.outputs if f.role == "target_cnv"))
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=calls,
             gvcf=gvcf,
@@ -496,9 +522,12 @@ def test_1664_joint_panel_null_uses_same_calls_and_weights_on_both_sides(
         ],
     )
     assert (
-        api.panel.check(api.PanelCheckParams(panel=panel, build="hg38")).status == "ok"
+        api.health.panel_check(
+            api.HealthPanelCheckParams(panel=panel, build="hg38")
+        ).status
+        == "ok"
     )
-    params = api.PanelAuditParams(
+    params = api.HealthPanelAuditParams(
         panel=panel,
         vcf_input=calls,
         gvcf=gvcf,
@@ -509,7 +538,7 @@ def test_1664_joint_panel_null_uses_same_calls_and_weights_on_both_sides(
         target_cnv_manifest=manifest,
         null_sets=100,
     )
-    result = api.panel.audit(params)
+    result = api.health.panel_audit(params)
     report = json.loads(
         Path(next(f.path for f in result.outputs if f.role == "panel_audit")).read_text(
             encoding="utf-8"
@@ -540,7 +569,9 @@ def test_1664_joint_panel_null_uses_same_calls_and_weights_on_both_sides(
         "masked_or_specialist": 1,
         "no_gc_baseline": 1,
     }
-    rerun = api.panel.audit(replace(params, null_sets=200, outdir=tmp_path / "rerun"))
+    rerun = api.health.panel_audit(
+        replace(params, null_sets=200, outdir=tmp_path / "rerun")
+    )
     rerun_report = Path(next(f.path for f in rerun.outputs if f.role == "panel_audit"))
     rerun_stats = json.loads(rerun_report.read_text(encoding="utf-8"))["groups"][0][
         "cnv_calibration"
@@ -564,8 +595,8 @@ def test_1664_incomplete_targets_and_unmatched_controls_withhold_joint_null(
             {"id": "different-gc", "genes": ["HES3"], "duplication_weight": 1},
         ],
     )
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=calls,
             gvcf=gvcf,
@@ -622,10 +653,10 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
         )
     group = {"id": "copy", "genes": ["HES4"]}
     weighted_panel = _panel_with_cnv(tmp_path, [{**group, "deletion_weight": 1}])
-    params = api.PanelAuditParams(
+    params = api.HealthPanelAuditParams(
         panel=weighted_panel,
         vcf_input=calls,
-        gvcf=Path(bgzip_index(missing_cds)),
+        gvcf=Path(bgzip_index_fast(missing_cds)),
         exons=model,
         outdir=tmp_path,
         research_panel=True,
@@ -633,7 +664,7 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
         target_cnv_manifest=manifest,
         null_sets=100,
     )
-    result = api.panel.audit(params)
+    result = api.health.panel_audit(params)
     report = Path(next(f.path for f in result.outputs if f.role == "panel_audit"))
     (observed,) = json.loads(report.read_text(encoding="utf-8"))["groups"]
     stats = observed["cnv_calibration"]
@@ -643,7 +674,7 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
 
     plain_dir = tmp_path / "plain"
     plain_dir.mkdir()
-    plain = api.panel.audit(
+    plain = api.health.panel_audit(
         replace(
             params,
             panel=_panel_with_cnv(plain_dir, [group]),
@@ -665,11 +696,11 @@ def test_1664_joint_audit_rejects_mismatched_cnv_provenance(
     panel = _panel_with_cnv(
         tmp_path, [{"id": "copy", "genes": ["HES4"], "deletion_weight": 1}]
     )
-    params = api.PanelAuditParams(
+    params = api.HealthPanelAuditParams(
         panel=panel, vcf_input=calls, research_panel=True, outdir=tmp_path
     )
     message = "--target-cnv"
-    missing = api.panel.audit(params, check=False)
+    missing = api.health.panel_audit(params, check=False)
     assert missing.exit_code == 2 and missing.error and message in missing.error.message
 
     original = json.loads(manifest.read_text(encoding="utf-8"))
@@ -682,7 +713,7 @@ def test_1664_joint_audit_rejects_mismatched_cnv_provenance(
             output = next(f for f in doc["outputs"] if f["role"] == "target_cnv")
             output["metrics"][field] = "incorrect"
         altered.write_text(json.dumps(doc), encoding="utf-8")
-        result = api.panel.audit(
+        result = api.health.panel_audit(
             replace(params, target_cnv=tsv, target_cnv_manifest=altered),
             check=False,
         )
@@ -704,15 +735,15 @@ def test_1664_joint_audit_rejects_ambiguous_whole_gene_designs(
     row = f"{locus.chrom}\t{locus.start}\t{locus.end - int(partial)}\t{locus.symbol}\n"
     bed = tmp_path / "targets.bed"
     bed.write_text(row if partial else row * 2, encoding="utf-8")
-    depth = api.genotyping.target_cnv(
-        api.TypingTargetCnvParams(input=bam, ref=ref, bed=bed, outdir=tmp_path)
+    depth = api.health.target_cnv(
+        api.HealthTargetCnvParams(input=bam, ref=ref, bed=bed, outdir=tmp_path)
     )
     assert depth.manifest
     panel = _panel_with_cnv(
         tmp_path, [{"id": "copy", "genes": ["HES4"], "deletion_weight": 1}]
     )
-    audit = api.panel.audit(
-        api.PanelAuditParams(
+    audit = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=calls,
             research_panel=True,

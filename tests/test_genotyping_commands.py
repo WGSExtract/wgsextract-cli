@@ -1,31 +1,73 @@
-"""`typing hla|cyp2d6|str` end to end: real samtools on tiny GRCh38-headed BAMs,
+"""`health hla|cyp2d6|str` end to end: real samtools on tiny GRCh38-headed BAMs,
 with T1K, Cyrius and ExpansionHunter replaced by scripts that log their command
 line and write output in each tool's format."""
 
+import atexit
 import csv
 import json
 import logging
 import random
+import shutil
 import sys
+import tempfile
 import textwrap
 from argparse import Namespace
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam, write_fasta
+from tests.fakes.in_process_callers import install_in_process_scripts
+from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.commands.genotyping import common, hla, repeats
+from wgsextract_cli.commands.health import common, hla, repeats
 from wgsextract_cli.commands.info.cache import input_signature
 from wgsextract_cli.commands.info.metrics import SEX_INFERENCE_VERSION
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.personal_report import build_report
 from wgsextract_cli.core.pixi_tools import _join_command, pixi_env_prefix
+from wgsextract_cli.core.run_log import active_run_log
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.main import main
 
-pytestmark = needs_tools("samtools")
+pytestmark = [needs_tools("samtools"), pytest.mark.usefixtures("reuse_tool_versions")]
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    from wgsextract_cli.cli.parser import build_parser
+
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    from wgsextract_cli.cli.parser import parse_args
+
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
+
+
+_REAL_EXTRACT_READS = hla.extract_reads
+_HLA_EXTRACT_CACHE: dict[
+    tuple[bytes, str, tuple[tuple[str, int], ...], str | None, bool],
+    tuple[bytes, bytes],
+] = {}
+_BAM_CACHE_ROOT: Path | None = None
+_BAM_CACHE: dict[
+    tuple[tuple[str, ...], tuple[tuple[str, int], ...]], tuple[Path, Path, Path]
+] = {}
+
+
+def _bam_cache_dir() -> Path:
+    global _BAM_CACHE_ROOT
+    if _BAM_CACHE_ROOT is None:
+        _BAM_CACHE_ROOT = Path(tempfile.mkdtemp(prefix="wgse-genotyping-bams-"))
+        atexit.register(shutil.rmtree, _BAM_CACHE_ROOT, ignore_errors=True)
+    return _BAM_CACHE_ROOT
+
 
 HG38 = {
     "chr1": 248_956_422,
@@ -52,14 +94,16 @@ def fake_tools(monkeypatch, tmp_path, scripts):
     Pixi environment's; returns a function listing the logged command lines."""
     log = tmp_path / "tool_calls.jsonl"
     commands = {}
+    script_sources: dict[str, str] = {}
     for tool, body in scripts.items():
         script = tmp_path / "fake_bin" / f"{tool}.py"
         script.parent.mkdir(exist_ok=True)
-        script.write_text(
-            _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body), encoding="utf-8"
-        )  # fmt: skip
+        source = _PRELUDE.format(log=str(log), tool=tool) + textwrap.dedent(body)
+        script.write_text(source, encoding="utf-8")
         commands[tool] = _join_command([sys.executable, str(script)])
+        script_sources[str(script)] = source
     monkeypatch.setattr(common, "pixi_env_tool", commands.get)
+    install_in_process_scripts(monkeypatch, script_sources)
 
     def calls(tool=None):
         if not log.exists():
@@ -90,9 +134,22 @@ def pair(
 
 def bam(path: Path, reads, contigs=HG38) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
-    header = ["@HD\tVN:1.6\tSO:unsorted"]
-    header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contigs.items()]
-    return sam_to_bam(header + list(reads), path)
+    read_tuple = tuple(reads)
+    contig_tuple = tuple(contigs.items())
+    key = (read_tuple, contig_tuple)
+    cached = _BAM_CACHE.get(key)
+    if cached is None:
+        slot = _bam_cache_dir() / f"b{len(_BAM_CACHE)}"
+        slot.mkdir(parents=True, exist_ok=True)
+        header = ["@HD\tVN:1.6\tSO:unsorted"]
+        header += [f"@SQ\tSN:{name}\tLN:{length}" for name, length in contig_tuple]
+        built = Path(sam_to_bam(header + list(read_tuple), slot / "s.bam"))
+        cached = (built, Path(f"{built}.bai"), built.with_suffix(".sam"))
+        _BAM_CACHE[key] = cached
+    shutil.copyfile(cached[0], path)
+    shutil.copyfile(cached[1], Path(f"{path}.bai"))
+    shutil.copyfile(cached[2], path.with_suffix(".sam"))
+    return str(path)
 
 
 def outputs(directory: Path) -> set[str]:
@@ -104,7 +161,7 @@ def outputs(directory: Path) -> set[str]:
 
 def _open(path, **overrides):
     values = {"input": path, "threads": 1, **overrides}
-    return common.open_alignment(api.TypingCyp2d6Params(**values))
+    return common.open_alignment(api.HealthCyp2d6Params(**values))
 
 
 def test_open_alignment_reads_build_contigs_and_stem(tmp_path):
@@ -183,7 +240,7 @@ def test_env_tool_names_the_pixi_environment_to_install(monkeypatch):
     assert common.env_tool("x", "e") == ["/a b/pixi", "run", "x"]
 
 
-# --- typing hla ---------------------------------------------------------------
+# --- health hla ---------------------------------------------------------------
 
 # T1K's genotype TSV: gene, number of alleles, then allele (equally likely
 # names comma-separated), abundance and quality for each, then secondary alleles.
@@ -236,6 +293,25 @@ def mhc_bam(tmp_path):
     return bam(tmp_path / "in" / "NA12878.bam", reads, contigs)
 
 
+def _cached_extract_reads(aln: common.Alignment, work: str) -> tuple[str, str]:
+    key = (
+        Path(aln.path).read_bytes(),
+        aln.build,
+        tuple(sorted(aln.lengths.items())),
+        aln.reference,
+        bool(active_run_log()),
+    )
+    cached = _HLA_EXTRACT_CACHE.get(key)
+    if cached is not None:
+        r1, r2 = Path(work, "r1.fq"), Path(work, "r2.fq")
+        r1.write_bytes(cached[0])
+        r2.write_bytes(cached[1])
+        return str(r1), str(r2)
+    r1_path, r2_path = _REAL_EXTRACT_READS(aln, work)
+    _HLA_EXTRACT_CACHE[key] = (Path(r1_path).read_bytes(), Path(r2_path).read_bytes())
+    return r1_path, r2_path
+
+
 @pytest.fixture
 def hla_setup(tmp_path, monkeypatch):
     index_dir = tmp_path / "t1k_hla"
@@ -251,6 +327,7 @@ def hla_setup(tmp_path, monkeypatch):
         tmp_path,
         {"run-t1k": FAKE_T1K.format(reads=str(reads), genotype=str(genotype))},
     )
+    monkeypatch.setattr(hla, "extract_reads", _cached_extract_reads)
     return Namespace(index=index, genotype=genotype, reads=reads, calls=calls)
 
 
@@ -259,8 +336,8 @@ def test_hla_extracts_mhc_pairs_and_writes_pharmcat_calls(
 ):
     caplog.set_level(logging.INFO)
     out = tmp_path / "out"
-    result = api.genotyping.hla(
-        api.TypingHlaParams(
+    result = api.health.hla(
+        api.HealthHlaParams(
             input=Path(mhc_bam), hla_index=hla_setup.index, outdir=out, threads=2
         )
     )
@@ -316,11 +393,11 @@ def test_hla_release_is_not_read_through_a_symlink_out_of_the_read_scope(
         release.symlink_to(secret)
     except OSError:
         pytest.skip("can't create symlinks here")
-    params = api.TypingHlaParams(
+    params = api.HealthHlaParams(
         input=Path(mhc_bam), hla_index=hla_setup.index, outdir=tmp_path / "out"
     )
     with limited_to(lambda path: Path(path).resolve() != secret):
-        result = api.genotyping.hla(params)
+        result = api.health.hla(params)
     assert result.metrics.get("ipd_imgt_hla_release") != "outside"
 
 
@@ -340,7 +417,7 @@ def test_hla_streams_t1k_output_only_with_debug(
             + 'print("T1K chatter")\n'
         },
     )
-    argv = ["typing", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
+    argv = ["health", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
             "-o", str(tmp_path / "out"), "--config", str(tmp_path / "config.toml")]  # fmt: skip
     main([*argv, "--log-file", str(tmp_path / "run1.log")])
     assert "T1K chatter" not in capfd.readouterr().out
@@ -354,8 +431,8 @@ def test_hla_accepts_home_relative_paths(tmp_path, mhc_bam, hla_setup, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     relative = Path(mhc_bam).relative_to(tmp_path)
-    result = api.genotyping.hla(
-        api.TypingHlaParams(
+    result = api.health.hla(
+        api.HealthHlaParams(
             input=Path("~", relative),
             hla_index=hla_setup.index,
             outdir=Path("~/home_out"),
@@ -367,7 +444,7 @@ def test_hla_accepts_home_relative_paths(tmp_path, mhc_bam, hla_setup, monkeypat
 
 def test_hla_log_agrees_with_the_pharmcat_call(tmp_path, mhc_bam, hla_setup, caplog):
     caplog.set_level(logging.INFO)
-    run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
+    run_wgsextract("health", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
     assert "HLA-B\t*57:01/*08:01" in (tmp_path / "NA12878.hla.pharmcat.tsv").read_text(encoding="utf-8")  # fmt: skip
     assert "HLA-B     no confident call" not in caplog.text
@@ -380,7 +457,7 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
         "HLA-A\t2\tHLA-A*02:01:01:01\t95.8\t60\tHLA-A*24:02:01:01\t9.1\t0\t.\n"
         "HLA-B\t1\tHLA-B*57:01:01:01,HLA-B*57:01:01:02\t60.1\t33\t.\t0\t-1\t.\n", encoding="utf-8"
     )  # fmt: skip
-    run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
+    run_wgsextract("health", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
     pharmcat = tmp_path / "NA12878.hla.pharmcat.tsv"
     assert pharmcat.read_text(encoding="utf-8") == "HLA-B\t*57:01/*57:01\n"
@@ -389,7 +466,7 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
     hla_setup.genotype.write_text(
         "HLA-C\t1\tHLA-C*06:02:01:01\t71.0\t41\t.\t0\t-1\t.\n", encoding="utf-8"
     )
-    run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
+    run_wgsextract("health", "hla", "-i", mhc_bam, "--hla-index",
                    str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
     assert not pharmcat.exists()  # the earlier run's calls aren't left behind
 
@@ -397,7 +474,7 @@ def test_hla_leaves_unconfident_genes_out_of_pharmcat(
 def test_hla_reports_t1k_failure_with_its_stderr_tail(tmp_path, mhc_bam, hla_setup):
     hla_setup.genotype.unlink()
     with pytest.raises(WGSExtractError, match=r"T1K failed \(exit 1\)\. x{500}$"):
-        run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
+        run_wgsextract("health", "hla", "-i", mhc_bam, "--hla-index",
                        str(hla_setup.index), "-o", str(tmp_path))  # fmt: skip
     assert outputs(tmp_path / "in") == {"NA12878.bam", "NA12878.bam.bai",
                                        "NA12878.sam"}  # fmt: skip
@@ -408,7 +485,7 @@ def test_hla_extraction_uses_hg19_mhc_and_numeric_names(tmp_path, hla_setup):
     contigs = {"1": 249_250_621, "6": 171_115_067}
     reads = [*pair("in", "6", 28_477_797), *pair("hg38_only", "6", 33_470_000)]
     path = bam(tmp_path / "s.bam", reads, contigs)
-    run_wgsextract("typing", "hla", "-i", path, "--hla-index", str(hla_setup.index))
+    run_wgsextract("health", "hla", "-i", path, "--hla-index", str(hla_setup.index))
     names, _ = json.loads(hla_setup.reads.read_text(encoding="utf-8"))
     assert names == ["in"]
     assert (tmp_path / "WGSEv6" / "s.hla.pharmcat.tsv").exists()
@@ -416,14 +493,14 @@ def test_hla_extraction_uses_hg19_mhc_and_numeric_names(tmp_path, hla_setup):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="T1K is not supported on Windows")
 def test_report_shows_the_hla_calls_with_t1k_quality(tmp_path, mhc_bam, hla_setup):
-    # Issue #398: `report` shows `typing hla` like the CYP2D6 call.
+    # Issue #398: `report` shows `health hla` like the CYP2D6 call.
     hla_setup.genotype.write_text(
         T1K_GENOTYPE.replace(
             "HLA-A*24:02:01:01\t80.12\t45", "HLA-A*24:02:01:01\t9.1\t0"
         ), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
-    main(["typing", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
+    main(["health", "hla", "-i", str(mhc_bam), "--hla-index", str(hla_setup.index),
           "-o", str(out), "--config", str(tmp_path / "config.toml")])  # fmt: skip
     found = {
         f["gene"]: f
@@ -466,7 +543,7 @@ def test_report_shows_the_hla_calls_with_t1k_quality(tmp_path, mhc_bam, hla_setu
 
 def test_hla_index_must_exist(tmp_path, mhc_bam, hla_setup):
     with pytest.raises(WGSExtractError, match="HLA index not found"):
-        run_wgsextract("typing", "hla", "-i", mhc_bam, "--hla-index",
+        run_wgsextract("health", "hla", "-i", mhc_bam, "--hla-index",
                        str(tmp_path / "nope.fa"))  # fmt: skip
     assert hla_setup.calls() == []
 
@@ -489,7 +566,7 @@ def _index_args(tmp_path):
     library = tmp_path / "library"
     library.mkdir(exist_ok=True)
     settings["reference_library"] = str(library)
-    params = api.TypingHlaParams(input=tmp_path / "s.bam")
+    params = api.HealthHlaParams(input=tmp_path / "s.bam")
     return params, library / "downloads" / "t1k_hla"
 
 
@@ -521,10 +598,10 @@ def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
     library = tmp_path / "empty-library"
     library.mkdir()
     settings["reference_library"] = str(library)
-    params = api.TypingHlaParams(
+    params = api.HealthHlaParams(
         input=Path(mhc_bam), outdir=tmp_path / "out", threads=1
     )
-    refused = api.genotyping.hla(params, check=False)
+    refused = api.health.hla(params, check=False)
     assert refused.exit_code == 2
     assert refused.error and "IPD-IMGT/HLA" in refused.error.message
     assert "--download" in refused.error.message
@@ -541,10 +618,10 @@ def test_1052_hla_missing_index_requires_download_then_reuses_it_offline(
     from dataclasses import replace
 
     # T1K is the download boundary; the existing fake builds its tiny local index.
-    accepted = api.genotyping.hla(replace(params, download=True))
+    accepted = api.health.hla(replace(params, download=True))
     assert accepted.exit_code == 0
     assert (library / "downloads/t1k_hla/hla_dna_seq.fa").is_file()
-    assert api.genotyping.hla(params).exit_code == 0
+    assert api.health.hla(params).exit_code == 0
 
 
 def test_hla_index_build_failure_is_reported(tmp_path, monkeypatch):
@@ -570,10 +647,10 @@ def test_hla_index_rebuilds_over_an_incomplete_index(tmp_path, monkeypatch):
 def test_hla_index_needs_a_reference_library(monkeypatch):
     settings.pop("reference_library", None)
     with pytest.raises(WGSExtractError, match="pass --hla-index"):
-        hla.hla_index(api.TypingHlaParams(input=Path("s.bam")))
+        hla.hla_index(api.HealthHlaParams(input=Path("s.bam")))
 
 
-# --- typing cyp2d6 ------------------------------------------------------------
+# --- health cyp2d6 ------------------------------------------------------------
 
 # Cyrius's CYP2D6_region_38.bed: its CYP2D6/CYP2D7 regions and the
 # normalization regions (type "norm", with GC content) it measures depth against.
@@ -648,7 +725,7 @@ def test_cyp2d6_runs_cyrius_on_the_input_and_writes_the_pharmcat_call(
     caplog.set_level(logging.INFO)
     path = bam(tmp_path / "in" / "NA12878.bam", pair("p", "chr22", 42_127_000))
     out = tmp_path / "out"
-    result = api.genotyping.cyp2d6(api.TypingCyp2d6Params(input=Path(path), outdir=out))
+    result = api.health.cyp2d6(api.HealthCyp2d6Params(input=Path(path), outdir=out))
 
     assert cyrius.calls("cyrius_python")[0][-1] == "38"
     [command] = cyrius.calls("cyrius")
@@ -697,7 +774,7 @@ def test_cyp2d6_writes_only_calls_cyrius_stands_behind(
     stale.parent.mkdir()
     stale.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
     cyrius.set_result(**result)
-    run_wgsextract("typing", "cyp2d6", "-i", path)
+    run_wgsextract("health", "cyp2d6", "-i", path)
     assert (stale.read_text(encoding="utf-8") if stale.exists() else None) == pharmcat
     assert warning in caplog.text
 
@@ -746,7 +823,7 @@ def test_cyp2d6_ambiguous_cyrius_pick_is_unresolved_not_exported(
 ):
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     cyrius.set_result(**fields)
-    main(["typing", "cyp2d6", "-i", path, "--config", str(tmp_path / "config.toml")])
+    main(["health", "cyp2d6", "-i", path, "--config", str(tmp_path / "config.toml")])
 
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     assert (pharmcat.read_text(encoding="utf-8") if pharmcat.exists() else None) == outside_call  # fmt: skip
@@ -783,7 +860,7 @@ def test_cyp2d6_ambiguous_cyrius_pick_is_unresolved_not_exported(
 def test_cyp2d6_names_three_copies_as_pharmcat_does(tmp_path, cyrius):
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     cyrius.set_result(Genotype="*1/*2x3", Filter="PASS", Total_CN=4)
-    run_wgsextract("typing", "cyp2d6", "-i", path)
+    run_wgsextract("health", "cyp2d6", "-i", path)
     pharmcat = tmp_path / "WGSEv6" / "NA12878.cyp2d6.pharmcat.tsv"
     assert pharmcat.read_text(encoding="utf-8") == "CYP2D6\t*1/*2x≥3\n"
 
@@ -792,7 +869,7 @@ def test_cyp2d6_failure_is_reported(tmp_path, cyrius):
     path = bam(tmp_path / "NA12878.bam", pair("p", "chr22", 42_127_000))
     (tmp_path / "cyrius_result.json").write_text("not json", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=r"Cyrius failed \(exit 1\)"):
-        run_wgsextract("typing", "cyp2d6", "-i", path)
+        run_wgsextract("health", "cyp2d6", "-i", path)
     assert not [
         p.name
         for p in tmp_path.iterdir()
@@ -806,19 +883,19 @@ def test_cyp2d6_needs_cyrius_data_and_chr_names(tmp_path, cyrius):
     path = bam(tmp_path / "s.bam", pair("p", "chr22", 42_127_000))
     cyrius.bed.unlink()
     with pytest.raises(WGSExtractError, match="region file .*CYP2D6_region_38.bed"):
-        run_wgsextract("typing", "cyp2d6", "-i", path)
+        run_wgsextract("health", "cyp2d6", "-i", path)
 
     contigs = {"1": 248_956_422, "22": 50_818_468}
     path = bam(tmp_path / "n.bam", pair("p", "22", 42_127_000), contigs)
     with pytest.raises(WGSExtractError, match="named chr1, chr2"):
-        run_wgsextract("typing", "cyp2d6", "-i", path)
+        run_wgsextract("health", "cyp2d6", "-i", path)
 
 
 def test_cyp2d6_with_alt_contigs_needs_the_reference(tmp_path, cyrius):
     contigs = {**HG38, "chr22_KI270879v1_alt": 304_135}
     path = bam(tmp_path / "s.bam", pair("p", "chr22", 42_127_000), contigs)
     with pytest.raises(WGSExtractError, match="--ref is required"):
-        run_wgsextract("typing", "cyp2d6", "-i", path)
+        run_wgsextract("health", "cyp2d6", "-i", path)
     assert cyrius.calls("cyrius") == []
 
 
@@ -852,7 +929,7 @@ def test_cyp2d6_realigns_alt_contig_reads_to_primary_chr22(tmp_path, cyrius):
         *pair("elsewhere", "chr22", 20_000_000),
     ]
     path = bam(tmp_path / "in" / "s.bam", reads, contigs)
-    run_wgsextract("typing", "cyp2d6", "-i", path, "--ref", str(ref), "-t", "2")
+    run_wgsextract("health", "cyp2d6", "-i", path, "--ref", str(ref), "-t", "2")
 
     seen = [line.split("\t") for line in cyrius.seen.read_text(encoding="utf-8").splitlines()]  # fmt: skip
     placed = sorted((r[0], r[2], int(r[3])) for r in seen)
@@ -872,7 +949,7 @@ def test_cyp2d6_realigns_alt_contig_reads_to_primary_chr22(tmp_path, cyrius):
     ) == ("CYP2D6\t*1/*2x2\n")
 
 
-# --- typing str ---------------------------------------------------------------
+# --- health repeats ---------------------------------------------------------------
 
 
 def _variant(vid, unit, region, genotype, ci):
@@ -990,8 +1067,8 @@ def test_str_sizes_repeats_and_flags_those_outside_the_normal_range(
     caplog.set_level(logging.INFO)
     path = bam(tmp_path / "in" / "NA12878.bam", _sex_reads(10, 2))
     out = tmp_path / "out"
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=Path(path),
             ref=eh.ref,
             catalog=eh.catalog,
@@ -1053,7 +1130,7 @@ def test_str_all_normal_has_no_warnings(tmp_path, eh, caplog):
         ), encoding="utf-8"
     )  # fmt: skip
     path = bam(tmp_path / "s.bam", _sex_reads(4, 0))
-    run_wgsextract("typing", "str", "-i", path, "--ref", str(eh.ref),
+    run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                    "--catalog", str(eh.catalog), "--sex", "female")  # fmt: skip
     assert "1 of 1 disease repeats are in the normal range." in caplog.text
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
@@ -1201,8 +1278,8 @@ pathlib.Path(opt("--vcf")).write_text("##fileformat=VCFv4.2\\n")
         ]
     path = bam(tmp_path / "s.bam", alignments)
     out = tmp_path / "out"
-    result = api.genotyping.repeats(
-        api.TypingStrParams(
+    result = api.health.repeats(
+        api.HealthRepeatsParams(
             input=Path(path),
             ref=eh.ref,
             catalog=catalog,
@@ -1251,8 +1328,8 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
     one) lack NOTCH2NLC, which GRCh37 doesn't hold."""
     hg19 = {**HG38, "chr1": 249_250_621}
     path = bam(tmp_path / "in" / "s.bam", _sex_reads(4, 0), contigs=hg19)
-    result = api.genotyping.repeats(
-        api.TypingStrParams(input=Path(path), ref=eh.ref, sex="female",
+    result = api.health.repeats(
+        api.HealthRepeatsParams(input=Path(path), ref=eh.ref, sex="female",
                             outdir=tmp_path / "out", threads=1)
     )  # fmt: skip
     rows = {
@@ -1277,7 +1354,7 @@ def test_str_on_hg19_says_notch2nlc_is_unavailable(tmp_path, eh):
 def test_issue_856_str_refuses_unknown_sex_from_sparse_capture(tmp_path, eh, x, y):
     path = bam(tmp_path / "s.bam", _sex_reads(x, y) or pair("p", "chr1", 1000))
     with pytest.raises(WGSExtractError, match="Unknown sample sex"):
-        run_wgsextract("typing", "str", "-i", path, "--ref", str(eh.ref),
+        run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                        "--catalog", str(eh.catalog))  # fmt: skip
     assert not eh.calls("ExpansionHunter")
 
@@ -1292,7 +1369,7 @@ def test_str_prefers_info_cached_sex_and_an_explicit_sex(tmp_path, eh):
             "input_signature": input_signature(path),
         }), encoding="utf-8"
     )  # fmt: skip
-    args = ["typing", "str", "-i", path, "--ref", str(eh.ref), "--catalog",
+    args = ["health", "repeats", "-i", path, "--ref", str(eh.ref), "--catalog",
             str(eh.catalog)]  # fmt: skip
     run_wgsextract(*args)
     run_wgsextract(*args, "--sex", "female")
@@ -1310,16 +1387,16 @@ def test_str_reports_expansionhunter_failure(tmp_path, eh, monkeypatch):
         WGSExtractError,
         match=r"ExpansionHunter failed \(exit 1\): .*Reference contig chr4 is missing$",
     ):
-        run_wgsextract("typing", "str", "-i", path, "--ref", str(eh.ref),
+        run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                        "--catalog", str(eh.catalog), "--sex", "male")  # fmt: skip
 
 
 def test_str_needs_the_reference_and_a_catalog(tmp_path, eh):
     path = bam(tmp_path / "s.bam", _sex_reads(2, 0))
     with pytest.raises(WGSExtractError, match="--ref is required"):
-        run_wgsextract("typing", "str", "-i", path, "--catalog", str(eh.catalog))
+        run_wgsextract("health", "repeats", "-i", path, "--catalog", str(eh.catalog))
     with pytest.raises(WGSExtractError, match="Variant catalog not found"):
-        run_wgsextract("typing", "str", "-i", path, "--ref", str(eh.ref),
+        run_wgsextract("health", "repeats", "-i", path, "--ref", str(eh.ref),
                        "--catalog", str(tmp_path / "nope.json"))  # fmt: skip
     assert eh.calls() == []
 
@@ -1359,7 +1436,7 @@ def test_str_default_catalog_matches_build_and_names(
         repeats._catalog(aln)
 
 
-# --- typing smn ---------------------------------------------------------------
+# --- health smn ---------------------------------------------------------------
 
 SMN_CONTIGS = {**HG38, "chr5": 181_538_259}
 SMN1_EXON7 = 70_951_900
@@ -1417,8 +1494,8 @@ def manifest_warnings(result):
 def test_smn_reports_copy_numbers_and_says_it_is_not_a_diagnosis(tmp_path, smn, caplog):
     caplog.set_level(logging.INFO)
     out = tmp_path / "out"
-    result = api.genotyping.smn(
-        api.TypingSmnParams(input=Path(smn_bam(tmp_path)), outdir=out)
+    result = api.health.smn(
+        api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=out)
     )
 
     [command] = smn.calls("smn_caller.py")
@@ -1448,7 +1525,7 @@ def test_smn_reports_copy_numbers_and_says_it_is_not_a_diagnosis(tmp_path, smn, 
 def test_smn_reports_a_carrier_and_its_report_finding(tmp_path, smn):
     smn.set_result(SMN1=1, SMN2=3, isCarrier=True)
     out = tmp_path / "out"
-    main(["typing", "smn", "-i", smn_bam(tmp_path), "-o", str(out),
+    main(["health", "smn", "-i", smn_bam(tmp_path), "-o", str(out),
           "--config", str(tmp_path / "config.toml")])  # fmt: skip
 
     section = build_report(out)["sections"]["carrier_screening"]
@@ -1462,8 +1539,8 @@ def test_smn_reports_a_carrier_and_its_report_finding(tmp_path, smn):
 
 def test_smn_flags_a_possible_silent_carrier(tmp_path, smn):
     smn.set_result(g27134TG_CN=1)
-    result = api.genotyping.smn(
-        api.TypingSmnParams(input=Path(smn_bam(tmp_path)), outdir=tmp_path / "out")
+    result = api.health.smn(
+        api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=tmp_path / "out")
     )
     warning = manifest_warnings(result)["possible_silent_carrier"]
     assert "g.27134T>G" in warning["message"]
@@ -1478,7 +1555,7 @@ def test_smn_withholds_calls_below_30x(tmp_path, smn, depth, reported):
     # #619 asks for a 30x minimum; NaN (an empty sampling region) is no depth.
     smn.set_result(Median_depth=depth)
     out = tmp_path / "out"
-    result = api.genotyping.smn(api.TypingSmnParams(input=Path(smn_bam(tmp_path)),
+    result = api.health.smn(api.HealthSmnParams(input=Path(smn_bam(tmp_path)),
                                                     outdir=out))  # fmt: skip
     assert (result.metrics["smn1_copy_number"] == 2) is reported
     if reported:
@@ -1498,11 +1575,11 @@ def test_smn_rerun_with_unreadable_output_keeps_the_previous_calls(tmp_path, smn
     # PR #663 review: a failed rerun mustn't replace the evidence of the last run.
     out = tmp_path / "out"
     path = smn_bam(tmp_path)
-    api.genotyping.smn(api.TypingSmnParams(input=Path(path), outdir=out))
+    api.health.smn(api.HealthSmnParams(input=Path(path), outdir=out))
     before = (out / "NA12878.smn.tsv").read_text(encoding="utf-8")
     (tmp_path / "smn_result.json").write_text('"not an object"', encoding="utf-8")
     with pytest.raises(WGSExtractError, match="unreadable"):
-        run_wgsextract("typing", "smn", "-i", path, "-o", str(out))
+        run_wgsextract("health", "smn", "-i", path, "-o", str(out))
     assert (out / "NA12878.smn.tsv").read_text(encoding="utf-8") == before
 
 
@@ -1510,7 +1587,7 @@ def test_smn_report_labels_a_caller_filter_low(tmp_path, smn):
     # The caller can call SMN1 0 with FLCNnoCall when its full-length model fails.
     smn.set_result(SMN1=0, SMN2="2-3", isSMA=True, Info="FLCNnoCall")
     out = tmp_path / "out"
-    api.genotyping.smn(api.TypingSmnParams(input=Path(smn_bam(tmp_path)), outdir=out))
+    api.health.smn(api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=out))
     [finding] = build_report(out)["sections"]["carrier_screening"]["findings"]
     assert finding["value"] == "0 SMN1 copies: consistent with SMA"
     assert (finding["confidence"], finding["confidence_reasons"]) == (
@@ -1521,8 +1598,8 @@ def test_smn_report_labels_a_caller_filter_low(tmp_path, smn):
 
 def test_smn_warns_when_the_caller_makes_no_call(tmp_path, smn):
     smn.set_result(SMN1=None, isCarrier=None, isSMA=None, Info="Ambiguous")
-    result = api.genotyping.smn(
-        api.TypingSmnParams(input=Path(smn_bam(tmp_path)), outdir=tmp_path / "out")
+    result = api.health.smn(
+        api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=tmp_path / "out")
     )
     assert manifest_warnings(result)["no_call"]["details"]["filter"] == "Ambiguous"
 
@@ -1541,7 +1618,7 @@ def test_smn_refuses_non_short_read_wgs_before_running_the_caller(tmp_path, smn,
         pos = 1_000_000
     path = sam_to_bam(header + pair("p", "chr5", pos, seq=seq), tmp_path / "s.bam")
     with pytest.raises(WGSExtractError, match="short-read|no reads at SMN"):
-        run_wgsextract("typing", "smn", "-i", path)
+        run_wgsextract("health", "smn", "-i", path)
     assert smn.calls("smn_caller.py") == []
 
 
@@ -1549,13 +1626,13 @@ def test_smn_needs_chr_names_on_grch38(tmp_path, smn):
     contigs = {k.removeprefix("chr"): v for k, v in SMN_CONTIGS.items()}
     path = bam(tmp_path / "s.bam", pair("p", "5", SMN1_EXON7), contigs)
     with pytest.raises(WGSExtractError, match="SMNCopyNumberCaller needs GRCh38"):
-        run_wgsextract("typing", "smn", "-i", path)
+        run_wgsextract("health", "smn", "-i", path)
 
 
 def test_smn_without_its_environment_says_how_to_install_it(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "pixi_env_tool", lambda tool: None)
     with pytest.raises(WGSExtractError, match="pixi install -e smn"):
-        run_wgsextract("typing", "smn", "-i", smn_bam(tmp_path))
+        run_wgsextract("health", "smn", "-i", smn_bam(tmp_path))
 
 
 def test_smn_report_names_one_copy_a_carrier_even_when_status_is_uncertain(
@@ -1564,7 +1641,7 @@ def test_smn_report_names_one_copy_a_carrier_even_when_status_is_uncertain(
     # PR #663 review: an unsettled isCarrier must not read "not a carrier".
     smn.set_result(SMN1=1, SMN2=2, isCarrier=None)
     out = tmp_path / "out"
-    api.genotyping.smn(api.TypingSmnParams(input=Path(smn_bam(tmp_path)), outdir=out))
+    api.health.smn(api.HealthSmnParams(input=Path(smn_bam(tmp_path)), outdir=out))
     [finding] = build_report(out)["sections"]["carrier_screening"]["findings"]
     assert finding["value"] == "1 SMN1 copy: SMA carrier (status uncertain)"
     assert finding["confidence_reasons"] == ["status_uncertain"]
@@ -1583,7 +1660,7 @@ def test_smn_warns_when_the_aligner_is_not_bwa_like(tmp_path, smn, program, warn
         header.append(f"@PG\tID:{program.split()[0]}\tPN:{program}")
     path = sam_to_bam(header + pair("p", "chr5", SMN1_EXON7), tmp_path / "s.bam")
     out = tmp_path / "out"
-    result = api.genotyping.smn(api.TypingSmnParams(input=Path(path), outdir=out))
+    result = api.health.smn(api.HealthSmnParams(input=Path(path), outdir=out))
     assert ("aligner_not_calibrated" in manifest_warnings(result)) is warned
     [finding] = build_report(out)["sections"]["carrier_screening"]["findings"]
     assert (finding["confidence"] == "low") is warned

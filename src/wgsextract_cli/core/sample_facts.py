@@ -72,11 +72,11 @@ FACTS: dict[str, FactSpec] = {
         FactSpec("build", "Reference build the file is aligned to.", version=4),
         FactSpec(
             "somalier_sex",
-            "Male or Female, from chrX heterozygosity and chrY depth (qc relate).",
+            "Male or Female, from chrX heterozygosity and chrY depth (ancestry relate).",
         ),
         FactSpec(
             "superpopulation",
-            "1000 Genomes superpopulation (AFR, AMR, EAS, EUR, SAS; qc relate).",
+            "1000 Genomes superpopulation (AFR, AMR, EAS, EUR, SAS; ancestry relate).",
         ),
         FactSpec("read_length", "Mean read length in bases."),
         # Version 2: long reads' depth is sampled, not counted (#427).
@@ -96,9 +96,10 @@ FACTS: dict[str, FactSpec] = {
         FactSpec(
             "ancestry",
             "Shares of the 7 continental HGDP+1KG reference components "
-            "(qc ancestry; reference proportions, not ethnicity).",
+            "(ancestry admixture; reference proportions, not ethnicity).",
             # 3: #1900 does not store per-person facts for a shared VCF.
-            version=3,
+            # 4: shallow reads' shares use the sample's own error rate (#2257).
+            version=4,
         ),
     )
 }

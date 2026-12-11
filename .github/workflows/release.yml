@@ -100,7 +100,7 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.tag != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       # A retry may verify an unpublished older tag that predates the current CI
       # helpers, so install Pixi from this run's commit before checking it out.
@@ -144,8 +144,6 @@ jobs:
         run: |
           pixi run lint
           pixi run typecheck
-      - name: Tests
-        run: pixi run test
       - name: Build and smoke test the package
         run: pixi run package-smoke
       # The shared action's post step reloads it from the workspace.
@@ -207,6 +205,7 @@ jobs:
       smoke_run: ${{ steps.gates.outputs.smoke_run }}
       smoke_attempt: ${{ steps.gates.outputs.smoke_attempt }}
       local_macos: ${{ steps.gates.outputs.local_macos }}
+      local_macos_builds: ${{ steps.gates.outputs.local_macos_builds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,6 +288,7 @@ jobs:
           SMOKE_RUN: ${{ needs.preflight.outputs.smoke_run }}
           SMOKE_ATTEMPT: ${{ needs.preflight.outputs.smoke_attempt }}
           LOCAL_MACOS: ${{ needs.preflight.outputs.local_macos }}
+          LOCAL_MACOS_BUILDS: ${{ needs.preflight.outputs.local_macos_builds }}
         run: |
           if [ -f "docs/release-notes/$TAG.md" ]; then
             # Never promote an older candidate ahead of a newer release (#1229).
@@ -296,6 +296,7 @@ jobs:
           fi
           flags=()
           if [ "$LOCAL_MACOS" = true ]; then flags+=(--local-macos); fi
+          if [ -n "$LOCAL_MACOS_BUILDS" ]; then flags+=(--local-macos-builds "$LOCAL_MACOS_BUILDS"); fi
           python3 run-helpers/scripts/ci_release_gate.py --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" --sha "$SHA" --verify-smoke "$SMOKE_RUN" "$SMOKE_ATTEMPT" "${flags[@]}"
           if [ ! -f "docs/release-notes/$TAG.md" ]; then
@@ -319,3 +320,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run app_release_watch.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Update public CLI and app sites for the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

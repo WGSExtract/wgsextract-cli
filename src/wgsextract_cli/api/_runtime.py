@@ -140,6 +140,10 @@ def run_inline(
             network_options(filled.network, filled.allow_large_download),
             execution_context.bound(allow_downloads=_allows_downloads(filled)),
         ):
+            if execution_context.current().cli_run:
+                from wgsextract_cli.cli.online_only import check_reference_inputs
+
+                check_reference_inputs(filled)
             impl(filled)
     finally:
         remove_if_empty(fresh)
@@ -426,7 +430,7 @@ def _prepare(params: Params, result: CommandResult) -> Path | None:
             input_path,
             "input",
             probe_remote=not (
-                params.COMMAND == "realign" and getattr(params, "dry_run", False)
+                params.COMMAND == "reads realign" and getattr(params, "dry_run", False)
             ),
         )
     for name in () if params.PRIVATE_PROVENANCE else INPUT_ARGS:

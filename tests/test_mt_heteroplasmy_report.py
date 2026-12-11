@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import csv
 import gzip
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +19,16 @@ import pytest
 from tests.haplogrep_helpers import mini_tree as mini_tree
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.test_1052_offline_defaults import blocked_network as blocked_network
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.commands import lineage as lineage_cmd
 from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
 RCRS = pinned_sequences()[0]
-MT = "lineage mt-haplogroup"
+MT = "lineage mt"
 
 
 def _reads(pos: int, n: int, alt: str | None = None, *, both: bool = True) -> list[str]:
@@ -44,15 +50,110 @@ def _sites(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {s["hgvs"]: s for s in report["sections"]["mitochondrial"]["sites"]}
 
 
-@needs_htslib
-@needs_tools("haplogrep3", "java", "haplocheck")
-@pytest.mark.parametrize("raw_state", ["normal", "missing_raw", "empty_raw"])
-def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
-    tmp_path, mini_tree, blocked_network, monkeypatch, raw_state
-):
-    folder = tmp_path / "kit"
-    folder.mkdir()
-    ref = write_fasta(tmp_path / "ref.fa", {"chrM": RCRS})
+def _file_sha256(path: Path) -> str:
+    if path.name.endswith(".vcf.gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as stream:
+            normalized = "".join(
+                line for line in stream if not line.startswith("##bcftools_")
+            )
+        return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    if path.suffix == ".bam":
+        try:
+            import pysam
+
+            hasher = hashlib.sha256()
+            with pysam.AlignmentFile(str(path), "rb") as bam:
+                for line in str(bam.header).splitlines():
+                    if not line.startswith("@PG\t"):
+                        hasher.update(line.encode("utf-8"))
+                for rec in bam.fetch(until_eof=True):
+                    hasher.update(rec.to_string().encode("utf-8"))
+            return hasher.hexdigest()
+        except Exception:
+            pass
+    with open(path, "rb") as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def _extract_jar_pair(cmd: list[str]) -> tuple[Path, Path, list[str]] | None:
+    import shutil
+
+    if "-jar" not in cmd:
+        return None
+    jar_idx = cmd.index("-jar")
+    if jar_idx + 1 >= len(cmd):
+        return None
+    exe = shutil.which(cmd[0]) or cmd[0]
+    exe_path, jar_path = Path(exe), Path(cmd[jar_idx + 1])
+    if not (exe_path.is_file() and jar_path.is_file()):
+        return None
+    return exe_path.resolve(), jar_path.resolve(), cmd[jar_idx + 2 :]
+
+
+def _resolved_mt_jars() -> set[tuple[Path, Path]]:
+    """Exact (resolved java executable, resolved jar) pairs for installed mt tools."""
+    from wgsextract_cli.core.dependencies import get_tool_path
+
+    pairs: set[tuple[Path, Path]] = set()
+    hg_tool = get_tool_path("haplogrep3")
+    hc_tool = get_tool_path("haplocheck")
+    if not (hg_tool and hc_tool):
+        return pairs
+    hg_cmd = lineage_cmd._jar_command(hg_tool, "haplogrep3.jar")
+    hc_cmd = lineage_cmd._jar_command(hc_tool, "haplocheck.jar")
+    ms_cmd = lineage_cmd._mutserve_command(hc_cmd)
+    for cmd in (hg_cmd, hc_cmd, ms_cmd):
+        extracted = _extract_jar_pair(cmd)
+        if extracted is not None:
+            pairs.add((extracted[0], extracted[1]))
+    return pairs
+
+
+def _match_mt_java_call(
+    cmd: list[str], known_jars: set[tuple[Path, Path]]
+) -> tuple[Path, Path, list[str]] | None:
+    extracted = _extract_jar_pair(cmd)
+    if extracted is None or (extracted[0], extracted[1]) not in known_jars:
+        return None
+    return extracted
+
+
+def _java_call_key(
+    exe: Path, jar: Path, args: list[str], cwd: Path | None
+) -> tuple[Any, ...]:
+    """Key a deterministic mt Java call on resolved binaries, args, and input digests."""
+    key_parts: list[Any] = [str(exe), str(jar)]
+    skip_next = False
+    for idx, tok in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
+        if tok == "--out" and idx + 1 < len(args):
+            key_parts.append(("--out", Path(args[idx + 1]).name))
+            skip_next = True
+            continue
+        if tok == "--in" and idx + 1 < len(args):
+            in_path = Path(args[idx + 1])
+            key_parts.append(
+                ("--in", _file_sha256(in_path) if in_path.is_file() else args[idx + 1])
+            )
+            skip_next = True
+            continue
+        if tok == "--threads" and idx + 1 < len(args):
+            skip_next = True
+            continue
+        candidate = (cwd / tok) if (cwd and not Path(tok).is_absolute()) else Path(tok)
+        if tok and not tok.startswith("-") and candidate.is_file():
+            key_parts.append((Path(tok).name, _file_sha256(candidate)))
+        else:
+            key_parts.append(tok)
+    return tuple(key_parts)
+
+
+@pytest.fixture(scope="module")
+def _mt_sample_inputs(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    root = tmp_path_factory.mktemp("mt-heteroplasmy-inputs")
+    ref = write_fasta(root / "ref.fa", {"chrM": RCRS})
     reads = [
         *_reads(1555, 140),
         *_reads(1555, 60, "G"),  # MT-RNR1 risk allele at 30%
@@ -62,7 +163,96 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
         *_reads(8344, 150),  # covered, no ALT
         *_reads(1494, 20),  # covered, too few reads to rule out
     ]
-    bam = sam_to_bam(["@SQ\tSN:chrM\tLN:16569", *reads], folder / "kit.bam")
+    bam = Path(sam_to_bam(["@SQ\tSN:chrM\tLN:16569", *reads], root / "kit.bam"))
+    return ref, bam
+
+
+@pytest.fixture(scope="module")
+def _mt_java_cache() -> dict[
+    tuple[Any, ...], tuple[int, Any, Any, dict[str, bytes], bytes | None]
+]:
+    return {}
+
+
+@needs_htslib
+@needs_tools("haplogrep3", "java", "haplocheck")
+@pytest.mark.parametrize("raw_state", ["normal", "missing_raw", "empty_raw"])
+def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
+    tmp_path,
+    mini_tree,
+    blocked_network,
+    monkeypatch,
+    _mt_sample_inputs,
+    _mt_java_cache,
+    raw_state,
+):
+    folder = tmp_path / "kit"
+    folder.mkdir()
+    ref, bam = _mt_sample_inputs
+    known_jars = _resolved_mt_jars()
+    real_run_command = lineage_cmd.run_command
+
+    def cached_run_command(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+        if not (isinstance(cmd, list) and known_jars):
+            return real_run_command(cmd, *args, **kwargs)
+        matched = _match_mt_java_call([str(x) for x in cmd], known_jars)
+        if matched is None:
+            return real_run_command(cmd, *args, **kwargs)
+        exe, jar, rest = matched
+        cwd_arg = kwargs.get("cwd")
+        cwd_path = Path(cwd_arg) if cwd_arg else None
+        out_path: Path | None = None
+        if "--out" in rest:
+            out_tok = rest[rest.index("--out") + 1]
+            candidate = Path(out_tok)
+            if candidate.is_absolute():
+                out_path = candidate
+        key = _java_call_key(exe, jar, rest, cwd_path)
+        entry = _mt_java_cache.get(key)
+        if entry is not None:
+            rc, stdout, stderr, cwd_files, abs_out_bytes = entry
+            if cwd_path is not None:
+                for rel_name, payload in cwd_files.items():
+                    with open(cwd_path / rel_name, "wb") as stream:
+                        stream.write(payload)
+            if out_path is not None and abs_out_bytes is not None:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(out_path, "wb") as stream:
+                    stream.write(abs_out_bytes)
+            return subprocess.CompletedProcess(cmd, rc, stdout, stderr)
+
+        before: dict[str, tuple[int, int]] = {}
+        if cwd_path is not None and cwd_path.is_dir():
+            before = {
+                p.name: (p.stat().st_size, p.stat().st_mtime_ns)
+                for p in cwd_path.iterdir()
+                if p.is_file()
+            }
+        completed = real_run_command(cmd, *args, **kwargs)
+        cwd_files = {}
+        if cwd_path is not None and cwd_path.is_dir():
+            for p in cwd_path.iterdir():
+                if not p.is_file():
+                    continue
+                stamp = (p.stat().st_size, p.stat().st_mtime_ns)
+                if before.get(p.name) != stamp:
+                    with open(p, "rb") as stream:
+                        cwd_files[p.name] = stream.read()
+        abs_out_bytes = None
+        if out_path is not None and out_path.is_file():
+            with open(out_path, "rb") as stream:
+                abs_out_bytes = stream.read()
+        _mt_java_cache[key] = (
+            completed.returncode,
+            completed.stdout,
+            completed.stderr,
+            cwd_files,
+            abs_out_bytes,
+        )
+        return completed
+
+    monkeypatch.setattr(lineage_cmd, "run_command", cached_run_command)
+
     if raw_state != "normal":
         original_open = Path.open
         empty_table = tmp_path / "empty.txt"
@@ -77,10 +267,8 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
 
         monkeypatch.setattr(Path, "open", without_raw_table)
 
-    result = api.lineage.mt_haplogroup(
-        api.MtHaplogroupParams(
-            input=Path(bam), ref=ref, outdir=folder, contamination=True
-        )
+    result = api.lineage.mt(
+        api.LineageMtParams(input=bam, ref=ref, outdir=folder, contamination=True)
     )
     kept = {o.role: Path(o.path).name for o in result.outputs}
     if raw_state != "normal":
@@ -188,7 +376,7 @@ def _mutserve_run(
     contamination: str = "NO",
     keep_raw: bool = True,
 ) -> None:
-    """A `lineage mt-haplogroup --contamination` run's manifest and files."""
+    """A `lineage mt --contamination` run's manifest and files."""
     (folder / "manifests").mkdir(parents=True, exist_ok=True)
     cram = folder / "kit.cram"
     cram.write_text("x", encoding="utf-8")

@@ -42,6 +42,10 @@ class AppPlatform:
     # exits; even `defaults delete` leaves it). Excused only if the copy the
     # scenario saved (uninstall-preferences.plist) has no keys at all.
     emptied_preferences: str = ""
+    # A shared folder the installer creates when missing and no uninstaller
+    # removes, since other apps install there too. Excused only while nothing
+    # is listed beneath it.
+    shared_folder: str = ""
 
 
 # The workspace setup makes: in the home folder since PR #531, in the app's data
@@ -74,7 +78,10 @@ MACOS_TAURI = replace(
     install_marker=_WORKSPACE_MARKER,
     emptied_preferences="/Library/Preferences/dev.wgsextract-gui.plist",
 )
-_WIN_APP = "C:/Users/lab user/AppData/Local/WGSExtract"
+# A standard user's install: for the current user, in FOLDERID_UserProgramFiles (#2154).
+# Releases up to 0.14 installed in AppData/Local/WGSExtract; a pinned run of one
+# takes its folder from that release's contract (app_contract.py).
+_WIN_APP = "C:/Users/lab user/AppData/Local/Programs/WGSExtract"
 WINDOWS = AppPlatform(
     steps=[
         "download_installer",
@@ -96,6 +103,8 @@ WINDOWS = AppPlatform(
         "file\tC:/Users/lab user/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/WGSExtract.lnk",
     ],
     install_marker=_WORKSPACE_MARKER,
+    # FOLDERID_UserProgramFiles, where every per-user install goes.
+    shared_folder="C:/Users/lab user/AppData/Local/Programs",
 )
 LINUX = AppPlatform(
     steps=["download_installer", "install_app", "setup", "actions", "uninstall"],
@@ -386,6 +395,38 @@ class GuiOracle(Oracle):
         )
 
     def excuse_leftovers(self, added: list[str]) -> tuple[list[str], list[str]]:
+        added, preferences = self._excuse_emptied_preferences(added)
+        added, folder = self._excuse_empty_shared_folder(added)
+        return added, preferences + folder
+
+    def _excuse_empty_shared_folder(
+        self, added: list[str]
+    ) -> tuple[list[str], list[str]]:
+        folder = self.app.shared_folder
+        line = f"dir\t{folder}"
+        if not folder or line not in added:
+            return added, []
+        try:
+            final = (
+                (self.results / "inventory-after_uninstall.txt")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
+        except OSError:
+            return added, []
+        if any(
+            entry.split("\t")[1].startswith(f"{folder}/")
+            for entry in final
+            if "\t" in entry
+        ):
+            return added, []
+        return [entry for entry in added if entry != line], [
+            f"excused, empty (a shared folder other apps install in): {folder}"
+        ]
+
+    def _excuse_emptied_preferences(
+        self, added: list[str]
+    ) -> tuple[list[str], list[str]]:
         suffix = self.app.emptied_preferences
         leftover = [line for line in added if suffix and line.endswith(suffix)]
         if not leftover or any(not line.startswith("file\t") for line in leftover):
@@ -451,6 +492,9 @@ class GuiOracle(Oracle):
 
     def check_state(self, noise_patterns: list[str]) -> None:
         super().check_state(noise_patterns)
+        self.check_app_installed()
+
+    def check_app_installed(self) -> None:
         try:
             installed = set(
                 (self.results / "inventory-after_install.txt")
@@ -462,10 +506,10 @@ class GuiOracle(Oracle):
         missing = [line for line in self.app.installed if line not in installed]
         self.record(
             "state.app_installed",
-            not missing,
+            bool(self.app.installed) and not missing,
             "missing: " + "; ".join(missing)
             if missing
-            else "; ".join(self.app.installed),
+            else "; ".join(self.app.installed) or "no installed files to look for",
         )
 
     def run(self, dataset: Path, noise_patterns: list[str]) -> list[Check]:

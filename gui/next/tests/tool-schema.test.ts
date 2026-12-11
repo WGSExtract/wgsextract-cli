@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
+import { compatibleFile, fileInferenceKey, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
-import { recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
+import {
+  initialRecipeDrafts,
+  normalizeRecipeParams,
+  recipeErrors,
+  recipeFor,
+  resolveRows,
+  scoresOp,
+} from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
+import { savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
-const relate = sourceRule("qc/relate", { properties: { inputs: paths } });
+const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
 const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readiness"]): GenomeFile => ({
   id: name,
   name,
@@ -67,8 +75,9 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
     second.files.map(({ name }) => name),
     ["calls2.vcf.gz"]
   );
-  assert.match(third.reason, /Only DNA-test files/);
+  assert.match(third.reason, /Only microarray files/);
   assert.equal(acceptsPath(relate, "/outside/example.somalier"), true);
+  assert.equal(acceptsPath(relate, "/outside/example.dfna.gz"), true);
   assert.equal(acceptsPath(relate, "/outside/example.zip"), false);
   assert.equal(acceptsPath(relate, "/outside/blocks.g.vcf.gz"), false);
   assert.equal(acceptsPath(relate, "https://example.test/reads.bam"), false);
@@ -82,7 +91,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
 
 for (const [operation, extension, tag, properties] of [
   ["vcf/merge", "vcf.gz", "VCF", { extra_vcf: paths, vcf_input: { type: "string", format: "path" } }],
-  ["bam/merge", "bam", "BAM", { inputs: paths }],
+  ["reads/merge", "bam", "BAM", { inputs: paths }],
   ["microarray/merge", "txt.gz", "RAW", { inputs: paths }],
 ] as const) {
   test(`#1993: ${operation} accepts multiple files from the same person but not another person's files`, () => {
@@ -110,8 +119,8 @@ test("#2009: FASTQ recipes need a chosen operation and liftover needs a target",
   const schema = { properties: {} };
   assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes, /choose at least one/i);
   assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
-  assert.match(recipeErrors("fastq/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
-  assert.deepEqual(recipeErrors("fastq/split", "split-fastq", schema, { split_runs: true }), {});
+  assert.match(recipeErrors("reads/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
+  assert.deepEqual(recipeErrors("reads/split", "split-fastq", schema, { split_runs: true }), {});
   const input = "/allowed/kit.txt";
   assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target, /target build/i);
   assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
@@ -218,6 +227,31 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/table", "vcf_input"), false);
 });
 
+test("fileInferenceKey ignores display changes and tracks source compatibility", () => {
+  const file: GenomeFile = {
+    id: "sample",
+    name: "sample.bam",
+    path: "/fixture/sample.bam",
+    tag: "BAM",
+    build: "GRCh38",
+    size_gb: 1,
+    status: "ready",
+    readiness: { coordinate_sorted: true, index: "present" },
+  };
+  const key = fileInferenceKey(file);
+  assert.equal(fileInferenceKey({ ...file, name: "Renamed", readiness: { ...file.readiness } }), key);
+  const changes: Partial<GenomeFile>[] = [
+    { id: "other" },
+    { location: "/other/sample.bam" },
+    { tag: "CRAM" },
+    { build: "GRCh37" },
+    { readiness: { coordinate_sorted: false, index: "present" } },
+    { readiness: { coordinate_sorted: true, index: "stale" } },
+    { status: "being_made" },
+  ];
+  for (const change of changes) assert.notEqual(fileInferenceKey({ ...file, ...change }), key, JSON.stringify(change));
+});
+
 test("#2062: prefill distinguishes source alignments, calls and optional FASTQ overrides", () => {
   const path = { type: "string", format: "path" };
   const file = (tag: string): GenomeFile => ({
@@ -234,12 +268,12 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
     }).find(({ name }) => compatibleFile(file(tag), op, name))?.name;
   const alignment = ["input", "r1", "r2"];
   const imputation = ["input", "vcf_input"];
-  assert.equal(field("align", "FASTQ", alignment), "r1");
-  assert.equal(field("align", "BAM", alignment), "r1");
-  assert.equal(field("align", "CRAM", alignment), "r1");
-  assert.equal(compatibleFile(file("CRAM"), "align", "r2"), false);
-  assert.equal(field("realign", "BAM", alignment), "input");
-  assert.equal(field("realign", "FASTQ", alignment), undefined);
+  assert.equal(field("reads/align", "FASTQ", alignment), "r1");
+  assert.equal(field("reads/align", "BAM", alignment), "r1");
+  assert.equal(field("reads/align", "CRAM", alignment), "r1");
+  assert.equal(compatibleFile(file("CRAM"), "reads/align", "r2"), false);
+  assert.equal(field("reads/realign", "BAM", alignment), "input");
+  assert.equal(field("reads/realign", "FASTQ", alignment), undefined);
   assert.equal(field("vcf/deepvariant", "CRAM"), "input");
   assert.equal(field("vcf/phase", "VCF", imputation), undefined);
   assert.equal(field("extract/mito-vcf", "BAM"), "input");
@@ -250,17 +284,17 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
 
 test("#1992: an index repair fills the typed field without putting the affected path in the link", () => {
   const path = "/fixture/private-reads.bam";
-  const target = repairTarget({ repair_op: "bam/index", path }, "vcf/call");
+  const target = repairTarget({ repair_op: "reads/index", path }, "vcf/call");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
-  assert.match(target.href, /^#tools\/sort-index\?/);
+  assert.match(target.href, /^\/next\/task\/check\?tool=sort-index&/);
   const query = new URLSearchParams(target.href.split("?")[1]);
   target.remember?.();
-  assert.deepEqual(repairDraft("bam/index", query.get("repair"), schema), { input: path });
-  assert.equal(repairDraft("bam/sort", query.get("repair"), schema), undefined);
-  const second = repairTarget({ repair_op: "bam/index", path: "/fixture/other.bam" }, "vcf/call");
+  assert.deepEqual(repairDraft("reads/index", query.get("repair"), schema), { input: path });
+  assert.equal(repairDraft("reads/sort", query.get("repair"), schema), undefined);
+  const second = repairTarget({ repair_op: "reads/index", path: "/fixture/other.bam" }, "vcf/call");
   second?.remember?.();
-  assert.equal(repairDraft("bam/index", query.get("repair"), schema), undefined);
+  assert.equal(repairDraft("reads/index", query.get("repair"), schema), undefined);
 });
 
 test("#1992: catalog operations keep required inputs accessible even when a server adds fields", () => {
@@ -291,6 +325,68 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
   assert.deepEqual(recipeErrors(scoresOp, "annotation-chain", chain, {}), {});
 });
 
+test("#2201: microarray tool recipe defaults to Classic recommended formats and exposes the full matrix", () => {
+  assert.deepEqual(initialRecipeDrafts("microarray", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
+  assert.deepEqual(initialRecipeDrafts(scoresOp, "scores"), { annotations: "" });
+  assert.deepEqual(initialRecipeDrafts("vcf/call", "call-variants"), {});
+  const formats = recipeFor("microarray", "microarray")?.rows.find(
+    (row) => typeof row !== "string" && row.name === "formats"
+  );
+  assert.ok(formats && typeof formats !== "string");
+  assert.equal(formats.matrix, "microarray");
+  assert.equal(formats.choices?.length, 34);
+
+  const schema: InputSchema = { properties: { formats: { type: "string" } } };
+  assert.match(recipeErrors("microarray", "microarray", schema, { formats: "aadr_2m" }).formats ?? "", /AADR 2M/);
+  assert.match(
+    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5, AADR-2M" }, { aadr2mInstalled: false })
+      .formats ?? "",
+    /AADR 2M/
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", schema, { formats: "23andme_v5,aadr_2m" }, { aadr2mInstalled: true }),
+    {}
+  );
+
+  const aadrSchema: InputSchema = {
+    properties: { formats: { type: "string" }, aadr_sample_id: { type: "string" } },
+  };
+  assert.match(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: "research 01" })
+      .aadr_sample_id ?? "",
+    /1–39 ASCII letters/
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "aadr_1240k", aadr_sample_id: " research_01 " }),
+    {}
+  );
+  assert.deepEqual(
+    recipeErrors("microarray", "microarray", aadrSchema, { formats: "23andme_v5", aadr_sample_id: "research 01" }),
+    {}
+  );
+
+  const trimmedParams: Record<string, string> = { aadr_sample_id: " research_01 " };
+  normalizeRecipeParams("microarray", trimmedParams);
+  assert.deepEqual(trimmedParams, { aadr_sample_id: "research_01" });
+
+  const blankParams: Record<string, string> = { aadr_sample_id: "   " };
+  normalizeRecipeParams("microarray", blankParams);
+  assert.deepEqual(blankParams, {});
+
+  assert.match(
+    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, false).formats ?? "",
+    /AADR 2M/
+  );
+  assert.match(
+    savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true, true).formats ?? "",
+    /Couldn’t check installed data/
+  );
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, true, true), {});
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5,aadr_2m" }, true), {});
+  assert.deepEqual(savedToolProblems("microarray", undefined, { formats: "23andme_v5" }, false), {});
+  assert.deepEqual(savedToolProblems("vcf/call", undefined, { formats: "aadr_2m" }, false), {});
+});
+
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {
   const local = { type: "string", format: "path" };
   const input = { properties: { input: local, vep_assembly: { type: ["string", "null"], enum: ["GRCh38", null] } } };
@@ -307,8 +403,8 @@ test("#2009: score source modes follow live fields and order can change without 
     pgs_id: { type: "string" },
     pgs_ids: { type: "array", items: { type: "string" } },
   };
-  assert.equal(recipeMode("score/pgs", { properties: { trait: properties.trait } }), undefined);
-  const mode = recipeMode("score/pgs", { properties });
+  assert.equal(recipeMode("health/pgs", { properties: { trait: properties.trait } }), undefined);
+  const mode = recipeMode("health/pgs", { properties });
   assert.ok(mode);
   assert.equal(activeMode(mode.options, { pgs_id: "PGS000018" }), "pgs_id");
   const ordered = moveValue(["PGS000018", "PGS000002"], 1, -1);
@@ -407,7 +503,7 @@ test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route pr
     ""
   );
   assert.equal(target?.label, "Review VCF sort");
-  assert.match(target?.href ?? "", /^#tools\/sort-index\?op=vcf%2Fsort/);
+  assert.match(target?.href ?? "", /^\/next\/task\/check\?tool=sort-index&op=vcf%2Fsort/);
   assert.equal(
     diagnosticAdvice({
       code: "variant_not_indexable",

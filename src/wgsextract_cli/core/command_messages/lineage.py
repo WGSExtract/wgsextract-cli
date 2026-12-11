@@ -1,10 +1,10 @@
 """Messages for the lineage commands."""
 
 CLI_HELP = {
-    "cmd_lineage-y-haplogroup": "Predict paternal haplogroups with native Yleaf-derived analysis (BAM/CRAM/VCF).",
+    "cmd_lineage-y": "Predict paternal haplogroups with native Yleaf-derived analysis (BAM/CRAM/VCF).",
     "cmd_lineage-y-private": "List candidate private (novel) Y SNPs: calls absent from the installed YBrowse/YFull marker sets, in callable regions, passing strict filters.",
     "cmd_lineage-y-str": "Count Y-STR repeats (FamilyTreeDNA Y-12 to Y-111, PowerPlex Y23, Yfiler Plus) from a BAM/CRAM for genealogy matching.",
-    "cmd_lineage-mt-haplogroup": "Predict your maternal haplogroup using Haplogrep 3, optionally checking mtDNA contamination with haplocheck. Requires a BAM, CRAM or VCF with mitochondrial data.",
+    "cmd_lineage-mt": "Predict your maternal haplogroup using Haplogrep 3, optionally checking mtDNA contamination with haplocheck. Requires a BAM, CRAM or VCF with mitochondrial data.",
 }
 
 LOG_MESSAGES = {

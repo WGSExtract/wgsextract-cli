@@ -15,10 +15,13 @@ export async function guardedRerun(
     address: JobServerAddress, path: string, input: Record<string, unknown>, response: ServerResponse, signal: AbortSignal,
     dispatch: (target: string) => Promise<void>,
 ) {
-    const { resume, approval, review = false } = input;
-    if (Object.keys(input).some((key) => !["resume", "approval", "review"].includes(key)) ||
+    const { resume, approval, review = false, allowOnlineOnly = false, onlineOnlyDigest } = input;
+    if (Object.keys(input).some((key) => !["resume", "approval", "review", "allowOnlineOnly", "onlineOnlyDigest"].includes(key)) ||
         typeof resume !== "boolean" ||
-        typeof review !== "boolean" || (review && resume) ||
+        typeof review !== "boolean" || typeof allowOnlineOnly !== "boolean" || (review && resume) ||
+        // The digest from the 409 file_online_only: the CLI approves only an unchanged list.
+        (onlineOnlyDigest !== undefined && (!allowOnlineOnly || typeof onlineOnlyDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(onlineOnlyDigest))) ||
         (approval !== undefined && (typeof approval !== "string" || (!resume && !review)))) {
         throw new HttpError(400, "Invalid job rerun request.", "usage");
     }
@@ -27,10 +30,22 @@ export async function guardedRerun(
     if (!pending) approvals.set(address, pending = new Map());
     const approved = typeof approval === "string" ? pending.get(approval) : undefined;
     if (typeof approval === "string") pending.delete(approval);
-    const offline = `${path}?offline=1${resume ? "&resume=1" : ""}`;
+    const onlineOnly = allowOnlineOnly
+        ? `&allow_online_only=1${typeof onlineOnlyDigest === "string" ? `&online_only_digest=${onlineOnlyDigest}` : ""}`
+        : "";
+    const offline = `${path}?offline=1${resume ? "&resume=1" : ""}${onlineOnly}`;
     if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
-    const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
-    if (plan.kind === "offline" && approval === undefined && !review) return dispatch(offline);
+    const reviewQuery = new URLSearchParams(review ? { download: "1" } : {});
+    if (resume && allowOnlineOnly) {
+        reviewQuery.set("allow_online_only", "1");
+        if (typeof onlineOnlyDigest === "string") reviewQuery.set("online_only_digest", onlineOnlyDigest);
+    }
+    const plan = await readPlan(address, reviewQuery.size ? `${path}?${reviewQuery}` : path, signal);
+    if (plan.kind === "online-only" && resume) return json(response, plan.disclosure, 409);
+    if ((plan.kind === "offline" || plan.kind === "online-only") && approval === undefined && !review) {
+        // POST rechecks the current list, returning its disclosure or accepting the digest.
+        return dispatch(offline);
+    }
     if (plan.kind !== "public-download" || (!resume && !review)) {
         throw new HttpError(409, "Open the original tool to review this job.", "job_rerun_original_tool");
     }
@@ -42,6 +57,8 @@ export async function guardedRerun(
             const query = new URLSearchParams({
                 ...(resume ? { resume: "1" } : {}), download: "1", network: mode, plan: plan.plan,
                 ...(mode === "low" ? { allow_large_download: "1" } : {}),
+                ...(allowOnlineOnly ? { allow_online_only: "1" } : {}),
+                ...(typeof onlineOnlyDigest === "string" ? { online_only_digest: onlineOnlyDigest } : {}),
             });
             return dispatch(`${path}?${query}`);
         }
@@ -55,9 +72,9 @@ export async function guardedRerun(
     });
 }
 
-type Plan = { kind: "offline" } | {
+type Plan = { kind: "offline" } | { kind: "online-only"; disclosure: object } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
-    downloadBytes: number | null;
+    downloadBytes: number | null; licences?: string[];
 };
 
 function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-download" }>,
@@ -69,7 +86,11 @@ function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-dow
             code: blocked ? "job_network_blocked" : "job_network_consent_required",
             message: blocked ? "Current network settings do not allow this transfer." : "Review the public download before continuing.",
         },
-        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: plan.downloadBytes },
+        consent: {
+            mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders,
+            downloadBytes: plan.downloadBytes,
+            ...(plan.licences?.length ? { licences: plan.licences } : {}),
+        },
     }, blocked ? 403 : 409);
 }
 
@@ -86,6 +107,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
         const plan: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (upstream.statusCode !== 200) {
             if (upstream.statusCode === 404) throw new HttpError(404, "Job not found.", "unknown_job");
+            if (upstream.statusCode === 409 && plan && typeof plan === "object" && "error" in plan &&
+                plan.error && typeof plan.error === "object" && "code" in plan.error &&
+                (plan.error.code === "file_online_only" || plan.error.code === "reference_unconfirmed")) {
+                return { kind: "online-only", disclosure: plan };
+            }
             if (upstream.statusCode === 403 || upstream.statusCode === 409) {
                 throw new HttpError(upstream.statusCode, "Open the original tool to review this job.", "job_rerun_original_tool");
             }
@@ -98,7 +124,11 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
                 "files" in plan && list(plan.files) && "folders" in plan && list(plan.folders)) {
                 const bytes = "download_bytes" in plan && typeof plan.download_bytes === "number" && plan.download_bytes > 0
                     ? plan.download_bytes : null;
-                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: bytes };
+                const licences = "licences" in plan && list(plan.licences) ? plan.licences : undefined;
+                return {
+                    kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders,
+                    downloadBytes: bytes, ...(licences ? { licences } : {}),
+                };
             }
         }
         throw badPlan();

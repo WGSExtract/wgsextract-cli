@@ -12,18 +12,28 @@ from .operations import PathGuard
 
 
 def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
-    if not guard.allows(path.parent):
-        return "The file's folder isn't allowed for writes by this app."
-    if not os.access(path.parent, os.W_OK):
-        return "The file's folder isn't writable. Use a copy in a writable folder to make an index."
     suffixes = {
         "bam": (".bai", ".csi"),
         "cram": (".crai",),
         "bcf": (".csi", ".tbi"),
         "vcf": (".tbi", ".csi"),
+        "dfasta": (".fai", ".gzi")
+        if path.name.lower().endswith((".gz", ".bgz"))
+        else (".fai",),
     }
+    if not guard.allows(path.parent) and not all(
+        guard.allows(Path(f"{path}{suffix}")) for suffix in suffixes[kind]
+    ):
+        return "The file's folder isn't allowed for writes by this app."
+    if not os.access(path.parent, os.W_OK):
+        return "The file's folder isn't writable. Use a copy in a writable folder to make an index."
     for suffix in suffixes[kind]:
-        for sidecar in (Path(f"{path}{suffix}"), path.with_suffix(suffix)):
+        sidecars = (
+            (Path(f"{path}{suffix}"),)
+            if kind == "dfasta"
+            else (Path(f"{path}{suffix}"), path.with_suffix(suffix))
+        )
+        for sidecar in sidecars:
             try:
                 info = sidecar.lstat()
             except FileNotFoundError:
@@ -39,6 +49,8 @@ def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:
     try:
         if kind in {"bam", "cram"}:
             retired_alignment_indexes(path)
+        elif kind == "dfasta":
+            return None
         elif any(
             (short := path.with_suffix(extension)).is_file()
             and short_index_sibling(path, short)

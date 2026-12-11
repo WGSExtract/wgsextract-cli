@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
+import { toolTaskHref } from "../src/tasks/routes.ts";
 
 const path = { type: "string", format: "path" };
 const text = { type: "string" };
@@ -45,8 +46,8 @@ async function setup(t, schemas) {
       },
     })
   );
-  const go = async (route) => {
-    await page.goto(`${url}/next/#tools/${route}`);
+  const go = async (slug) => {
+    await page.goto(`${url}${toolTaskHref(slug)}`);
     await page.getByRole("region", { name: "Input compatibility" }).waitFor();
   };
   return { page, go, url };
@@ -55,8 +56,8 @@ async function setup(t, schemas) {
 test("#2009: paired reads and caller modes check the actual offline request", { timeout: 45_000 }, async (t) => {
   const evidence = enumField("none", "gvcf");
   const { page, go } = await setup(t, {
-    align: { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
-    realign: { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
+    "reads/align": { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
+    "reads/realign": { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
     "vcf/call": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
     "vcf/deepvariant": {
       input: path,
@@ -98,7 +99,7 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
 test("#2009: ordered scores, explicit builds and offline diagnostics are visible", { timeout: 45_000 }, async (t) => {
   const { page, go } = await setup(t, {
     "vcf/chain-annotate": { vcf_input: path, annotations: text },
-    "score/pgs": {
+    "health/pgs": {
       input: path,
       trait: text,
       pgs_id: text,
@@ -113,7 +114,7 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
       vep_assembly: enumField("GRCh38"),
     },
     "vcf/trio": { proband: path, mother: path, father: path, mode: enumField("denovo", "all"), region: text },
-    microarray: { input: path, formats: text, assume_hom_ref: toggle },
+    microarray: { input: path, formats: text, assume_hom_ref: toggle, aadr_sample_id: text },
   });
   await go("scores");
   await page.getByRole("checkbox", { name: /gnomAD/ }).check();
@@ -134,6 +135,9 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.locator("#tool-field-scoring_file").fill("https://example.invalid/score.tsv");
   await page.getByRole("button", { name: "Check inputs" }).click();
   await page.getByText("Choose a local file or folder for an offline check.").first().waitFor();
+  await page.locator("#tool-field-scoring_file").fill("/allowed/link/../score.tsv");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Use the file's direct path, without `..`.", { exact: true }).first().waitFor();
   await go("vep");
   await chooseRadio(page, "vep-rs");
   await chooseRadio(page, "Table");
@@ -144,6 +148,162 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.getByText("Choose the mother’s file.", { exact: true }).first().waitFor();
   await go("microarray");
   assert.ok(await page.getByRole("checkbox", { name: /Assume unreported sites/ }).isVisible());
+  const formats = page.getByRole("group", { name: "Which files" });
+  assert.equal(await formats.getByRole("checkbox").count(), 34);
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  await formats.getByRole("button", { name: "Select all" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true); // locator-guard: dynamic — runtime DNA-test format label
+  await formats.getByRole("button", { name: "Select recommended" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  await formats.getByRole("button", { name: "Select none" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 0);
+  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check(); // locator-guard: dynamic — runtime DNA-test format label
+  const microEstimate = page.waitForRequest(
+    (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
+  );
+  await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+  assert.equal((await microEstimate).postDataJSON().params.download, false);
+
+  // Invalid AADR sample label blocks estimates and submission with the shared inline rule, and valid labels are trimmed.
+  const invalidSampleEstimates = [];
+  await page.route("**/v1/estimate", (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.params?.aadr_sample_id === "research 01") invalidSampleEstimates.push(body);
+    return route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        uncertainty: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+      },
+    });
+  });
+  await page.getByText("More options", { exact: true }).click();
+  const sampleField = page.locator("#tool-field-aadr_sample_id");
+  const checkButton = page.getByRole("button", { name: /^(Check inputs|Recheck)$/ });
+  const start = page.getByRole("button", { name: "Make microarray files" });
+  await sampleField.fill("research 01");
+  await checkButton.click();
+  await page
+    .getByText(/1–39 ASCII letters, digits, dots, underscores, or hyphens/)
+    .first()
+    .waitFor();
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(invalidSampleEstimates.length, 0);
+
+  const trimmedSampleEstimate = page.waitForRequest(
+    (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.aadr_sample_id === "research_01"
+  );
+  await sampleField.fill(" research_01 ");
+  assert.equal((await trimmedSampleEstimate).postDataJSON().params.aadr_sample_id, "research_01");
+
+  // Typing unavailable AADR 2M under Other format IDs cannot bypass the resource gate into estimates or submission.
+  const aadr2mEstimates = [];
+  await page.route("**/v1/estimate", (route) => {
+    const body = route.request().postDataJSON();
+    if (/aadr[_-]2m/i.test(String(body?.params?.formats ?? ""))) aadr2mEstimates.push(body);
+    return route.fulfill({
+      json: {
+        ready: true,
+        diagnostics: [],
+        steps: [],
+        uncertainty: [],
+        output_bytes: null,
+        temp_bytes: null,
+        memory_bytes: null,
+        download_bytes: null,
+      },
+    });
+  });
+  await formats.getByText("Other format IDs", { exact: true }).click();
+  const customFormats = formats.locator("#tool-field-formats-custom");
+  await customFormats.fill("23andme_v5,aadr_2m");
+  await checkButton.click();
+  await page
+    .getByText(/Needs the AADR 2M SNP panel/)
+    .first()
+    .waitFor();
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(aadr2mEstimates.length, 0);
+
+  await customFormats.fill("AADR-2M");
+  await checkButton.click();
+  await page
+    .getByText(/Needs the AADR 2M SNP panel/)
+    .first()
+    .waitFor();
+  assert.equal(aadr2mEstimates.length, 0);
+
+  // Completing a background ref/aadr install via JobsStore refreshes ToolForm's shared resources and unlocks AADR 2M.
+  await page.route("**/api/next/references", (route) =>
+    route.fulfill({
+      json: {
+        status: {
+          referenceLibrary: { path: "/fixtures/ref", exists: true },
+          referenceGenomeLibrary: { available: true },
+          genomes: [],
+          annotations: {},
+          managedResources: {
+            hg38: { "microarray-targets": "installed" },
+            hg19: { "microarray-targets": "installed" },
+            shared: { aadr: "installed" },
+          },
+          vepCache: { versions: [] },
+        },
+        listing: { genomes: [] },
+        removalAllowed: false,
+        downloadsAvailable: true,
+      },
+    })
+  );
+  await page.route(/\/(?:v1|api\/next)\/jobs(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        jobs: [
+          {
+            id: "aadr-bg-install",
+            op: "ref/aadr",
+            lane: "download",
+            status: "succeeded",
+            created: "2026-01-01",
+            finished: "2026-01-01T00:01:00Z",
+          },
+        ],
+      },
+    })
+  );
+  await formats
+    .getByRole("checkbox", {
+      name: "AADR · 2M", // locator-guard: dynamic — runtime DNA-test format label
+      exact: true,
+    })
+    .and(page.locator(":enabled"))
+    .waitFor({ timeout: 12_000 });
+  await start.and(page.locator(":enabled")).waitFor({ timeout: 12_000 });
+
+  // Submitting valid formats locks the form while preserving checked state on the matrix.
+  await formats.getByRole("button", { name: "Select recommended" }).click();
+  await checkButton.click();
+  await start.and(page.locator(":enabled")).waitFor();
+  await page.route("**/v1/ops/microarray", async (route) => {
+    if (route.request().method() === "POST") {
+      return route.fulfill({ status: 202, json: { id: "tool-microarray-job" } });
+    }
+    return route.fallback();
+  });
+  await page.route("**/v1/jobs/tool-microarray-job*", (route) =>
+    route.fulfill({ json: { id: "tool-microarray-job", op: "microarray", status: "running" } })
+  );
+  await start.click();
+  await formats.getByRole("checkbox", { name: "CombinedKit v5", exact: true }).and(page.locator(":disabled")).waitFor(); // locator-guard: dynamic — runtime DNA-test format label
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isChecked(), false); // locator-guard: dynamic — runtime DNA-test format label
 });
 
 test(
@@ -151,12 +311,12 @@ test(
   { timeout: 45_000 },
   async (t) => {
     const { page, url } = await setup(t, {
-      align: { r1: path },
+      "reads/align": { r1: path },
       "vcf/table": { vcf_input: path },
       report: { input: path },
     });
     const jobs = {
-      alignment: { op: "align", result: { metrics: { records: 12, mapped_records: "90" } } },
+      alignment: { op: "reads/align", result: { metrics: { records: 12, mapped_records: "90" } } },
       table: {
         op: "vcf/table",
         result: { metrics: { rows: 4 }, outputs: [{ path: "/fixture/file.tsv", role: "variant_table" }] },
@@ -175,19 +335,19 @@ test(
         json: { sections: { clinvar: { status: "available", summary: "Evidence recorded" } } },
       })
     );
-    await page.goto(`${url}/next/#tools/align?receipt=alignment`);
+    await page.goto(`${url}/next/task/align?tool=align&receipt=alignment`);
     const outcome = page.getByRole("region", { name: "Recorded outcome" });
     await outcome.getByText("12", { exact: true }).waitFor();
     assert.equal(await outcome.getByText("Mapped records").count(), 0);
-    await page.goto(`${url}/next/#tools/align?receipt=report`);
+    await page.goto(`${url}/next/task/align?tool=align&receipt=report`);
     await page
       .getByRole("alert")
       .getByText(/belongs to another operation/)
       .waitFor();
-    await page.goto(`${url}/next/#tools/variant-table?receipt=table`);
+    await page.goto(`${url}/next/task/annotate?tool=variant-table&receipt=table`);
     await page.getByText(/did not save a search index/).waitFor();
     assert.equal(await page.getByRole("region", { name: "Search saved variants" }).count(), 0);
-    await page.goto(`${url}/next/#tools/report?receipt=report`);
+    await page.goto(`${url}/next/task/personal-report?receipt=report`);
     await page.getByRole("button", { name: /Evidence recorded/ }).waitFor();
   }
 );
@@ -252,10 +412,10 @@ test(
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       return route.fulfill({ json: { id, status: "succeeded", ...outcomes[id] } });
     });
-    await page.goto(`${url}/next/#tools/y-str?receipt=ystr`);
+    await page.goto(`${url}/next/task/haplogroups?tool=y-str&receipt=ystr`);
     const marker = page.getByRole("row", { name: /DYS393/ });
     await marker.getByText("Repeat convention not verified").waitFor();
-    await page.goto(`${url}/next/#tools/file-info?receipt=chromosomes`);
+    await page.goto(`${url}/next/task/check?receipt=chromosomes`);
     const chromosome = page.getByRole("row", { name: /chr2/ });
     await chromosome.getByText("Not measured").waitFor();
     assert.match(await chromosome.innerText(), /0×/);

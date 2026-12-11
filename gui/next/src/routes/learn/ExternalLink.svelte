@@ -4,7 +4,22 @@
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
 
-  let { href, onOpenSettings, children }: { href: string; onOpenSettings?: () => void; children: Snippet } = $props();
+  let {
+    href,
+    onOpenSettings,
+    button = false,
+    title,
+    description,
+    children,
+  }: {
+    href: string;
+    onOpenSettings?: () => void;
+    button?: boolean;
+    title?: string;
+    description?: string;
+    children: Snippet;
+  } = $props();
+  const descriptionId = $props.id();
   const { remote } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
@@ -47,12 +62,21 @@
   }
 </script>
 
-<button class="v2-link learn-external" type="button" aria-busy={pending} onclick={open}>
+<button
+  class={button ? "ui-button" : "v2-link learn-external"}
+  data-kind={button ? "quiet" : undefined}
+  data-size={button ? "small" : undefined}
+  type="button"
+  {title}
+  aria-describedby={description ? descriptionId : undefined}
+  aria-busy={pending}
+  onclick={open}
+>
   {@render children()}
-</button>{#if failure}
+</button>{#if description}<span id={descriptionId} class="visually-hidden">{description}</span>{/if}{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
-      {text.linkBlocked} <a class="v2-link" href="#settings" onclick={onOpenSettings}>{text.openSettings}</a>
+      {text.linkBlocked} <a class="v2-link" href="/next/settings" onclick={onOpenSettings}>{text.openSettings}</a>
     {:else if failure === "preview"}
       {text.previewDocs}
     {:else}
@@ -80,6 +104,7 @@
   }
   .learn-link-error {
     display: block;
+    flex-basis: 100%;
     margin-top: var(--sp-1);
     color: var(--c-warn);
   }

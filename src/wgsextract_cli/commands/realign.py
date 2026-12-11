@@ -32,8 +32,8 @@ from pathlib import Path as Path
 from typing import Any as Any
 from typing import NamedTuple as NamedTuple
 
-from wgsextract_cli.api._specs.align import RealignParams as RealignParams
-from wgsextract_cli.cli.registration.realign import register as register
+from wgsextract_cli.api._specs.reads import ReadsRealignParams as ReadsRealignParams
+from wgsextract_cli.cli.registration.reads import register as register
 from wgsextract_cli.core import bwa_mem2 as bwa_mem2
 from wgsextract_cli.core import ultima as ultima
 from wgsextract_cli.core.alignment.memory import available_memory as available_memory
@@ -74,6 +74,9 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.native_aligners import AlignerCommand as AlignerCommand
 from wgsextract_cli.core.paths import absolute_path as absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem as input_stem
+from wgsextract_cli.core.ref_library.assets import (
+    refuse_unapproved_online_only_reference,
+)
 from wgsextract_cli.core.remote_input import check_public
 from wgsextract_cli.core.remote_input import check_url as check_url
 from wgsextract_cli.core.remote_input import is_url as is_url
@@ -218,13 +221,13 @@ class _OfflineRemotePolicy(ResumePolicy):
         )
 
 
-def run_realign(params: RealignParams) -> None:
-    """The ``realign`` operation (``api.align.realign``)."""
+def run_realign(params: ReadsRealignParams) -> None:
+    """The ``reads realign`` operation (``api.reads.realign``)."""
     align_cmd.add_read_inputs(params.r1, params.r2)
     run(params)
 
 
-def run(params: RealignParams) -> None:
+def run(params: ReadsRealignParams) -> None:
     job = RealignJob.of(params)
     validate_output_profile(job.output_profile or "default")
     if is_url(job.input):
@@ -346,6 +349,9 @@ def _prepare_alignment_target(
     ):
         signature = calculate_bam_md5(job.input, None)
     target = resolve_reference(job.ref, signature) if job.ref or signature else None
+    if target and Path(target).is_file():
+        # Admission discloses an explicit --ref, not a library's FASTA.
+        refuse_unapproved_online_only_reference(target)
     if selected_aligner == "bonefish":
         # A supplied FASTQ can be the same while --input selects another build.
         # Fingerprint the actual target before accepting a journal hit.

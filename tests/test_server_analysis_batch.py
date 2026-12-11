@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import Client, _serve
 from tests.sex_fixtures import distributed_alignment
@@ -14,6 +15,7 @@ from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.config import get_config_path, scoped_config
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_history import JobHistoryPolicy
+from wgsextract_cli.ydna.yleaf_native import data as yleaf_data
 
 _WORKER = """
 import json, sys
@@ -225,7 +227,7 @@ def test_2110_analysis_batch_validates_all_input_paths_before_admission(
             "POST",
             "/jobs/analysis-batch",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "jobs": [
                     {"id": ids[0], "params": {"input": str(allowed / "reads.bam")}},
                     {"id": ids[1], "params": {"input": str(tmp_path / "outside.bam")}},
@@ -248,7 +250,7 @@ def test_2128_blocked_y_batch_leaves_no_receipts_and_can_retry(
         {"id": first, "params": {"input": str(eligible)}},
         {"id": second, "params": blocked_params},
     ]
-    request = {"op": "lineage/y-haplogroup", "jobs": members}
+    request = {"op": "lineage/y", "jobs": members}
     with _serve(tmp_path, [tmp_path]) as client:
         status, refused = client.request("POST", "/jobs/analysis-batch", request)
         assert (status, refused["error"]["code"]) == (400, "no_y_chromosome")
@@ -281,12 +283,23 @@ def test_2110_missing_yleaf_data_survives_worker_transport_as_a_stable_code(
         bam,
     )
     run_command(["samtools", "index", bam])
-    with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+    metadata = yleaf_data.manifest()
+    cache = yleaf_data.archive_root(metadata, library)
+    cache.mkdir(parents=True)
+    unfinished = cache / Path(metadata["archives"]["hg_prediction_tables"]["url"]).name
+    unfinished.write_bytes(b"synthetic unfinished download")
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[unfinished])
+    with (
+        scoped_config(config),
+        _serve(tmp_path, [tmp_path], worker_command=worker) as client,
+    ):
         status, job = client.request(
             "POST",
-            "/ops/lineage/y-haplogroup?wait=15",
+            "/ops/lineage/y?wait=15",
             {"input": str(bam), "network": "off", "download": False},
         )
         assert status == 200 and job["status"] == "failed", job
         assert job["error"]["code"] == "public_data_missing"
         assert job["error"]["kind"] == "usage"
+        read_worker_access(trace).assert_disclosed()

@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 from tests.http_server import DownloadHTTPServer, serving
+from tests.test_online_only_approvals import _offline
+from tests.test_online_only_files import _forbid_reads
+from wgsextract_cli.core import execution_context
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import DownloadCancelled
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
@@ -167,7 +171,8 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
 
     server.drop = {}
     server.requests = []
-    assert downloads.download_file(server.url, str(dest))
+    with execution_context.bound(server_job=True):
+        assert downloads.download_file(server.url, str(dest))
     assert dest.read_bytes() == DATA
     # Only what hadn't arrived is asked for again, each byte once.
     missing = {
@@ -177,6 +182,73 @@ def test_a_failed_download_resumes_on_the_next_run(server, tmp_path, monkeypatch
     }
     asked = [i for start, end in server.requests for i in range(start, end)]
     assert sorted(asked) == sorted(missing)
+
+
+def test_download_file_reports_online_only_segment_checkpoint(
+    server, tmp_path, monkeypatch, caplog
+):
+    dest = tmp_path / "big.bin"
+    partial = tmp_path / "big.bin.partial"
+    checkpoint = tmp_path / "big.bin.partial.segments"
+    partial.write_bytes(DATA)
+    state = json.dumps(
+        {
+            "url_sha256": hashlib.sha256(server.url.encode()).hexdigest(),
+            **REVISION.to_json(),
+            "received": {},
+        }
+    )
+    checkpoint.write_text(state, encoding="utf-8")
+    _offline(monkeypatch, checkpoint)
+    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+        attempts = _forbid_reads(patch, {checkpoint})
+        with pytest.raises(
+            OnlineOnlyError, match="Make .*big.bin.partial.segments available"
+        ):
+            downloads.download_file(server.url, str(dest))
+        assert attempts == []
+    assert "Download error" not in caplog.text
+    assert server.requests == []
+    assert not dest.exists()
+    assert checkpoint.read_text(encoding="utf-8") == state
+    assert partial.read_bytes() == DATA
+
+
+def test_2471_resumed_segment_does_not_retry_refused_redirect(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setattr(segmented, "ranged_revision", ranged_revision)
+    monkeypatch.setattr(segmented, "ATTEMPTS", 2)
+    dest = tmp_path / "big.bin"
+    partial = tmp_path / "big.bin.partial"
+    checkpoint = tmp_path / "big.bin.partial.segments"
+    prefix_length = 100
+    partial_data = DATA[:prefix_length].ljust(len(DATA), b"\0")
+    partial.write_bytes(partial_data)
+
+    with serving(DATA) as srv:
+        url = srv.url_for("big.bin")
+        srv.redirects["big.bin"] = url.replace("http://", "ftp://", 1)
+        state = {
+            "url_sha256": hashlib.sha256(url.encode()).hexdigest(),
+            **REVISION.to_json(),
+            "received": {"0": prefix_length},
+        }
+        checkpoint.write_text(json.dumps(state), encoding="utf-8")
+
+        with caplog.at_level(logging.DEBUG):
+            downloaded = downloads.download_file(url, str(dest), use_cache=False)
+
+    assert not downloaded
+    # HEAD was refused, but the saved revision allowed one attempt to resume.
+    assert srv.requests == [
+        ("HEAD", None),
+        ("GET", f"bytes={prefix_length}-{len(DATA) - 1}"),
+    ]
+    assert "Retrying" not in caplog.text
+    assert not dest.exists()
+    assert partial.read_bytes() == partial_data
+    assert json.loads(checkpoint.read_text(encoding="utf-8")) == state
 
 
 def test_a_server_that_ignores_ranges_gets_one_connection(server, tmp_path):
@@ -326,3 +398,57 @@ def test_1210_failed_segment_checkpoint_cannot_resume_sparse_file_as_single(
             srv.url, str(dest), progress_callback=lambda *_: None, use_cache=False
         )
     assert dest.read_bytes() == DATA
+
+
+def _link_partial(partial, outside, kind):
+    try:
+        if kind == "symlink":
+            partial.symlink_to(outside)
+        else:
+            os.link(outside, partial)
+    except OSError:
+        pytest.skip(f"{kind}s are unavailable")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_2364_single_stream_never_writes_through_a_linked_partial(
+    server, tmp_path, tmp_path_factory, kind
+):
+    dest = tmp_path / "big.bin"
+    outside = tmp_path_factory.mktemp("outside") / "external.bin"
+    outside.write_bytes(DATA[:100])
+    partial = tmp_path / "big.bin.partial"
+    _link_partial(partial, outside, kind)
+    # A source record for this URL makes the next run resume the partial.
+    (tmp_path / "big.bin.partial.source").write_text(
+        json.dumps(
+            {
+                "url_sha256": hashlib.sha256(server.url.encode()).hexdigest(),
+                **REVISION.to_json(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    downloaded = downloads.download_file(server.url, str(dest))
+
+    assert outside.read_bytes() == DATA[:100]
+    assert not downloaded and not dest.exists()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hard link"])
+def test_2364_segmented_download_never_writes_through_a_linked_partial(
+    server, tmp_path, tmp_path_factory, kind
+):
+    dest = tmp_path / "big.bin"
+    outside = tmp_path_factory.mktemp("outside") / "external.bin"
+    outside.write_bytes(b"external data")
+    partial = tmp_path / "big.bin.partial"
+    _link_partial(partial, outside, kind)
+    # Unusable segment state: the segmented download starts the partial over.
+    (tmp_path / "big.bin.partial.segments").write_text("{}", encoding="utf-8")
+
+    downloaded = downloads.download_file(server.url, str(dest))
+
+    assert outside.read_bytes() == b"external data"
+    assert not downloaded and not dest.exists()

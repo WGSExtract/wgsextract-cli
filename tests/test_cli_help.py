@@ -38,8 +38,7 @@ JOURNEY = [
     "microarray",
     "lineage",
     "extract",
-    "realign",
-    "align",
+    "reads",
     "vcf",
     "vep",
     "report",
@@ -47,8 +46,18 @@ JOURNEY = [
 
 
 @pytest.fixture(scope="module")
-def root() -> parser.argparse.ArgumentParser:
-    return parser.build_parser()[0]
+def built_parser() -> tuple[
+    parser.argparse.ArgumentParser, parser.argparse.ArgumentParser
+]:
+    from wgsextract_cli.core.config import settings_suspended
+
+    with settings_suspended():
+        return parser.build_parser()
+
+
+@pytest.fixture(scope="module")
+def root(built_parser) -> parser.argparse.ArgumentParser:
+    return built_parser[0]
 
 
 @pytest.fixture(scope="module")
@@ -118,8 +127,8 @@ def test_every_group_and_command_renders_its_help(root):
             assert "%%" not in text, command.prog
 
 
-def test_every_example_parses_to_its_own_command(entries):
-    root, base = parser.build_parser()
+def test_every_example_parses_to_its_own_command(entries, built_parser):
+    root, base = built_parser
     for entry in entries:
         assert entry.help is not None
         for example in entry.help.examples:
@@ -150,7 +159,9 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     out = capsys.readouterr().out
     core = out.split("Start here, in this order:", 1)[1].split("\n\n", 1)[0]
     assert [line.split()[0] for line in core.splitlines() if line] == JOURNEY
-    assert "Advanced: bam, qc," in out and "wgsextract help --all" in out
+    assert (
+        "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
+    )
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
 
@@ -200,8 +211,8 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
-        ["qc", "ancestry", "--help"],
-        ["score", "pgs", "--help"],
+        ["ancestry", "admixture", "--help"],
+        ["health", "pgs", "--help"],
         ["vcf", "impute", "--help"],
     ],
 )
@@ -232,10 +243,10 @@ with contextlib.redirect_stdout(io.StringIO()):
             assert error.code == 0, error.code
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
 implementations = {{
-    "wgsextract_cli.commands.qc.ancestry",
+    "wgsextract_cli.commands.ancestry.admixture",
     "wgsextract_cli.core.ancestry",
     "wgsextract_cli.core.ancestry_reference",
-    "wgsextract_cli.commands.score",
+    "wgsextract_cli.commands.health.pgs",
     "wgsextract_cli.core.pgs",
     "wgsextract_cli.commands.vcf.imputation",
     "wgsextract_cli.server",
@@ -470,18 +481,51 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         + "cpu_threads = 7\n",
         encoding="utf-8",
     )
-    base = [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-    outputs = {}
-    for words in (
+    commands = [
         ["help", "--all"],
         ["help", "--all", "--json"],
         ["help", "--all", "--json", "--full"],
         ["help", "vcf", "--json"],
-    ):
-        result = subprocess.run(
-            [*base, *words], capture_output=True, encoding="utf-8", check=True
-        )  # fmt: skip
-        outputs[" ".join(words)] = result.stdout
+    ]
+    probe = (
+        "import json, os, sys, tempfile\n"
+        "from pathlib import Path\n"
+        "from wgsextract_cli.main import main\n"
+        "config = sys.argv[1]\n"
+        "commands = json.loads(sys.argv[2])\n"
+        "outputs = {}\n"
+        "with tempfile.TemporaryDirectory() as tmp:\n"
+        "    out_path = Path(tmp) / 'stdout.txt'\n"
+        "    for words in commands:\n"
+        "        sys.stdout.flush()\n"
+        "        saved_out = os.dup(1)\n"
+        "        try:\n"
+        "            with out_path.open('wb') as out_f:\n"
+        "                try:\n"
+        "                    os.dup2(out_f.fileno(), 1)\n"
+        "                    main(['--config', config, *words])\n"
+        "                finally:\n"
+        "                    sys.stdout.flush()\n"
+        "                    os.dup2(saved_out, 1)\n"
+        "        finally:\n"
+        "            os.close(saved_out)\n"
+        "        outputs[' '.join(words)] = out_path.read_text(\n"
+        "            encoding='utf-8', errors='replace'\n"
+        "        )\n"
+        "sys.stdout.write(json.dumps(outputs))\n"
+        "sys.stdout.flush()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe, str(config), json.dumps(commands)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    assert result.stdout.startswith("{") and result.stdout.endswith("}"), (
+        f"Unexpected output on batch subprocess stdout: {result.stdout!r}"
+    )
+    outputs = json.loads(result.stdout)
     for words, out in outputs.items():
         assert private not in out, words
     doc = json.loads(outputs["help --all --json"])
@@ -494,7 +538,9 @@ def test_first_sentence_keeps_abbreviations():
     assert cli_help.first_sentence(text) == "Download maps (e.g. GENCODE) for genes."
 
 
-def test_journey_steps_and_deprecation_replacements_are_runnable_commands():
+def test_journey_steps_and_deprecation_replacements_are_runnable_commands(
+    built_parser,
+):
     # #352: the "start from what you have" paths and the deprecation notices
     # must name commands a user can actually run.
     for words in [
@@ -503,7 +549,7 @@ def test_journey_steps_and_deprecation_replacements_are_runnable_commands():
     ]:
         flags = [w for w in words if w.startswith("-")]
         path = " ".join(w for w in words if not w.startswith("-"))
-        args = _parse(words)
+        args = parser.parse_args(*built_parser, words)[0]
         assert args._command == path and callable(args.func), words
         assert all(f.lstrip("-").replace("-", "_") in vars(args) for f in flags)
 
@@ -581,7 +627,7 @@ def test_1247_ref_library_list_reports_downloaded_gnomad_table(tmp_path, capsys)
 
 
 def _parse(words: list[str]):
-    return parser.parse_args(*parser.build_parser(), words)[0]
+    return parser.parse_args(*parser.build_parser(lazy=True), words)[0]
 
 
 def test_default_help_leaves_out_advanced_options_that_help_all_shows(capsys):
@@ -607,7 +653,9 @@ def test_advanced_options_name_real_options(root):
     assert set(COMMON_ADVANCED) <= found
 
 
-def test_help_topics_are_listed_readable_and_their_examples_parse(capsys, root):
+def test_help_topics_are_listed_readable_and_their_examples_parse(
+    capsys, root, built_parser
+):
     assert not (
         {"topics", *HELP_TOPICS} & {n for n, _, _ in cli_help._subcommands(root)}
     )
@@ -615,7 +663,7 @@ def test_help_topics_are_listed_readable_and_their_examples_parse(capsys, root):
         assert all(len(line) <= 80 for line in topic.body.splitlines()), name
         for line in topic.body.splitlines():
             if line.startswith("  wgsextract "):
-                _parse(shlex.split(line)[1:])
+                parser.parse_args(*built_parser, shlex.split(line)[1:])
 
     main(["help", "topics"])
     listing = capsys.readouterr().out
@@ -639,7 +687,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
     main(["help", "--all", "--json", "--full"])
     doc = json.loads(capsys.readouterr().out)
     typed = {c["path"]: c for c in doc["commands"] if "input_schema" in c}
-    assert {"microarray", "vcf snp", "lineage y-haplogroup"} <= set(typed)
+    assert {"microarray", "vcf snp", "lineage y"} <= set(typed)
     kinds = {"integer": "integer", "number": "number", "boolean": "flag"}
     for path, command in typed.items():
         known = cli_help.resolve_command(root, path.split())._option_string_actions
@@ -667,7 +715,9 @@ def _value(option: dict) -> str:
     return {"integer": "1", "number": "1.5"}.get(option["type"], "sample.cram")
 
 
-def test_an_agent_can_go_from_help_json_to_valid_invocations(capsys):
+def test_an_agent_can_go_from_help_json_to_valid_invocations(
+    capsys, built_parser, monkeypatch
+):
     """Compact index -> per-command schema -> a valid invocation, for every
     command, without needing the full dump."""
     main(["help", "--all", "--json"])
@@ -684,18 +734,29 @@ def test_an_agent_can_go_from_help_json_to_valid_invocations(capsys):
     schema = chip_details["input_schema"]
     flag = schema["properties"]["input"]["x-cli-flag"]
     formats = next(o for o in chip_details["options"] if o["dest"] == "formats")
-    args = _parse(
-        ["microarray", flag, "sample.cram", formats["flags"][0], "23andme_v5"]
-    )
+    root, base = built_parser
+    args = parser.parse_args(
+        root,
+        base,
+        ["microarray", flag, "sample.cram", formats["flags"][0], "23andme_v5"],
+    )[0]
     assert (args._command, args.input, args.formats) == (
         "microarray",
         "sample.cram",
         "23andme_v5",
     )
 
-    root, base = parser.build_parser()
+    monkeypatch.setattr(parser, "build_parser", lambda *, lazy=False: (root, base))
     for entry in doc["commands"]:
-        main(["help", *entry["path"].split(), "--json"])
+        cli_help.run_help(
+            parser.argparse.Namespace(
+                topic=entry["path"].split(),
+                json=True,
+                all_commands=False,
+                full=False,
+            ),
+            root,
+        )
         details = json.loads(capsys.readouterr().out)
         command = next(c for c in details["commands"] if c["path"] == entry["path"])
         known_flags = {f for o in command["options"] for f in o.get("flags", [])}
@@ -728,7 +789,7 @@ def test_help_stays_token_efficient(capsys, record_property):
     pieces = re.findall(r"[^\W\d_]+|\d{1,3}|_|[^\w\s]", output)
     estimated_tokens = sum((len(piece) + 3) // 4 for piece in pieces)
     record_property("help_index_estimated_tokens", estimated_tokens)
-    assert estimated_tokens <= 20_600
+    assert estimated_tokens <= 20_800
     main(["help", "--all", "--json", "--full"])
     output = capsys.readouterr().out
     record_property("help_total_characters", len(output))
@@ -743,13 +804,15 @@ def test_help_stays_token_efficient(capsys, record_property):
     assert sum(sizes.values()) / len(sizes) <= 3_000, sizes
 
 
-def test_next_step_hints_parse_to_commands():
+def test_next_step_hints_parse_to_commands(built_parser):
     values = {"source": "--input s.cram", "bam": "s.bam", "vcf": "s.vcf.gz"}
     for path, templates in NEXT_STEPS.items():
         assert path in COMMAND_HELP, path
         for template in templates:
             words = shlex.split(template.format(**values))
-            assert _parse(words[1:])._command != path, template
+            assert parser.parse_args(*built_parser, words[1:])[0]._command != path, (
+                template
+            )
 
 
 def _finished(command: str, *outputs: tuple[str, str]) -> CommandResult:
@@ -795,7 +858,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
 def test_next_step_hints_skip_what_the_run_cannot_fill():
     args = parser.argparse.Namespace(input=None, genome="family/joe")
-    assert hints.next_steps("realign", args, []) == []
+    assert hints.next_steps("reads realign", args, []) == []
     assert hints.next_steps("microarray", args, [])[0].endswith("--genome family/joe")
 
 

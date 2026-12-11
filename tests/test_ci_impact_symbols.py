@@ -5,6 +5,8 @@ import pytest
 from scripts.ci_impact_scopes import changed_scopes, module_scopes, shadow_candidates
 from scripts.ci_impact_symbols import symbol_delta
 
+CI_POLICY = True
+
 
 def test_eager_import_reordering_only_needs_import_smoke_and_contracts() -> None:
     old = b"import os\nfrom pathlib import Path\n\ndef resolve():\n    return Path.cwd()\n"

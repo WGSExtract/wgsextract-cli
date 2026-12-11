@@ -8,23 +8,26 @@ from pathlib import Path
 
 import pytest
 
+from tests.acmg_test_helpers import put_fastvep_on_path
 from tests.htslib_helpers import needs_htslib
 from tests.test_ref_acmg_data import (
     FIXTURES,
     _acmg,
     _acmg_run,
     _bgzf,
+    _build_library_template,
     _input,
     _manifest,
     _params,
     _sa,
+    _seed_library,
     _write,
     needs_fastvep,
 )
 from tests.test_ref_acmg_data import library as library
 from tests.test_ref_acmg_data import publishers as publishers
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfAcmgParams
+from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.core import acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -32,18 +35,35 @@ from wgsextract_cli.core.utils import run_command
 pytestmark = needs_htslib
 
 
+@pytest.fixture(autouse=True)
+def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    put_fastvep_on_path(monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _per_run_template(tmp_path_factory: pytest.TempPathFactory):
+    return _build_library_template(
+        tmp_path_factory.mktemp("acmg-site-per-run"), site_data="per-run"
+    )
+
+
+@pytest.fixture
+def per_run_library(publishers, library, _per_run_template):
+    _seed_library(_per_run_template, library, publishers)
+    return library
+
+
 @needs_fastvep
 @pytest.mark.parametrize("mode", [None, "auto", "library"])
 def test_629_default_and_auto_are_offline_without_site_databases(
-    publishers, library, tmp_path, mode
+    publishers, per_run_library, tmp_path, mode
 ):
-    lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="per-run"))
+    lib, _ = per_run_library
     vcf = _input(tmp_path)
     before = len(publishers.requests)
     extra = {"site_data": mode} if mode else {}
-    result = api.vcf.acmg(
-        VcfAcmgParams(
+    result = api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",
@@ -60,11 +80,10 @@ def test_629_default_and_auto_are_offline_without_site_databases(
 
 @needs_fastvep
 def test_629_missing_library_source_refuses_before_remote_reads(
-    publishers, library, tmp_path
+    publishers, per_run_library, tmp_path
 ):
-    lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="per-run"))
-    for path in _sa(library).glob("revel*"):
+    lib, _ = per_run_library
+    for path in _sa(per_run_library).glob("revel*"):
         path.unlink()
     before = len(publishers.requests)
     result = _acmg_run(lib, _input(tmp_path), tmp_path / "out", "per-run")
@@ -88,10 +107,9 @@ def test_629_manifest_update_never_follows_predictable_partial_symlink(tmp_path)
 
 @needs_fastvep
 def test_629_normalization_skips_contigs_missing_from_reference(
-    publishers, library, tmp_path
+    publishers, per_run_library, tmp_path
 ):
-    lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="per-run"))
+    lib, _ = per_run_library
     vcf = _input(tmp_path)
     plain = gzip.decompress(vcf.read_bytes()).decode()
     plain = (
@@ -110,18 +128,17 @@ def test_629_normalization_skips_contigs_missing_from_reference(
 
 @needs_fastvep
 def test_629_shared_cache_is_readable_without_timestamp_permission(
-    publishers, library, tmp_path, monkeypatch
+    publishers, per_run_library, tmp_path, monkeypatch
 ):
     import os
 
-    lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="per-run"))
+    lib, _ = per_run_library
     vcf = _input(tmp_path)
     assert _acmg_run(lib, vcf, tmp_path / "first", "per-run").exit_code == 0
     original = os.utime
 
     def deny_cache_touch(path, *args, **kwargs):
-        if Path(path).parent == _sa(library) / "sites":
+        if Path(path).parent == _sa(per_run_library) / "sites":
             raise PermissionError("cache entry belongs to another user")
         return original(path, *args, **kwargs)
 
@@ -137,11 +154,10 @@ def test_629_shared_cache_is_readable_without_timestamp_permission(
 
 @needs_fastvep
 def test_629_custom_spliceai_is_preserved_and_missing_source_never_substituted(
-    publishers, library, tmp_path
+    publishers, per_run_library, tmp_path
 ):
-    lib, spliceai = library
-    api.ref.acmg_data(_params(library, site_data="per-run"))
-    assert _manifest(library)["spliceai_file"] == str(spliceai.resolve())
+    lib, spliceai = per_run_library
+    assert _manifest(per_run_library)["spliceai_file"] == str(spliceai.resolve())
     vcf = _input(tmp_path)
     result = _acmg_run(lib, vcf, tmp_path / "first", "per-run")
     assert result.exit_code == 0, result.error
@@ -190,17 +206,17 @@ def test_1507_dense_and_sparse_local_sites_build_the_same_spliceai_database(
 
 @needs_fastvep
 def test_629_spliceai_coverage_cannot_be_satisfied_by_another_chromosome(
-    publishers, library, tmp_path
+    publishers, per_run_library, tmp_path
 ):
-    lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="library"))
+    lib, _ = per_run_library
+    api.ref.acmg_data(_params(per_run_library, site_data="library"))
     spliceai = _write(
         tmp_path / "chr2.vcf",
         (FIXTURES / "spliceai.vcf")
         .read_text(encoding="utf-8")
         .replace("\n1\t", "\n2\t"),
     )
-    for path in _sa(library).glob("spliceai*"):
+    for path in _sa(per_run_library).glob("spliceai*"):
         path.unlink()
     run_command(
         [
@@ -211,7 +227,7 @@ def test_629_spliceai_coverage_cannot_be_satisfied_by_another_chromosome(
             "-i",
             str(spliceai),
             "-o",
-            str(_sa(library) / "spliceai_chr2"),
+            str(_sa(per_run_library) / "spliceai_chr2"),
             "--assembly",
             "GRCh38",
             "--no-progress",

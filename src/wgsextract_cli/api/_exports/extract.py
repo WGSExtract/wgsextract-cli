@@ -2,13 +2,13 @@
 
 from .. import extract as extract
 from ..extract import (
-    BamSubsetParams as BamSubsetParams,
-)
-from ..extract import (
     CustomParams as CustomParams,
 )
 from ..extract import (
     ExtractRegionParams as ExtractRegionParams,
+)
+from ..extract import (
+    HirisPlexParams as HirisPlexParams,
 )
 from ..extract import (
     MitoFastaParams as MitoFastaParams,

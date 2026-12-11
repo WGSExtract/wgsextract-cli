@@ -12,6 +12,7 @@
   let {
     label,
     buttonText,
+    showButton = true,
     mode,
     disabled,
     reference = false,
@@ -24,9 +25,10 @@
     disabled: boolean;
     reference?: boolean;
     buttonText?: string;
+    showButton?: boolean;
     formats: readonly string[];
     matchesPath?: (path: string) => boolean;
-    choose: (path: string) => void;
+    choose: (path: string, output?: { folder: Location; filename: string }) => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let active: AbortController | undefined;
@@ -38,7 +40,7 @@
   let error = $state("");
   let name = $state("");
   let openCount = $state(0);
-  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW"];
+  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW", "DFASTA"];
   const browseFiles = $derived(
     !reference && (mode === "file" || mode === "file-or-folder")
       ? formats.filter((format) => browseKinds.includes(format))
@@ -75,7 +77,7 @@
     listing = undefined;
     const target: Location | undefined = next.at(-1);
     try {
-      listing = await browsePicker(target, request.signal);
+      listing = await browsePicker(target, request.signal, mode === "output");
     } catch (e) {
       if (!request.signal.aborted)
         error =
@@ -106,10 +108,10 @@
     else void load(trail);
   }
 
-  function open() {
+  export function open(filename = "") {
     openCount += 1;
     trail = [];
-    name = "";
+    name = filename;
     dialog.showModal();
     changePanel(reference ? "references" : "browse");
   }
@@ -131,15 +133,22 @@
 
   function useFilename(folder: string) {
     const separator = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
-    select(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`);
+    const location = trail.at(-1);
+    if (!location) return;
+    const { root, path } = location;
+    choose(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`, {
+      folder: { root, path },
+      filename: name,
+    });
+    dialog.close();
   }
 </script>
 
-{#if !remote()}<button
+{#if showButton && !remote()}<button
     type="button"
     class="ui-button"
     {disabled}
-    onclick={open}
+    onclick={() => open()}
     aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
   >
     <FolderOpen size={16} aria-hidden="true" />{buttonText ??
@@ -176,7 +185,7 @@
     <div class="location">
       {#if trail.length}
         <button type="button" class="ui-button parent" data-size="small" onclick={() => load(trail.slice(0, -1))}>
-          <ArrowLeft size={15} aria-hidden="true" />
+          <ArrowLeft size={16} aria-hidden="true" />
           {message("next.ui.tools.pathPicker.up")}
         </button>
         <span>{trail.map(({ name }) => name).join(" / ")}</span>
@@ -201,7 +210,7 @@
       </ul>
     {:else}<p>
         {message("next.ui.tools.pathPicker.no-local-references-were-reported-browse")}
-        <a href="#references/genomes" onclick={() => dialog.close()}>
+        <a href="/next/references/genomes" onclick={() => dialog.close()}>
           {message("next.ui.tools.pathPicker.reference-data")}
         </a>.
       </p>{/if}

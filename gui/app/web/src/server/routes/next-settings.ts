@@ -1,14 +1,17 @@
+import type { IncomingMessage } from "node:http";
 import { statfs } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
+import { readAllowRemovals } from "../allow-removals.js";
 import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
-import { withJobServerRestart } from "../job-admission-gate.js";
+import { waitForJobResultReaders, withJobServerRestart } from "../job-admission-gate.js";
 import { hasActiveJobs, jobServerVersion } from "../job-server-client.js";
-import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
+import type { RemoteSessionSummary } from "../remote-access.js";
+import { isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
@@ -23,6 +26,7 @@ import { captureBundleSnapshot, preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { nextToolInventory } from "./next-setup.js";
+import { isRemoteAccessSuppressed } from "./remote-access.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const retentionSettings = [
@@ -54,7 +58,10 @@ function desktopValues(values: Readonly<Record<string, unknown>>, roots: Workspa
     }));
 }
 
-export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
+export function nextSettingsRoutes(
+    context: RequestHandlerContext,
+    getRemoteSession?: (request: IncomingMessage) => RemoteSessionSummary | undefined,
+): PostRoutes {
     const rootsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
     const rootsRestartFailed = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
     const removalsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
@@ -74,6 +81,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
 
     function folderPermissions(
         roots: string[],
+        allowRemovals: unknown,
         server: NonNullable<RequestHandlerContext["jobServer"]>,
         bundleRoot = context.bundleRoot,
         restartFailed = false,
@@ -83,6 +91,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             allowedRoots: roots,
             allowedRootLabels: roots.map((root) => nextLocalPath(displayWorkspacePath(root, paths))),
             rootsRestartRequired: rootsNeedingRestart.has(server),
+            removalsRestartRequired: removalsRestartRequired(allowRemovals, server),
             ...(restartFailed ? { rootsRestartFailed: true } : {}),
         };
     }
@@ -97,6 +106,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
     async function applyAllowedRoots(
         server: NonNullable<RequestHandlerContext["jobServer"]>,
         captured: ReturnType<typeof captureBundleSnapshot>,
+        target: string,
     ): Promise<"applied" | "deferred" | "failed"> {
         const isCurrent = () =>
             context.jobServer === server &&
@@ -148,6 +158,11 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
+            // A job that just finished may still have a caller reading its result from this server.
+            if (!await waitForJobResultReaders(server, active)) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
             if (!isCurrent()) {
                 rootsNeedingRestart.add(server);
                 return "deferred";
@@ -160,14 +175,26 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
+            const keepPendingRemovals = async () => {
+                if ((active.destructiveAllowed === true) !== (await readAllowRemovals(target))) {
+                    removalsNeedingRestart.add(server);
+                }
+            };
+            await keepPendingRemovals();
+            if (!isCurrent() || (server.activeAddress() !== active && server.activeAddress())) {
+                rootsNeedingRestart.add(server);
+                return "deferred";
+            }
             try {
                 await server.stop(active);
             } catch {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 rootsRestartFailed.add(server);
                 return "failed";
             }
             if (!isCurrent()) {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 return "deferred";
             }
@@ -175,6 +202,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 ? await server.address().catch(() => undefined)
                 : undefined;
             if (!replacement) {
+                await keepPendingRemovals();
                 rootsNeedingRestart.add(server);
                 rootsRestartFailed.add(server);
                 return "failed";
@@ -243,6 +271,39 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         "/api/next/settings": withSettingsReady(jsonRoute(context, async (_body, request) => {
             const captured = captureBundleSnapshot(context);
             captured.assertCurrent();
+            const remoteSession = getRemoteSession?.(request);
+            if (remoteSession) {
+                const labels = (await captured.localizedBundleLoader.load(
+                    context.defaultLocale, preferredLocales(request.headers["accept-language"]),
+                )).labels;
+                const cliVersion = await localCliVersion(captured);
+                captured.assertCurrent();
+                if (isRemoteAccessSuppressed(context)) {
+                    throw remoteAccessSuppressedError();
+                }
+                return {
+                    path: "",
+                    target: "",
+                    values: { keep_awake: false },
+                    workspace: "",
+                    bundleWorkspace: "",
+                    workingCopyLabels: labels?.workingCopyStrings,
+                    appVersion: nonEmptyVersion(context.appVersion),
+                    ...(context.appVersionDev ? { appVersionDev: true } : {}),
+                    bundleVersion: nonEmptyVersion(captured.manifest.version),
+                    cliVersion,
+                    hostName: hostname(),
+                    remote: true,
+                    remoteSession,
+                    ui: "next" as const,
+                    network: {
+                        consent: "deferred" as const,
+                        mode: "off" as const,
+                        detectedCost: "unknown" as const,
+                        allowUpdateChecks: false,
+                    },
+                };
+            }
             const control = settingsControl(captured.manifest);
             const state = await loadBundleState(captured.bundleRoot);
             const configFilePath = configPath(control, state.configFilePaths[control.id], captured.bundleRoot);
@@ -259,8 +320,12 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 context.defaultLocale, preferredLocales(request.headers["accept-language"]),
             )).labels;
             const permissions = captured.jobServer && usesWorkspaceConfig(configFilePath, captured.bundleRoot) ? {
-                ...folderPermissions(await readAllowedRoots(target), captured.jobServer, captured.bundleRoot),
-                removalsRestartRequired: removalsRestartRequired(config.values.allow_removals, captured.jobServer),
+                ...folderPermissions(
+                    await readAllowedRoots(target),
+                    config.values.allow_removals,
+                    captured.jobServer,
+                    captured.bundleRoot,
+                ),
                 jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
             } : {};
             const ui = await savedAppUI();
@@ -292,14 +357,15 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 remote: !isLocalDesktopRequest(request),
                 ui,
                 colorTheme: state.colorTheme,
+                useNamesInLinks: state.useNamesInLinks,
+                healthTasksAcknowledged: state.healthTasksAcknowledged,
                 dismissedJobIDs: state.dismissedJobIDs,
                 network,
             };
         })),
         "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body, request) => {
+            requireLocalDesktopRequest(request);
             const values = requestObject(body.values, "values");
-            if (["output_directory", "mygenomes_library", "reference_library", "reference_genome_library", "allow_removals"]
-                .some((key) => Object.hasOwn(values, key))) requireLocalDesktopRequest(request);
             const { path, target, captured, check } = await checkedTarget(body);
             const nextControl = controlFor(path, captured.manifest, captured.bundleRoot, captured.jobServer);
             const expected = body.expected === undefined ? undefined : requestObject(body.expected, "expected");
@@ -354,12 +420,12 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (body.action === "apply") {
                 const roots = await readAllowedRoots(target);
                 captured.assertCurrent();
-                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
-                return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
+                const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
+                return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
             }
-            const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
-            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured) : "applied";
-            return folderPermissions(roots, server, captured.bundleRoot, outcome === "failed");
+            const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, body.confirmedCanonicalPath, check);
+            const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
+            return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();

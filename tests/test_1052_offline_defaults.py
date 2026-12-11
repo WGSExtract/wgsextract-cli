@@ -18,6 +18,7 @@ from tests.htslib_helpers import (
     sam_to_bam,
     write_fasta,
 )
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import __file__ as cli_package_file
 from wgsextract_cli import api
 from wgsextract_cli.core.config import settings
@@ -26,6 +27,11 @@ from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _reuse_tool_versions(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_tool_version_cache(monkeypatch)
 
 
 @pytest.fixture
@@ -345,8 +351,8 @@ def test_1052_missing_ancestry_names_data_and_confirmation_without_connecting(
         "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
         encoding="utf-8",
     )
-    result = api.qc.ancestry(
-        api.QcAncestryParams(
+    result = api.ancestry.admixture(
+        api.AncestryAdmixtureParams(
             input=sample,
             ref=tmp_path / "library",
             download=False if configured else None,
@@ -367,16 +373,16 @@ def test_1052_missing_y_tables_and_pgs_weights_do_not_connect(
 ):
     settings["reference_library"] = str(tmp_path / "library")
     sample = Path(__file__).parent / "fixtures/pgs/sample.vcf"
-    y = api.lineage.y_haplogroup(
-        api.YHaplogroupParams(
+    y = api.lineage.y(
+        api.LineageYParams(
             input=sample, build="hg38", outdir=tmp_path / "y", no_ref_inference=True
         ),
         check=False,
     )
     assert y.exit_code == 2, y.error
     assert y.error and "Yleaf" in y.error.message and "--download" in y.error.message
-    pgs = api.score.pgs(
-        api.ScorePgsParams(
+    pgs = api.health.pgs(
+        api.HealthPgsParams(
             input=sample, build="GRCh38", pgs_id="PGS999999", outdir=tmp_path / "pgs"
         ),
         check=False,
@@ -390,7 +396,7 @@ def test_1052_missing_y_tables_and_pgs_weights_do_not_connect(
 def test_1052_read_only_mcp_refuses_download_permission(tmp_path):
     with pytest.raises(RequestError) as error:
         params_from_json(
-            find("qc/ancestry"),
+            find("ancestry/admixture"),
             {"input": str(tmp_path / "fake.vcf"), "download": True},
             read_only=True,
         )

@@ -7,17 +7,19 @@
     Database,
     Eye,
     LibraryBig,
+    ListTodo,
+    LogOut,
+    Package,
     Plus,
     Settings,
     SlidersHorizontal,
     Smartphone,
-    Terminal,
-    Wrench,
   } from "@lucide/svelte";
+  import Avatar from "./components/Avatar.svelte";
   import WgseIcon from "./icons/WgseIcon.svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
-  import { initials, type Person } from "./library.ts";
+  import type { Person } from "./library.ts";
   import logo from "./logo.svg";
   import { formatNumber, message } from "./locale.ts";
   import { text } from "./strings.ts";
@@ -26,7 +28,10 @@
   import type { ReferenceSection } from "./references/routes.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
+  import { currentPath } from "./router.ts";
   import { desktopToken, saveUIPreference } from "./settings/api.ts";
+  import type { RemoteSignOutControl } from "./settings/remote-access-api.ts";
+  import { signInText } from "./settings/remote-access-strings.ts";
   import { settingsText } from "./settings/strings.ts";
 
   let {
@@ -35,7 +40,7 @@
     selection,
     settings,
     referenceSection,
-    tools,
+    tasks,
     programTools,
     jobsRoute,
     activeJobs,
@@ -50,13 +55,15 @@
     updateVersion,
     showAbout,
     compact = false,
+    remote = false,
+    remoteSignOut,
   }: {
     people: Person[];
     route: string;
     selection: string | null;
     settings: boolean;
     referenceSection: ReferenceSection | null;
-    tools: boolean;
+    tasks: boolean;
     programTools: boolean;
     jobsRoute: boolean;
     activeJobs: number;
@@ -71,6 +78,8 @@
     updateVersion?: string;
     showAbout: () => void;
     compact?: boolean;
+    remote?: boolean;
+    remoteSignOut?: RemoteSignOutControl;
   } = $props();
 
   const canSwitchUI = Boolean(desktopToken());
@@ -100,7 +109,7 @@
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
-      event.currentTarget.hash !== location.hash
+      `${event.currentTarget.pathname}${event.currentTarget.search}` !== currentPath()
     )
       return;
     event.preventDefault();
@@ -116,11 +125,11 @@
     {@const attention = work?.status === "failed" || work?.status === "interrupted" || person.files.some(fileIssue)}
     <a
       class="nav person-nav"
-      href={personHref(person.id)}
+      href={personHref(person)}
       aria-current={selection === person.id ? "page" : undefined}
       onclick={reopen}
     >
-      <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+      <Avatar {person} />
       <span class="rail-person">
         {person.name}{#if person.relationship}<small>
             {` ${person.relationship}`}
@@ -147,7 +156,7 @@
 
 {#snippet liveWork()}
   {#if batchProgress}
-    <a class="batch-live" href="#library">
+    <a class="batch-live" href="/next/">
       <strong>{batchProgress.label}</strong>
       <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
     </a>
@@ -155,62 +164,99 @@
 {/snippet}
 
 <nav class="sidebar" aria-label={text.title}>
-  <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
-  <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}>
-    <LibraryBig size={17} aria-hidden="true" />{text.library}
+  <a class="brand" href="/next/"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
+  <a class="nav" href="/next/" aria-current={route === "" || route.startsWith("?") ? "page" : undefined}>
+    <LibraryBig size={18} aria-hidden="true" />{text.library}
   </a>
   {#if !compact}{@render personLinks()}{/if}
-  {#if canAdd}<a class="nav" href="#add" aria-current={route.startsWith("add") ? "page" : undefined}>
-      <Plus size={17} aria-hidden="true" />{text.add}
+  {#if canAdd}<a class="nav" href="/next/add" aria-current={route.startsWith("add") ? "page" : undefined}>
+      <Plus size={18} aria-hidden="true" />{text.add}
     </a>{/if}
   <div class="rail-label">{text.onComputer}</div>
-  <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
-    <Terminal size={17} aria-hidden="true" />{text.jobs}
-    {#if activeJobs > 0}
-      <span class="job-count" aria-hidden="true">{formatNumber(activeJobs)}</span>
-      <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
-    {/if}
-    {#if attentionJobs > 0}
-      <span class="job-count attention-count" aria-hidden="true">{formatNumber(attentionJobs)}</span>
-      <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
+  <a class="nav" href="/next/jobs" aria-current={jobsRoute ? "page" : undefined}>
+    <ListTodo size={18} aria-hidden="true" />{text.jobs}
+    {#if activeJobs > 0 || attentionJobs > 0}
+      <span class="job-indicators" aria-hidden="true">
+        {#if activeJobs > 0}
+          <span class="job-count" title={jobsText.countInRail(activeJobs)}>{formatNumber(activeJobs)}</span>
+        {/if}
+        {#if attentionJobs > 0}
+          <span
+            class="pip rail-pip"
+            data-status="needs_fix"
+            title={message("next.intake.attentionCount", { count: attentionJobs })}
+          ></span>
+        {/if}
+      </span>
+      {#if activeJobs > 0}
+        <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
+      {/if}
+      {#if attentionJobs > 0}
+        <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
+      {/if}
     {/if}
   </a>
   {#if compact}{@render liveWork()}{/if}
-  <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
-    <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
-  </a>
-  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
-    <Eye size={17} aria-hidden="true" />{accessText.viewer.title}
-  </a>
-  <a class="nav" href="#references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
-    <WgseIcon name="reference-genome" size={17} aria-hidden="true" />{text.referenceGenomes}
-  </a>
-  <a
-    class="nav"
-    href="#references/data"
-    aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
-  >
-    <Database size={17} aria-hidden="true" />{text.references}
-  </a>
-  <a class="nav" href="#tools/programs" aria-current={programTools ? "page" : undefined}>
-    <Wrench size={17} aria-hidden="true" />{text.programTools}
-  </a>
+  {#if !remote}
+    <a class="nav" href="/next/tasks" aria-current={tasks ? "page" : undefined}>
+      <SlidersHorizontal size={18} aria-hidden="true" />{text.allTools}
+    </a>
+    <a class="nav" href="/next/viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}>
+      <Eye size={18} aria-hidden="true" />{accessText.viewer.title}
+    </a>
+    <a class="nav" href="/next/references/genomes" aria-current={referenceSection === "genomes" ? "page" : undefined}>
+      <WgseIcon name="reference-genome" size={18} aria-hidden="true" />{text.referenceGenomes}
+    </a>
+    <a
+      class="nav"
+      href="/next/references/data"
+      aria-current={referenceSection === "data" || referenceSection === "examples" ? "page" : undefined}
+    >
+      <Database size={18} aria-hidden="true" />{text.references}
+    </a>
+    <a class="nav" href="/next/programs" aria-current={programTools ? "page" : undefined}>
+      <Package size={18} aria-hidden="true" />{text.programTools}
+    </a>
+  {/if}
   <div class="rail-bottom">
     {#if !compact}{@render liveWork()}{/if}
     {#if updateVersion}
       <button type="button" class="nav rail-update" aria-haspopup="dialog" onclick={showAbout}>
-        <CircleArrowUp size={17} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
+        <CircleArrowUp size={18} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
       </button>
     {/if}
-    <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}>
-      <BookOpen size={17} aria-hidden="true" />{text.learn}
+    <a class="nav" href="/next/learn" aria-current={learn ? "page" : undefined}>
+      <BookOpen size={18} aria-hidden="true" />{text.learn}
     </a>
-    <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}>
-      <Smartphone size={17} aria-hidden="true" />{accessText.phone.title}
+    {#if !remote}
+      <a class="nav" href="/next/phone" aria-current={access === "phone" ? "page" : undefined}>
+        <Smartphone size={18} aria-hidden="true" />{accessText.phone.title}
+      </a>
+    {/if}
+    <a class="nav" href="/next/settings" aria-current={settings ? "page" : undefined}>
+      <Settings size={18} aria-hidden="true" />{text.settings}
     </a>
-    <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
-      <Settings size={17} aria-hidden="true" />{text.settings}
-    </a>
+    {#if remoteSignOut}
+      <button
+        type="button"
+        class="nav rail-button"
+        disabled={remoteSignOut.busy}
+        onclick={() => remoteSignOut.signOut(false)}
+      >
+        <LogOut size={18} aria-hidden="true" />{signInText.signOut}
+      </button>
+      {#if remoteSignOut.error}
+        <p class="rail-switch-error" role="alert">{signInText.signOutFailed}</p>
+        <button
+          type="button"
+          class="nav rail-button"
+          disabled={remoteSignOut.busy}
+          onclick={() => remoteSignOut.signOut(false)}
+        >
+          {text.retry}
+        </button>
+      {/if}
+    {/if}
     {#if canSwitchUI}
       <button
         type="button"
@@ -219,7 +265,7 @@
         disabled={switching || $localWorkBusy}
         onclick={switchUI}
       >
-        <ArrowRightLeft size={17} aria-hidden="true" />{message("next.shell.switchClassic")}
+        <ArrowRightLeft size={18} aria-hidden="true" />{message("next.shell.switchClassic")}
       </button>
       {#if $localWorkBusy}
         <p class="rail-switch-error" role="status">{message("app.next.switchBusy")}</p>
@@ -259,14 +305,6 @@
     margin: 4px 8px;
     font-size: 13px;
     overflow-wrap: anywhere;
-  }
-  .attention-count {
-    background: var(--v2-side-hover);
-    color: var(--v2-side-strong);
-    margin-inline-start: 0;
-  }
-  .nav > .attention-count:first-of-type {
-    margin-inline-start: auto;
   }
   .batch-live {
     display: grid;

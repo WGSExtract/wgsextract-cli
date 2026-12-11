@@ -204,12 +204,12 @@ export const settingsText = {
     return message("next.settings.readToolLicense");
   },
   get coreRuntime() {
-    return label("coreRuntime", "Desktop runtime and core tools");
+    return label("coreRuntime", "Bundled programs");
   },
   get setupDownload() {
     return label(
       "setupDownload",
-      "Setup may download Pixi and the locked CLI and starter reference data from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
+      "Setup may download Pixi, WGS Extract’s bundled programs and starter reference files from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
     );
   },
   get setupAppleDownload() {
@@ -221,6 +221,9 @@ export const settingsText = {
   get setupSteps() {
     return label("setupSteps", "Installation steps");
   },
+  get setupStepFallback() {
+    return label("setupStepFallback", "Setup step");
+  },
   setupStepStatus: (status: string) =>
     status === "ok"
       ? label("stepOk", "Complete")
@@ -228,7 +231,7 @@ export const settingsText = {
         ? label("stepWarning", "Warning")
         : label("stepFailed", "Failed"),
   get setupPlanError() {
-    return label("setupPlanError", "Couldn’t read the desktop setup steps.");
+    return label("setupPlanError", "Couldn’t read the setup steps.");
   },
   get runSetup() {
     return label("runSetup", "Run Setup");
@@ -240,7 +243,7 @@ export const settingsText = {
     return label("cancelSetup", "Cancel Setup");
   },
   get setupCancelled() {
-    return label("setupCancelled", "Setup cancelled. Check installed tools before continuing.");
+    return label("setupCancelled", "Setup cancelled. Check installed programs before continuing.");
   },
   get setupDone() {
     return label("setupDone", "Setup complete.");
@@ -273,13 +276,13 @@ export const settingsText = {
   toolDownload: (target: string, source: string) =>
     label("toolDownload", "Downloads %{target} from %{source}. No genome files are sent.", { target, source }),
   get toolFinished() {
-    return label("toolFinished", "Tool changes complete. Check the inventory below.");
+    return label("toolFinished", "Program changes complete. Check the list below.");
   },
   get toolFailed() {
-    return label("toolFailed", "The tool change did not finish. Review the progress log.");
+    return label("toolFailed", "The program change did not finish. Review the installation log.");
   },
   get toolCancelled() {
-    return label("toolCancelled", "Tool change cancelled. Check the inventory before trying again.");
+    return label("toolCancelled", "Program change cancelled. Check the list before trying again.");
   },
   get progressLog() {
     return label("progressLog", "Installation log");
@@ -301,32 +304,32 @@ export const settingsText = {
     return label("toolProvenance", "License and provenance");
   },
   get serverUnavailable() {
-    return label("serverUnavailable", "The local WGS Extract job server is unavailable");
+    return label("serverUnavailable", "WGS Extract isn’t ready");
   },
   get serverUnavailableHelp() {
     return label(
       "serverUnavailableHelp",
-      "Library and analysis jobs need a compatible local CLI runtime. Retry or open Setup to check the installation."
+      "Your library and jobs appear once it starts. Try again, or open Setup to check the installation."
     );
   },
   get serverLog() {
     return label("serverLog", "View startup log");
   },
   get serverNoLog() {
-    return label("serverNoLog", "The desktop host has not reported a startup event.");
+    return label("serverNoLog", "No startup events have been recorded yet.");
   },
   get serverEvents(): Record<string, string> {
     return {
-      starting: label("starting", "Starting the local CLI job server."),
-      ready: label("ready", "The local CLI reported that it was ready."),
-      timed_out: label("timedOut", "The local CLI did not report readiness before the startup deadline."),
-      exited: label("exited", "The local CLI process exited. Check the runtime in Setup, then retry."),
-      refused: label("refused", "The local CLI refused to start. Check the runtime and workspace in Setup."),
-      incompatible: label(
-        "incompatible",
-        "This CLI is too old for the job server. Run Setup to install the bundled runtime."
+      starting: label("starting", "Starting bundled programs."),
+      ready: label("ready", "WGS Extract is ready."),
+      timed_out: label("timedOut", "WGS Extract took too long to start. Try again, or check Setup."),
+      exited: label(
+        "exited",
+        "WGS Extract stopped unexpectedly. Open Setup to check the installation, then try again."
       ),
-      failed: label("failed", "The desktop host could not launch the local CLI. Check the runtime in Setup."),
+      refused: label("refused", "WGS Extract couldn’t start. Check your installation and folders in Setup."),
+      incompatible: label("incompatible", "The bundled programs are out of date. Run Setup to update them."),
+      failed: label("failed", "WGS Extract couldn’t start its bundled programs. Open Setup to check the installation."),
     };
   },
   updateAvailable: (version: string) => label("updateAvailable", "Update available: %{version}", { version }),
@@ -347,9 +350,6 @@ export const settingsText = {
   },
   get optional() {
     return message("next.settings.optional");
-  },
-  get mandatory() {
-    return message("next.settings.mandatory");
   },
   get installHelp() {
     return message("next.settings.installHelp");
@@ -589,6 +589,12 @@ export const settingsText = {
   },
   get about() {
     return message("next.settings.about");
+  },
+  get useNamesInLinks() {
+    return message("next.settings.useNamesInLinks");
+  },
+  get useNamesInLinksHelp() {
+    return message("next.settings.useNamesInLinksHelp");
   },
   get computerName() {
     return message("next.settings.computerName");

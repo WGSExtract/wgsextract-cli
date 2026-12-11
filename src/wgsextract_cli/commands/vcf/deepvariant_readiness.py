@@ -15,6 +15,7 @@ from pathlib import Path
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.containers import docker_info
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.native_support import is_arm64_docker_host, require_native_tool
 from wgsextract_cli.core.parabricks import (
@@ -219,7 +220,12 @@ def _native_items(path: str, model: str, *, gpu: bool) -> list[Item]:
 
 
 def _weights_item(model: str) -> Item:
-    evidence = native_deepvariant.weights_evidence(model)
+    try:
+        evidence = native_deepvariant.weights_evidence(model)
+    except OnlineOnlyError as error:
+        return Item(
+            "model", f"wgse-deepvariant {model} weights", UNVERIFIED, detail=str(error)
+        )
     found = evidence["sha256"]
     item = Item(
         "model",

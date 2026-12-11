@@ -95,14 +95,14 @@ sccache's config file (`~/.config/sccache/config` on Linux,
 [sccache's configuration](https://github.com/mozilla/sccache/blob/main/docs/Configuration.md)):
 
 ```toml
-basedirs = ['/home/me/src']
+basedirs = ['/home/<user>/src']
 ```
 
 On Windows, write the path in single quotes, which TOML takes literally; in double
 quotes each backslash must be doubled:
 
 ```toml
-basedirs = ['C:\Users\me\src']
+basedirs = ['C:\Users\<user>\src']
 ```
 
 `SCCACHE_BASEDIRS`, if set, replaces this list. Setup prints an advisory with the
@@ -211,6 +211,12 @@ For the network consent tests in `make test`, install the pinned Chromium with
 prefer Playwright's headless shell for faster startup; a full Chromium install
 is a fallback when the shell is not installed.
 
+For a race between saves, restarts or a bundle switch, write the regression with
+`exploreSchedules` from `app/tests/support/schedule.mjs` rather than with sleeps.
+The scenario holds the replies of its fake seams, and the harness runs every
+ordering of them for up to three operations. Revert the fix once to check that
+the test fails.
+
 Edit the desktop styles in `app/web/styles/`. The build joins these files in
 the cascade order listed in `app/scripts/web-styles.mjs`. `make dev` and
 `make tauri` rebuild the generated `app/web/styles.css` on edits.
@@ -234,21 +240,17 @@ repository root before committing. This also formats the Learn lesson templates.
 | Type-aware ESLint for Svelte and TypeScript | `npm --prefix next run lint` |
 | Svelte and TypeScript test types | `npm --prefix next run typecheck` |
 | Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
-| Next `.svelte` and `.ts` file sizes | `python tools/check_next_size.py` |
 
-The size check warns above 600 physical lines and fails above 800. Existing
-larger files have a ceiling in `tools/next_size_baseline.json`. Exceeding a
-ceiling (`next_size_exceeded`) fails; stale ceilings (`next_size_stale_baseline`)
-warn instead of failing so parallel PRs do not conflict on the baseline file.
-Tighten stale ceilings periodically with
-`python3 gui/tools/check_next_size.py --tighten` (which lowers ceilings to
-current line counts and removes entries at or below 800 lines). Do not add
-exemptions for new files or raise existing ceilings.
 The duplication check looks for matching blocks of at least 25 lines and
 70 tokens, with a 0.5% GUI-wide duplication budget.
 
 To omit the one-time formatting commit from blame locally, run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` from the repository root.
+
+For adjacent additions to `resources/BuiltinStrings`, use the optional local
+[key-aware locale merge driver](../../docs/developer_setup.md#merging-builtinstrings-locale-tables-locally)
+registered by the root `just setup`. This does not change how the app loads
+translations or how CI validates them.
 
 ### Next UI browser tests
 
@@ -262,7 +264,15 @@ npm run test:browser:webkit
 ```
 
 Both npm scripts run the same tests serially against a local preview with
-synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+synthetic data. GUI CI splits the Chromium run across two runners with Node's
+`--test-shard`. To reproduce one shard, pass the option before the file
+pattern, because Node ignores it after the pattern:
+
+```sh
+node --test --test-concurrency=1 --test-shard=1/2 "tests/*.browser.mjs"
+```
+
+If Linux browser libraries are missing, use a Playwright-supported
 host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
 `npx playwright install --with-deps webkit`. Playwright WebKit can catch
 engine-specific UI issues, but it does not replace testing the packaged Tauri

@@ -879,6 +879,7 @@ def test_alignment_reports_before_index_building_or_fastq_extraction(
         )
         with pytest.raises(Reported):
             run_wgsextract(
+                "reads",
                 "realign",
                 "--input",
                 str(source),

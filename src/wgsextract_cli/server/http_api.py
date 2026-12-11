@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
@@ -27,12 +27,14 @@ from .http_request import (
     body_length,
     check_request,
     decode_body,
+    drain_unread_body,
     read_json_body,
     read_request_body,
     require_empty_body,
     require_json,
 )
 from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
+from .job_ids import require_job
 from .job_logs import job_log_openapi, read_job_log, serve_raw_log
 from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_record import JobSnapshot
@@ -45,6 +47,8 @@ from .library_http import (
     MUTATION_PREFIX,
     library_paths,
 )
+from .library_photo import require_photo_upload_headers, upload_person_photo
+from .library_scan_jobs import LibraryScans
 from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
@@ -70,6 +74,7 @@ class Server(LimitedHTTPServer):
         guard: PathGuard,
         *,
         browse_guard: PathGuard | None = None,
+        mygenomes_root: Path | None = None,
         listen: str = "127.0.0.1",
         allowed_hosts: frozenset[str] = frozenset(),
         allowed_origins: frozenset[str] = frozenset(),
@@ -91,11 +96,15 @@ class Server(LimitedHTTPServer):
         from .library_registry import LibraryRegistry
 
         self.library_registry = LibraryRegistry(
-            manager.directory.parent / "library.json"
+            manager.directory.parent / "library.json",
+            mygenomes_root=mygenomes_root,
         )
+        if self.loopback and token.strip() and mygenomes_root is not None:
+            self.library_registry.migrate_mygenomes()
         self.comparison_slot = (
             comparison_slot if comparison_slot is not None else ComparisonSlot()
         )
+        self.library_scans = LibraryScans()
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -143,6 +152,7 @@ class Server(LimitedHTTPServer):
             if self._cache_janitor is not None:
                 self._cache_janitor.close()
             self.comparison_slot.close()
+            self.library_scans.close()
             self.library_registry.close()
         finally:
             super().server_close()
@@ -171,16 +181,6 @@ def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
 
 
 _flag = job_api.flag
-
-
-def _wait(query: dict[str, list[str]]) -> float:
-    try:
-        seconds = float(query.get("wait", ["0"])[-1])
-        if not math.isfinite(seconds):
-            raise ValueError
-    except ValueError:
-        raise RequestError(400, "usage", "wait must be a number of seconds.") from None
-    return min(max(seconds, 0.0), MAX_WAIT_SECONDS)
 
 
 Route = Callable[["Handler", re.Match[str], dict[str, list[str]]], None]
@@ -231,7 +231,7 @@ class Handler(LimitedHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
-    def _send_error(self, error: RequestError) -> None:
+    def _send_error(self, error: RequestError, *, drain: bool = True) -> None:
         if self.response_started:
             self.abort_response()
             return
@@ -253,6 +253,8 @@ class Handler(LimitedHandler):
         if error.status == 401:
             headers["WWW_Authenticate"] = "Bearer"
         self._send_json(error.status, error.to_dict(), **headers)
+        if drain:
+            drain_unread_body(self)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
         check_request(self, path, preflight=preflight)
@@ -271,12 +273,14 @@ class Handler(LimitedHandler):
                 if method == self.command and pattern.fullmatch(path):
                     if route is Handler.rerun_job:
                         require_empty_body(self.headers)
+                    elif route is upload_person_photo:
+                        require_photo_upload_headers(self.headers)
                     elif method == "POST" and body_length(self.headers):
                         require_json(self.headers)
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
-            self._send_error(error)
+            self._send_error(error, drain=False)
         return False
 
     def _dispatch(self, method: str) -> None:
@@ -433,7 +437,7 @@ class Handler(LimitedHandler):
         if job_id is not None:
             self.server.manager.check_job_id(job_id)
         op = find(match["op"])
-        wait = _wait(query)
+        wait = job_api.wait_seconds(query)
         params = decode_body(raw, self.headers)
         card = _flag(query, "card") if "card" in query else None
         origin = submitted_origin(
@@ -449,6 +453,8 @@ class Handler(LimitedHandler):
                 card=card,
                 job_id=job_id,
                 origin=origin,
+                allow_online_only=_flag(query, "allow_online_only"),
+                online_only_digest=job_api.online_only_digest(query),
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -457,19 +463,10 @@ class Handler(LimitedHandler):
     def public_download(
         self, match: re.Match[str], query: dict[str, list[str]]
     ) -> None:
-        status, response = public_downloads.review_or_launch(
-            self.server.manager,
-            self.server.guard,
-            read_json_body(self),
-            self.headers.get("X-WGSE-Job-ID"),
-        )
-        self._send_json(status, response)
+        public_downloads.serve_public_download(self)
 
     def _job(self, match: re.Match[str]) -> JobSnapshot:
-        job = self.server.manager.get(match["id"])
-        if job is None:
-            raise RequestError(404, "unknown_job", f"No job {match['id']!r}.")
-        return job
+        return require_job(self.server.manager, match["id"])
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         server = self.server
@@ -489,7 +486,7 @@ class Handler(LimitedHandler):
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
-        wait = _wait(query)
+        wait = job_api.wait_seconds(query)
         if wait and not job.done:
             with self.server.wait_slot():
                 job = self.server.manager.wait(job.id, wait) or job
@@ -551,7 +548,11 @@ class Handler(LimitedHandler):
         self._send_json(
             200,
             describe_rerun(
-                self._job(match), self.server.guard, review=_flag(query, "download")
+                self._job(match),
+                self.server.guard,
+                review=_flag(query, "download"),
+                allow_online_only=_flag(query, "allow_online_only"),
+                online_only_digest=job_api.online_only_digest(query),
             ),
         )
 
@@ -568,6 +569,8 @@ class Handler(LimitedHandler):
             body,
             check=_flag(query, "check"),
             job_id=self.headers.get("X-WGSE-Job-ID"),
+            allow_online_only=_flag(query, "allow_online_only"),
+            online_only_digest=job_api.online_only_digest(query),
         )
         self._send_json(status, response)
 
@@ -750,6 +753,8 @@ def openapi_document(
                     job_api.FULL,
                     ORIGIN_HEADER,
                     job_api.CARD,
+                    job_api.ALLOW_ONLINE_ONLY,
+                    job_api.ONLINE_ONLY_DIGEST,
                     {
                         "name": "X-WGSE-Job-ID",
                         "in": "header",
@@ -883,7 +888,11 @@ def openapi_document(
                 "get": {
                     "operationId": "rerun_plan",
                     "summary": "Describe a guarded public download or offline rerun",
-                    "parameters": [job_api.REVIEW_DOWNLOAD],
+                    "parameters": [
+                        job_api.REVIEW_DOWNLOAD,
+                        job_api.ALLOW_ONLINE_ONLY,
+                        job_api.ONLINE_ONLY_DIGEST,
+                    ],
                     "responses": {
                         "200": job_api.PLAN_RESPONSE,
                         **_errors(401, 403, 404, 409),
@@ -902,6 +911,8 @@ def openapi_document(
                         job_api.LARGE_DOWNLOAD,
                         job_api.DOWNLOAD_PLAN,
                         job_api.NETWORK,
+                        job_api.ALLOW_ONLINE_ONLY,
+                        job_api.ONLINE_ONLY_DIGEST,
                     ],
                     "responses": {
                         "202": _response("The new job", "Job"),

@@ -63,12 +63,12 @@ def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
     ]
     with _serve(tmp_path, [work], worker_command=worker) as http:
         status, job = http.request(
-            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+            "POST", "/ops/reads/realign", {"input": str(source), "outdir": str(work)}
         )
         assert status == 202
         assert job["status"] == "running"
         status, later = http.request(
-            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+            "POST", "/ops/reads/realign", {"input": str(source), "outdir": str(work)}
         )
         assert status == 202 and later["status"] == "queued"
         local = _inventory(http, including_unlisted=True)
@@ -284,7 +284,7 @@ def test_1087_server_transport_keeps_explicit_bam_over_configured_archive_profil
     from wgsextract_cli.core.config import settings
 
     monkeypatch.setitem(settings, "output_profile", "archive")
-    op = find("align")
+    op = find("reads/align")
     params = params_from_json(
         op, {"r1": str(tmp_path / "reads.fastq"), "format": "BAM"}
     )
@@ -316,7 +316,7 @@ def test_an_example_download_into_a_busy_library_waits(
 def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
     tmp_path, work, fake_data, slow_coverage
 ):
-    # #478: `typing hla` without --hla-index builds its T1K index in the
+    # #478: `health hla` without --hla-index builds its T1K index in the
     # reference library, outside its outdir, so that folder is locked too.
     bam, ref = fake_data
     library = work / "library"
@@ -331,7 +331,7 @@ def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
             "POST",
-            "/ops/typing/hla",
+            "/ops/health/hla",
             {
                 "input": str(bam),
                 "ref": str(library / "genomes" / "ref.fa"),
@@ -345,7 +345,7 @@ def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
 def test_qc_ancestry_fetching_its_library_reference_waits_for_a_busy_folder(
     tmp_path, work, fake_data, slow_coverage
 ):
-    # #683 review: the first `qc ancestry` downloads its reference into
+    # #683 review: the first `ancestry admixture` downloads its reference into
     # <library>/ancestry; two such jobs at once raced on one .partial file.
     bam, ref = fake_data
     library = work / "library"
@@ -359,7 +359,7 @@ def test_qc_ancestry_fetching_its_library_reference_waits_for_a_busy_folder(
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
             "POST",
-            "/ops/qc/ancestry",
+            "/ops/ancestry/admixture",
             {
                 "input": str(bam),
                 "ref": str(library / "genomes" / "ref.fa"),
@@ -715,7 +715,7 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     assert {"input", "ref", "region", "ploidy"} <= set(body["params"]["properties"])
     assert body["params"]["required"] == ["input"]
     # Settings that name a program to run stay out of reach of requests.
-    _, body = client.request("GET", "/ops/lineage/mt-haplogroup")
+    _, body = client.request("GET", "/ops/lineage/mt")
     assert "haplogrep_path" not in body["params"]["properties"]
 
     status, document = client.request("GET", "/openapi.json")

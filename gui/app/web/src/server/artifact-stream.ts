@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "./errors.js";
+import { remoteAccessSuppressedError } from "./request-guard.js";
 import { byteRange } from "./viewer-files.js";
 
 export const artifactPolicy = [
@@ -43,9 +44,12 @@ export async function openCheckedArtifact(file: string, identity: BigIntStats) {
 
 export async function streamArtifact(request: IncomingMessage, response: ServerResponse,
     file: string, identity: BigIntStats, contentType: string, view: boolean, name: string,
+    isSuppressed?: () => boolean,
 ) {
     const handle = await openCheckedArtifact(file, identity);
     try {
+        if (response.destroyed) return;
+        if (isSuppressed?.()) throw remoteAccessSuppressedError();
         const info = identity;
         const size = Number(info.size);
         if (!Number.isSafeInteger(size)) throw new HttpError(413, "This file is too large to serve.");

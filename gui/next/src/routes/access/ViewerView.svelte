@@ -1,15 +1,18 @@
 <script lang="ts">
+  import { toolTaskHref } from "../../tasks/routes.ts";
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { TriangleAlert } from "@lucide/svelte";
   import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
   import { escapeHTML } from "../../../../app/web/src/client/dom.js";
+  import OnlineOnlyDialog from "../../components/OnlineOnlyDialog.svelte";
   import { text } from "../../strings.ts";
   import { learnHref } from "../learn/routes.ts";
   import { accessText } from "./text.ts";
   import { remoteViewerProblemMessage } from "./remote-viewer.ts";
   import {
+    approveOnlineOnly,
     resolveViewer,
     viewerFileProblem,
     viewerFormat,
@@ -31,7 +34,7 @@
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
-  const indexHref = $derived(`#tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
+  const indexHref = $derived(toolTaskHref("sort-index", { op: format === "VCF" ? "vcf/index" : "reads/index" }));
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
   let result = $state.raw<ViewerResult>();
@@ -50,8 +53,13 @@
   let overlayProblem = $state("");
   let iframeVersion = $state(0);
   let reopenedPosition = $state("");
+  let onlineDialog = $state<HTMLDialogElement>();
+  // Online-only files approved in this view: only the ones a problem named.
+  let approvedOnlineOnly: readonly string[] = [];
   const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
+  const problemFile = $derived(result && "fileName" in result ? result.fileName : undefined);
+  const problemOnlineOnly = $derived(result && "onlineOnlyPaths" in result ? (result.onlineOnlyPaths ?? []) : []);
   const remoteSession = $derived(entry.source === "remote");
   const revoked = new SvelteSet<string>();
 
@@ -79,7 +87,7 @@
         if (entry.source === "remote") revoke(entry.presentation.id);
         return;
       }
-      const opened = await resolveViewer(entry);
+      const opened = await resolveViewer(approveOnlineOnly(entry, approvedOnlineOnly));
       if (current && attempt === request) result = opened;
       else if ("id" in opened && opened.id) revoke(opened.id);
     } catch {
@@ -329,24 +337,38 @@
             t.problems.libraryUnavailable}
         </p>
         <div class="viewer-recovery">
-          {#if problem === "indexMissing"}
+          {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
+            <button class="ui-button" data-size="small" type="button" onclick={() => onlineDialog?.showModal()}>
+              {text.downloadAndContinue}
+            </button>
+          {:else if problem === "indexMissing"}
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
             <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
-          {:else if problem.startsWith("reference")}
-            <a class="ui-button" data-size="small" href="#references/genomes">{t.references}</a>
+          {:else if problem.startsWith("reference") || problem === "onlineOnlyTooMany"}
+            <a class="ui-button" data-size="small" href="/next/references/genomes">{t.references}</a>
           {:else if problem === "trackMissing"}
-            <a class="ui-button" data-size="small" href="#add">{t.add}</a>
+            <a class="ui-button" data-size="small" href="/next/add">{t.add}</a>
           {:else if problem === "trackDenied"}
-            <a class="ui-button" data-size="small" href="#settings">{text.settings}</a>
+            <a class="ui-button" data-size="small" href="/next/settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="ui-button" data-size="small" href="#tools/programs">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="/next/programs">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
-            <a class="ui-button" data-size="small" href="#library">{t.library}</a>
+            <a class="ui-button" data-size="small" href="/next/">{t.library}</a>
           {/if}
-          {#if !remoteSession}<button class="quiet" type="button" onclick={load}>{t.retry}</button>{/if}
+          {#if !remoteSession}<button class="quiet" type="button" onclick={() => load()}>{t.retry}</button>{/if}
         </div>
       </div>
     </div>
+    {#if problem === "trackOnlineOnly" && problemOnlineOnly.length}
+      <OnlineOnlyDialog
+        bind:dialog={onlineDialog}
+        name={problemFile ?? entry.name}
+        confirm={() => {
+          approvedOnlineOnly = [...approvedOnlineOnly, ...problemOnlineOnly];
+          void load();
+        }}
+      />
+    {/if}
   {:else if session && labels}
     {#key iframeVersion}
       <iframe
@@ -360,7 +382,7 @@
     {/key}
   {/if}
   {#if session}
-    <section class="sheet viewer-guide" aria-labelledby="viewer-guide-title">
+    <section class="viewer-guide" aria-labelledby="viewer-guide-title">
       <h2 id="viewer-guide-title" tabindex="-1" bind:this={guide}>{t.readTitle}</h2>
       <p>
         {t.read}
@@ -497,8 +519,7 @@
     width: 100%;
   }
   .viewer-guide {
-    margin-block: 12px;
-    padding: 14px 20px;
+    margin-block: var(--section-gap);
   }
   .viewer-guide h2 {
     font-size: 17px;

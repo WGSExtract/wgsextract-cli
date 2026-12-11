@@ -29,6 +29,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     normalize_strand_for_ref,
     parse_raw_file,
 )
+from wgsextract_cli.core.microarray.revisions import template_id_cache
 from wgsextract_cli.core.microarray.templates import chr_to_int, sort_alleles
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -495,7 +496,8 @@ def merge_raw_files(
             f"{', '.join(CONFLICT_POLICIES)}."
         )
 
-    parsed_files = [parse_raw_file(p, template_roots=template_roots) for p in paths]
+    with template_id_cache(template_roots):
+        parsed_files = [parse_raw_file(p, template_roots=template_roots) for p in paths]
 
     # Reject inputs whose genome build was neither declared nor detected so a
     # headerless GRCh38/NCBI36 file is never silently merged as assumed GRCh37.

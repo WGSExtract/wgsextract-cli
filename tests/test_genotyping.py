@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from wgsextract_cli.commands.genotyping.common import Alignment
-from wgsextract_cli.commands.genotyping.cyp2d6 import cyrius_genome, parse_cyrius
-from wgsextract_cli.commands.genotyping.hla import parse_t1k, two_field
-from wgsextract_cli.commands.genotyping.repeats import (
+from wgsextract_cli.commands.health.common import Alignment
+from wgsextract_cli.commands.health.cyp2d6 import cyrius_genome, parse_cyrius
+from wgsextract_cli.commands.health.hla import parse_t1k, two_field
+from wgsextract_cli.commands.health.repeats import (
     THRESHOLDS,
     RepeatCall,
     classify,

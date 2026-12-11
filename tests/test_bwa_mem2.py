@@ -4,6 +4,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -18,14 +19,24 @@ from tests.htslib_helpers import (
     write_read_pairs,
 )
 from tests.http_server import serving
-from tests.prepared_data import sparse_truncate
+from tests.prepared_data import (
+    cacheable_tool,
+    copy_prepared,
+    prepared_files,
+    sparse_truncate,
+)
+from tests.test_native_aligners import _copy_reference_index
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.commands import align
 from wgsextract_cli.commands.alignment import short_reads
 from wgsextract_cli.core import bwa_mem2
+from wgsextract_cli.core.alignment import bwa_index
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.alignment.read_counts import fastq_input_reads
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.warnings import warn_alignment_sort_space
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 GB = 1024**3
 
@@ -56,9 +67,52 @@ def _genome(tmp_path, pairs=200):
     return str(ref), str(r1), str(r2)
 
 
+def _prepared_genome(tmp_path, pairs=200, *, index_bwa=False, index_mem2=False):
+    """Reuse immutable ``_genome`` FASTQ pairs and requested real indexes while
+    giving each test its own writable reference directory."""
+    samtools = shutil.which("samtools")
+    if samtools is None or not cacheable_tool(samtools):
+        ref, r1, r2 = _genome(tmp_path, pairs=pairs)
+        fasta = Path(ref)
+        content = fasta.read_bytes()
+        if index_bwa:
+            _copy_reference_index(fasta, content, "bwa", bwa_index.INDEX_SUFFIXES)
+        if index_mem2:
+            _copy_reference_index(fasta, content, "bwa-mem2", bwa_mem2.INDEX_SUFFIXES)
+        return ref, r1, r2
+
+    def build(root: Path) -> None:
+        staging = root / "_build"
+        if staging.exists():
+            shutil.rmtree(staging)
+        staging.mkdir(parents=True)
+        ref, r1, r2 = _genome(staging, pairs=pairs)
+        shutil.move(ref, root / "ref.fa")
+        shutil.move(ref + ".fai", root / "ref.fa.fai")
+        shutil.move(r1, root / "reads_R1.fq")
+        shutil.move(r2, root / "reads_R2.fq")
+        shutil.rmtree(staging)
+
+    key = f"bwa-mem2-genome:{pairs}".encode()
+    names = ("ref.fa", "ref.fa.fai", "reads_R1.fq", "reads_R2.fq")
+    prepared = prepared_files(key, str(Path(samtools).resolve()), names, build)
+    ref_dir = tmp_path / "ref"
+    ref_dir.mkdir(parents=True, exist_ok=True)
+    ref = ref_dir / "ref.fa"
+    copy_prepared(prepared / "ref.fa", ref)
+    copy_prepared(prepared / "ref.fa.fai", ref_dir / "ref.fa.fai")
+    if index_bwa or index_mem2:
+        content = ref.read_bytes()
+        if index_bwa:
+            _copy_reference_index(ref, content, "bwa", bwa_index.INDEX_SUFFIXES)
+        if index_mem2:
+            _copy_reference_index(ref, content, "bwa-mem2", bwa_mem2.INDEX_SUFFIXES)
+    return str(ref), str(prepared / "reads_R1.fq"), str(prepared / "reads_R2.fq")
+
+
 def _align(ref, r1, r2, out, *options):
     run_wgsextract(
-        "align", "--r1", r1, "--r2", r2, "--ref", ref, "--outdir", str(out),
+        "reads", "align", "--r1", r1, "--r2", r2, "--ref", ref, "--outdir", str(out),
         "--threads", "2", *options,
     )  # fmt: skip
     (bam,) = out.glob("*_aligned.bam")
@@ -137,8 +191,7 @@ def test_mem2_sorts_in_256m_per_thread_and_budgets_ram_for_that(
 ):
     # Enough reads to fill 256M a thread: a sort gets no more than its reads
     # can fill (#781, sort buffers samtools couldn't reserve).
-    ref, r1, r2 = _genome(tmp_path, pairs=14_000)
-    run_wgsextract("ref", "index", "--ref", ref, "--aligner", "bwa-mem2")
+    ref, r1, r2 = _prepared_genome(tmp_path, pairs=14_000, index_mem2=True)
     # Enough RAM for MEM2 sorting in 256M a thread, not in the 512M asked for:
     # auto still takes it, and neither the guard nor the preflight objects.
     ram(64 * GB, _mem2_budget_between_256m_and_512m(ref, 28_000))
@@ -157,7 +210,7 @@ def test_mem2_sorts_in_256m_per_thread_and_budgets_ram_for_that(
 
 @needs_tools("bwa", "bwa-mem2", "samtools")
 def test_realign_budgets_mem2_ram_for_its_256m_sort(tmp_path, ram, caplog):
-    ref, r1, r2 = _genome(tmp_path)
+    ref, r1, r2 = _prepared_genome(tmp_path)
     run_wgsextract("ref", "index", "--ref", ref, "--aligner", "bwa-mem2")
     ram(64 * GB)
     # An explicit --memory: the default would size the real sort from the fake
@@ -171,7 +224,7 @@ def test_realign_budgets_mem2_ram_for_its_256m_sort(tmp_path, ram, caplog):
     caplog.set_level(logging.INFO)
 
     run_wgsextract(
-        "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path / "out"),
+        "reads", "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path / "out"),
         "--aligner", "bwa-mem2", "--threads", "2", "--memory", "512M",
     )  # fmt: skip
 
@@ -342,7 +395,7 @@ def test_realign_refuses_mem2_memory_before_extracting(
 
     with pytest.raises(WGSExtractError, match="bwa-mem2 alignment is estimated") as e:
         run_wgsextract(
-            "realign", "--input", source, *where.get(reference_source, []),
+            "reads", "realign", "--input", source, *where.get(reference_source, []),
             "--outdir", str(out), "--aligner", "bwa-mem2",
             "--threads", "6", "--memory", "512M",
         )  # fmt: skip
@@ -605,7 +658,7 @@ def test_prebuilt_index_downloads_and_is_checked(tmp_path, monkeypatch):
 @needs_tools("bwa", "bwa-mem2", "samtools")
 @pytest.mark.parametrize("memory", ["100M", "512M"])
 def test_bwa_mem2_aligns_like_bwa(tmp_path, ram, memory):
-    ref, r1, r2 = _genome(tmp_path)
+    ref, r1, r2 = _prepared_genome(tmp_path, index_bwa=True, index_mem2=True)
     ram(64 * GB)
     positions = {}
     for aligner in ("bwa", "bwa-mem2"):
@@ -629,7 +682,7 @@ def test_realign_checks_the_bwa_mem2_index_before_extracting(tmp_path, ram):
     ram(32 * GB)
     with pytest.raises(WGSExtractError, match="no bwa-mem2 index"):
         run_wgsextract(
-            "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
+            "reads", "realign", "--input", source, "--ref", ref, "--outdir", str(tmp_path),
             "--aligner", "bwa-mem2", "--no-preflight", "--keep-fastq",
         )  # fmt: skip
     assert not _fastqs(tmp_path)

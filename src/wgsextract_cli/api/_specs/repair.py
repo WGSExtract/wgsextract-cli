@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .._params import Params, param
-from .._shared import input_param, outdir_param, ref_param
+from .._shared import input_param, outdir_param
 
 
 def _output_param(kind: str, extension: str) -> Any:
@@ -28,20 +28,6 @@ class _RepairParams(Params):
     def write_folders(self) -> Iterator[Path]:
         if self.output is not None:
             yield self.output.parent
-
-
-@dataclass(frozen=True, kw_only=True)
-class RepairFtdnaBamParams(_RepairParams):
-    """Copy an FTDNA BAM or CRAM to a BAM whose read names have no spaces
-    (``FTDNA read 7`` becomes ``FTDNA:read:7``), so GATK and other tools
-    accept it. A CRAM is decoded with ``ref``, else the reference it names."""
-
-    COMMAND = "repair ftdna-bam"
-
-    input: Path = input_param("The FTDNA BAM or CRAM to repair.")
-    output: Path | None = _output_param("BAM", ".bam")
-    ref: Path | None = ref_param()
-    outdir: Path | None = outdir_param()
 
 
 @dataclass(frozen=True, kw_only=True)

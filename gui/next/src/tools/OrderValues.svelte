@@ -30,7 +30,7 @@
             aria-label={message("next.recipe.moveEarlier", { name: label(value) })}
             onclick={() => change(moveValue(values, index, -1))}
           >
-            <ArrowUp size={14} aria-hidden="true" />
+            <ArrowUp size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -40,7 +40,7 @@
             aria-label={message("next.recipe.moveLater", { name: label(value) })}
             onclick={() => change(moveValue(values, index, 1))}
           >
-            <ArrowDown size={14} aria-hidden="true" />
+            <ArrowDown size={16} aria-hidden="true" />
           </button>
         </div>
       </li>

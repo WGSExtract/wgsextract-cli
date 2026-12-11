@@ -1,4 +1,4 @@
-"""`qc ancestry` (#620): admixture-style proportions from reads, calls or a
+"""`ancestry admixture` (#620): admixture-style proportions from reads, calls or a
 microarray file, against the pinned ancestry reference."""
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -23,6 +24,8 @@ from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib
 from tests.server_helpers import _serve
 from wgsextract_cli import api
+from wgsextract_cli.commands.ancestry.admixture import _confidence
+from wgsextract_cli.commands.microarray_compare import _template_roots
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
@@ -30,6 +33,7 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.microarray import revisions
 from wgsextract_cli.core.result_card import render_card
 from wgsextract_cli.core.result_files import FileRecord
 from wgsextract_cli.core.results import CommandResult
@@ -51,6 +55,48 @@ def pinned(sample, monkeypatch):
     monkeypatch.setattr(ancestry_reference, "SHA256", sample["sha256"])
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _reuse_template_ids() -> Iterator[None]:
+    """Parse packaged microarray templates at most once across RAW tests."""
+    with revisions.template_id_cache(_template_roots(None)):
+        yield
+
+
+@pytest.fixture(scope="module")
+def deep_reads(sample, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("ancestry-reads")
+    return reads_bam(sample, folder / "deep.bam", depth=10)
+
+
+@pytest.fixture(scope="module")
+def _deep_ancestry_cache() -> dict[str, tuple[Path, Path, CommandResult, Path]]:
+    return {}
+
+
+@pytest.fixture
+def deep_ancestry(
+    sample: dict[str, Any],
+    deep_reads: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    _deep_ancestry_cache: dict[str, tuple[Path, Path, CommandResult, Path]],
+) -> tuple[Path, Path, CommandResult, Path]:
+    """Run deep BAM ancestry once per module, inside an isolated test config."""
+    cached = _deep_ancestry_cache.get("run")
+    if cached is None:
+        folder = _genome(tmp_path_factory.mktemp("deep-ancestry"))
+        bam = _copy_bam(deep_reads, folder / "s.bam")
+        result = _run(sample, bam)
+        cached = (folder, bam, result, folder / "WGSEv6" / "s.ancestry.tsv")
+        _deep_ancestry_cache["run"] = cached
+    return cached
+
+
+def _copy_bam(source: Path, dest: Path) -> Path:
+    shutil.copyfile(source, dest)
+    shutil.copyfile(f"{source}.bai", f"{dest}.bai")
+    return dest
+
+
 def _genome(tmp_path: Path) -> Path:
     folder = tmp_path / "genome"
     folder.mkdir()
@@ -59,7 +105,7 @@ def _genome(tmp_path: Path) -> Path:
 
 
 def _run(fixture: dict, input: Path, **kwargs):
-    params = api.QcAncestryParams(
+    params = api.AncestryAdmixtureParams(
         input=input,
         ref=kwargs.pop("ref", fixture["fasta"]),
         build=kwargs.pop("build", "hg38"),
@@ -67,7 +113,7 @@ def _run(fixture: dict, input: Path, **kwargs):
         threads=2,
         **kwargs,
     )
-    return api.qc.ancestry(params, check=False)
+    return api.ancestry.admixture(params, check=False)
 
 
 def _k7(table: Path) -> dict[str, tuple[float, float, float]]:
@@ -100,13 +146,41 @@ def test_projection_recovers_known_proportions_from_calls():
     assert (result.lower <= q + 0.02).all() and (q - 0.02 <= result.upper).all()
 
 
+@pytest.mark.parametrize("error", [0.0005, 0.005])
+def test_2257_read_error_is_fitted_so_low_depth_does_not_shift_shares(error):
+    # Mostly rare alt alleles, as in the panel, and two related components.
+    rng = np.random.default_rng(2257)
+    shared = rng.beta(0.4, 1.6, size=60_000)
+    p = np.stack(
+        [rng.beta(shared * s + 0.01, (1 - shared) * s + 0.01) for s in (6, 20, 8)],
+        axis=1,
+    )
+    q = np.array([0.8, 0.2, 0.0])
+    g = rng.binomial(2, p @ q)
+    depth = rng.poisson(2, g.size)
+    alt = rng.binomial(depth, np.array([error, 0.5, 1 - error])[g])
+    read = depth > 0
+    ref, alt, p = (depth - alt)[read], alt[read], p[read]
+
+    fitted = ancestry.fit_read_error(p, ref, alt)
+
+    assert error / 1.5 < fitted < error * 1.5
+    likelihoods = ancestry.genotype_likelihoods(ref, alt, fitted)
+    shares = ancestry.project(p, likelihoods, bootstrap=0).proportions
+    assert np.abs(shares - q).max() < 0.015
+
+
+@pytest.mark.parametrize(
+    ("panel_depth", "expected"), [(None, "high"), (2.0, "high"), (0.6, "medium")]
+)
+def test_2257_confidence_falls_with_panel_wide_depth(panel_depth, expected):
+    assert _confidence(150_000, 0.05, panel_depth) == expected
+
+
 @needs_htslib
-def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
-    folder = _genome(tmp_path)
-    bam = reads_bam(sample, folder / "s.bam", depth=10)
-    result = _run(sample, bam)
+def test_bam_reads_give_the_proportions_and_record_a_fact(sample, deep_ancestry):
+    folder, bam, result, table = deep_ancestry
     assert result.exit_code == 0, result.error
-    table = folder / "WGSEv6" / "s.ancestry.tsv"
     k7 = _k7(table)
     _close_to_truth(k7, 0.05)
     value, low, high = k7["Component 1 of 7"]
@@ -117,6 +191,9 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
         value, abs=1e-4
     )
     assert manifest["metrics"]["ancestry_depth"] == pytest.approx(10, abs=0.5)
+    assert manifest["metrics"]["ancestry_panel_depth"] == pytest.approx(10, abs=0.5)
+    # The fixture's reads have no errors.
+    assert manifest["metrics"]["ancestry_read_error"] < 0.001
     fact = sample_workspace.SampleWorkspace(folder).fact("ancestry", bam)
     assert fact is not None
     assert fact.value["Component 1 of 7"] == pytest.approx(value, abs=0.001)
@@ -137,12 +214,12 @@ def test_bam_reads_give_the_proportions_and_record_a_fact(tmp_path, sample):
 @needs_htslib
 @pytest.mark.parametrize("query_fails", [False, True])
 def test_1247_ancestry_finishes_when_tools_fill_stderr(
-    tmp_path, sample, monkeypatch, query_fails
+    tmp_path, sample, deep_reads, monkeypatch, query_fails
 ):
     require_bare_name_fakes()
     bcftools = shutil.which("bcftools")
     assert bcftools is not None
-    bam = reads_bam(sample, tmp_path / "noisy.bam", depth=10)
+    bam = _copy_bam(deep_reads, tmp_path / "noisy.bam")
     bindir = tmp_path / "bin"
     python_tool(
         bindir,
@@ -172,10 +249,12 @@ def test_1247_ancestry_finishes_when_tools_fill_stderr(
 
 
 @needs_htslib
-def test_low_coverage_widens_the_intervals_without_bias(tmp_path, sample):
-    deep = _run(sample, reads_bam(sample, tmp_path / "deep.bam", depth=10))
+def test_low_coverage_widens_the_intervals_without_bias(
+    tmp_path, sample, deep_ancestry
+):
+    _, _, deep, deep_table = deep_ancestry
     shallow = _run(sample, reads_bam(sample, tmp_path / "shallow.bam", depth=2))
-    k_deep = _k7(tmp_path / "WGSEv6" / "deep.ancestry.tsv")
+    k_deep = _k7(deep_table)
     k_shallow = _k7(tmp_path / "WGSEv6" / "shallow.ancestry.tsv")
     assert deep.exit_code == shallow.exit_code == 0
     _close_to_truth(k_shallow, 0.1)
@@ -200,8 +279,8 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     # Named as the app names the task, with the CLI command in the footer.
     assert "<h1>Ancestral Roots</h1>" in card
     assert "<title>Ancestral Roots · WGS Extract</title>" in card
-    assert "<code>wgsextract qc ancestry</code>" in card
-    assert "<h1><code>qc ancestry</code></h1>" not in card
+    assert "<code>wgsextract ancestry admixture</code>" in card
+    assert "<h1><code>ancestry admixture</code></h1>" not in card
     assert "<h2>About these numbers</h2>" in card
     assert "<h2>K=7 (continental)</h2>" in card
     assert "<h2>K=12 (sub-continental)</h2>" in card
@@ -210,7 +289,7 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
 
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     # The build of a microarray file is found from its positions.
-    result = _run(sample, raw, build=None, ref=sample["reflib"])
+    result = _run(sample, raw, build=None, ref=sample["reflib"], bootstrap=0)
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_build"] == "hg38"
     _close_to_truth(_k7(tmp_path / "WGSEv6" / "kit.ancestry.tsv"), 0.05)
@@ -260,7 +339,7 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         params = {"input": str(source), **({"sample": who} if explicit else {})}
         job = Job(
             job_id,
-            "qc/ancestry",
+            "ancestry/admixture",
             "job",
             params,
             status="succeeded",
@@ -272,12 +351,12 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
     report.write_text("Sample\tHaplogroup\nAlice\tH1\nBob\tJ1\n", encoding="utf-8")
     legacy = Job(
         "legacy-mt",
-        "lineage/mt-haplogroup",
+        "lineage/mt",
         "job",
         {"input": str(shared)},
         status="succeeded",
         result=CommandResult(
-            command="lineage mt-haplogroup",
+            command="lineage mt",
             inputs=[FileRecord.describe(shared, "input")],
             outputs=[FileRecord.describe(report, "haplogroup_report")],
             metrics={"haplogroup": "H1"},
@@ -339,7 +418,7 @@ def test_1992_guided_ancestry_job_exposes_an_unusable_local_panel(
     with _serve(tmp_path, [tmp_path, sample["reflib"]]) as client:
         status, queued = client.request(
             "POST",
-            "/ops/qc/ancestry",
+            "/ops/ancestry/admixture",
             {
                 "input": str(raw),
                 "ref": str(sample["fasta"]),
@@ -394,7 +473,7 @@ def test_1903_raw_ancestry_facts_from_before_the_fix_are_not_reused(tmp_path, sa
 @needs_htslib
 def test_1903_raw_ancestry_masks_all_palindromic_sites_and_n(tmp_path, sample):
     raw = tmp_path / "kit.txt"
-    lines = ["# genome build 38"]
+    lines = ["# This data file generated by 23andMe", "# genome build 38"]
     expected_sites = 0
     for i, ((chrom, pos, ref, alt), dosage) in enumerate(
         zip(sample["sites"], sample["genotypes"], strict=True)
@@ -506,6 +585,8 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
     def download(url, dest, *_args, expected_sha256=None, **_kwargs):
         # The network boundary: GitHub serves the published file.
         fetched.append(url)
+        if url == ancestry_reference.REGIONS_URL:
+            return False  # the optional regional view; see test_ancestry_regions.py
         assert expected_sha256 == sample["sha256"]
         Path(dest).write_bytes(published.read_bytes())
         return True
@@ -524,16 +605,17 @@ def test_1052_reference_download_needs_consent_then_cached_runs_stay_offline(
         raw,
         build=None,
         ref=library,
+        bootstrap=0,
         download=True if consent == "flag" else None,
     )
     assert result.exit_code == 0, result.error
-    assert fetched == [ancestry_reference.URL]
+    assert fetched == [ancestry_reference.URL, ancestry_reference.REGIONS_URL]
     assert (library / "ancestry" / ancestry_reference.NAME).is_file()
 
     # Installed: no second download.
     monkeypatch.setitem(settings, "allow_reference_downloads", False)
-    assert _run(sample, raw, build=None, ref=library).exit_code == 0
-    assert len(fetched) == 1
+    assert _run(sample, raw, build=None, ref=library, bootstrap=0).exit_code == 0
+    assert len(fetched) == 2
 
     deleted = api.ref.ancestry(api.RefAncestryParams(ref=library, delete=True))
     assert deleted.exit_code == 0
@@ -558,7 +640,7 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     )  # fmt: skip
     assert called.status == "ok", called.error
     vcf = tmp_path / "calls" / "snps.vcf.gz"
-    result = _run(sample, vcf)
+    result = _run(sample, vcf, bootstrap=0)
     assert result.exit_code == 0, result.error
     # The 2,400 covered sites: their variants called, the rest from the gVCF.
     assert result.metrics["ancestry_sites"] == covered

@@ -8,7 +8,7 @@
 
 WGS Extract GUI turns a portable CLI-tool bundle into an installable desktop app for Windows, macOS, and Linux. It is one TypeScript app: a Web UI and a local Node backend, packaged as a native desktop app with [Tauri](https://tauri.app).
 
-![WGS Extract GUI running the WGS Extract example bundle (Extract page, dark mode)](docs/readme-screenshot.png)
+![WGS Extract GUI running the WGS Extract example bundle (BAM / CRAM page, dark mode)](docs/readme-screenshot.png)
 
 The first real app built with WGS Extract GUI is the WGSExtract interface in `examples/WGSExtract`. It exercises setup steps, long-running commands, dynamic data sources, localization, configuration, terminal output, file pickers, and release packaging against a realistic genomics workflow.
 
@@ -156,4 +156,4 @@ Uninstalling removes the bundle workspace with the app, but asks before deleting
 
 Tagged releases build on all three OSes in GitHub Actions, sign and notarize the macOS app, and publish a Tauri updater feed. See [`devdocs/distribution.md`](devdocs/distribution.md) for signing, notarization, and self-updates.
 
-On Windows the installer asks whether to install for every user of the computer, in `%ProgramFiles%\WGSExtract` (an administrator's account installs this way by default; Windows asks for permission), or for the current user only, in `%LOCALAPPDATA%\WGSExtract`, which needs no administrator. Installing for every user over a copy installed for the current user removes that copy as an update would, keeping its setup's tools and the user's data, and offers to turn on Windows long paths (`LongPathsEnabled`). Each user's settings, setup and data stay in their own `%LOCALAPPDATA%\WGSExtract-gui` either way. When the app is installed for every user, only an administrator can install its updates: an administrator's account gets Windows' permission prompt, and a standard user is told to ask an administrator instead of being offered the download.
+On Windows the installer asks whether to install for every user of the computer, in `%ProgramFiles%\WGSExtract` (an administrator's account installs this way by default; Windows asks for permission), or for the current user only, in `%LOCALAPPDATA%\Programs\WGSExtract`, which needs no administrator. Installing for every user over a copy installed for the current user removes that copy as an update would, keeping its setup's tools and the user's data, and offers to turn on Windows long paths (`LongPathsEnabled`). Each user's settings, setup and data stay in their own `%LOCALAPPDATA%\WGSExtract-gui` either way. When the app is installed for every user, only an administrator can install its updates: an administrator's account gets Windows' permission prompt, and a standard user is told to ask an administrator instead of being offered the download.

@@ -1,4 +1,4 @@
-"""The `package` step of build.py: one .npz file with everything `qc ancestry`
+"""The `package` step of build.py: one .npz file with everything `ancestry admixture`
 (and later polygenic scores, #617) needs. Loaded with allow_pickle=False."""
 
 from __future__ import annotations
@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import json
 import subprocess
+import tempfile
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -65,11 +66,14 @@ def _chain(work: Path, build: str) -> Path:
 
 def _reference_bases(fasta: str, loci: list[tuple[str, int]]) -> list[str]:
     """The base at each locus (contigs named as the FASTA names them)."""
-    regions = "".join(f"{c}:{p}-{p}\n" for c, p in loci)
-    out = subprocess.run(
-        ["samtools", "faidx", fasta, "-r", "/dev/stdin", "-n", "1000"],
-        input=regions, capture_output=True, text=True, encoding="utf-8", check=True,
-    ).stdout  # fmt: skip
+    # A regions file, not /dev/stdin, which Windows doesn't have.
+    with tempfile.TemporaryDirectory() as tmp:
+        regions = Path(tmp) / "regions.txt"
+        regions.write_text("".join(f"{c}:{p}-{p}\n" for c, p in loci), encoding="utf-8")
+        out = subprocess.run(
+            ["samtools", "faidx", fasta, "-r", str(regions), "-n", "1000"],
+            capture_output=True, text=True, encoding="utf-8", check=True,
+        ).stdout  # fmt: skip
     return [line.upper() for line in out.splitlines() if not line.startswith(">")]
 
 

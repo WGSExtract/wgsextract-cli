@@ -5,13 +5,19 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
+from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.paths import is_reparse_link
+from wgsextract_cli.core.pinned_folder import StagedPathError, open_staged
 from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = Path(__file__).parents[1] / "assets" / "resource_mirrors.json"
@@ -34,6 +40,61 @@ def mirror_for(url: str) -> dict[str, Any] | None:
 
 class MirrorError(OSError):
     """A mirror was unavailable or failed its integrity check."""
+
+
+def _part_staging(part: Path) -> tuple[Path, ...]:
+    """A mirror part and the files its resumable download keeps beside it."""
+    suffixes = (".partial", ".partial.source", ".partial.segments")
+    return (part, *(Path(f"{part}{suffix}") for suffix in suffixes))
+
+
+def mirror_staging_paths(entry: dict[str, Any], work: Path) -> tuple[Path, ...]:
+    """The staging folder, assembled file and part downloads a mirror reuses."""
+    paths = [work, work / "assembled"]
+    for index in range(len(entry["parts"])):
+        paths.extend(_part_staging(work / f"part{index:04d}"))
+    return tuple(paths)
+
+
+def is_staging_link(path: Path) -> bool:
+    """Whether a staging path is a symlink, junction or other link reparse point."""
+    try:
+        return is_reparse_link(os.lstat(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _staging_refusal(path: Path) -> str | None:
+    if is_staging_link(path):
+        return "must not be a symbolic link"
+    if not read_scope.may_follow(path):
+        return "is outside the allowed folders"
+    return None
+
+
+def require_mirror_staging(entry: dict[str, Any], work: Path) -> None:
+    """Refuse linked or out-of-scope staging before a mirror writes any of it.
+
+    Raised as a WGSExtractError, not a MirrorError, so it stops the download
+    instead of falling back to upstream.
+    """
+    for path in mirror_staging_paths(entry, work):
+        if refusal := _staging_refusal(path):
+            raise WGSExtractError(f"Mirror staging path ({path}) {refusal}.")
+
+
+def _check_staging(*paths: Path) -> None:
+    for path in paths:
+        if refusal := _staging_refusal(path):
+            raise MirrorError(f"mirror staging path ({path}) {refusal}")
+
+
+def _open_staged(path: Path, flags: int, mode: str) -> IO[bytes]:
+    """Open a staged file without following a link at it or its folders."""
+    try:
+        return open_staged(path, flags, mode, label="mirror staging path")
+    except StagedPathError as exc:
+        raise MirrorError(str(exc)) from exc
 
 
 def mirror_chunks(
@@ -64,9 +125,13 @@ def mirror_chunks(
     digest = hashlib.sha256()
     size = 0
     start = 0
+    _check_staging(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if assembled is not None:
-        with assembled.open("r+b") as saved:
+        with (
+            reference_read(assembled),
+            _open_staged(assembled, os.O_RDWR, "r+b") as saved,
+        ):
             for pinned in entry["parts"]:
                 checksum = hashlib.sha256()
                 candidate = digest.copy()
@@ -99,6 +164,7 @@ def mirror_chunks(
             if progress_callback:
                 progress_callback(offset + current, entry["size"], speed)
 
+        _check_staging(*_part_staging(part))
         complete = part.is_file() and verify_download_sha256(
             str(part), pinned["sha256"]
         )
@@ -113,16 +179,18 @@ def mirror_chunks(
             large=large,
         ):
             raise MirrorError(f"could not verify {pinned['url']}")
-        if part.stat().st_size != pinned["size"]:
-            part.unlink()
-            raise MirrorError(f"size mismatch for {pinned['url']}")
-        with part.open("rb") as source:
-            while chunk := source.read(1 << 20):
+        with reference_read(part), _open_staged(part, os.O_RDONLY, "rb") as source:
+            matches = os.fstat(source.fileno()).st_size == pinned["size"]
+            while matches and (chunk := source.read(1 << 20)):
                 if cancel_event and cancel_event.is_set():
                     raise MirrorError("download cancelled")
                 digest.update(chunk)
                 size += len(chunk)
                 yield chunk
+        if not matches:
+            # Closed first: Windows can't delete an open file.
+            part.unlink()
+            raise MirrorError(f"size mismatch for {pinned['url']}")
         if not (keep_staged and complete):
             part.unlink()
     if digest.hexdigest() != entry["sha256"] or size != entry["size"]:
@@ -148,9 +216,11 @@ def download_mirror(
     if expected_sha256 and expected_sha256.lower() != entry["sha256"]:
         logging.warning("MIRROR_FALLBACK: mirror differs from requested SHA-256.")
         return False
+    require_mirror_staging(entry, work)
     try:
         work.mkdir(parents=True, exist_ok=True)
-        with staged.open("ab") as output:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        with reference_read(staged), _open_staged(staged, flags, "ab") as output:
             for chunk in mirror_chunks(
                 entry,
                 work,
@@ -164,6 +234,8 @@ def download_mirror(
         if verify is not None:
             verify(staged)
         staged.replace(target)
+    except OnlineOnlyError:
+        raise
     except (OSError, WGSExtractError) as exc:
         if not (cancel_event and cancel_event.is_set()):
             logging.warning(

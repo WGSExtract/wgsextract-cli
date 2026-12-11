@@ -87,7 +87,7 @@ try {
       <p data-cytoband-status role="status" aria-live="polite" hidden></p>`;
     root.innerHTML = `
       ${scoped ? "" : `<header class="page-header">
-        <a class="genome-viewer-back" href="${fromNext ? "/next/#viewer" : "/"}">${escapeHTML(text("back"))}</a>
+        <a class="genome-viewer-back" href="${fromNext ? "/next/viewer" : "/"}">${escapeHTML(text("back"))}</a>
         <h1>${escapeHTML(text("title"))}</h1>
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}

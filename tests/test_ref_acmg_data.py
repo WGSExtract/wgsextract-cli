@@ -1,4 +1,4 @@
-"""`ref acmg-data`: the sources of `vcf acmg` and the
+"""`ref acmg-data`: the sources of `health acmg` and the
 Ensembl GFF3, fetched from a local server standing in for their publishers
 (the network is the boundary), checked, and built into fastVEP databases by
 the real fastVEP and bcftools. The sources are the one-gene fixtures of
@@ -13,19 +13,22 @@ import io
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 import zipfile
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from tests.acmg_test_helpers import copy_built_acmg_library, put_fastvep_on_path
 from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.http_server import RangeServer, serving
 from wgsextract_cli import api
+from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.api.ref import RefAcmgDataParams, RefStatusParams
-from wgsextract_cli.api.vcf import VcfAcmgParams
 from wgsextract_cli.core import _acmg_data_plan, acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, run_command
@@ -89,59 +92,94 @@ def _revel_zip() -> bytes:
     return out.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _fastvep_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    put_fastvep_on_path(monkeypatch)
+
+
+@cache
+def _base_publisher_data() -> tuple[dict[str, bytes], dict[str, dict[str, str]]]:
+    """Immutable publisher payloads and headers, built once per worker."""
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        gff3 = gzip.compress((GENE / "genes.gff3").read_bytes(), mtime=0)
+        clinvar = gzip.compress((FIXTURES / "clinvar.vcf").read_bytes(), mtime=0)
+        summary = gzip.compress(
+            (FIXTURES / "variant_summary.txt").read_bytes(), mtime=0
+        )
+        constraint = (FIXTURES / "constraint.tsv").read_bytes()
+        phylop = gzip.compress((FIXTURES / "phylop.wigFix").read_bytes(), mtime=0)
+        gnomad_vcf = _bgzf(_write(root / "gnomad.vcf", GNOMAD))
+        run_command([get_tool_path("tabix"), "-p", "vcf", str(gnomad_vcf)])
+        gnomad = gnomad_vcf.read_bytes()
+        spliceai = _spliceai(root / "served")
+        files = {
+            f"ensembl/{GFF3}": gff3,
+            "ensembl/CHECKSUMS": f"{_bsd_sum(gff3)} {GFF3}\n".encode(),
+            "clinvar.vcf.gz": clinvar,
+            "clinvar.vcf.gz.md5": f"{_md5(clinvar)}  /pub/clinvar_20261108.vcf.gz\n".encode(),
+            "variant_summary.txt.gz": summary,
+            "variant_summary.txt.gz.md5": f"{_md5(summary)}  variant_summary.txt.gz\n".encode(),
+            "constraint.tsv": constraint,
+            "clingen.csv": CLINGEN.encode(),
+            "revel.zip": _revel_zip(),
+            "phylop/chr1.phyloP100way.wigFix.gz": phylop,
+            "phylop/md5sum.txt": f"{_md5(phylop)}  chr1.phyloP100way.wigFix.gz\n".encode(),
+            "gnomad/chr1.vcf.bgz": gnomad,
+            "gnomad/chr1.vcf.bgz.tbi": Path(f"{gnomad_vcf}.tbi").read_bytes(),
+            "spliceai.vcf.gz": spliceai.read_bytes(),
+            "spliceai.vcf.gz.tbi": Path(f"{spliceai}.tbi").read_bytes(),
+            "rmsk.txt.gz": gzip.compress((FIXTURES / "rmsk.txt").read_bytes(), mtime=0),
+            "lcr.txt": (FIXTURES / "lcr.txt").read_bytes(),
+            "segdup.bed": (FIXTURES / "segdup.bed").read_bytes(),
+        }
+        headers = {
+            "constraint.tsv": _goog_hash(constraint),
+            "gnomad/chr1.vcf.bgz": _goog_hash(gnomad),
+        }
+        return files, headers
+
+
+@cache
+def _base_input_vcf() -> tuple[bytes, bytes]:
+    """Bgzipped + tabix-indexed default in_vep.vcf bytes, built once per worker."""
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        vcf = _bgzf(
+            _write(
+                root / "in_vep.vcf",
+                (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8"),
+            )
+        )
+        run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
+        return vcf.read_bytes(), Path(f"{vcf}.tbi").read_bytes()
+
+
+_PUBLISHER_ATTRS = {
+    "ENSEMBL": "ensembl/",
+    "CLINVAR_URL": "clinvar.vcf.gz",
+    "VARIANT_SUMMARY_URL": "variant_summary.txt.gz",
+    "CONSTRAINT_URL": "constraint.tsv",
+    "CLINGEN_URL": "clingen.csv",
+    "REVEL_URL": "revel.zip",
+    "PHYLOP_DIR": "phylop/",
+    "GNOMAD_URL": "gnomad/{chrom}.vcf.bgz",
+    "SPLICEAI_URL": "spliceai.vcf.gz",
+    "REPEATMASKER_URL": "rmsk.txt.gz",
+    "LCR_URL": "lcr.txt",
+    "SEGDUP_URL": "segdup.bed",
+}
+
+
 @pytest.fixture
 def publishers(tmp_path, monkeypatch):
     """Every source as its publisher serves it, with the checksum each
     publishes; the module's URLs point there."""
-    gff3 = gzip.compress((GENE / "genes.gff3").read_bytes(), mtime=0)
-    clinvar = gzip.compress((FIXTURES / "clinvar.vcf").read_bytes(), mtime=0)
-    summary = gzip.compress((FIXTURES / "variant_summary.txt").read_bytes(), mtime=0)
-    constraint = (FIXTURES / "constraint.tsv").read_bytes()
-    phylop = gzip.compress((FIXTURES / "phylop.wigFix").read_bytes(), mtime=0)
-    gnomad_vcf = _bgzf(_write(tmp_path / "gnomad.vcf", GNOMAD))
-    run_command([get_tool_path("tabix"), "-p", "vcf", str(gnomad_vcf)])
-    gnomad = gnomad_vcf.read_bytes()
-    spliceai = _spliceai(tmp_path / "served")
-    files = {
-        f"ensembl/{GFF3}": gff3,
-        "ensembl/CHECKSUMS": f"{_bsd_sum(gff3)} {GFF3}\n".encode(),
-        "clinvar.vcf.gz": clinvar,
-        "clinvar.vcf.gz.md5": f"{_md5(clinvar)}  /pub/clinvar_20261108.vcf.gz\n".encode(),
-        "variant_summary.txt.gz": summary,
-        "variant_summary.txt.gz.md5": f"{_md5(summary)}  variant_summary.txt.gz\n".encode(),
-        "constraint.tsv": constraint,
-        "clingen.csv": CLINGEN.encode(),
-        "revel.zip": _revel_zip(),
-        "phylop/chr1.phyloP100way.wigFix.gz": phylop,
-        "phylop/md5sum.txt": f"{_md5(phylop)}  chr1.phyloP100way.wigFix.gz\n".encode(),
-        "gnomad/chr1.vcf.bgz": gnomad,
-        "gnomad/chr1.vcf.bgz.tbi": Path(f"{gnomad_vcf}.tbi").read_bytes(),
-        "spliceai.vcf.gz": spliceai.read_bytes(),
-        "spliceai.vcf.gz.tbi": Path(f"{spliceai}.tbi").read_bytes(),
-        "rmsk.txt.gz": gzip.compress((FIXTURES / "rmsk.txt").read_bytes(), mtime=0),
-        "lcr.txt": (FIXTURES / "lcr.txt").read_bytes(),
-        "segdup.bed": (FIXTURES / "segdup.bed").read_bytes(),
-    }
-    with serving(None, files) as server:
+    base_files, base_headers = _base_publisher_data()
+    with serving(None, dict(base_files)) as server:
         server.etags = True
-        server.headers = {
-            "constraint.tsv": _goog_hash(constraint),
-            "gnomad/chr1.vcf.bgz": _goog_hash(gnomad),
-        }
-        for name, path in {
-            "ENSEMBL": "ensembl/",
-            "CLINVAR_URL": "clinvar.vcf.gz",
-            "VARIANT_SUMMARY_URL": "variant_summary.txt.gz",
-            "CONSTRAINT_URL": "constraint.tsv",
-            "CLINGEN_URL": "clingen.csv",
-            "REVEL_URL": "revel.zip",
-            "PHYLOP_DIR": "phylop/",
-            "GNOMAD_URL": "gnomad/{chrom}.vcf.bgz",
-            "SPLICEAI_URL": "spliceai.vcf.gz",
-            "REPEATMASKER_URL": "rmsk.txt.gz",
-            "LCR_URL": "lcr.txt",
-            "SEGDUP_URL": "segdup.bed",
-        }.items():
+        server.headers = dict(base_headers)
+        for name, path in _PUBLISHER_ATTRS.items():
             monkeypatch.setattr(_acmg_data_plan, name, server.url_for(path))
         yield server
 
@@ -156,13 +194,106 @@ def _spliceai(folder: Path) -> Path:
     return spliceai
 
 
+def _write_cached_spliceai(folder: Path) -> Path:
+    folder.mkdir(exist_ok=True)
+    base_files, _ = _base_publisher_data()
+    spliceai = folder / "spliceai.vcf.gz"
+    spliceai.write_bytes(base_files["spliceai.vcf.gz"])
+    Path(f"{spliceai}.tbi").write_bytes(base_files["spliceai.vcf.gz.tbi"])
+    return spliceai
+
+
 @pytest.fixture
 def library(tmp_path):
     """A library holding the one-gene genome, and a GRCh38 SpliceAI VCF."""
     lib = tmp_path / "lib"
     (lib / "genomes").mkdir(parents=True)
     shutil.copy(GENE / "genome.fa", lib / "genomes" / "genome.fa")
-    return lib, _spliceai(tmp_path)
+    return lib, _write_cached_spliceai(tmp_path)
+
+
+def _build_library_template(
+    root: Path, *, site_data: str = "library", use_spliceai_file: bool = True
+) -> tuple[Path, Path | None, str]:
+    """Build a reusable read-only ACMG library template once per module."""
+    base_files, base_headers = _base_publisher_data()
+    lib = root / "lib"
+    (lib / "genomes").mkdir(parents=True)
+    shutil.copy(GENE / "genome.fa", lib / "genomes" / "genome.fa")
+    spliceai = _write_cached_spliceai(root) if use_spliceai_file else None
+    with (
+        serving(None, dict(base_files)) as server,
+        pytest.MonkeyPatch.context() as mp,
+    ):
+        put_fastvep_on_path(mp)
+        server.etags = True
+        server.headers = dict(base_headers)
+        for name, path in _PUBLISHER_ATTRS.items():
+            mp.setattr(_acmg_data_plan, name, server.url_for(path))
+        api.ref.acmg_data(
+            RefAcmgDataParams(
+                ref=lib,
+                chromosomes="chr1",
+                spliceai_file=spliceai,
+                threads=2,
+                download=True,
+                site_data=site_data,
+            )
+        )
+        return lib, spliceai, server.url_for("")
+
+
+@pytest.fixture(scope="module")
+def _full_library_template(tmp_path_factory: pytest.TempPathFactory):
+    return _build_library_template(
+        tmp_path_factory.mktemp("acmg-full-lib"), site_data="library"
+    )
+
+
+def _seed_library(
+    template: tuple[Path, Path | None, str],
+    library: tuple[Path, Path],
+    publishers: RangeServer,
+    *,
+    drop_sources: tuple[str, ...] = (),
+    drop_databases: tuple[str, ...] = (),
+    drop_gff3: bool = False,
+) -> None:
+    """Copy a pre-built library template into ``library`` and remove only the
+    sources/databases a test wants ``ref acmg-data`` to rebuild or fail on."""
+    lib, spliceai = library
+    tpl_lib, tpl_spliceai, tpl_url = template
+    copy_built_acmg_library(
+        tpl_lib,
+        tpl_spliceai,
+        lib,
+        spliceai,
+        template_url=tpl_url,
+        dest_url=publishers.url_for(""),
+    )
+    if not (drop_sources or drop_databases or drop_gff3):
+        return
+    manifest = _manifest(library)
+    if drop_gff3:
+        manifest.pop("gff3", None)
+    for key in drop_sources:
+        source = manifest.get("sources", {}).pop(key, None)
+        if isinstance(source, dict):
+            for meta in source.get("files", {}).values():
+                file_path = meta.get("file") if isinstance(meta, dict) else None
+                if isinstance(file_path, str):
+                    target = Path(file_path)
+                    if target.is_relative_to(lib):
+                        target.unlink(missing_ok=True)
+                        Path(f"{file_path}.download.json").unlink(missing_ok=True)
+    for db_name in drop_databases:
+        entry = manifest.get("databases", {}).pop(db_name, None)
+        if isinstance(entry, dict):
+            for fname in entry.get("files", ()):
+                (_sa(library) / fname).unlink(missing_ok=True)
+        for path in _sa(library).glob(f"{db_name}.*"):
+            path.unlink()
+    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def _params(library, **extra) -> RefAcmgDataParams:
@@ -217,6 +348,15 @@ def _classes(vcf: Path) -> dict[int, str]:
     return out
 
 
+@pytest.fixture(scope="module")
+def _per_run_no_spliceai_template(tmp_path_factory: pytest.TempPathFactory):
+    return _build_library_template(
+        tmp_path_factory.mktemp("acmg-per-run-no-sa"),
+        site_data="per-run",
+        use_spliceai_file=False,
+    )
+
+
 @needs_fastvep
 def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     publishers, library, tmp_path
@@ -245,11 +385,11 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     assert status["gnomadRegionTracks"] == ["lcr", "segdup"]
     assert status["gnomadRegionFlagChromosomes"] == ["chr1"]
 
-    # vcf acmg reads the library's databases and GFF3 without being told.
+    # health acmg reads the library's databases and GFF3 without being told.
     vcf = _bgzf(_write(tmp_path / "in_vep.vcf", (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8')))  # fmt: skip
     run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
-    api.vcf.acmg(
-        VcfAcmgParams(
+    api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",
@@ -266,7 +406,16 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
 
 
 @needs_fastvep
-def test_a_download_that_fails_its_published_md5_is_removed(publishers, library):
+def test_a_download_that_fails_its_published_md5_is_removed(
+    publishers, library, _full_library_template
+):
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("clinvar",),
+        drop_databases=("clinvar",),
+    )
     publishers.files["clinvar.vcf.gz.md5"] = b"0" * 32 + b"  clinvar_20261108.vcf.gz\n"
 
     with pytest.raises(api.CommandFailed, match="clinvar:.*MD5"):
@@ -304,7 +453,16 @@ def test_too_little_free_space_is_refused_before_any_download(
 
 
 @needs_fastvep
-def test_a_spliceai_vcf_of_another_assembly_is_refused(publishers, library, tmp_path):
+def test_a_spliceai_vcf_of_another_assembly_is_refused(
+    publishers, library, tmp_path, _full_library_template
+):
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("spliceai",),
+        drop_databases=("spliceai_chr1",),
+    )
     text = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
     text = text.replace("##INFO", "##contig=<ID=1,length=249250621>\n##INFO", 1)
     grch37 = _bgzf(_write(tmp_path / "grch37.vcf", text))
@@ -334,13 +492,21 @@ def test_a_descending_or_enormous_range_is_refused_before_it_is_expanded(
 
 @needs_fastvep
 def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
-    publishers, library
+    publishers, library, _full_library_template
 ):
     """#629 review: a GFF3 downloaded but not yet recorded stayed unrecorded
-    (so vcf acmg never found it), and a REVEL zip deleted after it was recorded
+    (so health acmg never found it), and a REVEL zip deleted after it was recorded
     was never fetched again."""
-    lib, _ = library
-    api.ref.acmg_data(_params(library))
+    lib, spliceai = library
+    tpl_lib, tpl_spliceai, tpl_url = _full_library_template
+    copy_built_acmg_library(
+        tpl_lib,
+        tpl_spliceai,
+        lib,
+        spliceai,
+        template_url=tpl_url,
+        dest_url=publishers.url_for(""),
+    )
     manifest = _manifest(library)
     del manifest["gff3"]
     (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -354,6 +520,86 @@ def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
     assert manifest["gff3"]["verified"].startswith("Ensembl CHECKSUMS")
     assert manifest["databases"]["revel_chr1"]["records"] == 1
     assert api.ref.status(RefStatusParams(ref=lib)).details["acmgData"]["installed"]
+
+
+@needs_fastvep
+def test_copied_library_is_reused_without_redownload_including_root_receipts(
+    publishers, library, tmp_path, _full_library_template
+):
+    """PR #2564 review: copy_built_acmg_library must rebase download receipts
+    everywhere in the copied library (including root GFF3 receipts), so a second
+    `ref acmg-data` run against a new server reuses the copied files with no
+    re-download."""
+    lib, spliceai = library
+    tpl_lib, tpl_spliceai, tpl_url = _full_library_template
+    staged_tpl = tmp_path / "staged_tpl"
+    staged_spliceai = _write_cached_spliceai(tmp_path / "staged_sp")
+    copy_built_acmg_library(
+        tpl_lib,
+        tpl_spliceai,
+        staged_tpl,
+        staged_spliceai,
+        template_url=tpl_url,
+        dest_url=tpl_url,
+    )
+    gff3_file = staged_tpl / "downloads" / "acmg" / GFF3
+    gff3_bytes = gff3_file.read_bytes()
+    gff3_file.with_name(f"{GFF3}.download.json").write_text(
+        json.dumps(
+            {
+                "verification": "trust-on-first-use",
+                "url_sha256": hashlib.sha256(
+                    f"{tpl_url}ensembl/{GFF3}".encode()
+                ).hexdigest(),
+                "sha256": hashlib.sha256(gff3_bytes).hexdigest(),
+                "size": len(gff3_bytes),
+                "etag": None,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    copy_built_acmg_library(
+        staged_tpl,
+        staged_spliceai,
+        lib,
+        spliceai,
+        template_url=tpl_url,
+        dest_url=publishers.url_for(""),
+    )
+
+    # First: a no-op second `ref acmg-data` run reuses the copied library with
+    # zero downloads.
+    api.ref.acmg_data(_params(library))
+    assert _gets(publishers) == 0
+
+    # Second: force `ref acmg-data` to re-verify both the root GFF3 receipt and
+    # a source receipt under `acmg/sources`; both must match the rebased server
+    # URLs and be reused with no re-download of either file.
+    manifest = _manifest(library)
+    del manifest["gff3"]
+    del manifest["databases"]["omim"]
+    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
+    publishers.paths.clear()
+    publishers.requests.clear()
+
+    api.ref.acmg_data(_params(library))
+
+    assert f"ensembl/{GFF3}" not in publishers.get_paths
+    assert "clingen.csv" not in publishers.get_paths
+    manifest = _manifest(library)
+    assert manifest["gff3"]["verified"].startswith("Ensembl CHECKSUMS")
+    assert manifest["databases"]["omim"]["records"] == 1
+    copied_receipt = json.loads(
+        (lib / "downloads" / "acmg" / f"{GFF3}.download.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert (
+        copied_receipt["url_sha256"]
+        == hashlib.sha256(publishers.url_for(f"ensembl/{GFF3}").encode()).hexdigest()
+    )
 
 
 def test_a_dry_run_leaves_the_last_builds_result_manifest(publishers, library):
@@ -415,11 +661,18 @@ def test_revel_is_cut_one_chromosome_at_a_time(tmp_path):
 
 @needs_fastvep
 def test_spliceai_provenance_and_sha256_are_those_of_the_file_used(
-    publishers, library, tmp_path
+    publishers, library, tmp_path, _full_library_template
 ):
     """#1010 review: a --spliceai-file was recorded (and copied into
     acmg_summary.json) as Ensembl's MANE SNVs, and had no SHA-256."""
     lib, spliceai = library
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("spliceai",),
+        drop_databases=("spliceai_chr1",),
+    )
     api.ref.acmg_data(_params(library))
 
     recorded = _manifest(library)["sources"]["spliceai"]
@@ -430,13 +683,20 @@ def test_spliceai_provenance_and_sha256_are_those_of_the_file_used(
 
 @needs_fastvep
 def test_a_new_clinvar_release_is_fetched_with_the_download_cache_on(
-    publishers, library, tmp_path, monkeypatch
+    publishers, library, tmp_path, monkeypatch, _full_library_template
 ):
     """#1010 review: with [dev] download_cache on, the URL-keyed cache gave
     back last week's ClinVar, which then failed the new release's MD5 on
     every rerun."""
     from wgsextract_cli.core.config import settings
 
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("clinvar",),
+        drop_databases=("clinvar",),
+    )
     monkeypatch.setitem(settings, "dev", {"download_cache": True})
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     api.ref.acmg_data(_params(library))
@@ -456,11 +716,18 @@ def test_a_new_clinvar_release_is_fetched_with_the_download_cache_on(
 
 @needs_fastvep
 def test_a_phylop_download_whose_build_failed_is_kept_for_the_rerun(
-    publishers, library
+    publishers, library, _full_library_template
 ):
     """#1010 review: the cleanup after a failed source deleted the phyloP
     download (and any resumable .partial) the recovery message says a rerun
     resumes, so the rerun downloaded it all again."""
+    _seed_library(
+        _full_library_template,
+        library,
+        publishers,
+        drop_sources=("phylop",),
+        drop_databases=("phylop_chr1",),
+    )
     broken = gzip.compress(b"not a wigFix file\n", mtime=0)
     publishers.files["phylop/chr1.phyloP100way.wigFix.gz"] = broken
     publishers.files["phylop/md5sum.txt"] = (
@@ -587,7 +854,7 @@ def test_a_server_checks_the_library_and_folders_ref_acmg_data_writes(
 
 def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path):
     """#1010 review: an allowed databases folder whose acmg_data.json names a
-    GFF3 elsewhere made vcf acmg read it, and write fastVEP's transcript cache
+    GFF3 elsewhere made health acmg read it, and write fastVEP's transcript cache
     beside it, outside serve --allow and without the job lock on that folder."""
     from wgsextract_cli.server.operations import (
         PathGuard,
@@ -607,7 +874,7 @@ def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path)
     )
     vcf = allowed / "in.vcf.gz"
     request = {"input": str(vcf), "research_acmg": True}
-    op = find("vcf/acmg")
+    op = find("health/acmg")
 
     for given in ({"sa_dir": str(sa)}, {"ref": str(allowed / "lib")}):
         params = params_from_json(op, {**request, **given})
@@ -642,7 +909,7 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
     lib = allowed / "lib"
     (lib / "downloads" / "acmg" / "sa").mkdir(parents=True)
     _link(lib / linked, outside / "target")
-    op = find("vcf/acmg")
+    op = find("health/acmg")
     request = {
         "input": str(allowed / "in.vcf.gz"),
         "research_acmg": True,
@@ -659,6 +926,12 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
 
 
 def _input(tmp_path: Path, extra: str = "") -> Path:
+    if not extra:
+        vcf_bytes, tbi_bytes = _base_input_vcf()
+        vcf = tmp_path / "in_vep.vcf.gz"
+        vcf.write_bytes(vcf_bytes)
+        Path(f"{vcf}.tbi").write_bytes(tbi_bytes)
+        return vcf
     lines = (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8').splitlines(keepends=True)  # fmt: skip
     at = next(i for i, line in enumerate(lines) if line.startswith("1\t2500\t"))
     vcf = _bgzf(
@@ -669,8 +942,8 @@ def _input(tmp_path: Path, extra: str = "") -> Path:
 
 
 def _acmg_run(lib: Path, vcf: Path, out: Path, site_data: str = "library"):
-    return api.vcf.acmg(
-        VcfAcmgParams(
+    return api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",
@@ -752,12 +1025,20 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
      ("spliceai.vcf.gz", "SpliceAI")],
 )  # fmt: skip
 def test_per_run_refuses_when_the_publisher_has_no_data(
-    publishers, library, tmp_path, missing, named
+    publishers, library, tmp_path, missing, named, _per_run_no_spliceai_template
 ):
     # A source that can't be read per run is refused, as a library without it
     # is: fastVEP alone would classify without it, which reads as VUS.
     lib, _ = library
-    api.ref.acmg_data(_params(library, site_data="per-run", spliceai_file=None))
+    tpl_lib, _, tpl_url = _per_run_no_spliceai_template
+    copy_built_acmg_library(
+        tpl_lib,
+        None,
+        lib,
+        None,
+        template_url=tpl_url,
+        dest_url=publishers.url_for(""),
+    )
     publishers.statuses[missing] = 404
     publishers.paths.clear()
     result = _acmg_run(lib, _input(tmp_path), tmp_path / "out", site_data="per-run")

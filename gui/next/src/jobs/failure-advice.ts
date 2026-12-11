@@ -48,7 +48,7 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
   if (code === "path_not_allowed" || code === "index_destination_unavailable") {
     return {
       title: message("next.jobs.failure.destination"),
-      href: "#settings",
+      href: "/next/settings",
       label: message("next.jobs.failure.allowedFolders"),
     };
   }
@@ -84,7 +84,7 @@ export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: Fail
     return {
       title: message("next.jobs.failure.referenceMissing"),
       help: message("next.jobs.failure.referenceHelp"),
-      href: "#references/data",
+      href: "/next/references/data",
       label: message("next.settings.reviewReferences"),
     };
   }
@@ -116,7 +116,7 @@ export function explainFailure(advice?: FailureAdvice) {
           ? message("next.jobs.failure.toolsNamed", { tools: formatList(advice.tools) })
           : message("next.jobs.failure.tools"),
         help: message("next.jobs.failure.toolsHelp"),
-        href: "#tools/programs",
+        href: "/next/programs",
         label: message("next.jobs.failure.analysisTools"),
       };
     case "reference_missing":
@@ -128,14 +128,14 @@ export function explainFailure(advice?: FailureAdvice) {
             : "next.jobs.failure.referenceMismatch"
         ),
         help: message("next.jobs.failure.referenceHelp"),
-        href: "#references/genomes",
+        href: "/next/references/genomes",
         label: message("next.settings.reviewReferences"),
       };
     case "input_unreadable":
       return {
         title: message("next.jobs.failure.input"),
         help: message("next.jobs.failure.inputHelp"),
-        href: "#library",
+        href: "/next/",
         label: message("next.jobs.failure.openLibrary"),
       };
     case "no_y_markers":
@@ -157,7 +157,7 @@ export function explainFailure(advice?: FailureAdvice) {
       return {
         title: message("next.jobs.failure.offline"),
         help: message("next.jobs.failure.offlineHelp"),
-        href: "#settings/network",
+        href: "/next/settings/network",
         label: message("next.settings.networkSettings"),
       };
   }

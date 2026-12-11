@@ -42,8 +42,10 @@ EXECUTION_INPUTS = (
     "scripts/ci_run_tests.py",
     "scripts/ci_test_tiers.py",
     "scripts/ci_test_cache.py",
+    "scripts/ci_scan_cache.py",
     "scripts/ci_select_tests.py",
     "scripts/ci_test_dependencies.py",
+    "scripts/ci_test_markers.py",
 )
 # Runner identity from the GitHub-hosted image, when present.
 RUNNER_VARIABLES = ("ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH")

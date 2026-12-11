@@ -75,7 +75,7 @@ class RefDenseSaParams(Params):
     """Build wgse-bwa's optional dense suffix-array file for a FASTA's BWA
     index (``<ref>.wgse-sa<interval>``, 0.8 GB for hs38 at 16), list the
     FASTA's files, or delete them. Needs wgse-bwa 0.11.0 or later on PATH;
-    ``align``/``realign`` read the file only when asked
+    ``reads align``/``reads realign`` read the file only when asked
     (``dense_suffix_array``)."""
 
     COMMAND = "ref dense-sa"
@@ -262,10 +262,11 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
             )
 
 
-def _status_ref_param() -> Any:
+def _status_ref_param(doc: str | None = None) -> Any:
     return param(
         None,
-        doc="Reference library folder or its FASTA. Defaults: reference_library, "
+        doc=doc
+        or "Reference library folder or its FASTA. Defaults: reference_library, "
         "then reference_fasta's library, then the default library.",
         flags=("--ref",),
         path="file_or_directory",
@@ -273,11 +274,15 @@ def _status_ref_param() -> Any:
     )
 
 
-def _mygenomes_library_param(help: str) -> Any:
+def _mygenomes_library_param(
+    help: str, *, doc: str | None = None, metavar: str | None = None
+) -> Any:
     return param(
         None,
         help=help,
-        doc="Test genome library (config: mygenomes_library, else workspace mygenomes/).",
+        doc=doc
+        or "Test genome library (config: mygenomes_library, else workspace mygenomes/).",
+        metavar=metavar,
         path="directory",
         hidden_flags=("--dataset-library", "--genome-library"),
         former_names=("dataset_library",),
@@ -286,37 +291,67 @@ def _mygenomes_library_param(help: str) -> Any:
 
 @dataclass(frozen=True, kw_only=True)
 class RefStatusParams(Params):
-    """Report genomes, indexes, annotation assets and the test genome in
-    result ``details``. See docs/reference-genomes.md."""
+    """Report genomes, indexes, annotations and test genome in ``details``.
+    See docs/reference-genomes.md."""
 
     COMMAND = "ref status"
 
-    ref: Path | None = _status_ref_param()
+    ref: Path | None = _status_ref_param(
+        "Reference library or FASTA (defaults: reference_library, "
+        "reference_fasta's, or default)."
+    )
     input: Path | None = optional_input_param(
-        "BAM/CRAM or VCF that selects the annotation build."
+        "BAM/CRAM or VCF selecting annotation build."
     )
     mygenomes_library: Path | None = _mygenomes_library_param(
-        "Test genome's My Genomes library folder."
+        "Test genome library folder.",
+        doc="Test genome folder (config mygenomes_library, else mygenomes/).",
+        metavar="DIR",
     )
     annotation_vcf: Path | None = param(
         None,
-        help="Custom annotation VCF to check.",
+        help="Custom annotation VCF.",
+        metavar="VCF",
         path="file",
     )
     inventory_only: bool = param(
         False,
         action="store_true",
-        help="Read local metadata without opening FASTAs.",
+        help="Read local metadata; skip FASTAs.",
     )
     verify_resource: str | None = param(
         None,
-        help="Verify one installed reference resource offline.",
-        choices=("gene-map", "dbsnp", "microarray-targets", "aadr", "ybrowse"),
+        help="Verify one resource offline.",
+        metavar="RESOURCE",
+        choices=(
+            "gene-map",
+            "dbsnp",
+            "microarray-targets",
+            "aadr",
+            "ybrowse",
+            "ancestry",
+            "bootstrap",
+            "clinvar",
+            "revel",
+            "gnomad",
+            "cadd",
+            "gerp",
+            "phylop",
+            "spliceai",
+            "alphamissense",
+            "pharmgkb",
+        ),
     )
     resource_build: str = param(
         "hg38",
-        help="Build to verify with --verify-resource (default: hg38).",
+        help="Build to verify (default: hg38).",
+        metavar="BUILD",
         choices=("hg19", "hg38"),
+    )
+    resource_release: str | None = param(
+        None,
+        help="gnomAD release to verify.",
+        choices=("2.1.1", "4.1"),
     )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:

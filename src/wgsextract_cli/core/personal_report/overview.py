@@ -12,6 +12,7 @@ from wgsextract_cli.core.report_documents import (
     ReportAncestryComponentDocument,
     ReportAncestryDocument,
     ReportAncestryFields,
+    ReportAncestryRegionDocument,
     ReportFactDocument,
     ReportMetricDocument,
     ReportMicroarrayDocument,
@@ -62,10 +63,10 @@ _MICROARRAY_ROLES = ("combined_kit", "vendor_kit", "aadr")
 
 
 def _overview(ctx: _Context) -> ReportOverviewDocument:
-    info = ctx.latest_vcf(_command("info"))
+    info = ctx.latest_vcf(_command("info")) or ctx.latest_vcf(_command("raw info"))
     run = ctx.latest(_command("qc contamination"))
     run = run if run is not None and run.status == "ok" else None
-    repeat_run = ctx.latest(_command("typing str"))
+    repeat_run = ctx.latest(_command("health repeats"))
     repeat_run = (
         repeat_run if repeat_run is not None and repeat_run.status == "ok" else None
     )
@@ -171,10 +172,15 @@ def _overview(ctx: _Context) -> ReportOverviewDocument:
 
 
 def _lineage(ctx: _Context) -> ReportSectionDocument:
-    y = ctx.latest_vcf(_command("lineage y-haplogroup"))
-    mt = ctx.latest_vcf(_command("lineage mt-haplogroup"))
+    y = ctx.latest_vcf(_command("lineage y"))
+    mt = ctx.latest_vcf(_command("lineage mt"))
     section = _section("lineage", [y, mt], ctx)
-    from wgsextract_cli.core.lineage_links import tree_links
+    from wgsextract_cli.core.lineage_links import (
+        link_target,
+        normalize_haplogroup,
+        sanitize_haplogroup_text,
+        tree_links,
+    )
 
     sex = ctx.fact("sex")
     female = bool(sex and str(sex.get("value")) == "Female")
@@ -182,19 +188,19 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
         (y, "Y-DNA haplogroup", False, "chrY"),
         (mt, "mtDNA haplogroup", True, "chrM"),
     ):
-        command = "lineage mt-haplogroup" if mitochondrial else "lineage y-haplogroup"
+        command = "lineage mt" if mitochondrial else "lineage y"
         if source is None or source.status != "ok":
             if not mitochondrial and female:
                 continue
             _missing(section, what, ctx.command_for(command, ctx.alignment, "cram"))
             continue
-        haplogroup = str(source.metrics.get("haplogroup") or "")
+        haplogroup = sanitize_haplogroup_text(source.metrics.get("haplogroup"))
         if not haplogroup:
             continue
         quality_key = "haplogroup_quality" if mitochondrial else "qc_score"
         quality = source.metrics.get(quality_key)
         label, reasons = _quality_label(quality, source.warnings())
-        marker = source.metrics.get("haplogroup_marker")
+        marker = normalize_haplogroup(source.metrics.get("haplogroup_marker"))
         detail = ", ".join(
             x
             for x in (
@@ -203,6 +209,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
             )
             if x
         )
+        link_hg = link_target(haplogroup, marker=marker, mitochondrial=mitochondrial)
         section["findings"].append(
             _finding(
                 "lineage",
@@ -215,7 +222,7 @@ def _lineage(ctx: _Context) -> ReportSectionDocument:
                 evidence=ctx.rel(source.output("haplogroup_report")),
                 region=region,
                 manifest=ctx.rel(source.manifest),
-                links=tree_links(haplogroup, mitochondrial=mitochondrial),
+                links=tree_links(link_hg, mitochondrial=mitochondrial),
             )
         )
     summary = "; ".join(f"{f['label']} {f['value']}" for f in section["findings"])
@@ -236,7 +243,7 @@ ANCESTRY_NOTE = (
 
 
 def _ancestry(ctx: _Context) -> ReportAncestryDocument:
-    source = ctx.latest_vcf(_command("qc ancestry"))
+    source = ctx.latest_vcf(_command("ancestry admixture"))
     section: ReportAncestryDocument = {
         **_section("ancestry", [source], ctx),
         **ReportAncestryFields(),
@@ -246,8 +253,8 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
     if source is None or source.status != "ok":
         _missing(
             section,
-            "Ancestral Roots (qc ancestry)",
-            ctx.command_for("qc ancestry", ctx.alignment or ctx.vcf, "cram"),
+            "Ancestral Roots (ancestry admixture)",
+            ctx.command_for("ancestry admixture", ctx.alignment or ctx.vcf, "cram"),
         )
         return section
     table = source.output("ancestry_table")
@@ -256,21 +263,27 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
             rows = list(csv.DictReader(stream, delimiter="\t"))
     except (OSError, csv.Error):
         rows = []
+    regions: list[ReportAncestryRegionDocument] = []
     for row in rows:
         try:
-            section["components"].append(
-                ReportAncestryComponentDocument(
-                    k=int(row["k"]),
-                    name=row["component"],
-                    region=row["region"],
-                    proportion=float(row["proportion"]),
-                    lower=float(row["lower_95"]),
-                    upper=float(row["upper_95"]),
-                    reference_populations=row["reference_populations"],
-                )
+            share = ReportAncestryRegionDocument(
+                name=row["component"],
+                region=row["region"],
+                proportion=float(row["proportion"]),
+                lower=float(row["lower_95"]),
+                upper=float(row["upper_95"]),
+                reference_populations=row["reference_populations"],
             )
+            if row["k"] == "regions":
+                regions.append(share)
+            else:
+                section["components"].append(
+                    ReportAncestryComponentDocument(k=int(row["k"]), **share)
+                )
         except (KeyError, ValueError):
             continue
+    if regions:
+        section["regions"] = sorted(regions, key=lambda r: -r["proportion"])
     section["metrics"] = {
         k: source.metrics[k]
         for k in ("ancestry_sites", "ancestry_depth", "ancestry_confidence")

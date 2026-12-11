@@ -10,6 +10,8 @@ import pytest
 
 from tests.ci_routing_helpers import run_router
 
+CI_POLICY = True
+
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = Path("scripts/validate_site_sources.py")
 PAGE = "---\ntitle: 'It''s a site: example'\n---\nBody\n"

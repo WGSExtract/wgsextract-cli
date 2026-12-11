@@ -31,9 +31,9 @@ from ._specs.extract import _GENE_HELP as _GENE_HELP
 from ._specs.extract import REGION_FORMATS as REGION_FORMATS
 from ._specs.extract import REGION_TARGETS as REGION_TARGETS
 from ._specs.extract import SHARED_CLI_HELP as SHARED_CLI_HELP
-from ._specs.extract import BamSubsetParams as BamSubsetParams
 from ._specs.extract import CustomParams as CustomParams
 from ._specs.extract import ExtractRegionParams as ExtractRegionParams
+from ._specs.extract import HirisPlexParams as HirisPlexParams
 from ._specs.extract import MitoFastaParams as MitoFastaParams
 from ._specs.extract import MitoVcfParams as MitoVcfParams
 from ._specs.extract import MtBamParams as MtBamParams
@@ -86,21 +86,6 @@ def mt_bam(
     from wgsextract_cli.commands.extract import run_mt_bam
 
     return execute(params, run_mt_bam, progress=progress, cancel=cancel, check=check)
-
-
-def bam_subset(
-    params: BamSubsetParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Subsample the reads (output role ``subset_bam``)."""
-    from wgsextract_cli.commands.extract import run_bam_subset
-
-    return execute(
-        params, run_bam_subset, progress=progress, cancel=cancel, check=check
-    )
 
 
 def ydna_bam(
@@ -189,9 +174,26 @@ def region(
     return execute(params, run_region, progress=progress, cancel=cancel, check=check)
 
 
+def hirisplex_s(
+    params: HirisPlexParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Write a local calculator input CSV (output role ``hirisplex_s_csv``).
+
+    Result details report missing/low-coverage markers and explain what a
+    manual upload would share with Erasmus MC. Nothing is sent by this call.
+    """
+    from wgsextract_cli.commands._extract_hirisplex import run_hirisplex
+
+    return execute(params, run_hirisplex, progress=progress, cancel=cancel, check=check)
+
+
 __all__ = [
-    "BamSubsetParams",
     "CustomParams",
+    "HirisPlexParams",
     "MitoFastaParams",
     "MitoVcfParams",
     "MtBamParams",
@@ -200,8 +202,8 @@ __all__ = [
     "YMtExtractParams",
     "YdnaBamParams",
     "YdnaVcfParams",
-    "bam_subset",
     "custom",
+    "hirisplex_s",
     "mito_fasta",
     "mito_vcf",
     "mt_bam",

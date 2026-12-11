@@ -1,6 +1,7 @@
 """SSD working copies preserve the archive's identity and stay disposable."""
 
 import ast
+import gzip
 import json
 import os
 import plistlib
@@ -16,9 +17,11 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
+from tests.lineage_test_helpers import snp_bam_sample
 from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
-from wgsextract_cli.api import align, info, mygenomes, vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from wgsextract_cli.api import info, mygenomes, reads, vcf
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
@@ -35,6 +38,25 @@ from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import find
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+def _vcf_header_lines(path: Path) -> list[str]:
+    lines: list[str] = []
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        for line in stream:
+            if not line.startswith("#"):
+                break
+            lines.append(line.rstrip("\r\n"))
+    return lines
+
+
+def _vcf_samples(path: Path) -> list[str]:
+    for line in _vcf_header_lines(path):
+        if line.startswith("#CHROM\t"):
+            return line.split("\t")[9:]
+    return []
 
 
 @pytest.fixture
@@ -732,10 +754,7 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     called = out / "snps.vcf.gz"
     assert vcf_calls(called) == sample.calls
     for output_vcf in (called, out / "bcftools.g.vcf.gz"):
-        header = run_command(
-            ["bcftools", "view", "--no-version", "-h", str(output_vcf)],
-            capture_output=True,
-        ).stdout
+        header = "\n".join(_vcf_header_lines(output_vcf))
         assert sample.ref in header and ".wgse-working-copies" not in header
     variant = next(item for item in manifest["outputs"] if item["path"] == str(called))
     assert variant["artifact"]["called_from"][0]["path"] == sample.cram
@@ -754,7 +773,7 @@ def test_2082_scoped_server_plans_intervals_and_gvcf_with_original_reference(
 ):
     archive, ssd, *_ = disks
     contig = "HLA-A*01:01:01:01"
-    sample = snp_sample(archive, contig=contig)
+    sample = snp_bam_sample(archive, contig=contig)
     out = tmp_path / "calls"
     out.mkdir()
     ploidy = archive / "ploidy.txt"
@@ -829,7 +848,11 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     disks, tmp_path, kind, male
 ):
     archive, ssd, *_ = disks
-    made = snp_sample(archive, read_group="@RG\tID:rg", contig="chrX")
+    made = (
+        snp_bam_sample(archive, read_group="@RG\tID:rg", contig="chrX")
+        if kind == "bam"
+        else snp_sample(archive, read_group="@RG\tID:rg", contig="chrX")
+    )
     reads = Path(getattr(made, kind))
     out = tmp_path / "calls"
     ploidy_file = tmp_path / "ploidy.txt"
@@ -857,10 +880,7 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
     assert list(ssd.rglob(Path(made.ref).name))
     assert not list(ssd.rglob(reads.name))
     for output in (out / "snps.vcf.gz", out / "bcftools.g.vcf.gz"):
-        samples = run_command(
-            ["bcftools", "query", "-l", str(output)], capture_output=True
-        )
-        assert samples.stdout.splitlines() == [str(reads)]
+        assert _vcf_samples(output) == [str(reads)]
         (call,) = vcf_calls(output, "chrX:1000")
         assert call[1] == "1000" and call[-1] == ("1" if male else "1/1")
 
@@ -878,7 +898,7 @@ def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
     disks, tmp_path, region, copies
 ):
     archive, ssd, *_ = disks
-    sample = snp_sample(archive)
+    sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
         result = vcf.call(
             vcf.VcfCallParams(
@@ -899,7 +919,7 @@ def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
 @pytest.mark.parametrize("operation", ["sampled", "regional", "streaming"])
 def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, operation):
     archive, ssd, *_ = disks
-    sample = snp_sample(archive)
+    sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
         if operation == "sampled":
             results = info.coverage_sample(
@@ -929,7 +949,7 @@ def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
     cram = archive / "reads.cram"
     shutil.copyfile(ont["cram"], cram)
     shutil.copyfile(ont["cram"] + ".crai", Path(f"{cram}.crai"))
-    params = align.RealignParams(
+    params = reads.ReadsRealignParams(
         input=cram,
         ref=Path(ont["ref"]),
         outdir=tmp_path / "aligned",
@@ -940,7 +960,7 @@ def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
         chunk_size=str(cram.stat().st_size // 8),
     )
     with scoped_config(_config(tmp_path, ssd, "always")):
-        result = align.realign(params)
+        result = reads.realign(params)
     alignment = next(output for output in result.outputs if output.role == "alignment")
     assert str(cram) in {record.path for record in result.inputs}
     assert ".wgse-working-copies" not in json.dumps(result.to_dict())
@@ -984,7 +1004,7 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
 @needs_tools("samtools")
 def test_2082_serve_explicit_cache_flags_reach_workers_and_janitor(disks, tmp_path):
     archive, ssd, *_ = disks
-    reads = snp_sample(archive).bam
+    reads = snp_bam_sample(archive).bam
     out = tmp_path / "coverage"
     out.mkdir()
     configured, override = ssd / "configured", ssd / "override"

@@ -31,7 +31,7 @@ from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
-from ..genotyping.common import Alignment, env_tool, open_alignment
+from ..health.common import Alignment, env_tool, open_alignment
 
 TOOL = ENV = "verifybamid2"
 PANEL_FILES = (".UD", ".mu", ".bed")

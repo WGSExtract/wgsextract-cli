@@ -7,9 +7,11 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { historicYResultNotice, maternalTool, yDnaEligibility, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage } from "../../y-result.ts";
+  import LineageExternalLinks from "../../components/LineageExternalLinks.svelte";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
-  import { guidedFileHref, lineageEvidence } from "./model.ts";
+  import { taskHref } from "../../tasks/routes.ts";
+  import { lineageEvidence } from "./model.ts";
 
   let {
     person,
@@ -26,16 +28,16 @@
     unavailable: boolean;
     retry: () => void;
   } = $props();
-  const proportions = $derived(results.find(({ job }) => job.op === "qc/ancestry"));
+  const proportions = $derived(results.find(({ job }) => job.op === "ancestry/admixture"));
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
   const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
-  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", lineageSource).blocked);
+  const yBlocked = $derived(yDnaEligibility("lineage/y", lineageSource).blocked);
   const savedOnly = $derived(proportions && !sources.includes(proportions.file));
   const proportionsHref = $derived(
     savedOnly && proportions
       ? jobHref(proportions.job.id)
       : sources.length
-        ? guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0]).id)
+        ? taskHref("haplogroups", { person, file: proportions?.file ?? sources[0] })
         : undefined
   );
 </script>
@@ -46,13 +48,13 @@
     {#if lineageSource}<a
         class="ui-button"
         data-size="small"
-        href={guidedFileHref("ancestry", person.id, lineageSource.id)}
+        href={taskHref("haplogroups", { person, file: lineageSource })}
       >
         {message("next.ui.routes.personAncestry.lineage-details")}
       </a>{/if}
   </div>
   {#if !lineageSource && !results.some(({ job }) => lineageOptions.some(({ op }) => op === job.op))}
-    <p class="sheet empty">
+    <p class="empty">
       {message("next.ui.routes.personAncestry.no-sequencing-file-is-ready-for")}
     </p>
   {:else}
@@ -94,13 +96,14 @@
                 {message("next.ui.routes.personAncestry.from")}
                 <a
                   href={sources.includes(entry.file)
-                    ? guidedFileHref("ancestry", person.id, entry.file.id)
+                    ? taskHref("haplogroups", { person, file: entry.file })
                     : jobHref(entry.job.id)}
                 >
                   {entry.file.name}
                 </a>
               </small>
               {#if evidence}<small>{evidence}</small>{/if}
+              <LineageExternalLinks op={line.op} {metrics} />
             </dd>
           {:else if line.key === "y" && yBlocked}
             <dd>{message("next.ui.routes.personAncestry.y-dna-analysis-is-unavailable")}</dd>
@@ -114,11 +117,7 @@
           {#if line.key === "y" && yBlocked}
             <dd>
               {#if !historic}{yBlocked}
-              {/if}{#if lineageSource}<a
-                  class="ui-button"
-                  data-size="small"
-                  href={maternalTool(person.id, lineageSource.id)}
-                >
+              {/if}{#if lineageSource}<a class="ui-button" data-size="small" href={maternalTool(person, lineageSource)}>
                   {message("next.ui.routes.personAncestry.use-mtdna-instead")}
                 </a>{/if}
             </dd>
@@ -130,10 +129,10 @@
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
     {#if proportionsHref}<a class="ui-button" data-size="small" href={proportionsHref}>
-        {savedOnly ? "View result" : rows.length ? "Intervals and regions" : "Estimate proportions"}
+        {savedOnly ? "View result" : rows.length ? "Intervals and regions" : message("next.files.estimateProportions")}
       </a>{/if}
   </div>
-  <div class="sheet empty">
+  <div class={proportions && rows.length ? "sheet sheet-pad" : "empty"}>
     {#if proportions && rows.length}
       <AncestryBar {rows} />
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
@@ -175,16 +174,16 @@
     overflow-wrap: anywhere;
   }
   .empty,
-  .lineage {
-    padding: 14px 16px;
-    margin: 0;
-    max-width: none;
-  }
   .empty p,
   dd {
     margin: 0;
   }
+  .empty {
+    color: var(--c-text-2);
+  }
   .lineage {
+    margin: 0;
+    padding: 14px 16px;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 10px 16px;

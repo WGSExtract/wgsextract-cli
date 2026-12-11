@@ -4,6 +4,7 @@
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile } from "./library.ts";
   import { message } from "./locale.ts";
+  import { jobHref } from "./jobs/format.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
@@ -83,7 +84,7 @@
         : copy
           ? message("next.library.repair.copyQueued")
           : text.indexSubmitted}
-    <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
+    <a href={jobHref(job)}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
 {:else if file.readiness?.index === "missing" || copy}
   {#if repair.kind === "eligible"}
@@ -118,10 +119,8 @@
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
         <p>{copy ? message("next.library.repair.copyResult", { result: repair.creates }) : text.indexHelp}</p>
-        {#if copy && report?.output_bytes != null}
+        {#if copy && typeof report?.output_bytes === "number" && report.output_bytes > 0}
           <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
-        {:else if copy && report?.ready}
-          <p>{message("next.library.repair.copySpaceUnknown")}</p>
         {/if}
         {#if problem}<FailureNotice diagnostic={problem} inline announce="alert" />{/if}
         {#each report?.diagnostics ?? [] as diagnostic (diagnostic)}

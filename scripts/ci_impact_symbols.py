@@ -16,7 +16,9 @@ SYMBOL_CONTRACTS = {
         "tests/test_chunked_realign.py",
         "tests/test_chunked_realign_resume.py",
     ),
-    "src/wgsextract_cli/commands/qc/_relate_vcf.py": ("tests/test_somalier_relate.py",),
+    "src/wgsextract_cli/commands/ancestry/_relate_vcf.py": (
+        "tests/test_somalier_relate.py",
+    ),
 }
 
 

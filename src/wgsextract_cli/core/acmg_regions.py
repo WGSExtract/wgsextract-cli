@@ -1,7 +1,6 @@
 """GRCh38 interval tracks used by fastVEP's research ACMG classifier."""
 
 import gzip
-import hashlib
 from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.download_progress import CancelEvent
+from wgsextract_cli.core.online_only import reference_sha256
 from wgsextract_cli.core.utils import WGSExtractError
 
 REGION_FLAGS = ("lcr", "segdup")
@@ -125,11 +125,7 @@ def verified_region_bed(
     expected = entry.get("sha256")
     if entry.get("file") != bed.name or bed.stat().st_size != entry.get("bytes"):
         return None
-    digest = hashlib.sha256()
-    with bed.open("rb") as source:
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
-    actual = digest.hexdigest()
+    actual = reference_sha256(bed)
     return actual if actual == expected else None
 
 

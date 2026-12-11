@@ -50,10 +50,10 @@ test("an action's command words run from its first word to its first option, or 
   assert.deepEqual(commandPrefix(["vcf", "variantqc", "--vcf", "{{input}}"]), { words: ["vcf", "variantqc"], open: false });
   assert.deepEqual(commandPrefix(["vcf", "{{caller}}", "--ref"]), { words: ["vcf"], open: true });
 
-  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["typing", "{{kind}}"])];
+  const prefixes = [commandPrefix(["vcf", "variantqc", "--vcf", "x"]), commandPrefix(["health", "{{kind}}"])];
   assert.ok(commandRunBy("vcf variantqc", prefixes));
   assert.ok(commandRunBy("vcf", prefixes));
-  assert.ok(commandRunBy("typing cyp2d6", prefixes));
+  assert.ok(commandRunBy("health cyp2d6", prefixes));
   assert.ok(!commandRunBy("vcf phase", prefixes));
 });
 
@@ -225,6 +225,13 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "raw/chip_compare_file1",
     "raw/chip_compare_file2",
     "raw/microarray-compare",
+    // dFASTA inspection and comparison join microarray inspection and comparison in Basic Analyze.
+    "raw/dfasta_info_file",
+    "raw/raw-info",
+    "raw/raw-info-detailed",
+    "raw/dfasta_compare_file1",
+    "raw/dfasta_compare_file2",
+    "raw/raw-compare",
     "extract-raw/raw_liftover_file",
     "extract-raw/raw_liftover_target",
     "extract-raw/microarray-liftover",
@@ -300,7 +307,7 @@ test("Extract: FASTQ's FASTQ Management offers Merge and Split in Basic, merging
   const management = sections[1];
   assert.deepEqual(visibleActions(management.actions, "basic").map((action) => action.command.arguments.slice(0, 2)), [
     ["fastq", "merge"],
-    ["fastq", "split"],
+    ["reads", "split"],
   ]);
   const flags = Object.fromEntries(visibleControls(management, "basic").map((control) => [control.options[0].id, Boolean(control.options[0].selected)]));
   assert.deepEqual(flags, {

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from scripts import ci_certify
+from scripts import ci_certify, ci_certify_macos
 
 
 class ReleaseCheckout:
@@ -33,6 +33,9 @@ class ReleaseCheckout:
         monkeypatch.setattr("platform.machine", lambda: "arm64")
         monkeypatch.setattr(ci_certify, "certification_repository", self.repo)
         monkeypatch.setattr(ci_certify, "gh_api", self.api)
+        monkeypatch.setattr(
+            ci_certify_macos, "certify_macos_build_gates", lambda *_: True
+        )
         run = subprocess.run
 
         def run_fixture_command(

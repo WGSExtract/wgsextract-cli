@@ -57,6 +57,9 @@ export function fileTagIcon(tag: string): WgseIconName | undefined {
     case "RAW":
     case "KIT":
       return "microarray";
+    case "DFASTA":
+    case "DFNA":
+      return "dfasta";
     default:
       return undefined;
   }
@@ -111,6 +114,7 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   variantqc: "vcf",
   "granite-qc": "vcf",
   "compare-raw": "microarray",
+  "dfasta-compare": "dfasta",
   "reference-n-counts": "reference-genome",
   gene: "chromosome",
   "file-info": "genome",
@@ -139,6 +143,8 @@ const slugIcons: Readonly<Record<string, WgseIconName>> = {
   "chromosome-set": "chromosome",
   consensus: "genome",
   "diploid-consensus": "dfasta",
+  "dfasta-phase": "dfasta",
+  yfull: "yfull-upload",
   // Lineage
   "y-haplogroup": "haplogroup",
   "mt-haplogroup": "haplogroup",

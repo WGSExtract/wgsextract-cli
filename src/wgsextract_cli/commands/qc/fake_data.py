@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 
+from wgsextract_cli.core.alignment.sambamba import run_sam_index, run_sam_view
 from wgsextract_cli.core.builds import (
     is_hg37_build,
     is_t2t_build,
@@ -15,8 +16,6 @@ from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
     get_resource_threads,
-    get_sam_index_cmd,
-    get_sam_view_cmd,
     run_command,
 )
 
@@ -392,12 +391,9 @@ def generate_fake_genomics_data(
                         f.write("".join([r[1] for r in reads[i : i + batch_size]]))
 
             # Convert SAM to BAM (already sorted)
-            run_command(
-                get_sam_view_cmd(threads="1", fmt="BAM", is_input_sam=True)
-                + [sam_path, "-o", bam_path]
-            )
+            run_sam_view(sam_path, bam_path, is_input_sam=True)
 
-        run_command(get_sam_index_cmd(bam_path))
+        run_sam_index(bam_path)
         if Path(sam_path).exists():
             Path(sam_path).unlink()
         if "bam" in types:
@@ -407,11 +403,8 @@ def generate_fake_genomics_data(
     # 3. Create fake CRAM
     if "cram" in types:
         cram_path = str(Path(outdir, "fake.cram"))
-        run_command(
-            get_sam_view_cmd(threads="1", fmt="CRAM", reference=ref_path)
-            + [bam_path, "-o", cram_path]
-        )
-        run_command(get_sam_index_cmd(cram_path))
+        run_sam_view(bam_path, cram_path, fmt="CRAM", reference=ref_path)
+        run_sam_index(cram_path)
         current_result().add_output(cram_path, "alignment")
         logging.info(f"Created {cram_path}")
 
