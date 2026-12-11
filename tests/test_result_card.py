@@ -569,7 +569,7 @@ def test_lineage_cards_include_public_tree_links():
                     "name": "YFull YTree",
                     "version": "14.06.0",
                     "haplogroup": "R-M269",
-                    "haplogroup_marker": "M269",
+                    "haplogroup_marker": "M269;PF6517;etc.",
                     "qc_score": "0.99",
                 },
                 {

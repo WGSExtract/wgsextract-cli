@@ -729,21 +729,39 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
         or getattr(args, "tree_file", None)
     ):
         return []
-    from wgsextract_cli.core.builds import build_from_path, canonical_build
+    from wgsextract_cli.core.alignment.metadata import get_bam_header
+    from wgsextract_cli.core.builds import (
+        build_from_chr1_length,
+        build_from_path,
+        canonical_build,
+    )
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.ref_library.assets import (
         fasta_index_build,
         resolve_reference_library,
     )
+    from wgsextract_cli.core.ref_library.models import sequence_lengths
     from wgsextract_cli.ydna.yleaf_native import trees
 
     tree_ids = _split_tree_ids(
         getattr(args, "tree", None) or settings.get("y_tree"), trees.DEFAULT_TREE
     )
+    if trees.DEFAULT_TREE in tree_ids and tree_ids[0] != trees.DEFAULT_TREE:
+        tree_ids = [
+            trees.DEFAULT_TREE,
+            *[tid for tid in tree_ids if tid != trees.DEFAULT_TREE],
+        ]
     ref = _given_path(args, "ref")
     explicit_lib = _explicit_library(ref)
     library = Path(resolve_reference_library(explicit_lib))
     build = canonical_build(getattr(args, "build", None))
+    if build not in trees.BUILDS:
+        input_path = _given_path(args, "input")
+        if input_path and Path(input_path).is_file():
+            header = get_bam_header(input_path) or ""
+            lengths = sequence_lengths(header) if header else {}
+            if lengths:
+                build = canonical_build(build_from_chr1_length(lengths))
     if build not in trees.BUILDS and ref and is_fasta_path(ref):
         ref_path = Path(ref)
         if ref_path.is_file():
@@ -752,15 +770,15 @@ def yleaf_need(command: str, args: argparse.Namespace) -> list[MissingReference]
             )
     if build not in trees.BUILDS:
         build = "hg38"
-    use_panel = getattr(args, "pos_file", None) is None
+    primary_use_panel = getattr(args, "pos_file", None) is None
     lacking = [
         tree_id
-        for tree_id in tree_ids
+        for idx, tree_id in enumerate(tree_ids)
         if tree_id in trees.MANIFEST["trees"]
         and not all(
             _files_cached(asset.extract_root, asset.files)
             for asset in trees.tree_download_assets(
-                tree_id, build, library, use_panel=use_panel
+                tree_id, build, library, use_panel=(idx > 0 or primary_use_panel)
             )
         )
     ]

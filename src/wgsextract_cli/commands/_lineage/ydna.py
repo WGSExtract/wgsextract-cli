@@ -240,6 +240,7 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
         tree=tree,
         extra_trees=extra_trees,
         reference=Path(lib.fasta) if lib.fasta else None,
+        library=Path(lib.root) if lib.root else None,
         pos_file=params.pos_file,
         min_reads=params.min_reads,
         quality=params.base_quality,

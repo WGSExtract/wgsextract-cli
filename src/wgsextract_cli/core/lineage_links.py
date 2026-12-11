@@ -53,13 +53,16 @@ def link_target(
 ) -> str:
     """Preferred normalized identifier for public tree and frequency links.
 
-    For Y-DNA results, prefer a valid terminal branch marker (e.g. ``M-leaf``)
-    over the long-form Yleaf haplogroup name, falling back to ``haplogroup``.
-    Mitochondrial results always use ``haplogroup``.
+    For Y-DNA results, prefer the first valid terminal branch marker (e.g.
+    ``M269`` from ``M269;PF6517;etc.``) over the long-form Yleaf haplogroup
+    name, falling back to ``haplogroup``. Mitochondrial results always use
+    ``haplogroup``.
     """
-    if not mitochondrial:
-        if normalized_marker := normalize_haplogroup(marker):
-            return normalized_marker
+    if not mitochondrial and isinstance(marker, str):
+        for part in marker.split(";"):
+            cleaned = normalize_haplogroup(part)
+            if cleaned and cleaned.casefold() != "etc.":
+                return cleaned
     return normalize_haplogroup(haplogroup)
 
 
