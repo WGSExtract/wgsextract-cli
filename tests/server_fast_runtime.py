@@ -96,23 +96,29 @@ def recorded_worker_command(
     *,
     online_only: Iterable[Path],
     catalog: list[dict[str, str]] | None = None,
+    deletion_roots: Iterable[Path] = (),
 ) -> list[str]:
     """Consent-recording worker command with optional catalogue replacement."""
     online_paths = [Path(p) for p in online_only]
     online_list = [str(p) for p in online_paths]
+    deletion_paths = [Path(p) for p in deletion_roots]
+    deletion_list = [str(p) for p in deletion_paths]
     setup = (
         "from wgsextract_cli.commands.ref import library_commands\n"
         f"library_commands.get_available_genomes = lambda: {catalog!r}"
         if catalog is not None
         else ""
     )
-    cmd = recorded_worker(trace, setup, online_only=online_paths)
+    cmd = recorded_worker(
+        trace, setup, online_only=online_paths, deletion_roots=deletion_paths
+    )
     with _REGISTRY_LOCK:
         _REGISTERED_WORKERS[tuple(cmd)] = (
             "recorded_worker",
             {
                 "trace": str(trace),
                 "online_only": online_list,
+                "deletion_roots": deletion_list,
                 "catalog": catalog,
             },
         )
@@ -166,7 +172,13 @@ def _run_zygote_child(payload: dict[str, Any]) -> int:
         if catalog is not None:
             library_mod = library_commands
             library_mod.get_available_genomes = lambda: catalog
-        return int(_run_recorded_worker(payload["trace"], payload["online_only"]))
+        return int(
+            _run_recorded_worker(
+                payload["trace"],
+                payload["online_only"],
+                payload.get("deletion_roots", []),
+            )
+        )
     if mode == "cli":
         from wgsextract_cli.main import main as cli_main
 
