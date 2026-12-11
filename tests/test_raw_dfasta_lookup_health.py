@@ -129,7 +129,7 @@ def test_lookup_dfasta_site_insertion_and_region(tmp_path: Path):
 
 
 def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
-    """extract mito-fasta, mito-vcf, and extract region work directly on .dfna.gz."""
+    """consensus mt, mito-vcf, and extract region work directly on .dfna.gz."""
     rcrs, _ = pinned_sequences()
     mt = list(rcrs)
     mt[73 - 1] = "G"  # SNP
@@ -150,9 +150,9 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
     ref_fa = tmp_path / "ref.fa"
     write_fasta(ref_fa, {"chrM": rcrs, "chrY": ref_y})
 
-    # 1. extract mito-fasta without --ref
-    res_mt_fa = api.extract.mito_fasta(
-        api.MitoFastaParams(input=dfna, outdir=tmp_path / "mt_fa")
+    # 1. consensus mt without --ref
+    res_mt_fa = api.consensus.mt(
+        api.ConsensusMtParams(input=dfna, outdir=tmp_path / "mt_fa")
     )
     mt_fa_path = Path(res_mt_fa.outputs[0].path)
     lines = mt_fa_path.read_text(encoding="utf-8").splitlines()
@@ -162,10 +162,8 @@ def test_extract_mito_and_region_from_dfasta(tmp_path: Path):
     assert len(mt_seq) == 16569
     assert mt_seq[73 - 1] == "G"
 
-    # 2. extract mito-vcf without --ref (uses pinned rCRS!)
-    res_mt_vcf = api.extract.mito_vcf(
-        api.MitoVcfParams(input=dfna, outdir=tmp_path / "mt_vcf")
-    )
+    # 2. call mt without --ref (uses pinned rCRS!)
+    res_mt_vcf = api.call.mt(api.CallMtParams(input=dfna, outdir=tmp_path / "mt_vcf"))
     mt_vcf_path = Path(res_mt_vcf.outputs[0].path)
     assert Path(f"{mt_vcf_path}.tbi").is_file()
     with gzip.open(mt_vcf_path, "rt", encoding="utf-8") as fh:

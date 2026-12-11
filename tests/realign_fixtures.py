@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from argparse import Namespace
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from functools import cache
 from pathlib import Path
 
@@ -503,6 +503,9 @@ def run_realign_in_process(
     saved_handlers = list(root_logger.handlers)
     saved_level = root_logger.level
     returncode = 0
+    # Detach existing handlers before main() calls configure_logging() whose
+    # logging.basicConfig(force=True) closes every handler on the root logger.
+    root_logger.handlers.clear()
     try:
         with monkeypatch.context() as env:
             if shims is not None:
@@ -525,7 +528,10 @@ def run_realign_in_process(
                     code = exc.code
                     returncode = code if isinstance(code, int) else (1 if code else 0)
     finally:
-        root_logger.handlers.clear()
+        for handler in list(root_logger.handlers):
+            root_logger.removeHandler(handler)
+            with suppress(Exception):
+                handler.close()
         root_logger.handlers.extend(saved_handlers)
         root_logger.setLevel(saved_level)
         clear_tool_caches()

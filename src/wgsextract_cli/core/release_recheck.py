@@ -56,7 +56,7 @@ NOTHING_RUN = (
     "yourself, then rerun the commands listed."
 )
 # How to give an analysis a resource file of your choosing.
-_FILE_OPTIONS = {"clinvar": "vcf clinvar --clinvar-file"}
+_FILE_OPTIONS = {"clinvar": "annotate clinvar --clinvar-file"}
 
 Status = Literal[
     "up_to_date", "newer_available", "different_release", "unknown", "lookup_error"

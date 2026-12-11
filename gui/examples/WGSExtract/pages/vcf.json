@@ -87,8 +87,8 @@
           "textIcon": "🔎",
           "viewerInput": "vcf_path",
           "prerequisiteArguments": [
-            "vcf",
-            "to-fasta",
+            "consensus",
+            "apply",
             "--vcf-input",
             "{{vcf_path}}"
           ]
@@ -249,8 +249,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
               "annotate",
+              "custom",
               "--vcf-input",
               "{{vcf_path}}"
             ],
@@ -289,7 +289,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "spliceai",
               "--vcf-input",
               "{{vcf_path}}"
@@ -325,7 +325,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "alphamissense",
               "--vcf-input",
               "{{vcf_path}}"
@@ -365,7 +365,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "pharmgkb",
               "--vcf-input",
               "{{vcf_path}}"
@@ -655,7 +655,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "clinvar",
               "--vcf-input",
               "{{vcf_path}}"
@@ -694,7 +694,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "gnomad",
               "--vcf-input",
               "{{vcf_path}}"
@@ -737,7 +737,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "revel",
               "--vcf-input",
               "{{vcf_path}}"
@@ -770,7 +770,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "cadd",
               "--vcf-input",
               "{{vcf_path}}"
@@ -807,7 +807,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "gerp",
               "--vcf-input",
               "{{vcf_path}}"
@@ -840,7 +840,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "annotate",
               "phylop",
               "--vcf-input",
               "{{vcf_path}}"
@@ -873,8 +873,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
-              "chain-annotate",
+              "annotate",
+              "chain",
               "--vcf-input",
               "{{vcf_path}}"
             ],
@@ -1402,8 +1402,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
+              "annotate",
               "vep",
-              "run",
               "--input",
               "{{vep_input_vcf}}"
             ],

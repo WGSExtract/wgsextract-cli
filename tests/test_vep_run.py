@@ -26,7 +26,7 @@ from tests.vep_pgs_helpers import (
     bgzip_index_fast,
 )
 from wgsextract_cli import api
-from wgsextract_cli.api import VepRunParams
+from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
@@ -139,7 +139,7 @@ def _vep(*argv: str) -> None:
 
     if _LAZY_PARSER is None:
         _LAZY_PARSER = build_parser(lazy=True)
-    args, _ = parse_args(*_LAZY_PARSER, ["vep", "run", *argv])  # type: ignore[arg-type]
+    args, _ = parse_args(*_LAZY_PARSER, ["annotate", "vep", *argv])  # type: ignore[arg-type]
     args.func(args)
 
 
@@ -184,8 +184,8 @@ def test_ensembl_only_setup_keeps_ensembl_vep_and_says_how_to_switch(
     vcf = _vcf(tmp_path / "s.vcf.gz")
     cache = ensembl_test_cache(tmp_path / "cache")
 
-    result = api.vep.run(
-        VepRunParams(input=Path(vcf), vep_cache=cache, vep_assembly="GRCh38")
+    result = api.annotate.vep(
+        AnnotateVepParams(input=Path(vcf), vep_cache=cache, vep_assembly="GRCh38")
     )
 
     [cmd] = fake_vep()
@@ -231,12 +231,12 @@ def test_1238_ensembl_missing_cache_fails_without_database(
     elif cache_state == "incomplete":
         (missing / "homo_sapiens" / "115_GRCh38").mkdir(parents=True)
 
-    params = VepRunParams(
+    params = AnnotateVepParams(
         input=Path(vcf), engine="ensembl", vep_cache=missing,
         vep_assembly="GRCh38", vep_cache_version="115",
     )  # fmt: skip
     with pytest.raises(api.CommandFailed) as caught:
-        api.vep.run(params)
+        api.annotate.vep(params)
     assert caught.value.exit_code == 1
     error = caught.value.result.error
     assert error is not None and error.code == "vep_cache_missing"
@@ -252,7 +252,7 @@ def test_1238_ensembl_missing_cache_fails_without_database(
     capsys.readouterr()
     with pytest.raises(SystemExit) as cli_exit:
         main([
-            "--config", str(config), "--json", "vep", "run", "-i", vcf, "--engine", "ensembl",
+            "--config", str(config), "--json", "annotate", "vep", "-i", vcf, "--engine", "ensembl",
             "--vep-cache", str(missing), "--assembly", "GRCh38", "--vep-cache-version", "115",
         ])  # fmt: skip
     assert cli_exit.value.code == 1
@@ -571,8 +571,8 @@ def test_839_bam_to_vep_keeps_supported_deletion(
     tmp_path, fake_vep, _shared_deletion_bams, region, iupac
 ):
     fasta, bam = _shared_deletion_bams[iupac]
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(bam),
             ref=fasta,
             outdir=tmp_path / "WGSEv6",
@@ -623,8 +623,8 @@ def test_839_indel_after_snp_drops_stale_bias_but_snp_keeps_values(
         for i in range(30)
     ]
     bam = sam_to_bam(lines, tmp_path / "mixed.bam")
-    result = api.vep.run(
-        VepRunParams(
+    result = api.annotate.vep(
+        AnnotateVepParams(
             input=Path(bam), ref=fasta, ploidy="2", threads=1, vep_cache=tmp_path
         )
     )
@@ -658,8 +658,8 @@ def test_bam_input_is_called_with_the_ploidy_file(
     ploidy = tmp_path / "haploid.txt"
     ploidy.write_text("* * * M 1\n* * * F 1\n", encoding="utf-8")
 
-    api.vep.run(
-        VepRunParams(
+    api.annotate.vep(
+        AnnotateVepParams(
             input=Path(bam),
             ref=Path(fasta),
             outdir=tmp_path / "WGSEv6",
@@ -691,8 +691,8 @@ def test_bam_without_reference_fails_without_running_vep(
 def test_api_run_reports_outputs_and_batch_metrics(tmp_path, fake_vep):
     vcf = _vcf(tmp_path / "s.vcf.gz")
 
-    result = api.vep.run(
-        VepRunParams(input=Path(vcf), vep_cache=tmp_path, vep_assembly="GRCh37")
+    result = api.annotate.vep(
+        AnnotateVepParams(input=Path(vcf), vep_cache=tmp_path, vep_assembly="GRCh37")
     )
 
     out = tmp_path / "WGSEv6" / "s_vep.vcf.gz"
@@ -730,8 +730,8 @@ def test_cancelled_batch_stops_and_leaves_no_partial_output(tmp_path, fake_vep):
     watcher = threading.Thread(target=cancel_once_vep_writes)
     watcher.start()
     started = time.monotonic()
-    result = api.vep.run(
-        VepRunParams(input=batch, vep_cache=tmp_path), cancel=token, check=False
+    result = api.annotate.vep(
+        AnnotateVepParams(input=batch, vep_cache=tmp_path), cancel=token, check=False
     )
     watcher.join()
 
@@ -753,8 +753,8 @@ def test_api_expands_home_in_every_path(tmp_path, fake_vep, monkeypatch):
     _vcf(tmp_path / "s.vcf.gz")
     ensembl_test_cache(tmp_path / "cache")
 
-    api.vep.run(
-        VepRunParams(
+    api.annotate.vep(
+        AnnotateVepParams(
             input=Path("~/s.vcf.gz"),
             outdir=Path("~/annotated"),
             vep_cache=Path("~/cache"),
@@ -781,8 +781,8 @@ def test_api_reads_a_home_relative_bam(
     shutil.copy2(src_bam, tmp_path / "s.bam")
     shutil.copy2(f"{src_bam}.bai", tmp_path / "s.bam.bai")
 
-    api.vep.run(
-        VepRunParams(
+    api.annotate.vep(
+        AnnotateVepParams(
             input=Path("~/s.bam"),
             ref=Path("~/ref.fa"),
             region="chr1:250-350",

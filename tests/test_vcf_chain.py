@@ -28,8 +28,8 @@ from tests.test_vcf_annotations import (
     _vcf,
 )
 from tests.tool_version_cache import install_tool_version_cache
+from wgsextract_cli.commands.annotate import chain as chain_mod
 from wgsextract_cli.commands.ref.needs import check_command
-from wgsextract_cli.commands.vcf import chain as chain_mod
 from wgsextract_cli.core import stop
 from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -135,7 +135,7 @@ def chain_case(tmp_path: Path, chain_inputs: Path) -> ChainCase:
         encoding="utf-8",
     )
     args = ["--json", "--config", str(config), "--ref", str(ref),
-            "vcf", "chain-annotate", "--input", sample]  # fmt: skip
+            "annotate", "chain", "--input", sample]  # fmt: skip
     return args, revel, sample
 
 
@@ -162,7 +162,7 @@ def revel_chain(tmp_path: Path, revel_inputs: Path) -> list[str]:
     )
     return [
         "--json", "--config", str(config), "--ref", str(tmp_path),
-        "vcf", "chain-annotate", "--annotations", "revel", "--threads", "1",
+        "annotate", "chain", "--annotations", "revel", "--threads", "1",
     ]  # fmt: skip
 
 
@@ -473,7 +473,7 @@ def test_1475_dry_run_plans_without_touching_existing_chain(
 
     code, stdout, errors = _run_chain_cli([*invocation[1:], *options])
     assert code == 0, errors
-    assert "vcf chain-annotate plan" in stdout and "revel:2" in stdout
+    assert "annotate chain plan" in stdout and "revel:2" in stdout
 
 
 def test_1475_dry_run_manifest_cannot_replace_the_bed_input(
@@ -661,7 +661,7 @@ def test_1887_missing_explicit_track_requires_best_effort(
     sample = _sample(tmp_path, ["100 snv A G . PASS . GT 0/1"], length=248956422)
     out = tmp_path / "explicit"
     command = [
-        "vcf", "chain-annotate", "--ref", str(tmp_path), "--input", sample,
+        "annotate", "chain", "--ref", str(tmp_path), "--input", sample,
         "--annotations", f"{track},revel", "--outdir", str(out),
     ]  # fmt: skip
     assert [item.id for item in check_command(command)] == [track]

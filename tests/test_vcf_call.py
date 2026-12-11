@@ -1,4 +1,4 @@
-"""``vcf call``: several variant types in one run, optionally merged."""
+"""``call all``: several variant types in one run, optionally merged."""
 
 import gzip
 import json
@@ -117,7 +117,7 @@ def test_1865_merge_keeps_records_under_the_first_sample_even_with_spaces(
 
 def test_unknown_type_is_a_usage_error():
     rc, _stdout, stderr = run_cli(
-        ["vcf", "call", "--input", "x.bam", "--types", "snp,snv"]
+        ["call", "all", "--input", "x.bam", "--types", "snp,snv"]
     )
     assert rc == 2
     assert "not snv" in stderr
@@ -126,7 +126,7 @@ def test_unknown_type_is_a_usage_error():
 @pytest.mark.skipif(sys.platform != "win32", reason="Delly is refused on Windows")
 def test_windows_refuses_sv_as_a_usage_error():
     rc, _stdout, stderr = run_cli(
-        ["vcf", "call", "--input", "x.bam", "--types", "snp,sv"]
+        ["call", "all", "--input", "x.bam", "--types", "snp,sv"]
     )
     assert rc == 2
     assert "delly is not supported on Windows" in stderr
@@ -160,7 +160,7 @@ def _call(
     bam, fasta = sample
     rc, stdout, stderr = run_cli(
         [
-            "vcf", "call",
+            "call", "all",
             "--input", bam,
             "--ref", str(fasta),
             "--outdir", str(tmp_path),
@@ -416,7 +416,7 @@ def test_vcf_merge_refuses_an_output_that_is_an_extra_input(tmp_path):
 
 def test_vcf_call_names_an_sv_only_merge_after_its_caller():
     # PR 1868 review: each caller's merge in one folder keeps its own file.
-    from wgsextract_cli.commands.vcf.call import _merged_name
+    from wgsextract_cli.commands.call.all import _merged_name
 
     assert _merged_name(True, False, ["delly"]) == "variants.vcf.gz"
     assert _merged_name(True, True, []) == "variants.g.vcf.gz"

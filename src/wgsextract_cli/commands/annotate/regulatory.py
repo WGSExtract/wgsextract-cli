@@ -4,7 +4,12 @@ from contextlib import suppress
 from io import TextIOWrapper
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import VcfRegulatoryParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateRegulatoryParams
+from wgsextract_cli.commands.vcf.annotation_helpers import (
+    annotation_context,
+    record_annotated,
+)
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import regulatory_data, regulatory_overlap, stop
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -17,9 +22,6 @@ from wgsextract_cli.core.utils import (
     popen,
     run_command,
 )
-
-from .annotation_helpers import annotation_context, record_annotated
-from .basic import vcf_input_handler
 
 REGULATORY_ANNOTATED = "regulatory_annotated.vcf.gz"
 
@@ -85,7 +87,7 @@ def _annotate(
         raise
 
 
-def run_regulatory(params: VcfRegulatoryParams) -> None:
+def run_regulatory(params: AnnotateRegulatoryParams) -> None:
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     input_file, outdir, lib = annotation_context(params, REGULATORY_ANNOTATED)
     regulatory_overlap.require_grch38(input_file)
@@ -93,7 +95,7 @@ def run_regulatory(params: VcfRegulatoryParams) -> None:
     final = Path(outdir, REGULATORY_ANNOTATED)
     if same_path(input_file, final):
         raise UsageError(
-            "vcf regulatory would overwrite its input; choose another --outdir."
+            "annotate regulatory would overwrite its input; choose another --outdir."
         )
     with regulatory_data.snapshot(table, final.parent) as (track, source):
         with atomic_output(final) as staged:
@@ -105,4 +107,4 @@ def run_regulatory(params: VcfRegulatoryParams) -> None:
     record_annotated(str(final))
 
 
-cmd_regulatory = vcf_input_handler(VcfRegulatoryParams, run_regulatory)
+cmd_regulatory = vcf_input_handler(AnnotateRegulatoryParams, run_regulatory)

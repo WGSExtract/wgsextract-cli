@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf_specs.calling import VcfCnvParams, VcfSvParams
+from wgsextract_cli.api.vcf_specs.calling import CallCnvParams, CallSvParams
+from wgsextract_cli.commands.vcf.basic import (
+    plain_reference,
+    record_variants,
+    setup_caller,
+)
 from wgsextract_cli.core.alignment.cram_staging import stage_bam
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.samtools_commands import (
@@ -58,8 +63,6 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_output import publish_called_vcf
-
-from .basic import plain_reference, record_variants, setup_caller
 
 
 def _cram_args(input_path: str, ref: str) -> list[str]:
@@ -307,8 +310,8 @@ def _record_calls(out_vcf: str, role: str, ref: str, region: str | None) -> None
     record_variants(out_vcf, role, count)
 
 
-def run_cnv(params: VcfCnvParams) -> None:
-    """``vcf cnv``: delly cnv into ``cnv.vcf.gz``."""
+def run_cnv(params: CallCnvParams) -> None:
+    """``call cnv``: delly cnv into ``cnv.vcf.gz``."""
     verify_dependencies(["delly", "bcftools", "bgzip", "tabix", "samtools"])
     setup = setup_caller(
         params, allow_reference_subset=True, resolve_regions=_calling_intervals
@@ -341,15 +344,15 @@ def run_cnv(params: VcfCnvParams) -> None:
     _record_calls(out_vcf, "copy_number_variants", ref, params.region)
 
 
-cmd_cnv = cli_handler(VcfCnvParams, run_cnv)
+cmd_cnv = cli_handler(CallCnvParams, run_cnv)
 
 
-def _tandem_repeats(params: VcfSvParams) -> str | None:
+def _tandem_repeats(params: CallSvParams) -> str | None:
     return str(params.tandem_repeats) if params.tandem_repeats else None
 
 
-def run_sv_pbsv(params: VcfSvParams) -> None:
-    """``vcf sv`` with pbsv into ``pbsv.vcf.gz``."""
+def run_sv_pbsv(params: CallSvParams) -> None:
+    """``call sv`` with pbsv into ``pbsv.vcf.gz``."""
     validate_pbsv_region(params.region)
     verify_dependencies(["pbsv", "bgzip", "tabix", "samtools"])
     log_dependency_info(["pbsv", "bgzip", "tabix", "samtools"])
@@ -412,8 +415,8 @@ def run_sv_pbsv(params: VcfSvParams) -> None:
     _record_calls(out_vcf, "structural_variants", ref, region)
 
 
-def run_sv_sniffles(params: VcfSvParams) -> None:
-    """``vcf sv`` with Sniffles into ``sniffles.vcf.gz``."""
+def run_sv_sniffles(params: CallSvParams) -> None:
+    """``call sv`` with Sniffles into ``sniffles.vcf.gz``."""
     verify_dependencies(["sniffles", "bgzip", "tabix", "samtools"])
     log_dependency_info(["sniffles", "bgzip", "tabix", "samtools"])
     setup = setup_caller(params, resolve_regions=_calling_intervals)
@@ -457,7 +460,7 @@ def run_sv_sniffles(params: VcfSvParams) -> None:
     _record_calls(out_vcf, "structural_variants", ref, region)
 
 
-def _detected_platform(params: VcfSvParams, choice: str | None = None) -> str | None:
+def _detected_platform(params: CallSvParams, choice: str | None = None) -> str | None:
     """Platform of the input alignment ("clr" for PacBio subreads), decoding
     CRAM with the resolved --ref; with ``choice`` (the option that picks a
     caller), mixed platforms refuse."""
@@ -477,7 +480,7 @@ def _detected_platform(params: VcfSvParams, choice: str | None = None) -> str | 
     return platform
 
 
-def _select_sv_caller(params: VcfSvParams) -> VcfSvParams:
+def _select_sv_caller(params: CallSvParams) -> CallSvParams:
     """``params`` with the caller chosen (and ``ccs`` set for HiFi), recording
     the caller and why on the result manifest."""
     caller, reason, hifi = _sv_caller(params)
@@ -502,7 +505,7 @@ def _pacbio_caller(source: str) -> tuple[str, str]:
     )
 
 
-def _sv_caller(params: VcfSvParams) -> tuple[str, str, bool]:
+def _sv_caller(params: CallSvParams) -> tuple[str, str, bool]:
     """(caller, why, HiFi thresholds): explicit flags win, then the detected
     platform (Sniffles for ONT, pbsv or Sniffles for PacBio), else Delly."""
     caller = params.caller
@@ -559,8 +562,8 @@ def _sv_caller(params: VcfSvParams) -> tuple[str, str, bool]:
     return "delly", "short-read default", False
 
 
-def run_sv(params: VcfSvParams) -> None:
-    """``vcf sv``: delly, pbsv or Sniffles, as ``_select_sv_caller`` picks."""
+def run_sv(params: CallSvParams) -> None:
+    """``call sv``: delly, pbsv or Sniffles, as ``_select_sv_caller`` picks."""
     params = _select_sv_caller(params)
     if params.caller == "pbsv":
         run_sv_pbsv(params)
@@ -596,4 +599,4 @@ def run_sv(params: VcfSvParams) -> None:
     _record_calls(out_vcf, "structural_variants", ref, params.region)
 
 
-cmd_sv = cli_handler(VcfSvParams, run_sv)
+cmd_sv = cli_handler(CallSvParams, run_sv)

@@ -2,14 +2,14 @@
 
 ## Assembly and download mirror
 
-`vep run --assembly GRCh37` and deprecated `--vep-assembly GRCh37`
+`annotate vep --assembly GRCh37` and deprecated `--vep-assembly GRCh37`
 select the same build. Conflict warnings use canonical `--assembly` for
 either spelling. `vep download --assembly` selects the cache build;
 `--mirror uk` (default) or `--mirror ebi` chooses its download mirror.
 
 ## Choosing an engine
 
-`wgsextract vep run` annotates with one of two engines:
+`wgsextract annotate vep` annotates with one of two engines:
 
 | | `vep-rs` (default) | `ensembl` |
 | --- | --- | --- |
@@ -28,12 +28,12 @@ vep_engine = "ensembl"
 ```bash
 wgsextract vep download --assembly GRCh38   # vep-rs's cache
 wgsextract vep verify --assembly GRCh38
-wgsextract vep run --input sample.vcf.gz
-wgsextract vep run --engine ensembl --input sample.vcf.gz
+wgsextract annotate vep --input sample.vcf.gz
+wgsextract annotate vep --engine ensembl --input sample.vcf.gz
 ```
 
 Both write the same `<input stem>_vep.vcf.gz` with a VEP `CSQ` field and the same
-field names, so `vcf table`, `vcf trio` and the report read either.
+field names, so `vcf export`, `vcf trio` and the report read either.
 
 ### BAM/CRAM provisional calls
 
@@ -50,7 +50,7 @@ annotates those records without recalling variants.
 ### Upgrading from Ensembl VEP
 
 vep-rs became the default after Ensembl VEP. If you choose no engine, have
-no vep-rs cache, and Ensembl VEP and its cache are installed, `vep run`
+no vep-rs cache, and Ensembl VEP and its cache are installed, `annotate vep`
 keeps using Ensembl VEP. It warns `vep_engine_fallback` with the switch:
 `wgsextract vep download` builds vep-rs's cache, and `--engine ensembl` or
 `vep_engine = "ensembl"` keeps Ensembl VEP and silences the warning. A run
@@ -82,7 +82,7 @@ vep-rs keeps each chromosome's transcripts in memory once it has read them, so
 memory grows to the 7.5 GB above over a whole genome, whatever `--fork`;
 one chromosome's VCF needs about 1 GB. A 16 GB computer runs a whole genome;
 8 GB is not enough. `vep download` refuses a cache folder without room for the
-build, and `vep download` and `vep run` report a memory preflight.
+build, and `vep download` and `annotate vep` report a memory preflight.
 
 ## The vep-rs cache
 
@@ -103,7 +103,7 @@ CHM13 cache here, so `--engine ensembl` refuses the assembly.
 
 ```bash
 wgsextract vep download --assembly T2T-CHM13v2.0
-wgsextract vep run --input sample.chm13.vcf.gz   # the assembly is read from the VCF
+wgsextract annotate vep --input sample.chm13.vcf.gz   # the assembly is read from the VCF
 ```
 
 `vep download` builds the cache from Ensembl's T2T-CHM13v2.0 gene set
@@ -112,14 +112,14 @@ the HPRC; Ensembl data, free to use without restriction): its GFF3, GTF,
 protein and genome FASTA, about 1 GB of downloads, each checked against the
 folder's `md5sum.txt`. The build takes seconds, peaks at 2.8 GB of memory and
 writes a 1.2 GB cache in `<vep cache>/vep-rs/homo_sapiens/116_T2T-CHM13v2.0`.
-`vep run` takes the assembly from the reference library's build, else from the
+`annotate vep` takes the assembly from the reference library's build, else from the
 VCF's contig lengths; `--assembly T2T-CHM13v2.0` names it outright.
 
 What a CHM13 cache lacks, beyond the GRCh38 gaps below:
 
 - **Known variants** (`Existing_variation`, frequencies, ClinVar columns):
   Ensembl publishes none in a form the builder reads. `vep download` warns
-  `vep_variations_unavailable` and `vep run` warns `vep_cache_gaps`.
+  `vep_variations_unavailable` and `annotate vep` warns `vep_cache_gaps`.
 - **MANE, CCDS, protein domains, `GENE_PHENO`**: these come from Ensembl's
   table dumps, which the rapid release doesn't have. The canonical transcript
   is flagged.
@@ -135,7 +135,7 @@ HG002's GIAB v5.0q small-variant calls on CHM13 (5,829,374 records) were
 annotated on CHM13, then lifted to GRCh38 with the reference library's
 `chm13v2-grch38.chain` (CrossMap) and annotated there with vep-rs caches of
 Ensembl 116 and of Ensembl 104 (GENCODE 38, the set CHM13's is projected
-from). Agreement of the `vcf table` row of the same call (gene, consequence
+from). Agreement of the `vcf export` row of the same call (gene, consequence
 and impact of the transcript the table picks) over the 2,491,092 table rows
 on both, and of all CSQ entries over the 2,577,520 lifted records:
 
@@ -176,25 +176,25 @@ Agreement per (variant, transcript) pair, where Ensembl VEP has a value:
   pick differently. These come from records where Ensembl VEP picks a
   regulatory-feature row, which a cache built by `vep download` doesn't hold;
   vep-rs picks the intergenic or transcript row there. The chr1 comparison ran
-  Ensembl VEP without regulatory features, so it agreed on every pick. In `vcf table` this
+  Ensembl VEP without regulatory features, so it agreed on every pick. In `vcf export` this
   changes the consequence of those records, from `regulatory_region_variant` or
   `TF_binding_site_variant` to, usually, `intergenic_variant`. On HG002 chr22
   that was 440 of 85,046 rows (0.5%), and no other column changed.
 - **SIFT and PolyPhen are empty.** The builder can't fetch the prediction
-  matrices without Ensembl's MySQL server. Use `vcf alphamissense` or
-  `vcf revel` instead.
+  matrices without Ensembl's MySQL server. Use `annotate alphamissense` or
+  `annotate revel` instead.
 - **gnomAD frequencies (`gnomADe_*`, `gnomADg_*`) are empty**, and so
   `MAX_AF` differs: Ensembl publishes no gnomAD VCF to build them from. Use
-  `vcf gnomad`. `PUBMED` is empty too.
+  `annotate gnomad`. `PUBMED` is empty too.
 - **Regulatory features** are not annotated.
-- **Not supported:** `--custom` sources. `vep run` refuses these with vep-rs
+- **Not supported:** `--custom` sources. `annotate vep` refuses these with vep-rs
   rather than ignoring them; use `--engine ensembl` for local custom sources.
 - Records Ensembl VEP skips (an SV class it has no term for, such as `<CPX>`,
   or one larger than `--max_sv_size`) stay in vep-rs's output without `CSQ`;
   Ensembl VEP leaves them out.
 
-`vep run` warns `vep_cache_gaps` when the cache it uses lacks known variants,
-gnomAD frequencies or predictions, and `vcf table` warns `gnomad_af_missing`
+`annotate vep` warns `vep_cache_gaps` when the cache it uses lacks known variants,
+gnomAD frequencies or predictions, and `vcf export` warns `gnomad_af_missing`
 when its `gnomad_af` column would be empty for want of them; VEP's 1000
 Genomes `AF` and `MAX_AF` go to the table's `kg_af` and `max_af` instead. The
 full comparison, including fastVEP, vareffect and bcftools csq, is in

@@ -26,7 +26,7 @@ section.
 ```sh
 wgsextract vcf snp --input sample.cram --reference-evidence gvcf
 wgsextract health callability --vcf-input snps.vcf.gz
-wgsextract vcf clinvar --vcf-input bcftools.g.vcf.gz --ref reference.fa
+wgsextract annotate clinvar --vcf-input bcftools.g.vcf.gz --ref reference.fa
 wgsextract report --input sample.cram
 ```
 
@@ -134,9 +134,9 @@ section:
 | `reported` | the ClinVar section lists a consensus P/LP call in the gene (with its confidence) |
 | `not_reported` | no call, and every coding exon was read |
 | `not_readable` | no call, but not every coding exon was read |
-| `not_run` | `vcf clinvar` has not run, the gene is not in its gene list, or the gene was not assessed; also every gene without a call when the two runs can't be combined (warning `clinvar_not_combined`). Membership is by the report's own gene list symbols |
+| `not_run` | `annotate clinvar` has not run, the gene is not in its gene list, or the gene was not assessed; also every gene without a call when the two runs can't be combined (warning `clinvar_not_combined`). Membership is by the report's own gene list symbols |
 
-Run `vcf clinvar` on the assessed gVCF itself. Annotating a variant-only
+Run `annotate clinvar` on the assessed gVCF itself. Annotating a variant-only
 companion such as `snps.vcf.gz` can omit indels. The report compares the
 gVCF fingerprints recorded by both runs and suppresses `not_reported` if
 they don't match, the builds differ, or ClinVar findings could not all be
@@ -148,7 +148,7 @@ A callable gene still leaves these unassessed (the JSON's
 `unassessed_variant_classes`):
 
 - exon or gene deletions and duplications and other structural variants
-  (`vcf sv`, `vcf cnv`);
+  (`call sv`, `call cnv`);
 - repeat expansions longer than a read (`health repeats`);
 - promoters, untranslated regions and deep intronic variants;
 - exons only in other transcripts;

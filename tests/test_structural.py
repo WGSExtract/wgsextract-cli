@@ -1,4 +1,4 @@
-"""`vcf sv` (Delly, pbsv, Sniffles) and `vcf cnv` (Delly): Delly runs for real
+"""`call sv` (Delly, pbsv, Sniffles) and `call cnv` (Delly): Delly runs for real
 on a tiny genome with a 2 kb deletion; pbsv and Sniffles are stood in for."""
 
 import gzip
@@ -37,8 +37,8 @@ from tests.vcf_pipeline_helpers import (
     fast_run_wgsextract as run_wgsextract,
 )
 from wgsextract_cli import api
-from wgsextract_cli.api import VcfCallParams, VcfSvParams
-from wgsextract_cli.commands.vcf import structural
+from wgsextract_cli.api import CallAllParams, CallSvParams
+from wgsextract_cli.commands.call import structural
 from wgsextract_cli.core import process_registry
 from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -152,14 +152,14 @@ def _near_deletion(records: list[tuple[str, ...]]) -> bool:
 
 def _run(command: str, bam: str, ref: str, outdir: Path, *extra: str) -> None:
     run_wgsextract(
-        "vcf", command, "--input", bam, "--ref", ref, "--outdir", str(outdir),
+        "call", command, "--input", bam, "--ref", ref, "--outdir", str(outdir),
         "--threads", "1", *extra,
     )  # fmt: skip
 
 
 def _combined_call(bam, ref, out, region, *, types="sv", check=True, **options):
-    return api.vcf.call(
-        VcfCallParams(
+    return api.call.all(
+        CallAllParams(
             input=Path(bam), ref=Path(ref), outdir=out, threads=1,
             types=types, region=region, **options,
         ),
@@ -296,12 +296,12 @@ def test_api_sv_and_cnv_report_their_calls(tmp_path):
     # output's role and the SV caller chosen.
     bam, ref = _sample(tmp_path)
     common = {"input": Path(bam), "ref": Path(ref), "threads": 1}
-    sv = api.vcf.sv(api.VcfSvParams(**common, outdir=tmp_path / "sv"))
+    sv = api.call.sv(api.CallSvParams(**common, outdir=tmp_path / "sv"))
     (out,) = [o for o in sv.outputs if o.role == "structural_variants"]
     assert _near_deletion(_records(Path(out.path)))
     assert sv.metrics["caller"] == "delly"
-    cnv = api.vcf.cnv(
-        api.VcfCnvParams(**common, outdir=tmp_path / "cnv", region="chr1")
+    cnv = api.call.cnv(
+        api.CallCnvParams(**common, outdir=tmp_path / "cnv", region="chr1")
     )
     (out,) = [o for o in cnv.outputs if o.role == "copy_number_variants"]
     assert Path(out.path).name == "cnv.vcf.gz" and Path(out.path).is_file()
@@ -313,8 +313,8 @@ def test_cnv_region_cant_be_read_as_a_samtools_option(tmp_path):
     bam, ref = _sample(tmp_path)
     written = tmp_path / "written.sam"
     with pytest.raises(api.UsageError, match="isn't a region"):
-        api.vcf.cnv(
-            api.VcfCnvParams(
+        api.call.cnv(
+            api.CallCnvParams(
                 input=Path(bam), ref=Path(ref), outdir=tmp_path / "cnv",
                 region=f"-o{written}",
             )
@@ -655,10 +655,10 @@ def _long_read_bam(tmp_path: Path, name: str = "hifi", platform: str = "") -> st
 
 
 def _sv(bam: str, ref: str, outdir: Path, check: bool = True, **options):
-    params = VcfSvParams(
+    params = CallSvParams(
         input=Path(bam), ref=Path(ref), outdir=outdir, threads=1, **options
     )
-    return api.vcf.sv(params, check=check)
+    return api.call.sv(params, check=check)
 
 
 @pytest.fixture

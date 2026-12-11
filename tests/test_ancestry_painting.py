@@ -413,7 +413,7 @@ def test_bam_is_painted_through_a_dfasta_made_once_and_reused(
     made = out / "person.dfna.gz"
     assert made.is_file() and Path(f"{made}.fai").is_file()
     assert any(o.role == _dfasta.ROLE for o in first.outputs)
-    # Making the dFASTA doesn't add raw to-fasta's metrics to the run's.
+    # Making the dFASTA doesn't add consensus dfasta's metrics to the run's.
     assert "sample" not in first.metrics
     assert all(not k.startswith(("called_", "total_")) for k in first.metrics)
     assert (out / "person.ancestry.painting.tsv").is_file()

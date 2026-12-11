@@ -65,12 +65,32 @@ def _settings_snapshot() -> tuple[tuple[str, str], ...]:
     return tuple(sorted((key, repr(value)) for key, value in settings.items()))
 
 
+def _command_names_snapshot() -> tuple[tuple[str, str], ...]:
+    params_mod = sys.modules.get("wgsextract_cli.api._params")
+    if params_mod is None:
+        return ()
+    params_base = getattr(params_mod, "Params", None)
+    if not isinstance(params_base, type):
+        return ()
+    seen: list[tuple[str, str]] = []
+    stack = list(params_base.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        stack.extend(cls.__subclasses__())
+        command = getattr(cls, "COMMAND", None)
+        if command:
+            seen.append((f"{cls.__module__}.{cls.__qualname__}", str(command)))
+    seen.sort()
+    return tuple(seen)
+
+
 @functools.lru_cache(maxsize=32)
 def _cached_parser_for(
     snapshot: tuple[tuple[str, str], ...],
+    command_names: tuple[tuple[str, str], ...],
     lazy: bool,
 ) -> tuple[Any, Any]:
-    del snapshot
+    del snapshot, command_names
     from wgsextract_cli.cli import parser as cli_parser
 
     builder = _REAL_BUILD_PARSER or cli_parser.build_parser
@@ -78,13 +98,13 @@ def _cached_parser_for(
 
 
 def cached_lazy_parser() -> tuple[Any, Any]:
-    """Return a cached lazy CLI parser matching the live ``settings`` dict."""
-    return _cached_parser_for(_settings_snapshot(), True)
+    """Return a cached lazy CLI parser matching live ``settings`` and commands."""
+    return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), True)
 
 
 def cached_eager_parser() -> tuple[Any, Any]:
-    """Return a cached full CLI parser matching the live ``settings`` dict."""
-    return _cached_parser_for(_settings_snapshot(), False)
+    """Return a cached full CLI parser matching live ``settings`` and commands."""
+    return _cached_parser_for(_settings_snapshot(), _command_names_snapshot(), False)
 
 
 def fast_run_wgsextract(*argv: str) -> None:

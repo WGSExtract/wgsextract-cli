@@ -15,7 +15,7 @@ from wgsextract_cli.server.operations import (
 
 
 @pytest.mark.parametrize(
-    "op", ["vcf/freebayes", "vcf/clair3", "vcf/gatk", "vcf/sv", "vcf/cnv", "vcf/call"]
+    "op", ["vcf/freebayes", "vcf/clair3", "vcf/gatk", "call/sv", "call/cnv", "call/all"]
 )
 @pytest.mark.parametrize("filename", ["outside.bed", "outside with spaces, commas.bed"])
 def test_caller_region_beds_cannot_escape_serve_allow(tmp_path, op, filename):
@@ -129,7 +129,7 @@ def test_path_guard_reads_a_windows_interval_as_a_region(region):
     guard.check(params_from_json(find("vcf/deepvariant"), {**body, "region": region}))
 
 
-@pytest.mark.parametrize("op", ["vcf/sv", "vcf/cnv", "vcf/call"])
+@pytest.mark.parametrize("op", ["call/sv", "call/cnv", "call/all"])
 def test_1250_windows_path_guard_accepts_structural_region_lists(op):
     guard = PathGuard([r"C:\data"], pathmod=_RecordingFlavour())
     body = {"input": r"C:\data\a.bam", "outdir": r"C:\data"}
@@ -140,13 +140,13 @@ def test_1250_windows_path_guard_accepts_structural_region_lists(op):
     "region", ["chr1,-U/x/leak.bam", "-o/x/leak.bam", "chr1 --output=/x/leak.bam"]
 )
 def test_a_region_item_that_looks_like_an_option_is_refused(client, work, region):
-    # #351 phase 2 security review: vcf phase --haplotag passed each region
+    # #351 phase 2 security review: call phase --haplotag passed each region
     # item to `samtools view`, so `-U/any/file` wrote outside the allowed
     # folders, on the CLI too.
     with pytest.raises(UsageError, match="isn't a region"):
-        find("vcf/phase").params(input=work / "a.bam", region=region, haplotag=True)
+        find("call/phase").params(input=work / "a.bam", region=region, haplotag=True)
     body = {"input": str(work / "a.bam"), "region": region, "haplotag": True}
-    status, response = client.request("POST", "/ops/vcf/phase", body)
+    status, response = client.request("POST", "/ops/call/phase", body)
     assert (status, response["error"]["code"]) == (400, "usage")
     assert client.request("GET", "/jobs")[1]["jobs"] == []
 

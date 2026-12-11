@@ -60,7 +60,7 @@ wgsextract --input sample.bam --ref /refs/hs38.fa bam to-cram
 wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2
 
 # Extract mitochondrial variants and Y-DNA reads
-wgsextract --input sample.bam extract mito-vcf
+wgsextract --input sample.bam call mt
 wgsextract --input sample.bam extract ydna-bam
 
 # Call and filter variants
@@ -96,16 +96,16 @@ pixi run wgsextract deps check
 PacBio-aware structural variant workflows using pbmm2, pbsv, and sniffles where available.
 
 ```
-pixi run -e pacbio wgsextract vcf sv --pacbio
+pixi run -e pacbio wgsextract call sv --pacbio
 ```
 :::
 
 ::: card
 ### vep
-Ensembl VEP for `vep run`, `vep download`, and `vep verify`. Not available on native Windows.
+Ensembl VEP for `annotate vep`, `vep download`, and `vep verify`. Not available on native Windows.
 
 ```
-pixi run -e vep wgsextract vep run
+pixi run -e vep wgsextract annotate vep
 ```
 :::
 

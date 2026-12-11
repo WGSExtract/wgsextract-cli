@@ -404,7 +404,7 @@ def _seed_problems(
 ) -> list[str]:
     guard = PathGuard([root])
     with _preflight_bounds(layout.forbidden):
-        generic = local_reference(ref, bam, header, guard, operation="vcf/call")
+        generic = local_reference(ref, bam, header, guard, operation="call/all")
         base = local_reference(ref, bam, header, guard, operation="bam/to-cram")
         y_mt = y_mt_reference(ref, header, guard, cram=True)
         cram = y_mt.cram_source(header)

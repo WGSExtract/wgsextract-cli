@@ -8,7 +8,7 @@ from pathlib import Path
 from wgsextract_cli import __version__
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.raw import RawInfoParams
-from wgsextract_cli.commands.raw_consensus import _strip_raw_suffixes
+from wgsextract_cli.commands.consensus.dfasta import _strip_raw_suffixes
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.raw.dfasta_info import analyze_dfasta_file
 from wgsextract_cli.core.raw.dfasta_info_render import (

@@ -437,7 +437,7 @@ class Settings:
     vep_cache_directory: str | None = setting(None, "Path to VEP cache", path=True)
     vep_engine: str | None = setting(
         None,
-        "Engine `vep run` annotates with: vep-rs (default) or ensembl",
+        "Engine `annotate vep` annotates with: vep-rs (default) or ensembl",
         choices=("vep-rs", "ensembl"),
     )
     pharmcat_directory: str | None = setting(

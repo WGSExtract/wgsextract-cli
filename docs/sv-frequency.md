@@ -1,17 +1,17 @@
-# Structural-variant population frequencies (`vcf sv-freq`)
+# Structural-variant population frequencies (`annotate gnomad-sv`)
 
-`vcf sv` and `vcf cnv` list hundreds to tens of thousands of structural
+`call sv` and `call cnv` list hundreds to tens of thousands of structural
 variants (SVs). Most of them are common in the population and unlikely to
-matter for a rare condition. `vcf sv-freq` looks up each call in gnomAD's SV
+matter for a rare condition. `annotate gnomad-sv` looks up each call in gnomAD's SV
 catalogues, adds its population frequency, and flags the common ones, so the
 variant table and the personal report can put the rare SVs first.
 
 ```sh
 wgsextract ref gnomad-sv --install              # once: gnomAD-SV (GRCh38 1.7 GB, GRCh37 141 MB downloads)
 wgsextract ref gnomad-sv --install --source lr  # optional, GRCh38: gnomAD-LR long-read SVs (53 GB, one chromosome at a time)
-wgsextract vcf sv --input me.cram               # or vcf cnv, or any VCF of SVs
-wgsextract vcf sv-freq --vcf-input sv.vcf.gz
-wgsextract vcf table --vcf-input sv_freq_annotated.vcf.gz
+wgsextract call sv --input me.cram               # or call cnv, or any VCF of SVs
+wgsextract annotate gnomad-sv --vcf-input sv.vcf.gz
+wgsextract vcf export --vcf-input sv_freq_annotated.vcf.gz
 ```
 
 ## Catalogues
@@ -68,7 +68,7 @@ matches a catalogue SV by the rules truvari and SVAFotate use:
   unset (`novel`). This also applies to copy-number symbolic calls such as
   `<CN0>` recorded as `SVTYPE=CNV`; no baseline ploidy is guessed.
 - Calls are recognised from `SVTYPE` and `END`/`SVLEN` (Delly, Sniffles,
-  pbsv, `vcf cnv`'s `<CN0>`... alleles), or, for sequence-resolved VCFs
+  pbsv, `call cnv`'s `<CN0>`... alleles), or, for sequence-resolved VCFs
   without `SVTYPE`, from the REF and ALT lengths (50 bp or more).
 
 Of all the matching SVs, in every catalogue, the one with the highest
@@ -99,7 +99,7 @@ could look up; other records pass through unchanged:
 | `SV_COMMON` | Flag: a common SV. |
 
 `sv_freq.tsv` has one row per SV with the same values. The result manifest's
-metrics count the SVs, the matched fraction and each class. `vcf table`
+metrics count the SVs, the matched fraction and each class. `vcf export`
 fills its `sv_af` and `sv_freq` columns from the VCF, and `report` lists
 each carried PASS SV with `SV_FREQ=rare` in its "Rare structural variants"
 section, labelled "rare (AF < 0.001)".
@@ -133,7 +133,7 @@ not accuracy or match-rate claims for the current matcher.
 
 On 2026-11-10, against the GIAB HG002 v5.0q SV benchmark (SVs of 50 bp or
 more from `HG002_GRCh38_v5.0q_stvar.vcf.gz`, 46,504 calls; GRCh37 36,051)
-and `vcf sv` Sniffles 2.8.1 calls on the #431 whole-genome ONT CRAM (24,587
+and `call sv` Sniffles 2.8.1 calls on the #431 whole-genome ONT CRAM (24,587
 SVs):
 
 | VCF | Catalogues | Matched | Common | Low | Rare | Not in gnomAD |

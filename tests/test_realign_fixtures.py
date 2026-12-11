@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from tests.realign_fixtures import (
     atomic_prepared_dir,
     copy_prepared_tree,
     realign_session_cache_root,
+    run_realign_in_process,
 )
 
 
@@ -221,3 +223,39 @@ def test_atomic_prepared_dir_invalidates_when_helper_source_changes(
     )
     assert rebuilt is not None and rebuilt != first and builds == 2
     assert (rebuilt / "data.txt").read_text(encoding="utf-8") == "build-2"
+
+
+def test_run_realign_in_process_preserves_existing_file_handlers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_path = tmp_path / "pytest.log"
+    handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+    root_logger = logging.getLogger()
+    root_logger.addHandler(handler)
+    try:
+        logging.getLogger("test.realign_fixtures").warning("before-cli")
+        # Pass syntactically valid arguments so main() reaches configure_logging()
+        # and its logging.basicConfig(force=True) before failing on missing input.
+        result = run_realign_in_process(
+            [
+                "--input",
+                str(tmp_path / "missing.bam"),
+                "--ref",
+                str(tmp_path / "missing.fa"),
+                "--outdir",
+                str(tmp_path / "out"),
+            ],
+            monkeypatch,
+        )
+        assert result.returncode != 0
+        assert handler in root_logger.handlers
+        assert handler.stream is not None and not handler.stream.closed
+        logging.getLogger("test.realign_fixtures").warning("after-cli")
+        handler.flush()
+    finally:
+        root_logger.removeHandler(handler)
+        handler.close()
+
+    logged = log_path.read_text(encoding="utf-8")
+    assert "before-cli" in logged
+    assert "after-cli" in logged

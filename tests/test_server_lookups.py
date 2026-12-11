@@ -205,14 +205,14 @@ def _variant_tables_template(
     plain = base / "sample.vcf"
     plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
     vcf = bgzip_index(plain)
-    run_wgsextract("vcf", "table", "--vcf-input", vcf, "--outdir", str(base))
+    run_wgsextract("vcf", "export", "--vcf-input", vcf, "--outdir", str(base))
     tables = {
         "sqlite": base / "sample_variants.sqlite",
         "tsv": base / "sample_variants.tsv",
     }
     if importlib.util.find_spec("pyarrow"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", vcf, "--outdir", str(base),
+            "vcf", "export", "--vcf-input", vcf, "--outdir", str(base),
             "--no-sqlite", "--format", "parquet",
         )  # fmt: skip
         tables["parquet"] = base / "sample_variants.parquet"

@@ -853,7 +853,7 @@ test(
                   readiness: {
                     plain_vcf: true,
                     quick_compress: true,
-                    repairs: [{ op: "vcf/bgzf", path: input, params: { input, new_copy: true } }],
+                    repairs: [{ op: "vcf/compress", path: input, params: { input, new_copy: true } }],
                   },
                 },
               ],
@@ -869,11 +869,11 @@ test(
         json: { ready: true, diagnostics: [], output_bytes: 42_000_000 },
       })
     );
-    await page.route(`${url}/v1/ops/vcf/bgzf`, (route) => {
+    await page.route(`${url}/v1/ops/vcf/compress`, (route) => {
       const params = route.request().postDataJSON();
       if (params.input !== input || params.new_copy !== true) return route.fulfill({ status: 400, json: {} });
       const id = route.request().headers()["x-wgse-job-id"];
-      jobs.push({ id, op: "vcf/bgzf", status: "queued", created: "2026-01-01", kind: "job", output_count: 0 });
+      jobs.push({ id, op: "vcf/compress", status: "queued", created: "2026-01-01", kind: "job", output_count: 0 });
       return route.fulfill({ status: 202, json: { id } });
     });
     await page.goto(`${url}/next/people/${slugFor("ada")}`, { waitUntil: "domcontentloaded" });
@@ -1057,11 +1057,11 @@ test(
     );
     await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
     await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
-    await page.route(`${url}/v1/ops/vcf/bgzf`, (route) => {
+    await page.route(`${url}/v1/ops/vcf/compress`, (route) => {
       const request = route.request();
       assert.equal(request.postDataJSON().new_copy, true); // contract: never overwrite existing files.
       const id = request.headers()["x-wgse-job-id"];
-      jobs.push({ id, op: "vcf/bgzf", status: "succeeded", created: "2026-01-01", finished: "2099-01-01" });
+      jobs.push({ id, op: "vcf/compress", status: "succeeded", created: "2026-01-01", finished: "2099-01-01" });
       if (jobs.length === 2) published = true;
       return route.fulfill({ status: 202, json: { id } });
     });
@@ -1502,7 +1502,7 @@ test(
       })
     );
     for (const [slug, op, field, label, name] of [
-      ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
+      ["variant-table", "vcf/export", "bed", "BED regions", "panel.bed"],
       ["align", "reads/align", "ref", "Target reference", "custom.fa"],
     ]) {
       const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
@@ -1572,10 +1572,10 @@ test(
         },
       })
     );
-    await page.route("**/v1/ops/vcf/impute", (route) =>
+    await page.route("**/v1/ops/call/impute", (route) =>
       route.fulfill({
         json: {
-          op: "vcf/impute",
+          op: "call/impute",
           params: {
             "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
             properties: {
@@ -1766,10 +1766,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/vcf/chain-annotate", (route) =>
+    await page.route("**/v1/ops/annotate/chain", (route) =>
       route.fulfill({
         json: {
-          op: "vcf/chain-annotate",
+          op: "annotate/chain",
           params: {
             properties: {
               vcf_input: { type: "string", format: "path" },
@@ -1833,10 +1833,10 @@ test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2
       },
     })
   );
-  await page.route("**/v1/ops/vep/run", (route) =>
+  await page.route("**/v1/ops/annotate/vep", (route) =>
     route.fulfill({
       json: {
-        op: "vep/run",
+        op: "annotate/vep",
         params: {
           properties: { input: { type: "string", format: "path" } },
         },
@@ -1915,7 +1915,7 @@ test(
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
     const button = (name) => page.getByRole("button", { name, exact: true });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     await page.route(`**/v1/ops/${op}`, (route) =>
       route.request().method() === "GET"
         ? route.fulfill({

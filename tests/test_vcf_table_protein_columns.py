@@ -71,7 +71,7 @@ def test_1622_protein_fields_follow_the_picked_alt_and_transcript(
         "OLD_MULTIALLELIC", "-o", str(split), str(source),
     ])  # fmt: skip
     out = tmp_path / "result"
-    result = api.vcf.table(api.VcfTableParams(input=split, outdir=out))
+    result = api.vcf.export(api.VcfExportParams(input=split, outdir=out))
     expected = [
         ("51", "51", ""),
         ("7", "7", "Pfam:PF1&Gene3D:3.1"),
@@ -107,8 +107,8 @@ def test_1622_protein_fields_follow_the_picked_alt_and_transcript(
         "CSQ/DOMAINS",
     ]
     pq = pytest.importorskip("pyarrow.parquet")
-    api.vcf.table(
-        api.VcfTableParams(
+    api.vcf.export(
+        api.VcfExportParams(
             input=split, outdir=out, table_format="parquet", no_sqlite=True
         )
     )
@@ -161,7 +161,7 @@ def test_1622_coordinates_are_not_guessed_from_uncertain_or_other_annotations(
         ),
         encoding="utf-8",
     )  # fmt: skip
-    result = api.vcf.table(api.VcfTableParams(input=source, outdir=tmp_path))
+    result = api.vcf.export(api.VcfExportParams(input=source, outdir=tmp_path))
     tsv = next(o.path for o in result.outputs if o.role == "variant_table")
     assert [
         tuple(row[name] for name in _COLUMNS) for row in _tsv(Path(tsv)).values()
@@ -240,7 +240,7 @@ def test_1622_annotation_allele_identity_survives_splitting(
         "OLD_MULTIALLELIC", "-o", str(split), str(source),
     ])  # fmt: skip
     for vcf in (source, split):
-        api.vcf.table(api.VcfTableParams(input=vcf, outdir=tmp_path))
+        api.vcf.export(api.VcfExportParams(input=vcf, outdir=tmp_path))
         rows = _tsv(tmp_path / f"{vcf.stem}_variants.tsv")
         columns = ("transcript_id", "consequence", *_COLUMNS)
         assert {
@@ -322,7 +322,7 @@ def test_1622_vep_numbering_after_split(
                 fields[7] = csq if fields[7] == "." else f"{fields[7]};{csq}"
             out.write(_record(*fields))
 
-    api.vcf.table(api.VcfTableParams(input=vep, outdir=tmp_path))
+    api.vcf.export(api.VcfExportParams(input=vep, outdir=tmp_path))
     rows = _tsv(tmp_path / "vep_variants.tsv")
     columns = ("transcript_id", "consequence", *_COLUMNS)
     assert {

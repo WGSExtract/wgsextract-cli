@@ -291,7 +291,7 @@ def test_2009_library_queues_vcf_compression_beyond_the_16_mib_dead_end(
     else:
         assert estimate["output_bytes"] > 16 << 20
     assert estimate["disk"][0]["paths"] == [str(work)]
-    status, result = client.request("POST", "/ops/vcf/bgzf?wait=25", hint["params"])
+    status, result = client.request("POST", "/ops/vcf/compress?wait=25", hint["params"])
     assert status == 200 and result["status"] == "succeeded", result
     assert all(
         warning["code"] != "primary_overwrite"
@@ -311,7 +311,9 @@ def test_2009_library_queues_vcf_compression_beyond_the_16_mib_dead_end(
         damaged = work / "damaged.vcf.gz"
         damaged.write_bytes(source.read_bytes()[:-4])
         status, response = client.request(
-            "POST", "/ops/vcf/bgzf?wait=25", {"input": str(damaged), "new_copy": True}
+            "POST",
+            "/ops/vcf/compress?wait=25",
+            {"input": str(damaged), "new_copy": True},
         )
         assert status == 200 and response["status"] == "failed"
         assert not list(work.glob("damaged_bgzf.vcf.gz*"))
@@ -353,12 +355,12 @@ def test_2003_gzip_vcf_repairs_require_a_verified_stream(
         fixed = _library_files(client, including_unlisted=True)[source.name][
             "readiness"
         ]
-        assert [repair["op"] for repair in fixed["repairs"]] == ["vcf/bgzf"]
+        assert [repair["op"] for repair in fixed["repairs"]] == ["vcf/compress"]
         assert (
             client.request("POST", "/estimate", request)[1]["diagnostics"][0]["repair"][
                 "op"
             ]
-            == "vcf/bgzf"
+            == "vcf/compress"
         )
 
 

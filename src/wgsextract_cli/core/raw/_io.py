@@ -400,7 +400,7 @@ def write_gvcf_header(
     ref_lengths: Mapping[str, int],
     sample_name: str,
 ) -> None:
-    """Write a standard VCFv4.2 gVCF header for ``raw from-fasta``."""
+    """Write a standard VCFv4.2 gVCF header for ``consensus to-gvcf``."""
     safe_source = sanitize_vcf_header_value(Path(fasta_path).name)
     out_stream.write("##fileformat=VCFv4.2\n")
     out_stream.write("##source=wgsextract-raw-from-fasta\n")

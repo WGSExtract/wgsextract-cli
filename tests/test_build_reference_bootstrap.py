@@ -147,6 +147,7 @@ def test_bootstrap_build_drops_ybrowse_files_and_is_reproducible(tmp_path):
     assert chain == b"chain"
     assert "snps_hg38.vcf.gz (synthetic)" not in readme
     assert "wgsextract ref ybrowse --install" in readme
+    assert "wgsextract call y --ybrowse" in readme
     assert "Not included since reference bootstrap v9.9.9" in readme
     assert readme.startswith("Liftover chains:\r\n") and "\r\nExome BED:\r\n" in readme
     assert "\n" not in readme.replace("\r\n", "")
@@ -202,6 +203,7 @@ def test_bootstrap_build_adds_combinedkit_v5_templates_reproducibly(tmp_path):
         )
         readme = tar.extractfile("reference/00README.txt").read().decode()  # type: ignore[union-attr]
     assert "Not included since reference bootstrap v0.2.0" in readme
+    assert "wgsextract call y --ybrowse" in readme
     assert "Since reference bootstrap v9.9.9" in readme
     assert "CombinedKit v5" in readme
     assert "\n" not in readme.replace("\r\n", "")

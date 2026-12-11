@@ -485,7 +485,7 @@ test(
     });
 
     const unassignedHash = "aaaa1111222233334444555566667777";
-    const recipes = ["vcf/call", "vcf/snp", "vcf/freebayes"].map((op) => ({
+    const recipes = ["call/all", "vcf/snp", "vcf/freebayes"].map((op) => ({
       op,
       kind: "job",
       params: { properties: { input: { type: "string", format: "path" } } },
@@ -558,7 +558,7 @@ test(
 
     // 1. Named tool link with ?op= and ?source= canonicalizes to name-free form while preserving op.
     await page.goto(
-      `${url}/next/task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall&source=minoo-30x-cram-${fileSuf}`
+      `${url}/next/task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=call%2Fall&source=minoo-30x-cram-${fileSuf}`
     );
     const expectedToolPath = `/next/task/variants/${personSuf}/${fileSuf}`;
     await page.waitForFunction(
@@ -566,7 +566,7 @@ test(
         const u = new URL(globalThis.location.href);
         return (
           u.pathname === path &&
-          u.searchParams.get("op") === "vcf/call" &&
+          u.searchParams.get("op") === "call/all" &&
           u.searchParams.get("source") === expectedFileSuf
         );
       },
@@ -588,8 +588,8 @@ test(
     assert.equal(page.url().toLowerCase().includes("unassigned-reads"), false);
 
     // 4. Named ?from= dependency URL canonicalizes to name-free form and keeps op.
-    const namedFrom = `task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=vcf%2Fcall`;
-    const expectedFrom = `task/variants/${personSuf}/${fileSuf}?op=vcf%2Fcall`;
+    const namedFrom = `task/variants/minoo-bassari-${personSuf}/minoo-30x-cram-${fileSuf}?op=call%2Fall`;
+    const expectedFrom = `task/variants/${personSuf}/${fileSuf}?op=call%2Fall`;
     await page.goto(`${url}/next/programs?tool=freebayes&from=${encodeURIComponent(namedFrom)}`);
     await page.waitForFunction((expected) => {
       const u = new URL(globalThis.location.href);
@@ -617,7 +617,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "routing-prelibrary-token";
     });
 
-    const recipes = ["vcf/call", "vcf/snp", "vcf/indel", "vcf/deepvariant"].map((op) => ({
+    const recipes = ["call/all", "vcf/snp", "vcf/indel", "vcf/deepvariant"].map((op) => ({
       op,
       kind: "job",
       params: { properties: { input: { type: "string", format: "path" } } },
@@ -679,7 +679,7 @@ test(
       const callersHref = await callersLink.getAttribute("href");
       assert.equal(
         callersHref,
-        `/next/task/variants/${personSegment}/${fileSegment}?tool=call-variants&op=vcf%2Fcall&callers=several`
+        `/next/task/variants/${personSegment}/${fileSegment}?tool=call-variants&op=call%2Fall&callers=several`
       );
 
       // Click "Run several callers" BEFORE /v1/library resolves.

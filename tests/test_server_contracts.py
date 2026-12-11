@@ -597,10 +597,10 @@ def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
 ) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
         for op, choices in (
-            ("vcf/impute", [[["input"], ["vcf_input", "sample"]]]),
+            ("call/impute", [[["input"], ["vcf_input", "sample"]]]),
             ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
             ("info/calculate-coverage", [[["with_bins"], ["bins"], ["by"]]]),
-            ("vcf/phase", None),
+            ("call/phase", None),
         ):
             status, payload = client.request("GET", f"/ops/{op}")
             assert status == 200
@@ -970,7 +970,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         index = estimate("reads/index", input=str(bam))
         assert index["output_bytes"] > 0 and index["memory_bytes"] is None
 
-        call = estimate("vcf/call", **reads, types="snp,indel")
+        call = estimate("call/all", **reads, types="snp,indel")
         snp = estimate("vcf/snp", **reads)
         assert estimate("vcf/snp", **reads, parallel=False)["wall_time_class"] == (
             "one_to_four_hours"
@@ -979,7 +979,7 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         assert call["output_bytes"] == snp["output_bytes"] + indel["output_bytes"]
         assert call["memory_bytes"] == max(snp["memory_bytes"], indel["memory_bytes"])
         assert (
-            estimate("vcf/call", **reads, types="snp,indel", merge=True)["memory_bytes"]
+            estimate("call/all", **reads, types="snp,indel", merge=True)["memory_bytes"]
             is None
         )
         gatk = estimate("vcf/gatk", **reads)
@@ -1011,13 +1011,13 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         else:
             assert "memory_bytes" in dv["unknown"]
 
-        vep = estimate("vep/run", input=str(bcf))
+        vep = estimate("annotate/vep", input=str(bcf))
         assert vep["memory_bytes"] > 0 and "temp_bytes" in vep["unknown"]
         status, impute = client.request(
             "POST",
             "/estimate",
             {
-                "op": "vcf/impute",
+                "op": "call/impute",
                 "params": {"vcf_input": str(bcf), "ref": str(tmp_path)},
             },
         )

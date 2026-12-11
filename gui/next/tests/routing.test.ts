@@ -347,11 +347,11 @@ test("#2190: privacy-off canonicalization strips names from tasks, add-person, f
   const entities = { people: [person], unassigned: [unassignedFile] };
 
   // Task route with person, file, ?op= and ?source=
-  const namedTool = `task/variants/${namedPerson}/${namedFile}?op=vcf%2Fcall&source=${namedFile}&source=${namedUnassigned}`;
+  const namedTool = `task/variants/${namedPerson}/${namedFile}?op=call%2Fall&source=${namedFile}&source=${namedUnassigned}`;
   const canonicalTool = canonicalizeRoute(namedTool, entities);
   assert.equal(
     canonicalTool,
-    `task/variants/${opaquePerson}/${opaqueFile}?op=vcf%2Fcall&source=${opaqueFile}&source=${opaqueUnassigned}`
+    `task/variants/${opaquePerson}/${opaqueFile}?op=call%2Fall&source=${opaqueFile}&source=${opaqueUnassigned}`
   );
   assert.equal(canonicalTool?.toLowerCase().includes("minoo"), false);
   assert.equal(canonicalTool?.toLowerCase().includes("unassigned-reads"), false);
@@ -439,10 +439,10 @@ test("#2190: privacy-off canonicalization rewrites unresolved person/file segmen
   );
   assert.equal(
     canonicalizeRoute(
-      "task/variants/deleted-person-abc123/deleted-file-def456?op=vcf%2Fcall&source=deleted-src-ghi789",
+      "task/variants/deleted-person-abc123/deleted-file-def456?op=call%2Fall&source=deleted-src-ghi789",
       entities
     ),
-    "task/variants/abc123/def456?op=vcf%2Fcall&source=ghi789"
+    "task/variants/abc123/def456?op=call%2Fall&source=ghi789"
   );
 });
 
@@ -538,7 +538,7 @@ test("#2190: routeHref, routeFromLocation and parseRoute handle all /next paths 
   assert.equal(routeFromLocation("/next/"), "");
   assert.equal(routeFromLocation("/next/library"), "library");
   assert.equal(routeFromLocation("/next/people/minoo-8dsaf2"), "people/minoo-8dsaf2");
-  assert.equal(routeFromLocation("/next/task/variants", "?op=vcf%2Fcall"), "task/variants?op=vcf%2Fcall");
+  assert.equal(routeFromLocation("/next/task/variants", "?op=call%2Fall"), "task/variants?op=call%2Fall");
 
   assert.equal(parseRoute("").isLibrary, true);
   assert.equal(parseRoute("library").isLibrary, false);

@@ -1,5 +1,5 @@
 """core.job_pool: chunks of work side by side within a CPU and memory
-budget, as `vcf impute` runs GLIMPSE2's chunks (#1118)."""
+budget, as `call impute` runs GLIMPSE2's chunks (#1118)."""
 
 import queue
 import subprocess

@@ -58,7 +58,7 @@ def test_1173_review_unauthenticated_idle_peers_have_bounded_admission(
     tmp_path: Path,
 ) -> None:
     with remote_server(
-        tmp_path, enabled=False, max_connections=1, header_timeout_seconds=0.15
+        tmp_path, enabled=False, max_connections=1, header_timeout_seconds=0.5
     ) as server:
         with socket.create_connection(
             ("127.0.0.1", server.server_port), timeout=3

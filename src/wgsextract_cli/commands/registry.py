@@ -45,6 +45,9 @@ COMMAND_MODULES = tuple(
         "lineage",
         "ancestry",
         "health",
+        "call",
+        "consensus",
+        "annotate",
         "vcf",
         "cohort",
         "repair",
@@ -112,16 +115,11 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         CORE,
         "Align, realign, basecall, sort, index and archive reads.",
     ),
-    CommandTier(
-        "vcf",
-        CORE,
-        "Call variants into a VCF, then annotate and filter them.",
-    ),
-    CommandTier(
-        "vep",
-        CORE,
-        "Predict what each variant does to genes, with Ensembl VEP.",
-    ),
+    CommandTier("call", CORE, "Call variants, phase calls or impute genotypes."),
+    CommandTier("consensus", CORE, "Make consensus sequences or reconstruct a gVCF."),
+    CommandTier("annotate", CORE, "Add evidence to variant calls."),
+    CommandTier("vcf", CORE, "Inspect, filter, repair and export variant files."),
+    CommandTier("vep", SETUP, "Download, verify and delete VEP caches."),
     CommandTier(
         "report",
         CORE,
@@ -165,7 +163,7 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier(
         "raw",
         ADVANCED,
-        "Diploid consensus FASTA (.dfna) and RAW transforms.",
+        "Inspect, compare and phase diploid FASTA (.dfna) files.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
     CommandTier("repair", ADVANCED, "Fix FTDNA VCF formatting problems."),
@@ -218,18 +216,20 @@ ADVANCED_SUBCOMMANDS = frozenset(
         "vcf deepvariant",
         "vcf clair3",
         "vcf clair3-onnx",
-        "vcf phase",
-        "vcf impute",
-        "vcf cnv",
-        "vcf sv",
+        "call phase",
+        "call impute",
+        "call cnv",
+        "call sv",
         "vcf trio",
-        "vcf to-fasta",
-        "vcf chain-annotate",
-        "vcf cadd",
-        "vcf gerp",
-        "vcf spliceai",
-        "vcf alphamissense",
-        "vcf phylop",
+        "consensus apply",
+        "consensus dfasta",
+        "consensus to-gvcf",
+        "annotate chain",
+        "annotate cadd",
+        "annotate gerp",
+        "annotate spliceai",
+        "annotate alphamissense",
+        "annotate phylop",
     }
 )
 
@@ -264,7 +264,7 @@ class Journey:
 
 _THEN_VARIANTS = (
     ("vcf snp", "call SNPs into a VCF"),
-    ("vep run", "predict each variant's effect on genes"),
+    ("annotate vep", "predict each variant's effect on genes"),
     ("report", "summarise everything in one HTML report"),
 )
 
@@ -311,11 +311,11 @@ JOURNEYS: tuple[Journey, ...] = (
         "A VCF (from a provider or another pipeline)",
         (
             ("info", "see its build, samples and record counts"),
-            ("vcf prepare", "fix its compression, sorting, contig names and index"),
-            ("vcf clinvar", "add ClinVar clinical significance"),
+            ("vcf repair", "fix its compression, sorting, contig names and index"),
+            ("annotate clinvar", "add ClinVar clinical significance"),
             ("vcf filter", "keep a gene, region or quality range"),
-            ("vep run", "predict each variant's effect on genes"),
-            ("vcf table", "one row per variant, for spreadsheets and SQL"),
+            ("annotate vep", "predict each variant's effect on genes"),
+            ("vcf export", "one row per variant, for spreadsheets and SQL"),
         ),
     ),
     Journey(

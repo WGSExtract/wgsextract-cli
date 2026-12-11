@@ -9,15 +9,15 @@ from typing import Any
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
-    VcfCallParams,
+    CallAllParams,
     VcfClair3Params,
     VcfDeepvariantParams,
     VcfGatkParams,
     call_types,
 )
 from wgsextract_cli.api.vcf_specs.files import (
-    VcfBgzfParams,
-    VcfImputeParams,
+    CallImputeParams,
+    VcfCompressParams,
     VcfSortParams,
 )
 from wgsextract_cli.core._resource_inputs import _disk_space
@@ -72,21 +72,21 @@ _STEPS = {
     "bam/to-cram": ["Convert alignment to CRAM", "Index alignment"],
     "reads/index": ["Index alignment"],
     "vcf/index": ["Index variants"],
-    "vcf/bgzf": ["Compress variants", "Index variants"],
+    "vcf/compress": ["Compress variants", "Index variants"],
     "vcf/sort": ["Sort variants", "Index variants"],
-    "vcf/annotate": ["Annotate variants"],
-    "vcf/chain-annotate": ["Annotate variants"],
+    "annotate/custom": ["Annotate variants"],
+    "annotate/chain": ["Annotate variants"],
     "vcf/snp": ["Call SNPs", "Index variants"],
     "vcf/indel": ["Call indels", "Index variants"],
     "vcf/gatk": ["Call variants with GATK", "Index variants"],
     "vcf/deepvariant": ["Prepare examples", "Run inference", "Write variants"],
     "vcf/clair3": ["Call variants with Clair3", "Index variants"],
     "vcf/freebayes": ["Call variants with FreeBayes", "Index variants"],
-    "vcf/sv": ["Call structural variants", "Index variants"],
-    "vcf/cnv": ["Call copy-number variants", "Index variants"],
+    "call/sv": ["Call structural variants", "Index variants"],
+    "call/cnv": ["Call copy-number variants", "Index variants"],
     "microarray": ["Extract genotypes at target sites", "Export microarray files"],
-    "vep/run": ["Annotate variants with VEP"],
-    "vcf/impute": ["Impute genotypes", "Write and index variants"],
+    "annotate/vep": ["Annotate variants with VEP"],
+    "call/impute": ["Impute genotypes", "Write and index variants"],
 }
 _MODELED: dict[str, Operation] = {
     "reads/align": "align",
@@ -117,13 +117,13 @@ _NO_DOWNLOADS = frozenset(
         "bam/to-cram",
         "reads/index",
         "vcf/index",
-        "vcf/bgzf",
+        "vcf/compress",
         "vcf/sort",
         "vcf/snp",
         "vcf/indel",
-        "vcf/annotate",
-        "vcf/impute",
-        "vep/run",
+        "annotate/custom",
+        "call/impute",
+        "annotate/vep",
     }
 )
 
@@ -137,7 +137,7 @@ def plan_resources(
     outdir: str,
     guard: PathGuard,
 ) -> None:
-    if name not in _STEPS and name != "vcf/call":
+    if name not in _STEPS and name != "call/all":
         return
     if name in _NO_DOWNLOADS:
         result["download_bytes"] = 0
@@ -145,7 +145,7 @@ def plan_resources(
     thread_plan = stage_thread_plan(getattr(params, "threads", None))
     paths = checked.get("input") or checked.get("vcf_input") or []
     path = paths[0] if paths else None
-    if isinstance(params, VcfBgzfParams):
+    if isinstance(params, VcfCompressParams):
         if path is not None and params.new_copy and guard.allows(path.parent):
             directory = str(path.parent)
             _, free = _disk_space(directory)
@@ -175,12 +175,14 @@ def plan_resources(
         return
     threads = (
         thread_plan.calling
-        if name.startswith("vcf/") and name != "vcf/impute"
+        if name.startswith("vcf/")
+        or name
+        in {"call/all", "call/cnv", "call/sv", "annotate/custom", "annotate/chain"}
         else thread_plan.compression
         if name in {"bam/to-bam", "bam/to-cram"}
         else thread_plan.sort
     )
-    if name in {"reads/index", "vcf/index", "vcf/annotate", "vcf/chain-annotate"}:
+    if name in {"reads/index", "vcf/index", "annotate/custom", "annotate/chain"}:
         # A wrapper need not use the caller's general-purpose thread setting.
         if name in {"reads/index", "vcf/index"}:
             result["threads"] = 1
@@ -200,13 +202,13 @@ def plan_resources(
         return
     if name == "reads/index" and path is not None and _is_alignment(path):
         _publish(result, [estimate_alignment_index(path)], guard)
-    elif isinstance(params, VcfCallParams) and path is not None:
+    elif isinstance(params, CallAllParams) and path is not None:
         _multi_call(result, params, path, outdir, temp, reference, threads, guard)
     elif isinstance(params, VcfClair3Params) and path is not None:
         _clair3(result, params, path, outdir, temp, reference, threads, guard)
-    elif isinstance(params, VcfImputeParams):
+    elif isinstance(params, CallImputeParams):
         _imputation(result, params, threads, guard)
-    elif name == "vep/run":
+    elif name == "annotate/vep":
         engine = getattr(params, "engine", None)
         if path is not None and not _is_alignment(path) and path.is_file():
             if engine:
@@ -623,7 +625,7 @@ def _deepvariant(
 
 def _multi_call(
     result: Estimate,
-    params: VcfCallParams,
+    params: CallAllParams,
     path: Path,
     outdir: str,
     temp: str | None,
@@ -631,7 +633,7 @@ def _multi_call(
     threads: int,
     guard: PathGuard,
 ) -> None:
-    from wgsextract_cli.commands.vcf.call import _step_params
+    from wgsextract_cli.commands.call.all import _step_params
 
     types = call_types(params.types)
     small = [kind for kind in types if kind in {"snp", "indel"}]
@@ -640,7 +642,7 @@ def _multi_call(
     result["steps"] = [
         "Call SNPs and indels as a gVCF"
         if gvcf and planned and kind == planned[0]
-        else _STEPS[f"vcf/{kind}"][0]
+        else _STEPS[f"{'vcf' if kind in small else 'call'}/{kind}"][0]
         for kind in types
         if not (gvcf and kind in small and kind not in planned)
     ]
@@ -735,9 +737,9 @@ def _clair3(
 
 
 def _imputation(
-    result: Estimate, params: VcfImputeParams, threads: int, guard: PathGuard
+    result: Estimate, params: CallImputeParams, threads: int, guard: PathGuard
 ) -> None:
-    from wgsextract_cli.commands.vcf.imputation import (
+    from wgsextract_cli.commands.call.imputation import (
         chunk_memory,
         glimpse_memory_budget,
     )

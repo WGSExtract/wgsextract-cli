@@ -101,7 +101,7 @@ a particular indel.
   all requested tables as Parquet.
 - `--emit-vcf` writes `compare.anchor.vcf.gz` and its CSI index. The first
   callset (first include in family modes) supplies the one sample and its
-  allele annotations, for use with `vcf table`. The VCF contains alleles the
+  allele annotations, for use with `vcf export`. The VCF contains alleles the
   anchor carries (only retained alleles in family modes); calls exclusive
   to other labels are in the tables. `WGSE_COMPARE_STATE` uses label order
   from its INFO header, and `WGSE_COMPARE_DECISION` describes the outcome.

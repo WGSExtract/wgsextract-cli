@@ -41,7 +41,7 @@ def _has_bgzip_index_backend() -> bool:
 
 
 def test_in_process_cli_matches_subprocess_full_output() -> None:
-    argv = ["vcf", "call", "--input", "x.bam", "--types", "snp,snv"]
+    argv = ["call", "all", "--input", "x.bam", "--types", "snp,snv"]
     sub_rc, sub_out, sub_err = run_cli(argv)
     in_rc, in_out, in_err = run_cli_in_process(argv)
     assert (in_rc, in_out, in_err) == (sub_rc, sub_out, sub_err)
@@ -450,3 +450,33 @@ def test_in_process_cli_children_large_pipe_payload_no_deadlock(
     with reg_file_path.open("wb") as handle:
         _deliver_stream(handle, "sync-file\n", text=True, fallback_stream=None)
     assert reg_file_path.read_text(encoding="utf-8") == "sync-file\n"
+
+
+def test_cached_lazy_parser_isolates_monkeypatched_command_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wgsextract_cli.api import AnnotateChainParams
+    from wgsextract_cli.cli.parser import parse_args
+
+    vcf_pipeline_helpers._cached_parser_for.cache_clear()
+    with monkeypatch.context() as legacy:
+        legacy.setattr(AnnotateChainParams, "COMMAND", "vcf chain-annotate")
+        parse_args(
+            *vcf_pipeline_helpers.cached_lazy_parser(),
+            ["annotate", "clinvar", "--input", "x.vcf.gz", "--outdir", "out"],
+        )
+
+    args, _ = parse_args(
+        *vcf_pipeline_helpers.cached_lazy_parser(),
+        [
+            "annotate",
+            "chain",
+            "--input",
+            "x.vcf.gz",
+            "--outdir",
+            "out",
+            "--annotations",
+            "clinvar",
+        ],
+    )
+    assert args.annotate_cmd == "chain"

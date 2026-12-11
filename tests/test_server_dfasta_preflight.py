@@ -378,7 +378,7 @@ def test_dfasta_preflight_selects_matching_header_reference_from_library(
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, extra in (
-            ("raw/from-fasta", {}),
+            ("consensus/to-gvcf", {}),
             ("raw/info", {"verify_md5": True}),
         ):
             status, report = client.request(

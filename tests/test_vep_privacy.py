@@ -11,7 +11,7 @@ from tests.htslib_helpers import needs_htslib, run_wgsextract, vcf_calls
 from tests.test_vep_run import _bam_with_snps, _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli import api
-from wgsextract_cli.api import VepRunParams
+from wgsextract_cli.api import AnnotateVepParams
 
 pytestmark = [
     needs_htslib,
@@ -30,7 +30,7 @@ def test_1238_ensembl_raw_release_override_still_uses_local_cache(
     extra = " --refseq" if refseq else ""
 
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
         f"--vep-args=--cache_version 115{extra}",
     )  # fmt: skip
 
@@ -48,13 +48,13 @@ def test_1238_missing_ensembl_cache_stops_before_bam_variant_calling(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     fasta, bam = _bam_with_snps(tmp_path)
-    params = VepRunParams(
+    params = AnnotateVepParams(
         input=Path(bam), ref=Path(fasta), engine="ensembl", vep_assembly="GRCh38",
         vep_cache=tmp_path / "missing",
     )  # fmt: skip
 
     with caplog.at_level("INFO"), pytest.raises(api.CommandFailed) as caught:
-        api.vep.run(params)
+        api.annotate.vep(params)
     error = caught.value.result.error
     assert error is not None and error.code == "vep_cache_missing"
     assert "Performing variant calling" not in caplog.text
@@ -75,7 +75,7 @@ def test_1931_ensembl_does_not_inherit_remote_annotation_configuration(
     monkeypatch.setenv("VEP_CUSTOM", "https://example.invalid/network-sentinel")
 
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
     )  # fmt: skip
 
     [args] = fake_vep()
@@ -108,7 +108,7 @@ def test_1931_ensembl_keeps_local_plugin_options_without_inheriting_home_config(
         else f"--config {shlex.quote(str(ini))}"
     )  # fmt: skip
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
         f"--vep-args={local_config} --plugin LocalPlugin",
     )  # fmt: skip
 
@@ -134,7 +134,7 @@ def test_1931_default_ensembl_plugins_survive_spaces_in_scratch(
     monkeypatch.setenv("HOME", str(tmp_path))
 
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
         "--outdir", str(tmp_path / "results with spaces"),
         "--vep-args=--plugin WGSESpaceProbe",
     )  # fmt: skip
@@ -161,7 +161,7 @@ def test_1931_explicit_ensembl_plugins_use_the_original_home(
     vcf = _vcf(tmp_path / "s.vcf.gz")
     directory_arg = shlex.quote(" ".join(f"~/.vep/{name}" for name in directories))
     run_wgsextract(
-        "vep", "run", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
+        "annotate", "vep", "-i", vcf, "--vep-cache", str(cache), "--assembly", "GRCh38",
         f"--vep-args=--dir_plugins{separator}{directory_arg} --plugin ExplicitPlugin",
     )  # fmt: skip
 
@@ -181,8 +181,10 @@ def test_1238_unknown_assembly_guidance_does_not_default_to_grch38(
     index = Path(f"{vcf}.tbi")
     index.unlink()
     with pytest.raises(api.CommandFailed) as caught:
-        api.vep.run(
-            VepRunParams(input=vcf, engine="ensembl", vep_cache=tmp_path / "missing")
+        api.annotate.vep(
+            AnnotateVepParams(
+                input=vcf, engine="ensembl", vep_cache=tmp_path / "missing"
+            )
         )
     error = caught.value.result.error
     assert error is not None and error.code == "vep_cache_missing"

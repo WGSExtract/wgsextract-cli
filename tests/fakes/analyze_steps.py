@@ -101,13 +101,13 @@ with open(home / "calls.jsonl", "a") as log:
     log.write(json.dumps(argv) + "\\n")
 while argv[0].startswith("--"):
     argv = argv[2:] if argv[0] in ("--config", "--tmp-dir") else argv[1:]
-name = " ".join(argv[:2]) if argv[0] in ("lineage", "vcf") else argv[0]
+name = " ".join(argv[:2]) if argv[0] in ("annotate", "lineage", "vcf") else argv[0]
 opt = dict(zip(argv, argv[1:]))
 outdir = Path(opt["--outdir"])
 output = {{
     "vcf snp": outdir / "snps.vcf.gz",
     "vcf indel": outdir / "indels.vcf.gz",
-    "vcf chain-annotate": outdir / "chain_annotated.vcf.gz",
+    "annotate chain": outdir / "chain_annotated.vcf.gz",
 }}.get(name)
 document = {{"command": name}}
 if name in state["fail"]:
@@ -177,7 +177,7 @@ def _shared_fake_assets() -> _FakeStepAssets:
         outputs = {
             "vcf snp": write_vcf(root / "snps.vcf.gz", [(100, "s", "50", ".")]),
             "vcf indel": write_vcf(root / "indels.vcf.gz", [(100, "i", "50", ".")]),
-            "vcf chain-annotate": write_vcf(
+            "annotate chain": write_vcf(
                 root / "annotated.vcf.gz", _ANNOTATED, ["GNOMAD_AF", "CLNSIG"]
             ),
         }
@@ -190,7 +190,11 @@ def _step_name_and_options(argv: list[str]) -> tuple[str, dict[str, str]]:
     tokens = list(argv)
     while tokens[0].startswith("--"):
         tokens = tokens[2:] if tokens[0] in ("--config", "--tmp-dir") else tokens[1:]
-    name = " ".join(tokens[:2]) if tokens[0] in ("lineage", "vcf") else tokens[0]
+    name = (
+        " ".join(tokens[:2])
+        if tokens[0] in ("annotate", "lineage", "vcf")
+        else tokens[0]
+    )
     return name, dict(zip(tokens, tokens[1:], strict=False))
 
 
@@ -269,7 +273,7 @@ class FakeSteps:
         output = {
             "vcf snp": outdir / "snps.vcf.gz",
             "vcf indel": outdir / "indels.vcf.gz",
-            "vcf chain-annotate": outdir / "chain_annotated.vcf.gz",
+            "annotate chain": outdir / "chain_annotated.vcf.gz",
         }.get(name)
         document: dict[str, Any] = {"command": name}
         if name in self.fail:
@@ -310,11 +314,11 @@ class FakeSteps:
         ) else []  # fmt: skip
 
     def annotated(self) -> dict[str, str]:
-        """chain-annotate --input -> --annotations, in the last run."""
+        """annotate chain --input -> --annotations, in the last run."""
         return {
             c[c.index("--input") + 1]: c[c.index("--annotations") + 1]
             for c in self.calls
-            if "chain-annotate" in c
+            if "annotate chain" in " ".join(c)
         }
 
     def prepare(self) -> None:

@@ -145,8 +145,8 @@ class TestExtractBasicsSmoke:
     def test_extract_ydna_vcf(self):
         """6. Extract Y-DNA VCF"""
         args = [
-            "extract",
-            "ydna-vcf",
+            "call",
+            "y",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -386,8 +386,8 @@ class TestExtractAdvancedSmoke:
     @pytest.mark.skipif(SAMTOOLS_MISSING, reason="samtools not found in PATH")
     def test_extract_mito_fasta(self):
         args = [
-            "extract",
-            "mito-fasta",
+            "consensus",
+            "mt",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -406,8 +406,8 @@ class TestExtractAdvancedSmoke:
     )
     def test_extract_mito_vcf(self):
         args = [
-            "extract",
-            "mito-vcf",
+            "call",
+            "mt",
             "--input",
             self.fake_bam,
             "--outdir",
@@ -733,8 +733,8 @@ class TestVEPSmoke:
         if not (cache / "homo_sapiens").is_dir():
             pytest.skip(f"no VEP cache at {cache}; pass --real-ref <library>")
         args = [
+            "annotate",
             "vep",
-            "run",
             "--input",
             self.fake_vcf,
             "--outdir",

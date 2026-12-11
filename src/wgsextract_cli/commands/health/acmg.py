@@ -1,9 +1,9 @@
 """``health acmg``: research-only ACMG/AMP classes from fastVEP (issue 629).
 
-vep-rs (``vep run``) stays the consequence engine. fastVEP annotates the same
+vep-rs (``annotate vep``) stays the consequence engine. fastVEP annotates the same
 records again with its own transcript models (an Ensembl GFF3), the reference
 and its supplementary databases (``--sa-dir``), and classifies each allele on
-the transcript its ``--pick-allele`` order chooses, the order ``vcf table``
+the transcript its ``--pick-allele`` order chooses, the order ``vcf export``
 picks in. Only the class, its criteria and that transcript are copied into the
 vep-rs VCF; fastVEP's own consequences are discarded. fastVEP doesn't fail
 when a source is missing (the criteria it drives just don't fire, which reads
@@ -64,7 +64,7 @@ from ._acmg_region_note import REGION_HEADER, REGION_INFO, RegionNotes, region_c
 
 ACMG_ANNOTATED = "acmg_annotated.vcf.gz"
 ACMG_SUMMARY = "acmg_summary.json"
-# The order `vcf table` picks a transcript in (pick_csq), so fastVEP's one row
+# The order `vcf export` picks a transcript in (pick_csq), so fastVEP's one row
 # per allele is the table's transcript for all but a few records.
 PICK_ORDER = "mane_select,canonical,biotype,rank"
 # fastVEP's reference stack by the label its warnings use: every source but
@@ -499,7 +499,7 @@ def run_acmg(params: HealthAcmgParams) -> None:
     header = _vcf_header(vcf)
     if not parse_header(header).csq_fields:
         raise WGSExtractError(
-            f"{vcf} has no VEP CSQ annotation; run `wgsextract vep run` on it first, "
+            f"{vcf} has no VEP CSQ annotation; run `wgsextract annotate vep` on it first, "
             "so the classes are taken on the transcript the variant table shows."
         )
     contigs = vcf_index_chromosomes(vcf)

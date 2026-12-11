@@ -24,7 +24,7 @@ from .job_paths import output_folder
 from .operations import Operation, is_network_path
 
 VolumeKey = tuple[str, str | int]
-_INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/bgzf"})
+_INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/compress"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
 _ALIGNMENT_OPS = frozenset({"reads/align", "reads/realign"})
@@ -184,7 +184,7 @@ def _individual_plans(
     temp: str | None,
     volumes: VolumeLookup,
 ) -> DiskPlan | None:
-    if op.name == "vcf/bgzf" and params.get("new_copy") is True:
+    if op.name == "vcf/compress" and params.get("new_copy") is True:
         source = params.get("vcf_input") or params.get("input")
         if isinstance(source, str) and not is_network_path(source):
             path = Path(source)

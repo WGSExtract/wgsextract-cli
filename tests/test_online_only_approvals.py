@@ -566,7 +566,7 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
 def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Confirming a buildless online-only VCF for vcf annotate, which reads
+    """Confirming a buildless online-only VCF for annotate custom, which reads
     no FASTA for it, approves only the VCF: REF-base sampling skips an
     online-only hg19 FASTA and uses the local hg38 one."""
     reflib = tmp_path / "reflib"
@@ -601,7 +601,7 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     disclosed, detection = run_approved_job(
         tmp_path,
         monkeypatch,
-        "vcf/annotate",
+        "annotate/custom",
         {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
         lambda: vcf_reference.identify_vcf_reference(vcf, ref_lib_dir=str(reflib)),
     )
@@ -1002,7 +1002,7 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
 def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vcf annotate's ReferenceLibrary (annotation_context) names the
+    """annotate custom's ReferenceLibrary (annotation_context) names the
     library's managed FASTA without reading it; a server job doesn't hash an
     online-only one it wasn't approved to read, which would download it."""
     genomes = tmp_path / "reflib" / "genomes"
@@ -1025,7 +1025,7 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     _offline(monkeypatch, fasta)
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[fasta])
-    request_path = "/ops/vcf/annotate?wait=30"
+    request_path = "/ops/annotate/custom?wait=30"
     with (
         scoped_config(tmp_path / "config.toml"),
         _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
@@ -1048,7 +1048,7 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
 def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vep run passes the library's FASTA to VEP (--fasta) for a VCF input
+    """annotate vep passes the library's FASTA to VEP (--fasta) for a VCF input
     too, so admission discloses an online-only one."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -1066,7 +1066,7 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
         submission = manager.prepare_submission(
-            find("vep/run"), params, PathGuard([tmp_path])
+            find("annotate/vep"), params, PathGuard([tmp_path])
         )
     finally:
         manager.shutdown()
