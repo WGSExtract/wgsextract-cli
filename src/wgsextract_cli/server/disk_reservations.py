@@ -12,7 +12,6 @@ from typing import Any, Literal
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import sort_memory
 from wgsextract_cli.core.config import typed_settings
-from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError
@@ -22,7 +21,7 @@ from wgsextract_cli.core.vcf_repair import (
 )
 
 from .job_paths import output_folder
-from .operation_lookup import Operation
+from .operations import Operation, is_network_path
 
 VolumeKey = tuple[str, str | int]
 _INLINE_OUTPUT = frozenset({"reads/index", "bam/to-bam", "bam/to-cram", "vcf/compress"})

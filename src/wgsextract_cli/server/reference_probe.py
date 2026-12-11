@@ -25,9 +25,9 @@ from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
 )
 
+from .operations import PathGuard
 from .preflight_analysis_data import Asset
 from .repair_hints import fasta_index_hint, fasta_sidecars, reference_download_hint
-from .request_paths import PathGuard
 from .transport import Diagnostic
 
 

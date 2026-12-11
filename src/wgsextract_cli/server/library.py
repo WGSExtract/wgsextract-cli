@@ -39,7 +39,7 @@ from .library_people import (
     person_folder,
     unowned_processing_folder,
 )
-from .request_paths import PathGuard
+from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
 FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW", "dFASTA", "unknown"]

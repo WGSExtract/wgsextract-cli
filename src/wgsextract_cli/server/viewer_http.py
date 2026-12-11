@@ -6,7 +6,7 @@ import hashlib
 import os
 from typing import TYPE_CHECKING
 
-from .request_validation import RequestError
+from .operations import RequestError
 from .viewer_files import CHUNK_BYTES, byte_range, open_viewer_file
 
 if TYPE_CHECKING:

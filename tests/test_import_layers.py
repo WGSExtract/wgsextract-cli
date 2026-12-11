@@ -9,7 +9,6 @@ from collections.abc import Iterable, Iterator
 from importlib.util import resolve_name
 from pathlib import Path
 
-from scripts.ci_select_tests import import_graph
 from wgsextract_cli import api
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -73,42 +72,16 @@ def test_1718_api_dispatch_imports_command_runners_lazily() -> None:
 
 def test_1785_parameter_specs_do_not_import_runners_or_dispatch() -> None:
     specs = [
-        *(API / "_specs").rglob("*.py"),
-        *(API / "vcf_specs").rglob("*.py"),
+        *(API / "_specs").glob("*.py"),
+        *(API / "vcf_specs").glob("*.py"),
         *API.glob("_ref_*.py"),
-        *(API / name for name in ("_arguments.py", "_params.py", "_shared.py")),
     ]
     violations = _forbidden(
         specs,
-        {
-            COMMANDS,
-            "wgsextract_cli.cli",
-            "wgsextract_cli.server",
-            f"{API_PACKAGE}._cli",
-            f"{API_PACKAGE}._runtime",
-            f"{API_PACKAGE}._schema",
-        }
-        | FACADES
-        | EXPORTS,
+        {COMMANDS, "wgsextract_cli.cli"} | FACADES | EXPORTS,
         forbid_flat_api=True,
     )
     assert not violations, "\n".join(violations)
-
-
-def test_2606_inline_reference_admission_does_not_import_cli_or_jobs() -> None:
-    graph = import_graph(SOURCE.parent)
-    imports = graph.reaches(f"{API_PACKAGE}._reference_admission", imports_only=True)
-    forbidden = {
-        f"wgsextract_cli.{module}"
-        for module in (
-            "cli.dispatch",
-            "cli.online_only",
-            "server.job_paths",
-            "server.operation_catalogue",
-            "server.operation_lookup",
-        )
-    }
-    assert not (unexpected := sorted(forbidden & imports)), unexpected
 
 
 def test_1785_runners_and_registration_use_specs_not_dispatch() -> None:

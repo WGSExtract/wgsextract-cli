@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._arguments import add_typed_subcommand
+from wgsextract_cli.api._cli import add_typed_subcommand
 from wgsextract_cli.api._specs.extract import ConsensusMtParams
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, ConsensusToGvcfParams
 from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams

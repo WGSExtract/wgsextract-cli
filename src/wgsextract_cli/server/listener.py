@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from .request_validation import RequestError
+from .operations import RequestError
 
 
 def check_singletons(values: Callable[[str], Sequence[str]], *additional: str) -> None:

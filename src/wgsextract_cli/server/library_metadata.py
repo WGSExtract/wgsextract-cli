@@ -59,8 +59,7 @@ from .library_outputs import (
     verified_indexes,
     verify_regular_file_in_root,
 )
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 from .transport import GenomeKind, Library, LibraryFile, LibraryPerson
 
 if TYPE_CHECKING:

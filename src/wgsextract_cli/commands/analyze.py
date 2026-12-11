@@ -14,7 +14,6 @@ from wgsextract_cli.api._specs.analyze import (
     AnalyzeComprehensiveParams,
 )
 from wgsextract_cli.cli.registration.analyze import register as register
-from wgsextract_cli.core.analysis_annotation_plan import detect_vcf_type
 from wgsextract_cli.core.artifact_checks import require_consumable
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.dependency_checks import (
@@ -37,6 +36,7 @@ from ._analyze_workflows import (
     _print,
     _step_params,
     _vcf_output_tag,
+    detect_vcf_type,
     generate_summary_report,
     run_bam_chain,
     run_step,

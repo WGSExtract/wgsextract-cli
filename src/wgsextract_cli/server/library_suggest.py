@@ -29,8 +29,7 @@ from .library_fingerprint import (
     load_panels,
 )
 from .library_registry import Assignment, LibraryRegistry
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 from .transport import LibrarySuggestion, LibrarySuggestionEvidence
 
 MAX_COMPARISONS = 6

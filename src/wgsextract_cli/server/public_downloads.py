@@ -17,10 +17,8 @@ from .http_request import read_json_body
 from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
-from .operation_lookup import find
+from .operations import PathGuard, RequestError, find
 from .reference_resources import RESOURCE_INSTALLS
-from .request_paths import PathGuard
-from .request_validation import RequestError
 from .transport import DownloadRerun, Job, JobOrigin
 
 if TYPE_CHECKING:

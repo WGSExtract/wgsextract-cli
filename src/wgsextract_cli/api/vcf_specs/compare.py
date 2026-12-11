@@ -10,8 +10,6 @@ from wgsextract_cli.api._shared import outdir_param
 from wgsextract_cli.core.table_writer import FORMATS, table_format_type
 from wgsextract_cli.core.utils import UsageError
 
-from ._compare_paths import local_path
-
 
 def labelled(items: tuple[str, ...], option: str) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -27,6 +25,18 @@ def labelled(items: tuple[str, ...], option: str) -> dict[str, str]:
             raise UsageError(f"Duplicate --{option} label: {label}.")
         values[label] = value
     return values
+
+
+def local_path(value: str | Path) -> Path:
+    text = str(value)
+    if (
+        "://" in text
+        or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]+:/", text)
+        or "##idx##" in text
+        or text.startswith(("//", "\\\\"))
+    ):
+        raise UsageError("vcf compare accepts only ordinary local file paths.")
+    return Path(value)
 
 
 @dataclass(frozen=True, kw_only=True)

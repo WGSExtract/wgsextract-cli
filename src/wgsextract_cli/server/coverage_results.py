@@ -19,7 +19,7 @@ from wgsextract_cli.core.step_identity import file_fingerprint
 
 from .library import file_stamp
 from .library_lineage import LibraryIdentity, PathResolver, record_identity
-from .request_validation import RequestError
+from .operations import RequestError
 from .transport import (
     CoverageBandRow,
     CoverageBands,

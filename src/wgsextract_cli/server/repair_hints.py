@@ -14,7 +14,7 @@ from wgsextract_cli.core.ref_library.assets import is_fasta_path, reference_dict
 from wgsextract_cli.core.variant_integrity import variant_end_stamp
 
 from .index_access import index_access_problem
-from .request_paths import PathGuard
+from .operations import PathGuard
 from .transport import ReadinessRepair, RepairHint
 
 

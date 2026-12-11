@@ -39,8 +39,7 @@ from .library_outputs import (
     _find_dir_parts_in_scope,
     _locate_dir_in_scope,
 )
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 
 if sys.version_info >= (3, 11):
     import tomllib

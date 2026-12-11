@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, TextIO
 from urllib.parse import unquote
 
 from .job_paths import display_inputs
-from .request_validation import RequestError
+from .operations import RequestError
 
 if TYPE_CHECKING:
     from .job_record import Job

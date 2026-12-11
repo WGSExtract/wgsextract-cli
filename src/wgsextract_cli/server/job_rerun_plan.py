@@ -28,7 +28,9 @@ from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_paths import online_only_input_entries
 from .job_record import JobSnapshot
 from .online_only_approval import require_online_only_approval
-from .operation_lookup import (
+from .operations import (
+    PathGuard,
+    RequestError,
     find,
     job_deletes_data,
     params_from_json,
@@ -40,8 +42,6 @@ from .reference_resources import (
     resource_licences,
     resource_transfer_size,
 )
-from .request_paths import PathGuard
-from .request_validation import RequestError
 from .transport import DownloadRerun, OfflineRerun
 
 

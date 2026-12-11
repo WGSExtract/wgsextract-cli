@@ -10,7 +10,7 @@ from wgsextract_cli.api._specs._server_bam import REMOVE, VERIFY
 from wgsextract_cli.core.conversion_evidence import CONVERSION_OPS
 
 from .job_record import Job
-from .request_validation import REFERENCE_REMOVAL, RequestError
+from .operations import REFERENCE_REMOVAL, RequestError
 
 
 class ConversionJobs:

@@ -43,7 +43,7 @@ from .library import (
     file_stamp,
 )
 from .library_browse import _apple_path, canonical_library_scope
-from .request_paths import PathGuard
+from .operations import PathGuard
 from .transport import LibraryFile
 
 if TYPE_CHECKING:

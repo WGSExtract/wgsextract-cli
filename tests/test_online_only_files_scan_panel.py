@@ -28,7 +28,7 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
-from wgsextract_cli.server import input_disclosure
+from wgsextract_cli.server import job_paths
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.library import _id
 from wgsextract_cli.server.operations import (
@@ -115,7 +115,7 @@ def test_2253_panel_audit_submission_and_estimate_check_online_only_before_impli
 
     panel_resolved = panel.resolve()
     monkeypatch.setattr(
-        input_disclosure,
+        job_paths,
         "is_cloud_offline_path",
         lambda candidate: Path(candidate).resolve() == panel_resolved,
     )

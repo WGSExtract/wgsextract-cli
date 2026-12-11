@@ -22,8 +22,8 @@ from wgsextract_cli.core.ref_library.catalog import (
     get_genome_status,
 )
 
+from .operations import PathGuard
 from .repair_hints import fasta_index_hint, reference_download_hint
-from .request_paths import PathGuard
 from .transport import LibraryReadiness, RepairHint
 
 _DICT_LIMIT = 2 << 20

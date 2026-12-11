@@ -11,13 +11,11 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 
 if sys.platform == "win32":
-    from wgsextract_cli.core.folder_scope import is_network_path
-
     from ._viewer_windows import open_windows_viewer
+    from .operations import is_network_path
 
 MAX_FALLBACK_BYTES = 32 * 1024 * 1024
 MAX_CLOSED_RANGE_BYTES = 64 * 1024 * 1024

@@ -14,7 +14,7 @@ from wgsextract_cli.core.person_photo import is_linked
 
 from .library import LibraryScan
 from .library_browse import canonical_library_scope
-from .request_paths import PathGuard
+from .operations import PathGuard
 
 FOLDER_INDEX_TTL_SECONDS = 30.0
 

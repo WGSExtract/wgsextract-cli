@@ -28,7 +28,7 @@ from wgsextract_cli.core.utils import MissingDependencyError
 from .http_request import MAX_BODY_BYTES
 from .listener import check_headers, check_singletons, local_hosts
 from .mcp_server import INSTRUCTIONS, InvalidParams, McpTools
-from .request_validation import RequestError
+from .operations import RequestError
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send

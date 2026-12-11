@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-from wgsextract_cli.api.vcf_specs._compare_paths import local_path
+from wgsextract_cli.api.vcf_specs.compare import local_path
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
     build_from_path,

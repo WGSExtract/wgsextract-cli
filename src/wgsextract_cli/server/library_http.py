@@ -35,7 +35,7 @@ from .library_scan_jobs import (
     library_scan_openapi,
 )
 from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
-from .request_validation import RequestError
+from .operations import RequestError
 from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:

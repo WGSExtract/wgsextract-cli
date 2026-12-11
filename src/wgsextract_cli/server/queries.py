@@ -34,8 +34,7 @@ from .lookup_inputs import (
     ReportInputs,
     VariantInputs,
 )
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 from .transport import VariantPage
 
 _FAR = 2**62

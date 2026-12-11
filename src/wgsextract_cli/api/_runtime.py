@@ -13,16 +13,6 @@ from typing import Any, TypeVar
 
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core._context_state import ConfigState
-from wgsextract_cli.core.command_execution import (
-    INPUT_ARGS,
-    card_wanted,
-    checks_alignment_input,
-    input_role,
-    reports_status,
-)
-from wgsextract_cli.core.command_execution import (
-    READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
-)
 from wgsextract_cli.core.network_policy import network_options
 from wgsextract_cli.core.operation_signals import (
     EXIT_CANCELLED as EXIT_CANCELLED,
@@ -72,6 +62,31 @@ class CommandFailed(Exception):
     def exit_code(self) -> int:
         return self.result.exit_code
 
+
+# Quick reads that describe a sample, the reference library or the tools and
+# change nothing, so library calls of them run concurrently unless a ``writes``
+# field asks them to save files (see ``_runs_concurrently``); other operations
+# run one at a time per process (see ``_LOCK``). The server offers these
+# without --allow-jobs.
+READ_ONLY_COMMANDS = frozenset(
+    {
+        "info",
+        "info chip",
+        "fastq info",
+        "lookup",
+        "sample show",
+        "mygenomes list",
+        "mygenomes show",
+        "mygenomes scan",
+        "ref status",
+        "ref recheck",
+        "ref library-list",
+        "report-delta",
+        "example-genome list",
+        "deps check",
+        "deps list",
+    }
+)
 
 # Serializes the operations that write files or run long, and config changes.
 _LOCK = threading.RLock()
@@ -126,7 +141,7 @@ def run_inline(
             execution_context.bound(allow_downloads=_allows_downloads(filled)),
         ):
             if execution_context.current().cli_run:
-                from ._reference_admission import check_reference_inputs
+                from wgsextract_cli.cli.online_only import check_reference_inputs
 
                 check_reference_inputs(filled)
             impl(filled)
@@ -249,6 +264,7 @@ def _card_path(
     """Where the run's result card goes when the caller (``wgsextract serve
     --card``) or config.toml asks for one, as the CLI does. ``params`` are the
     ones the run used, with config defaults filled in."""
+    from wgsextract_cli.cli.dispatch import card_wanted
     from wgsextract_cli.core.result_card import NO_CARD, card_path
 
     if not card_wanted(params.COMMAND, requested):
@@ -397,6 +413,13 @@ def _one_vcf_input(params: P) -> P:
 def _prepare(params: Params, result: CommandResult) -> Path | None:
     """What dispatch does before a command: record and check the inputs, make
     the output folder."""
+    from wgsextract_cli.cli.dispatch import (
+        INPUT_ARGS,
+        checks_alignment_input,
+        input_role,
+        reports_status,
+    )
+
     if reports_status(params):
         return None
     params.preflight()

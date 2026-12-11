@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
-from wgsextract_cli.api._arguments import add_typed_subcommand
+from wgsextract_cli.api._cli import add_typed_subcommand
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core.config import settings

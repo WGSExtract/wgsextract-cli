@@ -23,10 +23,10 @@ from wgsextract_cli.core.yfull_realign import (
     resolve_yfull_mappers,
 )
 
+from .operations import PathGuard
 from .preflight_analysis_data import Asset
 from .reference_probe import t2t_diagnostics
 from .repair_hints import repair_hint
-from .request_paths import PathGuard
 from .transport import Diagnostic
 
 _INDEX_BLOCKERS = frozenset({"index_missing", "index_stale", "index_mismatch"})

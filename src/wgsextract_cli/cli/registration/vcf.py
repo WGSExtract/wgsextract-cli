@@ -3,8 +3,8 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
-from wgsextract_cli.api._arguments import add_arguments
 from wgsextract_cli.api._clair3_onnx import VcfClair3OnnxParams
+from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
     VcfClair3Params,

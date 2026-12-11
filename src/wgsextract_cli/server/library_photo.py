@@ -40,8 +40,7 @@ from .library_browse import (
     require_local_library_edit,
     state_dir_in_library_roots,
 )
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 from .viewer_files import CHUNK_BYTES
 
 if TYPE_CHECKING:

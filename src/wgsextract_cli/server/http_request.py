@@ -8,7 +8,7 @@ from email.message import Message
 from typing import TYPE_CHECKING
 
 from .listener import check_headers, check_singletons
-from .request_validation import RequestError
+from .operations import RequestError
 
 if TYPE_CHECKING:
     from .http_api import Handler

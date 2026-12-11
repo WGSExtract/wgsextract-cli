@@ -26,7 +26,7 @@ from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
 from .job_identity import analysis_key
 from .job_paths import display_inputs
-from .operation_lookup import job_deletes_data
+from .operations import job_deletes_data
 from .transport import Job as JobView
 from .transport import (
     JobDetail,

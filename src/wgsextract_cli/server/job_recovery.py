@@ -9,9 +9,7 @@ from . import preflight
 from .job_paths import folder_key
 from .job_record import JobSnapshot
 from .jobs import JobManager
-from .operation_lookup import find
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError, find
 from .transport import Estimate, Job
 
 _REDIRECTABLE = frozenset({"reads/align", "reads/realign", "reads/sort", "microarray"})

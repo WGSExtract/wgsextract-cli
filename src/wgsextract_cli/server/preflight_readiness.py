@@ -66,6 +66,7 @@ from wgsextract_cli.core.vcf_repair import (
 from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
+from .operations import PathGuard
 from .preflight_analysis_data import Asset, check_analysis_data
 from .preflight_callers import CALLER_OPERATIONS
 from .preflight_dfasta import check_dfasta
@@ -85,7 +86,6 @@ from .repair_hints import (
     sort_hint,
     vcf_sort_hint,
 )
-from .request_paths import PathGuard
 from .transport import Diagnostic, RepairHint
 
 _CALLERS = CALLER_OPERATIONS | {"call/all"}

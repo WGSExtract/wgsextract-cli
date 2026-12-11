@@ -22,10 +22,7 @@ from pathlib import Path
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.ref_library.bounded import unconfirmed_message
 
-from .request_validation import (
-    RequestError,
-    reject_parent_components,
-)
+from .operations import RequestError, reject_parent_components
 from .transport import Error
 
 QUERY = "online_only_digest"

@@ -8,12 +8,8 @@ from typing import TYPE_CHECKING, Any
 from . import job_api, online_only_approval, preflight
 from .http_request import read_json_body
 from .job_queue import AnalysisBatch
-from .operation_lookup import (
-    Operation,
-    find,
-)
+from .operations import Operation, RequestError, find
 from .preflight_callers import CALLER_OPERATIONS
-from .request_validation import RequestError
 
 if TYPE_CHECKING:
     from .http_api import Handler

@@ -30,7 +30,7 @@ from wgsextract_cli.core.y_lineage_gate import (
 )
 
 from .library import MAX_FILES, _workspace, file_stamp
-from .request_paths import PathGuard
+from .operations import PathGuard
 from .transport import LibraryFile, LibraryPerson, LibrarySex
 
 _KINDS = {"BAM": "bam", "CRAM": "cram", "VCF": "vcf", "gVCF": "vcf", "RAW": "raw"}

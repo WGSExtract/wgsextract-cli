@@ -184,10 +184,10 @@ def run_approved_job(
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            "wgsextract_cli.server.operation_lookup.find", lambda _name: _Operation()
+            "wgsextract_cli.server.operations.find", lambda _name: _Operation()
         )
         patch.setattr(
-            "wgsextract_cli.server.operation_lookup.params_from_json", lambda _op, p: p
+            "wgsextract_cli.server.operations.params_from_json", lambda _op, p: p
         )
         patch.setattr(
             "wgsextract_cli.server.job_invocation.recorded_invocation",

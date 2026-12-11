@@ -20,7 +20,7 @@ from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.vcf_header import attributes
 
 from .library_browse import open_library_resource
-from .request_validation import RequestError
+from .operations import RequestError
 
 MAX_FILE_BYTES = 4 << 20
 MAX_TEXT_BYTES = 8 << 20

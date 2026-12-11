@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 
-from wgsextract_cli.api._arguments import add_arguments
+from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._specs.bam import (
     BamIdentifyParams,
     BamToBamParams,

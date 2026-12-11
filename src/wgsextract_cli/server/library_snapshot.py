@@ -33,8 +33,7 @@ from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, relate_variant_sources
 from .library_vcf_copies import relate_vcf_copies
-from .request_paths import PathGuard
-from .request_validation import RequestError
+from .operations import PathGuard, RequestError
 from .transport import (
     CoverageSummary,
     Library,

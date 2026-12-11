@@ -168,7 +168,7 @@ def _file_options(
     command: str, args: argparse.Namespace
 ) -> Iterator[tuple[str, str, object]]:
     """Translate the registered parameter schema into named path options."""
-    from wgsextract_cli.api._arguments import command_params
+    from wgsextract_cli.api._cli import command_params
     from wgsextract_cli.api._params import param_fields
 
     cls = command_params(command)

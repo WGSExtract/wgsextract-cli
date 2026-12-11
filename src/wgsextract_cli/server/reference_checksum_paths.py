@@ -51,10 +51,6 @@ from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params, VcfDeepvariant
 from wgsextract_cli.api.vcf_specs.files import AnnotateCustomParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import online_only, read_scope, sample_workspace
-from wgsextract_cli.core.analysis_annotation_plan import (
-    detect_vcf_type,
-    vcf_workflow_annotations,
-)
 from wgsextract_cli.core.builds import canonical_build
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dataless_io import (
@@ -250,6 +246,11 @@ def _inferred_annotation_tracks(
 def _analyze_annotation_paths(
     params: AnalyzeComprehensiveParams,
 ) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.commands._analyze_workflows import (
+        detect_vcf_type,
+        vcf_workflow_annotations,
+    )
+
     samples: list[tuple[Path | None, str]]
     if params.vcf_inputs:
         samples = [

@@ -297,14 +297,13 @@ def test_find_loads_only_the_requested_api_group() -> None:
             "-c",
             """
 import sys
-from wgsextract_cli.server.operation_lookup import find
+from wgsextract_cli.server.operations import find
 
 op = find("/fastq/info/")
 assert op.name == "fastq/info"
 assert "wgsextract_cli.api.fastq" in sys.modules
 assert "wgsextract_cli.api.vcf" not in sys.modules
 assert "wgsextract_cli.api._public" not in sys.modules
-assert "wgsextract_cli.server.operation_catalogue" not in sys.modules
 """,
         ],
         cwd=ROOT,

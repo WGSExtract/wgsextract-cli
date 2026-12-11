@@ -28,7 +28,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if TYPE_CHECKING:
     from wgsextract_cli.server.jobs import JobManager
-    from wgsextract_cli.server.request_paths import PathGuard
+    from wgsextract_cli.server.operations import PathGuard
 
 
 MCP_TRANSPORTS = ("stdio", "http")
@@ -196,7 +196,7 @@ def _run(args: argparse.Namespace) -> None:
         ),
     )
 
-    from wgsextract_cli.server.request_paths import PathGuard
+    from wgsextract_cli.server.operations import PathGuard
 
     explicit_roots = _explicit_roots(args.allow)
     mygenomes_root = _configured_mygenomes_root()

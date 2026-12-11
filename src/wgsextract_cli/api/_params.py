@@ -435,7 +435,7 @@ def output_directory_default(
     ):
         return None
     if cls.COMMAND == "vcf compare":
-        from .vcf_specs._compare_paths import local_path
+        from .vcf_specs.compare import local_path
 
         entries = values.get("callset") or ()
         return output_directory(
@@ -570,8 +570,12 @@ def _strings(value: Any) -> Any:
     return value
 
 
-def parameter_schema(cls: type[Params]) -> dict[str, Any]:
-    """A JSON Schema (draft 2020-12) of the parameter fields."""
+def json_schema(
+    cls: type[Params], *, include_certification: bool = True
+) -> dict[str, Any]:
+    """A JSON Schema (draft 2020-12) of the parameters, for server mode and docs."""
+    from wgsextract_cli.commands._certification import command_certification
+
     properties: dict[str, Any] = {}
     required: list[str] = []
     for item in param_fields(cls):
@@ -593,6 +597,10 @@ def parameter_schema(cls: type[Params]) -> dict[str, Any]:
         "required": required,
         "additionalProperties": False,
     }
+    if include_certification and (path := cls.certification_path()):
+        certification = command_certification(path)
+        schema["x-certification"] = certification.level.value
+        schema["x-certification-evidence"] = certification.evidence()
     return schema
 
 

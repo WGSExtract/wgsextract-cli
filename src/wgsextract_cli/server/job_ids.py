@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 from . import job_paths
-from .request_validation import RequestError
+from .operations import RequestError
 
 if TYPE_CHECKING:
     from .job_record import JobSnapshot
