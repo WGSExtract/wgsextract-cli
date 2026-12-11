@@ -44,7 +44,6 @@ EXECUTION_INPUTS = (
     "scripts/ci_test_cache.py",
     "scripts/ci_scan_cache.py",
     "scripts/ci_select_tests.py",
-    "scripts/ci_selector_argv.py",
     "scripts/ci_test_dependencies.py",
     "scripts/ci_test_markers.py",
 )

@@ -49,7 +49,6 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_run_tests",
         "ci_scan_cache",
         "ci_select_tests",
-        "ci_selector_argv",
         "ci_test_cache",
         "ci_test_dependencies",
         "ci_test_markers",
