@@ -2,10 +2,20 @@ import logging
 from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.annotations import (
-    VcfAlphamissenseParams,
-    VcfPharmgkbParams,
-    VcfSpliceaiParams,
+    AnnotateAlphamissenseParams,
+    AnnotatePharmgkbParams,
+    AnnotateSpliceaiParams,
 )
+from wgsextract_cli.commands.vcf.annotation_helpers import (
+    annotate_vcf,
+    annotation_context,
+    prepare_tabix_annotation,
+    record_annotated,
+    require_annotation_file,
+    resource,
+    run_min_score_filter,
+)
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import is_hg38_build
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
@@ -20,23 +30,12 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
 from wgsextract_cli.core.variant_scores import SPLICEAI_MATCH
 
-from .annotation_helpers import (
-    annotate_vcf,
-    annotation_context,
-    prepare_tabix_annotation,
-    record_annotated,
-    require_annotation_file,
-    resource,
-    run_min_score_filter,
-)
-from .basic import vcf_input_handler
-
 SPLICEAI_ANNOTATED = "spliceai_annotated.vcf.gz"
 ALPHAMISSENSE_ANNOTATED = "alphamissense_annotated.vcf.gz"
 PHARMGKB_ANNOTATED = "pharmgkb_annotated.vcf.gz"
 
 
-def run_spliceai(params: VcfSpliceaiParams) -> None:
+def run_spliceai(params: AnnotateSpliceaiParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, SPLICEAI_ANNOTATED)
@@ -64,7 +63,7 @@ def run_spliceai(params: VcfSpliceaiParams) -> None:
     logging.info(LOG_MESSAGES["vcf_spliceai_done"].format(output=ann_out))
 
 
-def run_alphamissense(params: VcfAlphamissenseParams) -> None:
+def run_alphamissense(params: AnnotateAlphamissenseParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, ALPHAMISSENSE_ANNOTATED)
@@ -121,7 +120,7 @@ def run_alphamissense(params: VcfAlphamissenseParams) -> None:
     )
 
 
-def run_pharmgkb(params: VcfPharmgkbParams) -> None:
+def run_pharmgkb(params: AnnotatePharmgkbParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, PHARMGKB_ANNOTATED)
@@ -183,6 +182,6 @@ def run_pharmgkb(params: VcfPharmgkbParams) -> None:
     logging.info(f"PharmGKB annotation complete: {ann_out}")
 
 
-cmd_spliceai = vcf_input_handler(VcfSpliceaiParams, run_spliceai)
-cmd_alphamissense = vcf_input_handler(VcfAlphamissenseParams, run_alphamissense)
-cmd_pharmgkb = vcf_input_handler(VcfPharmgkbParams, run_pharmgkb)
+cmd_spliceai = vcf_input_handler(AnnotateSpliceaiParams, run_spliceai)
+cmd_alphamissense = vcf_input_handler(AnnotateAlphamissenseParams, run_alphamissense)
+cmd_pharmgkb = vcf_input_handler(AnnotatePharmgkbParams, run_pharmgkb)

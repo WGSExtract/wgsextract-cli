@@ -112,7 +112,7 @@
             </button>
           {/if}
           {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/bgzf" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
+            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "reads/sort" || op === "ref/index" || ((op === "vcf/compress" || op === "vcf/sort") && !params.new_copy)) ?? [] as repair (repair.op)}
               {@const action = repairTarget({ repair }, "")}
               {#if action}
                 <a

@@ -1,14 +1,14 @@
 # Variant table: query your variants with SQL
 
-`wgsextract vcf table` turns an annotated VCF into a flat table with one row per
+`wgsextract vcf export` turns an annotated VCF into a flat table with one row per
 variant allele and fixed, typed columns. Spreadsheets, `sqlite3`, DuckDB,
 pandas or an AI agent can read it without knowing the VCF format.
 
 ```bash
-wgsextract vep run --input sample.vcf.gz                   # gene, consequence, HGVS
-wgsextract vcf clinvar --vcf-input sample_vep.vcf.gz       # ClinVar significance
-wgsextract vcf gnomad --vcf-input clinvar_annotated.vcf.gz # gnomAD frequency
-wgsextract vcf table --vcf-input gnomad_annotated.vcf.gz
+wgsextract annotate vep --input sample.vcf.gz                   # gene, consequence, HGVS
+wgsextract annotate clinvar --vcf-input sample_vep.vcf.gz       # ClinVar significance
+wgsextract annotate gnomad --vcf-input clinvar_annotated.vcf.gz # gnomAD frequency
+wgsextract vcf export --vcf-input gnomad_annotated.vcf.gz
 ```
 
 This writes `<input stem>_variants.tsv` and `<input stem>_variants.sqlite`
@@ -33,17 +33,17 @@ above works.
   placeholder `*` never get a row.
 - For a multi-sample VCF, pass `--sample` or
   [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
-  `vcf chain-annotate --to-table` uses the same rule on its original input;
+  `annotate chain --to-table` uses the same rule on its original input;
   the annotated VCF still contains every sample.
 - `--region chr22` or `--region chr1:1000000-2000000` exports one region.
 
 ### Slice a VCF to a panel
 
-Use the same options on `vcf filter` and `vcf table`:
+Use the same options on `vcf filter` and `vcf export`:
 
 ```bash
 wgsextract vcf filter --vcf-input sample.vcf.gz --genes BRCA1,BRCA2 --bed targets.bed
-wgsextract vcf table --vcf-input sample.vcf.gz --preset acmg-sf --region chr17
+wgsextract vcf export --vcf-input sample.vcf.gz --preset acmg-sf --region chr17
 ```
 
 Repeat `--gene SYMBOL` or `--genes SYMBOL1,SYMBOL2`, give `--gene-file FILE`,
@@ -80,22 +80,22 @@ of the BED file as supplied.
 | `gene` | text | VEP `SYMBOL`, else SnpEff `Gene_Name`, else the PharmGKB gene. |
 | `consequence`, `impact` | text | Sequence Ontology terms (`&`-separated) and HIGH/MODERATE/LOW/MODIFIER, from the chosen transcript. |
 | `hgvs_c`, `hgvs_p` | text | HGVS coding and protein change on the chosen transcript. |
-| `clinvar_significance`, `clinvar_condition` | text | ClinVar `CLNSIG` and `CLNDN` (from `vcf clinvar`; else VEP's `CLIN_SIG`). |
-| `gnomad_af` | real | gnomAD allele frequency of this ALT (from `vcf gnomad`; else VEP's `gnomADg_AF`, then `gnomADe_AF`, then `gnomAD_AF`). Empty when gnomAD lacks the ALT, or when the VCF has no gnomAD annotation: a vep-rs cache from `vep download` has none, so run `vcf gnomad` (see [Population frequencies](#population-frequencies)). |
+| `clinvar_significance`, `clinvar_condition` | text | ClinVar `CLNSIG` and `CLNDN` (from `annotate clinvar`; else VEP's `CLIN_SIG`). |
+| `gnomad_af` | real | gnomAD allele frequency of this ALT (from `annotate gnomad`; else VEP's `gnomADg_AF`, then `gnomADe_AF`, then `gnomAD_AF`). Empty when gnomAD lacks the ALT, or when the VCF has no gnomAD annotation: a vep-rs cache from `vep download` has none, so run `annotate gnomad` (see [Population frequencies](#population-frequencies)). |
 | `genotype`, `zygosity` | text | The sample's GT (`0/1`, `1\|1`, ...), and its copies of this ALT: `het`, `hom_alt`, `hemizygous`, `not_carried` or `no_call`. |
 | `depth`, `gq`, `qual`, `filter` | integer, integer, real, text | Read depth (FORMAT/DP, else the sum of AD, else INFO/DP), genotype quality, QUAL and FILTER. |
 | `confidence` | text | The depth-aware `high`/`moderate`/`low` label in `INFO/WGSE_CONF`, when the VCF has one ([variant-confidence.md](variant-confidence.md)). |
 | `confidence_reasons` | text | The reason codes behind that label, `\|`-separated (`INFO/WGSE_CONF_REASONS`), for example `low_depth\|strand_bias`. |
-| `pharmgkb_level`, `pharmgkb_drugs` | text | Best PharmGKB level of evidence (1A, 1B, 2A, 2B, 3, 4) and the drugs, from `vcf pharmgkb`. |
+| `pharmgkb_level`, `pharmgkb_drugs` | text | Best PharmGKB level of evidence (1A, 1B, 2A, 2B, 3, 4) and the drugs, from `annotate pharmgkb`. |
 | `pharmcat_diplotype`, `pharmcat_phenotype` | text | PharmCAT's call for the row's gene, with `--pharmcat-json <stem>.phenotype.json` from `health pgx`. |
-| `sv_af`, `sv_freq` | real, text | A structural variant's population frequency and its class (`common`, `low`, `rare` or `novel`), from [`vcf sv-freq`](sv-frequency.md). |
+| `sv_af`, `sv_freq` | real, text | A structural variant's population frequency and its class (`common`, `low`, `rare` or `novel`), from [`annotate gnomad-sv`](sv-frequency.md). |
 | `acmg_class`, `acmg_criteria`, `acmg_transcript` | text | **Research use only; not a diagnosis.** fastVEP's automated ACMG/AMP class (`P`, `LP`, `VUS`, `LB`, `B`), the criteria it found met (`&`-separated) and the transcript it classified on, from [`health acmg`](acmg.md). Empty when the VCF has no classes. |
-| `imputed`, `genotype_probability` | integer, real | `1` when the genotype was imputed from a reference panel (`INFO/IMP`, from [`vcf impute`](imputation.md)), else `0`; and the largest FORMAT/GP when its values are probabilities in [0, 1]. Unrecognised/phred-scaled scores leave the probability empty. Imputed rows below `vcf impute`'s thresholds have `filter` `ImpLowConf`. |
+| `imputed`, `genotype_probability` | integer, real | `1` when the genotype was imputed from a reference panel (`INFO/IMP`, from [`call impute`](imputation.md)), else `0`; and the largest FORMAT/GP when its values are probabilities in [0, 1]. Unrecognised/phred-scaled scores leave the probability empty. Imputed rows below `call impute`'s thresholds have `filter` `ImpLowConf`. |
 | `phase_set` | text | The sample's `FORMAT/PS` for a phased genotype, otherwise empty. Compare phase sets only within the same sample and chromosome. Use `genotype` together with `phase_set` to see which alleles are on the same haplotype. |
 | `alt_fraction` | real | This ALT's depth divided by the sum of `FORMAT/AD` across REF and all ALTs in the record. If depths are incomplete or sum to zero, falls back to the allele's `FORMAT/VAF`, then `FORMAT/AF`, if present and in [0, 1]. `INFO/AF` is not a read fraction. |
 | `transcript_id` | text | The transcript associated with `consequence`: VEP `Feature` or SnpEff `Feature_ID`. Empty for non-transcript effects. |
-| `gnomad_popmax_af` | real | Maximum allele frequency across gnomAD genetic ancestry groups for this ALT (`GNOMAD_POPMAX_AF` from `vcf gnomad`, a native gnomAD `AF_grpmax_joint`/`AF_grpmax`/`AF_popmax` field, or a gnomAD-specific group-maximum field in VEP `CSQ`). VEP `MAX_AF` combines databases and is not a fallback. |
-| `gnomad_nhomalt` | integer | Count of homozygotes for this ALT in gnomAD (`GNOMAD_NHOMALT` from `vcf gnomad`, native `nhomalt_joint`/`nhomalt`, or a gnomAD homozygote count in VEP `CSQ`). A known count of zero is distinct from a missing count. |
+| `gnomad_popmax_af` | real | Maximum allele frequency across gnomAD genetic ancestry groups for this ALT (`GNOMAD_POPMAX_AF` from `annotate gnomad`, a native gnomAD `AF_grpmax_joint`/`AF_grpmax`/`AF_popmax` field, or a gnomAD-specific group-maximum field in VEP `CSQ`). VEP `MAX_AF` combines databases and is not a fallback. |
+| `gnomad_nhomalt` | integer | Count of homozygotes for this ALT in gnomAD (`GNOMAD_NHOMALT` from `annotate gnomad`, native `nhomalt_joint`/`nhomalt`, or a gnomAD homozygote count in VEP `CSQ`). A known count of zero is distinct from a missing count. |
 | `kg_af`, `max_af` | real | VEP's 1000 Genomes phase 3 frequency of this ALT over all populations (`AF`), and its `MAX_AF`: the highest frequency in any population VEP's cache has, gnomAD and 1000 Genomes with Ensembl VEP's cache but 1000 Genomes only with a vep-rs cache from `vep download`. Where VEP lists several co-located known variants, the highest value. |
 | `ad_ref`, `ad_alt` | integer, integer | The sample's `FORMAT/AD` read counts for REF and this ALT. Empty when AD is missing or incomplete; an explicit count of zero stays `0`. A record split from a multi-allelic one keeps REF and its own ALT. |
 | `revel`, `alphamissense_score`, `alphamissense_class` | real, real, text | REVEL and AlphaMissense missense pathogenicity (0–1) and AlphaMissense's class (`likely_benign`, `ambiguous`, `likely_pathogenic`); see [In-silico scores](#in-silico-scores). |
@@ -103,14 +103,14 @@ of the BED file as supplied.
 | `spliceai_max` | real | The highest of the ALT's four SpliceAI delta scores (`DS_AG`, `DS_AL`, `DS_DG`, `DS_DL`, 0–1), for the row's gene when scored. |
 | `phylop`, `gerp` | real, real | PhyloP and GERP++ conservation scores for the position. |
 | `sift_score`, `sift_prediction`, `polyphen_score`, `polyphen_prediction` | real, text, real, text | SIFT and PolyPhen-2 for the chosen transcript (for example `deleterious` 0.01, `probably_damaging` 0.998). |
-| `gnomad_faf95` | real | Maximum filtering allele frequency at 95% confidence across gnomAD ancestry groups for this ALT (`GNOMAD_FAF95` from `vcf gnomad`, or the native group-maximum field). Zero is a reported value; empty means unavailable. |
+| `gnomad_faf95` | real | Maximum filtering allele frequency at 95% confidence across gnomAD ancestry groups for this ALT (`GNOMAD_FAF95` from `annotate gnomad`, or the native group-maximum field). Zero is a reported value; empty means unavailable. |
 | `protein_position`, `protein_position_end` | integer, integer | Start and inclusive end of the reported residue span, 1-based. Equal for a single residue. Only exported for protein-altering effects. |
 | `domains` | text | Overlapping protein features reported by VEP for the chosen transcript, as unique `source:id` entries separated by `&`. |
-| `ccre_class` | text | **Research use only.** SCREEN cCRE classes overlapping this ALT from [`vcf regulatory`](regulatory-annotation.md), separated by `\|`. Empty if unannotated or no overlap. |
+| `ccre_class` | text | **Research use only.** SCREEN cCRE classes overlapping this ALT from [`annotate regulatory`](regulatory-annotation.md), separated by `\|`. Empty if unannotated or no overlap. |
 | `clinvar_source` | text | Source of `clinvar_significance`: `vcf_clinvar_alt` for allele-matched germline evidence, `info_clnsig` for direct `INFO/CLNSIG` without a confirmed germline match, or `vep_csq` for VEP's `CLIN_SIG`. Empty when no significance is available. |
 | `split_multiallelic` | integer | `1` when `INFO/OLD_MULTIALLELIC` identifies a single ALT split from a multi-ALT record, otherwise `0`. A split without this tag cannot be detected. |
 
-`vcf table` reads the existing annotations offline. The `vcf_clinvar_alt`
+`vcf export` reads the existing annotations offline. The `vcf_clinvar_alt`
 source uses the same allele matching evidence as `health panel audit`, based on
 ClinVar annotations matched by normalized REF and ALT. The source does not
 depend on the review status; the audit's benign veto still requires one.
@@ -135,7 +135,7 @@ source VCF and its SHA-256, sample, reference build, region, annotations found,
 columns from any of the table formats. They omit fields that are missing.
 
 New gnomAD v4.1 tables (schema 4) keep the joint dataset's `AF_grpmax_joint`,
-`nhomalt_joint` and `fafmax_faf95_max_joint`. `vcf gnomad` carries these into
+`nhomalt_joint` and `fafmax_faf95_max_joint`. `annotate gnomad` carries these into
 its annotated VCF and, with `--max-af`, its confidence table. For a native
 standalone exome or genome sites VCF, the corresponding `fafmax_faf95_max`
 describes only that callset. The joint maximum is distinct from overall
@@ -145,8 +145,8 @@ fields or to another callset.
 Schema 3 tables still work offline, including index repair, but lack FAF95.
 Older five-column tables only supply `gnomad_af`. If you want FAF95, run
 `wgsextract ref gnomad --release 4.1 --download` (streams about 900 GB), then
-rerun `vcf gnomad` and `vcf table`. A small or missing FAF95 is not proof of
-rarity. This column does not change `vcf gnomad --max-af` or ACMG defaults.
+rerun `annotate gnomad` and `vcf export`. A small or missing FAF95 is not proof of
+rarity. This column does not change `annotate gnomad --max-af` or ACMG defaults.
 
 A table of a [`health acmg`](acmg.md) VCF keeps the research-only disclaimer
 where its readers look: the `acmg_*` column descriptions, the metadata key
@@ -219,22 +219,22 @@ exports and panel filters are unchanged.
 gnomAD frequencies to build the cache from, so VEP's `gnomADe_*` and
 `gnomADg_*` fields stay empty. Those 1000 Genomes values go to `kg_af` and
 `max_af`, never to `gnomad_af`. When no row has a gnomAD frequency and the VCF
-has no `vcf gnomad` annotation, `vcf table` warns `gnomad_af_missing`: an
+has no `annotate gnomad` annotation, `vcf export` warns `gnomad_af_missing`: an
 empty `gnomad_af` may then mean "not annotated" rather than "rare" (VEP leaves
 its gnomAD fields empty both for a cache without gnomAD and for variants
 gnomAD lacks, so the warning names both). The metadata key
 `population_af_sources` (`gnomad`, `1000genomes`, both or neither) and the
 manifest metrics `gnomad_af_rows`, `kg_af_rows` and `max_af_rows` say which
-frequencies the table holds. Run `vcf gnomad` before filtering on rarity.
+frequencies the table holds. Run `annotate gnomad` before filtering on rarity.
 
 ## In-silico scores
 
-`vcf table` reads scores already in the VCF. It does not compute or download
-them. You can annotate first with `vcf revel`, `vcf alphamissense`, `vcf cadd`,
-`vcf spliceai`, `vcf phylop` and `vcf gerp`, or run them together:
+`vcf export` reads scores already in the VCF. It does not compute or download
+them. You can annotate first with `annotate revel`, `annotate alphamissense`, `annotate cadd`,
+`annotate spliceai`, `annotate phylop` and `annotate gerp`, or run them together:
 
 ```bash
-wgsextract vcf chain-annotate --vcf-input sample.vcf.gz \
+wgsextract annotate chain --vcf-input sample.vcf.gz \
   --annotations revel,alphamissense,cadd,spliceai,phylop,gerp
 ```
 
@@ -254,7 +254,7 @@ wgsextract vcf chain-annotate --vcf-input sample.vcf.gz \
   scored, or the highest delta across all genes otherwise. For split records
   with `OLD_MULTIALLELIC`, SpliceAI and fastVEP entries match the original ALT
   first. A normalized spelling is used only if it cannot name another original
-  ALT, or if `vcf spliceai` marked the score as refreshed for this row.
+  ALT, or if `annotate spliceai` marked the score as refreshed for this row.
 - **Missing and site-level scores.** Missing scores stay empty, not zero.
   At a site with several variant ALTs, a single allele-specific score
   (`Number=1`) cannot be assigned to an ALT and stays empty. PhyloP and GERP
@@ -394,7 +394,7 @@ accredited laboratory and a genetic counsellor.
 ## Size and speed
 
 A 30x whole-genome DRAGEN VCF of 4.98 million records (5.07 million ALT
-alleles) annotated with `vcf clinvar` took 2 minutes 14 seconds on one CPU
+alleles) annotated with `annotate clinvar` took 2 minutes 14 seconds on one CPU
 core with a peak of 260 MB of memory. Records are streamed, so memory does not
 grow with the VCF. It wrote a 306 MB TSV and a 518 MB SQLite database, in
 which an indexed lookup by gene, rsID or region takes about a millisecond and a

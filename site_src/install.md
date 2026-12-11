@@ -332,7 +332,7 @@ Start with environment checks and tiny regions. It is much cheaper to catch miss
 ```
 wgsextract deps check
 wgsextract --input /data/sample.cram info --detailed
-wgsextract --input /data/sample.cram extract mito-vcf
+wgsextract --input /data/sample.cram call mt
 wgsextract --input /data/sample.cram vcf snp --region chrM
 wgsextract --input /data/sample.cram microarray --formats 23andme_v5 --region chrM
 ```

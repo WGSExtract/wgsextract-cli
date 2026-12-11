@@ -18,7 +18,7 @@ from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from wgsextract_cli import api
 from wgsextract_cli.api import (
-    VcfBgzfParams,
+    VcfCompressParams,
     VcfGraniteQcParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
@@ -567,7 +567,7 @@ def test_vcf_index_then_unindex(tmp_path):
 def test_vcf_index_refuses_text_it_cannot_index(tmp_path):
     plain = _gvcf(tmp_path, "<*>", []).with_suffix("")  # s.g.vcf
     result = api.vcf.index(VcfIndexParams(vcf_input=plain), check=False)
-    assert result.error is not None and "vcf bgzf" in result.error.message
+    assert result.error is not None and "vcf compress" in result.error.message
     assert not Path(f"{plain}.tbi").exists()
 
 
@@ -583,13 +583,15 @@ def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor
     if vendor == "gzip":  # what lab vendors often deliver
         source = tmp_path / "vendor.vcf.gz"
         source.write_bytes(gzip.compress(plain.read_bytes()))
-    result = api.vcf.bgzf(VcfBgzfParams(vcf_input=source, outdir=tmp_path / "o"))
+    result = api.vcf.compress(
+        VcfCompressParams(vcf_input=source, outdir=tmp_path / "o")
+    )
     out = tmp_path / "o" / (source.name if vendor == "gzip" else "s.g.vcf.gz")
     assert [o.role for o in result.outputs] == ["bgzf_vcf", "bgzf_vcf_index"]
     assert is_bgzf(str(out)) and Path(f"{out}.tbi").is_file()
     assert gzip.decompress(out.read_bytes()) == plain.read_bytes()
 
-    again = api.vcf.bgzf(VcfBgzfParams(vcf_input=out), check=False)
+    again = api.vcf.compress(VcfCompressParams(vcf_input=out), check=False)
     assert again.error is not None and "BGZF already" in again.error.message
 
 
@@ -608,7 +610,7 @@ def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp
             "-m",
             "wgsextract_cli.main",
             "vcf",
-            "bgzf",
+            "compress",
             "--input",
             source,
             "--output",
@@ -715,7 +717,7 @@ def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path, caplog):
     out.parent.mkdir()
     out.write_bytes(b"earlier output")
     Path(f"{out}.tbi").write_bytes(b"earlier index")
-    result = api.vcf.bgzf(VcfBgzfParams(vcf_input=source, outdir=out.parent))
+    result = api.vcf.compress(VcfCompressParams(vcf_input=source, outdir=out.parent))
     assert [w.code for w in result.warnings] == ["vcf_bgzf_unindexed"]
     assert "isn't sorted by position" in result.warnings[0].message
     assert ".wgse" not in caplog.text

@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
+    CallSvParams,
     VcfClair3Params,
     VcfDeepvariantParams,
     VcfGatkParams,
-    VcfSvParams,
 )
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core import dependencies, read_scope
@@ -33,17 +33,16 @@ if TYPE_CHECKING:
     from .request_paths import PathGuard
 
 CALLER_OPERATIONS = frozenset(
-    f"vcf/{name}"
-    for name in (
-        "snp",
-        "indel",
-        "deepvariant",
-        "gatk",
-        "clair3",
-        "freebayes",
-        "sv",
-        "cnv",
-    )
+    {
+        "vcf/snp",
+        "vcf/indel",
+        "vcf/deepvariant",
+        "vcf/gatk",
+        "vcf/clair3",
+        "vcf/freebayes",
+        "call/sv",
+        "call/cnv",
+    }
 )
 
 
@@ -171,7 +170,7 @@ def caller_diagnostics(
                     "docker",
                 )
             )
-        elif isinstance(params, VcfSvParams):
+        elif isinstance(params, CallSvParams):
             platforms = read_group_platforms(_alignment_header(reads))
             if params.caller == "pbsv" and (params.ont or "ont" in platforms):
                 issues.append(

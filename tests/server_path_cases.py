@@ -36,9 +36,9 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "microarray/merge": {"inputs": [_FILE, _DATA + r"\in2.vcf.gz"]},
     "microarray/liftover": {"input": _DATA + r"\genome.txt", "target": "38"},
     "vcf/compare": {"callset": [f"a={_FILE}", f"b={_FILE}"]},
-    "vcf/impute": {"input": _FILE, "ref": _DATA},
-    "vcf/regulatory": {"ref": _DATA},
-    "vcf/gtex": {"ref": _DATA},
+    "call/impute": {"input": _FILE, "ref": _DATA},
+    "annotate/regulatory": {"ref": _DATA},
+    "annotate/gtex": {"ref": _DATA},
     "health/panel/audit": {"research_panel": True},
     "health/panel/bed": {"genes": ["BRCA1"]},
     "qc/vcf": {"input": _FILE},
@@ -78,7 +78,7 @@ _COMPANIONS: dict[tuple[str, str], dict[str, Any]] = {
         "partition_hp": True,
         "phase_blocks": _DATA + r"\phased.blocks.tsv",
     },
-    ("vcf/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
+    ("call/impute", "vcf_input"): {"input": None, "vcf_input": _FILE},
     ("health/panel/audit", "target_cnv"): _PANEL_CNV_PATHS,
     ("health/panel/audit", "target_cnv_manifest"): _PANEL_CNV_PATHS,
     ("ref/recheck", "save_answers"): {"online": True},
@@ -143,10 +143,10 @@ _ALIGN_REQUESTS = {
 
 
 _VCF_FILE_OPS = (
-    "vcf/annotate", "vcf/filter", "vcf/table", "vcf/to-fasta", "vcf/trio",
-    "vcf/clinvar", "vcf/revel", "vcf/phylop", "vcf/cadd", "vcf/gerp",
-    "vcf/gnomad", "vcf/spliceai", "vcf/alphamissense", "vcf/pharmgkb",
-    "health/pgx", "vcf/regulatory", "vcf/gtex", "vcf/chain-annotate",
+    "annotate/custom", "vcf/filter", "vcf/export", "consensus/apply", "vcf/trio",
+    "annotate/clinvar", "annotate/revel", "annotate/phylop", "annotate/cadd", "annotate/gerp",
+    "annotate/gnomad", "annotate/spliceai", "annotate/alphamissense", "annotate/pharmgkb",
+    "health/pgx", "annotate/regulatory", "annotate/gtex", "annotate/chain",
 )  # fmt: skip
 _VCF_PATHS = [
     (op, item)
@@ -181,11 +181,14 @@ _PET_ANALYZE_PATHS = [
 ]
 
 
-_CALLER_OPS = ("cnv", "sv", "freebayes", "gatk", "deepvariant", "clair3", "phase")
+_CALLER_OPS = (
+    "call/cnv", "call/sv", "vcf/freebayes", "vcf/gatk",
+    "vcf/deepvariant", "vcf/clair3", "call/phase",
+)  # fmt: skip
 _CALLER_PATHS = [
-    (f"vcf/{name}", item)
-    for name in _CALLER_OPS
-    for item in find(f"vcf/{name}").fields()
+    (op, item)
+    for op in _CALLER_OPS
+    for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]
 
@@ -234,7 +237,7 @@ _TYPING_PATHS = [
 
 _VEP_PATHS = [
     item
-    for item in find("vep/run").fields()
+    for item in find("annotate/vep").fields()
     if item.spec.path or item.spec.may_name_file
 ]
 

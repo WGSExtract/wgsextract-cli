@@ -3,14 +3,6 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
-    "extract mito-fasta": _h(
-        "<input stem>_MT.fasta: the mtDNA consensus sequence.",
-        "wgsextract extract mito-fasta --input sample.cram",
-    ),
-    "extract mito-vcf": _h(
-        "<input stem>_MT.vcf.gz (+ .tbi).",
-        "wgsextract extract mito-vcf --input sample.cram",
-    ),
     "extract mt-bam": _h(
         "<input stem>_mtDNA.bam (+ .bai).",
         "wgsextract extract mt-bam --input sample.cram",
@@ -18,12 +10,6 @@ ENTRIES: dict[str, CommandHelp] = {
     "extract ydna-bam": _h(
         "<input stem>_Y.bam (+ .bai).",
         "wgsextract extract ydna-bam --input sample.cram",
-    ),
-    "extract ydna-vcf": _h(
-        "<input stem>_Y.vcf.gz (+ .tbi), or _Y_associated.vcf.gz with "
-        "--y-scope associated, or _Y_ybrowse.vcf.gz with --ybrowse (primary Y only).",
-        "wgsextract extract ydna-vcf --input sample.cram",
-        "wgsextract extract ydna-vcf --input sample.cram --y-scope associated",
     ),
     "extract y-mt-extract": _h(
         "<input stem>_Y_MT.bam (+ .bai).",

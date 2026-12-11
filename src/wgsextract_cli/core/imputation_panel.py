@@ -68,7 +68,7 @@ class Download:
     sha256: str
 
 
-# chrX needs each sample's ploidy, which `vcf impute` doesn't handle yet.
+# chrX needs each sample's ploidy, which `call impute` doesn't handle yet.
 AUTOSOMES = tuple(f"chr{i}" for i in range(1, 23))
 
 # Panel VCF per chromosome: size in bytes and SHA-256 (each download's MD5

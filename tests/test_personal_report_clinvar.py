@@ -144,7 +144,7 @@ def _phased_mutyh_runs(
             vcf = _vcf_on_1(case_dir / "HG002.vcf.gz", header, rows)
             results = case_dir / "clinvar"
             code, log = _cli(
-                "vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+                "annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
                 "--outdir", str(results), "--ref", str(reference),
             )  # fmt: skip
             assert code == 0, log
@@ -331,7 +331,7 @@ def test_two_pathogenic_alts_of_one_call_are_biallelic(
         sample / "calls.vcf.gz", "", [c.format(**fields) for c in calls]
     )
     clinvar, reference = _two_alts_resources
-    code, _ = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+    code, _ = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
                    "--outdir", str(sample), "--ref", str(reference))  # fmt: skip
     assert code == 0
     clinvar_section = pr.build_report(sample)["sections"]["clinvar"]

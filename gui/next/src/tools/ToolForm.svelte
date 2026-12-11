@@ -211,6 +211,8 @@
   const offlineData = $derived(
     op.startsWith("vep/") ||
       op.startsWith("vcf/") ||
+      op.startsWith("annotate/") ||
+      ["call/all", "call/cnv", "call/sv", "call/phase", "call/impute", "consensus/apply"].includes(op) ||
       ["reads/align", "reads/realign", "health/callability"].includes(op)
   );
   const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");

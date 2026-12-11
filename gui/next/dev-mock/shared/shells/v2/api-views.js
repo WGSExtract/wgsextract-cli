@@ -231,7 +231,7 @@
       metrics: p.metrics,
       warnings: p.warnings || [],
       details: job.op === "deps/list" && ok ? { tools: dependencyRows(mock) } :
-        job.op === "vcf/chain-annotate" && (job.params.region || job.params.bed) ?
+        job.op === "annotate/chain" && (job.params.region || job.params.bed) ?
           { scope: { region: job.params.region || null, bed: job.params.bed || null } } : null,
       manifest: stem && (ok || card) && !job.params.dry_run ? stem + ".manifest.json" : null,
     };

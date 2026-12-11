@@ -259,10 +259,10 @@ files inside the folders it allows. Without one, the command works as before.
   [variant-confidence.md](variant-confidence.md). An explicit BAM/CRAM
   can replace this evidence for a variants-only input; see
   [Pharmacogenomics and repeat typing](variants.md#pharmacogenomics-and-repeat-typing).
-- `vcf clinvar`, `vcf gnomad --max-af` and `analyze` add the gVCF's state at
+- `annotate clinvar`, `annotate gnomad --max-af` and `analyze` add the gVCF's state at
   the sites they checked to their confidence details
   (`details.confidence[].reference_evidence`): at the calls they labelled
-  (`calls`), and for `vcf clinvar` and `analyze` at every ClinVar
+  (`calls`), and for `annotate clinvar` and `analyze` at every ClinVar
   pathogenic/likely pathogenic site (`clinvar_pathogenic_sites`), so a site
   the sample doesn't carry reads as confident reference, uncovered,
   low-quality, filtered or not assessed. Sites that are neither a call nor

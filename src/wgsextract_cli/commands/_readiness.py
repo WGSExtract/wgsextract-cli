@@ -40,10 +40,10 @@ DATA_CHECKED = frozenset(
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",
         "reads unindex", "reads unsort",
-        "vcf alphamissense", "vcf cadd", "vcf call", "vcf clair3", "vcf clinvar",
-        "vcf deepvariant", "vcf filter", "vcf freebayes", "vcf gerp",
-        "vcf gnomad", "vcf indel", "vcf pharmgkb", "vcf phylop", "vcf revel",
-        "vcf snp", "vcf spliceai", "vcf table",
+        "annotate alphamissense", "annotate cadd", "call all", "vcf clair3", "annotate clinvar",
+        "vcf deepvariant", "vcf filter", "vcf freebayes", "annotate gerp",
+        "annotate gnomad", "vcf indel", "annotate pharmgkb", "annotate phylop", "annotate revel",
+        "vcf snp", "annotate spliceai", "vcf export",
     }
 )  # fmt: skip
 

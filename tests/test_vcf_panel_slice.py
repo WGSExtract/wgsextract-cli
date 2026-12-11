@@ -117,8 +117,8 @@ def test_1290_table_keeps_provenance_and_annotations_when_sliced(
     vcf, bed, _ = panel_inputs
     out = tmp_path / "table"
     options = {"bed": bed} if selection == "bed" else {"presets": ("acmg-sf",)}
-    result = api.vcf.table(
-        api.VcfTableParams(vcf_input=Path(vcf), outdir=out, **options)
+    result = api.vcf.export(
+        api.VcfExportParams(vcf_input=Path(vcf), outdir=out, **options)
     )
     with (out / "sample_variants.tsv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
@@ -151,8 +151,8 @@ def test_1473_vcf_table_api_does_not_leak_a_pipe(
     gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
-        result = api.vcf.table(
-            api.VcfTableParams(input=vcf, outdir=out, region="chr1:100-100"),
+        result = api.vcf.export(
+            api.VcfExportParams(input=vcf, outdir=out, region="chr1:100-100"),
             check=False,
         )
         gc.collect()
@@ -180,7 +180,7 @@ def test_1473_vcf_table_api_does_not_leak_a_pipe(
             ]
 
 
-@pytest.mark.parametrize("command", ["filter", "table"])
+@pytest.mark.parametrize("command", ["filter", "export"])
 def test_1290_disjoint_panel_and_region_return_header_only(
     panel_inputs, tmp_path, command
 ):
@@ -226,7 +226,7 @@ def test_1290_does_not_guess_build_from_vcf_filename(tmp_path):
     )
     with pytest.raises(UsageError, match="Cannot determine the VCF's assembly"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", str(vcf), "--outdir", str(tmp_path),
+            "vcf", "export", "--vcf-input", str(vcf), "--outdir", str(tmp_path),
             "--gene", "BRCA1",
         )  # fmt: skip
 

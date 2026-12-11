@@ -191,7 +191,10 @@ class Operation:
 _OPERATION_GROUPS: dict[str, Callable[[], ModuleType]] = {
     "analyze": lambda: import_module("wgsextract_cli.api.analyze"),
     "ancestry": lambda: import_module("wgsextract_cli.api.ancestry"),
+    "annotate": lambda: import_module("wgsextract_cli.api.annotate"),
     "bam": lambda: import_module("wgsextract_cli.api.bam"),
+    "call": lambda: import_module("wgsextract_cli.api.call"),
+    "consensus": lambda: import_module("wgsextract_cli.api.consensus"),
     "deps": lambda: import_module("wgsextract_cli.api.deps"),
     "example-genome": lambda: import_module("wgsextract_cli.api.examples"),
     "extract": lambda: import_module("wgsextract_cli.api.extract"),

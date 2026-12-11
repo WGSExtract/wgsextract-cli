@@ -7,18 +7,14 @@ from wgsextract_cli.api._specs.extract import (
     CustomParams,
     ExtractRegionParams,
     HirisPlexParams,
-    MitoFastaParams,
-    MitoVcfParams,
     MtBamParams,
     UnmappedParams,
     YdnaBamParams,
-    YdnaVcfParams,
     YMtExtractParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.commands._certification import tested
 from wgsextract_cli.commands._command_needs import (
-    _CALL,
     _SAM,
     HOURS,
     MINUTES,
@@ -34,16 +30,6 @@ CERTIFICATION = {
         "test_extract_hirisplex.py",
         "HIrisPlex-S allele counts and no-calls checked on synthetic inputs.",
     ),
-    "extract mito-fasta": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Mitochondrial consensus checked against a planted SNP.",
-    ),
-    "extract mito-vcf": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Haploid mitochondrial calling checked against a planted SNP.",
-    ),
     "extract mt-bam": tested(
         _REVIEWED,
         "test_extract_commands.py",
@@ -53,11 +39,6 @@ CERTIFICATION = {
         _REVIEWED,
         "test_extract_commands.py",
         "Y read extraction checked on fixture alignments.",
-    ),
-    "extract ydna-vcf": tested(
-        _REVIEWED,
-        "test_extract_commands.py",
-        "Haploid Y calling checked against a planted SNP.",
     ),
     "extract y-mt-extract": tested(
         _REVIEWED,
@@ -83,13 +64,8 @@ CERTIFICATION = {
 
 NEEDS = {
     "extract hirisplex-s": _n(SECONDS, optional="bcftools bgzip samtools tabix"),
-    "extract mito-fasta": _n(MINUTES, *_CALL, optional="sambamba"),
-    "extract mito-vcf": _n(MINUTES, *_CALL, optional="sambamba"),
     "extract mt-bam": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
     "extract ydna-bam": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
-    "extract ydna-vcf": _n(
-        MINUTES, "bcftools", "bgzip", "samtools", "tabix", optional="sambamba"
-    ),
     "extract y-mt-extract": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
     "extract unmapped": _n(MINUTES, *_SAM, optional="bcftools"),
     "extract custom": _n(MINUTES, *_SAM, optional="bcftools sambamba"),
@@ -99,8 +75,6 @@ NEEDS = {
 
 cmd_hirisplex = command_handler("wgsextract_cli.commands._extract_hirisplex", "run")
 cmd_custom = command_handler("wgsextract_cli.commands.extract", "cmd_custom")
-cmd_mito_fasta = command_handler("wgsextract_cli.commands.extract", "cmd_mito_fasta")
-cmd_mito_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_mito_vcf")
 cmd_mt_bam = command_handler("wgsextract_cli.commands.extract", "cmd_mt_bam")
 cmd_region = command_handler("wgsextract_cli.commands.extract", "cmd_region")
 cmd_unmapped = command_handler("wgsextract_cli.commands.extract", "cmd_unmapped")
@@ -108,7 +82,6 @@ cmd_y_mt_extract = command_handler(
     "wgsextract_cli.commands.extract", "cmd_y_mt_extract"
 )
 cmd_ydna_bam = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_bam")
-cmd_ydna_vcf = command_handler("wgsextract_cli.commands.extract", "cmd_ydna_vcf")
 
 
 def register(
@@ -120,11 +93,8 @@ def register(
     )
     ext_subs = parser.add_subparsers(dest="ext_cmd", required=True)
     for name, cls, func in (
-        ("mito-fasta", MitoFastaParams, cmd_mito_fasta),
-        ("mito-vcf", MitoVcfParams, cmd_mito_vcf),
         ("mt-bam", MtBamParams, cmd_mt_bam),
         ("ydna-bam", YdnaBamParams, cmd_ydna_bam),
-        ("ydna-vcf", YdnaVcfParams, cmd_ydna_vcf),
         ("y-mt-extract", YMtExtractParams, cmd_y_mt_extract),
         ("unmapped", UnmappedParams, cmd_unmapped),
         ("custom", CustomParams, cmd_custom),

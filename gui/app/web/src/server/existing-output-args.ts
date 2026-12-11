@@ -12,9 +12,9 @@ const excludedFullCommands = new Set([
 ]);
 const excludedFlags = new Set(["--list", "--list-presets", "--status", "--dry-run", "--delete"]);
 export const forceFlags = new Set(["--force", "--no-resume", "--restart", "--force-extract", "--force-step", "--force-steps"]);
-const commandsSupportingForce = new Set(["qc multiqc", "vep run"]);
+const commandsSupportingForce = new Set(["qc multiqc", "annotate vep"]);
 const commandsSupportingRestart = new Set([
-    "reads realign", "analyze comprehensive", "vcf chain-annotate", "vcf deepvariant",
+    "reads realign", "analyze comprehensive", "annotate chain", "vcf deepvariant",
 ]);
 
 /** Flags that do not change which logical analysis result a command produces. */

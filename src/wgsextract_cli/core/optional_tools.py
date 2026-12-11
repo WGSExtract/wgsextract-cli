@@ -560,7 +560,7 @@ def _vep_tools(args: argparse.Namespace, *, download: bool) -> list[str]:
 
 def _phase_tools(args: argparse.Namespace) -> list[str]:
     """Without --phaser, WhatsHap unless LongPhase is installed (which it
-    uses for long reads): as ``vcf phase`` chooses."""
+    uses for long reads): as ``call phase`` chooses."""
     from wgsextract_cli.core.dependencies import get_tool_path
 
     if getattr(args, "phaser", None) or get_tool_path("longphase"):
@@ -597,13 +597,13 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
 
 
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
-# vep run and vep download replace the default engine's tools.
+# annotate vep and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "extract y-mt-extract": _y_mt_extract_tools,
-    "vep run": lambda args: _vep_tools(args, download=False),
+    "annotate vep": lambda args: _vep_tools(args, download=False),
     "vep download": lambda args: _vep_tools(args, download=True),
-    "vcf phase": _phase_tools,
-    "vcf impute": _impute_tools,
+    "call phase": _phase_tools,
+    "call impute": _impute_tools,
     "vcf deepvariant": _gvcf_tools,
     # Preparing an input without its <vcf>.tbi indexes it or copies it.
     "vcf variantqc": lambda _args: [
@@ -653,12 +653,12 @@ def command_tools(
     """The external tools the parsed command line ``args`` runs, by catalog
     name: those every run of the command needs (``COMMAND_NEEDS``), those an
     option selects (``--caller sniffles``, ``--plink2-check``), and those the
-    command picks by its own rules (``vcf phase``'s default phaser, ``vep
+    command picks by its own rules (``call phase``'s default phaser, ``vep
     run``'s engine)."""
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
     wanted = [*tools, *_chosen(args, optional)]
-    if command in ("vep run", "vep download"):
+    if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)

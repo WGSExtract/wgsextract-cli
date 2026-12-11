@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api._specs.vep import VepRunParams
+from wgsextract_cli.api._specs.vep import AnnotateVepParams
 from wgsextract_cli.cli.hints import quote
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
+from wgsextract_cli.commands._vep_resources import preprocess_vcf_chr_prefix
+from wgsextract_cli.commands.vcf.call_cleanup import indel_cleanup_pipeline
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.analysis_annotation_plan import detect_vcf_type
@@ -60,9 +62,6 @@ from wgsextract_cli.core.vep_engines import (
     resolve_engine,
     vep_engine,
 )
-
-from ._vep_resources import preprocess_vcf_chr_prefix
-from .vcf.call_cleanup import indel_cleanup_pipeline
 
 GENOMIC_SUFFIXES = (".vcf", ".vcf.gz", ".bcf", ".bam", ".cram")
 _FORMAT_EXT = {"vcf": ".vcf", "tab": ".txt", "json": ".json"}
@@ -167,7 +166,7 @@ def _apply_forced_assembly(
 
 
 def _call_variants_for_vep(
-    params: VepRunParams,
+    params: AnnotateVepParams,
     bam_path: str,
     ref: str,
     ploidy: list[str],
@@ -199,7 +198,7 @@ def _call_variants_for_vep(
 
 
 def _build_vep_command(
-    params: VepRunParams,
+    params: AnnotateVepParams,
     vep_input_vcf: str,
     output_file: str,
     vcf_type: str,
@@ -300,7 +299,7 @@ def _assembly_of(build: str | None) -> str | None:
 
 
 def _vep_assembly(
-    params: VepRunParams, lib: ReferenceLibrary, vcf: str | None
+    params: AnnotateVepParams, lib: ReferenceLibrary, vcf: str | None
 ) -> str | None:
     return (
         params.vep_assembly
@@ -310,7 +309,7 @@ def _vep_assembly(
 
 
 def _vep_cache_dir(
-    params: VepRunParams, lib: ReferenceLibrary, engine: VepEngine
+    params: AnnotateVepParams, lib: ReferenceLibrary, engine: VepEngine
 ) -> Path:
     candidates = [
         engine.cache_root(Path(c))
@@ -415,7 +414,7 @@ def _warn_about_cache_gaps(version_dir: Path) -> None:
     elif not any(str(c).startswith("gnomAD") for c in info.get("variation_cols", [])):
         # vep-cache-builder reads 1000 Genomes frequencies only (#1354).
         gaps.append(
-            "gnomAD frequencies (gnomADe_*, gnomADg_*: use 'vcf gnomad'; "
+            "gnomAD frequencies (gnomADe_*, gnomADg_*: use 'annotate gnomad'; "
             "AF and MAX_AF are 1000 Genomes only)"
         )
     if not (info.get("sift") and info.get("polyphen")):
@@ -429,7 +428,9 @@ def _warn_about_cache_gaps(version_dir: Path) -> None:
         )
 
 
-def _prepare_vcf_input(params: VepRunParams, vcf: str, work: str, threads: str) -> str:
+def _prepare_vcf_input(
+    params: AnnotateVepParams, vcf: str, work: str, threads: str
+) -> str:
     """The VCF VEP reads: BCF converted to VCF, and cut to --region if given."""
     if not params.region and not vcf.lower().endswith(".bcf"):
         return vcf
@@ -442,7 +443,7 @@ def _prepare_vcf_input(params: VepRunParams, vcf: str, work: str, threads: str) 
 
 
 def _run_vep_on_input(
-    params: VepRunParams, current_input: str, threads: str
+    params: AnnotateVepParams, current_input: str, threads: str
 ) -> tuple[str, str]:
     """Annotate one input; returns a (status, duration) batch summary row."""
     is_bam = current_input.lower().endswith((".bam", ".cram"))
@@ -609,7 +610,7 @@ def _record_vep_outputs(output_file: str, final_output: str, fmt: str) -> None:
             result.add_output(output_file + suffix, role)
 
 
-def _expanded(params: VepRunParams) -> VepRunParams:
+def _expanded(params: AnnotateVepParams) -> AnnotateVepParams:
     """``params`` with a leading ``~`` expanded in every path."""
     paths: dict[str, Any] = {
         name: Path(expand_path(value))
@@ -619,7 +620,7 @@ def _expanded(params: VepRunParams) -> VepRunParams:
     return replace(params, **paths)
 
 
-def _cache_roots(params: VepRunParams) -> list[Path]:
+def _cache_roots(params: AnnotateVepParams) -> list[Path]:
     """VEP cache folders a run may use: --vep-cache (or the configured one),
     the reference library's, then ~/.vep."""
     from wgsextract_cli.api._specs.vep import vep_cache_root
@@ -628,7 +629,7 @@ def _cache_roots(params: VepRunParams) -> list[Path]:
     return [Path(expand_path(r)) for r in roots if r]
 
 
-def run_vep(params: VepRunParams) -> None:
+def run_vep(params: AnnotateVepParams) -> None:
     params = _expanded(params)
     input_files = _vep_input_files(str(params.input))
     if params.input.is_dir():

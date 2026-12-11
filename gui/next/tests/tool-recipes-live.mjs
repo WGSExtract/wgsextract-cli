@@ -54,7 +54,7 @@ const requiredCopy = {
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
   "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
   "microarray.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
-  "raw/from-fasta.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
+  "consensus/to-gvcf.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
   "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
@@ -62,9 +62,9 @@ const requiredCopy = {
   "health/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
   "health/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
   "microarray.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
-  "vcf/alphamissense.min_score": extraScoreFile,
-  "vcf/cadd.min_score": extraScoreFile,
-  "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
+  "annotate/alphamissense.min_score": extraScoreFile,
+  "annotate/cadd.min_score": extraScoreFile,
+  "call/all.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
   "health/callability.exons": { label: [/exon model tsv path/i], help: [/override the built-in exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
@@ -79,18 +79,18 @@ const requiredCopy = {
   "vcf/filter.region": panelRegion,
   "vcf/gatk.reference_evidence": extraGvcf,
   "vcf/gatk.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
-  "vcf/gerp.min_score": extraScoreFile,
-  "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
+  "annotate/gerp.min_score": extraScoreFile,
+  "annotate/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
   "health/pgx.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
-  "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
-  "vcf/impute.vcf_input": {
+  "call/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
+  "call/impute.vcf_input": {
     label: [/genotype vcf/i],
     help: [/genotype-only vcf/i, /instead of an aligned bam or cram/i],
   },
-  "vcf/phase.vcf_input": { help: [/together with the aligned reads/i] },
-  "vcf/phylop.min_score": extraScoreFile,
-  "vcf/revel.min_score": extraScoreFile,
-  "vcf/table.region": panelRegion,
+  "call/phase.vcf_input": { help: [/together with the aligned reads/i] },
+  "annotate/phylop.min_score": extraScoreFile,
+  "annotate/revel.min_score": extraScoreFile,
+  "vcf/export.region": panelRegion,
   "vcf/trio.proband": { label: [/child/i], help: [/overrides any alternative child input/i] },
 };
 
@@ -106,7 +106,7 @@ from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams, Micro
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
 from wgsextract_cli.commands.microarray import _output_units
 from wgsextract_cli.commands._microarray import reuse
-from wgsextract_cli.commands.vcf.chain import _VCF_STEPS
+from wgsextract_cli.commands.annotate.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
 from wgsextract_cli.core.microarray.aadr import aadr_panel, validate_aadr_sample_id
 from wgsextract_cli.core.microarray.formats import FORMAT_ALIASES, resolve_format_key
@@ -168,8 +168,8 @@ tokens = {
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report.gene_list": list(builtin_ids()),
     "health/pgs.trait": list(CURATED),
-    "vcf/call.types": CALL_TYPES,
-    "vcf/chain-annotate.annotations": [*_VCF_STEPS, "vep", "gtex"],
+    "call/all.types": CALL_TYPES,
+    "annotate/chain.annotations": [*_VCF_STEPS, "vep", "gtex"],
 }
 print(json.dumps({
     "operations": {key: value.describe_http(False) for key, value in operations().items()},
@@ -290,7 +290,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         const key = `${op}.${name}`;
         if (presentation?.reorder)
           assert.ok(
-            key === "health/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
+            key === "health/pgs.pgs_ids" || (key === "annotate/chain.annotations" && slug === "scores"),
             `${key} needs explicit support for order`
           );
         const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;

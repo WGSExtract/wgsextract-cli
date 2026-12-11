@@ -101,7 +101,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "vcf",
-              "bgzf",
+              "compress",
               "--vcf-input",
               "{{vcf_path}}"
             ],
@@ -327,8 +327,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
-              "to-fasta",
+              "consensus",
+              "apply",
               "--vcf-input",
               "{{vcf_path}}"
             ],
@@ -439,7 +439,7 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "vcf",
+              "call",
               "phase",
               "--input",
               "{{bam_path}}",
@@ -482,7 +482,7 @@
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "vcf",
-              "table",
+              "export",
               "--vcf-input",
               "{{vcf_path}}"
             ],

@@ -1,4 +1,4 @@
-"""``vcf index``, ``vcf unindex``, ``vcf bgzf``, ``vcf sort`` and ``vcf gvcf-to-vcf``:
+"""``vcf index``, ``vcf unindex``, ``vcf compress``, ``vcf sort`` and ``vcf gvcf-to-vcf``:
 a VCF's index, compression and sort order, and a regular VCF of a gVCF's variant calls."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import (
-    VcfBgzfParams,
+    VcfCompressParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
     VcfSortParams,
@@ -58,8 +58,8 @@ from wgsextract_cli.core.vcf_repair import (
 )
 
 from .basic import require_vcf_input, vcf_input_handler
-from .prepare import input_compression
 from .prepare_header import plan_header, scan_records
+from .repair import input_compression
 
 _INDEX_SUFFIXES = (".tbi", ".csi")
 
@@ -88,7 +88,7 @@ def _input(
     params: (
         VcfIndexParams
         | VcfUnindexParams
-        | VcfBgzfParams
+        | VcfCompressParams
         | VcfSortParams
         | VcfGvcfToVcfParams
     ),
@@ -106,7 +106,7 @@ def run_vcf_index(params: VcfIndexParams) -> None:
         kind = "uncompressed" if compression == "plain" else "gzip, not BGZF"
         raise UsageError(
             f"{vcf.name} is {kind}, so it can't be indexed: 'wgsextract vcf "
-            "bgzf' recompresses it as BGZF and indexes it."
+            "compress' recompresses it as BGZF and indexes it."
         )
     if problem := variant_end_problem(vcf, vcf=compression != "bcf"):
         raise UsageError(problem.message)
@@ -159,7 +159,7 @@ def run_vcf_unindex(params: VcfUnindexParams) -> None:
     )
 
 
-def _bgzf_output(vcf: Path, params: VcfBgzfParams) -> Path:
+def _bgzf_output(vcf: Path, params: VcfCompressParams) -> Path:
     """The input's name (plus .gz when uncompressed) in the output folder; where
     that is the input itself, <stem>_bgzf.vcf.gz beside it."""
     if params.new_copy:
@@ -184,7 +184,7 @@ def _bgzf_index_problem(error: Exception) -> str:
     return "Could not create an index for the compressed copy."
 
 
-def run_vcf_bgzf(params: VcfBgzfParams) -> None:
+def run_vcf_bgzf(params: VcfCompressParams) -> None:
     verify_dependencies(["bgzip", "bcftools"])
     vcf = _input(params)
     generation = file_generation(vcf)
@@ -321,7 +321,7 @@ def _sort_with_declared_header(
     sort_mem: str,
     threads: str,
 ) -> bool:
-    """Declare missing contigs/tags using ``vcf prepare``'s header planner and
+    """Declare missing contigs/tags using ``vcf repair``'s header planner and
     stream the reheadered VCF through ``bcftools sort``."""
     header = run_command(
         ["bcftools", "view", "-h", "--no-version", str(vcf)], capture_output=True
@@ -615,6 +615,6 @@ def run_gvcf_to_vcf(params: VcfGvcfToVcfParams) -> None:
 
 cmd_vcf_index = vcf_input_handler(VcfIndexParams, run_vcf_index)
 cmd_vcf_unindex = vcf_input_handler(VcfUnindexParams, run_vcf_unindex)
-cmd_vcf_bgzf = vcf_input_handler(VcfBgzfParams, run_vcf_bgzf)
+cmd_vcf_bgzf = vcf_input_handler(VcfCompressParams, run_vcf_bgzf)
 cmd_vcf_sort = vcf_input_handler(VcfSortParams, run_vcf_sort)
 cmd_gvcf_to_vcf = vcf_input_handler(VcfGvcfToVcfParams, run_gvcf_to_vcf)

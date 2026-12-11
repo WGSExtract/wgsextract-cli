@@ -1,4 +1,4 @@
-"""`ref gnomad-sv` and `vcf sv-freq`: SV population frequencies (#618).
+"""`ref gnomad-sv` and `annotate gnomad-sv`: SV population frequencies (#618).
 
 Real bcftools, bgzip and tabix throughout; only the network is faked, by a
 local HTTP server holding stand-in gnomAD sites VCFs.
@@ -136,8 +136,8 @@ def _output(result, role):
 
 
 def _sv_freq(vcf, lib, outdir, **params):
-    return api.vcf.sv_freq(
-        api.VcfSvFreqParams(input=vcf, ref=lib, outdir=outdir, **params)
+    return api.annotate.gnomad_sv(
+        api.AnnotateGnomadSvParams(input=vcf, ref=lib, outdir=outdir, **params)
     )
 
 
@@ -403,8 +403,8 @@ def test_a_table_for_another_build_is_refused(library, calls, tmp_path):
     """#688 review: a GRCh37 gnomAD-SV v2.1 table silently annotated GRCh38
     calls with GRCh37 coordinates' frequencies."""
     table = _bare_table(tmp_path / "v2.tsv.gz", "gnomAD-SV_v2.1", "hg19")
-    result = api.vcf.sv_freq(
-        api.VcfSvFreqParams(
+    result = api.annotate.gnomad_sv(
+        api.AnnotateGnomadSvParams(
             input=calls, ref=library, outdir=tmp_path / "o", gnomad_sv_file=table
         ),
         check=False,
@@ -418,8 +418,8 @@ def test_a_table_for_another_build_is_refused(library, calls, tmp_path):
 def test_a_changed_table_is_not_used(library, calls, tmp_path):
     table = library / "gnomad-sv" / "gnomad_sv_v4.1_hg38.tsv.gz"
     table.write_bytes(table.read_bytes() + b"\0")
-    result = api.vcf.sv_freq(
-        api.VcfSvFreqParams(input=calls, ref=library, outdir=tmp_path / "o"),
+    result = api.annotate.gnomad_sv(
+        api.AnnotateGnomadSvParams(input=calls, ref=library, outdir=tmp_path / "o"),
         check=False,
     )
 
@@ -431,7 +431,7 @@ def test_vcf_table_and_report_show_sv_frequencies(library, calls, tmp_path):
     folder = tmp_path / "sample"
     result = _sv_freq(calls, library, folder)
     vcf = _output(result, "annotated_vcf")
-    table = api.vcf.table(api.VcfTableParams(input=vcf, outdir=folder))
+    table = api.vcf.export(api.VcfExportParams(input=vcf, outdir=folder))
     with open(_output(table, "variant_table"), encoding="utf-8", newline="") as stream:
         rows = {
             r["pos"]: r

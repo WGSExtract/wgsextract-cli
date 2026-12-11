@@ -70,8 +70,8 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--min-mapq",
         "--base-quality",
     ),
-    "vep run": _VEP,
-    "vcf call": (
+    "annotate vep": _VEP,
+    "call all": (
         "--cnv-ploidy",
         "--pacbio",
         "--ont",
@@ -104,7 +104,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--flag-terminal-mb",
         "--flag-interstitial-mb",
     ),
-    "raw to-fasta": (
+    "consensus dfasta": (
         "--uncalled",
         "--min-dp",
         "--min-gq",
@@ -112,7 +112,7 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--mask",
         "--reference-code",
     ),
-    "raw from-fasta": (
+    "consensus to-gvcf": (
         "--emit-nocall-blocks",
         "--no-verify-md5",
     ),

@@ -165,7 +165,7 @@ def test_2291_probe_reads_no_sample_facts_through_a_link_outside_the_allowed_fol
         bam,
         "@SQ\tSN:chr1\tLN:248956422\n",
         PathGuard([allowed]),
-        operation="vcf/call",
+        operation="call/all",
     )
 
     # A command would read the linked facts, so the FASTA stays unconfirmed.
@@ -202,7 +202,7 @@ def test_2291_matching_fai_lengths_with_an_oversized_dict_stay_unconfirmed(
             tmp_path / "sample.bam",
             header,
             PathGuard([tmp_path]),
-            operation="vcf/call",
+            operation="call/all",
         )
         assert reference == ProbedReference(None, {}, [], dict_path)
     # Nor for an explicit CRAM --ref: preflight_yfull checks only a null FASTA.
@@ -323,7 +323,7 @@ def test_2291_base_args_preflight_ignores_a_fasta_only_beside_the_input(
 
     # A command's ReferenceLibrary searches beside its input; base_args()
     # (bam/to-cram's -T) doesn't, so it finds no FASTA.
-    caller = local_reference(None, bam, header, guard, operation="vcf/call")
+    caller = local_reference(None, bam, header, guard, operation="call/all")
     to_cram = local_reference(None, bam, header, guard, operation="bam/to-cram")
 
     assert caller.fasta == beside

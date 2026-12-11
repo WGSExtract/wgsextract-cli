@@ -392,9 +392,9 @@ def test_ancestry_admixture_dfasta_exact_parity_with_vcf(
         fixture, tmp_path / "sample.vcf.gz", variants_only=False
     )
 
-    # Convert the VCF directly to .dfna.gz using `raw to-fasta` (end-to-end pipeline!).
-    to_fasta_res = api.raw.to_fasta(
-        api.RawToFastaParams(
+    # Convert the VCF directly to .dfna.gz using `consensus dfasta` (end-to-end pipeline!).
+    to_fasta_res = api.consensus.dfasta(
+        api.ConsensusDfastaParams(
             input=vcf_path,
             ref=fixture["fasta"],
             min_dp=0,

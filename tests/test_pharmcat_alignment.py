@@ -368,7 +368,7 @@ def test_1477_explicit_alignment_overrides_companion_but_not_no_calls(
         + '\n##INFO=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">\n',
     )
-    producer = CommandResult(command="vcf call")
+    producer = CommandResult(command="call all")
     producer.add_output(vcf, "variants")
     producer.add_output(gvcf, ROLE)
     producer.set_manifest_stem(tmp_path / "producer")

@@ -1,5 +1,5 @@
 """Read-only lookups the server answers itself, over HTTP (``GET /v1/<name>``)
-and MCP (tools of the same name): a result manifest, rows of a ``vcf table``
+and MCP (tools of the same name): a result manifest, rows of a ``vcf export``
 output, and sections of a ``report``. They read files in the allowed folders
 and change nothing, so MCP offers them without ``--allow-jobs``.
 """
@@ -356,7 +356,7 @@ def query_variants(guard: PathGuard, arguments: VariantInputs) -> VariantPage:
         raise RequestError(
             400,
             "usage",
-            "path must be a vcf table output: *_variants.tsv, .parquet or .sqlite.",
+            "path must be a vcf export output: *_variants.tsv, .parquet or .sqlite.",
         )
     found: list[dict[str, object]] = []
     next_cursor = None
@@ -466,7 +466,7 @@ QUERIES: dict[str, LookupQuery] = {
         Query[VariantInputs](
             "query_variants",
             "variants",
-            "Look up a sample's variants in a `vcf table` output (*_variants "
+            "Look up a sample's variants in a `vcf export` output (*_variants "
             ".sqlite, .tsv or .parquet) by gene, rsID, region, ClinVar "
             "significance or confidence. Returns at most `limit` rows and a "
             "next_cursor to continue. A page with automated ACMG classes "

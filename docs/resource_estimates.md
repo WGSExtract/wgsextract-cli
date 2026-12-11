@@ -38,10 +38,10 @@ are advisory. Choose a reproducible dataset/profile before comparing hosts.
 
 ## Imputation
 
-`vcf impute` prints estimated memory and runtime before starting. HG002 chr20
+`call impute` prints estimated memory and runtime before starting. HG002 chr20
 measurements at four threads: GLIMPSE2 phase/ligate 431–464 s and 2.2–3.1 GB
 peak RSS; Beagle 60 s and 3.4 GB, with 8 GiB reserved. GLIMPSE2's threads
-don't speed up one sample, so `vcf impute` runs `--threads` GLIMPSE2 chunks at
+don't speed up one sample, so `call impute` runs `--threads` GLIMPSE2 chunks at
 once, one thread each, within 80% of the available memory (or `--memory` per
 chunk), estimating each chunk's peak from its binary reference; the preflight
 reports the peak of the largest chunks that run together. The extrapolated

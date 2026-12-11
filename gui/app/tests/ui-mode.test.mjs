@@ -54,7 +54,7 @@ test("an action's command words run from its first word to its first option, or 
   assert.ok(commandRunBy("vcf variantqc", prefixes));
   assert.ok(commandRunBy("vcf", prefixes));
   assert.ok(commandRunBy("health cyp2d6", prefixes));
-  assert.ok(!commandRunBy("vcf phase", prefixes));
+  assert.ok(!commandRunBy("call phase", prefixes));
 });
 
 test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools list's own buttons don't count", () => {

@@ -1,4 +1,4 @@
-"""`vcf impute` and `ref imputation` on real HG002 data (#621).
+"""`call impute` and `ref imputation` on real HG002 data (#621).
 
 tests/fixtures/imputation_hg002 (provenance.json) holds, for GRCh38
 chr20:10,000,000-10,300,000: HG002 Illumina reads downsampled to about 1x, the
@@ -27,7 +27,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf.imputation import beagle_command
+from wgsextract_cli.commands.call.imputation import beagle_command
 from wgsextract_cli.core import dependencies, imputation_panel
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -175,8 +175,8 @@ def test_ref_imputation_installs_a_chromosome_once(reflib, panel_downloads):
 @needs_glimpse
 def test_glimpse2_imputes_1x_reads_and_labels_them(reflib, tmp_path, caplog):
     caplog.set_level("INFO")
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             input=FIXTURE / "reads.bam",
             ref=reflib,
             outdir=tmp_path / "out",
@@ -214,8 +214,8 @@ def test_glimpse2_imputes_1x_reads_and_labels_them(reflib, tmp_path, caplog):
 
 
 def _imputed_genotypes(reflib: Path, outdir: Path, threads: int) -> list[list[str]]:
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             input=FIXTURE / "reads.bam", ref=reflib, outdir=outdir, threads=threads
         )
     )
@@ -243,8 +243,8 @@ def test_1118_auto_memory_imputes_reads(reflib, tmp_path, monkeypatch, source):
     if source == "config":
         monkeypatch.setitem(settings, "memory_limit", "auto")
 
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             input=FIXTURE / "reads.bam",
             ref=reflib,
             outdir=tmp_path,
@@ -263,8 +263,8 @@ def test_1118_a_failed_chunk_names_itself_and_writes_no_output(reflib, tmp_path)
     binary.write_bytes(binary.read_bytes()[:1000])
 
     with pytest.raises(api.CommandFailed, match=re.escape(f"chr20 chunk 2 ({region})")):
-        api.vcf.impute(
-            api.VcfImputeParams(
+        api.call.impute(
+            api.CallImputeParams(
                 input=FIXTURE / "reads.bam", ref=reflib, outdir=tmp_path, threads=4
             )
         )
@@ -291,8 +291,8 @@ def test_1125_imputation_retires_phased_chunks_before_gather(
 
     monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setitem(settings, "temp_directory", str(scratch))
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             input=FIXTURE / "reads.bam",
             ref=reflib,
             outdir=tmp_path / "out",
@@ -330,8 +330,8 @@ def test_1125_empty_ligation_does_not_publish_an_imputed_vcf(
     monkeypatch.setattr(subprocess, "Popen", launch)
     out = tmp_path / "out"
     with pytest.raises(api.CommandFailed, match=r"GLIMPSE2_ligate wrote no chr20"):
-        api.vcf.impute(
-            api.VcfImputeParams(
+        api.call.impute(
+            api.CallImputeParams(
                 input=FIXTURE / "reads.bam", ref=reflib, outdir=out, threads=2
             )
         )
@@ -353,8 +353,8 @@ def _beagle_installed() -> bool:
 def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
     reflib, tmp_path, min_gp, min_info, threshold
 ):
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             vcf_input=FIXTURE / "chip.vcf.gz",
             ref=reflib,
             outdir=tmp_path / "out",
@@ -401,8 +401,8 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
         assert all("ImpLowConf" in filt for filt in confident_hom_alt)
     # #732: Beagle otherwise fills a ./., but leaves it unmarked as imputed.
     assert missing and all(rows[pos] == "1" for pos in missing)
-    table = api.vcf.table(
-        api.VcfTableParams(
+    table = api.vcf.export(
+        api.VcfExportParams(
             vcf_input=output,
             outdir=tmp_path / "table",
             all_alleles=True,
@@ -427,7 +427,7 @@ def test_beagle_preserves_hom_alt_pass_and_labels_filled_chip_no_calls(
 
 def test_impute_takes_reads_or_a_vcf_not_both(tmp_path):
     with pytest.raises(UsageError, match="either --input"):
-        api.VcfImputeParams(
+        api.CallImputeParams(
             input=FIXTURE / "reads.bam", vcf_input=FIXTURE / "chip.vcf.gz"
         )
 
@@ -454,8 +454,8 @@ def test_ref_imputation_checks_free_space_before_downloading(
 @needs_glimpse
 def test_impute_without_an_installed_panel_says_how_to_install_it(tmp_path):
     with pytest.raises(api.CommandFailed, match="ref imputation --install"):
-        api.vcf.impute(
-            api.VcfImputeParams(
+        api.call.impute(
+            api.CallImputeParams(
                 vcf_input=FIXTURE / "chip.vcf.gz", ref=tmp_path, outdir=tmp_path
             )
         )
@@ -471,8 +471,8 @@ def test_732_windows_arm64_remains_unsupported(tmp_path, monkeypatch, operation)
                 api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
             )
         else:
-            api.vcf.impute(
-                api.VcfImputeParams(
+            api.call.impute(
+                api.CallImputeParams(
                     vcf_input=FIXTURE / "chip.vcf.gz", ref=tmp_path, outdir=tmp_path
                 )
             )
@@ -499,8 +499,8 @@ def test_1398_supported_platforms_validate_missing_tools(
                 api.RefImputationParams(ref=tmp_path, chromosomes="chr20")
             )
         else:
-            api.vcf.impute(
-                api.VcfImputeParams(
+            api.call.impute(
+                api.CallImputeParams(
                     input=FIXTURE / "reads.bam", ref=tmp_path, outdir=tmp_path
                 )
             )
@@ -579,7 +579,7 @@ def test_732_imputation_never_overwrites_its_source(tmp_path, alias):
         os.link(source, output)
     before = source.read_bytes()
     with pytest.raises(api.CommandFailed, match="overwrite its input"):
-        api.vcf.impute(api.VcfImputeParams(vcf_input=source, outdir=tmp_path))
+        api.call.impute(api.CallImputeParams(vcf_input=source, outdir=tmp_path))
     assert source.read_bytes() == before
 
 
@@ -591,8 +591,8 @@ def test_732_lengthless_chip_contig_explains_how_to_verify_build(reflib, tmp_pat
     with gzip.open(FIXTURE / "chip.vcf.gz", "rt", encoding="utf-8") as source:
         chip.write_text(re.sub(r",length=\d+", "", source.read()), encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="cannot verify GRCh38") as error:
-        api.vcf.impute(
-            api.VcfImputeParams(vcf_input=chip, ref=reflib, outdir=tmp_path, threads=2)
+        api.call.impute(
+            api.CallImputeParams(vcf_input=chip, ref=reflib, outdir=tmp_path, threads=2)
         )
     assert "bcftools reheader" in str(error.value)
 
@@ -614,8 +614,8 @@ def test_732_reimputed_source_calls_keep_the_imputed_label(reflib, tmp_path):
     )
     chip.write_text("\n".join(lines) + "\n", encoding="utf-8")
     indexed = Path(bgzip_index(chip))
-    result = api.vcf.impute(
-        api.VcfImputeParams(
+    result = api.call.impute(
+        api.CallImputeParams(
             vcf_input=indexed,
             ref=reflib,
             outdir=tmp_path / "out",
@@ -662,17 +662,17 @@ def test_1118_glimpse_version_mismatch_explains_offline_rebuild(
     state["glimpse"] = "an older GLIMPSE2 build"
     marker.write_text(json.dumps(state), encoding="utf-8")
     fetched = len(panel_downloads)
-    params = api.VcfImputeParams(
+    params = api.CallImputeParams(
         input=FIXTURE / "reads.bam", ref=reflib, outdir=tmp_path / "out", threads=2
     )
     with pytest.raises(api.CommandFailed, match="without downloading") as error:
-        api.vcf.impute(params)
+        api.call.impute(params)
     assert (
         f"wgsextract ref imputation --install --chromosomes chr20 --ref '{reflib}'"
         in str(error.value)
     )
 
     api.ref.imputation(api.RefImputationParams(ref=reflib, chromosomes="chr20"))
-    result = api.vcf.impute(params)
+    result = api.call.impute(params)
     assert any(o.role == "imputed_variants" for o in result.outputs)
     assert len(panel_downloads) == fetched

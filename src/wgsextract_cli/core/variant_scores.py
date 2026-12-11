@@ -1,12 +1,12 @@
-"""In-silico pathogenicity, splicing and conservation scores for `vcf table`.
+"""In-silico pathogenicity, splicing and conservation scores for `vcf export`.
 
 Each score is taken from the first of these sources that has it:
 
-1. The INFO field our own annotator writes: ``REVEL`` (`vcf revel`),
-   ``am_pathogenicity``/``am_class`` (`vcf alphamissense`),
-   ``CADD_RAW``/``CADD_PHRED`` (`vcf cadd`), ``SpliceAI`` (`vcf spliceai`,
-   and fastVEP's, which is the same format), ``PHYLOP`` (`vcf phylop`) and
-   ``GERP`` (`vcf gerp`).
+1. The INFO field our own annotator writes: ``REVEL`` (`annotate revel`),
+   ``am_pathogenicity``/``am_class`` (`annotate alphamissense`),
+   ``CADD_RAW``/``CADD_PHRED`` (`annotate cadd`), ``SpliceAI`` (`annotate spliceai`,
+   and fastVEP's, which is the same format), ``PHYLOP`` (`annotate phylop`) and
+   ``GERP`` (`annotate gerp`).
 2. fastVEP's own INFO fields (``FV_REVEL``, ``FV_ALPHAMISSENSE``,
    ``FV_PHYLOP``, ``FV_GERP``; ``FV_DBNSFP`` for SIFT and PolyPhen, after
    VEP's).
@@ -37,14 +37,14 @@ SCORE_COLUMNS: tuple[Column, ...] = (
     Column(
         "revel",
         REAL,
-        "REVEL missense pathogenicity score (0-1; INFO/REVEL from `vcf revel`, "
+        "REVEL missense pathogenicity score (0-1; INFO/REVEL from `annotate revel`, "
         "else fastVEP's FV_REVEL, VEP's REVEL or dbNSFP REVEL_score).",
     ),
     Column(
         "alphamissense_score",
         REAL,
         "AlphaMissense pathogenicity (0-1; INFO/am_pathogenicity from "
-        "`vcf alphamissense`, else fastVEP's FV_ALPHAMISSENSE, VEP's "
+        "`annotate alphamissense`, else fastVEP's FV_ALPHAMISSENSE, VEP's "
         "am_pathogenicity or dbNSFP AlphaMissense_score).",
     ),
     Column(
@@ -57,7 +57,7 @@ SCORE_COLUMNS: tuple[Column, ...] = (
     Column(
         "cadd_raw",
         REAL,
-        "CADD raw score (INFO/CADD_RAW from `vcf cadd`, else VEP's CADD_RAW "
+        "CADD raw score (INFO/CADD_RAW from `annotate cadd`, else VEP's CADD_RAW "
         "or dbNSFP CADD_raw).",
     ),
     Column(
@@ -71,18 +71,18 @@ SCORE_COLUMNS: tuple[Column, ...] = (
         REAL,
         "Highest SpliceAI delta score of this ALT (0-1; max of DS_AG, DS_AL, "
         "DS_DG and DS_DL, for the row's gene when scored; INFO/SpliceAI from "
-        "`vcf spliceai` or fastVEP, else VEP's SpliceAI_pred_DS_*).",
+        "`annotate spliceai` or fastVEP, else VEP's SpliceAI_pred_DS_*).",
     ),
     Column(
         "phylop",
         REAL,
-        "PhyloP conservation score (INFO/PHYLOP from `vcf phylop`, else "
+        "PhyloP conservation score (INFO/PHYLOP from `annotate phylop`, else "
         "fastVEP's FV_PHYLOP or dbNSFP phyloP100way_vertebrate).",
     ),
     Column(
         "gerp",
         REAL,
-        "GERP++ rejected-substitution score (INFO/GERP from `vcf gerp`, else "
+        "GERP++ rejected-substitution score (INFO/GERP from `annotate gerp`, else "
         "fastVEP's FV_GERP, VEP's Conservation or dbNSFP GERP++_RS).",
     ),
     Column(

@@ -11,11 +11,11 @@ from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_online_only_approvals import _offline
 from tests.test_vcf_annotations import _query, _sample, _tsv
 from wgsextract_cli.api import use_config
-from wgsextract_cli.api.vcf_specs.annotations import VcfChainAnnotateParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateChainParams
 from wgsextract_cli.commands._analyze_types import AnalyzeJob
 from wgsextract_cli.commands._analyze_workflows import run_cli_subcommand
+from wgsextract_cli.commands.annotate.chain import run_chain_annotate
 from wgsextract_cli.commands.benchmark.execution import _run_cli_step
-from wgsextract_cli.commands.vcf.chain import run_chain_annotate
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.benchmark_models import BenchmarkJob
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -108,12 +108,10 @@ def test_2581_server_chain_cadd_uses_only_admitted_online_only_approvals(
         assert ReferenceLibrary(fasta, input_path=sample).cadd_indel_file == str(indel)
     child_placeholder(snv if approved else indel, approved)
     outdir = tmp_path / "out"
-    params = VcfChainAnnotateParams(
+    params = AnnotateChainParams(
         input=Path(sample), outdir=outdir, ref=library, annotations="cadd"
     )
-    files = online_only_input_paths(
-        "vcf/chain-annotate", params, params.to_dict(), None
-    )
+    files = online_only_input_paths("annotate/chain", params, params.to_dict(), None)
     assert files == ((snv,) if approved else ())
     final = outdir / "chain_annotated.vcf.gz"
     with execution_context.bound(
@@ -144,8 +142,8 @@ def test_2581_analyze_child_requires_parent_approval_for_online_only_track(
     final = outdir / "chain_annotated.vcf.gz"
     job = AnalyzeJob(ref=str(library), threads=1)
     command = [
-        "vcf",
-        "chain-annotate",
+        "annotate",
+        "chain",
         "--input",
         sample,
         "--outdir",

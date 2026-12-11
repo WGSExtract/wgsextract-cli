@@ -11,12 +11,6 @@ from ..extract import (
     HirisPlexParams as HirisPlexParams,
 )
 from ..extract import (
-    MitoFastaParams as MitoFastaParams,
-)
-from ..extract import (
-    MitoVcfParams as MitoVcfParams,
-)
-from ..extract import (
     MtBamParams as MtBamParams,
 )
 from ..extract import (
@@ -24,9 +18,6 @@ from ..extract import (
 )
 from ..extract import (
     YdnaBamParams as YdnaBamParams,
-)
-from ..extract import (
-    YdnaVcfParams as YdnaVcfParams,
 )
 from ..extract import (
     YMtExtractParams as YMtExtractParams,

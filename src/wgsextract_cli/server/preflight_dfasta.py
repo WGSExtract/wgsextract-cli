@@ -20,7 +20,7 @@ from .preflight_analysis_data import Asset, check_analysis_data
 from .request_paths import PathGuard
 from .transport import Diagnostic
 
-_DFASTA_REFERENCE = frozenset({"raw/from-fasta", "lineage/y-private"})
+_DFASTA_REFERENCE = frozenset({"consensus/to-gvcf", "lineage/y-private"})
 
 
 def check_dfasta(
