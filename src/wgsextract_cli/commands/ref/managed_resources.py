@@ -11,6 +11,7 @@ from typing import Any
 from wgsextract_cli.core import (
     ancestry_reference,
     dbsnp,
+    liftover_chains,
     mini_genome,
     read_scope,
     ybrowse,
@@ -24,8 +25,6 @@ from wgsextract_cli.core.cytobands import cytoband_path
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.gene_map import GeneMap, gene_map_path
-from wgsextract_cli.core.microarray import raw_liftover_chains
-from wgsextract_cli.core.microarray import targets as microarray_targets
 from wgsextract_cli.core.microarray.targets import genome_wide_target_path
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.ref_library.assets import first_existing_file
@@ -360,12 +359,11 @@ def _verify_bootstrap_manifest(root: Path) -> None:
 
 
 def bootstrap_raw_verification_chains() -> Iterator[
-    tuple[microarray_targets.ChainSource, bool]
+    tuple[liftover_chains.ChainSource, bool]
 ]:
-    yield raw_liftover_chains.HG19_TO_CHM13_CHAIN, True
-    yield raw_liftover_chains.CHM13_TO_GRCH38_CHAIN, True
-    yield raw_liftover_chains.CHM13_TO_HG19_CHAIN, False
-    yield raw_liftover_chains.GRCH38_TO_CHM13_CHAIN, False
+    """Every chain reference bootstrap v1 ships, all required (#2609)."""
+    for chain in liftover_chains.CHAINS.values():
+        yield chain, True
 
 
 def _verify_bootstrap(library: str) -> None:
@@ -426,13 +424,6 @@ def _verify_bootstrap(library: str) -> None:
             if not path.is_file():
                 continue
         _verify_chain_digest(path, chain.sha256, chain.name)
-    forward = microarray_targets.HG19_TO_HG38_CHAIN
-    installed = microarray_targets.installed_chain_copy(forward, [library])
-    if installed is None:
-        raise WGSExtractError(
-            f"The reference library bootstrap is missing required file {forward.name}."
-        )
-    _verify_chain_digest(installed, forward.sha256, forward.name)
     _verify_bootstrap_manifest(root)
 
 

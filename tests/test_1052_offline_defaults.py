@@ -164,7 +164,8 @@ finally:
         timeout=90,
     )
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr
-    assert "hg18ToHg19.over.chain.gz" in run.stderr and "--download" in run.stderr
+    # #2609: the targets ship with the bootstrap; nothing offers a download.
+    assert "ref bootstrap" in run.stderr and "--download" not in run.stderr
     output = tmp_path / "WGSEv6"
     assert (output / "fake_mtDNA.bam").is_file()
     assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text(

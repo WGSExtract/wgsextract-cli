@@ -282,9 +282,10 @@ def test_2224_resource_download_carries_guarded_explicit_library_destination(
 
 
 @needs_htslib
-def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
-    tmp_path: Path,
-) -> None:
+def test_2224_aadr_prerequisites_only_gate_2m(tmp_path: Path) -> None:
+    """Shipped AADR panels need nothing downloaded on either build; AADR 2M
+    needs only its metadata. The GRCh38 projection chain ships with the
+    reference bootstrap and is never offered as a download (#2609)."""
     library = tmp_path / "reference"
     library.mkdir()
     get_config_path().write_text(
@@ -294,110 +295,28 @@ def test_2224_aadr_prerequisites_only_gate_2m_and_check_hg38_projection_chain(
     calls_38 = write_build_vcf(tmp_path / "calls38.vcf", "GRCh38")
     calls_37 = write_build_vcf(tmp_path / "calls37.vcf", "GRCh37")
 
-    with _serve(tmp_path, [tmp_path], network="off") as client:
-        # Shipped AADR panels run completely offline on GRCh37 (no 2M metadata, no chain).
-        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-            status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "microarray",
-                    "params": {"input": str(calls_37), "formats": fmt},
-                },
-            )
-            assert status == 200
-            assert not any(
-                d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-            ), (fmt, body)
-
-        # On GRCh38, shipped AADR panels still do NOT require 2M metadata,
-        # but DO require hg19ToHg38.over.chain.gz via a chain-only microarray download.
-        for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
-            status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "microarray",
-                    "params": {"input": str(calls_38), "formats": fmt},
-                },
-            )
-            assert status == 200 and not body["ready"], (fmt, body)
-            missing = next(
-                d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-            )
-            assert "hg19ToHg38.over.chain.gz" in missing["message"]
-            assert "AADR 2M" not in missing["message"]
-            assert missing["download"] == {
-                "kind": "analysis",
-                "id": "microarray",
-                "label": "Microarray liftOver chain",
-            }
-
-        # GRCh37 aadr_2m requires only AADR 2M metadata (no hg19ToHg38 chain).
+    def missing(calls: Path, fmt: str) -> list[dict]:
         status, body = client.request(
             "POST",
             "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_37), "formats": "aadr_2m"},
-            },
+            {"op": "microarray", "params": {"input": str(calls), "formats": fmt}},
         )
-        assert status == 200
-        missing = next(
-            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-        )
-        assert missing["download"]["id"] == "aadr"
-        assert "hg19ToHg38.over.chain.gz" not in missing["message"]
+        assert status == 200, body
+        return [d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"]
 
-        # Install 2M metadata: GRCh37 is satisfied, but GRCh38 still needs hg19ToHg38 chain.
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        for calls in (calls_37, calls_38):
+            for fmt in ("aadr_ho", "aadr_1240k", "aadr_1240k+ho"):
+                assert missing(calls, fmt) == [], (calls, fmt)
+            (needed,) = missing(calls, "aadr_2m")
+            assert needed["download"]["id"] == "aadr"
+            assert "chain" not in needed["message"]
+
         aadr_file = aadr_resources.aadr_2m_path(str(library))
         aadr_file.parent.mkdir(parents=True, exist_ok=True)
         aadr_file.write_text("rs1 1 0.0 100 A G\n", encoding="utf-8")
-
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_37), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200 and not any(
-            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-        )
-
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_38), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200
-        missing = next(
-            d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
-        )
-        assert "hg19ToHg38.over.chain.gz" in missing["message"]
-        assert missing["download"] == {
-            "kind": "resource",
-            "id": "aadr",
-            "label": "AADR 2M SNP metadata",
-        }
-
-        # Installing hg19ToHg38 chain satisfies GRCh38 aadr_2m completely.
-        (library / "hg19ToHg38.over.chain.gz").write_bytes(b"")
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "microarray",
-                "params": {"input": str(calls_38), "formats": "aadr_2m"},
-            },
-        )
-        assert status == 200 and not any(
-            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
-        )
+        for calls in (calls_37, calls_38):
+            assert missing(calls, "aadr_2m") == []
 
 
 @needs_htslib

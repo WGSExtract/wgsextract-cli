@@ -1,6 +1,6 @@
-"""Build the all-sites marker VCFs reference bootstrap v1 ships (#2609).
+"""Build the all-sites marker files reference bootstrap v1 ships (#2609).
 
-One sites-only VCF per source build the microarray generator calls on
+One sites file per source build the microarray generator calls on
 (GRCh37, GRCh38, CHM13 v2.0), in both chromosome spellings (``chr1``/``chrM``
 and ``1``/``MT``): the union of every chip template's markers, ID = marker ID.
 A template on the build keeps its own positions; one on another build is
@@ -10,8 +10,9 @@ CHM13 through GRCh37). A marker is kept only where a chain places it exactly
 once on a primary chromosome. MT keeps its position: every build here, and the
 templates, use the rCRS.
 
-REF is ``N`` (any base): the files give sites and IDs; the caller reads
-alleles from the input's own reference. Each file is bgzipped and indexed.
+Each file is in the microarray target format the CLI calls with (a version
+line, then ``#CHROM POS ID`` rows), bgzipped and tabix-indexed; the caller
+reads alleles from the input's own reference.
 """
 
 from __future__ import annotations
@@ -28,10 +29,14 @@ from pyliftover import LiftOver
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from wgsextract_cli.core.microarray.all_sites import all_sites_name  # noqa: E402
 from wgsextract_cli.core.microarray.formats import (  # noqa: E402
     get_template_format,
 )
 from wgsextract_cli.core.microarray.targets import _FORMATS  # noqa: E402
+from wgsextract_cli.core.microarray.targets import (  # noqa: E402
+    _VERSION_LINE as TARGET_VERSION_LINE,
+)
 
 FORMATS: tuple[str, ...] = tuple(_FORMATS)
 from wgsextract_cli.core.microarray.templates import (  # noqa: E402
@@ -39,11 +44,7 @@ from wgsextract_cli.core.microarray.templates import (  # noqa: E402
     template_rows,
 )
 
-VERSION = 1
 BUILDS = ("GRCh37", "GRCh38", "CHM13v2")
-# Native builds where the bootstrap's template differs from formats.py
-# (23andMe v2 is delivered on Build 36 from bootstrap v1; #2609).
-NATIVE_BUILD_OVERRIDES = {"23andMe_V2": "NCBI36"}
 _RCRS_LENGTH = 16_569
 _ORDER = [*(f"chr{n}" for n in range(1, 23)), "chrX", "chrY", "chrM"]
 _PRIMARY = set(_ORDER)
@@ -73,7 +74,7 @@ def chr_name(chrom: str) -> str | None:
 def native_build(name: str) -> str:
     fmt = get_template_format(name)
     native = fmt.get("build") if fmt else None
-    return NATIVE_BUILD_OVERRIDES.get(name) or native or "GRCh37"
+    return native or "GRCh37"
 
 
 def template_markers(
@@ -151,39 +152,35 @@ def all_sites(
     return markers, lost
 
 
-def vcf_text(markers: Mapping[Site, str], build: str, prefixed: bool) -> str:
+def tab_text(markers: Mapping[Site, str], prefixed: bool) -> str:
     def name(chrom: str) -> str:
         if prefixed:
             return chrom
         return "MT" if chrom == "chrM" else chrom[3:]
 
-    lines = [
-        "##fileformat=VCFv4.2",
-        f"##wgsextract_all_sites_version={VERSION}",
-        f"##reference={build}",
-        "##source=wgsextract scripts/build_all_sites.py",
-        *(f"##contig=<ID={name(c)}>" for c in _ORDER),
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
-    ]
+    lines = [TARGET_VERSION_LINE.rstrip("\n"), "#CHROM\tPOS\tID"]
     rank = {c: i for i, c in enumerate(_ORDER)}
     for (chrom, pos), rsid in sorted(
         markers.items(), key=lambda m: (rank[m[0][0]], m[0][1])
     ):
-        lines.append(f"{name(chrom)}\t{pos}\t{rsid}\tN\t.\t.\t.\t.")
+        lines.append(f"{name(chrom)}\t{pos}\t{rsid}")
     return "\n".join(lines) + "\n"
 
 
 def file_name(build: str, prefixed: bool) -> str:
-    return f"all_sites_{build}_{'chr' if prefixed else 'num'}.vcf.gz"
+    """The shipped file for ``build`` and naming style (core/microarray/all_sites.py)."""
+    return all_sites_name(build, prefixed)
 
 
-def write_vcf(text: str, out: Path) -> None:
+def write_tab(text: str, out: Path) -> None:
     """bgzip and tabix-index ``text`` to ``out`` (+ ``.tbi``)."""
     plain = out.with_suffix("")
     plain.write_text(text, encoding="utf-8", newline="\n")
     try:
         subprocess.run(["bgzip", "-f", str(plain)], check=True)
-        subprocess.run(["tabix", "-f", "-p", "vcf", str(out)], check=True)
+        subprocess.run(
+            ["tabix", "-f", "-s", "1", "-b", "2", "-e", "2", str(out)], check=True
+        )
     finally:
         plain.unlink(missing_ok=True)
 
@@ -201,7 +198,7 @@ def build(roots: Sequence[Path], chains: Path, output: Path) -> list[Path]:
         print(f"{target}: {len(markers)} sites; lost to lifting: {dict(lost)}")
         for prefixed in (True, False):
             out = output / file_name(target, prefixed)
-            write_vcf(vcf_text(markers, target, prefixed), out)
+            write_tab(tab_text(markers, prefixed), out)
             written += [out, out.with_name(out.name + ".tbi")]
     return written
 

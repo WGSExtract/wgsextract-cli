@@ -1010,7 +1010,7 @@ def test_2002_ybrowse_uses_download_lane_only_for_remote_install(tmp_path):
     source = tmp_path / "snapshot.vcf"
     source.touch()
     chain = ybrowse_grch37.library_chain(tmp_path)
-    chain.parent.mkdir()
+    chain.parent.mkdir(exist_ok=True)
     chain.write_bytes(b"synthetic chain placeholder")
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[chain])

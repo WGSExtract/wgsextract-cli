@@ -30,14 +30,11 @@ VCF input is normalized to the reference's chromosome names, checked against any
 declared contig signatures, and every observed REF is checked against the actual
 FASTA before projection.
 
-The complete installed marker-template union and the installed
-`hg18ToHg19.over.chain.gz` and `hg38ToHg19.over.chain.gz` are required: they
-place the NCBI36 (FTDNA_V1_Affy) and GRCh38 (FTDNA's Y files) templates'
-markers on GRCh37. Among same-named chains in the searched folders, the copy
-with UCSC's pinned SHA-256 is used; any other copy is used only when no pinned
-one is found, with a warning, and then the site-map union check can fail with
-"Installed templates differ". No tools, templates or chains are
-installed by this path. Custom `--ref-vcf-tab` and `--ploidy-file` overrides are
+Marker IDs for the site map's GRCh37 sites come from reference bootstrap v1's
+GRCh37 all-sites target (`microarray/all_sites/All_SNPs_GRCh37_chr.tab.gz`)
+and the AADR 1240K panel; no chain is read to name them. A map site neither
+names is left out of the run. No tools, templates or chains are installed by
+this path. Custom `--ref-vcf-tab` and `--ploidy-file` overrides are
 not supported for CHM13.
 
 ## Calls and diagnostics
@@ -194,16 +191,15 @@ map is rebuilt with it.
 
 ### Derived caches
 
-Runs reuse decoded site-map columns, the validated marker-ID union, and indexed
-native targets under `microarray/chm13/` in the configured reference library.
+Runs reuse decoded site-map columns under `microarray/chm13/` in the
+configured reference library; marker IDs and native targets are read or
+written per run.
 The packaged assets are never modified: their SHA256 checks still run before
 using cached columns. Derived files have checksums and are published under
 builder locks; missing, truncated, or corrupt files are rebuilt.
 
-Keys include the catalogue manifest/reference profile, builder version, and
-template/chain/AADR file paths, sizes, and modification times. Target keys also
-include chromosome aliases and the selected native regions. Changing these
-inputs invalidates the corresponding cache. These files are disposable; delete
+Keys include the catalogue manifest/reference profile and builder version.
+Changing these inputs invalidates the cache. These files are disposable; delete
 `microarray/chm13/` to reclaim them or force a rebuild. Without a configured
 reference library, setup remains uncached. An explicit `--ref` FASTA never
 chooses the cache location. Unwritable caches also fall back to uncached setup

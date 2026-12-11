@@ -20,8 +20,7 @@ Bootstrap v1 (#2609) is a major, incompatible release derived from v0.4.0
 with ``--v1 CACHE_DIR``: it drops the UCSC chain, ships Ensembl and T2T chains
 (``scripts/bootstrap_chains.py``; upstream files are fetched into CACHE_DIR
 and checked against their pins), adds every template on its native build (the
-bootstrap-only ``scripts/bootstrap_v1_templates/`` first, then the packaged
-templates, which replace older copies), all-sites VCFs for GRCh37, GRCh38
+packaged templates, which replace older copies), all-sites target lists for GRCh37, GRCh38
 and CHM13 v2.0 in both chromosome spellings (``scripts/build_all_sites.py``)
 and ``reference/bootstrap_manifest.json``:
 
@@ -56,7 +55,6 @@ VERSION = "0.4.0"
 # Bootstrap v1 derives from the published v0.4.0 archive.
 V1_VERSION = "1.0.0"
 V1_SOURCE_SHA256 = "32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c"
-V1_TEMPLATES = Path(__file__).resolve().parent / "bootstrap_v1_templates"
 V1_DROPPED = frozenset(
     {"reference/hg38ToHg19.over.chain.gz", "reference/hg38ToHg19.over.chain.gz.gzi"}
 )
@@ -70,10 +68,11 @@ ALL_VARIANTS_LINES = re.compile(
     r"\s+and naming style\n"
 )
 ALL_SITES_NOTE = """\
--- all_sites/: since reference bootstrap v{version}, one sites-only VCF of
-     every template's markers for each source build the microarray
-     generator calls on (GRCh37, GRCh38, CHM13 v2.0) and naming style
-     (chrN: *_chr.vcf.gz, N: *_num.vcf.gz). Templates are on their native
+-- all_sites/: since reference bootstrap v{version}, one tabix-indexed
+     target list (CHROM, POS, ID) of every template's markers for each
+     source build the microarray generator calls on (GRCh37, GRCh38,
+     CHM13 v2.0) and naming style (chrN: All_SNPs_<build>_chr.tab.gz,
+     N: All_SNPs_<build>_num.tab.gz). Templates are on their native
      builds: FTDNA v1 (Affymetrix) and 23andMe v2 on Build 36, FTDNA Y files
      and SelfDecode on GRCh38, all others on GRCh37.
 """
@@ -185,7 +184,7 @@ def _update_readme(
 
 
 class V1Inputs:
-    """What bootstrap v1 adds: shipped chains, templates and all-sites VCFs,
+    """What bootstrap v1 adds: shipped chains, templates and all-sites targets,
     staged as ``(archive_name, local_path)`` pairs."""
 
     def __init__(self, chain_cache: Path, staging: Path, base_templates: Path):
@@ -198,8 +197,7 @@ class V1Inputs:
             shipped = chains_dir / chain.shipped_as
             shipped.write_bytes(bootstrap_chains.shipped_chain(chain, upstream))
             self.files.append((f"reference/{chain.shipped_as}", shipped))
-        roots = [V1_TEMPLATES, DEFAULT_TEMPLATES, base_templates]
-        self.files += _collect_template_files(V1_TEMPLATES)
+        roots = [DEFAULT_TEMPLATES, base_templates]
         sites_dir = staging / "all_sites"
         for path in build_all_sites.build(roots, chains_dir, sites_dir):
             self.files.append((str(ALL_SITES_ARCHIVE_ROOT / path.name), path))
@@ -236,8 +234,7 @@ def build(
                 ]
                 old.extractall(base, members=members, filter="data")
             v1 = V1Inputs(chain_cache, staging, base / TEMPLATES_ARCHIVE_ROOT)
-            # Bootstrap-only overrides win over the packaged templates.
-            additions = list({**dict(additions), **dict(v1.files)}.items())
+            additions = [*additions, *v1.files]
         try:
             removed, added = _copy(source, partial, version, additions, v1)
         except BaseException:

@@ -21,7 +21,6 @@ from wgsextract_cli.core.microarray.raw_liftover_chains import (
     BUILD_NAMES,
     BUILD_TAGS,
     BUILDS,
-    LiftStep,
     TargetStatus,
     all_target_statuses,
     chain_directories,
@@ -36,17 +35,16 @@ from wgsextract_cli.core.microarray.raw_parse import (
     parse_raw_file,
     raw_stem,
 )
-from wgsextract_cli.core.microarray.targets import download_chain, installed_chain_copy
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.results import current_result, human_output
-from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
 def liftover_library(params: MicroarrayLiftoverParams) -> tuple[str, list[str]]:
-    """The reference library chains are downloaded into (--ref when it names a
-    folder, else the configured library), and the folders searched for them:
-    --ref (or its FASTA's folder) first, then the configured library."""
+    """The reference library (--ref when it names a folder, else the configured
+    library), and the folders searched for its bootstrap chains: --ref (or its
+    FASTA's folder) first, then the configured library."""
     configured = resolve_reference_library()
     reflib = configured
     search: list[str] = []
@@ -90,12 +88,12 @@ def resolve_source_build(
 _source_build = resolve_source_build
 
 
-def _target_values(statuses: list[TargetStatus], download: bool) -> dict[str, str]:
+def _target_values(statuses: list[TargetStatus]) -> dict[str, str]:
     """GUI values: liftover.<build>Available ("true"/"false") and <build>State."""
     values: dict[str, str] = {}
     for status in statuses:
         tag = BUILD_TAGS[status.target]
-        usable = status.state == "ready" or (status.state == "download" and download)
+        usable = status.state == "ready"
         values[f"liftover.{tag}Available"] = "true" if usable else "false"
         values[f"liftover.{tag}State"] = status.state
     return values
@@ -111,8 +109,7 @@ def _list_targets(params: MicroarrayLiftoverParams) -> None:
         source, source_from, _ = _source_build(params, input_path)
     _reflib, directories = _library(params)
     statuses = all_target_statuses(source, directories)
-    download = params.download is True
-    values = _target_values(statuses, download)
+    values = _target_values(statuses)
     if source:
         values["liftover.sourceBuild"] = BUILD_TAGS[source]
     result.set_details(
@@ -133,29 +130,10 @@ def _list_targets(params: MicroarrayLiftoverParams) -> None:
             "ready": "available",
             "same": "the input is already on this build",
             "unavailable": "no liftOver chain leads here",
-            "download": "needs --download: "
+            "missing": "needs 'wgsextract ref bootstrap': "
             + ", ".join(c.name for c in status.missing),
         }[status.state]
         human_output(f"  {BUILD_NAMES[status.target]:<20} {note}")
-
-
-def _install_missing(
-    status: TargetStatus, reflib: str, directories: list[str]
-) -> TargetStatus:
-    steps: list[LiftStep] = []
-    for step in status.steps:
-        if step.path is None:
-            Path(reflib).mkdir(parents=True, exist_ok=True)
-            dest = str(Path(reflib, step.chain.name))
-            if not download_chain(step.chain, dest):
-                raise WGSExtractError(
-                    f"Could not download {step.chain.name} "
-                    f"(tried {', '.join(step.chain.urls)})."
-                )
-            found = installed_chain_copy(step.chain, [reflib, *directories])
-            step = LiftStep(step.source, step.target, step.chain, str(found or dest))
-        steps.append(step)
-    return TargetStatus(status.target, "ready", tuple(steps))
 
 
 def _output_path(folder: Path, input_path: Path, target: str) -> Path:
@@ -183,14 +161,12 @@ def run_microarray_liftover(params: MicroarrayLiftoverParams) -> None:
             f"{input_path.name} is already on {BUILD_NAMES[target]} ({source_from}); "
             "pass --source-build if that is wrong."
         )
-    reflib, directories = _library(params)
+    _reflib, directories = _library(params)
     status = target_status(source, target, directories)
     if status.state == "unavailable":
         raise UsageError(unavailable_message(source, target))
-    if status.state == "download":
-        if params.download is not True:
-            raise UsageError(missing_chains_message(status, source))
-        status = _install_missing(status, reflib, directories)
+    if status.state == "missing":
+        raise UsageError(missing_chains_message(status, source))
 
     folder = params.output_folder().expanduser().absolute()
     output = _output_path(folder, input_path, target)

@@ -77,6 +77,7 @@ from wgsextract_cli.core.ref_library.layout import (
     downloads_dir,
 )
 from wgsextract_cli.core.utils import (
+    UsageError,
     WGSExtractError,
     popen,
     run_command,
@@ -676,6 +677,30 @@ def bootstrap_has_support_assets(reflib_dir: str) -> bool:
     if any(root.glob(BOOTSTRAP_MARKER_PREFIX + "*")):
         return True
     return all((root / name).is_file() for name in _LEGACY_BOOTSTRAP_SENTINELS)
+
+
+def require_bootstrap_major(reflib_dir: str | None, purpose: str) -> None:
+    """Refuse ``purpose`` unless ``reflib_dir`` has a bootstrap of this release's
+    major version: a different major is incompatible (#2609)."""
+    from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR
+
+    installed = (
+        bootstrap_installed_version(reflib_dir)
+        if reflib_dir
+        and read_scope.may_follow(reflib_dir)
+        and Path(reflib_dir).is_dir()
+        else None
+    )
+    if installed and int(installed.split(".", 1)[0]) == BOOTSTRAP_MAJOR:
+        return
+    found = f"bootstrap v{installed}" if installed else "no reference bootstrap"
+    raise UsageError(
+        f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. The reference "
+        f"library {reflib_dir} has {found}. Run 'wgsextract ref bootstrap' (Reference page) to update it."
+        if reflib_dir
+        else f"{purpose} needs reference bootstrap v{BOOTSTRAP_MAJOR}. No reference "
+        "library is set; run 'wgsextract ref bootstrap' (Reference page)."
+    )
 
 
 def bootstrap_installed_version(reflib_dir: str) -> str | None:

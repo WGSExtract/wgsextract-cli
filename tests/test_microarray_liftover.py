@@ -101,7 +101,7 @@ _23ANDME = (
 
 def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path, lift):
     lib = tmp_path / "lib"
-    _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
+    _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
@@ -145,7 +145,7 @@ def test_liftover_keeps_23andme_layout_and_drops_unplaceable_markers(tmp_path, l
 
 def test_liftover_keeps_quoted_csv_layout_and_crlf(tmp_path, lift):
     lib = tmp_path / "lib"
-    _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
+    _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "kit.csv"
     raw.write_bytes(
         b'RSID,CHROMOSOME,POSITION,RESULT\r\n"rs1","1","1501","AG"\r\n'
@@ -170,7 +170,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
     # chain would bring it back to chr1 (review of #1866).
     _write_chain(
         lib,
-        "hg18ToHg19.over.chain.gz",
+        "NCBI36_to_GRCh37.chain.gz",
         _chain(
             ("chr1", 0, "chr1", "-", 996000, 1000),
             ("chr1", 2000, "chr2", "+", 5000, 100),
@@ -178,7 +178,7 @@ def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
     )
     _write_chain(
         lib,
-        "hg19ToHg38.over.chain.gz",
+        "GRCh37_to_GRCh38.chain.gz",
         _chain(
             ("chr1", 3000, "chr1", "-", 100000, 1000),
             ("chr2", 5000, "chr1", "+", 60000, 100),
@@ -193,8 +193,8 @@ def test_liftover_two_chain_route_and_source_override(tmp_path, lift):
 
     assert result.status == "ok", result.error
     assert result.details["chains"] == [
-        "hg18ToHg19.over.chain.gz",
-        "hg19ToHg38.over.chain.gz",
+        "NCBI36_to_GRCh37.chain.gz",
+        "GRCh37_to_GRCh38.chain.gz",
     ]
     assert result.metrics["complemented_markers"] == 0
     out = tmp_path / "WGSEv6" / "old_GRCh38.txt"
@@ -210,7 +210,7 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
     # 23andMe V2 did rs1799883: AG reported, CT forward) is corrected before
     # the chain's own inversion, as raw merge and raw compare correct it.
     lib = tmp_path / "lib"
-    _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
+    _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
     raw.write_text(
         "rsA\t1\t1501\tAA\n"  # reported reverse, region kept: AA -> TT
@@ -229,7 +229,7 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
             "hg19",
             "hg38",
             targets.HG19_TO_HG38_CHAIN,
-            str(lib / "hg19ToHg38.over.chain.gz"),
+            str(lib / "GRCh37_to_GRCh38.chain.gz"),
         )
     ]
     out = tmp_path / "out.txt"
@@ -252,7 +252,7 @@ def test_liftover_puts_known_reverse_strand_calls_on_the_plus_strand(tmp_path):
     ("target", "source_build", "message"),
     [
         ("37", None, "already on Build 37"),
-        ("36", None, "hg19ToHg18.over.chain.gz"),
+        ("36", None, "GRCh37_to_NCBI36.chain.gz"),
         ("t2t", None, "hg19-chm13v2.chain"),
         ("38", "hg002", "not a supported build"),
     ],
@@ -270,38 +270,29 @@ def test_liftover_refusals(tmp_path, target, source_build, message, lift):
     assert not (tmp_path / "WGSEv6").exists()
 
 
-def test_liftover_downloads_missing_chain_only_with_download(
-    tmp_path, monkeypatch, lift
-):
+def test_2609_liftover_never_downloads_a_missing_chain(tmp_path, monkeypatch, lift):
+    """#2609: chains ship with the reference bootstrap; a missing one is
+    refused with the bootstrap hint and nothing is fetched."""
+    from wgsextract_cli.core.ref_library import downloads
+
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
     lib = tmp_path / "lib"
     lib.mkdir()
-    fetched: list[str] = []
+    monkeypatch.setattr(
+        downloads, "download_file", lambda *_a, **_k: pytest.fail("must not download")
+    )
 
-    def fake_download(url: str, dest: str, expected_sha256: str | None = None) -> bool:
-        fetched.append(url)
-        Path(dest).write_bytes(gzip.compress(_HG19_TO_HG38.encode()))
-        return True
-
-    # contract: the network is the boundary; the fixture chain stands in for UCSC's.
-    monkeypatch.setattr(targets, "download_file", fake_download)
-
-    refused = lift(input=raw, target="38", ref=lib, download=False)
+    refused = lift(input=raw, target="38", ref=lib)
     assert refused.status == "failed"
-    assert "hg19ToHg38.over.chain.gz" in refused.error.message
-    assert "--download" in refused.error.message
-    assert fetched == []
-
-    result = lift(input=raw, target="38", ref=lib, download=True)
-    assert result.status == "ok", result.error
-    assert fetched == [targets.HG19_TO_HG38_CHAIN.urls[0]]
-    assert result.metrics["lifted_markers"] == 5
+    assert "GRCh37_to_GRCh38.chain.gz" in refused.error.message
+    assert "wgsextract ref bootstrap" in refused.error.message
+    assert "--download" not in refused.error.message
 
 
 def test_liftover_targets_values_for_the_gui(tmp_path, lift):
     lib = tmp_path / "lib"
-    _write_chain(lib, "hg19ToHg38.over.chain.gz", _HG19_TO_HG38)
+    _write_chain(lib, "GRCh37_to_GRCh38.chain.gz", _HG19_TO_HG38)
     raw = tmp_path / "genome.txt"
     raw.write_bytes(_23ANDME.encode())
 
@@ -312,6 +303,6 @@ def test_liftover_targets_values_for_the_gui(tmp_path, lift):
     assert values["liftover.sourceBuild"] == "GRCh37"
     assert values["liftover.GRCh38Available"] == "true"
     assert values["liftover.GRCh37State"] == "same"
-    assert values["liftover.NCBI36State"] == "download"
-    assert values["liftover.CHM13v2State"] == "download"
+    assert values["liftover.NCBI36State"] == "missing"
+    assert values["liftover.CHM13v2State"] == "missing"
     assert values["liftover.CHM13v2Available"] == "false"

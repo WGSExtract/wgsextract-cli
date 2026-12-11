@@ -1,5 +1,5 @@
 """Reference bootstrap v1 inputs: Ensembl/T2T chains, native-build templates and
-all-sites VCFs (#2609)."""
+all-sites targets (#2609)."""
 
 import gzip
 import hashlib
@@ -112,18 +112,19 @@ def test_2609_all_sites_keep_native_lift_others_and_keep_rcrs_mito() -> None:
     assert lost == Counter({"23andMe_V2": 1})
 
 
-def test_2609_all_sites_vcf_in_both_naming_styles() -> None:
+def test_2609_all_sites_targets_in_both_naming_styles() -> None:
+    from wgsextract_cli.core.microarray.targets import _VERSION_LINE
+
     markers = {("chrM", 73): "i5", ("chr10", 5): "rs2", ("chr2", 9): "rs1"}
-    chr_text = build_all_sites.vcf_text(markers, "GRCh38", prefixed=True)
-    num_text = build_all_sites.vcf_text(markers, "GRCh38", prefixed=False)
+    chr_text = build_all_sites.tab_text(markers, prefixed=True)
+    num_text = build_all_sites.tab_text(markers, prefixed=False)
+    # The runtime's target format: its version line, then CHROM POS ID rows.
+    assert chr_text.startswith(_VERSION_LINE + "#CHROM\tPOS\tID\n")
     body = [line for line in chr_text.splitlines() if not line.startswith("#")]
-    assert body == [
-        "chr2\t9\trs1\tN\t.\t.\t.\t.",
-        "chr10\t5\trs2\tN\t.\t.\t.\t.",
-        "chrM\t73\ti5\tN\t.\t.\t.\t.",
-    ]
-    assert "\nMT\t73\ti5\tN" in num_text and "\n2\t9\trs1\tN" in num_text
-    assert "##reference=GRCh38" in chr_text
+    assert body == ["chr2\t9\trs1", "chr10\t5\trs2", "chrM\t73\ti5"]
+    assert "\nMT\t73\ti5\n" in num_text and "\n2\t9\trs1\n" in num_text
+    assert build_all_sites.file_name("GRCh38", True) == "All_SNPs_GRCh38_chr.tab.gz"
+    assert build_all_sites.file_name("CHM13v2", False) == "All_SNPs_CHM13v2_num.tab.gz"
 
 
 class _Lifter:
@@ -189,11 +190,11 @@ def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
     )
     new_body = tmp_path / "SelfDecode_V1.txt.gz"
     new_body.write_bytes(b"grch38")
-    sites = tmp_path / "all_sites_GRCh37_chr.vcf.gz"
-    sites.write_bytes(b"vcf")
+    sites = tmp_path / "All_SNPs_GRCh37_chr.tab.gz"
+    sites.write_bytes(b"tab")
     additions = [
         ("reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz", new_body),
-        ("reference/microarray/all_sites/all_sites_GRCh37_chr.vcf.gz", sites),
+        ("reference/microarray/all_sites/All_SNPs_GRCh37_chr.tab.gz", sites),
     ]
     v1 = SimpleNamespace(native_builds={"SelfDecode_V1": "GRCh38"})
     out = tmp_path / "out.tar.gz"
@@ -241,3 +242,47 @@ def test_2609_v1_readme_without_a_chain_section_is_refused() -> None:
             has_templates=False,
             v1=True,
         )
+
+
+def test_2609_microarray_requires_bootstrap_major_v1(tmp_path: Path) -> None:
+    import pytest
+
+    from wgsextract_cli.core.constants import BOOTSTRAP_MAJOR, BOOTSTRAP_VERSION
+    from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
+    from wgsextract_cli.core.utils import UsageError
+
+    assert BOOTSTRAP_MAJOR == 1
+    with pytest.raises(UsageError, match="has no reference bootstrap"):
+        require_bootstrap_major(str(tmp_path), "Microarray generation")
+    (tmp_path / ".bootstrap-0.4.0").write_text("ok\n", encoding="utf-8")
+    with pytest.raises(UsageError, match=r"needs reference bootstrap v1.*0\.4\.0"):
+        require_bootstrap_major(str(tmp_path), "Microarray generation")
+    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    require_bootstrap_major(str(tmp_path), "Microarray generation")
+
+
+def test_2609_all_sites_target_follows_build_and_naming(tmp_path: Path) -> None:
+    import pytest
+
+    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+    from wgsextract_cli.core.microarray.all_sites import all_sites_target
+    from wgsextract_cli.core.utils import UsageError
+
+    (tmp_path / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    folder = tmp_path / "microarray" / "all_sites"
+    folder.mkdir(parents=True)
+    for name in ("All_SNPs_GRCh37_num.tab.gz", "All_SNPs_CHM13v2_chr.tab.gz"):
+        (folder / name).write_bytes(b"")
+    fasta = tmp_path / "hs37d5.fa"
+    Path(f"{fasta}.fai").write_text("1\t249250621\t3\t60\t61\n", encoding="utf-8")
+
+    assert all_sites_target(str(tmp_path), "GRCh37", str(fasta)) == str(
+        folder / "All_SNPs_GRCh37_num.tab.gz"
+    )
+    assert all_sites_target(str(tmp_path), "T2T-CHM13v2.0", None).endswith(
+        "All_SNPs_CHM13v2_chr.tab.gz"
+    )
+    with pytest.raises(UsageError, match="All_SNPs_GRCh38_chr.tab.gz.*ref bootstrap"):
+        all_sites_target(str(tmp_path), "hg38", None)
+    with pytest.raises(UsageError, match="Realign"):
+        all_sites_target(str(tmp_path), "NCBI36", None)

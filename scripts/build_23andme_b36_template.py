@@ -21,7 +21,7 @@ chain against 23andMe's own Build 36 coordinates.
 
     python scripts/build_23andme_b36_template.py \\
         --opensnp D:/opensnp_datadump --chain out/chains/GRCh37_to_NCBI36.chain.gz \\
-        --header-from sample_b36.txt   # writes scripts/bootstrap_v1_templates/
+        --header-from sample_b36.txt   --body GRCh37_V2.txt.gz
 """
 
 from __future__ import annotations
@@ -38,9 +38,7 @@ from pyliftover import LiftOver
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "src/wgsextract_cli/assets/microarray/raw_file_templates"
-BODY = TEMPLATES / "body/23andMe_V2.txt.gz"
-# Bootstrap-only template overrides; the CLI-packaged GRCh37 copy is unchanged.
-OUTPUT = ROOT / "scripts/bootstrap_v1_templates"
+OUTPUT = TEMPLATES
 _BUILD = re.compile(r"build (\d+)", re.IGNORECASE)
 _ORDER = {**{str(n): n for n in range(1, 23)}, "X": 23, "Y": 24, "MT": 25}
 
@@ -165,7 +163,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--chain", type=Path, required=True)
     parser.add_argument("--header-from", type=Path, required=True)
     parser.add_argument("--min-files", type=int, default=5)
-    parser.add_argument("--body", type=Path, default=BODY, help="GRCh37 v2 body")
+    parser.add_argument(
+        "--body", type=Path, required=True, help="the GRCh37 v2 body (bootstrap v0.4.0)"
+    )
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     args = parser.parse_args(argv)
 

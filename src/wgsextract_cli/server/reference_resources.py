@@ -101,30 +101,16 @@ def resource_download_files(params: Params) -> list[tuple[str, Path]]:
                 cytoband_path(params.library(), params.build),
             )
         ]
-    if (isinstance(params, RefAadrParams) and not params.delete) or (
-        isinstance(params, RefMicroarrayTargetsParams)
-        and params.download
-        and not params.delete
-    ):
+    if isinstance(params, RefAadrParams) and not params.delete:
         from wgsextract_cli.core.aadr_resources import AADR_2M_URL, aadr_2m_path
-        from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
 
-        root = params.library()
-        chain = HG19_TO_HG38_CHAIN
-        files = [(url, root / chain.name) for url in chain.urls]
-        if isinstance(params, RefAadrParams):
-            files.append((AADR_2M_URL, aadr_2m_path(str(root))))
-        return files
+        # The GRCh37_to_GRCh38 chain ships with the bootstrap.
+        return [(AADR_2M_URL, aadr_2m_path(str(params.library())))]
     if isinstance(params, RefBootstrapParams):
         from wgsextract_cli.core.constants import BOOTSTRAP_FILENAME, BOOTSTRAP_URL
-        from wgsextract_cli.core.microarray.targets import HG19_TO_HG38_CHAIN
 
         root = params.library()
-        chain = HG19_TO_HG38_CHAIN
-        return [
-            (BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME),
-            *((url, root / chain.name) for url in chain.urls),
-        ]
+        return [(BOOTSTRAP_URL, root / BOOTSTRAP_FILENAME)]
     if isinstance(params, RefAncestryParams) and not params.delete:
         from wgsextract_cli.core import ancestry_reference
 

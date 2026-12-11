@@ -3531,7 +3531,7 @@
     },
     {
       "id": "bootstrap-current",
-      "upstream_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v0.4.0/wgsextract-reference-bootstrap-0.4.0.tar.gz",
+      "upstream_url": "https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v1.0.0/wgsextract-reference-bootstrap-1.0.0.tar.gz",
       "version": "existing reference-bootstrap release",
       "redistributable": false,
       "licence": "mixed source rights; existing release only",
@@ -3542,7 +3542,7 @@
       "size": null,
       "sha256": null,
       "parts": [],
-      "upstream_size_at_audit": 193219540
+      "upstream_size_at_audit": 315752973
     },
     {
       "id": "benchmark-mini",
@@ -3816,7 +3816,7 @@
       "licence": "Ensembl data: no restrictions on access or use",
       "licence_url": "https://www.ensembl.org/info/about/legal/disclaimer.html",
       "attribution": "Ensembl; https://www.ensembl.org",
-      "reason": "Ensembl places no restrictions on its data, but by owner decision on #1186 it stays upstream only: ref ybrowse --grch37 fetches the pinned upstream file only with --download, and it is not published as a mirror.",
+      "reason": "Ensembl places no restrictions on its data. Since #2609 reference bootstrap v1 ships it (contigs renamed chrN) with the other Ensembl and T2T chains; it is not published as a separate mirror.",
       "retrieved_at": "2026-11-22T21:30:58+00:00",
       "size": 730394,
       "sha256": "6bee5bfdd6defc0fb2bd388ef51819c32bbfae1d3e7a3345aa5ebbdc3dd492b1",
