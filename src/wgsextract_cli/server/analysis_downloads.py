@@ -181,10 +181,12 @@ def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
         target_root as microarray_target_root,
     )
     from wgsextract_cli.core.microarray.aadr import aadr_panel
+    from wgsextract_cli.core.microarray.formats import resolve_format_key
     from wgsextract_cli.core.microarray.targets import (
         HG18_TO_HG19_CHAIN,
         HG19_TO_HG38_CHAIN,
         HG38_TO_HG19_CHAIN,
+        template_chain_requirement,
     )
     from wgsextract_cli.core.ref_library.assets import resolve_reference_library
     from wgsextract_cli.core.ref_library.resolver import library_roots
@@ -192,17 +194,25 @@ def _microarray_files(params: MicroarrayParams) -> list[tuple[str, Path]]:
     params = with_config_defaults(params)
     keys = [key.strip() for key in params.formats.split(",") if key.strip()]
     aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
-    legacy_requested = any(aadr_panel(key) is None for key in keys)
+    legacy_keys = [key for key in keys if aadr_panel(key) is None]
     files: list[tuple[str, Path]] = []
-    if legacy_requested:
+    if legacy_keys:
         roots = library_roots(params.ref)
         root = Path(resolve_reference_library(roots.root))
         target = Path(resolve_reference_library(microarray_target_root(roots)))
         files.extend(
             (url, root / HG38_TO_HG19_CHAIN.name) for url in HG38_TO_HG19_CHAIN.urls
         )
-        for chain in (HG19_TO_HG38_CHAIN, HG18_TO_HG19_CHAIN):
-            files.extend((url, target / chain.name) for url in chain.urls)
+        chain = HG19_TO_HG38_CHAIN
+        files.extend((url, target / chain.name) for url in chain.urls)
+        if any(
+            (name := resolve_format_key(key))
+            and (requirement := template_chain_requirement(name))
+            and requirement[1] == HG18_TO_HG19_CHAIN
+            for key in legacy_keys
+        ):
+            chain = HG18_TO_HG19_CHAIN
+            files.extend((url, root / chain.name) for url in chain.urls)
     if aadr_panels and "2m" not in aadr_panels and params.input is not None:
         outdir = Path(params.outdir or params.input.parent)
         files.extend(

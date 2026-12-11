@@ -4,7 +4,7 @@ import functools
 import logging
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from pyliftover import LiftOver
@@ -27,11 +27,7 @@ from wgsextract_cli.core.microarray.formats import (
 from wgsextract_cli.core.microarray.identity import identity_policy
 from wgsextract_cli.core.microarray.indels import IndelCalls
 from wgsextract_cli.core.microarray.quirks import quirks_mode
-from wgsextract_cli.core.microarray.targets import (
-    chain_to_grch37,
-    installed_lifted_chain,
-    lifted_chain,
-)
+from wgsextract_cli.core.microarray.targets import chain_to_grch37
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
     _resolve_templates_roots,
@@ -131,6 +127,7 @@ def _convert_microarray_outputs(
     indel_calls: IndelCalls | None = None,
     legacy_combined_kit_txt: str | None = None,
     formats: list[str] | None = None,
+    template_chains: Mapping[str, str] | None = None,
     resolve_template_roots: Callable[
         [str, ReferenceLibrary], list[str]
     ] = _template_search_roots,
@@ -237,25 +234,16 @@ def _convert_microarray_outputs(
         suffix = fmt_info["suffix"] if fmt_info else ".txt"
         output_file = str(Path(outdir, f"{base_name}_{real_fmt}{suffix}"))
         try:
+            lift_chain = template_chains.get(real_fmt) if template_chains else None
             if real_fmt == COMBINED_V3_FORMAT:
-                hg18_chain = (
-                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
-                    if lib.root
-                    else installed_lifted_chain(None, "NCBI36", lib.resource_roots)
-                )
                 tallies[real_fmt] = convert_to_combined_v3(
                     final_txt,
                     output_file,
                     template_search_roots,
-                    hg18_chain,
+                    lift_chain,
                     identity=identity,
                 )
             else:
-                lift_chain = (
-                    lifted_chain(lib.root, fmt_info["build"], lib.resource_roots)
-                    if fmt_info and fmt_info.get("build") and lib.root
-                    else None
-                )
                 format_converter = (
                     functools.partial(converter, indel_calls=indel_calls[real_fmt])
                     if indel_calls is not None and real_fmt in indel_calls

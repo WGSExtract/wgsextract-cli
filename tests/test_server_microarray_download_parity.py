@@ -433,7 +433,7 @@ def test_2224_microarray_external_fasta_sibling_templates_discloses_target_root(
     templates_body = external / "microarray" / "raw_file_templates" / "body"
     library.mkdir()
     templates_body.mkdir(parents=True)
-    # Minimal NCBI36 template body triggers HG18_TO_HG19_CHAIN in target build.
+    # An unrequested NCBI36 template must not add HG18_TO_HG19_CHAIN to the plan.
     with gzip.open(
         templates_body / "FTDNA_V1_Affy.csv.gz", "wt", encoding="utf-8"
     ) as stream:
@@ -461,6 +461,7 @@ def test_2224_microarray_external_fasta_sibling_templates_discloses_target_root(
             },
         )
         assert status == 200 and plan["kind"] == "public-download", plan
+        assert HG18_TO_HG19_CHAIN.name not in plan["files"]
 
     # Verify runner's _target_root and build_genome_wide_target write destinations match plan["folders"].
     lib = ReferenceLibrary(str(ext_fasta), None, input_path=str(calls38))
@@ -487,13 +488,14 @@ def test_2224_microarray_external_fasta_sibling_templates_discloses_target_root(
             "hg38",
             microarray_outputs._template_search_roots(str(ext_fasta), lib),
             lib.resource_roots,
+            download_affy_chain=False,
         )
-    assert written and written[0].name == HG18_TO_HG19_CHAIN.name
+    assert written and written[0].name == HG19_TO_HG38_CHAIN.name
     assert str(written[0].parent) in plan["folders"]
 
 
 @needs_htslib
-def test_2224_microarray_preflight_uses_shared_template_search_roots(
+def test_2609_microarray_preflight_only_requires_affy_chain_if_requested(
     tmp_path: Path,
 ) -> None:
     configured_lib = tmp_path / "configured-lib"
@@ -526,11 +528,32 @@ def test_2224_microarray_preflight_uses_shared_template_search_roots(
                 },
             },
         )
+        assert status == 200, body
+        assert not any(
+            d["code"] == "analysis_data_missing" for d in body["diagnostics"]
+        )
+
+        params = {
+            "input": str(calls37),
+            "ref": str(other_lib),
+            "formats": "23andme_v5,all,ftdna_v1",
+        }
+        status, body = client.request(
+            "POST", "/estimate", {"op": "microarray", "params": params}
+        )
         assert status == 200 and not body["ready"], body
         missing = next(
             d for d in body["diagnostics"] if d["code"] == "analysis_data_missing"
         )
         assert HG18_TO_HG19_CHAIN.name in missing["message"]
+        assert "FTDNA_V1_Affy" in missing["message"]
+
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "analysis", "id": "microarray", "options": params},
+        )
+        assert status == 200 and HG18_TO_HG19_CHAIN.name in plan["files"], plan
 
 
 def test_2202_download_plans_show_pinned_sizes_and_only_missing_chains(
