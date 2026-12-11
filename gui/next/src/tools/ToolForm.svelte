@@ -413,6 +413,7 @@
     if (mode === regionMode) return;
     selectedRegion = mode;
     delete errors.region;
+    delete errors.literal_region;
     if (regionGene) delete errors.gene;
     if (panelScope) delete errors.bed;
     invalidateCheck(true);
@@ -427,6 +428,7 @@
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
       delete errors.region;
+      delete errors.literal_region;
       invalidateCheck(true);
     } else if (regionMode === "coordinates" || regionMode === "gene") {
       update(regionMode === "gene" ? "gene" : "region", value);

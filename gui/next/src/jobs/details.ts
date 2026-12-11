@@ -130,6 +130,10 @@ export function savedRecipeSlug({ op, recipe_selector: selector }: Job) {
   if (op === "vcf/repair") return selector === "ftdna" ? "repair-ftdna" : "vcf-prepare";
 }
 
+export function savedRecipeSelector(job: Job) {
+  return savedRecipeSlug(job) ? undefined : job.recipe_selector;
+}
+
 export function toolHref(op: string, slug?: string, selector?: string) {
   const tool = toolForOperation(op, slug);
   return tool ? toolTaskHref(tool.slug, { op, selector }) : undefined;

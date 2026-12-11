@@ -79,6 +79,14 @@ export function applyToolDraftUpdate(ctx: DraftUpdateContext): string | undefine
   }
   drafts[name] = value;
   delete errors[name];
+  if (op === "reads/extract") {
+    if (name === "literal_region") {
+      delete errors.region;
+      delete errors.gene;
+    } else if (name === "region" || name === "gene") {
+      delete errors.literal_region;
+    }
+  }
   return notice;
 }
 
@@ -151,12 +159,21 @@ export function activeToolDrafts(ctx: ActiveDraftContext): Record<string, Draft>
     values.pedigree_records = ctx.familyRecords.join("\n");
   }
   if (!ctx.regionChooser) return values;
+  if (typeof values.literal_region === "string" && !values.literal_region.trim()) delete values.literal_region;
+  const literalRegion = typeof values.literal_region === "string" && Boolean(values.literal_region.trim());
   delete values.region;
   if (ctx.regionGene) delete values.gene;
   if (ctx.hasPanelScope) delete values.bed;
-  if (ctx.regionMode === "bed") values.bed = ctx.drafts.bed ?? "";
-  else if (ctx.regionMode === "gene") values.gene = ctx.drafts.gene ?? "";
-  else if (ctx.regionMode !== "whole") values.region = ctx.regionValue ?? "";
+  if (ctx.regionMode === "bed") {
+    const bed = typeof ctx.drafts.bed === "string" ? ctx.drafts.bed : "";
+    if (bed.trim() || !literalRegion) values.bed = bed;
+  } else if (ctx.regionMode === "gene") {
+    const gene = typeof ctx.drafts.gene === "string" ? ctx.drafts.gene : "";
+    if (gene.trim() || !literalRegion) values.gene = gene;
+  } else if (ctx.regionMode !== "whole") {
+    const region = typeof ctx.regionValue === "string" ? ctx.regionValue : "";
+    if (region.trim() || !literalRegion) values.region = region;
+  }
   return values;
 }
 

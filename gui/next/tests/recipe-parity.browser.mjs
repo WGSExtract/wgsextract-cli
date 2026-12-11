@@ -463,3 +463,135 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     assert.equal((await estimate).postDataJSON().params[inputParam], selector);
   }
 });
+
+test("#2181: literal-only custom extraction sends only literal_region to estimate", { timeout: 45_000 }, async (t) => {
+  const { page, go } = await setup(t, {
+    "reads/extract": {
+      input: path,
+      region: text,
+      literal_region: text,
+      gene: text,
+    },
+  });
+  await go("region");
+  await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+  await page.getByText("All options", { exact: true }).click();
+  const estimate = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/v1/estimate") &&
+      request.postDataJSON()?.op === "reads/extract" &&
+      request.postDataJSON()?.params?.literal_region === "unmapped"
+  );
+  await page.locator("#tool-field-literal_region").fill("unmapped");
+  const body = (await estimate).postDataJSON();
+  assert.equal(body.params.literal_region, "unmapped");
+  assert.equal(body.params.region, undefined);
+  assert.equal(body.params.gene, undefined);
+});
+
+test("#2181: live receipts preserve selectors without a dedicated tool slug", { timeout: 60_000 }, async (t) => {
+  const { page, go } = await setup(t, {
+    "qc/vcf": {
+      vcf_input: path,
+      engine: { ...enumField("bcftools", "variantqc", "granite"), default: "bcftools" },
+      pedigree: path,
+      samples: text,
+      trio_errors: toggle,
+      outdir: path,
+    },
+    "call/small": {
+      input: path,
+      caller: { ...enumField("bcftools", "deepvariant", "clair3", "gatk", "freebayes"), default: "bcftools" },
+      variants: { ...enumField("snp", "indel"), default: "snp" },
+      region: text,
+      reference_evidence: enumField("none", "gvcf"),
+    },
+  });
+
+  const liveJobs = new Map();
+  await page.route("**/v1/ops/**", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    const op = new URL(request.url()).pathname.slice(8);
+    const params = request.postDataJSON() ?? {};
+    const id = op === "qc/vcf" ? "live-granite" : "live-indel";
+    const selector = op === "qc/vcf" ? params.engine : params.variants;
+    liveJobs.set(id, {
+      id,
+      op,
+      status: "succeeded",
+      recipe_selector: selector,
+      created: "2026-12-01T00:00:00Z",
+      finished: "2026-12-01T00:00:01Z",
+      result: { outputs: [] },
+    });
+    return route.fulfill({ json: { id } });
+  });
+  await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs: [...liveJobs.values()] } }));
+  await page.route("**/v1/jobs/*/log*", (route) => route.fulfill({ contentType: "text/plain", body: "" }));
+  await page.route("**/v1/jobs/*/outputs", (route) => route.fulfill({ json: { files: [] } }));
+  await page.route(/\/v1\/jobs\/live-(granite|indel)$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    return route.fulfill({ json: liveJobs.get(id) });
+  });
+
+  // 1. Granite VCF quality check: live run -> View result -> Back to tool options preserves engine=granite.
+  await go("vcf-quality");
+  await chooseRadio(page, "Granite QC");
+  const graniteEstimate = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/v1/estimate") &&
+      request.postDataJSON()?.op === "qc/vcf" &&
+      request.postDataJSON()?.params?.engine === "granite"
+  );
+  await page.locator("#tool-field-vcf_input").fill("/allowed/sample.vcf.gz");
+  await graniteEstimate;
+  await page.getByRole("button", { name: "Summarize VCF quality" }).click();
+  const graniteResult = page.getByRole("link", { name: "View result", exact: true });
+  await graniteResult.waitFor();
+  assert.equal(
+    await graniteResult.getAttribute("href"),
+    toolTaskHref("vcf-quality", { op: "qc/vcf", selector: "granite", receipt: "live-granite" })
+  );
+  await graniteResult.click();
+  const backFromGranite = page.getByRole("link", { name: "Back to task options", exact: true });
+  await backFromGranite.waitFor();
+  await backFromGranite.click();
+  await page.getByRole("region", { name: "Input compatibility" }).waitFor();
+  assert.ok(await page.getByRole("radio", { name: "Granite QC", exact: true }).isChecked());
+  const reopenedGranite = page.waitForRequest(
+    (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON()?.op === "qc/vcf"
+  );
+  await page.locator("#tool-field-vcf_input").fill("/allowed/sample.vcf.gz");
+  assert.equal((await reopenedGranite).postDataJSON().params.engine, "granite");
+
+  // 2. bcftools indel calling: live run -> View result -> Back to task options preserves variants=indel.
+  await go("call-variants");
+  await chooseRadio(page, "Indels");
+  const indelEstimate = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/v1/estimate") &&
+      request.postDataJSON()?.op === "call/small" &&
+      request.postDataJSON()?.params?.variants === "indel"
+  );
+  await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+  await indelEstimate;
+  await page.getByRole("button", { name: "Variant calling" }).click();
+  const indelResult = page.getByRole("link", { name: "View result", exact: true });
+  await indelResult.waitFor();
+  assert.equal(
+    await indelResult.getAttribute("href"),
+    toolTaskHref("call-variants", { op: "call/small", selector: "indel", receipt: "live-indel" })
+  );
+  await indelResult.click();
+  const backFromIndel = page.getByRole("link", { name: "Back to task options", exact: true });
+  await backFromIndel.waitFor();
+  await backFromIndel.click();
+  await page.getByRole("region", { name: "Input compatibility" }).waitFor();
+  assert.ok(await page.getByRole("radio", { name: "Indels", exact: true }).isChecked());
+  const reopenedIndel = page.waitForRequest(
+    (request) => request.url().endsWith("/v1/estimate") && request.postDataJSON()?.op === "call/small"
+  );
+  await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+  assert.equal((await reopenedIndel).postDataJSON().params.variants, "indel");
+});

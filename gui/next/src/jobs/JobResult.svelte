@@ -40,7 +40,7 @@
   import ResultProvenance from "./ResultProvenance.svelte";
   import StepTimeline from "./StepTimeline.svelte";
   import { resultPerson, resultTitle } from "./result-details.ts";
-  import { recoveryLink, savedRecipeSlug, toolHref } from "./details.ts";
+  import { recoveryLink, savedRecipeSelector, savedRecipeSlug, toolHref } from "./details.ts";
   import type { JobsStore } from "./store.svelte.ts";
   import { inputLabel, jobSubjects, subjectTitle } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -94,7 +94,7 @@
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
   const recipeSlug = $derived(job && savedRecipeSlug(job));
-  const recipeSelector = $derived(job && !recipeSlug ? job.recipe_selector : undefined);
+  const recipeSelector = $derived(job && savedRecipeSelector(job));
   const newRun = $derived(
     exportRun ? taskHref("microarray", { person }) : job && toolHref(job.op, recipeSlug, recipeSelector)
   );

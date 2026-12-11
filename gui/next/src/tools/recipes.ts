@@ -43,8 +43,12 @@ const filled = (value: Draft | undefined) => typeof value === "string" && Boolea
 
 export function regionErrors(mode: RegionMode, drafts: Record<string, Draft>): Record<string, string> {
   if (mode === "whole") return {};
+  const literal = filled(drafts.literal_region);
   const name = mode === "gene" || mode === "bed" ? mode : "region";
-  if (filled(drafts[name])) return {};
+  if (literal && filled(drafts[name])) {
+    return { literal_region: message("next.data.field.literal-region-help") };
+  }
+  if (filled(drafts[name]) || literal) return {};
   return {
     [name]:
       mode === "bed"

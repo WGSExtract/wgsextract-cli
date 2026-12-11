@@ -52,6 +52,7 @@ from wgsextract_cli.core.ref_library.resolver import (
     reference_search_dirs,
     resolve_metadata_reference,
 )
+from wgsextract_cli.core.region_selection import READS_EXTRACT_PRESETS, is_region_file
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
@@ -277,6 +278,35 @@ class OnlineOnlyInputs(NamedTuple):
     unconfirmed_annotations: tuple[Path, ...] = ()
 
 
+def skips_reference_input(
+    op_name: str, params: Params, values: Mapping[str, Any]
+) -> bool:
+    """Whether ``op_name`` ignores ``ref`` for these parameters."""
+    return (
+        (op_name == "annotate/custom" and bool(values.get("ann_vcf")))
+        or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
+        or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
+    )
+
+
+def _custom_region_bed(op_name: str, params: Params) -> tuple[str, Path] | None:
+    """Return ``(field, path)`` when ``reads/extract`` selects an actual BED file."""
+    if op_name != "reads/extract":
+        return None
+    literal = getattr(params, "literal_region", None)
+    if isinstance(literal, str) and literal:
+        field_name, text = "literal_region", literal
+    else:
+        region = getattr(params, "region", None)
+        if not isinstance(region, str) or not region or region in READS_EXTRACT_PRESETS:
+            return None
+        field_name, text = "region", region
+    candidate = Path(text)
+    if not read_scope.may_follow(candidate) or not is_region_file(text):
+        return None
+    return field_name, candidate
+
+
 def online_only_input_entries(
     op_name: str,
     params: Params,
@@ -292,11 +322,7 @@ def online_only_input_entries(
     still identify those files.
     """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if (
-        (op_name == "annotate/custom" and values.get("ann_vcf"))
-        or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
-        or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
-    ):
+    if skips_reference_input(op_name, params, values):
         skipped.add("ref")
     if references_only and isinstance(params, RefGeneMapParams):
         # --ref locates the library. Checksum discovery below handles installs.
@@ -444,6 +470,12 @@ def online_only_input_entries(
                     ):
                         for ext in (".tbi", ".csi"):
                             record(field.name, Path(f"{path}{ext}"))
+
+        if (
+            not references_only
+            and (region_bed := _custom_region_bed(op_name, params)) is not None
+        ):
+            record(*region_bed)
 
         if references_only and isinstance(params, RefVerifyParams) and params.ref:
             folder = Path(expand_path(params.ref))

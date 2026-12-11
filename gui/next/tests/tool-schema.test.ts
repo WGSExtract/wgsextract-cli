@@ -10,13 +10,14 @@ import {
   normalizeRecipeParams,
   recipeErrors,
   recipeFor,
+  regionErrors,
   resolveRows,
   scoresOp,
 } from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
-import { savedToolProblems } from "../src/tools/form-validation.ts";
+import { prepareToolCheck, savedToolProblems } from "../src/tools/form-validation.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("ancestry/relate", { properties: { inputs: paths } });
@@ -552,4 +553,61 @@ test("saved selectors seed modes without their own tool slug", () => {
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "granite"), { engine: "granite" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "variantqc"), { engine: "variantqc" });
   assert.deepEqual(initialRecipeDrafts("qc/vcf", "vcf-quality", "indel"), {});
+});
+
+test("#2181: literal_region satisfies custom extraction without sending both region fields", () => {
+  const details = {
+    op: "reads/extract",
+    kind: "job" as const,
+    summary: "Extract reads",
+    params: {
+      properties: {
+        input: { type: "string", format: "path" },
+        region: { type: "string" },
+        literal_region: { type: "string" },
+        gene: { type: "string" },
+      },
+      required: ["input"],
+    },
+  };
+  const base = {
+    op: "reads/extract",
+    slug: "region",
+    details,
+    inactive: [],
+    hasMate: false,
+    paired: false,
+    multiSelected: [],
+    familyOption: false,
+    useLibraryPed: false,
+    familyRecords: [],
+    regionChooser: true,
+    regionGene: true,
+    hasPanelScope: false,
+    regionMode: "coordinates" as const,
+    requirePair: false,
+    aadr2mInstalled: true,
+    trioCount: 0,
+    repair: null,
+  };
+
+  const literalOnly = prepareToolCheck({
+    ...base,
+    drafts: { input: "/allowed/sample.bam", region: "", literal_region: "unmapped" },
+    regionValue: "",
+  });
+  assert.deepEqual(literalOnly.problems, {});
+  assert.equal(literalOnly.params.literal_region, "unmapped");
+  assert.equal(literalOnly.params.region, undefined);
+
+  const bothFilled = prepareToolCheck({
+    ...base,
+    drafts: { input: "/allowed/sample.bam", region: "chr1:1-100", literal_region: "unmapped" },
+    regionValue: "chr1:1-100",
+  });
+  assert.ok(bothFilled.problems.literal_region);
+
+  assert.ok(regionErrors("coordinates", { region: "", literal_region: "" }).region);
+  assert.deepEqual(regionErrors("coordinates", { region: "", literal_region: "unmapped" }), {});
+  assert.ok(regionErrors("coordinates", { region: "chr1:1-100", literal_region: "unmapped" }).literal_region);
 });

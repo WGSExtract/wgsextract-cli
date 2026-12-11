@@ -24,12 +24,15 @@ from tests.test_online_only_files import (
     _patch_cloud_stats,
     _write_minimal_bam,
 )
+from wgsextract_cli.api._specs.extract import ReadsExtractParams
 from wgsextract_cli.core import quick_sex
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
 from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server.job_paths import online_only_input_entries
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
 from wgsextract_cli.server.preflight import estimate
@@ -420,3 +423,267 @@ def test_2223_viewer_reference_checks_reference_and_sidecars_before_reads(
             "onlineOnlyPaths": [str(fai), str(fasta), str(dict_file)],
         }
         assert fai_attempts == []
+
+
+def _write_minimal_vcf(path: Path) -> Path:
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t100\t.\tA\tG\t50\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _start_test_server(
+    tmp_path: Path,
+    allowed: list[Path],
+    *,
+    worker_script: Path | None = None,
+) -> tuple[Server, JobManager, str]:
+    guard = PathGuard(allowed)
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=tmp_path / "config.toml",
+        allowed=allowed,
+        worker_command=(
+            [sys.executable, str(worker_script)] if worker_script is not None else None
+        ),
+    )
+    token = "test-online-only-token"
+    server = Server(0, token, manager, guard)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, manager, token
+
+
+def test_2181_estimate_skips_unused_configured_fasta_missing_and_online_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2181: /v1/estimate skips unused configured ref for bcftools/granite QC and FTDNA repair."""
+    vcf = _write_minimal_vcf(tmp_path / "sample.vcf")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    missing_ref = tmp_path / "missing.fa"
+    online_ref = tmp_path / "online.fa"
+    online_ref.write_text(">chr1\nACGT\n", encoding="utf-8")
+
+    server, manager, token = _start_test_server(tmp_path, [tmp_path])
+    try:
+        base = server.bind_url
+        skipped_cases = [
+            (
+                "qc/vcf",
+                {"vcf_input": str(vcf), "outdir": str(outdir), "engine": "bcftools"},
+            ),
+            (
+                "qc/vcf",
+                {"vcf_input": str(vcf), "outdir": str(outdir), "engine": "granite"},
+            ),
+            (
+                "vcf/repair",
+                {"vcf_input": str(vcf), "outdir": str(outdir), "source": "ftdna"},
+            ),
+        ]
+        control_cases = [
+            (
+                "qc/vcf",
+                {"vcf_input": str(vcf), "outdir": str(outdir), "engine": "variantqc"},
+            ),
+            (
+                "vcf/repair",
+                {"vcf_input": str(vcf), "outdir": str(outdir), "source": "generic"},
+            ),
+        ]
+
+        # 1. Missing configured FASTA inside an allowed directory.
+        monkeypatch.setitem(settings, "reference_fasta", str(missing_ref))
+        for op, params in skipped_cases:
+            status, body = _http_json(
+                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            )
+            assert status == 200
+            codes = [item["code"] for item in body["diagnostics"]]
+            assert "reference_missing" not in codes
+            assert body["ready"] is True
+
+        for op, params in control_cases:
+            status, body = _http_json(
+                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            )
+            assert status == 200
+            assert body["ready"] is False
+            assert any(
+                item["code"] == "reference_missing" and item["field"] == "ref"
+                for item in body["diagnostics"]
+            )
+
+        # 2. Online-only configured FASTA inside an allowed directory.
+        monkeypatch.setitem(settings, "reference_fasta", str(online_ref))
+        _patch_cloud_stats(
+            monkeypatch,
+            {
+                _cloud_stat_key(online_ref.stat()): (
+                    FILE_ATTRIBUTE_OFFLINE,
+                    _CLOUD_REPARSE_TAG,
+                )
+            },
+        )
+        attempts = _forbid_reads(monkeypatch, {online_ref})
+
+        for op, params in skipped_cases:
+            status, body = _http_json(
+                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            )
+            assert status == 200
+            codes = [item["code"] for item in body["diagnostics"]]
+            assert "input_online_only" not in codes
+            assert "online_only_digest" not in body
+            assert body["ready"] is True
+
+        for op, params in control_cases:
+            status, body = _http_json(
+                f"{base}/v1/estimate", token, body={"op": op, "params": params}
+            )
+            assert status == 200
+            assert any(
+                item["code"] == "input_online_only"
+                and item["field"] == "ref"
+                and item["path"] == str(online_ref)
+                for item in body["diagnostics"]
+            )
+            assert body.get("online_only_digest")
+
+        assert attempts == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        manager.shutdown()
+
+
+def test_2181_reads_extract_online_only_bed_admission_and_controls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2181: online-only BED passed via literal_region or region triggers 409 before read."""
+    bam = _write_minimal_bam(tmp_path / "sample.bam")
+    bai = tmp_path / "sample.bam.bai"
+    bai.write_bytes(b"BAI\x01")
+    bed = tmp_path / "targets.bed"
+    bed.write_text("chr1\t0\t100\n", encoding="utf-8")
+    preset_named_bed = tmp_path / "unmapped"
+    preset_named_bed.write_text("chr1\t100\t200\n", encoding="utf-8")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    fake_worker = tmp_path / "fake_worker.py"
+    fake_worker.write_text(
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        'print(json.dumps({"event": "result", "result": {"status": "ok", "outputs": [], "metrics": {}, "warnings": []}}), flush=True)\n',
+        encoding="utf-8",
+    )
+
+    offline: dict[_CloudStatKey, tuple[int, int]] = {
+        _cloud_stat_key(bed.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+        _cloud_stat_key(preset_named_bed.stat()): (
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            _CLOUD_REPARSE_TAG,
+        ),
+    }
+    _patch_cloud_stats(monkeypatch, offline)
+    attempts = _forbid_reads(monkeypatch, {bed, preset_named_bed})
+
+    server, manager, token = _start_test_server(
+        tmp_path, [tmp_path], worker_script=fake_worker
+    )
+    try:
+        base = server.bind_url
+
+        # 1. Online-only BED via literal_region (and a preset-named BED via literal_region)
+        #    plus online-only BED via custom region are disclosed and refused until approved.
+        for field_name, bed_path in (
+            ("literal_region", bed),
+            ("literal_region", preset_named_bed),
+            ("region", bed),
+        ):
+            payload = {
+                "input": str(bam),
+                field_name: str(bed_path),
+                "outdir": str(outdir),
+            }
+            est_status, est = _http_json(
+                f"{base}/v1/estimate",
+                token,
+                body={"op": "reads/extract", "params": payload},
+            )
+            assert est_status == 200
+            assert any(
+                item["code"] == "input_online_only"
+                and item["field"] == field_name
+                and item["path"] == str(bed_path)
+                for item in est["diagnostics"]
+            )
+            assert est.get("online_only_digest")
+
+            status, body = _http_json(
+                f"{base}/v1/ops/reads/extract", token, body=payload
+            )
+            assert status == 409
+            assert body["error"]["code"] == "file_online_only"
+            assert bed_path.name in body["error"]["message"]
+            assert body["online_only"]["files"] == [bed_path.name]
+            assert body["online_only"]["digest"] == est["online_only_digest"]
+
+            ok_status, submitted = _http_json(
+                f"{base}/v1/ops/reads/extract?allow_online_only=1&wait=5"
+                f"&online_only_digest={body['online_only']['digest']}",
+                token,
+                body=payload,
+            )
+            assert ok_status in (200, 202)
+            finished = manager.wait(submitted["id"], 5.0)
+            assert finished is not None and finished.done
+            assert finished.status == "succeeded"
+
+        # 2. Presets and genomic coordinates are never treated as files.
+        for field_name, value in (
+            ("region", "unmapped"),
+            ("region", "mt"),
+            ("region", "y"),
+            ("region", "ymt"),
+            ("region", "chr1:1-100"),
+            ("literal_region", "chr1:1-100"),
+        ):
+            payload = {
+                "input": str(bam),
+                field_name: value,
+                "outdir": str(outdir),
+            }
+            est_status, est = _http_json(
+                f"{base}/v1/estimate",
+                token,
+                body={"op": "reads/extract", "params": payload},
+            )
+            assert est_status == 200
+            assert not any(
+                item["code"] == "input_online_only" for item in est["diagnostics"]
+            )
+            assert "online_only_digest" not in est
+
+        # Even if a file named "unmapped" exists in the working directory,
+        # the preset spelling region="unmapped" never treats it as a BED file.
+        monkeypatch.chdir(tmp_path)
+        preset_entries = online_only_input_entries(
+            "reads/extract",
+            ReadsExtractParams(input=bam, region="unmapped", outdir=outdir),
+            {"input": str(bam), "region": "unmapped", "outdir": str(outdir)},
+            None,
+        )
+        assert preset_entries.entries == ()
+
+        assert attempts == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        manager.shutdown()

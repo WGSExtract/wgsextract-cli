@@ -26,7 +26,7 @@ from wgsextract_cli.core.variant_index_paths import variant_index_candidates
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
-from .job_paths import Submission
+from .job_paths import Submission, skips_reference_input
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
@@ -158,7 +158,7 @@ def inspect_submission(
     skipped: set[str] = set()
     if submission.diagnostic and submission.diagnostic["severity"] == "error":
         skipped.add("input")
-    if name == "annotate/custom" and values.get("ann_vcf"):
+    if skips_reference_input(name, params, values):
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
         if values.get("proband"):
