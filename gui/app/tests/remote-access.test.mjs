@@ -646,6 +646,11 @@ test("#2260: remote session can browse Library and view/download allowed results
         ["POST", `/api/next/files/jobs/qc1/${reportFile.receipt}/save`, undefined],
         ["GET", "/api/next/jobs/qc1/log", undefined],
         ["POST", "/api/path/pick", { kind: "directory" }],
+        ["POST", "/api/path/pick", { kind: "directory", newRoot: true, selection: "/tmp" }],
+        ["POST", "/api/path/pick", { kind: "bundle", selection: "/tmp/manifest.json" }],
+        ["GET", "/v1/browse?picker=1&files=all", undefined],
+        ["POST", "/api/viewer/remote/import", { title: "Choose", selection: { root: fakeHex64, path: "config.toml" } }],
+        ["POST", `/api/next/files/jobs/qc1/${reportFile.receipt}/save`, { folder: { root: fakeHex64, path: "" }, filename: "copy.html" }],
         ["POST", "/api/shutdown", {}],
     ]) {
         const res = await env.remote(target, { method, body, cookie });

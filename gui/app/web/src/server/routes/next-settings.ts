@@ -423,7 +423,7 @@ export function nextSettingsRoutes(
                 const outcome = rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
                 return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
             }
-            const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
+            const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, body.confirmedCanonicalPath, check);
             const outcome = changed || rootsNeedingRestart.has(server) ? await applyAllowedRoots(server, captured, target) : "applied";
             return folderPermissions(roots, await readAllowRemovals(target), server, captured.bundleRoot, outcome === "failed");
         })),

@@ -1,11 +1,15 @@
 <script lang="ts">
   import { Download, Ellipsis, ExternalLink, Eye, FolderOpen } from "@lucide/svelte";
+  import { tick } from "svelte";
+  import PathPicker from "../tools/PathPicker.svelte";
+  import type { Location } from "../library-edit.ts";
+  import { isRecord } from "../json.ts";
   import { desktopFetch } from "../desktop-api.ts";
   import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
 
-  type Action = "view" | "download" | "open" | "reveal" | "viewer";
+  type Action = "view" | "download" | "open" | "reveal" | "viewer" | "save";
   let {
     name,
     target,
@@ -29,7 +33,7 @@
     extra?: { name: string; target: string }[];
     downloadLabel?: string;
   } = $props();
-  const { remote } = desktopLocation();
+  const { remote, installed } = desktopLocation();
   const local = $derived(!remote());
   const nativeSave = $derived(local && desktopWebview());
   const actions = $derived<Action[]>([
@@ -37,24 +41,54 @@
     ...(nativeSave && !nativeOpen && reveal ? (["reveal"] as const) : []),
     ...(read || (viewable && !nativeSave) ? (["view"] as const) : []),
     "download",
+    ...(installed && local && !nativeSave ? (["save"] as const) : []),
     ...(local && nativeOpen && !openFirst && !nativeSave ? (["open"] as const) : []),
     ...(local && reveal && (!nativeSave || nativeOpen) ? (["reveal"] as const) : []),
     ...(local && viewer ? (["viewer"] as const) : []),
   ]);
-  const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye };
+  const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye, save: Download };
   const labels = {
     view: "next.files.view",
     download: "next.files.download",
     open: "next.files.open",
     reveal: "next.ui.jobs.resultFiles.show-in-folder",
     viewer: "next.access.viewer.title",
+    save: "next.files.saveAs",
   } as const;
   const label = (action: Action) => (action === "download" ? downloadLabel : undefined) ?? message(labels[action]);
   let details = $state<HTMLDetailsElement>();
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
   let error = $state(false);
-  let conflict = $state(false);
+  let conflict = $state<"save_destination_not_file" | "save_destination_exists">();
+  let savePicker = $state<{ open: (filename?: string) => void }>();
+  let saveFile = $state<{ name: string; target: string }>();
+
+  async function saveToFolder(output: { folder: Location; filename: string }) {
+    if (!saveFile || !local || working) return;
+    working = true;
+    try {
+      const response = await desktopFetch(`/api/next/files/${saveFile.target}/save`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(output),
+      });
+      if (!response.ok) await saveProblem(response);
+      await response.body?.cancel();
+    } catch {
+      error = true;
+    } finally {
+      working = false;
+    }
+  }
+
+  async function saveProblem(response: Response) {
+    const body: unknown = await response.json().catch(() => undefined);
+    if (isRecord(body) && (body.code === "save_destination_not_file" || body.code === "save_destination_exists")) {
+      conflict = body.code;
+    }
+    throw new Error("File save failed");
+  }
 
   function dismiss(event: KeyboardEvent | PointerEvent) {
     if (!details?.open) return;
@@ -66,15 +100,17 @@
   }
 
   async function act(action: Action, opener: HTMLButtonElement, file = { name, target }) {
-    if (working || (!local && (action === "open" || action === "reveal" || action === "viewer"))) return;
+    if (working || (!local && (action === "open" || action === "reveal" || action === "viewer" || action === "save")))
+      return;
     if (details?.open) {
       details.open = false;
       details.querySelector("summary")?.focus();
     }
-    error = conflict = false;
+    error = false;
+    conflict = undefined;
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
-    const save = action === "download" && nativeSave;
+    const save = action === "save" || (action === "download" && nativeSave);
     // Reserve the tab during the user gesture, then navigate after the authenticated request grants access.
     const tab = action === "view" ? window.open("about:blank", "_blank") : null;
     if (action === "view" && !tab) {
@@ -87,12 +123,16 @@
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) {
-        if (save && response.status === 409) {
-          const body: unknown = await response.json().catch(() => undefined);
-          conflict =
-            typeof body === "object" && body !== null && "code" in body && body.code === "save_destination_not_file";
-        }
+        if (save && response.status === 409) await saveProblem(response);
         throw new Error("File action failed");
+      }
+      if (save) {
+        const body: unknown = await response.json();
+        if (!isRecord(body) || body.picker !== "browse" || typeof body.filename !== "string") return;
+        saveFile = file;
+        await tick();
+        savePicker?.open(body.filename);
+        return;
       }
       if (tab) tab.location.replace(href);
       else if (action === "download" && !save) {
@@ -164,9 +204,29 @@
     </details>
   {/if}
   {#if error}<small role="alert">
-      {message(conflict ? "next.files.saveNotAFile" : "next.files.actionFailed")}
+      {message(
+        conflict === "save_destination_exists"
+          ? "next.files.saveExists"
+          : conflict
+            ? "next.files.saveNotAFile"
+            : "next.files.actionFailed"
+      )}
     </small>{/if}
 </span>
+
+{#if saveFile}
+  <PathPicker
+    bind:this={savePicker}
+    label={saveFile.name}
+    showButton={false}
+    mode="output"
+    disabled={working}
+    formats={[]}
+    choose={(_path: string, output?: { folder: Location; filename: string }) => {
+      if (output) void saveToFolder(output);
+    }}
+  />
+{/if}
 
 <style>
   .artifact-actions {

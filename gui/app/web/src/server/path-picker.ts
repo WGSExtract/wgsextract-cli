@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { platform } from "node:os";
+import { userInfo } from "node:os";
 import path from "node:path";
 import { BUNDLE_FILE_EXTENSIONS } from "./bundle-archive.js";
 import { resolveUserPath } from "./paths.js";
@@ -22,11 +22,16 @@ export interface PathPickerOptions {
     multiple?: unknown;
     bundleRoot?: string;
     nativePicker?: NativePickerEndpoint | undefined;
+    localDesktop?: boolean;
+    macPickerAvailable?: boolean | undefined;
+    manualOnly?: boolean;
 }
 
 export type PathPickResult =
     | { path: string; paths?: string[]; kind: PathPickerKind; cancelled: false }
     | { kind: PathPickerKind; cancelled: true };
+
+export type PathPickerOffer = { kind: PathPickerKind; picker: "browse" | "manual" };
 
 export const macOSPickerScript = `
 on run argv
@@ -86,8 +91,25 @@ on run argv
 end run
 `;
 
-export async function pickPath(options: PathPickerOptions = {}): Promise<PathPickResult> {
+export function hasLocalMacPicker(localDesktop = false, hostPlatform = process.platform) {
+    if (!localDesktop || hostPlatform !== "darwin") return false;
+    try {
+        const consoleOwner = statSync("/dev/console").uid;
+        return consoleOwner > 0 && consoleOwner === userInfo().uid && existsSync("/usr/bin/osascript");
+    } catch {
+        return false;
+    }
+}
+
+export function browserPicker(options: PathPickerOptions): PathPickerOffer["picker"] | undefined {
+    if (options.nativePicker || (options.localDesktop && (options.macPickerAvailable ?? hasLocalMacPicker(true)))) return;
+    return options.manualOnly ? "manual" : "browse";
+}
+
+export async function pickPath(options: PathPickerOptions = {}): Promise<PathPickResult | PathPickerOffer> {
     const kind = normalizePathPickerKind(options.kind);
+    const picker = browserPicker(options);
+    if (picker) return { kind, picker };
     const multiple = kind === "file" && options.multiple === true;
     const title = String(options.title || "");
     const defaultLocation = defaultLocationForPath(options.defaultPath, options.bundleRoot);
@@ -97,9 +119,6 @@ export async function pickPath(options: PathPickerOptions = {}): Promise<PathPic
             return { kind, cancelled: true };
         }
         return multiple ? { path: result.paths.join("\n"), paths: result.paths, kind, cancelled: false } : { path: result.path, kind, cancelled: false };
-    }
-    if (platform() !== "darwin") {
-        throw new Error("Native file and directory picking requires the Tauri desktop app on this platform.");
     }
     const result = await runMacOSPicker(kind, title || (kind === "directory" ? "Choose directory" : multiple ? "Choose files" : "Choose file"), defaultLocation, multiple);
     if (!result) {
@@ -112,7 +131,7 @@ export async function pickPath(options: PathPickerOptions = {}): Promise<PathPic
     return { path: result, kind, cancelled: false };
 }
 
-function normalizePathPickerKind(value: unknown): PathPickerKind {
+export function normalizePathPickerKind(value: unknown): PathPickerKind {
     if (value === "directory" || value === "folder") {
         return "directory";
     }
