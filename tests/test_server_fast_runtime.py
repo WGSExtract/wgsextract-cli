@@ -1,0 +1,206 @@
+"""Focused regressions for ``tests.server_fast_runtime`` safety guarantees."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.server_fast_runtime import (
+    InProcessMcp,
+    _cleanup_mcp_state_dir,
+    _ZygoteProcess,
+    hold_worker_command,
+    install_fast_server_workers,
+    run_cli_process,
+)
+from wgsextract_cli.server import jobs as server_jobs
+
+
+def test_run_cli_process_timeout_kills_child_with_large_unread_stdin(
+    tmp_path: Path,
+) -> None:
+    """One deadline covers both large stdin writes and waiting, killing the child."""
+    run_cli_process(["--version"], timeout=15)
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired) as exc_info:
+        run_cli_process(
+            ["serve", "--allow", str(tmp_path), "--port", "0", "--ready-json"],
+            input_data="x" * 512_000,
+            timeout=1.5,
+        )
+    elapsed = time.monotonic() - started
+    assert elapsed < 5.0
+
+    raw_output = exc_info.value.output
+    if raw_output:
+        text = (
+            raw_output.decode("utf-8", errors="replace")
+            if isinstance(raw_output, bytes)
+            else raw_output
+        )
+        first_line = text.splitlines()[0]
+        ready = json.loads(first_line)
+        pid = ready.get("pid")
+        if isinstance(pid, int) and sys.platform != "win32":
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+
+
+def test_in_process_mcp_close_fails_without_deleting_state_on_shutdown_hang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """InProcessMcp.close() must fail before cleaning up if the server thread is alive."""
+    entered = threading.Event()
+    release = threading.Event()
+    real_connect = sqlite3.connect
+
+    mcp = InProcessMcp("--allow", str(tmp_path))
+    state_dir = mcp.state_dir
+    summaries_db = state_dir / "jobs" / "summaries.sqlite"
+
+    def blocked_connect(
+        database: Path, *args: Any, **kwargs: Any
+    ) -> sqlite3.Connection:
+        if Path(database) == summaries_db:
+            entered.set()
+            assert release.wait(10)
+        conn: sqlite3.Connection = real_connect(database, *args, **kwargs)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", blocked_connect)
+    try:
+        mcp.send(
+            {
+                "id": 999,
+                "method": "tools/call",
+                "params": {"name": "list_jobs", "arguments": {}},
+            }
+        )
+        assert entered.wait(10)
+        with pytest.raises(TimeoutError):
+            mcp.close(timeout=0.2)
+        assert state_dir.is_dir()
+    finally:
+        release.set()
+    assert mcp.close(timeout=10.0) == 0
+    assert not state_dir.exists()
+
+
+@pytest.mark.parametrize("method", ["kill", "terminate"])
+def test_zygote_process_concurrent_cancel_during_wait(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """kill()/terminate() must not deadlock with a concurrent unbounded wait()."""
+    install_fast_server_workers(monkeypatch)
+    proc = server_jobs.spawn_worker(
+        hold_worker_command(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    waiting = threading.Event()
+    result: list[int] = []
+    errors: list[BaseException] = []
+
+    def waiter() -> None:
+        waiting.set()
+        try:
+            result.append(proc.wait())
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    try:
+        thread.start()
+        assert waiting.wait(5)
+        if isinstance(proc, _ZygoteProcess):
+            deadline = time.monotonic() + 5.0
+            while proc._waiters == 0 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert proc._waiters > 0
+        else:
+            time.sleep(0.05)
+
+        assert proc.poll() is None
+        getattr(proc, method)()
+        thread.join(timeout=5.0)
+        assert not thread.is_alive(), f"{method}() deadlocked with concurrent wait()"
+        assert not errors
+        assert len(result) == 1
+        assert proc.poll() == result[0]
+        if sys.platform != "win32":
+            expected = -signal.SIGKILL if method == "kill" else -signal.SIGTERM
+            assert result[0] == expected
+        else:
+            assert result[0] != 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        thread.join(timeout=5.0)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+        server_jobs.release_worker(proc)
+
+
+def test_in_process_mcp_close_waits_for_manager_cleanup_after_server_thread_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """close() and the finalizer must preserve state if JobManager.shutdown() times out."""
+    entered = threading.Event()
+    release = threading.Event()
+    real_connect = sqlite3.connect
+
+    monkeypatch.setattr(server_jobs, "CANCEL_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr(server_jobs, "SHUTDOWN_FLUSH_SECONDS", 0.05)
+
+    mcp = InProcessMcp("--allow", str(tmp_path))
+    state_dir = mcp.state_dir
+    summaries_db = state_dir / "jobs" / "summaries.sqlite"
+
+    def blocked_connect(
+        database: Path, *args: Any, **kwargs: Any
+    ) -> sqlite3.Connection:
+        if Path(database) == summaries_db:
+            entered.set()
+            assert release.wait(10)
+        conn: sqlite3.Connection = real_connect(database, *args, **kwargs)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", blocked_connect)
+    try:
+        mcp.send(
+            {
+                "id": 999,
+                "method": "tools/call",
+                "params": {"name": "list_jobs", "arguments": {}},
+            }
+        )
+        assert entered.wait(10)
+        with pytest.raises(TimeoutError, match="manager shutdown"):
+            mcp.close(timeout=1.0)
+        assert not mcp._thread.is_alive()
+        assert state_dir.is_dir()
+        _cleanup_mcp_state_dir(
+            state_dir,
+            mcp._thread,
+            mcp._manager._shutdown._closed,
+            mcp._server,
+        )
+        assert state_dir.is_dir()
+    finally:
+        release.set()
+    assert mcp.close(timeout=10.0) == 0
+    assert not state_dir.exists()

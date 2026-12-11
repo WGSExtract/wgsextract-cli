@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -16,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from tests.server_fast_runtime import hold_worker_command, install_fast_server_workers
 from tests.server_helpers import TOKEN, Client, _serve
 from tests.server_helpers import work as work
 from wgsextract_cli.core.config import save_config, scoped_config, typed_settings
@@ -29,6 +31,12 @@ from wgsextract_cli.server.job_record import FINISHED, Job, read_record, save_re
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard, RequestError, find
 from wgsextract_cli.server.transport import Status
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def _saved_job(
@@ -701,14 +709,7 @@ def test_2203_remove_history_refuses_active_jobs_and_clears_only_finished(
     _saved_job(jobs_dir, "done-cancel", 2, status="cancelled")
     _saved_job(jobs_dir, "done-interrupted", 3, status="interrupted")
 
-    hold_worker = [
-        sys.executable,
-        "-c",
-        "import json, sys\n"
-        "sys.stdin.readline()\n"
-        "print(json.dumps({'event': 'progress', 'stage': 'ready'}), flush=True)\n"
-        "sys.stdin.readline()\n",
-    ]
+    hold_worker = hold_worker_command()
     out_running = work / "run1"
     out_queued = work / "run2"
     out_running.mkdir()
@@ -839,7 +840,9 @@ def test_2203_remove_history_refuses_non_loopback_listener(
         allowed_hosts=frozenset({"genomes.example"}),
         public_url="https://genomes.example",
     )
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     try:
         client = Client(f"http://127.0.0.1:{server.server_address[1]}")

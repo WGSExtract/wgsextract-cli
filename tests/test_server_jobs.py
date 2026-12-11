@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from jsonschema import Draft202012Validator
 from tests.htslib_helpers import needs_htslib, vcf_calls
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
+from tests.server_fast_runtime import hold_worker_command, install_fast_server_workers
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
@@ -20,6 +22,7 @@ from tests.test_server_contracts import validate
 from tests.test_server_library import _inventory
 from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core import results
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
@@ -34,6 +37,13 @@ from wgsextract_cli.server.operations import (
 pytestmark = pytest.mark.shared_fake_data
 
 CLI_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
 
 
 VALIDATOR = Draft202012Validator(results.load_schema())
@@ -56,11 +66,7 @@ def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
     source = work / "source.bam"
     source.write_bytes(b"fixture")
     (work / "existing.cram").touch()
-    worker = [
-        sys.executable,
-        "-c",
-        "import sys; sys.stdin.readline(); sys.stdin.readline()",
-    ]
+    worker = hold_worker_command()
     with _serve(tmp_path, [work], worker_command=worker) as http:
         status, job = http.request(
             "POST", "/ops/reads/realign", {"input": str(source), "outdir": str(work)}
@@ -235,16 +241,19 @@ def test_2009_job_id_does_not_reuse_a_dangling_record(
         assert not outside.exists()
 
 
-def test_jobs_writing_to_one_folder_run_one_at_a_time(
-    tmp_path, work, fake_data, slow_coverage
-):
+def test_jobs_writing_to_one_folder_run_one_at_a_time(tmp_path, work, fake_data):
     # PR #422 review: with --max-jobs 2, two jobs saving the same fixed file
     # names in one folder ran at once and overwrote each other's outputs.
     bam, ref = fake_data
     other = tmp_path / "other"
     other.mkdir()
     params = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, other, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         first = client.request("POST", "/ops/info/calculate-coverage", params)[1]
         same = client.request("POST", "/ops/info/calculate-coverage", params)[1]
         apart = client.request(
@@ -260,11 +269,16 @@ def test_jobs_writing_to_one_folder_run_one_at_a_time(
 
 
 def test_1087_inferred_and_explicit_wgse_outputs_share_a_job_lock(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     bam, ref = fake_data
     params = {"input": str(bam), "ref": str(ref)}
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         status, first = client.request("POST", "/ops/info/calculate-coverage", params)
         assert status == 202, first
         status, second = client.request(
@@ -293,15 +307,18 @@ def test_1087_server_transport_keeps_explicit_bam_over_configured_archive_profil
     assert AlignJob.of(worker).format == "BAM"
 
 
-def test_an_example_download_into_a_busy_library_waits(
-    tmp_path, work, fake_data, slow_coverage
-):
+def test_an_example_download_into_a_busy_library_waits(tmp_path, work, fake_data):
     # #478: example-genome download writes into <target_root>/test-1000genomes,
     # not an outdir, so that folder is locked.
     bam, ref = fake_data
     collection = work / "test-1000genomes"
     collection.mkdir()
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(collection)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -314,7 +331,7 @@ def test_an_example_download_into_a_busy_library_waits(
 
 
 def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # #478: `health hla` without --hla-index builds its T1K index in the
     # reference library, outside its outdir, so that folder is locked too.
@@ -326,7 +343,12 @@ def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
     shutil.copy(ref, library / "genomes" / "ref.fa")
     other = tmp_path / "other"
     other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, other, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(index)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -343,7 +365,7 @@ def test_hla_typing_building_its_library_index_waits_for_a_busy_library(
 
 
 def test_qc_ancestry_fetching_its_library_reference_waits_for_a_busy_folder(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # #683 review: the first `ancestry admixture` downloads its reference into
     # <library>/ancestry; two such jobs at once raced on one .partial file.
@@ -354,7 +376,12 @@ def test_qc_ancestry_fetching_its_library_reference_waits_for_a_busy_folder(
     shutil.copy(ref, library / "genomes" / "ref.fa")
     other = tmp_path / "other"
     other.mkdir()
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, other, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(library / "ancestry")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -371,14 +398,19 @@ def test_qc_ancestry_fetching_its_library_reference_waits_for_a_busy_folder(
 
 
 def test_a_methylation_run_waits_while_its_reference_folder_is_busy(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # #493 review: an unindexed reference is indexed beside itself.
     bam, ref = fake_data
     other = tmp_path / "other"
     other.mkdir()
     shutil.copy(ref, work / "ref.fa")
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, other, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         request = {"input": str(bam), "ref": str(work / "ref.fa")}
@@ -389,16 +421,19 @@ def test_a_methylation_run_waits_while_its_reference_folder_is_busy(
         assert (first["status"], second["status"]) == ("running", "queued")
 
 
-def test_a_vep_run_on_a_vcf_in_a_busy_folder_waits(
-    tmp_path, work, fake_data, slow_coverage
-):
+def test_a_vep_run_on_a_vcf_in_a_busy_folder_waits(tmp_path, work, fake_data):
     # #478: VEP indexes an unindexed VCF beside itself, outside its outdir.
     bam, ref = fake_data
     other = tmp_path / "other"
     other.mkdir()
     vcf = work / "s.vcf.gz"
     shutil.copy(FAKE_DIR / "fake.vcf.gz", vcf)
-    with _serve(tmp_path, [work, other, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, other, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -408,14 +443,17 @@ def test_a_vep_run_on_a_vcf_in_a_busy_folder_waits(
         assert (first["status"], second["status"]) == ("running", "queued")
 
 
-def test_a_vep_download_into_a_busy_cache_folder_waits(
-    tmp_path, work, fake_data, slow_coverage
-):
+def test_a_vep_download_into_a_busy_cache_folder_waits(tmp_path, work, fake_data):
     # #478: `vep download` unpacks into its cache folder, not an outdir.
     bam, ref = fake_data
     cache = work / "vep"
     cache.mkdir()
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(cache)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -426,7 +464,7 @@ def test_a_vep_download_into_a_busy_cache_folder_waits(
 
 
 def test_an_example_download_waits_for_a_job_in_its_example_folder(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # PR #494 review: a forced download deletes files in the example folder,
     # and folder locks match exactly, so locking the collection alone let a
@@ -434,7 +472,12 @@ def test_an_example_download_waits_for_a_job_in_its_example_folder(
     bam, ref = fake_data
     example = work / "test-1000genomes" / "phase3-chrmt-vcf"
     example.mkdir(parents=True)
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(example)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
@@ -603,12 +646,17 @@ def test_home_relative_paths_reach_the_job_expanded(
 
 
 def test_a_trio_saving_beside_its_proband_waits_for_that_folder(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # PR #452 review: the scheduler ignored `proband`, so a trio saving beside
     # its child ran alongside a job writing the same folder.
     bam, ref = fake_data
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "WGSEv6")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         family = {r: str(work / f"{r}.vcf.gz") for r in ("proband", "mother", "father")}
@@ -618,14 +666,19 @@ def test_a_trio_saving_beside_its_proband_waits_for_that_folder(
 
 
 def test_a_ref_job_saving_beside_its_fasta_waits_for_that_folder(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # PR #458 review: ref count-ns saves beside its FASTA, yet the server
     # wanted an outdir and didn't serialise the FASTA's folder.
     bam, ref = fake_data
     fasta = work / "ref.fa"
     shutil.copy(ref, fasta)
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, count = client.request("POST", "/ops/ref/count-ns", {"ref": str(fasta)})
@@ -634,7 +687,7 @@ def test_a_ref_job_saving_beside_its_fasta_waits_for_that_folder(
 
 
 def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
-    tmp_path, work, fake_data, slow_coverage
+    tmp_path, work, fake_data
 ):
     # PR #464 review: vcf phase writes beside its BAM, but the lock took the
     # VCF's folder, so it ran alongside a job writing the BAM's folder.
@@ -645,7 +698,12 @@ def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
     calls_dir.mkdir()
     calls = calls_dir / "calls.vcf.gz"
     calls.write_bytes(b"")
-    with _serve(tmp_path, [work, calls_dir, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, calls_dir, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work / "WGSEv6")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, phase = client.request(
@@ -666,7 +724,7 @@ def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
     ids=["installer", "library-folder-fasta"],
 )
 def test_a_library_job_waits_for_a_job_writing_its_genomes(
-    tmp_path, work, fake_data, slow_coverage, op, params
+    tmp_path, work, fake_data, op, params
 ):
     # PR #458 review: installers locked the default output folder, not their
     # library, and `ref verify` of a library folder writes .fai/.gzi into its
@@ -677,7 +735,11 @@ def test_a_library_job_waits_for_a_job_writing_its_genomes(
     shutil.copy(ref, library / "genomes" / "ref.fa")
     # The installer deletes, which downloads nothing.
     with _serve(
-        tmp_path, [work, FAKE_DIR], max_jobs=2, allow_destructive=True
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        allow_destructive=True,
+        worker_command=hold_worker_command(),
     ) as client:
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(library / "genomes")}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
@@ -687,7 +749,7 @@ def test_a_library_job_waits_for_a_job_writing_its_genomes(
 
 
 def test_1999_reference_removal_refuses_when_an_existing_job_may_need_it(
-    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], slow_coverage: Path
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
 ) -> None:
     bam, ref = fake_data
     genomes = work / "genomes"
@@ -695,7 +757,11 @@ def test_1999_reference_removal_refuses_when_an_existing_job_may_need_it(
     installed = genomes / "hs38.fa.gz"
     installed.write_bytes(b"fixture")
     with _serve(
-        tmp_path, [work, FAKE_DIR], max_jobs=2, allow_destructive=True
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        allow_destructive=True,
+        worker_command=hold_worker_command(),
     ) as server:
         running = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
         status, job = server.request("POST", "/ops/info/calculate-coverage", running)
@@ -799,15 +865,18 @@ def test_info_query_waits_and_reports_failures_as_failed_jobs(client, work, fake
     assert "missing.bam" in job["error"]["message"]
 
 
-def test_a_manifest_written_into_a_busy_folder_waits(
-    tmp_path, work, fake_data, slow_coverage
-):
+def test_a_manifest_written_into_a_busy_folder_waits(tmp_path, work, fake_data):
     # #478: sign create --output writes outside its outdir, so the output's
     # folder is locked too.
     bam, ref = fake_data
     busy, outdir = work / "busy", work / "manifests"
     busy.mkdir()
-    with _serve(tmp_path, [work, FAKE_DIR], max_jobs=2) as client:
+    with _serve(
+        tmp_path,
+        [work, FAKE_DIR],
+        max_jobs=2,
+        worker_command=hold_worker_command(),
+    ) as client:
         request = {"input": str(bam), "ref": str(ref), "outdir": str(busy)}
         first = client.request("POST", "/ops/info/calculate-coverage", request)[1]
         status, second = client.request(
