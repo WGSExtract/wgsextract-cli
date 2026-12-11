@@ -3,10 +3,12 @@
 import json as json
 import os as os
 import typing as typing
+from collections.abc import Iterator
 from pathlib import Path as Path
 
 import pytest as pytest
 
+from tests.server_fast_runtime import install_fast_server_workers
 from tests.server_helpers import Mcp, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
@@ -25,6 +27,12 @@ from wgsextract_cli.server.operations import RequestError as RequestError
 from wgsextract_cli.server.operations import find as find
 from wgsextract_cli.server.operations import operations as operations
 from wgsextract_cli.server.operations import params_from_json as params_from_json
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def test_1711_sign_create_rejects_walk_and_implied_output_symlink_escapes(

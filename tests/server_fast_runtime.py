@@ -93,30 +93,35 @@ def catalog_worker_command(catalog: list[dict[str, str]]) -> list[str]:
 
 def recorded_worker_command(
     trace: Path,
+    setup: str = "",
     *,
-    online_only: Iterable[Path],
+    online_only: Iterable[Path] = (),
     catalog: list[dict[str, str]] | None = None,
     deletion_roots: Iterable[Path] = (),
 ) -> list[str]:
-    """Consent-recording worker command with optional catalogue replacement."""
+    """Consent-recording worker command with optional setup and catalogue replacement."""
     online_paths = [Path(p) for p in online_only]
     online_list = [str(p) for p in online_paths]
     deletion_paths = [Path(p) for p in deletion_roots]
     deletion_list = [str(p) for p in deletion_paths]
-    setup = (
-        "from wgsextract_cli.commands.ref import library_commands\n"
-        f"library_commands.get_available_genomes = lambda: {catalog!r}"
-        if catalog is not None
-        else ""
-    )
+    setup_parts = [setup] if setup else []
+    if catalog is not None:
+        setup_parts.append(
+            "from wgsextract_cli.commands.ref import library_commands\n"
+            f"library_commands.get_available_genomes = lambda: {catalog!r}"
+        )
     cmd = recorded_worker(
-        trace, setup, online_only=online_paths, deletion_roots=deletion_paths
+        trace,
+        "\n".join(setup_parts),
+        online_only=online_paths,
+        deletion_roots=deletion_paths,
     )
     with _REGISTRY_LOCK:
         _REGISTERED_WORKERS[tuple(cmd)] = (
             "recorded_worker",
             {
                 "trace": str(trace),
+                "setup": setup,
                 "online_only": online_list,
                 "deletion_roots": deletion_list,
                 "catalog": catalog,
@@ -168,6 +173,9 @@ def _run_zygote_child(payload: dict[str, Any]) -> int:
         from tests.consent_worker import _run_recorded_worker
         from wgsextract_cli.commands.ref import library_commands
 
+        setup = payload.get("setup") or ""
+        if setup:
+            exec(compile(setup, "<recorded-worker-setup>", "exec"), {})
         catalog = payload.get("catalog")
         if catalog is not None:
             library_mod = library_commands
@@ -200,9 +208,15 @@ if sys.platform != "win32":
         """Single-threaded warm server process that forks isolated children."""
         # Pre-import heavy modules while strictly single-threaded.
         import tests.consent_worker  # noqa: F401
+        import tests.test_online_only_files  # noqa: F401
         import wgsextract_cli.api  # noqa: F401
+        import wgsextract_cli.commands.annotate  # noqa: F401
+        import wgsextract_cli.commands.bam  # noqa: F401
+        import wgsextract_cli.commands.info  # noqa: F401
         import wgsextract_cli.commands.ref.library_commands  # noqa: F401
         import wgsextract_cli.commands.serve  # noqa: F401
+        import wgsextract_cli.commands.vcf  # noqa: F401
+        import wgsextract_cli.core.ancestry_reference  # noqa: F401
         import wgsextract_cli.core.config  # noqa: F401
         import wgsextract_cli.core.process_registry  # noqa: F401
         import wgsextract_cli.main  # noqa: F401
