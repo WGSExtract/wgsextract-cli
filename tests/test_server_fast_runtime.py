@@ -102,7 +102,13 @@ def test_zygote_process_concurrent_cancel_during_wait(
 ) -> None:
     """kill()/terminate() must not deadlock with a concurrent unbounded wait()."""
     install_fast_server_workers(monkeypatch)
-    proc = server_jobs.spawn_worker(hold_worker_command())
+    proc = server_jobs.spawn_worker(
+        hold_worker_command(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     waiting = threading.Event()
     result: list[int] = []
     errors: list[BaseException] = []
@@ -126,6 +132,7 @@ def test_zygote_process_concurrent_cancel_during_wait(
         else:
             time.sleep(0.05)
 
+        assert proc.poll() is None
         getattr(proc, method)()
         thread.join(timeout=5.0)
         assert not thread.is_alive(), f"{method}() deadlocked with concurrent wait()"
@@ -145,6 +152,7 @@ def test_zygote_process_concurrent_cancel_during_wait(
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
+        server_jobs.release_worker(proc)
 
 
 def test_in_process_mcp_close_waits_for_manager_cleanup_after_server_thread_exits(

@@ -685,11 +685,13 @@ def install_fast_server_workers(monkeypatch: pytest.MonkeyPatch) -> None:
             command,
             mode,
             extra,
-            stdin=kwargs.get("stdin", subprocess.PIPE),
-            stdout=kwargs.get("stdout", subprocess.PIPE),
-            stderr=kwargs.get("stderr", subprocess.PIPE),
-            text=bool(kwargs.get("text", True)),
-            encoding=kwargs.get("encoding", "utf-8"),
+            stdin=kwargs.get("stdin"),
+            stdout=kwargs.get("stdout"),
+            stderr=kwargs.get("stderr"),
+            text=bool(
+                kwargs.get("text") or kwargs.get("encoding") or kwargs.get("errors")
+            ),
+            encoding=kwargs.get("encoding"),
             errors=kwargs.get("errors"),
             start_new_session=True,
         )
