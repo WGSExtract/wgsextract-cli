@@ -376,7 +376,7 @@ def test_indel_export_keeps_the_indels_v44_2_skipped(tmp_path):
     _assert_case(
         "indel-export",
         tuple(vcf_calls(v44_2_vcf)),
-        tuple(vcf_calls(out / "indels.vcf.gz")),
+        tuple(vcf_calls(out / f"{Path(bam).stem}_indel.vcf.gz")),
     )
 
 

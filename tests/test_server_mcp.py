@@ -352,7 +352,8 @@ def test_mcp_runs_jobs_when_allowed(work, fake_data):
     assert job["structuredContent"]["status"] == "succeeded"
 
     manifest = mcp.call(
-        "read_manifest", path=str(work / "manifests" / "snps.vcf.manifest.json")
+        "read_manifest",
+        path=str(work / "manifests" / f"{Path(bam).stem}_snp.vcf.manifest.json"),
     )
     assert manifest["structuredContent"]["command"] == "vcf snp"
     assert "provenance" not in manifest["structuredContent"]

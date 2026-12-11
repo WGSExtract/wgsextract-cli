@@ -29,7 +29,7 @@ def _call(
         ploidy="GRCh38", mimalloc=mimalloc,
     )  # fmt: skip
     result = getattr(api.vcf, kind)(params)
-    vcf = outdir / f"{kind}s.vcf.gz"
+    vcf = outdir / f"{Path(bam).stem}_{kind}.vcf.gz"
     body = run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True)
     return body.stdout, result.metrics
 

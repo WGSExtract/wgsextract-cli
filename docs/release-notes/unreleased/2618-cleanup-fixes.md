@@ -4,7 +4,7 @@
   (for example `<stem>_snp.vcf.gz` and `<stem>_snp.indel.cnv.g.vcf.gz`) instead
   of generic names so outputs from different samples and variant types coexist
   cleanly ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
-- `raw to-fasta` now defaults `--uncalled` to `n` so unread or undetermined
+- `consensus dfasta` now defaults `--uncalled` to `n` so unread or undetermined
   positions are always written as `N` unless `--uncalled ref` is requested, and
   from a BAM/CRAM reuses or calls a SNP, InDel, and CNV gVCF first
   ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
@@ -21,5 +21,6 @@
 ## Fixes
 
 - `ref needs` now checks reference genome and painting reference prerequisites
-  for `ancestry admixture` and `raw to-fasta` so missing references trigger the
-  interactive install dialog ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).
+  for `ancestry admixture` and `consensus dfasta` so missing references trigger
+  the interactive install dialog
+  ([#2618](https://github.com/WGSExtract/wgsextract-cli/pull/2618)).

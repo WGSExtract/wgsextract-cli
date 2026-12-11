@@ -366,7 +366,7 @@ def test_1994_library_links_job_result_to_current_visible_source(
     run_command(["samtools", "faidx", fasta])
     output = work / "results"
     output.mkdir()
-    calls = output / "snps.vcf.gz"
+    calls = output / f"{reads.stem}_snp.vcf.gz"
     params = {
         "input": str(root / reads.name),
         "ref": str(root / fasta.name),

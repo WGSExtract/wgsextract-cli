@@ -266,7 +266,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
     assert findings == [
         a_call if selection in {"configured", "configured-pair"} else b_call
     ]
-    assert (outdir / "snps.vcf.gz").exists() == (selection == "bam")
+    assert (outdir / "sample_b_snp.vcf.gz").exists() == (selection == "bam")
 
 
 class TestAnalyzeComprehensive(unittest.TestCase):

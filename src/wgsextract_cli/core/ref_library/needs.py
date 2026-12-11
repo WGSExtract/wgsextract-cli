@@ -39,7 +39,6 @@ GENOME_COMMANDS = frozenset(
         "microarray",
         "qc contamination",
         "consensus dfasta",
-        "raw to-fasta",
         "health cyp2d6",
         "health repeats",
         "call all",

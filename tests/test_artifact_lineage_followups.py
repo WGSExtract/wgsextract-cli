@@ -57,9 +57,9 @@ def test_1379_filtered_calls_of_another_person_are_refused_like_the_calls(
     # so another person's reads are refused, not only warned about. Filtered
     # from a VCF nobody recorded, a name mismatch still only warns.
     _sample, calls = prepared_called_snps(tmp_path)
-    vcf = calls / "snps.vcf.gz"
+    vcf = calls / "s_snp.vcf.gz"
     if not called_here:
-        (calls / "manifests" / "snps.vcf.manifest.json").unlink()
+        (calls / "manifests" / "s_snp.vcf.manifest.json").unlink()
     filtered = _filter(vcf, tmp_path / "filtered")
     artifact = _output(_manifest(filtered.parent / "manifests" / "filtered.vcf.manifest.json"),
                        "filtered_vcf")["artifact"]  # fmt: skip
@@ -87,7 +87,7 @@ def test_1379_renamed_samples_lose_their_calling_ancestry(tmp_path: Path) -> Non
     from wgsextract_cli.core.results import CommandResult
 
     _sample, calls = prepared_called_snps(tmp_path)
-    vcf = calls / "snps.vcf.gz"
+    vcf = calls / "s_snp.vcf.gz"
     names = tmp_path / "names.txt"
     names.write_text("NA12878\n", encoding="utf-8")
     renamed = tmp_path / "renamed.vcf.gz"
@@ -195,9 +195,9 @@ def test_1379_an_index_with_a_negative_count_is_refused(
                 "--ploidy", "2", "--region", "chr1:500-2500"]  # fmt: skip
     else:
         _sample, calls = prepared_called_snps(tmp_path)
-        _negative_bin_count(calls / "snps.vcf.gz.tbi")
+        _negative_bin_count(calls / "s_snp.vcf.gz.tbi")
         argv = ["analyze", "comprehensive", "--vcf-inputs",
-                str(calls / "snps.vcf.gz")]  # fmt: skip
+                str(calls / "s_snp.vcf.gz")]  # fmt: skip
     code, stdout, _ = run_cli_in_process(
         ["--json", *argv, "--outdir", str(tmp_path / "out")]
     )
@@ -214,7 +214,7 @@ def test_1379_chain_annotate_lists_its_annotators_runs(tmp_path: Path) -> None:
     out = tmp_path / "out"
     code, _, stderr = run_cli_in_process([
         "--config", str(config), "annotate", "chain", "--annotations", "clinvar",
-        "--input", str(calls / "snps.vcf.gz"), "--outdir", str(out),
+        "--input", str(calls / "s_snp.vcf.gz"), "--outdir", str(out),
     ])  # fmt: skip
     assert code == 0, stderr
     assert not list(out.glob("chain_step_*"))
@@ -235,7 +235,7 @@ def test_1379_resumed_chain_keeps_the_annotators_original_run(tmp_path: Path) ->
     out = tmp_path / "out"
     argv = [
         "--config", str(config), "annotate", "chain", "--annotations", "clinvar",
-        "--input", str(calls / "snps.vcf.gz"), "--outdir", str(out),
+        "--input", str(calls / "s_snp.vcf.gz"), "--outdir", str(out),
     ]  # fmt: skip
     manifest = out / "manifests" / "chain_annotated.vcf.manifest.json"
     code, _, stderr = run_cli_in_process([*argv, "--keep-intermediates"])
@@ -271,7 +271,7 @@ def test_1379_a_cancelled_analysis_lists_its_interrupted_step_as_cancelled(
     with api.scoped_config(config):
         result = api.analyze.comprehensive(
             AnalyzeComprehensiveParams(
-                vcf_inputs=(calls / "snps.vcf.gz",), outdir=tmp_path / "a", threads=1
+                vcf_inputs=(calls / "s_snp.vcf.gz",), outdir=tmp_path / "a", threads=1
             ),
             progress=cancel_as_a_step_starts,
             cancel=token,
@@ -318,8 +318,8 @@ def test_1379_reads_vouch_only_for_vcfs_named_by_their_sample(tmp_path: Path) ->
     from wgsextract_cli.core.results import CommandResult
 
     sample, calls = prepared_called_snps(tmp_path)
-    (calls / "manifests" / "snps.vcf.manifest.json").unlink()  # an external VCF
-    vcf = calls / "snps.vcf.gz"
+    (calls / "manifests" / "s_snp.vcf.manifest.json").unlink()  # an external VCF
+    vcf = calls / "s_snp.vcf.gz"
     names = tmp_path / "names.txt"
     names.write_text("lab-id-7\n", encoding="utf-8")
     lab = tmp_path / "lab.vcf.gz"
@@ -348,13 +348,13 @@ def test_1379_a_malformed_manifest_beside_calls_only_loses_their_producer(
     # Review of #1427: a manifest whose outputs isn't a list crashed the
     # producer lookup, and with it analyze's sample check.
     _sample, calls = prepared_called_snps(tmp_path)
-    (calls / "manifests" / "snps.vcf.manifest.json").write_text(
+    (calls / "manifests" / "s_snp.vcf.manifest.json").write_text(
         json.dumps({"schema": "wgsextract.result/1", "outputs": 1}), encoding="utf-8"
     )
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
-        "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
+        "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
     document = json.loads(stdout)
@@ -371,12 +371,12 @@ def test_1379_an_external_vcf_annotated_from_recorded_calls_stays_external(
     _sample, calls = prepared_called_snps(tmp_path)
     external = tmp_path / "external"
     external.mkdir()
-    for name in ("snps.vcf.gz", "snps.vcf.gz.tbi"):
+    for name in ("s_snp.vcf.gz", "s_snp.vcf.gz.tbi"):
         (external / name).write_bytes((calls / name).read_bytes())
     out = tmp_path / "out"
     code, _, stderr = run_cli_in_process([
-        "annotate", "custom", "--vcf-input", str(external / "snps.vcf.gz"),
-        "--ann-vcf", str(calls / "snps.vcf.gz"), "--cols", "ID", "--outdir", str(out),
+        "annotate", "custom", "--vcf-input", str(external / "s_snp.vcf.gz"),
+        "--ann-vcf", str(calls / "s_snp.vcf.gz"), "--cols", "ID", "--outdir", str(out),
     ])  # fmt: skip
     assert code == 0, stderr
     manifest = next(out.glob("manifests/*.manifest.json"))
@@ -404,14 +404,14 @@ def test_1379_a_neighbouring_manifest_is_trusted_only_when_well_formed(
     # next result (breaking its schema) or turned a warning into a refusal,
     # and a producer recorded as unknown credited the manifest's own run.
     _sample, calls = prepared_called_snps(tmp_path)
-    path = calls / "manifests" / "snps.vcf.manifest.json"
+    path = calls / "manifests" / "s_snp.vcf.manifest.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     _output(document, "snps")["artifact"][field] = value
     path.write_text(json.dumps(document), encoding="utf-8")
     other = _bam(tmp_path / "other.bam", 3000, sample="NA12878")
     code, stdout, _ = run_cli_in_process([
         "--json", "analyze", "comprehensive", "--dry-run", "--input", other,
-        "--vcf-inputs", str(calls / "snps.vcf.gz"), "--outdir", str(tmp_path / "a"),
+        "--vcf-inputs", str(calls / "s_snp.vcf.gz"), "--outdir", str(tmp_path / "a"),
     ])  # fmt: skip
     assert code == 0, stdout
     result = json.loads(stdout)
@@ -435,8 +435,8 @@ def test_1379_a_workflows_filtered_calls_keep_their_steps_reads(
     calls = tmp_path / "calls"
     lineage = ["--parent-run", result.run.id, "--root-run", result.run.id]
     assert _call_snps(sample, calls, *lineage, "--run-step", "call")[0] == 0
-    step = _output(_manifest(calls / "manifests" / "snps.vcf.manifest.json"), "snps")
-    vcf = calls / "snps.vcf.gz"
+    step = _output(_manifest(calls / "manifests" / "s_snp.vcf.manifest.json"), "snps")
+    vcf = calls / "s_snp.vcf.gz"
     significant = tmp_path / "significant.vcf.gz"
     run_command(["bcftools", "view", "-Oz", "-o", str(significant), str(vcf)])
     # As analyze carries a step's output (record_step_result).
@@ -462,7 +462,7 @@ def test_1379_calls_from_reads_without_a_sample_name_vouch_for_nothing(
     bam = sam_to_bam(lines, tmp_path / "nosm.bam")
     result = CommandResult(command="vcf snp")
     result.add_input(bam, "input")
-    result.add_output(calls / "snps.vcf.gz", "snps")
+    result.add_output(calls / "s_snp.vcf.gz", "snps")
     result.finalize(probe_tools=False)
     document = json.loads(result.to_json())
     assert _output(document, "snps")["artifact"]["called_from"] == []

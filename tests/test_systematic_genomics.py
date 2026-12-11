@@ -224,7 +224,7 @@ def test_vcf_snp_indel(fake_data_dir):
         ]
     )
     assert rc == 0, f"VCF SNP failed. STDOUT: {stdout}\nSTDERR: {stderr}"
-    assert os.path.exists(os.path.join(fake_data_dir, "snps.vcf.gz"))
+    assert os.path.exists(os.path.join(fake_data_dir, "fake_snp.vcf.gz"))
 
     # Run VCF Indel
     rc, stdout, stderr = run_cli_in_process(
@@ -246,7 +246,7 @@ def test_vcf_snp_indel(fake_data_dir):
         ]
     )
     assert rc == 0, f"VCF Indel failed. STDOUT: {stdout}\nSTDERR: {stderr}"
-    assert os.path.exists(os.path.join(fake_data_dir, "indels.vcf.gz"))
+    assert os.path.exists(os.path.join(fake_data_dir, "fake_indel.vcf.gz"))
 
 
 def test_microarray_generation(fake_data_dir):

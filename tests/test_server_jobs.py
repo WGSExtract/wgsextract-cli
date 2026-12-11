@@ -766,7 +766,7 @@ def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
     JOB_VALIDATOR.validate(job)
     assert (status, job["status"], job["exit_code"]) == (200, "succeeded", 0)
     assert job["progress"]["fraction"] == 1
-    vcf = work / "snps.vcf.gz"
+    vcf = work / f"{Path(bam).stem}_snp.vcf.gz"
     assert str(vcf) in [o["path"] for o in job["result"]["outputs"]]
     calls = subprocess.run(
         ["bcftools", "view", "-H", str(vcf)],

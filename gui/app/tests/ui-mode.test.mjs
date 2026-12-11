@@ -242,8 +242,10 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
     "dfasta/generate-dfna",
-    // Ancestral Roots reads a microarray file through RAW's chip input.
+    // Ancestral Roots and yFull read a microarray or dFASTA file through RAW's inputs.
     "admixture/chip_file",
+    "admixture/dfasta_path",
+    "yfull/dfasta_path",
   ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {

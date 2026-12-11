@@ -238,16 +238,28 @@ def _call_gvcf(params: ConsensusDfastaParams, ref: str, outdir: str) -> str:
             "reference_evidence": "gvcf",
             "merge": True,
         }
-        run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
-        for record in reversed(current_result().outputs):
-            if record.role in ("merged_variants", "reference_evidence"):
-                return record.path
-        raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
-
-    logging.warning(
-        "delly is not available on this computer; calling a SNP+InDel gVCF "
-        "without CNVs for dFASTA."
-    )
+        try:
+            run_call(with_config_defaults(CallAllParams(**given_call), keep=given_call))
+            for record in reversed(current_result().outputs):
+                if record.role in ("merged_variants", "reference_evidence"):
+                    return record.path
+            raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
+        except WGSExtractError as err:
+            if "CNV calling failed" not in str(err):
+                raise
+            logging.warning(
+                f"{err}; falling back to SNP+InDel gVCF without CNVs for dFASTA."
+            )
+            # The SNP+InDel gVCF pass already succeeded before CNV calling failed;
+            # reuse it if present.
+            for record in reversed(current_result().outputs):
+                if record.role == "reference_evidence" and Path(record.path).is_file():
+                    return record.path
+    else:
+        logging.warning(
+            "delly is not available on this computer; calling a SNP+InDel gVCF "
+            "without CNVs for dFASTA."
+        )
     given: dict[str, Any] = {
         "input": params.input,
         "ref": Path(ref),
