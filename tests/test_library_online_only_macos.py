@@ -372,7 +372,7 @@ def mac_thread_io_policy(monkeypatch: pytest.MonkeyPatch) -> Any:
         setiopolicy_np=Mock(side_effect=set_policy),
     )
     loader = Mock(return_value=libc)
-    monkeypatch.setattr(dataless_io, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(dataless_io, "IS_DARWIN", True)
     monkeypatch.setattr(paths, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(ctypes, "CDLL", loader)
     return SimpleNamespace(current=lambda: get_policy(3, 1), loader=loader)
@@ -571,8 +571,12 @@ def test_indexed_fasta_read_materializes_only_approved_indexes(
 def test_dataless_io_does_not_load_the_policy_on_other_platforms(
     monkeypatch: pytest.MonkeyPatch, mac_thread_io_policy: Any
 ) -> None:
-    monkeypatch.setattr(dataless_io, "sys", SimpleNamespace(platform="linux"))
-    with dataless_io.without_dataless_materialization():
+    monkeypatch.setattr(dataless_io, "IS_DARWIN", False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with (
+        dataless_io.without_dataless_materialization(),
+        dataless_io.with_dataless_materialization(),
+    ):
         assert mac_thread_io_policy.current() == 2
     mac_thread_io_policy.loader.assert_not_called()
 
