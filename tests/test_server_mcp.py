@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,16 @@ from typing import Any
 import pytest
 
 from tests.server_data import fake_data as fake_data
-from tests.server_helpers import FAKE_DIR, Mcp, _serve
+from tests.server_fast_runtime import (
+    InProcessMcp,
+    hold_worker_command,
+    install_fast_server_workers,
+    run_cli_process,
+)
+from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.core.results import SCHEMA_ID
 from wgsextract_cli.server import jobs
 from wgsextract_cli.server.jobs import JobManager
@@ -27,10 +35,21 @@ from wgsextract_cli.server.operations import PathGuard, find
 pytestmark = pytest.mark.shared_fake_data
 
 
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    install_tool_version_cache(monkeypatch)
+    yield
+
+
 def _indexed_bam(work: Path, bam: Path) -> Path:
     copy = work / "s.bam"
     shutil.copyfile(bam, copy)
-    subprocess.run(["samtools", "index", str(copy)], check=True)
+    src_bai = Path(f"{bam}.bai")
+    if src_bai.is_file():
+        shutil.copyfile(src_bai, Path(f"{copy}.bai"))
+    else:
+        subprocess.run(["samtools", "index", str(copy)], check=True)
     return copy
 
 
@@ -48,11 +67,7 @@ def test_1209_stdio_cancel_before_started_stops_worker_without_reply(tmp_path):
     manager = PausedSubmit(
         tmp_path / "jobs",
         config_path=None,
-        worker_command=[
-            sys.executable,
-            "-c",
-            "import sys; sys.stdin.readline(); sys.stdin.readline()",
-        ],
+        worker_command=hold_worker_command(),
     )
     stdout = io.StringIO()
     server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
@@ -184,7 +199,7 @@ main()
 
 
 def test_1209_mcp_job_status_rejects_boolean_wait(work):
-    mcp = Mcp("--allow", str(work), "--allow-jobs")
+    mcp = InProcessMcp("--allow", str(work), "--allow-jobs")
     try:
         job = mcp.call("example_genome_list", target_root=str(work))[
             "structuredContent"
@@ -198,7 +213,7 @@ def test_1209_mcp_job_status_rejects_boolean_wait(work):
 
 
 def test_1711_mcp_rejects_falsy_non_object_arguments(work):
-    mcp = Mcp("--allow", str(work))
+    mcp = InProcessMcp("--allow", str(work))
     try:
         for value in (False, [], 0, ""):
             reply = mcp.request("tools/call", {"name": "list_jobs", "arguments": value})
@@ -210,16 +225,14 @@ def test_1711_mcp_rejects_falsy_non_object_arguments(work):
 
 
 def test_1711_oversized_stdio_line_closes_session(work):
-    from tests.smoke_utils import get_cli_command
-
     line = json.dumps(
         {"method": "ping", "id": 1, "params": {"text": "é" * 530_000}},
         ensure_ascii=False,
     )
-    completed = subprocess.run(
-        [*get_cli_command(), "serve", "--mcp", "--allow", str(work)],
-        input=(line + '\n{"method":"ping","id":2}\n').encode("utf-8"),
-        capture_output=True,
+    completed = run_cli_process(
+        ["serve", "--mcp", "--allow", str(work)],
+        input_data=(line + '\n{"method":"ping","id":2}\n').encode("utf-8"),
+        text=False,
         timeout=30,
     )
     (reply,) = map(json.loads, completed.stdout.splitlines())
@@ -230,11 +243,7 @@ def test_1711_stdio_tool_slots_do_not_block_ping(tmp_path):
     manager = JobManager(
         tmp_path / "jobs",
         config_path=None,
-        worker_command=[
-            sys.executable,
-            "-c",
-            "import sys; sys.stdin.readline(); sys.stdin.readline()",
-        ],
+        worker_command=hold_worker_command(),
     )
     stdout = io.StringIO()
     server = McpServer(manager, PathGuard([tmp_path]), allow_jobs=True, stdout=stdout)
@@ -275,7 +284,7 @@ def test_read_only_mcp_info_saves_nothing(tmp_path, fake_data):
         shutil.copy2(FAKE_DIR / name, data / name)
     before = {p: p.read_bytes() if p.is_file() else None for p in data.rglob("*")}
 
-    mcp = Mcp("--allow", str(data))
+    mcp = InProcessMcp("--allow", str(data))
     schema = next(
         t["inputSchema"]
         for t in mcp.request("tools/list", {})["result"]["tools"]
@@ -301,7 +310,7 @@ def test_read_only_mcp_info_saves_nothing(tmp_path, fake_data):
 
 def test_mcp_offers_read_only_queries_by_default(work, fake_data):
     bam, _ = fake_data
-    mcp = Mcp("--allow", str(work), "--allow", str(FAKE_DIR))
+    mcp = InProcessMcp("--allow", str(work), "--allow", str(FAKE_DIR))
     tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
     assert {"info", "read_manifest", "job_status"} <= set(tools)
     assert "vcf_snp" not in tools and "cancel_job" not in tools
@@ -338,7 +347,7 @@ def test_mcp_offers_read_only_queries_by_default(work, fake_data):
 
 def test_mcp_runs_jobs_when_allowed(work, fake_data):
     bam, ref = fake_data
-    mcp = Mcp("--allow", str(work), "--allow", str(FAKE_DIR), "--allow-jobs")
+    mcp = InProcessMcp("--allow", str(work), "--allow", str(FAKE_DIR), "--allow-jobs")
     started = mcp.call(
         "vcf_snp",
         input=str(bam),
@@ -409,13 +418,13 @@ def test_deleting_data_needs_allow_destructive(tmp_path, work, fake_data):
 
 
 def test_mcp_offers_deleting_tools_only_with_allow_destructive(work):
-    default = Mcp("--allow", str(work), "--allow-jobs")
+    default = InProcessMcp("--allow", str(work), "--allow-jobs")
     names = {t["name"]: t for t in default.request("tools/list", {})["result"]["tools"]}
     assert default.close() == 0
     assert "reads_unindex" not in names and "sample_unset" not in names
     assert "ref_library_delete" not in names
     assert names["ref_gene_map"]["annotations"]["destructiveHint"] is False
-    allowed = Mcp("--allow", str(work), "--allow-jobs", "--allow-destructive")
+    allowed = InProcessMcp("--allow", str(work), "--allow-jobs", "--allow-destructive")
     names = {t["name"]: t for t in allowed.request("tools/list", {})["result"]["tools"]}
     assert names["reads_unindex"]["annotations"]["destructiveHint"] is True
     assert names["ref_gene_map"]["annotations"]["destructiveHint"] is True

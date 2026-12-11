@@ -249,6 +249,7 @@ def test_raw_to_fasta_records_provenance_and_reader_matches_faidx(
             )
         )
         assert res.exit_code == 0
+        assert res.metrics["vcf_multisample"] is False
         dfna = outdir / ("sample.dfna.gz" if compress else "sample.dfna")
         assert dfna.is_file()
 

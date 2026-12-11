@@ -5229,6 +5229,12 @@
 "next.ui.guided.estimateSummary.output" = "Output:"  # i18n-ignore
 "next.ui.guided.estimateSummary.temporary-space" = "Temporärer Speicherplatz:"  # i18n-source-hash:c3e9a5b6
 "next.ui.guided.estimateSummary.time" = "Zeit:"  # i18n-source-hash:179578fe
+"next.ui.guided.genomeExport.choose-alignment" = "BAM- oder CRAM-Datei auswählen"  # i18n-source-hash:a20dbb91
+"next.ui.guided.genomeExport.choose-genome" = "BAM-, CRAM-, VCF- oder BCF-Datei auswählen"  # i18n-source-hash:3f9ef171
+"next.ui.guided.genomeExport.no-ready-source" = "Für diese Aufgabe ist keine kompatible Datei bereit."  # i18n-source-hash:da3c38d0
+"next.ui.guided.genomeExport.no-saved-result" = "Kein gespeichertes Ergebnis passt zu dieser Quelle."  # i18n-source-hash:dd864526
+"next.ui.guided.genomeExport.related-tools" = "Verwandte Werkzeuge"  # i18n-source-hash:0bdd4ecc
+"next.ui.guided.genomeExport.saved-results" = "Gespeicherte Ergebnisse"  # i18n-source-hash:5e7cc2d7
 "next.ui.guided.guidedRun.checking-availability" = "Verfügbarkeit prüfen..."  # i18n-source-hash:24f241f8
 "next.ui.guided.guidedRun.couldn-t-check-whether-this-operation" = "Ich konnte nicht überprüfen, ob diese Operation verfügbar ist."  # i18n-source-hash:d605c8eb
 "next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check" = "Ich konnte die Einreichung nicht bestätigen. Überprüfen Sie Jobs, bevor Sie einen weiteren Lauf starten."  # i18n-source-hash:d19df576
