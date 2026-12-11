@@ -11,7 +11,7 @@ term names a concept) live in [Terminology rules](terminology.md).
 | Don't write | Write instead |
 | --- | --- |
 | proportion, proportions (ancestry) | Ancestral Roots (Admixture); *mixture* for the result |
-| kit, DNA kit, DNA-test kit | microarray test, microarray file (see [terminology](terminology.md)) |
+| kit, DNA kit, DNA-test kit (as generic names for consumer microarray tests or files) | microarray test, microarray file (see [terminology](terminology.md)); keep established vendor product names, format names such as CombinedKit, and exact inputs such as `--kit` |
 | autosomal test | microarray test |
 | GRCh37 (hg19), GRCh37/hg19, hg19/GRCh37 (and the 38/hg38 forms) | the exact model, or the major build (see [reference genomes](terminology.md#reference-genomes)) |
 | elevate, supercharge, unleash, empower, unlock, transform, streamline | say what it does |
@@ -22,10 +22,12 @@ term names a concept) live in [Terminology rules](terminology.md).
 ## Banned patterns
 
 - **The app describing its own plumbing.** Don't put *job server*, *CLI*,
-  *runtime*, *bundle*, *recipe*, *preview*, op names (`vcf/snp`), config
-  keys or raw enum values (`illumina`, `ont`) in app text. Describe the
-  person's task and the fix. (Specialist CLI help and developer docs may
-  name the CLI.)
+  *runtime*, *bundle*, *recipe*, op names (`vcf/snp`), config keys or raw
+  enum values (`illumina`, `ont`) in app text when referring to internal
+  implementation. Describe the person's task and the fix. Use *preview* for
+  an actual report, output or pedigree preview, and use Illumina or ONT when
+  naming the sequencing platform. (Specialist CLI help and developer docs
+  may name the CLI.)
 - **Policy words on buttons.** Not *Run again offline* or *Verified
   offline*. State the privacy promise once, where it's relevant.
 - **Hints that repeat their button**, and disabled buttons labelled with an
