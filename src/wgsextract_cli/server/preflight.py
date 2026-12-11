@@ -411,6 +411,13 @@ def estimate(
     if result["ready"]:
         if targets := _removal_targets(name, checked):
             result["removal_targets"] = targets
+        # Inspect and report the bound destination without granting access to
+        # the fallback tree for any caller-supplied path.
+        output_guard = (
+            guard.with_verified_output(Path(submission.outdir))
+            if submission.fallback_root is not None
+            else guard
+        )
         try:
             plan_resources(
                 result,
@@ -419,7 +426,7 @@ def estimate(
                 params,
                 values,
                 submission.outdir,
-                guard,
+                output_guard,
             )
         except UsageError as error:
             raise RequestError(400, "usage", str(error)) from None

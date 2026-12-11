@@ -305,7 +305,10 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
             **explicit,
         }
         headers = {"X-WGSE-Origin": '{"surface":"guided"}', "X-WGSE-Job-ID": job_id}
-        with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+        with (
+            scoped_config(config),
+            _serve(tmp_path, [source, configured, requested]) as client,
+        ):
             estimate_status, estimate = client.request(
                 "POST",
                 "/estimate",
@@ -318,6 +321,18 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
                 params,
                 headers=headers,
             )
+            if choice == "read-only":
+                disk_id = str(uuid4())
+                disk_status, disk_estimate = client.request(
+                    "POST",
+                    "/estimate",
+                    {"op": "reads/sort", "params": {"input": str(bam)}},
+                    headers={**headers, "X-WGSE-Job-ID": disk_id},
+                )
+                assert disk_status == 200 and disk_estimate["ready"], disk_estimate
+                assert str(output / f"convert-{disk_id}") in {
+                    path for row in disk_estimate["disk"] for path in row["paths"]
+                }, disk_estimate
         assert (
             estimate_status == 200
             and estimate["params"]["outdir"] == job["params"]["outdir"]
