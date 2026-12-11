@@ -40,6 +40,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
+from wgsextract_cli.core.online_only import indexed_fasta_read
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
 from wgsextract_cli.core.pedigree import (
     mask_unrecorded_pairs,
@@ -270,7 +271,7 @@ def _reference(
     ref: Path | None,
     tmp: str,
     stack: contextlib.ExitStack,
-    prepared: dict[str, str],
+    prepared: dict[tuple[str, bool], str],
 ) -> str:
     """The FASTA the reads were aligned to, in a form somalier reads: plain
     or bgzipped with .fai and .gzi; another compressed one is decompressed
@@ -298,7 +299,12 @@ def _extract(item: Input, sites: str, ref: str | None, work: Path) -> list[Path]
         env = None
         if item.unnamed:
             env = {**os.environ, "SOMALIER_SAMPLE_NAME": item.names[0]}
-        run_command([*command, source], capture_output=True, env=env)
+        with (
+            indexed_fasta_read(ref)
+            if ref and item.kind == "dfasta"
+            else contextlib.nullcontext()
+        ):
+            run_command([*command, source], capture_output=True, env=env)
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"somalier extract failed on {item.path}: {e}") from e
     found = sorted(folder.glob(f"*{SKETCH_SUFFIX}"))
@@ -318,7 +324,7 @@ def _sketch_inputs(
     threads: int,
     custom_sites: str | None,
 ) -> None:
-    prepared: dict[str, str] = {}
+    prepared: dict[tuple[str, bool], str] = {}
     with contextlib.ExitStack() as stack:
         jobs = []
         for item in items:
