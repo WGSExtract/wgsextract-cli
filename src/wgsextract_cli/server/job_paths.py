@@ -27,6 +27,7 @@ from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
+from wgsextract_cli.core.output_location import OutputFallback
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
@@ -582,6 +583,7 @@ class Submission:
     params: Params
     outdir: str
     diagnostic: Diagnostic | None
+    output_fallback: OutputFallback | None = None
     online_only: tuple[Path, ...] = ()
     online_only_fields: tuple[tuple[str, Path], ...] = ()
     # Where a worker's FASTA is unknown, so its online-only files can't be
@@ -648,6 +650,7 @@ def prepare_submission(
     default_outdir: str | None,
     allow_online_only: bool = False,
     guided_job_id: str | None = None,
+    batch_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -658,19 +661,30 @@ def prepare_submission(
     values = op.request_values(original)
     if default_outdir and "outdir" in values and not values["outdir"]:
         values["outdir"] = default_outdir
-    filled = with_config_defaults(params_from_json(op, values))
+    fallbacks: list[OutputFallback] = []
+    scope = (
+        read_scope.limited_to(guard.allows)
+        if guard is not None
+        else contextlib.nullcontext()
+    )
+    with scope:
+        filled = with_config_defaults(
+            params_from_json(op, values), on_output_fallback=fallbacks.append
+        )
     # Keep host defaults for execution without turning them into requested paths.
     values = op.request_values(filled)
     if guard is not None:
         guard.check_request(params_from_json(op, values))
+    job_id = batch_job_id or guided_job_id
+    prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
     if (
-        guided_job_id is not None
-        and (prefix := _GUIDED_RUN_PREFIXES.get(op.name))
+        job_id
+        and prefix
         and not getattr(original, "outdir", None)
         and (root := values.get("outdir"))
     ):
-        require_uuid4(guided_job_id)
-        values["outdir"] = str(Path(root) / f"{prefix}-{guided_job_id}")
+        require_uuid4(job_id)
+        values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
         filled = with_config_defaults(params_from_json(op, values))
     bound = bind_destination(filled) if op.kind != "query" else {}
     values.update(bound)
@@ -726,6 +740,7 @@ def prepare_submission(
         effective,
         output_folder(op, values, default_outdir),
         issue,
+        output_fallback=fallbacks[0] if fallbacks else None,
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,

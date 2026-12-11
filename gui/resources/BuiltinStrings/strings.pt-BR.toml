@@ -2401,6 +2401,7 @@
 "next.jobs.activeCount.other" = "Trabalhos %{count} em execução ou em fila de espera"  # i18n-source-hash:9099f933
 "next.jobs.allowAnalysisDownload" = "Permitir o download e executar novamente"  # i18n-source-hash:9d2b5b95
 "next.jobs.allowDownload" = "Permitir e retomar"  # i18n-source-hash:5fab0716
+"next.jobs.allowLabFolder" = "Permitir esta pasta"  # i18n-source-hash:9b80e0cf
 "next.jobs.allowRerun" = "Não apareceu nenhum novo trabalho — permitir repetir"  # i18n-source-hash:b0849011
 "next.jobs.allowRerunHelp" = "Isto só desbloqueia os controlos. Poderá ainda aparecer um pedido atrasado no Jobs."  # i18n-source-hash:3b40fccc
 "next.jobs.alternate" = "Escolha outra pasta de saída"  # i18n-source-hash:f9a0e81d
@@ -2510,6 +2511,8 @@
 "next.jobs.jobs" = "Trabalhos"  # i18n-source-hash:437736fd
 "next.jobs.keepHistory" = "Manter histórico"  # i18n-source-hash:7623d7cb
 "next.jobs.keepRunning" = "Manter o trabalho"  # i18n-source-hash:ca1e7be4
+"next.jobs.labFolderNotAllowed" = "A pasta do laboratório %{folder} não está entre as pastas permitidas."  # i18n-source-hash:811b3d5d
+"next.jobs.labFolderNotWritable" = "Não é possível gravar na pasta do laboratório %{folder}."  # i18n-source-hash:f39ab13b
 "next.jobs.loadLog" = "A carregar o registo..."  # i18n-source-hash:97fe521d
 "next.jobs.loading" = "Carregando trabalhos..."  # i18n-source-hash:efda338a
 "next.jobs.log" = "Registo"  # i18n-source-hash:8bf95ea3
@@ -2527,6 +2530,7 @@
 "next.jobs.nothingRunning" = "Nenhuma tarefa em andamento."  # i18n-source-hash:5712f6ba
 "next.jobs.nothingStopped" = "Nada precisa da tua atenção."  # i18n-source-hash:b533ce82
 "next.jobs.oldServer" = "Atualize o WGS Extract para acompanhar o progresso detalhado e repetir execuções. Você ainda pode interromper tarefas."  # i18n-source-hash:33ff63b5
+"next.jobs.openOutputFolder" = "Abrir pasta de saída"  # i18n-source-hash:3d88b06c
 "next.jobs.openSettings" = "Abrir a Configuração"  # i18n-source-hash:134635e9
 "next.jobs.origin.api" = "Iniciado fora do aplicativo"  # i18n-source-hash:e693af47
 "next.jobs.origin.automatic" = "Iniciado automaticamente"  # i18n-source-hash:26a2b8ef
@@ -2590,6 +2594,7 @@
 "next.jobs.reviewDownloadRetry" = "Revisar o download e executar novamente"  # i18n-source-hash:f779ae51
 "next.jobs.running" = "Executando"  # i18n-source-hash:73989d9c
 "next.jobs.runningTool" = "Executando %{tool}"  # i18n-source-hash:b22a5ceb
+"next.jobs.savedInFolder" = "Salvo em %{folder}."  # i18n-source-hash:0503d6ac
 "next.jobs.selectAllHistory" = "Selecionar tudo"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "Selecionar %{job}"  # i18n-source-hash:8772afcd
 "next.jobs.staleAt" = "O estado da tarefa é desconhecido durante a reconexão. Última atualização: %{time}."  # i18n-source-hash:c0b45429

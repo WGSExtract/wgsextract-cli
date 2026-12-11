@@ -82,6 +82,7 @@ from .transport import (
     JobOrigin,
     JobProgress,
     JobSummary,
+    OutputFallbackNotice,
     Status,
 )
 from .worker_process import (
@@ -95,6 +96,11 @@ from .worker_process import (
 SERVER_STOPPED = (
     "Stopped because WGS Extract shut down or restarted before the job finished. "
     "Run it again."
+)
+
+# Other Library batch analyses run singly through the ordinary job endpoint.
+_SINGLE_BATCH_ANALYSES = frozenset(
+    {"ancestry/admixture", "info/coverage-sample", "info"}
 )
 
 MAX_FINISHED_JOBS = 128
@@ -329,6 +335,13 @@ class JobManager:
             rerun=rerun_of is not None,
             allow_online_only=allow_online_only,
             guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
+            batch_job_id=(
+                job_id
+                if origin
+                and origin["surface"] == "batch"
+                and op.name in _SINGLE_BATCH_ANALYSES
+                else None
+            ),
         )
         return self.submit_prepared(
             op,
@@ -366,6 +379,7 @@ class JobManager:
             workspace = hold_workspace()
         except WGSExtractError as error:
             raise RequestError(409, "workspace_busy", str(error)) from error
+        fallback = submission.output_fallback
         with workspace.cleanup:
             return self._submit(
                 op,
@@ -378,6 +392,13 @@ class JobManager:
                 batch=batch,
                 origin=origin,
                 approved_online_only=submission.online_only,
+                output_fallback={
+                    "reason": fallback.reason,
+                    "lab_folder": str(fallback.lab_folder),
+                    "destination": submission.outdir,
+                }
+                if fallback is not None
+                else None,
                 reserved=reserved,
             )
 
@@ -398,6 +419,7 @@ class JobManager:
         rerun: bool = False,
         allow_online_only: bool = False,
         guided_job_id: str | None = None,
+        batch_job_id: str | None = None,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -410,6 +432,7 @@ class JobManager:
             default_outdir=self.default_outdir,
             allow_online_only=allow_online_only,
             guided_job_id=guided_job_id,
+            batch_job_id=batch_job_id,
         )
 
     def _submit(
@@ -425,6 +448,7 @@ class JobManager:
         batch: AnalysisBatch | None,
         origin: JobOrigin | None,
         approved_online_only: tuple[Path, ...] = (),
+        output_fallback: OutputFallbackNotice | None = None,
         reserved: bool = False,
     ) -> JobSnapshot:
         if job_id is not None and not reserved:
@@ -443,6 +467,7 @@ class JobManager:
             batch=batch,
             batch_member=batch is not None,
             origin=origin,
+            output_fallback=output_fallback,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:

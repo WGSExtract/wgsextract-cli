@@ -2401,6 +2401,7 @@
 "next.jobs.activeCount.other" = "%{count}-Jobs laufen oder stehen an"  # i18n-source-hash:9099f933
 "next.jobs.allowAnalysisDownload" = "Download erlauben und erneut starten"  # i18n-source-hash:9d2b5b95
 "next.jobs.allowDownload" = "Erlauben und Wiederaufnahme"  # i18n-source-hash:5fab0716
+"next.jobs.allowLabFolder" = "Diesen Ordner erlauben"  # i18n-source-hash:9b80e0cf
 "next.jobs.allowRerun" = "Kein neuer Job erschien - Wiederholen erlauben"  # i18n-source-hash:b0849011
 "next.jobs.allowRerunHelp" = "Dadurch werden nur die Steuerelemente entsperrt. Eine verzögerte Anforderung könnte in Jobs immer noch erscheinen."  # i18n-source-hash:3b40fccc
 "next.jobs.alternate" = "Wählen Sie einen anderen Ausgabeordner"  # i18n-source-hash:f9a0e81d
@@ -2510,6 +2511,8 @@
 "next.jobs.jobs" = "Aufträge"  # i18n-source-hash:437736fd
 "next.jobs.keepHistory" = "Verlauf behalten"  # i18n-source-hash:7623d7cb
 "next.jobs.keepRunning" = "Weiterbeschäftigung"  # i18n-source-hash:ca1e7be4
+"next.jobs.labFolderNotAllowed" = "Der Laborordner %{folder} ist nicht in Ihren erlaubten Ordnern enthalten."  # i18n-source-hash:811b3d5d
+"next.jobs.labFolderNotWritable" = "Der Laborordner %{folder} ist nicht beschreibbar."  # i18n-source-hash:f39ab13b
 "next.jobs.loadLog" = "Ladeprotokoll..."  # i18n-source-hash:97fe521d
 "next.jobs.loading" = "Verladejobs..."  # i18n-source-hash:efda338a
 "next.jobs.log" = "Logbuch"  # i18n-source-hash:8bf95ea3
@@ -2527,6 +2530,7 @@
 "next.jobs.nothingRunning" = "Keine laufenden Aufträge."  # i18n-source-hash:5712f6ba
 "next.jobs.nothingStopped" = "Nichts braucht deine Aufmerksamkeit."  # i18n-source-hash:b533ce82
 "next.jobs.oldServer" = "Aktualisieren Sie WGS Extract für detaillierten Fortschritt und erneute Durchläufe. Sie können Aufträge weiterhin stoppen."  # i18n-source-hash:33ff63b5
+"next.jobs.openOutputFolder" = "Ausgabeordner öffnen"  # i18n-source-hash:3d88b06c
 "next.jobs.openSettings" = "Offene Einstellungen"  # i18n-source-hash:134635e9
 "next.jobs.origin.api" = "Außerhalb der App gestartet"  # i18n-source-hash:e693af47
 "next.jobs.origin.automatic" = "Automatisch gestartet"  # i18n-source-hash:26a2b8ef
@@ -2590,6 +2594,7 @@
 "next.jobs.reviewDownloadRetry" = "Download prüfen und erneut starten"  # i18n-source-hash:f779ae51
 "next.jobs.running" = "Läuft"  # i18n-source-hash:73989d9c
 "next.jobs.runningTool" = "%{tool} läuft"  # i18n-source-hash:b22a5ceb
+"next.jobs.savedInFolder" = "Gespeichert in %{folder}."  # i18n-source-hash:0503d6ac
 "next.jobs.selectAllHistory" = "Alle auswählen"  # i18n-source-hash:913afff1
 "next.jobs.selectHistoryJob" = "%{job} auswählen"  # i18n-source-hash:8772afcd
 "next.jobs.staleAt" = "Der Auftragsstatus ist bis zur Wiederverbindung unbekannt. Letzte Aktualisierung: %{time}."  # i18n-source-hash:c0b45429

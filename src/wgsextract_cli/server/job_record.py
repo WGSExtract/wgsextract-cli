@@ -38,6 +38,7 @@ from .transport import (
     JobQueue,
     JobSummary,
     Kind,
+    OutputFallbackNotice,
     ReferenceDownload,
     Status,
     WorkingCopyUsage,
@@ -110,6 +111,7 @@ class Job:
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
+    output_fallback: OutputFallbackNotice | None = None
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -193,6 +195,8 @@ class Job:
             data.pop("invocation", None)
         if self.origin is None:
             data.pop("origin", None)
+        if self.output_fallback is None:
+            data.pop("output_fallback", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -249,6 +253,8 @@ class Job:
             data["batch_member"] = True
         if self.origin is not None:
             data["origin"] = self.origin
+        if self.output_fallback is not None:
+            data["output_fallback"] = self.output_fallback
         if advice := advice_for(self.status, self.error, self.exit_code, self.op):
             data["failure"] = advice
         return data if full else _compact_view(data)
@@ -434,6 +440,8 @@ class JobSnapshot:
             data.pop("invocation", None)
         if inputs and (files := display_inputs(self.op, self._data.get("params", {}))):
             data["inputs"] = files
+        if not (inputs or full):
+            data.pop("output_fallback", None)
         if not inputs and "origin" in data:
             origin = data["origin"].copy()
             origin.pop("people", None)

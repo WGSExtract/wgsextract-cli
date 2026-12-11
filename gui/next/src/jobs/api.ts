@@ -111,6 +111,7 @@ export interface Job {
   review_download?: boolean;
   analysis_key?: string;
   invocation?: JobInvocation;
+  output_fallback?: { reason: "not_allowed" | "not_writable"; lab_folder: string; destination: string };
   reference_download?: { code: string; library: string };
   result?: {
     inputs?: JobOutput[];

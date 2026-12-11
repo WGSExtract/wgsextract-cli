@@ -1,12 +1,9 @@
 """What a run does to the My Genomes library: where its outputs go, and what
 it records in the entry its input belongs to.
 
-A run whose primary input belongs to a genome entry (a file catalogued for
-it, or a file in its folder) writes its outputs to the entry's folder unless
-config.toml sets an output_directory, so a person's outputs stay together and
-the lab's folder is left alone. After the run, outputs written anywhere else
-are catalogued for the entry, and the top-level figures ``info`` measured for
-a file (depth, reads, sex, ...) are kept with it for the library's tables.
+A run's outputs are catalogued for its genome entry wherever the run saved
+them. The top-level figures ``info`` measured for a file (depth, reads, sex,
+...) are kept with it for the library's tables.
 
 Microarray Singlets are left out: a tester's raw data is listed there, and
 what is made from it goes beside it as before."""
@@ -77,18 +74,6 @@ def owning_entry(path: Path, root: Path | None = None) -> Entry | None:
         best = max(holding, key=lambda e: len(path_key(e.folder)))
         return None if best.is_excluded(path) else best
     return next((e for e in found if e.find(path) is not None), None)
-
-
-def entry_output_folder(source: Path) -> Path | None:
-    """The folder outputs made from ``source`` go to by default: its genome
-    entry's folder, or None when it belongs to none (or the library can't be
-    read, which never stops a run)."""
-    try:
-        found = owning_entry(source)
-    except (OSError, ValueError) as e:
-        logging.debug(f"My Genomes library not consulted for {source}: {e}")
-        return None
-    return found.folder if found else None
 
 
 def is_record(path: Path) -> bool:

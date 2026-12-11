@@ -690,6 +690,12 @@ class JobInvocation(TypedDict):
     command: str
 
 
+class OutputFallbackNotice(TypedDict):
+    reason: Literal["not_allowed", "not_writable"]
+    lab_folder: str
+    destination: str
+
+
 class Job(JobRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
@@ -701,6 +707,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    output_fallback: OutputFallbackNotice
     y_sex_override: Literal[True]
     rerun_of: str
     invocation: JobInvocation

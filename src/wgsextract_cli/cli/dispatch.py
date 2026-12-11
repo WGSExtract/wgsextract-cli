@@ -334,7 +334,7 @@ def command_reads_urls(args: argparse.Namespace) -> bool:
 def _run_command(
     args: argparse.Namespace, explicit_dests: set[str], result: CommandResult
 ) -> None:
-    # --genome fills in input/outdir; preflight failures keep the snapshot.
+    # --genome fills in the input; preflight failures keep the snapshot.
     if (
         hasattr(args, "outdir")
         and args.outdir is None

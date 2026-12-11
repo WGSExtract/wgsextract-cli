@@ -8,7 +8,6 @@ import { describe, estimate, newJobId, type Estimate } from "../tools/api.ts";
 import {
   analysisItem,
   analyses,
-  analysisOutput,
   analysisTotals,
   currentResult,
   missingGenome,
@@ -96,8 +95,7 @@ export async function reviewAnalyses(
   choices: AnalysisChoice[],
   jobs: readonly Job[],
   rerun: boolean,
-  signal: AbortSignal,
-  outputRoot?: string
+  signal: AbortSignal
 ): Promise<BatchPlan> {
   const ancestryPanel: DownloadSelection = { kind: "ancestry", id: "hgdp1kg-v1", label: t.ancestry };
   const schema = await describe(analysis.op, signal).catch(() => undefined);
@@ -188,7 +186,7 @@ export async function reviewAnalyses(
       const input = eligibility.params.input;
       if (typeof input !== "string") return blocked(t.checkFailed);
       const jobId = newJobId();
-      const params = { ...eligibility.params, network: "off", outdir: analysisOutput(input, jobId, outputRoot) };
+      const params = { ...eligibility.params, network: "off" };
       const check = await estimate(analysis.op, params, signal).catch(() => undefined);
       if (!check) return blocked(t.checkFailed);
       const genome = missingGenome(analysis, choice, check);

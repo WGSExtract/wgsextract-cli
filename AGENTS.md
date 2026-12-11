@@ -8,6 +8,8 @@ lint, type and test-smell checks. Qualify changed scientific pipelines with
 small inputs first, then realistic full data. See [developer setup](docs/developer_setup.md)
 and [desktop guidance](gui/AGENTS.md).
 
+Follow the [output location rules](docs/standards/output-locations.md) for all result destinations.
+
 Keep CLI defaults offline and preserve compatibility for shipped data.
 Disclose the data and destination before separately opting in to sending
 sample-derived data. Keep desktop startup offline until first-launch consent.

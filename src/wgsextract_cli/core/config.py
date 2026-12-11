@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from collections.abc import Iterable, Iterator, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
@@ -13,6 +13,7 @@ from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.workspace_activity import relocated_config_path, workspace_use
 
 if TYPE_CHECKING:
+    from wgsextract_cli.core.output_location import OutputFallback
     from wgsextract_cli.core.settings_schema import Settings
 
 APP_NAME = "wgsextract"
@@ -767,15 +768,18 @@ def mygenomes_library() -> str:
     return str(existing or default_mygenomes_library())
 
 
-def output_directory(inputs: Iterable[object] = ()) -> str | None:
-    """config output_directory, else the WGSEv6/ folder beside the primary
-    input among ``inputs`` (core/output_location.py); None when neither."""
+def output_directory(
+    inputs: Iterable[object] = (),
+    *,
+    on_fallback: Callable[[OutputFallback], None] | None = None,
+) -> str | None:
+    """Use the configured directory or infer it from the primary input."""
     configured = settings.get("output_directory")
     if configured:
         return str(configured)
     from wgsextract_cli.core.output_location import default_output_directory
 
-    default = default_output_directory(inputs)
+    default = default_output_directory(inputs, on_fallback=on_fallback)
     return str(default) if default else None
 
 

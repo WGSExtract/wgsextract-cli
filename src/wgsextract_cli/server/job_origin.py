@@ -140,5 +140,14 @@ def start_log(log: TextIO, job: Job, outdir: str) -> None:
             lines.extend(f"Input: {path}" for path in inputs["paths"])
         if outdir:
             lines.append(f"Output folder: {outdir}")
+    if fallback := job.output_fallback:
+        why = (
+            "isn't in your allowed folders"
+            if fallback["reason"] == "not_allowed"
+            else "isn't writable"
+        )
+        lines.append(
+            f"The lab folder {fallback['lab_folder']} {why}. Output folder: {fallback['destination']}"
+        )
     log.write("\n".join(map(log_line, lines)) + "\n")
     log.flush()

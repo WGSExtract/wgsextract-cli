@@ -154,6 +154,15 @@ def inspect_submission(
 ) -> SubmissionInspection:
     params, values = submission.params, submission.values
     diagnostics = [submission.diagnostic] if submission.diagnostic else []
+    if fallback := submission.output_fallback:
+        diagnostics.append(
+            diagnostic(
+                "output_fallback",
+                "outdir",
+                fallback.message(submission.outdir),
+                severity="warning",
+            )
+        )
     checked: dict[str, list[Path]] = {}
     skipped: set[str] = set()
     if submission.diagnostic and submission.diagnostic["severity"] == "error":

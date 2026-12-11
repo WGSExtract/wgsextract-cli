@@ -122,7 +122,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
       assert.equal(params.ref, reference);
       assert.equal(params.network, "off");
       assert.equal(params.download, undefined);
-      assert.ok(params.outdir.startsWith("/fixture/results/WGSEv6/") && params.outdir.endsWith(id));
+      assert.ok(params.outdir.startsWith("/fixture/results/") && params.outdir.endsWith(id));
       if (op === "vcf/sv") assert.equal(params.caller, "sniffles");
       receipts.push({ id, op, created: "2026-01-01", status: "succeeded" });
     }

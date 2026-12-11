@@ -201,6 +201,19 @@ def _run(args: argparse.Namespace) -> None:
     explicit_roots = _explicit_roots(args.allow)
     mygenomes_root = _configured_mygenomes_root()
     roots = explicit_roots + _configured_roots()
+    if not transport or args.allow_jobs:
+        from wgsextract_cli.core.output_location import workspace_output_directory
+
+        fallback = workspace_output_directory()
+        # Authorize only workspace output/, never a symlink target outside it.
+        try:
+            if (
+                not is_network_path(str(fallback))
+                and fallback.resolve() == fallback.parent.resolve() / fallback.name
+            ):
+                roots.append(fallback)
+        except (OSError, RuntimeError):
+            pass
     guard = PathGuard(
         roots,
         allow_destructive=args.allow_destructive,

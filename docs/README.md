@@ -87,6 +87,7 @@ are generated from their sources.
 | [Local server](server.md) | Use HTTP/JSON or MCP with allowed-path restrictions |
 | [Result manifest](result-manifest.md) | Consume structured results, warnings and provenance |
 | [Output contracts](output-contracts.md) | Know which output fields are stable, experimental or internal |
+| [Output location rules](standards/output-locations.md) | Choose result folders consistently across interfaces |
 | [Variant table](variant-table.md) | Query TSV/SQLite output |
 | [Parquet](parquet.md) | Use typed tables with DuckDB, Polars or other tools |
 

@@ -80,7 +80,11 @@
   const selected = $derived(offered.filter(({ id }) => selection.has(id)));
   const checkContext = $derived(JSON.stringify([alignment, ref, folder, [...gpu], offered.map(({ id }) => id)]));
   const canCheck = $derived(
-    !checking && offered.length > 0 && localPath(alignment) && localPath(folder) && (!ref.trim() || localPath(ref))
+    !checking &&
+      offered.length > 0 &&
+      localPath(alignment) &&
+      (!folder.trim() || localPath(folder)) &&
+      (!ref.trim() || localPath(ref))
   );
   const checked = $derived(selected.flatMap(({ id }) => checks.get(id) ?? []));
   const canReview = $derived(

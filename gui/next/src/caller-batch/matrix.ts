@@ -65,8 +65,6 @@ export function candidatesFor(
   folder: string,
   gpu: ReadonlySet<string>
 ): Candidate[] {
-  const isOutputRoot = /[/\\]WGSEv6[/\\]?$/i.test(folder);
-  const parent = isOutputRoot ? folder : childPath(folder, "WGSEv6");
   return callers.flatMap((caller) =>
     caller.cells
       .filter((cell) => available.has(cell.op))
@@ -79,7 +77,7 @@ export function candidatesFor(
           params: {
             input,
             ...(reference ? { ref: reference } : {}),
-            outdir: childPath(parent, `${cell.id}-${id}`),
+            ...(folder ? { outdir: childPath(folder, `${cell.id}-${id}`) } : {}),
             network: "off",
             ...cell.options,
             ...(caller.gpu ? { gpu: gpu.has(cell.id) } : {}),

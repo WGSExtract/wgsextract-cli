@@ -4,8 +4,7 @@ A lab delivers primary files: a BAM or CRAM, FASTQs, VCFs or a raw microarray
 file, maybe with their indexes. The folder holding them is the lab's results
 and is treated as immutable: outputs go to a ``WGSEv6/`` folder inside it, so
 the original folder and its ``WGSEv6/`` together are the person's genome file
-set. An input that belongs to a My Genomes entry has its outputs written to
-the entry's folder instead (core/mygenomes/outputs.py). An input already in a
+set. An input already in a
 ``WGSEv6/`` folder (or the ``wgse/`` folder of
 releases up to v0.8.8) was made by this tool, and further outputs go beside it.
 
@@ -16,10 +15,13 @@ into a ``manifests/`` subfolder of the output directory: when a run writes an
 index into the lab's folder, its manifest goes to the output directory's
 ``manifests/``. (``sign create`` writes beside its inputs by design.)"""
 
+import logging
+import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from os import PathLike, fspath
 from pathlib import Path
+from typing import Literal, NamedTuple
 from zipfile import BadZipFile, ZipFile
 
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
@@ -95,21 +97,71 @@ def primary_input(values: Iterable[object]) -> Path | None:
     return best[1] if best else None
 
 
-def default_output_directory(values: Iterable[object]) -> Path | None:
-    """The folder of the My Genomes entry the primary input belongs to;
-    else ``WGSEv6/`` beside the primary input, or the input's own folder when
-    it already is an output folder (``WGSEv6/``, or an older ``wgse/``); None
-    when the command reads no primary file (it then keeps its own default)."""
+class OutputFallback(NamedTuple):
+    reason: Literal["not_allowed", "not_writable"]
+    lab_folder: Path
+    destination: Path
+
+    def message(self, destination: str | Path | None = None) -> str:
+        why = (
+            "isn't in your allowed folders"
+            if self.reason == "not_allowed"
+            else "isn't writable"
+        )
+        return f"The lab folder {self.lab_folder} {why}. Output folder: {destination or self.destination}"
+
+
+def workspace_output_directory() -> Path:
+    from wgsextract_cli.core.users_workspace import users_workspace
+
+    return users_workspace() / "output"
+
+
+def _writable_directory(folder: Path) -> bool:
+    # Estimates and API parameter binding must not create directories or files.
+    for ancestor in (folder, *folder.parents):
+        try:
+            mode = ancestor.stat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return (
+            stat.S_ISDIR(mode)
+            and bool(mode & 0o222)
+            and os.access(ancestor, os.W_OK | os.X_OK)
+        )
+    return False
+
+
+def default_output_directory(
+    values: Iterable[object],
+    *,
+    on_fallback: Callable[[OutputFallback], None] | None = None,
+) -> Path | None:
+    """Use a writable, allowed WGSEv6/ beside the primary input, else workspace output/."""
+    from wgsextract_cli.core import read_scope
+
     source = primary_input(values)
     if source is None:
         return None
-    from wgsextract_cli.core.mygenomes.outputs import entry_output_folder
-
-    entry_folder = entry_output_folder(source)
-    if entry_folder is not None:
-        return entry_folder
-    folder = source.parent
-    return folder if folder.name.lower() in _OUTPUT_FOLDERS else folder / OUTPUT_FOLDER
+    parent = source.parent
+    folder = (
+        parent if parent.name.lower() in _OUTPUT_FOLDERS else parent / OUTPUT_FOLDER
+    )
+    reason: Literal["not_allowed", "not_writable"]
+    if not read_scope.may_follow(folder):
+        reason = "not_allowed"
+    elif (folder == parent or not folder.is_symlink()) and _writable_directory(folder):
+        return folder
+    else:
+        reason = "not_writable"
+    notice = OutputFallback(reason, parent, workspace_output_directory())
+    if on_fallback is not None:
+        on_fallback(notice)
+    else:
+        logging.warning(notice.message())
+    return notice.destination
 
 
 def primary_overwrite_warning(

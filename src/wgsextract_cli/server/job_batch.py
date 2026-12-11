@@ -70,7 +70,11 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
             offline.pop("download")
         try:
             submission = manager.prepare_submission(
-                op, offline, server.guard, allow_online_only=allow_online_only
+                op,
+                offline,
+                server.guard,
+                allow_online_only=allow_online_only,
+                batch_job_id=job_id,
             )
             submission.require_valid()
             if mixed and name in CALLER_OPERATIONS:

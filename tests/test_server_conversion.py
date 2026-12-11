@@ -26,6 +26,7 @@ from tests.server_helpers import work as work
 from tests.test_server_library_visibility import _library_files
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
+from wgsextract_cli.core import users_workspace
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
 from wgsextract_cli.core.artifacts import edge, input_artifact
 from wgsextract_cli.core.config import scoped_config
@@ -263,24 +264,38 @@ def _alignment(root, *, known_reference=True):
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Windows chmod does not revoke directory writes"
 )
-def test_2608_guided_fastq_export_uses_configured_output_from_read_only_input(
+@pytest.mark.parametrize("choice", ["default", "settings", "per-run", "read-only"])
+def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
+    choice,
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     source = tmp_path / "source"
     source.mkdir()
     bam, _ = _alignment(source)
-    output = tmp_path / "output"
-    output.mkdir()
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+    configured, requested = tmp_path / "configured", tmp_path / "chosen"
+    output = {
+        "default": source / "WGSEv6",
+        "settings": configured,
+        "per-run": requested,
+        "read-only": workspace / "output",
+    }[choice]
     config = tmp_path / "config.toml"
     config.write_text(
-        f"output_directory = {json.dumps(str(output))}\n", encoding="utf-8"
+        f"output_directory = {json.dumps(str(configured))}\n"
+        if choice in {"settings", "per-run"}
+        else "",
+        encoding="utf-8",
     )
     mode = source.stat().st_mode
-    source.chmod(0o555)
+    if choice == "read-only":
+        source.chmod(0o555)
     try:
-        if os.access(source, os.W_OK):
-            pytest.skip("This account can still write to a read-only directory")
         job_id = str(uuid4())
+        run = output / f"convert-{job_id}"
+        explicit = {"outdir": str(run)} if choice == "per-run" else {}
         with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
             status, job = client.request(
                 "POST",
@@ -290,6 +305,7 @@ def test_2608_guided_fastq_export_uses_configured_output_from_read_only_input(
                     "se": "unpaired.fastq.gz",
                     "network": "off",
                     "threads": 1,
+                    **explicit,
                 },
                 headers={
                     "X-WGSE-Origin": '{"surface":"guided"}',
@@ -298,14 +314,15 @@ def test_2608_guided_fastq_export_uses_configured_output_from_read_only_input(
             )
         assert status == 200 and job["status"] == "succeeded", job
         files = {item["role"]: Path(item["path"]) for item in job["result"]["outputs"]}
-        run = output / f"convert-{job_id}"
         assert {file.parent for file in files.values()} == {run}
         assert files["fastq_single"] == run / "unpaired.fastq.gz"
         assert (
             b"@read1"
             in gzip.decompress(files["fastq_single"].read_bytes()).splitlines()
         )
-        assert not (source / "WGSEv6").exists()
+        assert (source / "WGSEv6").exists() == (choice == "default")
+        if choice == "read-only":
+            assert job["output_fallback"]["destination"] == str(run)
     finally:
         source.chmod(mode)
 

@@ -31,12 +31,21 @@ test(
       status: "succeeded",
       created: "2026-12-04",
       result: { outputs: [{ path: `/allowed/${report}` }, { path: `/allowed/${archive}` }] },
+      output_fallback: { reason: "not_allowed", lab_folder: "/lab", destination: "/allowed" },
     };
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell";
     });
     await page.route("**/api/next/settings", (route) =>
-      route.fulfill({ json: { remote, network: { consent: "deferred" } } })
+      route.fulfill({
+        json: {
+          remote,
+          path: "/config.toml",
+          target: "/config.toml",
+          allowedRoots: [],
+          network: { consent: "deferred" },
+        },
+      })
     );
     await page.route("**/v1/library?include_unlisted=1", (route) =>
       route.fulfill({ json: { people: [], unassigned: [] } })
@@ -81,13 +90,14 @@ test(
       });
     });
     const region = page.getByRole("region", { name: "Files made" });
-    const nativeFolder = region.getByRole("button", { name: "Show in folder", exact: true });
+    const nativeFolder = region.getByRole("button", { name: "Open output folder", exact: true });
     const shots = fileURLToPath(new URL("../../../out/remote-artifacts/", import.meta.url));
     await mkdir(shots, { recursive: true });
     await page.goto(`${url}/next/jobs/saved-qc`);
     const view = region.getByRole("button", { name: `View: ${report}` });
     await view.waitFor();
     assert.equal(await nativeFolder.count(), 0);
+    assert.equal(await region.getByRole("button", { name: "Allow this folder" }).count(), 0);
     assert.equal(await region.getByRole("button", { name: /^Open:/ }).count(), 0);
     await page.getByText("Connected to the app", { exact: true }).waitFor();
     await page.getByText("Log", { exact: true }).click();
@@ -110,6 +120,27 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
+    await region.getByText("The lab folder /lab isn’t in your allowed folders.").waitFor();
+    await region.getByText("Saved in /allowed.", { exact: true }).waitFor();
+    await region.getByText("/allowed/qc-report.html", { exact: true }).waitFor();
+    await page.route("**/api/path/pick", (route) => {
+      const { defaultPath, newRoot } = route.request().postDataJSON();
+      assert.equal(defaultPath, "/lab");
+      assert.equal(newRoot, true);
+      return route.fulfill({ json: { path: "/lab", canonicalPath: "/lab" } });
+    });
+    const grants = [];
+    await page.route("**/api/next/settings/allowed-roots", (route) => {
+      grants.push(route.request().postDataJSON());
+      return route.fulfill({ json: { allowedRoots: ["/lab"], allowedRootLabels: ["/lab"] } });
+    });
+    await region.getByRole("button", { name: "Allow this folder" }).click();
+    const confirmation = region.getByRole("group", { name: "Allow access to this folder?" });
+    await confirmation.getByText("/lab", { exact: true }).waitFor();
+    assert.equal(grants.length, 0);
+    await confirmation.getByRole("button", { name: "Allow folder", exact: true }).click();
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(grants[0].confirmedCanonicalPath, "/lab");
     assert.equal(await page.getByRole("banner").locator(".computer-status:not(.visually-hidden)").count(), 0);
     assert.equal(await page.getByRole("banner").getByText("Connected to the app", { exact: true }).count(), 0);
     assert.equal(await page.getByRole("banner").getByText("This computer", { exact: true }).count(), 0);
@@ -1264,7 +1295,7 @@ test(
       .getByRole("region", { name: "How it went" })
       .getByText("Made from example.vcf.gz (VCF, hg38).")
       .waitFor();
-    assert.doesNotMatch(await page.getByRole("main").innerText(), /\/data\/|\{\{/);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /\{\{/);
     assert.ok(
       await page
         .locator("main a[href]")
@@ -1272,7 +1303,7 @@ test(
     );
     await page.getByText("Run details and provenance").click();
     await page.getByText("fixture-version").waitFor(); // locator-guard: dynamic — fixture metadata
-    await page.getByRole("button", { name: "Show in folder", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Open output folder", exact: true }).press("Enter");
     await page
       .getByRole("alert")
       .getByText(/receipt changed/)

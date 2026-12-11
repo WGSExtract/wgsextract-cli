@@ -2,6 +2,7 @@
   import { message } from "../locale.ts";
   import { systemOpenable } from "../../../app/shared/artifact-type.ts";
   import { FolderOpen } from "@lucide/svelte";
+  import AllowFolderShortcut from "../settings/AllowFolderShortcut.svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation } from "../desktop-location.ts";
@@ -26,8 +27,11 @@
     openViewer?: OpenViewer;
     source?: SavedSource;
   } = $props();
-  const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   const { remote } = desktopLocation();
+  const outputs = $derived(job.result?.outputs ?? []);
+  const recorded = $derived(outputs.map(listedFile));
+  const fallback = $derived(!remote() ? job.output_fallback : undefined);
+  let labAllowed = $state(false);
   let checked = $state<SavedOutput[]>();
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
@@ -106,16 +110,43 @@
         onclick={() => reveal(folderReceipt)}
       >
         <FolderOpen size={16} aria-hidden="true" />
-        {message("next.ui.jobs.resultFiles.show-in-folder")}
+        {message("next.jobs.openOutputFolder")}
       </button>
     {/if}
   </div>
+  {#if fallback}
+    <StateNotice
+      kind="info"
+      title={fallback.reason === "not_allowed"
+        ? message("next.jobs.labFolderNotAllowed", { folder: fallback.lab_folder })
+        : message("next.jobs.labFolderNotWritable", { folder: fallback.lab_folder })}
+    >
+      {#snippet description()}
+        <p>{message("next.jobs.savedInFolder", { folder: fallback.destination })}</p>
+      {/snippet}
+      {#snippet actions()}
+        {#if fallback.reason === "not_allowed" && !labAllowed}
+          <AllowFolderShortcut
+            defaultPath={fallback.lab_folder}
+            label={message("next.jobs.allowLabFolder")}
+            onAllowed={(folder) => {
+              labAllowed = folder === fallback.lab_folder;
+            }}
+          />
+        {/if}
+      {/snippet}
+    </StateNotice>
+  {/if}
   {#if files.length}
     <ul class="sheet sheet-rows job-list">
-      {#each files as file (file)}
+      {#each files as file, index (file)}
         {@const guide = job.op === "microarray" && exportDestination(file)}
+        {@const path = !remote() ? outputs[file.outputIndex ?? index]?.path : undefined}
         <li class="sheet-row result-file">
-          <samp class="sheet-row-main">{file.name}</samp>
+          <div class="sheet-row-main">
+            <samp>{file.name}</samp>
+            {#if path}<samp class="job-muted output-path">{path}</samp>{/if}
+          </div>
           <span class="job-muted">
             {#if guide || file.label || file.kind}<strong>
                 {guide ? guide.format : (file.label ?? file.kind)}
@@ -253,6 +284,10 @@
   .result-file samp,
   .guides samp {
     font-size: 0.92em;
+  }
+  .output-path {
+    display: block;
+    overflow-wrap: anywhere;
   }
   .result-file strong {
     color: var(--c-text);

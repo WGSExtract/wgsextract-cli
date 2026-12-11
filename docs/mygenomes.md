@@ -101,16 +101,13 @@ tester.
 
 ## Outputs and measurements
 
-When a command's main input (its BAM/CRAM, FASTQ, VCF or microarray file)
-belongs to a genome entry, its outputs go to the entry's folder, unless
-`output_directory` is set in `config.toml` or you give `--outdir`. Inputs
-outside the library keep the usual `WGSEv6/` folder beside them. Microarray
-Singlets keep it too, so the singlets list holds only the testers' raw data.
+Adding a lab file to My Genomes does not move it or change the default output
+folder. WGS Extract writes to `WGSEv6/` beside the original unless you choose
+another folder. See the [output location rules](standards/output-locations.md).
 
-After each successful run, outputs written outside the entry's folder (with
-`--outdir`, say) are added to the entry's catalog as generated files. Files in
-the entry's folder belong to it already. Run records (`manifests/`) and index
-files are not listed.
+After a successful run, outputs outside the entry’s folder are added to its
+catalog as generated files. Files in the entry’s folder already belong to it.
+Run records (`manifests/`) and index files are not listed.
 
 `info` keeps its top-level figures with the file it measured: mean depth,
 mapped reads (millions), gigabases, read length, paired, sequencer, reference

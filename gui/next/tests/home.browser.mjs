@@ -336,7 +336,7 @@ test(
     );
     assert.equal(jobs.length, 3);
     // contract: operations with fixed filenames must never overwrite another person's batch output.
-    assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
+    assert.ok(jobs.every(({ params }) => !Object.hasOwn(params, "outdir")));
     await page.getByRole("button", { name: "Review batch" }).click();
     await confirm.getByText("Skipped · 3 with current results").waitFor();
     assert.equal(await confirm.getByRole("button", { name: "Start 0 jobs" }).isDisabled(), true); // locator-guard: dynamic — fixture batch count
