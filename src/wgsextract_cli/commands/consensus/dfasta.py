@@ -167,17 +167,60 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
+def _manifest_matches_source(artifact: Path, source: Path) -> bool:
+    """True when ``artifact`` has a successful result manifest recording
+    ``source`` (same resolved path, size, and mtime_ns)."""
+    import json
+
+    from wgsextract_cli.core.results import manifest_path_for
+
+    manifest = manifest_path_for(artifact)
+    if not manifest.is_file():
+        return False
+    try:
+        doc = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if doc.get("status") != "ok":
+        return False
+    try:
+        src_resolved = str(source.resolve())
+        src_stat = source.stat()
+    except OSError:
+        return False
+    for entry in doc.get("inputs") or ():
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str):
+            continue
+        try:
+            if str(Path(raw_path).resolve()) != src_resolved:
+                continue
+        except OSError:
+            continue
+        size = entry.get("size_bytes")
+        mtime_ns = entry.get("mtime_ns")
+        if isinstance(size, int) and size != src_stat.st_size:
+            return False
+        if isinstance(mtime_ns, int) and mtime_ns != src_stat.st_mtime_ns:
+            return False
+        return True
+    return False
+
+
 def _cached_gvcf_valid(
     candidate: Path, params: ConsensusDfastaParams, ref: str
 ) -> bool:
-    """True only when ``candidate`` is a valid, up-to-date gVCF matching ``ref``
-    whose provenance covers ``params.region`` (whole-genome or exact match)."""
+    """True only when ``candidate`` is a valid, up-to-date gVCF with a matching
+    manifest for ``params.input`` and ``ref`` whose provenance covers
+    ``params.region`` (whole-genome or normalized exact match)."""
     from wgsextract_cli.core.reference_evidence import parse_provenance
 
     if not candidate.is_file() or candidate.stat().st_size <= 0:
         return False
     source = Path(params.input)
     if source.is_file() and candidate.stat().st_mtime < source.stat().st_mtime:
+        return False
+    if not _manifest_matches_source(candidate, source):
         return False
     try:
         header = run_command(
@@ -191,16 +234,25 @@ def _cached_gvcf_valid(
     )
     if provenance is None:
         return False
+    lengths = _reference_lengths(ref)
+    try:
+        check_vcf_build(str(candidate), lengths, "--ref")
+    except WGSExtractError:
+        return False
     cached_region = (provenance.region or "").strip()
     requested_region = (params.region or "").strip()
     # A whole-genome gVCF (cached_region == "") covers any requested region;
-    # a partial-region gVCF may only be reused for the exact same region.
-    if cached_region and cached_region != requested_region:
-        return False
-    try:
-        check_vcf_build(str(candidate), _reference_lengths(ref), "--ref")
-    except WGSExtractError:
-        return False
+    # a partial-region gVCF may only be reused for the same normalized region.
+    if cached_region:
+        if not requested_region:
+            return False
+        try:
+            norm_cached = _resolve_raw_region(cached_region, lengths)
+            norm_req = _resolve_raw_region(requested_region, lengths)
+        except WGSExtractError:
+            return False
+        if norm_cached != norm_req:
+            return False
     return True
 
 

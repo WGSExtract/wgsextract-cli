@@ -135,14 +135,26 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
     from wgsextract_cli.api._params import with_config_defaults
     from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
     from wgsextract_cli.commands.consensus.dfasta import (
+        _manifest_matches_source,
         _strip_raw_suffixes,
         run_to_fasta,
     )
 
     stem = _strip_raw_suffixes(path)
-    for folder in dict.fromkeys((outdir, Path(path).parent)):
+    source = Path(path)
+    for folder in dict.fromkeys((outdir, source.parent)):
         found = folder / f"{stem}.dfna.gz"
-        if found.is_file() and read_fai_lengths(found):
+        if (
+            found.is_file()
+            and read_fai_lengths(found)
+            and (
+                _manifest_matches_source(found, source)
+                or (
+                    not (found.parent / "manifests").exists()
+                    and found.stat().st_mtime >= source.stat().st_mtime
+                )
+            )
+        ):
             logging.info(f"Reading from the existing diploid FASTA {found.name}.")
             current_result().add_input(found, ROLE)
             return str(found)

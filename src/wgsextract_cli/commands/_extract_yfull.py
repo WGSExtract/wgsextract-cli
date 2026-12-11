@@ -174,8 +174,10 @@ def y_mt_from_dfasta(
         extract_dfasta_region_vcf,
     )
     from wgsextract_cli.core.raw.reader import DiploidFastaReader
+    from wgsextract_cli.core.variant_files import match_chromosome_name
+    from wgsextract_cli.core.y_contigs import primary_y
 
-    verify_dependencies(["bcftools", "samtools", "tabix"])
+    verify_dependencies(["bcftools", "samtools"])
     Path(outdir).mkdir(parents=True, exist_ok=True)
     with DiploidFastaReader(input_path) as reader:
         if reader.main_contigs:
@@ -188,8 +190,10 @@ def y_mt_from_dfasta(
             }
         contigs = list(lengths)
         build = build_from_chr1_length(lengths)
-    y_contigs = [c for c in contigs if c in ("chrY", "Y")]
-    mt_contigs = [c for c in contigs if c in ("chrM", "MT")]
+    y_contig = primary_y(contigs)
+    mt_contig = match_chromosome_name("MT", contigs)
+    y_contigs = [y_contig] if y_contig else []
+    mt_contigs = [mt_contig] if mt_contig else []
     selected = [*y_contigs, *mt_contigs]
     if not selected:
         raise WGSExtractError(
@@ -208,7 +212,7 @@ def y_mt_from_dfasta(
         f"Extracting {', '.join(selected)} variants from dFASTA into {out_vcf}..."
     )
     extract_dfasta_region_vcf(
-        input_path, Path(ref_fasta), selected, out_vcf, haploid=True
+        input_path, Path(ref_fasta), selected, out_vcf, haploid=True, verify_md5=True
     )
     current_result().add_output(out_vcf, "y_mt_vcf")
     if mt_contigs:

@@ -409,6 +409,15 @@ def _apply_records_to_contig(
                 and chr(buf[local_i]).upper() not in (ref_ch, "N")
             ):
                 continue
+            # Do not let a later SNV/indel silently overwrite a spanning deletion
+            # (e.g. a CNV <DEL> merged into the gVCF): mark conflicting sites unread.
+            if (
+                abs_i < variant_end0
+                and chr(buf[local_i]).upper() in DELETION_CHARS
+                and code.upper() not in DELETION_CHARS
+            ):
+                buf[local_i] = ord("N")
+                continue
             buf[local_i] = ord(code)
 
         # Record any insertion(s) attached to an anchor inside this region.

@@ -292,6 +292,7 @@ def extract_dfasta_region_vcf(
     out_vcf_gz: str | Path,
     *,
     haploid: bool = False,
+    verify_md5: bool = False,
 ) -> Path:
     """Convert selected contigs of a ``.dfna`` into a normalized, indexed variants VCF."""
     ref_p = Path(ref_fasta)
@@ -317,7 +318,7 @@ def extract_dfasta_region_vcf(
                     stream,
                     region=contig,
                     haploid_contigs=None,
-                    verify_md5=False,
+                    verify_md5=verify_md5,
                 )
             var_vcf = work / f"part_{idx}.vcf"
             with (

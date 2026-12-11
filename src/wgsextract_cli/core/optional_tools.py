@@ -581,11 +581,16 @@ def _gvcf_tools(args: argparse.Namespace) -> list[str]:
 
 
 def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
-    """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
-    if getattr(args, "t2t", False) is not True:
-        return []
+    """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2,
+    while dFASTA inputs extract Y+MT variants using bcftools and tabix."""
     raw_input = getattr(args, "input", None)
     if not raw_input:
+        return []
+    from wgsextract_cli.core.raw.reader import is_dfasta_path
+
+    if is_dfasta_path(os.fspath(raw_input)):
+        return ["bcftools"]
+    if getattr(args, "t2t", False) is not True:
         return []
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.yfull_realign import yfull_realign_mappers

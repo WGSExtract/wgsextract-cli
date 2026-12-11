@@ -807,3 +807,16 @@ def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     }
     assert {Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_to
     assert {ref, Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_from
+
+
+def test_2618_overlapping_del_and_snv_marks_conflict_unread(tmp_path: Path) -> None:
+    """PR #2618: a later SNV inside a spanning <DEL> marks the site unread ('N')."""
+    ref = _write_ref(tmp_path / "ref.fa", {"chr1": "ACGTACGT"})
+    body = _rec(2, "C", "<DEL>", "1/1", info="SVTYPE=DEL;END=6") + _rec(
+        4, "T", "A", "1/1"
+    )
+    gvcf = _write_gvcf(tmp_path / "del_snv.g.vcf.gz", body, {"chr1": 8})
+    _to(gvcf, ref, tmp_path / "out")
+    _, seqs = _read_dfna(tmp_path / "out" / "del_snv.dfna.gz")
+    # Pos 2 is the anchor ('C'); pos 3,5,6 are hom-del ('-'); pos 4 conflicts -> 'N'.
+    assert seqs == {"chr1": "NC-N--NN"}
