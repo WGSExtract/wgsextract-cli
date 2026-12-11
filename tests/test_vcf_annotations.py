@@ -511,6 +511,91 @@ def test_chain_annotate_runs_each_installed_step_on_the_last_output(
     ]
 
 
+@needs_bcftools
+def test_chain_annotate_resumes_migrated_journal_outside_configured_roots(
+    tmp_path, monkeypatch
+):
+    from wgsextract_cli.api import AnnotateChainParams
+    from wgsextract_cli.commands.annotate import chain
+    from wgsextract_cli.core import containers, steps
+    from wgsextract_cli.core.command_migration import RENAMED_COMMANDS, migrate_paths
+
+    library = tmp_path / "lib" / "downloads"
+    library.mkdir(parents=True)
+    _vcf(library / "clinvar_hg38.vcf.gz",
+         ["100 c1 C T . . CLNSIG=Pathogenic;CLNDN=X GT 0/1"],
+         contig="1", info=("CLNSIG", "CLNDN"))  # fmt: skip
+    table = _tsv(library / "revel_hg38.tsv.gz", REVEL_HEADER, ["1 100 100 C T 0.9"])
+    subprocess.run([get_tool_path("tabix"), "-s1", "-b2", "-e2", table], check=True)
+    sample = _sample(tmp_path, SAMPLE_ROWS)
+    reference_for_vcf(tmp_path / "lib" / "genomes" / "hg38.fa.gz", sample)
+    outdir = tmp_path / "external-output"
+    journal_path = outdir / "chain_annotate.steps.json"
+    args = (
+        "annotate", "chain", "--input", sample, "--ref", str(tmp_path / "lib"),
+        "--outdir", str(outdir), "--annotations", "clinvar,revel",
+    )  # fmt: skip
+    retired = next(
+        old for old, new in RENAMED_COMMANDS.items() if new == "annotate chain"
+    )
+    run_command = chain.run_command
+    launched = []
+    interrupt = True
+
+    def run_child(command, **kwargs):
+        if "--result-file" in command:
+            ann = Path(command[command.index("--result-file") + 1]).parent.name
+            launched.append(ann)
+            if interrupt and ann == "chain_step_2_revel":
+                raise KeyboardInterrupt
+        return run_command(command, **kwargs)
+
+    monkeypatch.setattr(chain, "run_command", run_child)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(AnnotateChainParams, "COMMAND", retired)
+        with pytest.raises(KeyboardInterrupt):
+            chain.run_chain_annotate(
+                AnnotateChainParams(
+                    input=Path(sample), outdir=outdir, ref=tmp_path / "lib",
+                    annotations="clinvar,revel",
+                )
+            )  # fmt: skip
+    old = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert old["workflow"] == retired
+    completed = old["steps"]["clinvar:1"]
+    running = old["steps"]["revel:2"]
+    assert completed["status"] == "complete"
+    assert running["status"] == "running"
+
+    interrupt = False
+    launched.clear()
+    monkeypatch.setattr(containers, "tagged_containers", lambda tags: [])
+    monkeypatch.setattr(
+        steps,
+        "tagged_processes",
+        lambda tags: ["PID 12345"] if running["token"] in tags else [],
+    )
+    with pytest.raises(WGSExtractError, match="killed annotate chain.*PID 12345"):
+        run_wgsextract(*args)
+    assert launched == []
+    migrated = journal_path.read_bytes()
+    new = json.loads(migrated)
+    assert new["workflow"] == "annotate chain"
+    assert new["steps"]["revel:2"] == running
+    assert migrate_paths([journal_path]).rewritten == 0
+    assert journal_path.read_bytes() == migrated
+
+    monkeypatch.setattr(steps, "tagged_processes", lambda tags: [])
+    run_wgsextract(*args)
+    assert launched == ["chain_step_2_revel"]
+    resumed = json.loads(journal_path.read_text(encoding="utf-8"))["steps"]
+    assert resumed["clinvar:1"]["run_id"] == completed["run_id"]
+    assert resumed["revel:2"]["status"] == "complete"
+    assert "snv:Pathogenic:0.9" in _query(
+        outdir / "chain_annotated.vcf.gz", "%ID:%CLNSIG:%REVEL\n"
+    )
+
+
 def test_chain_step_without_its_output_fails_and_keeps_intermediates(tmp_path):
     from wgsextract_cli.commands.annotate import chain
 

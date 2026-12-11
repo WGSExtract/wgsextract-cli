@@ -2,8 +2,8 @@
 
 This module holds the single table of retired command paths and HTTP op names
 from issue #2181 and rewrites existing result manifests, personal reports,
-saved server job records, last-run records and dependent cohort SHA-256
-bindings on disk in place.
+saved server job records, last-run records, step journals, sample workspace
+output indexes and dependent cohort SHA-256 bindings on disk in place.
 
 It is scheduled to be deleted in a later release once existing workspaces have
 migrated. No CLI alias, HTTP alias or read-time fallback exists: readers only
@@ -29,6 +29,7 @@ from ._command_migration_rewrite import (
     _repair_cohorts_in_roots,
     _resolve_root,
     _resolved_excludes,
+    _step_journal_needs_migration,
 )
 from ._command_migration_rewrite import (
     MigrationSummary as MigrationSummary,
@@ -37,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 4
+MIGRATION_VERSION = 5
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -136,6 +137,21 @@ def migrate_paths(
         exclude_dirs=exclude_dirs,
     )
     return summary
+
+
+def migrate_step_journal(path: Path) -> None:
+    """Migrate an on-disk journal even when its output folder isn't a known root."""
+    if not _step_journal_needs_migration(path, RENAMED_COMMANDS):
+        return
+    if not migrate_paths([path]).rewritten and _step_journal_needs_migration(
+        path, RENAMED_COMMANDS
+    ):
+        from wgsextract_cli.core.utils import WGSExtractError
+
+        raise WGSExtractError(
+            f"Could not migrate step journal {path}. Check for another writer or "
+            "a read-only journal and run 'wgsextract mygenomes migrate' to retry."
+        )
 
 
 @contextlib.contextmanager
@@ -387,7 +403,7 @@ def _log_summary(summary: MigrationSummary) -> None:
         else ""
     )
     log(
-        "Command-name migration (v%d): scanned %d JSON file(s), "
+        "Command-name migration (v%d): scanned %d file(s), "
         "rewrote %d, left %d unchanged, skipped %d%s.",
         summary.version,
         summary.scanned,

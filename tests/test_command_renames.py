@@ -462,6 +462,77 @@ def test_migrate_paths_leaves_non_manifest_files_untouched(tmp_path: Path) -> No
     assert plain_text.read_text(encoding="utf-8") == plain_body
 
 
+def test_migrate_paths_rewrites_analyze_journal_command_metadata(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    path = tmp_path / "analyze.steps.json"
+    workflow = "analyze comprehensive"
+    input_path = str(tmp_path / "vcf chain-annotate.vcf.gz")
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        step = Step(
+            "annotate:snp",
+            params={"command": ["vcf", "chain-annotate", "--input", input_path]},
+        )
+        with journal.running(journal.decide(step)) as run:
+            run.metrics["result_runs"] = [
+                {"run": "child", "command": "vcf chain-annotate"}
+            ]
+            output = tmp_path / "annotated.vcf"
+            output.touch()
+            run.add_output(
+                output,
+                result_producer={"run": "child", "command": "vcf chain-annotate"},
+            )
+        # Do not turn an unverifiable completion key into a trusted one.
+        with journal.running(
+            journal.decide(Step("annotate:other", params=step.params))
+        ):
+            pass
+    old = json.loads(path.read_text(encoding="utf-8"))
+    old["steps"]["annotate:other"]["key"] = "0" * 64
+    path.write_text(json.dumps(old), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 1
+    updated_params = {"command": ["annotate", "chain", "--input", input_path]}
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        decision = journal.check(Step("annotate:snp", params=updated_params))
+        assert not decision.run
+        assert decision.metrics["result_runs"] == [
+            {"run": "child", "command": "annotate chain"}
+        ]
+        assert decision.outputs[0]["result_producer"]["command"] == "annotate chain"
+        assert journal.check(Step("annotate:other", params=updated_params)).run
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_migrate_paths_rewrites_sample_workspace_output_index(tmp_path: Path) -> None:
+    from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
+    workspace = SampleWorkspace(tmp_path)
+    workspace.path.write_text(
+        "schema = 'wgsextract.sample/1'\n"
+        "[override]\n"
+        "sex = 'female'\n"
+        "[outputs.'sample.manifest.json']\n"
+        "command = 'vcf chain-annotate'\n"
+        "status = 'ok'\n",
+        encoding="utf-8",
+    )
+    assert migrate_paths([tmp_path]).rewritten == 1
+    migrated = workspace.path.read_text(encoding="utf-8")
+    assert tomllib.loads(migrated) == {
+        "schema": "wgsextract.sample/1",
+        "override": {"sex": "female"},
+        "outputs": {
+            "sample.manifest.json": {"command": "annotate chain", "status": "ok"}
+        },
+    }
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert workspace.path.read_text(encoding="utf-8") == migrated
+
+
 def test_migrate_paths_survives_read_only_file(tmp_path: Path) -> None:
     readonly = tmp_path / "readonly.manifest.json"
     writable = tmp_path / "writable.manifest.json"
