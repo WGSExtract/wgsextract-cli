@@ -167,42 +167,82 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
     return matched
 
 
-def _manifest_matches_source(artifact: Path, source: Path) -> bool:
-    """True when ``artifact`` has a successful result manifest recording
-    ``source`` (same resolved path, size, and mtime_ns)."""
-    import json
-
-    from wgsextract_cli.core.results import manifest_path_for
-
-    manifest = manifest_path_for(artifact)
-    if not manifest.is_file():
+def _file_record_matches(entry: object, target: Path, expected: Any) -> bool:
+    """True when manifest file record ``entry`` matches ``target``'s current
+    resolved path, size, mtime, and fingerprint (rejecting missing fields)."""
+    if not isinstance(entry, dict):
+        return False
+    raw_path = entry.get("path")
+    if not isinstance(raw_path, str):
         return False
     try:
-        doc = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if doc.get("status") != "ok":
-        return False
-    try:
-        src_resolved = str(source.resolve())
-        src_stat = source.stat()
+        if str(Path(raw_path).resolve()) != str(target.resolve()):
+            return False
     except OSError:
         return False
-    for entry in doc.get("inputs") or ():
-        raw_path = entry.get("path")
-        if not isinstance(raw_path, str):
-            continue
+    size = entry.get("size_bytes")
+    mtime = entry.get("mtime")
+    fp = entry.get("fingerprint")
+    if not isinstance(size, int) or not isinstance(mtime, str) or fp is None:
+        return False
+    return bool(
+        size == expected.size_bytes
+        and mtime == expected.mtime
+        and fp == expected.fingerprint
+    )
+
+
+def _manifest_matches_source(
+    artifact: Path, source: Path, *, ref: Path | None = None
+) -> bool:
+    """True when ``artifact`` has a successful result manifest in its
+    ``manifests/`` folder whose recorded output matches ``artifact`` and whose
+    recorded inputs match ``source`` (and ``ref`` when given)."""
+    import json
+
+    from wgsextract_cli.core.result_files import FileRecord
+    from wgsextract_cli.core.results import MANIFEST_SUFFIX, MANIFESTS_DIR
+
+    manifests_dir = artifact.parent / MANIFESTS_DIR
+    if not manifests_dir.is_dir():
+        return False
+    try:
+        art_desc = FileRecord.describe(artifact, role="output")
+        src_desc = FileRecord.describe(source, role="input")
+        ref_desc = FileRecord.describe(ref, role="reference") if ref else None
+    except OSError:
+        return False
+    if (
+        not art_desc.exists
+        or art_desc.fingerprint is None
+        or not src_desc.exists
+        or src_desc.fingerprint is None
+        or (
+            ref_desc is not None
+            and (not ref_desc.exists or ref_desc.fingerprint is None)
+        )
+    ):
+        return False
+    for manifest in sorted(
+        manifests_dir.glob(f"*{MANIFEST_SUFFIX}"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ):
         try:
-            if str(Path(raw_path).resolve()) != src_resolved:
-                continue
-        except OSError:
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             continue
-        size = entry.get("size_bytes")
-        mtime_ns = entry.get("mtime_ns")
-        if isinstance(size, int) and size != src_stat.st_size:
-            return False
-        if isinstance(mtime_ns, int) and mtime_ns != src_stat.st_mtime_ns:
-            return False
+        if doc.get("status") != "ok":
+            continue
+        outputs = doc.get("outputs") or ()
+        inputs = doc.get("inputs") or ()
+        if not any(_file_record_matches(o, artifact, art_desc) for o in outputs):
+            continue
+        if not any(_file_record_matches(i, source, src_desc) for i in inputs):
+            continue
+        if ref is not None and ref_desc is not None:
+            if not any(_file_record_matches(i, ref, ref_desc) for i in inputs):
+                continue
         return True
     return False
 
@@ -220,7 +260,7 @@ def _cached_gvcf_valid(
     source = Path(params.input)
     if source.is_file() and candidate.stat().st_mtime < source.stat().st_mtime:
         return False
-    if not _manifest_matches_source(candidate, source):
+    if not _manifest_matches_source(candidate, source, ref=Path(ref)):
         return False
     try:
         header = run_command(

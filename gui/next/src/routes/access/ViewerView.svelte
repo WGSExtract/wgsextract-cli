@@ -136,6 +136,7 @@
       controls = { locus, label, placeholder };
       position = locus;
       lastPosition = locus;
+      send({ type: "genomeViewerViewportHeight", height: windowMinHeight });
     } else if (type === "genomeViewerLocus" && typeof locus === "string") {
       position = locus;
       lastPosition = locus;
@@ -200,6 +201,7 @@
     };
     const updateMinHeight = () => {
       windowMinHeight = Math.max(360, window.innerHeight - 210);
+      send({ type: "genomeViewerViewportHeight", height: windowMinHeight });
     };
     updateMinHeight();
     window.addEventListener("resize", updateMinHeight);

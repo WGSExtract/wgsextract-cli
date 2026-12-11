@@ -589,7 +589,7 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     from wgsextract_cli.core.raw.reader import is_dfasta_path
 
     if is_dfasta_path(os.fspath(raw_input)):
-        return ["bcftools"]
+        return ["bcftools", "tabix"]
     if getattr(args, "t2t", False) is not True:
         return []
     from wgsextract_cli.core import read_scope
