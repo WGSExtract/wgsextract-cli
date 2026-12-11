@@ -7,19 +7,24 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
+import zlib
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from scripts import ci_certify_inputs
 from scripts.ci_certify_inputs import check_reference_bytes, validate_reference
 from scripts.ci_certify_setup import prepare_reference
 from scripts.ci_reference_store import ReferenceStore, fingerprint
 from wgsextract_cli.core import constants
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.microarray import targets
 from wgsextract_cli.core.ref_library import catalog
 
@@ -28,6 +33,35 @@ CI_POLICY = True
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Unix certification library aliases"
 )
+
+
+def _bgzf_block(data: bytes) -> bytes:
+    compressor = zlib.compressobj(
+        zlib.Z_DEFAULT_COMPRESSION, zlib.DEFLATED, -zlib.MAX_WBITS
+    )
+    compressed = compressor.compress(data) + compressor.flush()
+    bsize = 18 + len(compressed) + 8 - 1
+    header = (
+        b"\x1f\x8b\x08\x04"
+        + b"\x00\x00\x00\x00"
+        + b"\x00\xff"
+        + struct.pack("<H", 6)
+        + b"BC"
+        + struct.pack("<HH", 2, bsize)
+    )
+    trailer = struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data))
+    return header + compressed + trailer
+
+
+def _build_fixture_bgzf_fasta() -> tuple[bytes, bytes, bytes]:
+    block1 = b">tiny\nACGTACGT\n"
+    block2 = b">tiny2\nTGCATGCA\n"
+    b1 = _bgzf_block(block1)
+    b2 = _bgzf_block(block2)
+    fasta = b1 + b2 + _bgzf_block(b"")
+    fai = b"tiny\t8\t6\t8\t9\ntiny2\t8\t22\t8\t9\n"
+    gzi = struct.pack("<QQQ", 1, len(b1), len(block1))
+    return fasta, fai, gzi
 
 
 @pytest.fixture
@@ -53,7 +87,7 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
     (tmp_path / "primary/.git/info/exclude").write_text(
         "/reference\n", encoding="utf-8"
     )
-    fasta = b">tiny\nACGTACGT\n"
+    fasta, fai, gzi = _build_fixture_bgzf_fasta()
     monkeypatch.setattr(
         catalog,
         "get_available_genomes",
@@ -86,8 +120,8 @@ def shared_reference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Referen
     (store.library / "support.txt").write_bytes(data)
     (store.library / targets.HG19_TO_HG38_CHAIN.name).write_bytes(data)
     (store.library / "genomes/hs38.fa.gz").write_bytes(fasta)
-    for suffix in ("fai", "gzi"):
-        (store.library / f"genomes/hs38.fa.gz.{suffix}").write_bytes(data)
+    (store.library / "genomes/hs38.fa.gz.fai").write_bytes(fai)
+    (store.library / "genomes/hs38.fa.gz.gzi").write_bytes(gzi)
     store.record_verified(
         check_reference_bytes(store.library, store.version, shared=True)
     )
@@ -307,3 +341,83 @@ def test_2620_inconsistent_single_file_device_change_fails_closed(
         prepare_reference(download=False)
     assert store.receipt.read_text(encoding="utf-8") == before
     assert not store.verified()
+
+
+@pytest.mark.parametrize("suffix", ["fai", "gzi"])
+def test_2620_device_change_with_tampered_index_fails_closed(
+    shared_reference: ReferenceStore, suffix: str
+) -> None:
+    store = shared_reference
+    index = store.library / f"genomes/hs38.fa.gz.{suffix}"
+    original_bytes = bytearray(index.read_bytes())
+    original_bytes[-1] ^= 0x01
+    index.write_bytes(bytes(original_bytes))
+    tampered_stamp = fingerprint(index, store.version)
+
+    receipt: dict[str, list[int]] = json.loads(
+        store.receipt.read_text(encoding="utf-8")
+    )
+    receipt[f"library/genomes/hs38.fa.gz.{suffix}"] = tampered_stamp
+    shifted = {name: [stamp[0] - 7, *stamp[1:]] for name, stamp in receipt.items()}
+    before = json.dumps(shifted)
+    store.receipt.write_text(before, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unverified"):
+        validate_reference()
+    for download in (False, True):
+        with pytest.raises(ValueError, match="Verified inputs changed"):
+            prepare_reference(download=download)
+    assert store.receipt.read_text(encoding="utf-8") == before
+    assert not store.verified()
+
+
+def test_2620_concurrent_recovery_accepts_newly_published_receipt(
+    shared_reference: ReferenceStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = shared_reference
+    original = json.loads(store.receipt.read_text(encoding="utf-8"))
+    _shift_receipt_device(store)
+    assert not store.verified()
+
+    rehash_calls = 0
+    real_check = ci_certify_inputs.check_reference_bytes
+
+    def counting_check(
+        root: Path, retained: Path, *, shared: bool = False
+    ) -> dict[Path, list[int]]:
+        nonlocal rehash_calls
+        rehash_calls += 1
+        return real_check(root, retained, shared=shared)
+
+    monkeypatch.setattr(ci_certify_inputs, "check_reference_bytes", counting_check)
+
+    job_a_ran = False
+
+    def job_a_publishes_recovered_receipt() -> None:
+        nonlocal job_a_ran
+        validate_reference()
+        assert store.verified()
+        job_a_ran = True
+
+    validate_reference(before_lock=job_a_publishes_recovered_receipt)
+    assert job_a_ran
+    assert rehash_calls == 1
+    assert store.verified()
+    assert json.loads(store.receipt.read_text(encoding="utf-8")) == original
+
+
+def test_2620_lock_contention_preserves_diagnostic(
+    shared_reference: ReferenceStore,
+) -> None:
+    store = shared_reference
+    _shift_receipt_device(store)
+    assert not store.verified()
+
+    with exclusive_lock(store.version / "setup", timeout=5):
+        with pytest.raises(WGSExtractError, match="Timed out waiting for lock") as info:
+            validate_reference(lock_timeout=0.05)
+        assert "retry" in str(info.value).lower()
+        assert "unverified" not in str(info.value).lower()
+
+    validate_reference()
+    assert store.verified()

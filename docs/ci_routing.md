@@ -516,10 +516,13 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
   such as btrfs subvolumes can assign a different `st_dev` after a reboot.
   When only `st_dev` changed consistently across the store while every file's
   inode, size, mtime and ctime still match the receipt, `just certify` and
-  `just certify-setup` automatically acquire the version's setup lock,
-  re-verify the bootstrap archive, extracted files, liftOver chain and hs38
-  FASTA against their pinned SHA-256 digests, and rewrite `verified.json`. No
-  manual action is needed.
+  `just certify-setup --link-reference` (as well as `--reference` and
+  `--link-hs38`) automatically acquire the version's setup lock, re-verify the
+  bootstrap archive, extracted files, liftOver chain and hs38 FASTA against
+  their pinned SHA-256 digests, verify the hs38 `.fai` and `.gzi` indexes
+  against the verified BGZF FASTA, and rewrite `verified.json`. No manual
+  action is needed; if another job already holds the setup lock past the lock
+  timeout, retry once it finishes.
 - **Out-of-date pins:** when a branch updates the pinned bootstrap, chain or
   hs38 digest, the worktree's `reference` symlink points at an older version
   directory. Run `just certify-setup --reference` (or `just certify-setup
@@ -537,13 +540,26 @@ st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
   Remove the moved-aside directory once certification succeeds.
 - **Offline re-verification after moving a store to another disk:** if you
   copied an intact version directory to another filesystem (changing inodes as
-  well as `st_dev`) and want to re-verify against the pins without
-  re-downloading, stop active jobs and run `check_reference_bytes(store.library,
-  store.version, shared=True)` followed by `store.record_verified(files)` under
-  `exclusive_lock(store.version / "setup", timeout=120)`. Note that
-  `check_reference_bytes` checks `.fai` and `.gzi` only as non-empty regular
-  files (not by SHA-256); whenever index integrity is in doubt, move the
-  version directory aside and rebuild with `just certify-setup --reference`.
+  well as `st_dev`) and want to re-verify every pinned input and hs38
+  `.fai`/`.gzi` index without re-downloading, stop active jobs and run from a
+  checkout:
+
+  ```sh
+  pixi run --no-install python -c '
+  from pathlib import Path
+  from scripts.ci_certify_inputs import check_reference_bytes
+  from scripts.ci_reference_store import ReferenceStore
+  from wgsextract_cli.core.file_lock import exclusive_lock
+
+  store = ReferenceStore.for_checkout(Path.cwd())
+  with exclusive_lock(store.version / "setup", timeout=120):
+      files = check_reference_bytes(store.library, store.version, shared=True)
+      store.record_verified(files)
+  '
+  ```
+
+  If that check fails, move the version directory aside and rebuild with
+  `just certify-setup --reference`.
 
 #### Certifying a PR
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -138,20 +139,34 @@ class ReferenceStore:
             return True
         return self._reverify_device_change_locked()
 
-    def ensure_verified(self) -> bool:
-        """Verify the receipt, locking only to re-verify a ``st_dev`` change."""
+    def ensure_verified(
+        self,
+        *,
+        lock_timeout: float = 120,
+        before_lock: Callable[[], None] | None = None,
+    ) -> bool:
+        """Verify the receipt, locking on a miss to handle recovery and races."""
         from wgsextract_cli.core.errors import WGSExtractError
         from wgsextract_cli.core.file_lock import exclusive_lock
 
         if self.verified():
             return True
-        if self._device_only_mismatch_receipt() is None:
+        if not self.version.is_dir():
             return False
-        try:
-            with exclusive_lock(self.version / "setup", timeout=120):
-                return self.ensure_verified_locked()
-        except (OSError, ValueError, WGSExtractError):
-            return False
+        if before_lock is not None:
+            before_lock()
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    exclusive_lock(self.version / "setup", timeout=lock_timeout)
+                )
+            except (TimeoutError, WGSExtractError) as error:
+                raise WGSExtractError(
+                    f"Could not acquire shared certification reference lock for "
+                    f"{self.version} (if another job is updating or re-verifying "
+                    f"the store, retry once it finishes): {error}"
+                ) from error
+            return self.ensure_verified_locked()
 
     def record_verified(self, files: dict[Path, list[int]]) -> None:
         from wgsextract_cli.core.atomic_output import atomic_write
