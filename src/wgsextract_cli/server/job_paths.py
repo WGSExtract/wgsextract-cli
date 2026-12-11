@@ -63,8 +63,8 @@ from .operations import (
     PathGuard,
     RequestError,
     expand_paths,
+    get_operation,
     is_network_path,
-    operations,
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
@@ -102,7 +102,7 @@ _DISPLAY_INPUTS = {
 
 
 def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
-    operation = operations().get(op)
+    operation = get_operation(op)
     if operation is None:
         return None
     paths: dict[str, None] = {}

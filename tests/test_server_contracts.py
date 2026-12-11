@@ -37,7 +37,7 @@ from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_failure import advice_line
 from wgsextract_cli.server.job_origin import origin_label
 from wgsextract_cli.server.job_record import Job, save_record
-from wgsextract_cli.server.operations import operations
+from wgsextract_cli.server.operations import find, operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
@@ -223,6 +223,32 @@ def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
             f for p in updated["people"] for f in p["files"] if f["name"] == calls.name
         )
         assert "caller" not in changed
+
+
+def test_find_loads_only_the_requested_api_group() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from wgsextract_cli.server.operations import find
+
+op = find("/fastq/info/")
+assert op.name == "fastq/info"
+assert "wgsextract_cli.api.fastq" in sys.modules
+assert "wgsextract_cli.api.vcf" not in sys.modules
+assert "wgsextract_cli.api._public" not in sys.modules
+""",
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+
+
+def test_find_resolves_every_operation_in_the_catalog() -> None:
+    for name, operation in operations().items():
+        assert find(name) == operation
 
 
 def test_operations_declare_whether_sample_selects_input_or_labels_output() -> None:

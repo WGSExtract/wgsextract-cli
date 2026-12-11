@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci_changes import documentation_targets, queue_test_targets, routes
+from scripts.ci_dependency_fanout import report
 from scripts.ci_optional_tools import routed_suites
 from scripts.ci_select_replay import failed_test_files
 from scripts.ci_select_tests import (
@@ -31,6 +32,24 @@ from scripts.ci_test_tiers import shared_fake_data
 from tests.ci_routing_helpers import run_router
 
 CI_POLICY = True
+
+
+def test_dependency_fanout_reports_per_module_selection(tmp_path: Path) -> None:
+    files = {
+        "src/wgsextract_cli/__init__.py": "",
+        "src/wgsextract_cli/used.py": "",
+        "src/wgsextract_cli/unused.py": "",
+        "tests/test_client.py": "import wgsextract_cli.used",
+        "tests/test_independent.py": "",
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    output = report(tmp_path, top=5)
+    assert "Test fan-out: median 1; p90 1" in output
+    assert "wgsextract_cli.used\t1\t2" in output
+    assert "wgsextract_cli.unused\t0\t2" in output
 
 
 @pytest.mark.parametrize(
