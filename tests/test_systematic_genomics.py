@@ -5,9 +5,13 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import bgzip_index
+from tests.lineage_test_helpers import run_cli_in_process
 from tests.server_helpers import _serve
-from tests.smoke_utils import run_cli, verify_vcf
+from tests.smoke_utils import verify_vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @pytest.fixture(scope="module")
@@ -20,9 +24,9 @@ def fake_data_dir(tmp_path_factory):
     # and NOT resolved from a local reference library if one exists.
     ref_path = os.path.join(outdir, "systematic_fake_ref.fa")
 
-    # Generate fake data: BAM, CRAM, VCF, and FASTQ
-    # Use hg38 build, low coverage for speed
-    rc, stdout, stderr = run_cli(
+    # Generate fake data: BAM, CRAM, and VCF (no test here reads FASTQ).
+    # Use hg38 build, low coverage for speed.
+    rc, stdout, stderr = run_cli_in_process(
         [
             "qc",
             "fake-data",
@@ -35,14 +39,14 @@ def fake_data_dir(tmp_path_factory):
             "--coverage",
             "0.5",
             "--type",
-            "all",
+            "bam,cram,vcf",
             "--seed",
             "123",
         ]
     )
     assert rc == 0, f"Fake data generation failed. STDOUT: {stdout}\nSTDERR: {stderr}"
     assert os.path.exists(ref_path), f"Fake reference was not created at {ref_path}"
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["sample", "set", "--input", os.path.join(outdir, "fake.bam"), "--sex", "Male"]
     )
     assert rc == 0, f"Declaring fixture sex failed: {stdout}\n{stderr}"
@@ -61,7 +65,8 @@ def fake_data_dir(tmp_path_factory):
 
     # Identity hg38->hg19 chain so microarray (which requires liftover for hg38
     # input) can run end to end on the fake reference.
-    run_command(["samtools", "faidx", ref_path], check=True)
+    if not os.path.exists(ref_path + ".fai"):
+        run_command(["samtools", "faidx", ref_path], check=True)
     run_command(
         [
             "samtools",
@@ -93,7 +98,7 @@ def fake_data_dir(tmp_path_factory):
 def test_info_detailed(fake_data_dir):
     """Test 'info --detailed' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli(["info", "--detailed", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(["info", "--detailed", "--input", bam_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "Reference Genome" in stdout
     # Heuristic check for BAM info
@@ -105,14 +110,14 @@ def test_info_detailed(fake_data_dir):
 def test_bam_identify(fake_data_dir):
     """Test 'bam identify' on generated BAM and CRAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
-    rc, stdout, stderr = run_cli(["bam", "identify", "--input", bam_path])
+    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", bam_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
 
     cram_path = os.path.join(fake_data_dir, "fake.cram")
     # Identify might need --ref for CRAM to get header if not in cache,
     # but fake-data puts it in RG or CO which is usually visible.
-    rc, stdout, stderr = run_cli(["bam", "identify", "--input", cram_path])
+    rc, stdout, stderr = run_cli_in_process(["bam", "identify", "--input", cram_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
     assert "@SQ\t" not in stdout
@@ -122,7 +127,9 @@ def test_bam_identify(fake_data_dir):
 def test_bam_identify_header(fake_data_dir, name):
     """--header prints the whole header, a CRAM's without its reference."""
     path = os.path.join(fake_data_dir, name)
-    rc, stdout, stderr = run_cli(["bam", "identify", "--input", path, "--header"])
+    rc, stdout, stderr = run_cli_in_process(
+        ["bam", "identify", "--input", path, "--header"]
+    )
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     lines = stdout.splitlines()
     assert any(line.startswith("@HD\t") for line in lines)
@@ -136,7 +143,7 @@ def test_extract_mito_vcf(fake_data_dir):
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "extract",
             "mito-vcf",
@@ -166,7 +173,7 @@ def test_extract_ydna_vcf(fake_data_dir):
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "extract",
             "ydna-vcf",
@@ -193,9 +200,12 @@ def test_vcf_snp_indel(fake_data_dir):
     """Test 'vcf snp' and 'vcf indel' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
+    # Cover autosome, chrX, chrY, and chrM under GRCh38 ploidy without scanning
+    # all 26 chromosomes of the 12 MB synthetic reference twice.
+    regions = "chr1:1-20000,chrX:1-20000,chrY:1-20000,chrM:1-5000"
 
     # Run VCF SNP
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "vcf",
             "snp",
@@ -207,13 +217,17 @@ def test_vcf_snp_indel(fake_data_dir):
             fake_data_dir,
             "--ploidy",
             "GRCh38",
+            "--region",
+            regions,
+            "--threads",
+            "1",
         ]
     )
     assert rc == 0, f"VCF SNP failed. STDOUT: {stdout}\nSTDERR: {stderr}"
     assert os.path.exists(os.path.join(fake_data_dir, "snps.vcf.gz"))
 
     # Run VCF Indel
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "vcf",
             "indel",
@@ -225,6 +239,10 @@ def test_vcf_snp_indel(fake_data_dir):
             fake_data_dir,
             "--ploidy",
             "GRCh38",
+            "--region",
+            regions,
+            "--threads",
+            "1",
         ]
     )
     assert rc == 0, f"VCF Indel failed. STDOUT: {stdout}\nSTDERR: {stderr}"
@@ -237,7 +255,7 @@ def test_microarray_generation(fake_data_dir):
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
     snp_tab = os.path.join(fake_data_dir, "dummy_snps.tab.gz")
 
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         [
             "microarray",
             "--input",
@@ -325,7 +343,7 @@ def test_1992_guided_dna_export_receives_a_real_job_and_kit(
 def test_qc_vcf(fake_data_dir):
     """Test 'qc vcf' on generated VCF."""
     vcf_path = os.path.join(fake_data_dir, "fake.vcf.gz")
-    rc, stdout, stderr = run_cli(
+    rc, stdout, stderr = run_cli_in_process(
         ["qc", "vcf", "--input", vcf_path, "--outdir", fake_data_dir]
     )
     assert rc == 0, f"QC VCF failed. STDOUT: {stdout}\nSTDERR: {stderr}"

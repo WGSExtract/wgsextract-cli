@@ -2,8 +2,9 @@
   import type { ResolvedAppRoute } from "../app-routing.ts";
   import Ancestry from "../guided/Ancestry.svelte";
   import Convert from "../guided/Convert.svelte";
-  import GenomeExport from "../guided/GenomeExport.svelte";
   import DnaTest from "../guided/DnaTest.svelte";
+  import GenomeExport from "../guided/GenomeExport.svelte";
+  import HirisPlex from "../guided/HirisPlex.svelte";
   import type { ParsedRoute } from "../router.ts";
   import { text } from "../strings.ts";
   import type { GuidedState, TaskHeading } from "./guided-state.ts";
@@ -70,6 +71,17 @@
         runs={guided.exportRuns}
         installed={guided.installed}
         historyRevision={guided.historyRevision}
+      />
+    {/key}
+  {:else if kind === "hirisplex-s"}
+    {#key parsed.path}
+      <HirisPlex
+        {header}
+        person={resolved.taskPerson}
+        fileId={resolved.taskFile}
+        installed={guided.installed}
+        historyRevision={guided.historyRevision}
+        submissions={guided.hirisplexSubmissions}
       />
     {/key}
   {:else}

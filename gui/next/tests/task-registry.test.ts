@@ -67,9 +67,9 @@ test("#2301: nothing is command-line only; every API operation has a task or its
   assert.ok(entrySlugs.has("call-variants"), "the bcftools callers run from Find variants");
 });
 
-test("#2301: the full forms for DNA tests, Convert and Ancestry keep every task field", () => {
+test("#2301: the full forms for DNA tests, Convert, Ancestry and HIrisPlex-S keep every task field", () => {
   const api = apiSchema();
-  const guidedTasks = tasks.filter(({ page }) => page === "dna-test" || page === "convert" || page === "ancestry");
+  const guidedTasks = tasks.filter(({ page }) => page !== "tools" && page !== "yfull" && page !== "dfasta");
   const forms = new Map(
     guidedTasks.flatMap(({ parts }) => parts.flatMap((part) => partOps(part).map((op) => [op, part.tool] as const)))
   );
@@ -245,6 +245,7 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     convert: "convert",
     dfasta: "dfasta",
     yfull: "yfull",
+    "hirisplex-s": "hirisplex-s",
   });
   assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
@@ -354,6 +355,16 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), undefined);
   assert.equal(fileOf(personTaskHref(annotate, person, [bam, vcf])), fileOf(personTaskHref(annotate, person, [vcf])));
   assert.ok(fileOf(personTaskHref(annotate, person, [bam, vcf])));
+});
+
+test("#2568: the HIrisPlex-S person task keeps its preferred alignment", () => {
+  const hirisplex = taskById("hirisplex-s");
+  assert.ok(hirisplex);
+  const bam = file({ id: "bam", tag: "BAM" });
+  const cram = file({ id: "cram", tag: "CRAM" });
+  const vcf = file({ id: "vcf", tag: "VCF" });
+  const person = { id: "p", name: "Pat", files: [bam, cram, vcf] } as Person;
+  assert.equal(personTaskHref(hirisplex, person, person.files, bam), taskHref(hirisplex.id, { person, file: bam }));
 });
 
 test("#2301: dFASTA preselects the only usable file and leaves two usable choices open", () => {

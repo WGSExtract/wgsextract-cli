@@ -1,3 +1,4 @@
+import { hirisplexOp, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { message } from "../locale.ts";
 
 // The one list of what people can do in the New UI. Each task names the
@@ -7,7 +8,7 @@ import { message } from "../locale.ts";
 export type TaskGroupId = "share" | "lineage" | "health" | "check" | "make" | "specialist" | "advanced";
 export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5" | "DFASTA";
 /** Which page leads a task: a guided page, the Gene page, or the wrapped tool forms. */
-export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "yfull" | "dfasta" | "tools";
+export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "yfull" | "dfasta" | typeof hirisplexTask | "tools";
 
 /** A tool form the task wraps; `ops` limits a shared tool to some of its operations. */
 export interface TaskPart {
@@ -68,6 +69,13 @@ const variants: readonly FileKind[] = [...vcfKinds, "BCF"];
 const genomes: readonly FileKind[] = [...alignments, ...variants];
 
 export const taskOnlyTools: readonly TaskOnlyTool[] = [
+  {
+    slug: hirisplexTask,
+    get label() {
+      return message("next.tasks.hirisplex.name");
+    },
+    ops: [hirisplexOp],
+  },
   {
     slug: "lookup",
     get label() {
@@ -186,6 +194,18 @@ export const tasks: readonly TaskDefinition[] = [
     },
     "next.tasks.microarray.name",
     "next.tasks.microarray.about"
+  ),
+  task(
+    {
+      id: hirisplexTask,
+      group: "share",
+      kinds: [...genomes, "DFASTA", "RAW"],
+      page: hirisplexTask,
+      parts: [{ tool: hirisplexTask }],
+      aliases: "iris pigmentation phenotype traits Erasmus",
+    },
+    "next.tasks.hirisplex.name",
+    "next.tasks.hirisplex.about"
   ),
   task(
     {

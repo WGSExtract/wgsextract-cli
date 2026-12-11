@@ -4,7 +4,6 @@ import csv
 import gzip
 import json
 import struct
-import subprocess
 from collections import defaultdict
 from dataclasses import replace
 from importlib.resources import files
@@ -15,17 +14,41 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     needs_tools,
     run_wgsextract,
     sam_to_bam,
 )
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block, bgzip_index_fast
 from wgsextract_cli import api
+from wgsextract_cli.commands.health import _panel_bed_controls, target_cnv_data
 from wgsextract_cli.commands.health.target_cnv_data import bundled_mask
 from wgsextract_cli.core.panel import load_annotations
 
-pytestmark = needs_tools("samtools", "bgzip")
+pytestmark = [
+    needs_tools("samtools", "bgzip"),
+    pytest.mark.usefixtures("reuse_tool_versions"),
+]
+
+_REAL_BUNDLED_MASK = target_cnv_data.bundled_mask
+_BUNDLED_MASK_CACHE: dict[str, target_cnv_data.IntervalMask] = {}
+
+
+def _cached_bundled_mask(build: str) -> target_cnv_data.IntervalMask:
+    cached = _BUNDLED_MASK_CACHE.get(build)
+    if cached is None:
+        cached = _REAL_BUNDLED_MASK(build)
+        _BUNDLED_MASK_CACHE[build] = cached
+    return cached
+
+
+@pytest.fixture(autouse=True)
+def _memoize_bundled_mask(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(target_cnv_data, "bundled_mask", _cached_bundled_mask)
+    monkeypatch.setattr(_panel_bed_controls, "bundled_mask", _cached_bundled_mask)
+    monkeypatch.setitem(globals(), "bundled_mask", _cached_bundled_mask)
+
 
 TARGETS = (
     ("1", 2_000_000, "deletion", 0),
@@ -68,9 +91,7 @@ def _fake_fasta(path, lengths, patches):
         return b"".join(bases[i : i + 80] + b"\n" for i in range(0, len(bases), 80))
 
     block = b"N" * 64_000
-    bgzf_block = subprocess.check_output(["bgzip", "-c"], input=wrap(block))
-    eof = bgzf_block[-28:]
-    bgzf_block = bgzf_block[:-28]
+    compressed_n_block = bgzf_block(wrap(block))
     fai = []
     gzi = []
     uncompressed = 0
@@ -95,7 +116,7 @@ def _fake_fasta(path, lengths, patches):
                         or rows[index - 1][0] + len(rows[index - 1][1]) <= start
                     )
                 ):
-                    handle.write(bgzf_block)
+                    handle.write(compressed_n_block)
                     uncompressed += 64_800
                     continue
                 part = bytearray(block[: end - start])
@@ -110,9 +131,9 @@ def _fake_fasta(path, lengths, patches):
                     j += 1
                 index = j
                 data = (header if not start else b"") + wrap(part)
-                handle.write(subprocess.check_output(["bgzip", "-c"], input=data)[:-28])
+                handle.write(bgzf_block(data))
                 uncompressed += len(data)
-        handle.write(eof)
+        handle.write(BGZF_EOF)
     Path(f"{path}.fai").write_text("".join(fai), encoding="utf-8", newline="\n")
     Path(f"{path}.gzi").write_bytes(
         struct.pack("<Q", len(gzi))
@@ -343,9 +364,14 @@ def panel_cnv_fixture(
         ),
         encoding="utf-8",
     )
-    result = api.health.target_cnv(
-        api.HealthTargetCnvParams(input=bam, bed=bed, ref=ref, outdir=root, threads=1)
-    )
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(target_cnv_data, "bundled_mask", _cached_bundled_mask)
+        mp.setattr(_panel_bed_controls, "bundled_mask", _cached_bundled_mask)
+        result = api.health.target_cnv(
+            api.HealthTargetCnvParams(
+                input=bam, bed=bed, ref=ref, outdir=root, threads=1
+            )
+        )
     assert result.manifest is not None
     tsv = Path(next(f.path for f in result.outputs if f.role == "target_cnv"))
     calls = root / "small.vcf"
@@ -397,8 +423,8 @@ def panel_cnv_fixture(
     return (
         tsv,
         Path(result.manifest),
-        Path(bgzip_index(calls)),
-        Path(bgzip_index(gvcf)),
+        Path(bgzip_index_fast(calls)),
+        Path(bgzip_index_fast(gvcf)),
         model,
     )
 
@@ -630,7 +656,7 @@ def test_1664_callable_cnv_without_callable_cds_withholds_combined_null(
     params = api.HealthPanelAuditParams(
         panel=weighted_panel,
         vcf_input=calls,
-        gvcf=Path(bgzip_index(missing_cds)),
+        gvcf=Path(bgzip_index_fast(missing_cds)),
         exons=model,
         outdir=tmp_path,
         research_panel=True,

@@ -6,15 +6,20 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam
+from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.http_server import serving
-from tests.smoke_utils import run_cli, state_directory_setting
+from tests.smoke_utils import state_directory_setting
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast, run_cli_in_process
 from wgsextract_cli.core import gene_map as gm
 from wgsextract_cli.core.gene_map import download_gene_maps
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 # BRCA1 in hg38 (minus strand); the bundled annotation spans 43044295-43170327.
 EXONS = ((43044294, 43045802), (43047642, 43047703), (43124016, 43125483))
@@ -29,17 +34,28 @@ def _refgene() -> bytes:
     return gzip.compress(("\t".join(row) + "\n").encode())
 
 
-@pytest.fixture
-def library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+@pytest.fixture(scope="module")
+def library(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A reference library built from a local refGene-shaped download."""
-    reflib = tmp_path / "reference"
+    reflib = tmp_path_factory.mktemp("gene-library") / "reference"
     with serving(None, {"refGene.txt.gz": _refgene()}) as server:
-        for build in gm.GENE_MAP_URLS:
-            monkeypatch.setitem(
-                gm.GENE_MAP_URLS, build, server.url_for("refGene.txt.gz")
-            )
-        assert download_gene_maps(str(reflib))
+        with pytest.MonkeyPatch.context() as mp:
+            for build in gm.GENE_MAP_URLS:
+                mp.setitem(gm.GENE_MAP_URLS, build, server.url_for("refGene.txt.gz"))
+            assert download_gene_maps(str(reflib))
     return reflib
+
+
+@pytest.fixture(scope="module")
+def _shared_inputs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("gene-inputs")
+    return {
+        "bam_chr": Path(_bam(root / "chr", prefix="chr")),
+        "bam_nochr": Path(_bam(root / "nochr", prefix="")),
+        "vcf_ann": Path(_vcf(root / "ann", annotated=True)),
+        "vcf_plain": Path(_vcf(root / "plain", annotated=False)),
+        "vcf_multi": Path(_vcf(root / "multi", annotated=True, second="^S2,other")),
+    }
 
 
 def _config(tmp_path: Path, reflib: Path) -> Path:
@@ -54,6 +70,7 @@ def _config(tmp_path: Path, reflib: Path) -> Path:
 
 def _bam(tmp_path: Path, prefix: str = "chr") -> str:
     """Reads at 30x over exon 1 and 5x over exon 2; none over exon 3."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     lines = [
         "@HD\tVN:1.6\tSO:unsorted",
         f"@SQ\tSN:{prefix}1\tLN:{CHR1}",
@@ -76,6 +93,7 @@ CSQ = "Allele|Consequence|IMPACT|SYMBOL|Feature|HGVSc|HGVSp"
 
 
 def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -> str:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     info = [
         '##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">',
     ]
@@ -113,11 +131,11 @@ def _vcf(tmp_path: Path, *, annotated: bool = True, second: str | None = None) -
         + body,
         encoding="utf-8",
     )
-    return bgzip_index(plain)
+    return bgzip_index_fast(plain)
 
 
 def _gene(config: Path, *args: str) -> dict:
-    code, stdout, stderr = run_cli(
+    code, stdout, stderr = run_cli_in_process(
         ["info", "gene", "--config", str(config), "--json", *args]
     )
     assert code == 0, stderr
@@ -136,26 +154,35 @@ def _gene(config: Path, *args: str) -> dict:
     ],
 )
 def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
-    tmp_path: Path, library: Path, command: str, selection: str
+    tmp_path: Path,
+    library: Path,
+    _shared_inputs: dict[str, Path],
+    command: str,
+    selection: str,
 ) -> None:
     config = _config(tmp_path, library)
     sample = "^S2,other"
+    vcf_path = _shared_inputs["vcf_multi"]
     if selection == "workspace":
         (tmp_path / "genome-config.toml").write_text(
             f'vcf_sample = "{sample}"\n', encoding="utf-8"
         )
+        local_vcf = tmp_path / "sample.vcf.gz"
+        shutil.copy2(vcf_path, local_vcf)
+        shutil.copy2(f"{vcf_path}.tbi", f"{local_vcf}.tbi")
+        vcf_path = local_vcf
     if selection in {"config", "explicit"}:
         default = sample if selection == "config" else "S1"
         with config.open("a", encoding="utf-8") as file:
             file.write(f'vcf_sample = "{default}"\n')
-    args = ["--config", str(config), "--vcf-input", _vcf(tmp_path, second=sample)]
+    args = ["--config", str(config), "--vcf-input", str(vcf_path)]
     if selection == "explicit":
         args += ["--sample", sample]
     if command == "gene":
         argv = ["info", "gene", "--gene", "BRCA1", "--json"]
     else:
         argv = ["vcf", "table", "--no-sqlite", "--outdir", str(tmp_path / "tables")]
-    code, stdout, stderr = run_cli([*argv, *args])
+    code, stdout, stderr = run_cli_in_process([*argv, *args])
     if selection == "none":
         assert code != 0
         assert all(text in stderr for text in ("--sample", "S1", sample))
@@ -174,12 +201,12 @@ def test_1900_multi_sample_commands_select_the_person_not_the_first_column(
 
 @needs_htslib
 def test_1166_gene_page_reads_transcripts_variants_and_exon_coverage(
-    tmp_path: Path, library: Path
+    tmp_path: Path, library: Path, _shared_inputs: dict[str, Path]
 ) -> None:
     result = _gene(
         _config(tmp_path, library),
-        "--gene", "brca1", "--input", _bam(tmp_path),
-        "--vcf-input", _vcf(tmp_path), "--min-depth", "20",
+        "--gene", "brca1", "--input", str(_shared_inputs["bam_chr"]),
+        "--vcf-input", str(_shared_inputs["vcf_ann"]), "--min-depth", "20",
     )  # fmt: skip
     page = result["details"]
     assert page["gene"]["symbol"] == "BRCA1"
@@ -217,11 +244,11 @@ def test_1166_gene_page_reads_transcripts_variants_and_exon_coverage(
 
 @needs_htslib
 def test_1166_missing_data_is_named_with_the_command_that_makes_it(
-    tmp_path: Path,
+    tmp_path: Path, _shared_inputs: dict[str, Path]
 ) -> None:
     empty = tmp_path / "empty-library"
     empty.mkdir()
-    vcf = _vcf(tmp_path, annotated=False)
+    vcf = str(_shared_inputs["vcf_plain"])
     result = _gene(_config(tmp_path, empty), "--gene", "BRCA1", "--vcf-input", vcf)
     notices = result["details"]["notices"]
     commands = {n.get("annotation") or n["code"]: n["command"] for n in notices}
@@ -239,11 +266,13 @@ def test_1166_missing_data_is_named_with_the_command_that_makes_it(
 
 
 @needs_htslib
-def test_1166_export_writes_one_filter_as_tsv(tmp_path: Path, library: Path) -> None:
+def test_1166_export_writes_one_filter_as_tsv(
+    tmp_path: Path, library: Path, _shared_inputs: dict[str, Path]
+) -> None:
     out = tmp_path / "out"
     result = _gene(
         _config(tmp_path, library),
-        "--gene", "BRCA1", "--vcf-input", _vcf(tmp_path),
+        "--gene", "BRCA1", "--vcf-input", str(_shared_inputs["vcf_ann"]),
         "--export", "clinvar-plp", "-o", str(out),
     )  # fmt: skip
     table = out / "sample_BRCA1_clinvar-plp_variants.tsv"
@@ -258,7 +287,7 @@ def test_1166_export_writes_one_filter_as_tsv(tmp_path: Path, library: Path) -> 
 
 
 def test_1166_unknown_gene_is_a_usage_error(tmp_path: Path) -> None:
-    code, _, stderr = run_cli(
+    code, _, stderr = run_cli_in_process(
         [
             "info",
             "gene",
@@ -274,14 +303,14 @@ def test_1166_unknown_gene_is_a_usage_error(tmp_path: Path) -> None:
 
 @needs_htslib
 def test_1166_reads_and_variants_named_differently_both_count(
-    tmp_path: Path, library: Path
+    tmp_path: Path, library: Path, _shared_inputs: dict[str, Path]
 ) -> None:
     # A GRCh37-style BAM (17) with a UCSC-style VCF (chr17): each is read in
     # its own names, so the variant table isn't silently empty.
     page = _gene(
         _config(tmp_path, library),
-        "--gene", "BRCA1", "--input", _bam(tmp_path, prefix=""),
-        "--vcf-input", _vcf(tmp_path), "--min-depth", "20",
+        "--gene", "BRCA1", "--input", str(_shared_inputs["bam_nochr"]),
+        "--vcf-input", str(_shared_inputs["vcf_ann"]), "--min-depth", "20",
     )["details"]  # fmt: skip
     assert page["gene"]["locus"] == "17:43044295-43170327"
     assert page["variants"]["region"] == "chr17:43044295-43170327"

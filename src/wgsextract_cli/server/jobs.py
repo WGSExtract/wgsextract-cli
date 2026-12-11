@@ -28,7 +28,6 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
-from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
@@ -71,6 +70,7 @@ from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
+from .online_only_approval import approval_path_key
 from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import (
@@ -436,9 +436,7 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
-            approved_online_only=tuple(
-                execution_context.online_only_key(path) for path in approved_online_only
-            ),
+            approved_online_only=tuple(map(approval_path_key, approved_online_only)),
             batch=batch,
             batch_member=batch is not None,
             origin=origin,

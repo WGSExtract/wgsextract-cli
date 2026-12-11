@@ -2,14 +2,14 @@
 
 import gzip
 import json
-import subprocess
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib
+from tests.htslib_helpers import needs_htslib
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
 from tests.test_pgs import (
@@ -21,10 +21,15 @@ from tests.test_pgs import (
     _params,
     _reference,
 )
+from tests.test_pgs import _init_pgs_world_cache as _init_pgs_world_cache
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import ancestry_reference, execution_context, pgs_reference
 from wgsextract_cli.core.results import fingerprint
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 
 @needs_htslib
@@ -70,7 +75,7 @@ def test_1928_batch_matches_individual_scores(
         text + "chr1\t88\t.\tCCCCCCCCC\tC\t.\tPASS\t.\tGT\t0/1\n", encoding="utf-8"
     )
     if indexed:
-        gvcf = Path(bgzip_index(gvcf))
+        gvcf = Path(bgzip_index_fast(gvcf))
     cache = tmp_path / "pgs_catalog"
     cache.mkdir()
     ids = ("PGS999998", "PGS999999")
@@ -187,7 +192,9 @@ def test_1928_string_end_deletion_is_not_missed_in_indexed_input(
 
     result = api.health.pgs(
         replace(
-            _params(tmp_path), input=Path(bgzip_index(gvcf)), ref=_reference(tmp_path)
+            _params(tmp_path),
+            input=Path(bgzip_index_fast(gvcf)),
+            ref=_reference(tmp_path),
         )
     )
 
@@ -318,6 +325,13 @@ def test_1630_lowercase_vcf_alleles_keep_pgs_dosages(tmp_path: Path) -> None:
     assert result.details["match_counts"] == {"called": 2, "missing": 3, "no_call": 1}
 
 
+@pytest.fixture(scope="module")
+def _ancestry_gvcf_cache(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[tuple[bool, str, str], tuple[Path, Path]]]:
+    return tmp_path_factory.mktemp("pgs-ancestry-gvcfs"), {}
+
+
 @needs_htslib
 @pytest.mark.parametrize("header_lengths", [True, False])
 @pytest.mark.parametrize("direct_gvcf", [True, False])
@@ -328,6 +342,7 @@ def test_1630_lowercase_vcf_alleles_keep_pgs_dosages(tmp_path: Path) -> None:
 def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    _ancestry_gvcf_cache: tuple[Path, dict[tuple[bool, str, str], tuple[Path, Path]]],
     header_lengths: bool,
     direct_gvcf: bool,
     prefix: str,
@@ -335,7 +350,9 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
 ) -> None:
     """Issue #863: missing ancestry sites became hom-ref even where the
     caller's gVCF says no read covered them."""
-    world = _calibrated_world(tmp_path / "genome", monkeypatch, whole_genome=True)
+    world = _calibrated_world(
+        tmp_path / "genome", monkeypatch, whole_genome=True, readonly=True
+    )
     calls = tmp_path / "calls"
     calls.mkdir()
     genotypes = world["world"]["genotypes"]
@@ -347,71 +364,82 @@ def test_863_ancestry_projection_takes_only_callable_reference_from_the_gvcf(
     haploid = next(
         i for i, g in enumerate(genotypes[:half]) if g == 0 and i not in uncovered
     )
-    # Reference evidence covers chr1-chr11; chr12-chr22's absent sites have
-    # no reads, not a hom-ref genotype.
-    lines = [
-        "##fileformat=VCFv4.2",
-        *(
-            f"##contig=<ID={prefix}{c}{',length=40000' if header_lengths else ''}>"
-            for c in range(1, 23)
-        ),
-        *(
-            [
-                '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
-                '##ALT=<ID=*,Description="Any other allele">',
-            ]
-            if marker == "symbolic"
-            else [f"##{marker}=<ID=reference>"]
-        ),
-        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
-        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
-        '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
-        '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">',
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
-    ]
-    for i, ((c, pos, ref, alt), g) in enumerate(
-        zip(world["world"]["sites"], genotypes, strict=True)
-    ):
-        if g:
-            gt = ("0/1", "1/1")[g - 1]
-            lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT:DP:GQ\t{gt}:30:50")  # fmt: skip
-        elif i in uncovered:
-            lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ\t0/0:0:0")  # fmt: skip
-        elif i < half:
-            alt, info = ("<*>", f"END={pos}") if marker == "symbolic" else (".", ".")
-            gt = "0" if i == haploid else "0/0"
-            lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
-    plain = calls / "v.g.vcf"
-    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    subprocess.run(["bgzip", "-f", str(plain)], check=True)
-    subprocess.run(["tabix", "-p", "vcf", str(calls / "v.g.vcf.gz")], check=True)
-    variants = calls / "v.vcf"
-    variants.write_text(
-        "\n".join(
-            line
-            for line in lines
-            if (
-                line.startswith("#")
-                and not line.startswith(
-                    (
-                        "##wgseReferenceEvidence",
-                        "##GVCFBlock",
-                        "##INFO=<ID=END",
-                        "##ALT=",
+    cache_root, vcf_cache = _ancestry_gvcf_cache
+    cache_key = (header_lengths, prefix, marker)
+    cached_pair = vcf_cache.get(cache_key)
+    if cached_pair is None:
+        slot = cache_root / f"{int(header_lengths)}_{prefix or 'nochr'}_{marker}"
+        slot.mkdir()
+        # Reference evidence covers chr1-chr11; chr12-chr22's absent sites have
+        # no reads, not a hom-ref genotype.
+        lines = [
+            "##fileformat=VCFv4.2",
+            *(
+                f"##contig=<ID={prefix}{c}{',length=40000' if header_lengths else ''}>"
+                for c in range(1, 23)
+            ),
+            *(
+                [
+                    '##INFO=<ID=END,Number=1,Type=Integer,Description="End">',
+                    '##ALT=<ID=*,Description="Any other allele">',
+                ]
+                if marker == "symbolic"
+                else [f"##{marker}=<ID=reference>"]
+            ),
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+            '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">',
+            '##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="Minimum depth">',
+            '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">',
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS",
+        ]
+        for i, ((c, pos, ref, alt), g) in enumerate(
+            zip(world["world"]["sites"], genotypes, strict=True)
+        ):
+            if g:
+                gt = ("0/1", "1/1")[g - 1]
+                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t50\tPASS\t.\tGT:DP:GQ\t{gt}:30:50")  # fmt: skip
+            elif i in uncovered:
+                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\tGT:DP:GQ\t0/0:0:0")  # fmt: skip
+            elif i < half:
+                alt, info = (
+                    ("<*>", f"END={pos}") if marker == "symbolic" else (".", ".")
+                )
+                gt = "0" if i == haploid else "0/0"
+                lines.append(f"{prefix}{c}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t{info}\tGT:DP:MIN_DP:GQ\t{gt}:30:30:50")  # fmt: skip
+        plain = slot / "v.g.vcf"
+        plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        gvcf_src = Path(bgzip_index_fast(plain))
+        variants = slot / "v.vcf"
+        variants.write_text(
+            "\n".join(
+                line
+                for line in lines
+                if (
+                    line.startswith("#")
+                    and not line.startswith(
+                        (
+                            "##wgseReferenceEvidence",
+                            "##GVCFBlock",
+                            "##INFO=<ID=END",
+                            "##ALT=",
+                        )
                     )
                 )
+                or (
+                    not line.startswith("#")
+                    and not line.split("\t")[9].startswith(("0/0:", "0:"))
+                )
             )
-            or (
-                not line.startswith("#")
-                and not line.split("\t")[9].startswith(("0/0:", "0:"))
-            )
+            + "\n",
+            encoding="utf-8",
         )
-        + "\n",
-        encoding="utf-8",
-    )
-    world["vcf"] = Path(bgzip_index(variants))
-    if direct_gvcf:
-        world["vcf"] = calls / "v.g.vcf.gz"
+        vcf_src = Path(bgzip_index_fast(variants))
+        cached_pair = (gvcf_src, vcf_src)
+        vcf_cache[cache_key] = cached_pair
+    gvcf_src, vcf_src = cached_pair
+    for src in (gvcf_src, Path(f"{gvcf_src}.tbi"), vcf_src, Path(f"{vcf_src}.tbi")):
+        shutil.copy2(src, calls / src.name)
+    world["vcf"] = calls / "v.g.vcf.gz" if direct_gvcf else calls / "v.vcf.gz"
     (calls / "v.manifest.json").write_text(
         json.dumps(
             {

@@ -15,12 +15,29 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, sam_to_bam, write_fasta
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vep_pgs_helpers import bgzip_index_fast
 from wgsextract_cli import api
 from wgsextract_cli.core import exon_callability as ec
 from wgsextract_cli.core import gene_lists, read_scope
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(scope="module")
+def _callability_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("callability-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_callability_xdg_cache(
+    monkeypatch: pytest.MonkeyPatch, _callability_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_callability_xdg_cache))
+
 
 LENGTH = 6000
 SNP = 1100
@@ -112,12 +129,25 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     api.vcf.clinvar(
         api.VcfClinvarParams(
-            vcf_input=folder / "bcftools.g.vcf.gz", clinvar_file=Path(bgzip_index(clinvar)),
-            ref=ref, outdir=folder, threads=1,
+            vcf_input=folder / "bcftools.g.vcf.gz",
+            clinvar_file=Path(bgzip_index_fast(clinvar)),
+            ref=ref,
+            outdir=folder,
+            threads=1,
         )
-    )  # fmt: skip
+    )
     (folder / "genes.tsv").write_text("gene\n" + "\n".join(GENES) + "\n", encoding="utf-8")  # fmt: skip
     _model(folder / "exons.tsv")
+    return folder
+
+
+@pytest.fixture(scope="module")
+def _called_sample(sample: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """``sample`` with default ``health callability`` already run once."""
+    result = _callability(sample)
+    assert result.exit_code == 0
+    folder = tmp_path_factory.mktemp("callability-default") / "S"
+    shutil.copytree(sample, folder)
     return folder
 
 
@@ -272,7 +302,9 @@ def test_1177_a_vcf_without_reference_evidence_says_how_to_get_it(
         newline="\n",
     )
     result = api.health.callability(
-        api.HealthCallabilityParams(vcf_input=Path(bgzip_index(vcf)), outdir=tmp_path),
+        api.HealthCallabilityParams(
+            vcf_input=Path(bgzip_index_fast(vcf)), outdir=tmp_path
+        ),
         check=False,
     )
     assert result.exit_code != 0
@@ -342,11 +374,13 @@ def test_1357_structural_variant_end_is_not_reference_evidence(tmp_path: Path) -
     structural.write_text(text, encoding="utf-8", newline="\n")
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(structural)), exons=_model(tmp_path / "exons.tsv"),
-            gene_list=str(_genes(tmp_path)), outdir=tmp_path,
+            vcf_input=Path(bgzip_index_fast(structural)),
+            exons=_model(tmp_path / "exons.tsv"),
+            gene_list=str(_genes(tmp_path)),
+            outdir=tmp_path,
         ),
         check=False,
-    )  # fmt: skip
+    )
     assert result.exit_code != 0
     assert "has no reference evidence" in _error(result)
 
@@ -416,10 +450,12 @@ def test_1357_unresolved_or_low_quality_alt_is_not_readable(
     gvcf.write_text(text, encoding="utf-8", newline="\n")
     api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
-            gene_list=str(_genes(tmp_path)), outdir=tmp_path,
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=_model(tmp_path / "exons.tsv"),
+            gene_list=str(_genes(tmp_path)),
+            outdir=tmp_path,
         )
-    )  # fmt: skip
+    )
     exon = _exons(tmp_path)[("GENEE", 1)]
     assert (exon["status"], exon["reasons"], exon["low_quality_variant_bases"]) == (
         "partial",
@@ -440,11 +476,13 @@ def test_1357_multisample_gvcf_does_not_silently_assess_first_sample(
     gvcf.write_text(text, encoding="utf-8", newline="\n")
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
-            gene_list=str(_genes(tmp_path)), outdir=tmp_path,
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=_model(tmp_path / "exons.tsv"),
+            gene_list=str(_genes(tmp_path)),
+            outdir=tmp_path,
         ),
         check=False,
-    )  # fmt: skip
+    )
     assert result.exit_code != 0
     assert "--sample" in _error(result)
 
@@ -472,10 +510,12 @@ def test_1357_passing_alt_does_not_mask_overlapping_failed_call(
     gvcf.write_text(text, encoding="utf-8", newline="\n")
     api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
-            gene_list=str(_genes(tmp_path)), outdir=tmp_path,
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=_model(tmp_path / "exons.tsv"),
+            gene_list=str(_genes(tmp_path)),
+            outdir=tmp_path,
         )
-    )  # fmt: skip
+    )
     exon = _exons(tmp_path)[("GENEE", 1)]
     assert (exon["status"], exon[f"{unread}_bases"]) == ("partial", "1")
 
@@ -487,10 +527,12 @@ def test_1177_low_genotype_quality_blocks_are_not_read(tmp_path: Path) -> None:
     gvcf.write_text(_GQ_GVCF, encoding="utf-8", newline="\n")
     result = api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(gvcf)), exons=_model(tmp_path / "exons.tsv"),
-            gene_list=str(_genes(tmp_path)), outdir=tmp_path,
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            exons=_model(tmp_path / "exons.tsv"),
+            gene_list=str(_genes(tmp_path)),
+            outdir=tmp_path,
         )
-    )  # fmt: skip
+    )
     assert result.exit_code == 0
     exons = _exons(tmp_path)
     assert exons[("GENEE", 1)]["status"] == "callable"
@@ -558,10 +600,9 @@ def test_1177_report_separates_not_reported_not_readable_and_not_run(
         assert f"**{text}**" in markdown and f"<b>{text}</b>" in html
 
 
-def _copy_with_callability(sample: Path, tmp_path: Path) -> Path:
-    _callability(sample)
+def _copy_with_callability(called_sample: Path, tmp_path: Path) -> Path:
     folder = tmp_path / "S"
-    shutil.copytree(sample, folder)
+    shutil.copytree(called_sample, folder)
     return folder
 
 
@@ -576,11 +617,11 @@ def _results(folder: Path, tmp_path: Path) -> tuple[dict[str, str], set[str]]:
 
 @needs_htslib
 def test_1177_report_renders_a_callability_document_without_thresholds(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
     """PR #1357 review: a document lacking min_depth/min_gq (edited, or from
     another version) crashed the HTML and Markdown rendering."""
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     path = folder / "exon_callability.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     del document["thresholds"]["min_depth"], document["thresholds"]["min_gq"]
@@ -595,11 +636,11 @@ def test_1177_report_renders_a_callability_document_without_thresholds(
 
 @needs_htslib
 def test_1177_unplaced_clinvar_calls_leave_no_gene_not_reported(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
     """A P/LP call ClinVar names no gene for can't be placed: no gene may
     then read as not reported, although every exon of GENEE was read."""
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     clinvar = folder / "clinvar.vcf"
     with gzip.open(folder / "clinvar.vcf.gz", "rt", encoding="utf-8") as source:
         text = source.read()
@@ -608,11 +649,13 @@ def test_1177_unplaced_clinvar_calls_leave_no_gene_not_reported(
     )
     api.vcf.clinvar(
         api.VcfClinvarParams(
-            vcf_input=folder / "bcftools.g.vcf.gz", ref=folder / "ref.fa", threads=1,
-            clinvar_file=Path(bgzip_index(clinvar, folder / "unnamed.vcf.gz")),
+            vcf_input=folder / "bcftools.g.vcf.gz",
+            ref=folder / "ref.fa",
+            threads=1,
+            clinvar_file=Path(bgzip_index_fast(clinvar, folder / "unnamed.vcf.gz")),
             outdir=folder,
         )
-    )  # fmt: skip
+    )
     results, warnings = _results(folder, tmp_path)
     assert results["GENEE"] == "not_run"
     assert "not_reported" not in results.values()
@@ -621,11 +664,11 @@ def test_1177_unplaced_clinvar_calls_leave_no_gene_not_reported(
 
 @needs_htslib
 def test_1177_clinvar_on_another_call_set_is_not_combined(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
     """ClinVar annotated bcftools' indel calls, which have no gVCF: the
     SNP gVCF's callable exons say nothing about them."""
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     api.vcf.indel(
         api.VcfIndelParams(
             input=folder / "S.bam", ref=folder / "ref.fa", outdir=folder,
@@ -645,10 +688,10 @@ def test_1177_clinvar_on_another_call_set_is_not_combined(
 
 @needs_htslib
 def test_1177_clinvar_on_rewritten_calls_is_not_combined_with_a_stale_assessment(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
     """PR #1357 review: the caller rewrote the gVCF and only ClinVar was rerun."""
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     api.vcf.snp(
         api.VcfSnpParams(
             input=folder / "S.bam", ref=folder / "ref.fa", outdir=folder,
@@ -668,9 +711,9 @@ def test_1177_clinvar_on_rewritten_calls_is_not_combined_with_a_stale_assessment
 
 @needs_htslib
 def test_1357_snp_only_annotation_does_not_exclude_indel_findings(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     api.vcf.clinvar(
         api.VcfClinvarParams(
             vcf_input=folder / "snps.vcf.gz", ref=folder / "ref.fa", threads=1,
@@ -685,11 +728,11 @@ def test_1357_snp_only_annotation_does_not_exclude_indel_findings(
 
 @needs_htslib
 def test_1177_genes_outside_the_reports_own_list_are_not_run(
-    sample: Path, tmp_path: Path
+    _called_sample: Path, tmp_path: Path
 ) -> None:
     """PR #1357 review: another panel also named genes.tsv compared equal by
     name, so GENEE, outside the report's list, read as not reported."""
-    folder = _copy_with_callability(sample, tmp_path)
+    folder = _copy_with_callability(_called_sample, tmp_path)
     other = tmp_path / "other" / "genes.tsv"
     other.parent.mkdir()
     other.write_text("gene\nGENEA\nGENEB\n", encoding="utf-8")
@@ -754,7 +797,9 @@ def test_1177_a_grch37_gvcf_is_assessed_with_the_hg19_model(tmp_path: Path) -> N
         newline="\n",
     )
     result = api.health.callability(
-        api.HealthCallabilityParams(vcf_input=Path(bgzip_index(gvcf)), outdir=tmp_path)
+        api.HealthCallabilityParams(
+            vcf_input=Path(bgzip_index_fast(gvcf)), outdir=tmp_path
+        )
     )
     document = json.loads((tmp_path / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["build"] == "hg19"
@@ -784,7 +829,9 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     genes.write_text("gene\nPMS2\n", encoding="utf-8")
     api.health.callability(
         api.HealthCallabilityParams(
-            vcf_input=Path(bgzip_index(gvcf)), gene_list=str(genes), outdir=tmp_path
+            vcf_input=Path(bgzip_index_fast(gvcf)),
+            gene_list=str(genes),
+            outdir=tmp_path,
         )
     )
     rows = _exons(tmp_path)

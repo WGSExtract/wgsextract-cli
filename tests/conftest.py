@@ -444,16 +444,11 @@ def _restore_signal_handlers() -> Iterator[None]:
 
 @pytest.fixture(scope="session")
 def packaged_templates() -> Iterator[Context]:
-    """Reuse packaged microarray template IDs across modules on each worker."""
-    from wgsextract_cli.core.microarray.revisions import template_id_cache
+    """Reuse packaged microarray template IDs across modules and workers."""
+    from tests.microarray_template_cache import packaged_template_context
 
-    context = Context()
-    with_cache = template_id_cache()
-    context.run(with_cache.__enter__)
-    try:
+    with packaged_template_context() as context:
         yield context
-    finally:
-        context.run(with_cache.__exit__, None, None, None)
 
 
 @pytest.fixture(params=[False, True], ids=["library-json", "shared-catalog"])

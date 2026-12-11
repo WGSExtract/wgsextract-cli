@@ -1,5 +1,6 @@
 import { ancestrySource } from "../guided/ancestry.ts";
 import { acceptsAlignment } from "../guided/convert.ts";
+import { acceptsHirisPlex, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import { canMakeDfasta, canMakeDna, canMakeYfull, fileIssue, isAlignment } from "../routes/library/model.ts";
@@ -24,10 +25,11 @@ export function canStartTask(task: TaskDefinition, file: GenomeFile) {
   if (task.id === "yfull") return canMakeYfull(file);
   if (task.page === "ancestry") return Boolean(ancestrySource(path));
   if (task.page === "convert") return acceptsAlignment(path);
+  if (task.page === hirisplexTask) return acceptsHirisPlex(path);
   return true;
 }
 
-/** Prefer alignments for DNA tests, ancestry and conversion; other tasks need a single usable choice. */
+/** Prefer alignments for DNA tests, ancestry, conversion and HIrisPlex-S; other tasks need a single usable choice. */
 export function personTaskHref(
   task: TaskDefinition,
   person: Person,
@@ -35,7 +37,8 @@ export function personTaskHref(
   preferred?: GenomeFile
 ) {
   const fitting = files.filter((file) => canStartTask(task, file));
-  const preferAlignment = task.page === "dna-test" || task.page === "ancestry" || task.page === "convert";
+  const preferAlignment =
+    task.page === "dna-test" || task.page === "ancestry" || task.page === "convert" || task.page === hirisplexTask;
   const alignments = preferAlignment ? fitting.filter(isAlignment) : [];
   const choices = alignments.length ? alignments : fitting;
   const preferredAlignment = preferred && alignments.find(({ id }) => id === preferred.id);
