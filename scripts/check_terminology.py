@@ -13,6 +13,7 @@ import argparse
 import ast
 import json
 import re
+import subprocess
 import sys
 import tokenize
 from collections import Counter, defaultdict
@@ -231,7 +232,11 @@ def load_allowlist(path: Path) -> tuple[AllowlistEntry, ...]:
 
 
 def load_baseline(path: Path) -> dict[str, dict[str, int]]:
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    return _parse_baseline(path.read_text(encoding="utf-8"), str(path))
+
+
+def _parse_baseline(text: str, path: str) -> dict[str, dict[str, int]]:
+    raw = json.loads(text)
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: baseline must be a JSON object")
     baseline: dict[str, dict[str, int]] = {}
@@ -593,19 +598,37 @@ def check_baseline_monotonic(
     previous: Mapping[str, Mapping[str, int]],
     current: Mapping[str, Mapping[str, int]],
 ) -> list[str]:
-    """Ensure existing rules never increase in baseline count (baseline only shrinks)."""
-    previous_rules = {rule for rules_map in previous.values() for rule in rules_map}
+    """Require every path/rule count to stay the same or shrink."""
     errors: list[str] = []
     for path, rules_map in sorted(current.items()):
         for rule, count in sorted(rules_map.items()):
-            if rule not in previous_rules:
-                continue
             prev_count = previous.get(path, {}).get(rule, 0)
             if count > prev_count:
                 errors.append(
                     f"{path}: baseline for [{rule}] grew from {prev_count} to {count}"
                 )
     return errors
+
+
+def _previous_baseline(root: Path, source: str) -> dict[str, dict[str, int]] | None:
+    if not source.startswith("git:"):
+        return load_baseline(Path(source))
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=root, encoding="utf-8")
+
+    rev = git(
+        "rev-parse", "--verify", "--end-of-options", source[4:] + "^{commit}"
+    ).strip()
+    if not git("ls-tree", rev, "--", BASELINE.as_posix()):
+        # The rollout commit introduces the baseline; only a verified base tree
+        # without the file can bootstrap. Bad refs and unreadable blobs fail.
+        print(
+            f"Terminology baseline is new relative to {rev[:12]}; checking current counts only."
+        )
+        return None
+    blob = f"{rev}:{BASELINE.as_posix()}"
+    return _parse_baseline(git("cat-file", "blob", blob), blob)
 
 
 def format_report(
@@ -659,9 +682,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--check-shrink-from",
-        type=Path,
-        default=None,
-        help="Verify the current baseline does not grow relative to the given JSON file.",
+        help="Require shrink-only changes relative to a JSON file or git:<base-ref>.",
     )
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -709,8 +730,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
     if args.check_shrink_from is not None:
-        previous = load_baseline(args.check_shrink_from)
-        errors.extend(check_baseline_monotonic(previous, baseline))
+        if not baseline_path.is_file():
+            errors.append(
+                f"{BASELINE} is required (use an empty object when no counts remain)."
+            )
+        previous = _previous_baseline(root, args.check_shrink_from)
+        if previous is not None:
+            errors.extend(check_baseline_monotonic(previous, baseline))
 
     if errors:
         print(

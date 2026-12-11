@@ -109,7 +109,7 @@ def combine_test_runs(runs: Sequence[ReplayRunResult]) -> ReplayRunResult:
         ),
         exit_code=next(
             (run.exit_code for run in runs if run.exit_code not in (0, 5)),
-            max(run.exit_code for run in runs),
+            max((run.exit_code for run in runs), default=0),
         ),
         timed_out=any(run.timed_out for run in runs),
         stdout="\n".join(run.stdout for run in runs if run.stdout),

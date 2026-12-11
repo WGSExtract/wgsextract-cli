@@ -267,10 +267,12 @@ jobs:
             exit 1
           fi
       - name: Check CLI environment settings, machine paths and terminology
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           python3 scripts/check_env_settings.py
           python3 scripts/check_machine_paths.py
-          python3 scripts/check_terminology.py
+          python3 scripts/check_terminology.py --check-shrink-from "git:${QUEUE_BASE:-HEAD^1}"
       - name: Compare output contracts with the base's pinned baselines
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
@@ -517,6 +519,14 @@ jobs:
       - name: Use the locked Python environment for policy tests
         if: needs.changes.outputs.test_certified != 'true'
         run: echo "$GITHUB_WORKSPACE/.pixi/envs/ci-policy/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-gui
+        if: needs.changes.outputs.test_certified != 'true' && contains(fromJSON(needs.changes.outputs.ci_tests), 'tests/test_ci_bugfix_red_green.py')
+        with:
+          npm-install: node-only
+      - name: Install the locked TypeScript parser for Node replay tests
+        if: needs.changes.outputs.test_certified != 'true' && contains(fromJSON(needs.changes.outputs.ci_tests), 'tests/test_ci_bugfix_red_green.py')
+        working-directory: gui/next
+        run: npm ci --ignore-scripts
       - name: Run affected CI policy and routing tests
         if: needs.changes.outputs.test_certified != 'true'
         env:

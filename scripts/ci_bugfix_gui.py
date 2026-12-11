@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
@@ -12,16 +13,25 @@ from scripts.ci_bugfix_verdict import ReplayRunResult
 
 GUI_ROOT = PurePosixPath("gui/next")
 GUI_TEST_ROOT = GUI_ROOT / "tests"
+PRODUCTION_PICKER = str(GUI_TEST_ROOT / "web-path-picker.browser.mjs")
 SCRIPTS = Path(__file__).resolve().parent
 SETUP_TIMEOUT_SECONDS = 180
 
 
-class BrowserDiff(TypedDict):
+class GuiTestDiff(TypedDict):
     file: str
     before: str
     after: str
-    removed: list[int]
-    added: list[int]
+
+
+class GuiTestCase(TypedDict):
+    name: str
+    line: int
+    column: int
+
+
+def _is_unit_test(path: str) -> bool:
+    return PurePosixPath(path).match("*.test.*")
 
 
 def select_gui_test_files(entries: Sequence[tuple[str, str]]) -> list[str]:
@@ -30,7 +40,7 @@ def select_gui_test_files(entries: Sequence[tuple[str, str]]) -> list[str]:
         for status, path in entries
         if status != "D"
         and PurePosixPath(path).parent == GUI_TEST_ROOT
-        and path.endswith((".test.ts", ".browser.mjs"))
+        and (_is_unit_test(path) or path.endswith(".browser.mjs"))
     ]
 
 
@@ -56,27 +66,34 @@ def _setup(command: list[str], cwd: Path, *, input_text: str | None = None) -> s
 def prepare_gui(tree: Path, targets: Sequence[str]) -> None:
     root = tree / GUI_ROOT
     _setup(["npm", "ci", "--ignore-scripts"], root)
+    if PRODUCTION_PICKER in targets:
+        _setup(["npm", "ci", "--ignore-scripts"], tree / "gui/app")
     if any(path.endswith(".browser.mjs") for path in targets):
         _setup(["node", "node_modules/playwright/cli.js", "install", "chromium"], root)
 
 
-def browser_name_patterns(
-    tree: Path, changes: Sequence[BrowserDiff]
-) -> dict[str, str | None]:
+def changed_gui_cases(
+    tree: Path, changes: Sequence[GuiTestDiff]
+) -> dict[str, list[GuiTestCase]]:
     if not changes:
         return {}
-    patterns: dict[str, str | None] = json.loads(
+    cases: dict[str, list[GuiTestCase]] = json.loads(
         _setup(
-            ["node", str(SCRIPTS / "ci_bugfix_browser_names.mjs")],
+            ["node", str(SCRIPTS / "ci_bugfix_node_cases.mjs")],
             tree / GUI_ROOT,
             input_text=json.dumps(changes),
         )
     )
-    return patterns
+    return cases
 
 
 def parse_node_report(
-    stdout: str, stderr: str, exit_code: int, timed_out: bool
+    stdout: str,
+    stderr: str,
+    exit_code: int,
+    timed_out: bool,
+    *,
+    eligible: set[tuple[str, str]] | None = None,
 ) -> ReplayRunResult:
     passed: set[tuple[str, str]] = set()
     failed: set[tuple[str, str]] = set()
@@ -91,17 +108,18 @@ def parse_node_report(
             raise
         file, name, status = record["file"], record["name"], record["status"]
         key = (f"{file}.{record['line']}:{record['column']}", name)
-        if status == "pass":
-            passed.add(key)
-        elif status == "fail":
-            failed.add(key)
-        elif status == "skip":
-            skipped.add(key)
-        elif status == "timeout":
+        if status == "timeout":
             timed_out = True
         elif status == "error":
-            # Correlate load/setup failures with any named test in this file.
+            # Correlate load/setup failures with any eligible test in this file.
             errors.append(("", file, record["message"]))
+        elif eligible is None or key in eligible:
+            if status == "pass":
+                passed.add(key)
+            elif status == "fail":
+                failed.add(key)
+            elif status == "skip":
+                skipped.add(key)
     return ReplayRunResult(
         passed=frozenset(passed),
         failed=frozenset(failed),
@@ -117,10 +135,21 @@ def parse_node_report(
 def _run_node(
     tree: Path,
     side: str,
-    targets: Sequence[str],
+    targets: Mapping[str, Sequence[GuiTestCase]],
     options: Sequence[str],
     timeout: float,
 ) -> ReplayRunResult:
+    relative_targets = {
+        str(PurePosixPath(path).relative_to(GUI_ROOT)): cases
+        for path, cases in targets.items()
+    }
+    # Both trees run the head's declarations. Match the exact call site so a
+    # same-named context test cannot supply evidence for a skipped/absent test.
+    eligible = {
+        (f"{path}.{case['line']}:{case['column']}", case["name"])
+        for path, cases in relative_targets.items()
+        for case in cases
+    }
     command = [
         "node",
         *options,
@@ -128,7 +157,7 @@ def _run_node(
         "--test-concurrency=1",
         f"--test-reporter={SCRIPTS / 'ci_bugfix_node_reporter.mjs'}",
         "--",
-        *(str(PurePosixPath(path).relative_to(GUI_ROOT)) for path in targets),
+        *relative_targets,
     ]
     try:
         completed = subprocess.run(
@@ -141,7 +170,11 @@ def _run_node(
             check=False,
         )
         run = parse_node_report(
-            completed.stdout, completed.stderr, completed.returncode, False
+            completed.stdout,
+            completed.stderr,
+            completed.returncode,
+            False,
+            eligible=eligible,
         )
     except subprocess.TimeoutExpired as exc:
         run = parse_node_report(
@@ -149,6 +182,7 @@ def _run_node(
             (exc.stderr or b"").decode("utf-8", errors="replace"),
             -1,
             True,
+            eligible=eligible,
         )
     print(
         f"New UI {side}: {', '.join(targets)}: {len(run.passed)} passed, "
@@ -172,12 +206,15 @@ def _run_node(
 def run_gui_tests(
     tree: Path,
     side: str,
-    targets: Sequence[str],
-    patterns: dict[str, str | None],
+    cases_by_file: Mapping[str, list[GuiTestCase]],
     timeout: float,
 ) -> list[ReplayRunResult]:
     runs = []
-    unit_files = [path for path in targets if path.endswith(".test.ts")]
+    unit_files = {
+        path: cases
+        for path, cases in cases_by_file.items()
+        if _is_unit_test(path) and cases
+    }
     if unit_files:
         runs.append(
             _run_node(
@@ -194,9 +231,12 @@ def run_gui_tests(
         )
     # Browser suites use their existing Vite dev preview, with one dependency
     # seed per tree. Different files can require different node:test filters.
-    for path in targets:
-        if path.endswith(".browser.mjs"):
-            pattern = patterns[path]
-            options = (f"--test-name-pattern={pattern}",) if pattern else ()
-            runs.append(_run_node(tree, side, [path], options, timeout))
+    for path, cases in cases_by_file.items():
+        if path.endswith(".browser.mjs") and cases:
+            names = dict.fromkeys(case["name"] for case in cases)
+            pattern = "|".join(
+                re.sub(r"([\\^$.*+?()\[\]{}|])", r"\\\1", name) for name in names
+            )
+            options = (f"--test-name-pattern=^(?:{pattern})$",)
+            runs.append(_run_node(tree, side, {path: cases}, options, timeout))
     return runs

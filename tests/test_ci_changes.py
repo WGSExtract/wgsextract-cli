@@ -92,7 +92,7 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         ([".pre-commit-config.yaml"], {"docs"}),
         (
             [
-                "scripts/ci_bugfix_browser_names.mjs",
+                "scripts/ci_bugfix_node_cases.mjs",
                 "scripts/ci_bugfix_node_reporter.mjs",
             ],
             {"docs"},

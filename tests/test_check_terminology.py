@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -46,19 +47,6 @@ def test_baseline_total_does_not_exceed_ratchet_ceiling() -> None:
     current = load_baseline(ROOT / BASELINE)
     total = sum(sum(counts.values()) for counts in current.values())
     assert total <= MAX_BASELINE_VIOLATIONS
-
-    # Once origin/main has the baseline file, verify no existing rule grew.
-    proc = subprocess.run(
-        ["git", "show", f"origin/main:{BASELINE.as_posix()}"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if proc.returncode == 0:
-        previous = json.loads(proc.stdout)
-        assert check_baseline_monotonic(previous, current) == []
 
 
 def test_rules_load_from_docs_as_single_source_of_truth() -> None:
@@ -357,11 +345,40 @@ def test_baseline_only_shrinks_monotonic_ratchet() -> None:
         "docs/c.md: baseline for [reference-build-conflation] grew from 0 to 1",
     ]
 
-    # Adding a brand-new rule ID not in previous is allowed when new rules land.
-    with_new_rule = {
-        "docs/a.md": {"generic-kit": 3, "new-rule-id": 2},
-    }
-    assert check_baseline_monotonic(previous, with_new_rule) == []
+    assert check_baseline_monotonic(previous, {"docs/a.md": {"other-rule": 2}}) == [
+        "docs/a.md: baseline for [other-rule] grew from 0 to 2"
+    ]
+
+
+def test_terminology_check_shrink_from_git_rejects_rebaselining(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "CI Test")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for name in ("terminology.md", "ai-isms.md"):
+        shutil.copyfile(ROOT / "docs" / name, docs / name)
+    git("add", ".")
+    git("commit", "-qm", "before terminology baseline")
+    before_rollout = git("rev-parse", "HEAD")
+    baseline = tmp_path / BASELINE
+    baseline.parent.mkdir()
+    baseline.write_text("{}\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-qm", "terminology rules with zero violations")
+    args = ["--root", str(tmp_path)]
+    (docs / "guide.md").write_text("Export a consumer DNA kit.\n", encoding="utf-8")
+    assert main([*args, "--update-baseline"]) == 0
+    assert main(args) == 0  # The working tree baseline alone conceals the growth.
+    assert main([*args, "--check-shrink-from", f"git:{before_rollout}"]) == 0
+    assert main([*args, "--check-shrink-from", "git:HEAD"]) == 1
+    assert "baseline for [generic-kit] grew from 0 to 1" in capsys.readouterr().err
 
 
 def test_terminology_guard_routes_to_ci_policy() -> None:

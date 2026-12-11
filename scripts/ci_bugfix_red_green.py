@@ -27,8 +27,8 @@ if __package__ in {None, ""}:
 
 from scripts.ci_bugfix_gui import (  # noqa: E402
     GUI_TEST_ROOT,
-    BrowserDiff,
-    browser_name_patterns,
+    GuiTestDiff,
+    changed_gui_cases,
     prepare_gui,
     run_gui_tests,
     select_gui_test_files,
@@ -448,31 +448,22 @@ def plan_changed_tests(
     return entries, targets, None
 
 
-def _browser_diffs(
+def _gui_test_diffs(
     repo: Path,
     parent_sha: str,
     head_sha: str,
     entries: Sequence[tuple[str, str]],
     gui_targets: Sequence[str],
-) -> list[BrowserDiff]:
-    diffs: list[BrowserDiff] = []
+) -> list[GuiTestDiff]:
+    diffs: list[GuiTestDiff] = []
     for status, path in entries:
-        if path not in gui_targets or not path.endswith(".browser.mjs"):
+        if path not in gui_targets:
             continue
         before = ""
         after = git_bytes("show", f"{head_sha}:{path}", cwd=repo).decode("utf-8")
         if status != "A":
             before = git_bytes("show", f"{parent_sha}:{path}", cwd=repo).decode("utf-8")
-        removed, added = _diff_changed_lines(repo, parent_sha, head_sha, path)
-        diffs.append(
-            BrowserDiff(
-                file=path,
-                before=before,
-                after=after,
-                removed=sorted(removed),
-                added=sorted(added),
-            )
-        )
+        diffs.append(GuiTestDiff(file=path, before=before, after=after))
     return diffs
 
 
@@ -532,11 +523,11 @@ def _run_verification_with_head(
         return failure
     python_targets = [path for path in targets if path.startswith("tests/")]
     gui_targets = [path for path in targets if path.startswith(f"{GUI_TEST_ROOT}/")]
-    patterns = {}
+    gui_cases = {}
     if gui_targets:
         prepare_gui(head_tree, gui_targets)
-        patterns = browser_name_patterns(
-            head_tree, _browser_diffs(repo, parent_sha, head_sha, entries, gui_targets)
+        gui_cases = changed_gui_cases(
+            head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
         )
 
     def run(tree: Path, side: str) -> ReplayRunResult:
@@ -554,7 +545,7 @@ def _run_verification_with_head(
                 )
             )
         if gui_targets:
-            runs.extend(run_gui_tests(tree, side, gui_targets, patterns, timeout))
+            runs.extend(run_gui_tests(tree, side, gui_cases, timeout))
         return combine_test_runs(runs)
 
     head_run = run(head_tree, "head")
