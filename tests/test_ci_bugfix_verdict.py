@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Set
 from pathlib import Path
 
-from scripts.ci_bugfix_verdict import PytestRunResult, evaluate_red_green, parse_junit
+import pytest
+
+from scripts.ci_bugfix_gui import parse_node_report
+from scripts.ci_bugfix_verdict import (
+    ReplayRunResult,
+    combine_test_runs,
+    evaluate_red_green,
+    parse_junit,
+)
 
 CI_POLICY = True
 
@@ -32,8 +41,8 @@ def _run(
     passed: Set[tuple[str, str]] = frozenset(),
     skipped: Set[tuple[str, str]] = frozenset(),
     collection_errors: tuple[tuple[str, str, str], ...] = (),
-) -> PytestRunResult:
-    return PytestRunResult(
+) -> ReplayRunResult:
+    return ReplayRunResult(
         passed=frozenset(passed),
         failed=frozenset(),
         skipped=frozenset(skipped),
@@ -44,7 +53,7 @@ def _run(
 
 
 def test_2290_evaluate_red_green_parent_timeout_fails() -> None:
-    head = PytestRunResult(
+    head = ReplayRunResult(
         passed=frozenset({("tests.test_x", "test_a")}),
         failed=frozenset(),
         skipped=frozenset(),
@@ -52,7 +61,7 @@ def test_2290_evaluate_red_green_parent_timeout_fails() -> None:
         exit_code=0,
         timed_out=False,
     )
-    parent = PytestRunResult(
+    parent = ReplayRunResult(
         passed=frozenset(),
         failed=frozenset(),
         skipped=frozenset(),
@@ -114,7 +123,7 @@ def test_2290_evaluate_red_green_parent_skip_of_head_pass_fails() -> None:
 
 
 def test_2290_evaluate_red_green_head_timeout_fails() -> None:
-    head = PytestRunResult(
+    head = ReplayRunResult(
         passed=frozenset(),
         failed=frozenset(),
         skipped=frozenset(),
@@ -126,3 +135,54 @@ def test_2290_evaluate_red_green_head_timeout_fails() -> None:
         head, None, targets=["tests/test_x.py"], parent_sha=PARENT_SHA
     )
     assert (verdict.outcome, verdict.classification) == ("fail", "head-failed")
+
+
+@pytest.mark.parametrize(
+    ("parent_status", "parent_name", "classification"),
+    [
+        ("fail", "button works", "red-green"),
+        ("fail", "different button", "green-green"),
+        ("error", "load failure", "red-green-collection"),
+        ("timeout", "button works", "parent-timeout"),
+        ("skip", "button works", "parent-skipped"),
+    ],
+)
+def test_2607_evaluate_red_green_matches_named_browser_failure_not_runner_failure(
+    parent_status: str, parent_name: str, classification: str
+) -> None:
+    def run(status: str, name: str, exit_code: int) -> ReplayRunResult:
+        return parse_node_report(
+            json.dumps(
+                {
+                    "file": "tests/feature.browser.mjs",
+                    "name": name,
+                    "line": 8,
+                    "column": 1,
+                    "status": status,
+                    "message": "diagnostic",
+                }
+            ),
+            "",
+            exit_code,
+            False,
+        )
+
+    verdict = evaluate_red_green(
+        run("pass", "button works", 0),
+        run(parent_status, parent_name, 0 if parent_status == "skip" else 1),
+        targets=["/".join(("gui", "next", "tests", "feature.browser.mjs"))],
+        parent_sha=PARENT_SHA,
+    )
+    assert verdict.classification == classification
+
+
+def test_2607_combine_test_runs_does_not_hide_node_runner_failure() -> None:
+    head = combine_test_runs(
+        [
+            _run(passed={("tests.test_calc", "test_add")}),
+            parse_node_report("", "runner failed", 1, False),
+            parse_node_report("", "no tests", 5, False),
+        ]
+    )
+    verdict = evaluate_red_green(head, None, targets=[], parent_sha=PARENT_SHA)
+    assert verdict.classification == "head-failed"

@@ -25,6 +25,15 @@ from pathlib import Path, PurePosixPath
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.ci_bugfix_gui import (  # noqa: E402
+    GUI_TEST_ROOT,
+    GuiTestDiff,
+    changed_gui_cases,
+    is_gui_test_file,
+    prepare_gui,
+    run_gui_tests,
+    select_gui_test_files,
+)
 from scripts.ci_bugfix_policy import (  # noqa: E402
     EXEMPT_LABEL,
     check_queued_bugfix,
@@ -33,10 +42,11 @@ from scripts.ci_bugfix_policy import (  # noqa: E402
 )
 from scripts.ci_bugfix_verdict import (  # noqa: E402
     RECOVERY_HINT,
-    PytestRunResult,
     RedGreenVerdict,
+    ReplayRunResult,
+    combine_test_runs,
     evaluate_red_green,
-    no_python_tests_verdict,
+    no_supported_tests_verdict,
     parse_junit,
 )
 from scripts.ci_select_tests import select_tests  # noqa: E402
@@ -76,10 +86,17 @@ def changed_paths(repo: Path, parent_sha: str, head_sha: str) -> list[str]:
     return [path for path in raw.decode("utf-8").split("\0") if path]
 
 
+def _is_test_entry(rel_path: str) -> bool:
+    parts = PurePosixPath(rel_path).parts
+    return ".." not in parts and (
+        parts[:1] == ("tests",) or parts[:3] == GUI_TEST_ROOT.parts
+    )
+
+
 def changed_tests_entries(
     repo: Path, parent_sha: str, head_sha: str
 ) -> list[tuple[str, str]]:
-    """Return `(status, posix_path)` entries changed under `tests/`."""
+    """Return changed files under the Python and New UI test directories."""
     raw = git_bytes(
         "diff",
         "--name-status",
@@ -89,6 +106,7 @@ def changed_tests_entries(
         head_sha,
         "--",
         "tests",
+        str(GUI_TEST_ROOT),
         cwd=repo,
     )
     if not raw:
@@ -96,9 +114,10 @@ def changed_tests_entries(
     fields = raw.decode("utf-8").rstrip("\0").split("\0")
     entries: list[tuple[str, str]] = []
     for status, rel_path in zip(fields[::2], fields[1::2], strict=True):
-        parts = PurePosixPath(rel_path).parts
-        if not parts or parts[0] != "tests" or ".." in parts:
-            raise ValueError(f"Unexpected path outside tests/: {rel_path}")
+        if not _is_test_entry(rel_path):
+            raise ValueError(
+                f"Unexpected path outside replay test directories: {rel_path}"
+            )
         entries.append((status, rel_path))
     return entries
 
@@ -276,12 +295,13 @@ def overlay_test_changes(
     head_sha: str,
     entries: Sequence[tuple[str, str]],
 ) -> None:
-    """Copy head's `tests/` additions, modifications and deletions onto `parent_tree`."""
+    """Replay head's test additions, modifications and deletions on the parent."""
     for status, rel_path in entries:
-        parts = PurePosixPath(rel_path).parts
-        if not parts or parts[0] != "tests" or ".." in parts:
-            raise ValueError(f"Refusing to overlay path outside tests/: {rel_path}")
-        dest = parent_tree / Path(*parts)
+        if not _is_test_entry(rel_path):
+            raise ValueError(
+                f"Refusing to overlay path outside replay test directories: {rel_path}"
+            )
+        dest = parent_tree / rel_path
         if status == "D":
             if dest.is_symlink() or dest.is_file():
                 dest.unlink()
@@ -331,7 +351,7 @@ def run_pytest(
     python_executable: str = sys.executable,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     extra_args: Sequence[str] = (),
-) -> PytestRunResult:
+) -> ReplayRunResult:
     # Pytest builds node IDs relative to rootdir, but cwd follows symlinks.
     tree = tree.resolve()
     env = dict(os.environ)
@@ -379,7 +399,7 @@ def run_pytest(
             else (exc.stderr or "")
         )
     passed, failed, skipped, collection_errors = parse_junit(junit_path)
-    return PytestRunResult(
+    return ReplayRunResult(
         passed=passed,
         failed=failed,
         skipped=skipped,
@@ -408,15 +428,94 @@ def plan_changed_tests(
     head_tree: Path,
     bug_issues: Sequence[int],
 ) -> tuple[list[tuple[str, str]], list[str], RedGreenVerdict | None]:
-    """Return changed `tests/` entries, pytest targets and any early failure verdict."""
-    paths = changed_paths(repo, parent_sha, head_sha)
+    """Return changed test entries, replay targets and any early failure verdict."""
     entries = changed_tests_entries(repo, parent_sha, head_sha)
-    targets = select_changed_test_targets(
-        repo, parent_sha, head_sha, head_tree, entries
+    python_targets = select_changed_test_targets(
+        repo,
+        parent_sha,
+        head_sha,
+        head_tree,
+        [(status, path) for status, path in entries if path.startswith("tests/")],
     )
+    targets = python_targets + select_gui_test_files(entries)[:MAX_TARGETS]
     if not targets:
-        return entries, [], no_python_tests_verdict(paths, bug_issues)
+        return (
+            entries,
+            [],
+            no_supported_tests_verdict(
+                changed_paths(repo, parent_sha, head_sha), bug_issues
+            ),
+        )
     return entries, targets, None
+
+
+def _gui_rename_sources(
+    repo: Path,
+    parent_sha: str,
+    head_sha: str,
+    gui_targets: Sequence[str],
+) -> list[str]:
+    """Return parent paths renamed into `gui_targets` (including from outside `gui/next/tests`)."""
+    raw = git_bytes(
+        "diff",
+        "--name-status",
+        "--diff-filter=R",
+        "-M",
+        "-z",
+        parent_sha,
+        head_sha,
+        cwd=repo,
+    )
+    if not raw:
+        return []
+    fields = raw.decode("utf-8").rstrip("\0").split("\0")
+    target_set = set(gui_targets)
+    sources: list[str] = []
+    for index in range(0, len(fields), 3):
+        _status, old_path, new_path = fields[index : index + 3]
+        if new_path in target_set:
+            sources.append(old_path)
+    return sources
+
+
+def _gui_test_diffs(
+    repo: Path,
+    parent_sha: str,
+    head_sha: str,
+    entries: Sequence[tuple[str, str]],
+    gui_targets: Sequence[str],
+) -> list[GuiTestDiff]:
+    diffs: list[GuiTestDiff] = []
+    target_set = set(gui_targets)
+    seen_before: set[str] = set()
+    for status, path in entries:
+        if path in target_set:
+            before = ""
+            if status != "A":
+                before = git_bytes("show", f"{parent_sha}:{path}", cwd=repo).decode(
+                    "utf-8", errors="replace"
+                )
+                seen_before.add(path)
+            after = git_bytes("show", f"{head_sha}:{path}", cwd=repo).decode(
+                "utf-8", errors="replace"
+            )
+            diffs.append(GuiTestDiff(file=path, before=before, after=after))
+        elif status != "A" and is_gui_test_file(path):
+            # Deleted/renamed-away or overflow New UI test files supply parent
+            # cases for cross-file move and rename matching.
+            before = git_bytes("show", f"{parent_sha}:{path}", cwd=repo).decode(
+                "utf-8", errors="replace"
+            )
+            seen_before.add(path)
+            diffs.append(GuiTestDiff(file=path, before=before, after=None))
+    for old_path in _gui_rename_sources(repo, parent_sha, head_sha, gui_targets):
+        if old_path not in seen_before:
+            before = git_bytes("show", f"{parent_sha}:{old_path}", cwd=repo).decode(
+                "utf-8", errors="replace"
+            )
+            seen_before.add(old_path)
+            diffs.append(GuiTestDiff(file=old_path, before=before, after=None))
+    return diffs
 
 
 def verify_red_green(
@@ -473,21 +572,35 @@ def _run_verification_with_head(
     )
     if failure is not None:
         return failure
-    head_run = run_pytest(
-        head_tree,
-        targets,
-        junit_path=tmp / "head.xml",
-        basetemp=tmp / "head-tmp",
-        python_executable=python_executable,
-        timeout=timeout,
-    )
-    if (
-        head_run.timed_out
-        or head_run.collection_errors
-        or head_run.failed
-        or head_run.exit_code not in (0, 5)
-        or not head_run.passed
-    ):
+    python_targets = [path for path in targets if path.startswith("tests/")]
+    gui_targets = [path for path in targets if path.startswith(f"{GUI_TEST_ROOT}/")]
+    gui_cases = {}
+    if gui_targets:
+        prepare_gui(head_tree, gui_targets)
+        gui_cases = changed_gui_cases(
+            head_tree, _gui_test_diffs(repo, parent_sha, head_sha, entries, gui_targets)
+        )
+
+    def run(tree: Path, side: str) -> ReplayRunResult:
+        runs = []
+        if python_targets:
+            runs.append(
+                run_pytest(
+                    tree,
+                    python_targets,
+                    junit_path=tmp / f"{side}.xml",
+                    basetemp=tmp / f"{side}-tmp",
+                    python_executable=python_executable,
+                    timeout=timeout,
+                    extra_args=PARENT_PYTEST_ARGS if side == "parent" else (),
+                )
+            )
+        if gui_targets:
+            runs.extend(run_gui_tests(tree, side, gui_cases, timeout))
+        return combine_test_runs(runs)
+
+    head_run = run(head_tree, "head")
+    if not head_run.passed_cleanly:
         return evaluate_red_green(
             head_run,
             None,
@@ -496,16 +609,19 @@ def _run_verification_with_head(
             bug_issues=bug_issues,
         )
     with detached_worktree(repo, parent_sha, tmp / "parent") as parent_tree:
-        overlay_test_changes(repo, parent_tree, head_sha, entries)
-        parent_run = run_pytest(
+        overlay_test_changes(
+            repo,
             parent_tree,
-            targets,
-            junit_path=tmp / "parent.xml",
-            basetemp=tmp / "parent-tmp",
-            python_executable=python_executable,
-            timeout=timeout,
-            extra_args=PARENT_PYTEST_ARGS,
+            head_sha,
+            [
+                (status, path)
+                for status, path in entries
+                if path.startswith("tests/") or gui_targets
+            ],
         )
+        if gui_targets:
+            prepare_gui(parent_tree, gui_targets)
+        parent_run = run(parent_tree, "parent")
     return evaluate_red_green(
         head_run,
         parent_run,
@@ -633,6 +749,24 @@ def main(argv: list[str] | None = None) -> int:
             )
             if failure is not None:
                 return _report_verdict(failure, args.summary)
+            # Keep the preflight CLI usable with workflows on either side of rollout.
+            if output := os.environ.get("GITHUB_OUTPUT"):
+                _write_outputs(
+                    Path(output),
+                    {
+                        "python": str(
+                            any(path.startswith("tests/") for path in targets)
+                        ).lower(),
+                        "gui": str(
+                            any(
+                                path.startswith(f"{GUI_TEST_ROOT}/") for path in targets
+                            )
+                        ).lower(),
+                        "browser": str(
+                            any(path.endswith(".browser.mjs") for path in targets)
+                        ).lower(),
+                    },
+                )
             print(f"Selected {len(targets)} changed test target(s):")
             for target in targets:
                 print(f"  - {target}")

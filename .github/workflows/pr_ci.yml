@@ -516,6 +516,14 @@ jobs:
       - name: Use the locked Python environment for policy tests
         if: needs.changes.outputs.test_certified != 'true'
         run: echo "$GITHUB_WORKSPACE/.pixi/envs/ci-policy/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-gui
+        if: needs.changes.outputs.test_certified != 'true' && contains(fromJSON(needs.changes.outputs.ci_tests), 'tests/test_ci_bugfix_red_green.py')
+        with:
+          npm-install: node-only
+      - name: Install the locked TypeScript parser for Node replay tests
+        if: needs.changes.outputs.test_certified != 'true' && contains(fromJSON(needs.changes.outputs.ci_tests), 'tests/test_ci_bugfix_red_green.py')
+        working-directory: gui/next
+        run: npm ci --ignore-scripts
       - name: Run affected CI policy and routing tests
         if: needs.changes.outputs.test_certified != 'true'
         env:
@@ -640,6 +648,7 @@ jobs:
         id: bugfix-root
         run: *bugfix-policy-root
       - name: Require changed test targets
+        id: bugfix-targets
         env:
           BUG_ISSUES: ${{ needs.changes.outputs.bugfix_issues }}
           POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
@@ -650,7 +659,19 @@ jobs:
           --head HEAD
           --bug-issues "$BUG_ISSUES"
           --summary "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/setup-gui
+        if: steps.bugfix-targets.outputs.gui == 'true'
+        with:
+          npm-install: node-only
+      - name: Restore Chromium
+        if: steps.bugfix-targets.outputs.browser == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
       - uses: ./.github/actions/setup-pixi
+        # An older trusted base does not emit this output and still needs Pixi.
+        if: steps.bugfix-targets.outputs.python != 'false'
         with:
           environments: dev
           writer: "false"
@@ -658,13 +679,18 @@ jobs:
         env:
           BUG_ISSUES: ${{ needs.changes.outputs.bugfix_issues }}
           POLICY_ROOT: ${{ steps.bugfix-root.outputs.root }}
-        run: >-
-          pixi run -e dev --no-install python -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" verify
-          --repo "$GITHUB_WORKSPACE"
-          --base HEAD^1
-          --head HEAD
-          --bug-issues "$BUG_ISSUES"
-          --summary "$GITHUB_STEP_SUMMARY"
+          PYTHON_TARGETS: ${{ steps.bugfix-targets.outputs.python }}
+        run: |
+          python=(python3)
+          if [[ "$PYTHON_TARGETS" != false ]]; then
+            python=(pixi run -e dev --no-install python)
+          fi
+          "${python[@]}" -I "$POLICY_ROOT/scripts/ci_bugfix_red_green.py" verify \
+            --repo "$GITHUB_WORKSPACE" \
+            --base HEAD^1 \
+            --head HEAD \
+            --bug-issues "$BUG_ISSUES" \
+            --summary "$GITHUB_STEP_SUMMARY"
 
   ready-gate:
     name: Ready PR area checks
