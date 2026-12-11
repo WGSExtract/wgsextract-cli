@@ -326,3 +326,33 @@ def test_2609_a_chrY_variant_list_must_name_the_profiles_masked_chrY(
     )
     with pytest.raises(WGSExtractError, match="masked variant"):
         load_chm13_catalogue(manifest)
+
+
+def test_2609_unmasked_chrY_no_calls_chrX_par_sites(tmp_path: Path) -> None:
+    """The release's chrY PARs are HG002's own Y, so a male's PAR alleles
+    split between chrX and chrY: chrX PAR sites are no-calls there, and
+    only there."""
+    from wgsextract_cli.commands._microarray import chm13 as command
+
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
+    sites = {
+        position: SiteProjection(
+            "chrX", position * 10, "chrX", position, False, "mapped", "ref_equal"
+        )
+        for position in (5, 50, 95)
+    }
+
+    class Mapping:
+        def native_range(self, chrom: str, start: int, end: int) -> list:
+            assert chrom == "chrX"
+            return [site for pos, site in sites.items() if start <= pos <= end]
+
+    catalogue = replace(catalogue, mapping=Mapping())  # type: ignore[arg-type]
+    unmasked, masked = CHM13Names(), CHM13Names()
+    unmasked.chrY_md5 = hashlib.md5(_UNMASKED_Y).hexdigest()
+    masked.chrY_md5 = catalogue.contigs["chrY"].md5
+    assert command._unmasked_chrx_par_sites(catalogue, unmasked) == [
+        ("chrX", 50),
+        ("chrX", 950),
+    ]
+    assert command._unmasked_chrx_par_sites(catalogue, masked) == []

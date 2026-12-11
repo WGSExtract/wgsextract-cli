@@ -27,6 +27,7 @@ from wgsextract_cli.core.microarray.aadr import (
 from wgsextract_cli.core.microarray.all_sites import all_sites_target
 from wgsextract_cli.core.microarray.chm13 import (
     CHM13Catalogue,
+    CHM13Names,
     load_chm13_catalogue,
     validate_chm13_alignment_header,
     validate_chm13_reference,
@@ -250,6 +251,28 @@ def _extract_vcf(
     )
 
 
+def _unmasked_chrx_par_sites(
+    catalogue: CHM13Catalogue, names: CHM13Names | dict[str, str]
+) -> list[tuple[str, int]]:
+    """Map sites in chrX's PARs, when chrY is the official release's (#2609).
+
+    Its chrY PARs are HG002's own Y sequence, not a copy of chrX's, so each
+    PAR read aligns to whichever copy its haplotype matches. In a male the two
+    alleles of a heterozygous PAR site split between chrX and chrY, and chrX
+    alone calls it homozygous, so these sites are no-calls. chrY PAR sites are
+    never called (ploidy 0)."""
+    if catalogue.chrY_masking(getattr(names, "chrY_md5", "")) != "unmasked":
+        return []
+    return [
+        (site.source_chrom, site.source_pos)
+        for interval in catalogue.par
+        if interval.chrom == "chrX"
+        for site in catalogue.mapping.native_range(
+            "chrX", interval.start0 + 1, interval.end0
+        )
+    ]
+
+
 def run_chm13(
     params: MicroarrayParams,
     lib: ReferenceLibrary,
@@ -293,6 +316,8 @@ def run_chm13(
     marker_rejections.update(
         (site, "unsupported_source_alleles") for site in catalogue.non_snv_sites
     )
+    for key in _unmasked_chrx_par_sites(catalogue, names):
+        marker_rejections.setdefault(key, "unmasked_chrY_PAR")
     if rejected_ids:
         for key, marker in markers.items():
             if marker in rejected_ids:
@@ -541,7 +566,13 @@ def run_chm13(
     report.write_text(
         json.dumps(
             {
-                "source_build": "CHM13v2.0-originalMT-maskedY",
+                "source_build": "CHM13v2.0-originalMT-"
+                + (
+                    "unmaskedY"
+                    if catalogue.chrY_masking(getattr(names, "chrY_md5", ""))
+                    == "unmasked"
+                    else "maskedY"
+                ),
                 "output_coordinates": "GRCh37-rCRS",
                 "call_reasons": dict(counts),
                 "reference_diagnostics": dict(ref_counts),

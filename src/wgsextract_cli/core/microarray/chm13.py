@@ -62,7 +62,8 @@ class CHM13Catalogue:
 
     def chrY_masking(self, md5: str) -> str | None:
         if not self.chrY_variants:
-            return "masked" if md5 == self.contigs["chrY"].md5 else None
+            chrY = self.contigs.get("chrY")
+            return "masked" if chrY is not None and md5 == chrY.md5 else None
         return self.chrY_variants.get(md5)
 
 

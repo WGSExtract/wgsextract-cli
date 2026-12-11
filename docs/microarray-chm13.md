@@ -21,8 +21,13 @@ CHM13v2.0 with its **original chrM** is supported in two forms: the analysis
 set with masked chrY PARs (`chm13v2.0_maskedY.fa.gz`) and the official release
 with unmasked chrY PARs (`chm13v2.0.fa.gz`, #2609). Their sequences differ only
 in chrY's PARs. chrY PAR sites are never called on either; PAR genotypes come
-from chrX. On the unmasked release, reads in the PARs can align to either copy,
-so some chrX PAR sites have less depth and come out as no-calls more often.
+from chrX. The unmasked release's chrY PARs are HG002's own Y sequence, not a
+copy of chrX's, so each PAR read aligns to whichever copy its haplotype
+matches. In a male the two alleles of a heterozygous PAR site split between
+chrX and chrY, and chrX alone would call it homozygous: on one 30x sample a
+fifth of chrX PAR calls disagreed with GRCh37. On the unmasked release chrX
+PAR sites are therefore no-calls (reason `unmasked_chrY_PAR`); use the masked-Y
+set for PAR genotypes.
 The masked-Y/rCRS set (rCRS chrM) and earlier CHM13 builds with another chrY
 are rejected. The packaged manifest records all 25 primary sequence lengths and
 MD5s, both accepted chrY MD5s, the reference/index hashes, and the published PAR
