@@ -62,8 +62,17 @@ def _vcf(path: Path, name: str, records: str, *, scope: bool = False) -> Path:
     return path
 
 
-@pytest.fixture(scope="module")
-def _cohort_template(tmp_path_factory: pytest.TempPathFactory):
+_COHORT_TEMPLATE_CACHE: dict[Path, tuple[Path, dict[str, object]]] = {}
+_BEACON_COHORT_TEMPLATE_CACHE: dict[Path, Path] = {}
+
+
+def _ensure_cohort_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, object]]:
+    basetemp = tmp_path_factory.getbasetemp()
+    cached = _COHORT_TEMPLATE_CACHE.get(basetemp)
+    if cached is not None and cached[0].is_dir():
+        return cached
     root = tmp_path_factory.mktemp("cohort-template")
     ref = write_fasta(root / "secret-reference.fa", {"chr1": "A" * 50})
     manifest = root / "secret-cohort.json"
@@ -121,20 +130,27 @@ def _cohort_template(tmp_path_factory: pytest.TempPathFactory):
         "participants": rows,
     }
     manifest.write_text(json.dumps(document), encoding="utf-8", newline="\n")
-    return root, document
+    entry = (root, document)
+    _COHORT_TEMPLATE_CACHE[basetemp] = entry
+    return entry
 
 
 @pytest.fixture()
-def cohort(tmp_path, _cohort_template):
-    root, document = _cohort_template
+def cohort(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
+    root, document = _ensure_cohort_template(tmp_path_factory)
     for item in root.iterdir():
         if item.is_file():
             shutil.copyfile(item, tmp_path / item.name)
     return tmp_path / "secret-cohort.json", copy.deepcopy(document)
 
 
-@pytest.fixture(scope="module")
-def _beacon_cohort_template(tmp_path_factory: pytest.TempPathFactory):
+def _ensure_beacon_cohort_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    basetemp = tmp_path_factory.getbasetemp()
+    cached = _BEACON_COHORT_TEMPLATE_CACHE.get(basetemp)
+    if cached is not None and cached.is_dir():
+        return cached
     root = tmp_path_factory.mktemp("beacon-cohort-template")
     fasta = write_fasta(root / "secret-beacon.fa", {"chr1": "A" * 50})
     samples = [f"secret-sample-{i}" for i in range(5)]
@@ -182,12 +198,14 @@ def _beacon_cohort_template(tmp_path_factory: pytest.TempPathFactory):
         ),
         encoding="utf-8",
     )
+    _BEACON_COHORT_TEMPLATE_CACHE[basetemp] = root
     return root
 
 
 @pytest.fixture()
-def beacon_cohort(tmp_path, _beacon_cohort_template):
-    for item in _beacon_cohort_template.iterdir():
+def beacon_cohort(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory):
+    template_root = _ensure_beacon_cohort_template(tmp_path_factory)
+    for item in template_root.iterdir():
         if item.is_file():
             shutil.copyfile(item, tmp_path / item.name)
     return tmp_path / "secret-beacon.cohort.json"
