@@ -220,8 +220,8 @@ def test_issue_1249_y_sex_check_uses_the_reference_or_says_it_was_skipped(
     assert "sex_check_skipped" not in {w.code for w in with_ref.warnings}
     # No reference anywhere: the empty chrY still extracts, but the female
     # check can't read chr7 and must say so rather than pass silently.
-    without = api.extract.ydna_bam(
-        api.YdnaBamParams(input=cram, outdir=tmp_path / "no_ref")
+    without = api.reads.extract(
+        api.ReadsExtractParams(region="y", input=cram, outdir=tmp_path / "no_ref")
     )
     assert "sex_check_skipped" in {w.code for w in without.warnings}
 

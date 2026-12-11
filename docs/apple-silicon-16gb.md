@@ -208,7 +208,7 @@ process list every 30 s
 | `lineage y-str` (Y-37) | 1 s | 0.12 GiB |
 | `consensus mt` | 5 s | 0.11 GiB |
 | `call y` | 69 s | 0.11 GiB |
-| `extract unmapped` | 70 s | 0.12 GiB |
+| `reads extract --region unmapped` | 70 s | 0.12 GiB |
 | `health hla` | 162 s | 3.60 GiB |
 | `health cyp2d6` | 25 s | 0.58 GiB |
 | `report` | under 1 s | 0.13 GiB |

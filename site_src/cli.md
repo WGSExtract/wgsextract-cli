@@ -61,7 +61,7 @@ wgsextract --input sample.bam microarray --formats 23andme_v5,ancestry_v2
 
 # Extract mitochondrial variants and Y-DNA reads
 wgsextract --input sample.bam call mt
-wgsextract --input sample.bam extract ydna-bam
+wgsextract --input sample.bam reads extract --region y
 
 # Call and filter variants
 wgsextract --input sample.bam --ref /refs/hs38.fa vcf snp

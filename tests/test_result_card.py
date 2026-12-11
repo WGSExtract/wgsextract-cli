@@ -264,7 +264,7 @@ def test_cli_result_card_setting_and_no_card_override(tmp_path):
         state_directory_setting(tmp_path) + "result_card = true\n",
         encoding="utf-8",
     )
-    base = ["--config", str(config), "extract", "mt-bam", "--input"]
+    base = ["--config", str(config), "reads", "extract", "--region", "mt", "--input"]
     base += [str(FAKE_DIR / "fake.bam"), "--ref", str(FAKE_DIR / "fake_ref.fa")]
 
     rc, _, stderr = run_cli([*base, "--outdir", str(tmp_path / "on")])
@@ -348,7 +348,7 @@ def test_analyze_does_not_take_its_steps_cards(tmp_path):
     step.write_text(
         json.dumps(
             {
-                "command": "extract mt-bam",
+                "command": "reads extract",
                 "outputs": [
                     {"path": str(tmp_path / "s_mtDNA.bam"), "role": "mt_bam"},
                     {

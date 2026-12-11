@@ -88,7 +88,7 @@ Paternal-lineage inputs for Y-focused tools and services.
 Y-DNA extraction can produce smaller alignment or variant files for lineage tools; Y VCFs are called as haploid. Coverage can vary widely by sample, sex chromosome composition, sequencing method, and aligner behavior, so inspect outputs before treating a missing marker as meaningful.
 
 ```
-wgsextract --input sample.bam extract ydna-bam
+wgsextract --input sample.bam reads extract --region y
 wgsextract --input sample.bam call y
 wgsextract --input sample.bam lineage y
 wgsextract --input sample.bam lineage y-str --panel Y-37

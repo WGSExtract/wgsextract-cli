@@ -466,7 +466,15 @@ def test_an_override_the_reads_contradict_is_warned_about(seqs, folder):
     )
     out = folder / "out"
     code, text = _cli(
-        "--json", "extract", "ydna-bam", "--input", bam, "--outdir", str(out)
+        "--json",
+        "reads",
+        "extract",
+        "--region",
+        "y",
+        "--input",
+        bam,
+        "--outdir",
+        str(out),
     )
     assert code == 0, text
     warnings = {w["code"]: w for w in json.loads(text)["warnings"]}

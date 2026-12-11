@@ -581,6 +581,8 @@ def _gvcf_tools(args: argparse.Namespace) -> list[str]:
 
 
 def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
+    if getattr(args, "region", None) != "ymt":
+        return []
     """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
     if getattr(args, "t2t", False) is not True:
         return []
@@ -607,7 +609,7 @@ def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 # annotate vep and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
-    "extract y-mt-extract": _y_mt_extract_tools,
+    "reads extract": _y_mt_extract_tools,
     "annotate vep": lambda args: _vep_tools(args, download=False),
     "vep download": lambda args: _vep_tools(args, download=True),
     "call phase": _phase_tools,

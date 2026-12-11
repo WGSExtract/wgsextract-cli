@@ -288,7 +288,9 @@ export function toolRegionState(
 
 export function toolOutputPreview(op: string, recipe: Recipe | undefined, drafts: Record<string, Draft>): string {
   return (
-    (op === "extract/y-mt-extract" ? yfullOutputPreview(drafts) : (recipe?.output ?? formText.operationOutput)) +
+    (op === "reads/extract" && drafts.region === "ymt"
+      ? yfullOutputPreview({ ...drafts, t2t: drafts.t2t === true })
+      : (recipe?.output ?? formText.operationOutput)) +
     (drafts.reference_evidence !== "gvcf"
       ? ""
       : op === "call/all"

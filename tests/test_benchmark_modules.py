@@ -833,10 +833,10 @@ def test_internal_step_failure_message_shows_its_error(tmp_path):
 def test_keep_going_runs_remaining_steps_and_reports_failures_at_the_end(
     tmp_path, monkeypatch
 ):
-    _steps(monkeypatch, tmp_path, "extract mt-bam", "microarray")
+    _steps(monkeypatch, tmp_path, "reads extract --region mt", "microarray")
     result = _run(tmp_path, keep_going=True)
     assert result.error.message == (
-        "2 benchmark step(s) failed: Mitochondrial BAM extraction [extract mt-bam]; "
+        "2 benchmark step(s) failed: Mitochondrial BAM extraction [reads extract]; "
         "Microarray CombinedKit generation [microarray]"
     )
     report = _report(tmp_path)

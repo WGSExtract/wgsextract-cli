@@ -2110,9 +2110,6 @@
 "next.data.run.extract-unmapped.action" = "Extrair leituras não mapeadas"  # i18n-source-hash:9151e310
 "next.data.run.extract-unmapped.lesson" = "As leituras podem permanecer sem mapeamento por muitas razões, incluindo qualidade e lacunas em uma referência. Esta operação apenas extrai- as."  # i18n-source-hash:52c7f024
 "next.data.run.extract-unmapped.output" = "Arquivos lidos não mapeados"  # i18n-source-hash:b73def84
-"next.data.run.extract-y-mt-extract.action" = "Extrair Y e mtDNA"  # i18n-source-hash:a91352af
-"next.data.run.extract-y-mt-extract.lesson" = "Extrai dados Y e mitocondriais do mesmo alinhamento."  # i18n-source-hash:fecb235f
-"next.data.run.extract-y-mt-extract.output" = "Arquivos Y e mitocondriais"  # i18n-source-hash:4f200a1a
 "next.data.run.extract-ydna-bam.action" = "Extrair leituras em Y"  # i18n-source-hash:bac421c8
 "next.data.run.extract-ydna-bam.lesson" = "A cobertura do cromossomo Y e a escolha de referência afetam a utilidade do extrato."  # i18n-source-hash:f85a3270
 "next.data.run.extract-ydna-bam.output" = "Alinhamento do cromossomo Y"  # i18n-source-hash:80480666

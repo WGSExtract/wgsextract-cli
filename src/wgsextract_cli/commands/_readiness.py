@@ -35,8 +35,7 @@ from wgsextract_cli.core.utils import UsageError
 DATA_CHECKED = frozenset(
     {
         "bam identify", "bam to-bam", "bam to-cram", "bam to-ubam", "bam unalign",
-        "extract custom", "extract mt-bam",
-        "extract unmapped", "extract y-mt-extract", "extract ydna-bam",
+        "reads extract",
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",
         "reads unindex", "reads unsort",

@@ -421,7 +421,7 @@ def test_atomic_singleton_extraction_failure_preserves_previous_fastqs(
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     clear_tool_caches()
     with pytest.raises(SystemExit) as error:
-        main(["extract", "unmapped", "--input", bam, "--fastq", "--atomic-output",
+        main(["reads", "extract", "--region", "unmapped", "--input", bam, "--fastq", "--atomic-output",
               "--outdir", str(outdir), "--config", str(tmp_path / "config.toml")])  # fmt: skip
     assert error.value.code != 0
     assert all(path.read_bytes() == b"previous FASTQs" for path in previous)

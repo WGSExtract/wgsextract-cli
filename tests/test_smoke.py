@@ -36,11 +36,17 @@ COMMANDS: list[tuple[str, list[str]]] = [
         ["consensus", "mt", "--input", "{bam}", "--ref", "{ref}"],
     ),
     (
-        "extract ydna-bam",
-        ["extract", "ydna-bam", "--input", "{bam}", "--ref", "{ref}"],
+        "reads extract --region y",
+        ["reads", "extract", "--region", "y", "--input", "{bam}", "--ref", "{ref}"],
     ),
-    ("extract unmapped", ["extract", "unmapped", "--input", "{bam}"]),
-    ("extract mt-bam", ["extract", "mt-bam", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "reads extract --region unmapped",
+        ["reads", "extract", "--region", "unmapped", "--input", "{bam}"],
+    ),
+    (
+        "reads extract --region mt",
+        ["reads", "extract", "--region", "mt", "--input", "{bam}", "--ref", "{ref}"],
+    ),
     ("vcf snp", ["vcf", "snp", "--input", "{bam}", "--ref", "{ref}"]),
     ("vcf indel", ["vcf", "indel", "--input", "{bam}", "--ref", "{ref}"]),
     (

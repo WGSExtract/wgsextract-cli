@@ -469,7 +469,7 @@ Other commands' metrics:
   `reads merge` adds `merged_inputs`, `read_groups` and, for indexed inputs,
   the combined `autosomal_depth` (each run's in `details.runs`); `bam unalign`
   its `read_groups`.
-- Y extractions (`extract ydna-bam`, `call y`, `extract y-mt-extract`,
+- Y extractions (`reads extract --region y`, `call y`, `reads extract --region ymt`,
   `extract region --target y|ymt`) record each scope-based output's `y_scope`
   and its comma-separated `contigs`; `details` holds `y_scope` and `contigs`,
   one row per considered contig (`name`, `length`, `role`, `included`,

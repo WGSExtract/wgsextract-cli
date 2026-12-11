@@ -122,7 +122,7 @@ _NO_VCF_REFERENCE_OPERATIONS = frozenset(
 def _t2t_reference_files(
     specified: Path | None, guard: PathGuard | None
 ) -> tuple[Path, ...]:
-    """The files ``extract y-mt-extract --t2t``'s realignment reads: the T2T
+    """The files ``reads extract --region ymt --t2t``'s realignment reads: the T2T
     CHM13 v2.0 FASTA ``find_t2t_reference`` finds (fixed names, no listing)
     with its indexes and aligner indexes."""
     from wgsextract_cli.commands._extract_yfull import find_t2t_reference
@@ -530,7 +530,7 @@ def online_only_input_entries(
                         record(ref_field, candidate)
                     if unlisted is not None:
                         unconfirmed_references.setdefault(unlisted)
-        if op_name == "extract/y-mt-extract" and getattr(params, "t2t", False):
+        if op_name == "reads/extract" and getattr(params, "t2t", False):
             # An input already on T2T is only extracted; any other, or one
             # whose header isn't read here, is realigned to T2T CHM13 v2.0.
             if not genomic_inputs or not all(

@@ -192,8 +192,8 @@ test("WGSExtract region buttons write each checked format for their region", () 
 });
 
 test("WGSExtract Unmapped always writes its FASTQs, whatever formats are checked", () => {
-  assert.deepEqual(wgsCommand("extract", "unmapped", { out_dir: "out" }, { extract_formats: ["vcf", "fasta"] }), [
-    "extract", "unmapped", "--input", "sample.bam", "--fastq", "--outdir", "out",
+  assert.deepEqual(wgsCommand("reads", "extract", "--region", "unmapped", { out_dir: "out" }, { extract_formats: ["vcf", "fasta"] }), [
+    "reads", "extract", "--region", "unmapped", "--input", "sample.bam", "--fastq", "--outdir", "out",
   ]);
 });
 
@@ -218,7 +218,7 @@ test("WGSExtract Detailed WES Coverage reports depth over the library's exome re
 
 test("WGSExtract yFull writes the T2T Y and MT BAM from the chosen BAM/CRAM", () => {
   assert.deepEqual(wgsCommand("yfull", "yfull-generate", { out_dir: "out" }), [
-    "extract", "y-mt-extract", "--input", "sample.bam", "--t2t", "--outdir", "out",
+    "reads", "extract", "--region", "ymt", "--input", "sample.bam", "--t2t", "--outdir", "out",
   ]);
 });
 
@@ -289,7 +289,7 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   ]) {
     assert.ok(wgsCommand(page, action, {}, choices).includes(flag));
   }
-  assert.ok(!wgsCommand("extract", "custom", {}, choices).some((arg) => ["--poz", "--ybrowse", "--fastq"].includes(arg)));
+  assert.ok(!wgsCommand("reads", "extract", {}, choices).some((arg) => ["--poz", "--ybrowse", "--fastq"].includes(arg)));
   // --poz and --ybrowse apply only to Y-only; the CLI refuses them elsewhere.
   for (const action of ["region-mt", "region-ymt", "unmapped"]) {
     assert.ok(!wgsCommand("extract", action, {}, choices).some((arg) => ["--poz", "--ybrowse"].includes(arg)));

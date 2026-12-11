@@ -26,7 +26,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     # Each needs one thing to do.
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
     "reads/split": {"input": _FILE, "split_pairs": True},
-    "extract/custom": {"region": "chrM"},
+    "reads/extract": {"region": "chrM"},
     "reads/subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},

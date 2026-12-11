@@ -676,7 +676,7 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Admission names the T2T CHM13 v2.0 FASTA and aligner index that
-    ``extract y-mt-extract --t2t`` realigns to when they are online-only, so
+    ``reads extract --region ymt --t2t`` realigns to when they are online-only, so
     the job asks first and the estimate warns rather than calling the FASTA
     unindexable."""
     genomes = tmp_path / "reflib" / "genomes"
@@ -694,16 +694,19 @@ def test_2351_y_mt_extract_t2t_discloses_the_online_only_t2t_reference(
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, t2t, bwt)
     attempts = _forbid_reads(monkeypatch, {t2t, bwt})
-    params = {"input": str(bam), "t2t": True, "outdir": str(tmp_path / "out")}
+    params = {
+        "region": "ymt",
+        "input": str(bam),
+        "t2t": True,
+        "outdir": str(tmp_path / "out"),
+    }
     guard = PathGuard([tmp_path])
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
-        submission = manager.prepare_submission(
-            find("extract/y-mt-extract"), params, guard
-        )
-        rows = estimate(
-            {"op": "extract/y-mt-extract", "params": params}, guard, manager
-        )["diagnostics"]
+        submission = manager.prepare_submission(find("reads/extract"), params, guard)
+        rows = estimate({"op": "reads/extract", "params": params}, guard, manager)[
+            "diagnostics"
+        ]
     finally:
         manager.shutdown()
 

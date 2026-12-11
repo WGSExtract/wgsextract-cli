@@ -10,12 +10,8 @@ from wgsextract_cli.api._specs.extract import (
     CallMtParams,
     CallYParams,
     ConsensusMtParams,
-    CustomParams,
     ExtractRegionParams,
-    MtBamParams,
-    UnmappedParams,
-    YdnaBamParams,
-    YMtExtractParams,
+    ReadsExtractParams,
     _ExtractParams,
 )
 from wgsextract_cli.api._specs.reads import ReadsSubsetParams
@@ -88,15 +84,24 @@ _CALLING_TOOLS = ["samtools", "bcftools", "tabix"]
 def _setup(params: _ExtractParams | ReadsSubsetParams, tools: list[str]) -> BaseArgs:
     verify_dependencies(tools)
     log_dependency_info(tools)
+    region = getattr(params, "region", None)
+    if isinstance(params, ReadsExtractParams) and region in (
+        "mt",
+        "y",
+        "ymt",
+        "unmapped",
+    ):
+        region = None
     base = base_args(
         params.input,
         ref=params.ref,
         outdir=params.outdir,
         threads=params.threads,
         memory=params.memory,
-        region=getattr(params, "region", None),
-        budget_memory=isinstance(params, UnmappedParams) and params.fastq,
-        y_mt_reference=isinstance(params, YMtExtractParams),
+        region=region,
+        budget_memory=isinstance(params, ReadsExtractParams) and params.fastq,
+        y_mt_reference=isinstance(params, ReadsExtractParams)
+        and params.region == "ymt",
     )
     current_result().set_reference(base.ref)
     return base
@@ -409,7 +414,7 @@ def run_mito_vcf(params: CallMtParams) -> None:
     _published(out_vcf, "mt_vcf")
 
 
-def run_mt_bam(params: MtBamParams) -> None:
+def run_mt_bam(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
 
@@ -504,7 +509,7 @@ def _wes_subset(params: ReadsSubsetParams, base: BaseArgs, input_path: str) -> N
     _published(out_file, "wes_bam")
 
 
-def run_ydna_bam(params: YdnaBamParams) -> None:
+def run_ydna_bam(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
 
@@ -580,7 +585,7 @@ def run_ydna_vcf(params: CallYParams) -> None:
     _published_y(out_vcf, "y_vcf", selection)
 
 
-def run_y_mt_extract(params: YMtExtractParams) -> None:
+def run_y_mt_extract(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
 
@@ -611,7 +616,7 @@ def run_y_mt_extract(params: YMtExtractParams) -> None:
     _published_y(out_bam, "y_mt_bam", selection, bam=out_bam)
 
 
-def run_unmapped(params: UnmappedParams) -> None:
+def run_unmapped(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
 
@@ -682,7 +687,7 @@ def _samtools_regions(path: str, region: str, cram_opt: list[str]) -> list[str]:
         raise UsageError(f"--region: {exc}") from exc
 
 
-def run_custom(params: CustomParams) -> None:
+def run_custom(params: ReadsExtractParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
     region = region_or_gene(params.region, params.gene, input_path, base.ref)
@@ -718,13 +723,22 @@ def run_custom(params: CustomParams) -> None:
     )
 
 
+def run_reads_extract(params: ReadsExtractParams) -> None:
+    if params.region == "mt":
+        run_mt_bam(params)
+    elif params.region == "y":
+        run_ydna_bam(params)
+    elif params.region == "ymt":
+        run_y_mt_extract(params)
+    elif params.region == "unmapped":
+        run_unmapped(params)
+    else:
+        run_custom(params)
+
+
+cmd_reads_extract = cli_handler(ReadsExtractParams, run_reads_extract)
 cmd_mito_fasta = cli_handler(ConsensusMtParams, run_mito_fasta)
 cmd_mito_vcf = cli_handler(CallMtParams, run_mito_vcf)
-cmd_mt_bam = cli_handler(MtBamParams, run_mt_bam)
 cmd_bam_subset = cli_handler(ReadsSubsetParams, run_bam_subset)
-cmd_ydna_bam = cli_handler(YdnaBamParams, run_ydna_bam)
 cmd_ydna_vcf = cli_handler(CallYParams, run_ydna_vcf)
-cmd_y_mt_extract = cli_handler(YMtExtractParams, run_y_mt_extract)
-cmd_unmapped = cli_handler(UnmappedParams, run_unmapped)
-cmd_custom = cli_handler(CustomParams, run_custom)
 cmd_region = cli_handler(ExtractRegionParams, run_region)

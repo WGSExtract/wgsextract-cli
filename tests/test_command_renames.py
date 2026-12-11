@@ -92,14 +92,12 @@ _ALLOWED_EXACT = frozenset(
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
         "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
-        # The pinned previous-release contract must preserve historical enum values.
-        "contracts/baselines/v0.15.0.json",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
     }
 )
-_ALLOWED_PREFIXES = ("docs/release-notes/v",)
+_ALLOWED_PREFIXES = ("docs/release-notes/v", "contracts/baselines/")
 
 # Command paths that are also ordinary English words or noun phrases; only match
 # them in command/code/op/identifier contexts rather than bare prose.
@@ -1410,3 +1408,26 @@ def test_consolidated_vcf_qc_migrates_engine_in_saved_jobs(
     assert saved["params"]["engine"] == engine
     assert saved["result"]["command"] == "qc vcf"
     assert migrate_paths([job]).rewritten == 0
+
+
+def test_consolidated_reads_extract_preserves_the_saved_region(tmp_path: Path) -> None:
+    preset = _job_doc("preset", "extract/y-mt-extract", "extract y-mt-extract")
+    custom = _job_doc("custom", "extract/custom", "extract custom")
+    preset["params"] = {"input": "sample.cram", "t2t": True}
+    custom["params"] = {"input": "sample.cram", "region": "chr1:1-100"}
+    paths = [tmp_path / f"{doc['id']}.json" for doc in (preset, custom)]
+    for path, doc in zip(paths, (preset, custom), strict=True):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    assert migrate_paths(paths).rewritten == 2
+    new_preset, new_custom = [
+        json.loads(path.read_text(encoding="utf-8")) for path in paths
+    ]
+    assert new_preset["op"] == new_custom["op"] == "reads/extract"
+    assert new_preset["params"] == {
+        "input": "sample.cram",
+        "region": "ymt",
+        "t2t": True,
+    }
+    assert new_custom["params"] == custom["params"]
+    assert new_preset["result"]["provenance"]["params"] == {"region": "ymt"}

@@ -323,7 +323,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.mitochondrial-dna");
     },
-    ops: ["consensus/mt", "call/mt", "extract/mt-bam"],
+    ops: ["consensus/mt", "call/mt", "reads/extract"],
     group: "Extract",
     keywords: "mtdna fasta yfull mitochondria",
   },
@@ -417,7 +417,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.region-or-gene");
     },
-    ops: ["extract/custom"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "gene brca bam subset",
   },
@@ -546,7 +546,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.unmapped-reads");
     },
-    ops: ["extract/unmapped"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "microbiome bacteria virus kraken",
   },
@@ -582,7 +582,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.y-chromosome");
     },
-    ops: ["extract/ydna-bam", "call/y"],
+    ops: ["reads/extract", "call/y"],
     group: "Extract",
     keywords: "ydna yfull big y",
   },
@@ -609,7 +609,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.yfull-upload");
     },
-    ops: ["extract/y-mt-extract"],
+    ops: ["reads/extract"],
     group: "Extract",
     keywords: "yfull y-mt t2t chm13 y chromosome mtdna bam upload",
   },

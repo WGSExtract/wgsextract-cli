@@ -9,7 +9,7 @@ const toggle = { type: "boolean", default: false };
 const enumField = (...values) => ({ type: "string", enum: values });
 
 const yfullOp = {
-  op: "extract/y-mt-extract",
+  op: "reads/extract",
   kind: "job",
   params: {
     required: ["input"],
@@ -17,6 +17,7 @@ const yfullOp = {
       input: path,
       ref: path,
       outdir: path,
+      region: text,
       t2t: toggle,
       y_scope: { ...enumField("primary", "associated"), default: "primary" },
       network: text,
@@ -293,7 +294,7 @@ test(
     await page.route("**/v1/estimate", (route) => {
       const body = route.request().postDataJSON();
       estimateBodies.push(body);
-      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing") {
+      if (body.op === "reads/extract" && body.params?.t2t && t2tState === "missing") {
         return route.fulfill({
           json: {
             ready: false,
@@ -318,7 +319,7 @@ test(
           },
         });
       }
-      if (body.op === "extract/y-mt-extract" && body.params?.t2t && t2tState === "missing-dict") {
+      if (body.op === "reads/extract" && body.params?.t2t && t2tState === "missing-dict") {
         return route.fulfill({
           json: {
             ready: false,
@@ -339,7 +340,7 @@ test(
       return route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
     });
     await page.route("**/v1/jobs/*", (route) =>
-      route.fulfill({ json: { id: "yfull-job-1", op: "extract/y-mt-extract", status: "queued" } })
+      route.fulfill({ json: { id: "yfull-job-1", op: "reads/extract", status: "queued" } })
     );
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
@@ -414,7 +415,7 @@ test(
     assert.equal(await downloadRepair.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
     assert.equal(await startButton.isDisabled(), true);
     const lastEstimate = estimateBodies.at(-1);
-    assert.equal(lastEstimate?.op, "extract/y-mt-extract");
+    assert.equal(lastEstimate?.op, "reads/extract");
     assert.equal(lastEstimate?.params?.t2t, true);
     assert.equal(lastEstimate?.params?.network, "off");
 
@@ -456,7 +457,7 @@ test(
     assert.equal(await startButton.isDisabled(), true);
 
     // 5. When T2T IS installed with .fai, .gzi, and .dict, preflight passes and Start submits
-    //    extract/y-mt-extract with t2t: true.
+    //    reads/extract with t2t: true.
     t2tState = "installed";
     await page.reload();
     await readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor();
@@ -466,12 +467,13 @@ test(
       return Boolean(btn && !btn.disabled);
     });
     const submission = page.waitForRequest(
-      (request) => request.method() === "POST" && request.url().includes("/v1/ops/extract/y-mt-extract")
+      (request) => request.method() === "POST" && request.url().includes("/v1/ops/reads/extract")
     );
     await startButton.click();
     await submission;
     assert.equal(startedJobs.length, 1);
-    assert.equal(startedJobs[0].op, "extract/y-mt-extract");
+    assert.equal(startedJobs[0].op, "reads/extract");
+    assert.equal(startedJobs[0].params.region, "ymt");
     assert.equal(startedJobs[0].params.input, "/fixture/gordon_hg38.cram");
     assert.equal(startedJobs[0].params.t2t, true);
     assert.equal(startedJobs[0].params.network, "off");

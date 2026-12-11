@@ -30,86 +30,11 @@ from ._specs.extract import _GENE_HELP as _GENE_HELP
 from ._specs.extract import REGION_FORMATS as REGION_FORMATS
 from ._specs.extract import REGION_TARGETS as REGION_TARGETS
 from ._specs.extract import SHARED_CLI_HELP as SHARED_CLI_HELP
-from ._specs.extract import CustomParams as CustomParams
 from ._specs.extract import ExtractRegionParams as ExtractRegionParams
 from ._specs.extract import HirisPlexParams as HirisPlexParams
-from ._specs.extract import MtBamParams as MtBamParams
-from ._specs.extract import UnmappedParams as UnmappedParams
-from ._specs.extract import YdnaBamParams as YdnaBamParams
-from ._specs.extract import YMtExtractParams as YMtExtractParams
 from ._specs.extract import _ExtractParams as _ExtractParams
 from ._specs.extract import _y_scope_param as _y_scope_param
 from ._specs.extract import _ybrowse_paths as _ybrowse_paths
-
-
-def mt_bam(
-    params: MtBamParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Extract the chrM reads (output role ``mt_bam``)."""
-    from wgsextract_cli.commands.extract import run_mt_bam
-
-    return execute(params, run_mt_bam, progress=progress, cancel=cancel, check=check)
-
-
-def ydna_bam(
-    params: YdnaBamParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Extract the chrY reads (output role ``y_bam``)."""
-    from wgsextract_cli.commands.extract import run_ydna_bam
-
-    return execute(params, run_ydna_bam, progress=progress, cancel=cancel, check=check)
-
-
-def y_mt_extract(
-    params: YMtExtractParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Extract the chrY and chrM reads together (output role ``y_mt_bam``)."""
-    from wgsextract_cli.commands.extract import run_y_mt_extract
-
-    return execute(
-        params, run_y_mt_extract, progress=progress, cancel=cancel, check=check
-    )
-
-
-def unmapped(
-    params: UnmappedParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Extract the unmapped reads (output role ``unmapped_bam``; with ``fastq``
-    also ``fastq_r1``, ``fastq_r2``, ``fastq_other`` and ``fastq_singletons``
-    for the FASTQs that have reads)."""
-    from wgsextract_cli.commands.extract import run_unmapped
-
-    return execute(params, run_unmapped, progress=progress, cancel=cancel, check=check)
-
-
-def custom(
-    params: CustomParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Extract the reads of a region, BED file or gene (output role
-    ``region_bam``)."""
-    from wgsextract_cli.commands.extract import run_custom
-
-    return execute(params, run_custom, progress=progress, cancel=cancel, check=check)
 
 
 def region(
@@ -145,18 +70,8 @@ def hirisplex_s(
 
 
 __all__ = [
-    "CustomParams",
     "HirisPlexParams",
-    "MtBamParams",
     "ExtractRegionParams",
-    "UnmappedParams",
-    "YMtExtractParams",
-    "YdnaBamParams",
-    "custom",
     "hirisplex_s",
-    "mt_bam",
     "region",
-    "unmapped",
-    "y_mt_extract",
-    "ydna_bam",
 ]

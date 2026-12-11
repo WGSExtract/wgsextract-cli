@@ -113,7 +113,7 @@ def test_1895_extraction_and_variant_calling_agree_on_regions(
     extracted = tmp_path / "extracted"
     called = tmp_path / "called"
     run_wgsextract(
-        "extract", "custom", "--input", sample.bam, "--ref", sample.ref,
+        "reads", "extract", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(extracted), "--region", region,
     )  # fmt: skip
     (bam,) = extracted.glob("*.bam")

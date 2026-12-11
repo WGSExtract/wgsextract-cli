@@ -27,7 +27,14 @@
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { fieldType, type Draft, type Params } from "./schema.ts";
-  import { initialRecipeDrafts, recipeFor, resolveRows, type PresentedField, type RegionMode } from "./recipes.ts";
+  import {
+    initialRecipeDrafts,
+    readExtractPreset,
+    recipeFor,
+    resolveRows,
+    type PresentedField,
+    type RegionMode,
+  } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RecipeRegion from "./RecipeRegion.svelte";
@@ -143,6 +150,7 @@
   const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
     new Set([
+      ...(op === "reads/extract" && readExtractPreset(slug) ? ["region", "gene"] : []),
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
@@ -268,7 +276,7 @@
       operation = await describe(op, controller.signal);
       Object.assign(
         drafts,
-        recipeDefaults(op, operation.params),
+        recipeDefaults(op, operation.params, slug),
         initialRecipeDrafts(op, slug),
         repairDraft(op, repair, operation.params)
       );

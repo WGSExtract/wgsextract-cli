@@ -276,7 +276,16 @@ def _rewrite_step_journal(
 def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
+    old = document.get("command")
     changed = _rewrite_name_field(document, renamed_commands)
+    if changed and isinstance(old, str) and (added := _renamed_arguments(old)):
+        provenance = document.get("provenance")
+        if isinstance(provenance, dict):
+            params = provenance.get("params")
+            provenance["params"] = {
+                **(params if isinstance(params, dict) else {}),
+                **added,
+            }
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None

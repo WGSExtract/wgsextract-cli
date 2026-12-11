@@ -1,4 +1,4 @@
-"""Bounded preflight diagnostics for ``extract/y-mt-extract`` (YFull preset)."""
+"""Bounded preflight diagnostics for ``reads/extract with region=ymt`` (YFull preset)."""
 
 from __future__ import annotations
 
@@ -222,7 +222,7 @@ def yfull_diagnostics(
     source: YMtReferenceSelection,
     cram_source: ProbedReference | None,
 ) -> list[Diagnostic]:
-    """Check YFull / ``extract/y-mt-extract`` runtime branches before launch."""
+    """Check YFull / ``reads/extract with region=ymt`` runtime branches before launch."""
     rows: list[Diagnostic] = []
     specified = getattr(params, "ref", None)
     use_t2t = bool(values.get("t2t"))

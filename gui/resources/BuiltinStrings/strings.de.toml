@@ -2110,9 +2110,6 @@
 "next.data.run.extract-unmapped.action" = "Extrahieren Sie unmapped Reads"  # i18n-source-hash:9151e310
 "next.data.run.extract-unmapped.lesson" = "Aus vielen Gründen können Lesewerte nicht zugeordnet werden, einschließlich Qualität und Lücken in einer Referenz."  # i18n-source-hash:52c7f024
 "next.data.run.extract-unmapped.output" = "Nicht zugeordnete gelesene Dateien"  # i18n-source-hash:b73def84
-"next.data.run.extract-y-mt-extract.action" = "Extrakt Y und mtDNA"  # i18n-source-hash:a91352af
-"next.data.run.extract-y-mt-extract.lesson" = "Extrahiert Y- und Mitochondriendaten aus derselben Ausrichtung."  # i18n-source-hash:fecb235f
-"next.data.run.extract-y-mt-extract.output" = "Y- und Mitochondriendateien"  # i18n-source-hash:4f200a1a
 "next.data.run.extract-ydna-bam.action" = "Auszug Y:"  # i18n-source-hash:bac421c8
 "next.data.run.extract-ydna-bam.lesson" = "Y-Chromosomenabdeckung und Referenzauswahl beeinflussen die Nützlichkeit des Extrakts."  # i18n-source-hash:f85a3270
 "next.data.run.extract-ydna-bam.output" = "Y-Chromosomenausrichtung"  # i18n-source-hash:80480666

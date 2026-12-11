@@ -42,7 +42,7 @@ step bootstrap   "$WGSE" ref bootstrap --ref "$OUT/reference"
 step sample_sex  "$WGSE" sample set --input "$BAM" --sex Male
 step info        "$WGSE" info --input "$BAM" --ref "$REF" --outdir "$OUT/info" --detailed
 step info_cram   "$WGSE" info --input "$CRAM" --ref "$REF" --outdir "$OUT/info_cram"
-step mt_bam      "$WGSE" extract mt-bam --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
+step mt_bam      "$WGSE" reads extract --region mt --input "$BAM" --ref "$REF" --outdir "$OUT/mt_bam"
 step mito_vcf    "$WGSE" call mt --input "$BAM" --ref "$REF" --outdir "$OUT/mito_vcf"
 step mt_haplo    "$WGSE" lineage mt --download --input "$BAM" --ref "$REF" --outdir "$OUT/mt_haplo"
 step y_haplo     "$WGSE" lineage y --download --input "$BAM" --ref "$REF" --outdir "$OUT/y_haplo"

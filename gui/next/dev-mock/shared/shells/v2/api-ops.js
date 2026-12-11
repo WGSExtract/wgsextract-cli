@@ -64,14 +64,11 @@
     "health/cyp2d6": ["job", "CYP2D6 typing", 10, "Type CYP2D6"],
     "health/smn": ["job", "SMN typing", 5, "Count SMN1 and SMN2 copies"],
     "health/repeats": ["job", "Repeat expansions", 40, "Size repeat expansions"],
-    "extract/custom": ["job", "Extract a region", 2, "Copy the reads of a region or gene"],
+    "reads/extract": ["job", "Extract reads", 2, "Copy reads by preset, region or gene"],
     "extract/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
     "consensus/mt": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
     "call/mt": ["job", "mtDNA VCF", 2, "Extract mtDNA variants"],
-    "extract/mt-bam": ["job", "mtDNA BAM", 2, "Extract mtDNA reads"],
-    "extract/ydna-bam": ["job", "Y-DNA BAM", 4, "Extract Y reads"],
     "call/y": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
-    "extract/unmapped": ["job", "Unmapped reads", 20, "Extract unmapped reads"],
     "health/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
     "methylation/pileup": ["job", "Methylation", 180, "Read methylation marks"],
     "ref/revel": ["net", "Download REVEL", 0.6, "Install REVEL scores"],
@@ -108,7 +105,6 @@
     "annotate/gnomad-sv": ["job", "SV frequencies", 4, "Match structural variants to population data"],
     "consensus/apply": ["job", "Consensus FASTA", 5, "Apply variants to the reference"],
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
-    "extract/y-mt-extract": ["job", "Y and mtDNA reads", 3, "Copy Y and mitochondrial reads"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
     "reads/basecall": ["job", "Basecall signal", 180, "Turn POD5 into an unaligned BAM"],
     "pet-align": ["job", "Align pet reads", 240, "Align and call a dog or cat genome"],
@@ -262,8 +258,8 @@
     if (op === "health/panel/bed") return p.list_presets ? [] : output("panel.bed", 0.0001, "bed");
     if (op === "reads/subset") return output(stem + "_subset.bam", bamSize * (p.fraction || 0.1), "bam");
     var associated = p.y_scope === "associated" ? "_associated" : "";
-    if (op === "extract/ydna-bam") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
-    if (op === "extract/y-mt-extract") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
+    if (op === "reads/extract" && p.region === "y") return output(stem + "_Y" + (p.poz ? "_poz" : associated) + ".bam", bamSize * (p.poz ? 0.008 : 0.02), "bam");
+    if (op === "reads/extract" && p.region === "ymt") return output(stem + (p.t2t ? "_Y_MT_T2T.bam" : "_Y_MT" + associated + ".bam"), bamSize * 0.01, "bam");
     if (op === "extract/region") {
       var target = { mt: "MT", y: "Y", ymt: "Y_MT", autox: "autosomes_X" }[p.target];
       return String(p.formats || "bam").split(",").map(function (format) {

@@ -1714,10 +1714,10 @@ test(
   async (t) => {
     const url = await startPreview(t);
     const page = await (await openBrowser(t)).newPage();
-    await page.route("**/v1/ops/extract/custom", (route) =>
+    await page.route("**/v1/ops/reads/extract", (route) =>
       route.fulfill({
         json: {
-          op: "extract/custom",
+          op: "reads/extract",
           params: {
             required: ["input"],
             properties: {
@@ -1867,7 +1867,7 @@ test(
     for (const [op, parameters] of [
       ["vcf/deepvariant", { input: { type: "string", format: "path" }, region: { type: "string" } }],
       [
-        "extract/custom",
+        "reads/extract",
         { input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" } },
       ],
     ]) {

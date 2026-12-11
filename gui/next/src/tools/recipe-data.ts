@@ -335,12 +335,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     },
     yScope
   ),
-  "extract/y-mt-extract": recipe(
-    "next.data.run.extract-y-mt-extract.action",
-    "next.data.run.extract-y-mt-extract.output",
-    "next.data.run.extract-y-mt-extract.lesson",
-    yScope
-  ),
   "vcf/clair3": recipe(
     "next.data.run.vcf-clair3.action",
     "next.data.run.vcf-clair3.output",
@@ -620,11 +614,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.extract-mito-vcf.output",
     "next.data.run.extract-mito-vcf.lesson"
   ),
-  "extract/mt-bam": recipe(
-    "next.data.run.extract-mt-bam.action",
-    "next.data.run.extract-mt-bam.output",
-    "next.data.run.extract-mt-bam.lesson"
-  ),
   "qc/multiqc": recipe(
     "next.data.run.qc-multiqc.action",
     "next.data.run.qc-multiqc.output",
@@ -716,7 +705,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     region,
     "gene"
   ),
-  "extract/custom": {
+  "reads/extract": {
     ...recipe(
       "next.data.run.extract-custom.action",
       "next.data.run.extract-custom.output",
@@ -838,12 +827,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "loci",
     tableFormat
   ),
-  "extract/unmapped": recipe(
-    "next.data.run.extract-unmapped.action",
-    "next.data.run.extract-unmapped.output",
-    "next.data.run.extract-unmapped.lesson",
-    "fastq"
-  ),
   "qc/vcf": {
     ...recipe("next.data.run.qc-vcf.action", "next.data.run.qc-vcf.output", "next.data.run.qc-vcf.lesson"),
     rows: [
@@ -860,13 +843,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("outdir", "next.data.recipe.output-folder", "next.data.recipe.choose-where-to-save-the-new"),
     ],
   },
-  "extract/ydna-bam": recipe(
-    "next.data.run.extract-ydna-bam.action",
-    "next.data.run.extract-ydna-bam.output",
-    "next.data.run.extract-ydna-bam.lesson",
-    yScope,
-    "poz"
-  ),
   "call/y": recipe(
     "next.data.run.extract-ydna-vcf.action",
     "next.data.run.extract-ydna-vcf.output",
@@ -934,5 +910,26 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     scoreCaveat,
     "phylop_file",
     "min_score"
+  ),
+};
+
+export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
+  mtdna: recipe(
+    "next.data.run.extract-mt-bam.action",
+    "next.data.run.extract-mt-bam.output",
+    "next.data.run.extract-mt-bam.lesson"
+  ),
+  "y-chromosome": recipe(
+    "next.data.run.extract-ydna-bam.action",
+    "next.data.run.extract-ydna-bam.output",
+    "next.data.run.extract-ydna-bam.lesson",
+    yScope,
+    "poz"
+  ),
+  unmapped: recipe(
+    "next.data.run.extract-unmapped.action",
+    "next.data.run.extract-unmapped.output",
+    "next.data.run.extract-unmapped.lesson",
+    "fastq"
   ),
 };

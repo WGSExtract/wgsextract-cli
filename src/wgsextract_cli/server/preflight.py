@@ -309,7 +309,7 @@ def inspect_submission(
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
-        if name == "extract/y-mt-extract":
+        if name == "reads/extract" and values.get("region") == "ymt":
             # yfull_diagnostics already checked the T2T realignment mapper
             # inside check_inputs; skip re-sampling the BAM/CRAM here.
             options.t2t = False

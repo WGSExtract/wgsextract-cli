@@ -4,7 +4,7 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { recipes } from "./recipe-data.ts";
+import { readExtractRecipes, recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
@@ -19,11 +19,18 @@ export const scoresOp = "annotate/chain";
 const registry: Readonly<Record<string, Recipe | undefined>> = {
   ...recipes,
   ...fileRecipes,
-  "extract/y-mt-extract": yfullRecipe,
 };
 export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   localizedCopy(
-    op === scoresOp && slug === "scores" ? combinedScores : Object.hasOwn(registry, op) ? registry[op] : undefined
+    op === scoresOp && slug === "scores"
+      ? combinedScores
+      : op === "reads/extract" && slug === "yfull"
+        ? yfullRecipe
+        : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
+          ? readExtractRecipes[slug]
+          : Object.hasOwn(registry, op)
+            ? registry[op]
+            : undefined
   );
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
@@ -155,9 +162,23 @@ export function listValue(field: Field, value?: Draft) {
   return { values, separator };
 }
 
+const readExtractPresets: Readonly<Record<string, string>> = {
+  mtdna: "mt",
+  "y-chromosome": "y",
+  yfull: "ymt",
+  unmapped: "unmapped",
+};
+
+export const readExtractPreset = (slug: string) =>
+  Object.hasOwn(readExtractPresets, slug) ? readExtractPresets[slug] : undefined;
+
 export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
   if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  if (op === "reads/extract") {
+    const region = readExtractPreset(slug);
+    if (region) return { region };
+  }
   if (op === "vcf/repair" && slug === "repair-ftdna") return { source: "ftdna" };
   return {};
 }

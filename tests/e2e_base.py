@@ -349,8 +349,17 @@ class E2EBase:
 
     def test_31_extract_mt_bam(self) -> None:
         self.run_real(
-            "31 extract mt-bam",
-            ["extract", "mt-bam", "--input", "{input}", "--ref", "{ref}"],
+            "31 reads extract --region mt",
+            [
+                "reads",
+                "extract",
+                "--region",
+                "mt",
+                "--input",
+                "{input}",
+                "--ref",
+                "{ref}",
+            ],
             "ButtonMitoBAM",
         )
 

@@ -40,8 +40,8 @@ const requiredCopy = {
   "reads/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
-  "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
-  "extract/ydna-bam.poz": {
+  "reads/extract.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
+  "reads/extract.poz": {
     label: [/restrict.*built-in y marker/i],
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },

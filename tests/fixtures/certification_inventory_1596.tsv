@@ -18,14 +18,9 @@ deps ready	Tested
 deps uninstall	Experimental
 example-genome download	Experimental
 example-genome list	Tested
-extract custom	Tested
 consensus mt	Tested
 call mt	Tested
-extract mt-bam	Tested
 extract region	Tested
-extract unmapped	Tested
-extract y-mt-extract	Tested
-extract ydna-bam	Tested
 call y	Tested
 health acmg	Experimental
 health callability	Tested
@@ -64,6 +59,7 @@ qc multiqc-metrics	Tested
 qc vcf	Tested
 reads align	Validated
 reads archive	Tested
+reads extract	Tested
 reads basecall	Experimental
 reads index	Tested
 reads merge	Tested

@@ -79,8 +79,10 @@ def _run_core_benchmark_analysis_steps(
             name="Mitochondrial BAM extraction",
             slug="04b-mt-bam",
             command_args=[
+                "reads",
                 "extract",
-                "mt-bam",
+                "--region",
+                "mt",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -102,8 +104,10 @@ def _run_core_benchmark_analysis_steps(
             name="Y-DNA BAM extraction",
             slug="04c-ydna-bam",
             command_args=[
+                "reads",
                 "extract",
-                "ydna-bam",
+                "--region",
+                "y",
                 "--input",
                 str(analysis_bam),
                 "--ref",

@@ -13,5 +13,7 @@ def test_y_extraction_of_a_female_sample_warns(tmp_path, sex, warns):
     header = ["@SQ\tSN:chr1\tLN:1000", "@SQ\tSN:chrY\tLN:1000"]
     bam = sam_to_bam(header, tmp_path / "sample.bam")
     run_wgsextract("sample", "set", "--input", bam, "--sex", sex)
-    result = api.extract.ydna_bam(api.YdnaBamParams(input=bam, outdir=tmp_path / "out"))
+    result = api.reads.extract(
+        api.ReadsExtractParams(region="y", input=bam, outdir=tmp_path / "out")
+    )
     assert ("sample_female" in {w.code for w in result.warnings}) == warns

@@ -136,7 +136,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ),
         # PR #426 review: a region may name a BED file the guard didn't see.
         (
-            "extract/custom",
+            "reads/extract",
             {"input": "{work}/a.bam", "region": "{outside}/t.bed"},
             403,
             "path_not_allowed",

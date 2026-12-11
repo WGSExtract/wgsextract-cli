@@ -356,7 +356,7 @@ _MAX_REGION_LABEL = 100  # characters of a --region list kept in a file name
 
 
 def region_output_suffix(region: str) -> str:
-    """The file-name suffix ``extract custom`` gives a ``--region``: a BED's
+    """The file-name suffix ``reads extract`` gives a ``--region``: a BED's
     name, else the regions with ``:`` and ``,`` replaced; a list too long for a
     file name becomes ``<N>regions-<sha256 prefix>`` (#977)."""
     if is_region_file(region):

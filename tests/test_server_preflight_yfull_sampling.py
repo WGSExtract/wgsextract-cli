@@ -155,7 +155,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
     assert yfull_realign.yfull_realign_mapper(pb_cram) == "minimap2"
     assert yfull_realign.yfull_realign_mapper(no_pl_cram) == "bwa"
     assert "minimap2" in command_tools(
-        Namespace(_command="extract y-mt-extract", input=ont_cram, ref=None, t2t=True)
+        Namespace(
+            _command="reads extract", region="ymt", input=ont_cram, ref=None, t2t=True
+        )
     )
     assert decode_commands == []
 
@@ -167,8 +169,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
                 "POST",
                 route,
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": str(ont_cram),
                         "outdir": str(cram_dir),
                         "t2t": True,
@@ -193,8 +196,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
                     "POST",
                     route,
                     {
-                        "op": "extract/y-mt-extract",
+                        "op": "reads/extract",
                         "params": {
+                            "region": "ymt",
                             "input": str(cram_path),
                             "outdir": str(cram_dir),
                             "t2t": True,
@@ -213,8 +217,9 @@ def test_2188_yfull_t2t_preflight_does_not_decode_cram_without_confirmed_ref(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": str(no_pl_cram),
                     "outdir": str(cram_dir),
                     "t2t": True,
@@ -271,7 +276,11 @@ def test_2188_yfull_deps_ready_resolves_cram_source_ref_from_library(
     assert yfull_realign.yfull_realign_mapper(pb_pe_cram, ref=ref_lib) == "bwa"
     tools_with_lib = command_tools(
         Namespace(
-            _command="extract y-mt-extract", input=pb_pe_cram, ref=ref_lib, t2t=True
+            _command="reads extract",
+            region="ymt",
+            input=pb_pe_cram,
+            ref=ref_lib,
+            t2t=True,
         )
     )
     assert "bwa" in tools_with_lib and "minimap2" not in tools_with_lib
@@ -354,8 +363,9 @@ def test_2188_yfull_server_check_dependencies_does_not_resample_or_escape_scope(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": short_bam,
                     "outdir": str(allowed),
                     "t2t": True,
@@ -416,7 +426,7 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
     # 1. Single-end PacBio: run_realign() forces auto -> minimap2, so pbmm2 never substitutes.
     overrides.update({"minimap2": None, "pbmm2": "/fake/pbmm2"})
     pb_opts = Namespace(
-        _command="extract y-mt-extract", input=Path(pb_se_bam), t2t=True
+        _command="reads extract", region="ymt", input=Path(pb_se_bam), t2t=True
     )
     pb_tools = command_tools(pb_opts)
     assert "minimap2" in pb_tools and "pbmm2" not in pb_tools
@@ -428,8 +438,13 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
                 "POST",
                 route,
                 {
-                    "op": "extract/y-mt-extract",
-                    "params": {"input": pb_se_bam, "outdir": str(allowed), "t2t": True},
+                    "op": "reads/extract",
+                    "params": {
+                        "region": "ymt",
+                        "input": pb_se_bam,
+                        "outdir": str(allowed),
+                        "t2t": True,
+                    },
                 },
             )
             assert status == 200 and not pb_blocked["ready"], (route, pb_blocked)
@@ -440,8 +455,10 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
 
         with pytest.raises(MissingDependencyError, match="minimap2"):
             run_wgsextract(
+                "reads",
                 "extract",
-                "y-mt-extract",
+                "--region",
+                "ymt",
                 "--input",
                 pb_se_bam,
                 "--outdir",
@@ -455,7 +472,7 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
         overrides.clear()
         overrides.update({"bwa": None, "bwa-mem2": "/fake/bwa-mem2"})
         short_opts = Namespace(
-            _command="extract y-mt-extract", input=Path(short_bam), t2t=True
+            _command="reads extract", region="ymt", input=Path(short_bam), t2t=True
         )
         short_tools = command_tools(short_opts)
         assert "bwa" in short_tools and "bwa-mem2" not in short_tools
@@ -466,8 +483,13 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
                 "POST",
                 route,
                 {
-                    "op": "extract/y-mt-extract",
-                    "params": {"input": short_bam, "outdir": str(allowed), "t2t": True},
+                    "op": "reads/extract",
+                    "params": {
+                        "region": "ymt",
+                        "input": short_bam,
+                        "outdir": str(allowed),
+                        "t2t": True,
+                    },
                 },
             )
             assert status == 200 and not bwa_blocked["ready"], (route, bwa_blocked)
@@ -478,8 +500,10 @@ def test_2188_yfull_t2t_requires_minimap2_and_bwa_not_pbmm2_or_bwa_mem2(
 
         with pytest.raises(MissingDependencyError, match="bwa"):
             run_wgsextract(
+                "reads",
                 "extract",
-                "y-mt-extract",
+                "--region",
+                "ymt",
                 "--input",
                 short_bam,
                 "--outdir",
@@ -607,8 +631,13 @@ def test_2188_yfull_estimate_kills_wrapped_samtools_grandchild_at_deadline(
             "POST",
             "/estimate",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         elapsed = time.monotonic() - start
@@ -662,8 +691,13 @@ def test_2188_yfull_t2t_ultima_read_name_without_rg_pl_matches_runtime(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": se_bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": se_bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and not se_blocked["ready"], se_blocked
@@ -674,16 +708,23 @@ def test_2188_yfull_t2t_ultima_read_name_without_rg_pl_matches_runtime(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": pe_bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": pe_bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and pe_ready["ready"], pe_ready
 
     with pytest.raises(WGSExtractError, match="single-end"):
         run_wgsextract(
+            "reads",
             "extract",
-            "y-mt-extract",
+            "--region",
+            "ymt",
             "--input",
             se_bam,
             "--outdir",
@@ -720,8 +761,13 @@ def test_2188_yfull_t2t_unknown_rg_pl_does_not_probe_read_name(
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
-                "params": {"input": bam, "outdir": str(tmp_path), "t2t": True},
+                "op": "reads/extract",
+                "params": {
+                    "region": "ymt",
+                    "input": bam,
+                    "outdir": str(tmp_path),
+                    "t2t": True,
+                },
             },
         )
         assert status == 200 and not blocked["ready"], blocked
@@ -778,7 +824,9 @@ def test_2228_yfull_pacbio_over_256_se_passes_without_bwa_and_mixed_still_blocks
     # Pure single-end PacBio (>256 reads) requires only minimap2 (no false block when bwa is absent).
     assert yfull_realign.yfull_realign_mappers(Path(pb_se_bam)) == ("minimap2",)
     tools = command_tools(
-        Namespace(_command="extract y-mt-extract", input=Path(pb_se_bam), t2t=True)
+        Namespace(
+            _command="reads extract", region="ymt", input=Path(pb_se_bam), t2t=True
+        )
     )
     assert "minimap2" in tools and "bwa" not in tools
 
@@ -790,8 +838,9 @@ def test_2228_yfull_pacbio_over_256_se_passes_without_bwa_and_mixed_still_blocks
                 "POST",
                 route,
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": pb_se_bam,
                         "outdir": str(tmp_path),
                         "t2t": True,
@@ -807,8 +856,9 @@ def test_2228_yfull_pacbio_over_256_se_passes_without_bwa_and_mixed_still_blocks
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": pb_mixed_bam,
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -954,8 +1004,9 @@ def test_2228_yfull_short_reads_over_256_paired_passes_and_mixed_past_256_blocks
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": paired_300_bam,
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -972,8 +1023,9 @@ def test_2228_yfull_short_reads_over_256_paired_passes_and_mixed_past_256_blocks
             "POST",
             "/estimate?check_dependencies=1",
             {
-                "op": "extract/y-mt-extract",
+                "op": "reads/extract",
                 "params": {
+                    "region": "ymt",
                     "input": mixed_late_bam,
                     "outdir": str(tmp_path),
                     "t2t": True,
@@ -1055,8 +1107,9 @@ def test_2228_yfull_t2t_preflight_skips_qname_probe_for_mismatching_explicit_cra
                 "POST",
                 route,
                 {
-                    "op": "extract/y-mt-extract",
+                    "op": "reads/extract",
                     "params": {
+                        "region": "ymt",
                         "input": str(no_pl_cram),
                         "ref": str(wrong_fasta),
                         "outdir": str(tmp_path),

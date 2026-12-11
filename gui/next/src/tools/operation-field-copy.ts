@@ -314,11 +314,13 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
 
 // Operation-specific detail for field names that mean the same in every operation.
 export const operationRefinements: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>> = {
+  "reads/extract": {
+    gene: geneMap,
+    t2t: ["next.yfull.t2tLabel", "next.yfull.t2tHelp"],
+    y_scope: ["next.data.recipe.y-chromosome-scope", "next.data.recipe.associated-contigs-depend-on-the-verified"],
+  },
   ...Object.fromEntries(
-    ["bam/to-bam", "bam/to-cram", "bam/unalign", "extract/custom", "reads/sort", "reads/subset"].map((op) => [
-      op,
-      { gene: geneMap },
-    ])
+    ["bam/to-bam", "bam/to-cram", "bam/unalign", "reads/sort", "reads/subset"].map((op) => [op, { gene: geneMap }])
   ),
   ...Object.fromEntries(
     ["health/cyp2d6", "health/hla", "health/repeats", "health/smn", "qc/contamination"].map((op) => [

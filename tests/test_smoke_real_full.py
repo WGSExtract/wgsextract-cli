@@ -484,8 +484,10 @@ def test_real_mito_ydna_bam_extract(real_dataset: RealDataset, tmp_path: Path) -
 
     _run_ok(
         [
+            "reads",
             "extract",
-            "mt-bam",
+            "--region",
+            "mt",
             "--input",
             str(real_dataset.bam),
             "--ref",
@@ -498,8 +500,10 @@ def test_real_mito_ydna_bam_extract(real_dataset: RealDataset, tmp_path: Path) -
 
     _run_ok(
         [
+            "reads",
             "extract",
-            "ydna-bam",
+            "--region",
+            "y",
             "--input",
             str(real_dataset.bam),
             "--ref",
