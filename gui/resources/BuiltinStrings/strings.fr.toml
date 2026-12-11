@@ -836,7 +836,7 @@
 "next.context.ancestryNotLoaded" = "Aucun résultat d’ascendance n’a été chargé pour cette source."  # i18n-source-hash:af1414e8
 "next.context.checkLocalInputs" = "Vérifiez les entrées locales avant de commencer."  # i18n-source-hash:74b8243f
 "next.context.checkResults" = "Résultats des vérifications"  # i18n-source-hash:af9b297f
-"next.context.conversionDefault" = "Nouveau dossier de résultats à côté du fichier source."  # i18n-source-hash:f01a8f61
+"next.context.conversionDefault" = "Nouveau dossier de résultats dans l’emplacement de sortie par défaut du serveur."  # i18n-source-hash:d88f8a77
 "next.context.conversionDestination" = "Nouveau dossier dans %{folder}."  # i18n-source-hash:bd86a0a7
 "next.context.conversionFormat" = "%{format} · Original conservé"  # i18n-source-hash:88ae602b
 "next.context.cramReference" = "Ce fichier CRAM nécessite la référence correspondante"  # i18n-source-hash:e9a59dac
@@ -5102,7 +5102,7 @@
 "next.ui.guided.convert.cram-stores-aligned-reads-more-compactly" = "CRAM stocke des lectures plus compactes et nécessite la référence exacte pour ouvrir. FASTQ conserve la séquence et la qualité, et non pas les positions de la carte ou les groupes de lecture. Il écrit des potes assortis et un fichier séparé pour les lectures non appairées; lit comme appariés dont le compagnon est manquant sont laissés à l'écart."  # i18n-source-hash:926dcf2e
 "next.ui.guided.convert.cram-version" = "Version CRAM"  # i18n-source-hash:0663bb0c
 "next.ui.guided.convert.default" = "Par défaut"  # i18n-source-hash:808d7dca
-"next.ui.guided.convert.each-run-gets-its-own-folder" = "Chaque exécution reçoit son propre dossier sous ce chemin. Laissez vide pour un dossier de résultats à côté du fichier source."  # i18n-source-hash:4e8e20f7
+"next.ui.guided.convert.each-run-gets-its-own-folder" = "Chaque exécution reçoit son propre dossier. Laissez vide pour utiliser l’emplacement de sortie par défaut du serveur."  # i18n-source-hash:9a066797
 "next.ui.guided.convert.enter-to-the-number-of-reads" = "Entrez 0,01 à 99.99. Le nombre de lectures conservées variera."  # i18n-source-hash:116002f2
 "next.ui.guided.convert.from" = "De"  # i18n-source-hash:3f66052a
 "next.ui.guided.convert.instead" = "plutôt."  # i18n-source-hash:6568964b
