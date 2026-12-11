@@ -315,8 +315,10 @@ def run_cnv(params: VcfCnvParams) -> None:
     )
     outdir, ref = setup.outdir, setup.ref
 
+    from ._naming import vcf_output_name
+
     out_bcf = str(Path(outdir, "cnv.bcf"))
-    out_vcf = str(Path(outdir, "cnv.vcf.gz"))
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "cnv")))
     logging.info(LOG_MESSAGES["vcf_calling_cnv"].format(output=out_vcf))
 
     if params.map:
@@ -356,7 +358,9 @@ def run_sv_pbsv(params: VcfSvParams) -> None:
     setup = setup_caller(params)
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
 
-    out_vcf = str(Path(outdir, "pbsv.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "sv", caller="pbsv")))
     region = params.region
     tandem_repeats = _tandem_repeats(params)
     if tandem_repeats:
@@ -419,7 +423,9 @@ def run_sv_sniffles(params: VcfSvParams) -> None:
     setup = setup_caller(params, resolve_regions=_calling_intervals)
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
 
-    out_vcf = str(Path(outdir, "sniffles.vcf.gz"))
+    from ._naming import vcf_output_name
+
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "sv", caller="sniffles")))
     region = params.region
     tandem_repeats = _tandem_repeats(params)
     if tandem_repeats:
@@ -575,8 +581,10 @@ def run_sv(params: VcfSvParams) -> None:
     )
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
 
+    from ._naming import vcf_output_name
+
     out_bcf = str(Path(outdir, "sv.bcf"))
-    out_vcf = str(Path(outdir, "sv.vcf.gz"))
+    out_vcf = str(Path(outdir, vcf_output_name(params.input, "sv")))
     logging.info(LOG_MESSAGES["vcf_calling_sv"].format(caller="delly", output=out_vcf))
 
     with _region_input_bam(

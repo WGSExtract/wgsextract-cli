@@ -639,7 +639,7 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
         )
     )  # fmt: skip
     assert called.status == "ok", called.error
-    vcf = tmp_path / "calls" / "snps.vcf.gz"
+    vcf = tmp_path / "calls" / "s_snp.vcf.gz"
     result = _run(sample, vcf, bootstrap=0)
     assert result.exit_code == 0, result.error
     # The 2,400 covered sites: their variants called, the rest from the gVCF.
@@ -654,6 +654,6 @@ def test_863_partial_variants_only_vcf_uses_its_gvcf_for_reference_sites(
     _close_to_truth(_k7(Path(table)), 0.1)
 
     # Without the gVCF the same VCF is refused, as before.
-    for name in ("bcftools.g.vcf.gz", "bcftools.g.vcf.gz.tbi"):
+    for name in ("s_snp.indel.g.vcf.gz", "s_snp.indel.g.vcf.gz.tbi"):
         (tmp_path / "calls" / name).unlink()
     assert _run(sample, vcf).exit_code == 1

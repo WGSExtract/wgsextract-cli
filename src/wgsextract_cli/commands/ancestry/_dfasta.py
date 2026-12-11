@@ -140,13 +140,13 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
     for folder in dict.fromkeys((outdir, Path(path).parent)):
         found = folder / f"{stem}.dfna.gz"
         if found.is_file() and read_fai_lengths(found):
-            logging.info(f"Painting from the existing diploid FASTA {found.name}.")
+            logging.info(f"Reading from the existing diploid FASTA {found.name}.")
             current_result().add_input(found, ROLE)
             return str(found)
     logging.info(
-        f"Painting reads the sample's diploid FASTA; making {stem}.dfna.gz from "
-        f"{Path(path).name} first (BAM/CRAM -> gVCF -> dFASTA). This is kept "
-        "and reused by later runs."
+        f"Ancestral Roots reads the sample's diploid FASTA; making {stem}.dfna.gz "
+        f"from {Path(path).name} first (BAM/CRAM -> snp.indel.cnv.g.vcf -> dFASTA). "
+        "This is kept and reused by later runs."
     )
     given: dict[str, Any] = {
         "input": Path(path),

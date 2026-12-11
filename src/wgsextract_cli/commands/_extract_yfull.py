@@ -155,3 +155,55 @@ def y_mt_t2t(
         raise WGSExtractError(f"Y+MT T2T extraction failed: {e}") from e
     current_result().set_reference(target, "t2t")
     current_result().add_output(out_bam, "y_mt_t2t_bam")
+
+
+def y_mt_from_dfasta(
+    input_path: str,
+    outdir: str,
+    *,
+    ref: PathInput | None = None,
+    t2t: bool = False,
+) -> None:
+    """Extract Y and mtDNA from a diploid FASTA (``.dfna.gz``) for yFull:
+    writes ``<stem>_Y_MT[_T2T].vcf.gz`` (indexed) and, when mtDNA is present,
+    ``<stem>_MT.fasta``."""
+    from wgsextract_cli.core.dependency_checks import verify_dependencies
+    from wgsextract_cli.core.raw.dfasta_evidence import (
+        extract_dfasta_consensus_fasta,
+        extract_dfasta_region_vcf,
+    )
+    from wgsextract_cli.core.raw.reader import DiploidFastaReader
+    from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+
+    verify_dependencies(["bcftools", "samtools", "tabix"])
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    with DiploidFastaReader(input_path) as reader:
+        lengths = {name: entry.length for name, entry in reader.main_contigs.items()}
+        contigs = list(lengths)
+        build = build_from_chr1_length(lengths)
+    y_contigs = [c for c in contigs if c in ("chrY", "Y")]
+    mt_contigs = [c for c in contigs if c in ("chrM", "MT")]
+    selected = [*y_contigs, *mt_contigs]
+    if not selected:
+        raise WGSExtractError(
+            f"{input_path} has no Y or mitochondrial contigs (chrY/Y, chrM/MT)."
+        )
+    ref_fasta = ReferenceLibrary(ref, None, input_path=input_path).fasta
+    if not ref_fasta or not Path(ref_fasta).is_file():
+        raise UsageError(
+            "Extracting Y and MT variants from a dFASTA requires its matching "
+            "reference genome FASTA installed in Reference Data (or passed via --ref)."
+        )
+    suffix = "_Y_MT_T2T.vcf.gz" if (t2t and build == "t2t") else "_Y_MT.vcf.gz"
+    out_vcf = derive_output_path(input_path, outdir, suffix)
+    logging.info(
+        f"Extracting {', '.join(selected)} variants from dFASTA into {out_vcf}..."
+    )
+    extract_dfasta_region_vcf(
+        input_path, Path(ref_fasta), selected, out_vcf, haploid=True
+    )
+    current_result().add_output(out_vcf, "y_mt_vcf")
+    if mt_contigs:
+        out_mt = derive_output_path(input_path, outdir, "_MT.fasta")
+        extract_dfasta_consensus_fasta(input_path, mt_contigs, out_mt)
+        current_result().add_output(out_mt, "mt_fasta")

@@ -168,13 +168,49 @@ def _resolve_raw_region(region: str, lengths: dict[str, int]) -> str:
 
 
 def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
-    """The BAM/CRAM's gVCF, written into ``outdir`` as ``vcf call --types
-    snp,indel --reference-evidence gvcf`` writes it (bcftools.g.vcf.gz, kept
-    as an output), for ``raw to-fasta`` to convert."""
+    """The BAM/CRAM's SNP+InDel+CNV gVCF, reused if already present in
+    ``outdir`` or beside ``params.input``, else created with
+    ``vcf call --types snp,indel,cnv --reference-evidence gvcf --merge``
+    (falling back to SNP+InDel gVCF only when ``delly`` is unavailable)."""
     from wgsextract_cli.api._params import with_config_defaults
-    from wgsextract_cli.api.vcf_specs.calling import VcfSnpParams
+    from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, VcfSnpParams
+    from wgsextract_cli.commands.vcf._naming import vcf_output_name
     from wgsextract_cli.commands.vcf.basic import run_small_variants
+    from wgsextract_cli.commands.vcf.call import run_call
+    from wgsextract_cli.core.dependencies import get_tool_path
 
+    expected_name = vcf_output_name(params.input, ("snp", "indel", "cnv"), gvcf=True)
+    for folder in dict.fromkeys((Path(outdir), Path(params.input).parent)):
+        candidate = folder / expected_name
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            logging.info(
+                f"Reusing existing SNP/InDel/CNV gVCF {candidate.name} for dFASTA."
+            )
+            current_result().add_input(candidate, "reference_evidence")
+            return str(candidate)
+
+    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
+    if get_tool_path("delly"):
+        given_call: dict[str, Any] = {
+            "input": params.input,
+            "ref": Path(ref),
+            "outdir": Path(outdir),
+            "threads": params.threads,
+            "region": params.region,
+            "types": "snp,indel,cnv",
+            "reference_evidence": "gvcf",
+            "merge": True,
+        }
+        run_call(with_config_defaults(VcfCallParams(**given_call), keep=given_call))
+        for record in reversed(current_result().outputs):
+            if record.role in ("merged_variants", "reference_evidence"):
+                return record.path
+        raise WGSExtractError("Calling the SNP/InDel/CNV gVCF wrote no file.")
+
+    logging.warning(
+        "delly is not available on this computer; calling a SNP+InDel gVCF "
+        "without CNVs for dFASTA."
+    )
     given: dict[str, Any] = {
         "input": params.input,
         "ref": Path(ref),
@@ -183,7 +219,6 @@ def _call_gvcf(params: RawToFastaParams, ref: str, outdir: str) -> str:
         "region": params.region,
         "reference_evidence": "gvcf",
     }
-    logging.info(RAW_LOG["raw_to_fasta_calling_gvcf"].format(input=params.input))
     run_small_variants(
         with_config_defaults(VcfSnpParams(**given), keep=given), variants=False
     )

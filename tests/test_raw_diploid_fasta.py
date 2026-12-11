@@ -429,7 +429,7 @@ def test_from_fasta_rejects_md5_mismatch_length_mismatch_and_microarray_codes(
 
 
 def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
-    """Variant-only VCF defaults to --uncalled ref and maps 1/MT to chr1/chrM."""
+    """Variant-only VCF defaults to --uncalled n; --uncalled ref fills uncalled sites and maps 1/MT to chr1/chrM."""
     ref = _write_ref(
         tmp_path / "ref.fa",
         {"chr1": "ACGTACGTAC", "chrM": "TTAACCGGTT"},
@@ -449,7 +449,14 @@ def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
     outdir = tmp_path / "out"
 
     api.raw.to_fasta(api.RawToFastaParams(input=vcf, ref=ref, outdir=outdir))
-    _, seqs = _read_dfna(outdir / "vars.dfna.gz")
+    _, seqs_default = _read_dfna(outdir / "vars.dfna.gz")
+    assert seqs_default == {"chr1": "NNRNNNNNNN", "chrM": "NNNNTNNNNN"}
+
+    outdir_ref = tmp_path / "out_ref"
+    api.raw.to_fasta(
+        api.RawToFastaParams(input=vcf, ref=ref, outdir=outdir_ref, uncalled="ref")
+    )
+    _, seqs = _read_dfna(outdir_ref / "vars.dfna.gz")
     assert seqs == {"chr1": "ACRTACGTAC", "chrM": "TTAATCGGTT"}
 
 
@@ -552,7 +559,7 @@ def test_1850_variant_only_rejected_calls_become_unread_and_ref_mismatch_checked
         encoding="ascii",
     )
     vcf = Path(bgzip_index(plain, tmp_path / "vars.vcf.gz"))
-    _to(vcf, ref, tmp_path / "o1", min_dp=10, min_gq=20)
+    _to(vcf, ref, tmp_path / "o1", min_dp=10, min_gq=20, uncalled="ref")
     # Pos 1,6,8,9 absent -> ref; pos 2,3,4,5 rejected -> 'N'; pos 7 -> 'S'.
     assert _read_dfna(tmp_path / "o1" / "vars.dfna.gz")[1] == {"chr1": "ANNNNASGT"}
 

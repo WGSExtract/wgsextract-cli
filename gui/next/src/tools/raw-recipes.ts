@@ -9,7 +9,6 @@ export const rawRecipes = {
     "output",
     region,
     "sample",
-    "uncalled",
     "compress"
   ),
   "raw/from-fasta": recipe(

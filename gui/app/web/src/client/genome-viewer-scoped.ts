@@ -10,6 +10,7 @@ interface ScopedBrowser {
 export function bindScopedViewerControls(
     browser: ScopedBrowser, primary: IgvLocalTrack | undefined, controls: { locus: string; label: string; placeholder: string },
     search: (value: string) => Promise<void>, loadPrimary: () => Promise<IgvLocalTrack | undefined>, trackFailed: () => void,
+    onSnapshot?: () => void,
 ): () => void {
     let active = true;
     let toggling = false;
@@ -27,6 +28,8 @@ export function bindScopedViewerControls(
             browser.zoomIn();
         } else if (type === "genomeViewerZoom" && direction === "out") {
             browser.zoomOut();
+        } else if (type === "genomeViewerSnapshot") {
+            onSnapshot?.();
         } else if (type === "genomeViewerTrack" && typeof visible === "boolean" && !toggling) {
             toggling = true;
             try {

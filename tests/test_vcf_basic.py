@@ -95,8 +95,8 @@ def _mpileup_argv(vcf):
 @pytest.mark.parametrize(
     ("cmd", "out", "expected"),
     [
-        ("snp", "snps.vcf.gz", ("chr1", str(SNP_POS), "A", "G", "0/1")),
-        ("indel", "indels.vcf.gz", ("chr1", str(DEL_POS), "CGT", "C", "0/1")),
+        ("snp", "sample_snp.vcf.gz", ("chr1", str(SNP_POS), "A", "G", "0/1")),
+        ("indel", "sample_indel.vcf.gz", ("chr1", str(DEL_POS), "CGT", "C", "0/1")),
     ],
 )
 def test_caller_finds_only_its_variant_type(sample, tmp_path, cmd, out, expected):
@@ -128,7 +128,7 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
             )
         )
         assert result.provenance.params["baq"] is bool(mode)
-        vcf = output / f"{kind}s.vcf.gz"
+        vcf = output / f"sample_{kind}.vcf.gz"
         bodies[mode] = run_command(
             ["bcftools", "view", "-H", str(vcf)], capture_output=True
         ).stdout
@@ -137,7 +137,7 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
             if kind == "snp"
             else ("chr1", "700", "CGT", "C", "0/1")
         ]
-        for called in (vcf, output / "bcftools.g.vcf.gz"):
+        for called in (vcf, output / "sample_snp.indel.g.vcf.gz"):
             argv = _mpileup_argv(called)
             # contract: heuristic BAQ is enabled only by omitting mpileup -B (#982).
             assert ("-B" not in argv) is bool(mode)
@@ -164,12 +164,12 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
                 ],
             )  # fmt: skip
             dispatch_command(args, explicit)
-            argv = _mpileup_argv(output / f"{kind}s.vcf.gz")
+            argv = _mpileup_argv(output / f"sample_{kind}.vcf.gz")
             expected = not configured if extra else configured
             # contract: CLI/config BAQ selection must reach the real mpileup (#982).
             assert ("-B" not in argv) is expected
             manifest = json.loads(
-                (output / "manifests" / f"{kind}s.vcf.manifest.json").read_text(
+                (output / "manifests" / f"sample_{kind}.vcf.manifest.json").read_text(
                     encoding="utf-8"
                 )
             )
@@ -206,7 +206,7 @@ def test_982_ultima_profile_cannot_silently_disable_requested_baq(
         )
     assert not output.exists()
     _call(kind, {"bam": str(bam), "ref": sample["ref"]}, tmp_path, "--no-baq")
-    argv = _mpileup_argv(tmp_path / f"{kind}s.vcf.gz")
+    argv = _mpileup_argv(tmp_path / f"ultima_{kind}.vcf.gz")
     # contract: rejecting the opt-in must not change Ultima's default profile.
     assert argv[argv.index("-X") + 1] == "ultima" and "-B" in argv
 
@@ -226,7 +226,7 @@ def test_982_heuristic_baq_refuses_old_or_unknown_bcftools(
         _call(kind, sample, output, "--baq", "--reference-evidence", "gvcf")
     assert not output.exists()
     _call(kind, sample, tmp_path, "--no-baq")
-    assert vcf_calls(tmp_path / f"{kind}s.vcf.gz")
+    assert vcf_calls(tmp_path / f"sample_{kind}.vcf.gz")
 
 
 @needs_htslib
@@ -234,7 +234,7 @@ def test_982_heuristic_baq_refuses_old_or_unknown_bcftools(
 def test_caller_warns_when_its_region_has_no_variants(sample, tmp_path, caplog, cmd):
     with caplog.at_level(logging.WARNING):
         _call(cmd, sample, tmp_path, "-r", "chr1:1-100")
-    assert vcf_calls(tmp_path / f"{cmd}s.vcf.gz") == []
+    assert vcf_calls(tmp_path / f"sample_{cmd}.vcf.gz") == []
     assert "No variants were called in chr1:1-100" in caplog.text
 
 
@@ -247,7 +247,7 @@ def test_caller_applies_the_ploidy_file(sample, tmp_path):
         "--outdir", str(tmp_path), "--ploidy-file", str(ploidy),
     )  # fmt: skip
     # Diploid, the site is a 0/1 het; haploid, half the reads carrying G is no call.
-    assert vcf_calls(tmp_path / "snps.vcf.gz") == []
+    assert vcf_calls(tmp_path / "sample_snp.vcf.gz") == []
 
 
 @needs_htslib
@@ -275,7 +275,7 @@ def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path)
     bam = sam_to_bam(lines, tmp_path / "low.bam")
 
     _call("indel", {"bam": bam, "ref": str(ref)}, tmp_path)
-    assert vcf_calls(tmp_path / "indels.vcf.gz") == [
+    assert vcf_calls(tmp_path / "low_indel.vcf.gz") == [
         ("chr1", str(DEL_POS), "CGT", "C", "0/1")
     ]
 

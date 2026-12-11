@@ -153,10 +153,10 @@ def _vcfs(folder):
 def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample):
     roles, document = _call(tmp_path, small_sample, "--merge")
     assert roles == ["merged_variants"]
-    assert _vcfs(tmp_path) == ["variants.vcf.gz"]
-    assert (tmp_path / "variants.vcf.gz.tbi").exists()
+    assert _vcfs(tmp_path) == ["sample_snp.indel.vcf.gz"]
+    assert (tmp_path / "sample_snp.indel.vcf.gz.tbi").exists()
     assert document["outputs"][0]["metrics"]["variants"] > 0
-    assert set(_query(str(tmp_path / "variants.vcf.gz"), "%CHROM\n")) == {
+    assert set(_query(str(tmp_path / "sample_snp.indel.vcf.gz"), "%CHROM\n")) == {
         "chr1",
         "chr2",
     }
@@ -166,8 +166,8 @@ def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample):
 def test_gvcf_replaces_the_snp_and_indel_vcfs(tmp_path, small_sample):
     roles, _document = _call(tmp_path, small_sample, "--reference-evidence", "gvcf")
     assert roles == ["reference_evidence", "reference_evidence_index"]
-    assert _vcfs(tmp_path) == ["bcftools.g.vcf.gz"]
-    assert set(_query(str(tmp_path / "bcftools.g.vcf.gz"), "%CHROM\n")) == {
+    assert _vcfs(tmp_path) == ["sample_snp.indel.g.vcf.gz"]
+    assert set(_query(str(tmp_path / "sample_snp.indel.g.vcf.gz"), "%CHROM\n")) == {
         "chr1",
         "chr2",
     }
@@ -220,7 +220,7 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
         "--ploidy-file", str(table), "--reference-evidence=gvcf", "--threads", "1",
     )  # fmt: skip
 
-    calls = _query(str(out / "bcftools.g.vcf.gz"), "%POS\t%ALT[\t%GT]\n")
+    calls = _query(str(out / "s_snp.indel.g.vcf.gz"), "%POS\t%ALT[\t%GT]\n")
     assert f"1000\t{sample.calls[0][3]}\t1" in calls
     assert f"1550\t{sample.calls[1][3]}\t1/1" in calls
 
@@ -229,8 +229,8 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
 @pytest.mark.parametrize(
     ("flags", "filename"),
     [
-        (["--merge"], "variants.vcf.gz"),
-        (["--reference-evidence", "gvcf"], "bcftools.g.vcf.gz"),
+        (["--merge"], "sample_snp.indel.vcf.gz"),
+        (["--reference-evidence", "gvcf"], "sample_snp.indel.g.vcf.gz"),
     ],
 )
 def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
@@ -274,7 +274,7 @@ def test_merge_with_one_type_still_writes_the_merged_vcf(tmp_path, small_sample)
     # PR 1060 review: one part used to skip --merge silently.
     roles, _document = _call(tmp_path, small_sample, "--merge", "--types", "snp")
     assert roles == ["merged_variants"]
-    assert _vcfs(tmp_path) == ["variants.vcf.gz"]
+    assert _vcfs(tmp_path) == ["sample_snp.vcf.gz"]
 
 
 _SV_INFO = (
@@ -372,10 +372,19 @@ def test_vcf_call_names_an_sv_only_merge_after_its_caller():
     # PR 1868 review: each caller's merge in one folder keeps its own file.
     from wgsextract_cli.commands.vcf.call import _merged_name
 
-    assert _merged_name(True, False, ["delly"]) == "variants.vcf.gz"
-    assert _merged_name(True, True, []) == "variants.g.vcf.gz"
-    assert _merged_name(False, False, ["delly"]) == "variants_delly.vcf.gz"
-    assert _merged_name(False, False, ["sniffles"]) == "variants_sniffles.vcf.gz"
+    assert (
+        _merged_name("sample.bam", ["snp", "indel"], False, ["delly"])
+        == "sample_snp.indel.vcf.gz"
+    )
+    assert (
+        _merged_name("sample.bam", ["snp", "indel", "cnv"], True, ["delly"])
+        == "sample_snp.indel.cnv.g.vcf.gz"
+    )
+    assert _merged_name("sample.bam", ["sv"], False, ["delly"]) == "sample_sv.vcf.gz"
+    assert (
+        _merged_name("sample.bam", ["sv"], False, ["sniffles"])
+        == "sample_sv.sniffles.vcf.gz"
+    )
 
 
 def test_vcf_merge_needs_a_second_vcf(tmp_path):

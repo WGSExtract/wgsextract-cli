@@ -625,17 +625,14 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     result = current_result()
     dfasta = path
-    if (
-        params.paint
-        and kind == "alignment"
-        and _too_shallow_to_call(path, outdir, params.ref)
-    ):
+    if kind == "alignment" and _too_shallow_to_call(path, outdir, params.ref):
         logging.info(
-            "Painting from the reads' genotype likelihoods: the depth is too low "
-            "for the diploid calls of a dFASTA."
+            "Running Ancestral Roots from the reads' genotype likelihoods: "
+            "the depth is too low for the diploid calls of a dFASTA."
         )
-    elif params.paint and (kind == "alignment" or (kind == "vcf" and is_gvcf(path))):
-        # Painting reads a BAM/CRAM or gVCF through the sample's dFASTA.
+    elif kind == "alignment" or (params.paint and kind == "vcf" and is_gvcf(path)):
+        # BAM/CRAM (and gVCF when painting) route through the sample's dFASTA
+        # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
         dfasta = _dfasta.routed_dfasta(params, path, outdir)
         kind = "dfasta"
     chip = None

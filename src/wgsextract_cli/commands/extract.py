@@ -581,8 +581,18 @@ def run_ydna_vcf(params: YdnaVcfParams) -> None:
 
 
 def run_y_mt_extract(params: YMtExtractParams) -> None:
-    base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
+    if is_dfasta_path(input_path):
+        from ._extract_yfull import y_mt_from_dfasta
+
+        outdir = str(
+            (params.outdir or Path(input_path).expanduser().absolute().parent)
+            .expanduser()
+            .absolute()
+        )
+        y_mt_from_dfasta(input_path, outdir, ref=params.ref, t2t=params.t2t)
+        return
+    base = _setup(params, _SAMTOOLS)
 
     print_warning("ButtonYMTBAM", threads=base.threads)
     _warn_if_female(input_path, base.outdir, base.ref)
