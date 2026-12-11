@@ -48,7 +48,7 @@ RECOVERY_HINT = (
 
 
 @dataclass(frozen=True)
-class PytestRunResult:
+class ReplayRunResult:
     passed: frozenset[tuple[str, str]]
     failed: frozenset[tuple[str, str]]
     skipped: frozenset[tuple[str, str]]
@@ -57,6 +57,16 @@ class PytestRunResult:
     timed_out: bool
     stdout: str = ""
     stderr: str = ""
+
+    @property
+    def passed_cleanly(self) -> bool:
+        return not (
+            self.timed_out
+            or self.collection_errors
+            or self.failed
+            or self.exit_code not in (0, 5)
+            or not self.passed
+        )
 
     @property
     def has_testcases(self) -> bool:
@@ -87,7 +97,27 @@ def is_test_path(path: str) -> bool:
     )
 
 
-def no_python_tests_verdict(
+def combine_test_runs(runs: Sequence[ReplayRunResult]) -> ReplayRunResult:
+    if len(runs) == 1:
+        return runs[0]
+    return ReplayRunResult(
+        passed=frozenset().union(*(run.passed for run in runs)),
+        failed=frozenset().union(*(run.failed for run in runs)),
+        skipped=frozenset().union(*(run.skipped for run in runs)),
+        collection_errors=tuple(
+            error for run in runs for error in run.collection_errors
+        ),
+        exit_code=next(
+            (run.exit_code for run in runs if run.exit_code not in (0, 5)),
+            max(run.exit_code for run in runs),
+        ),
+        timed_out=any(run.timed_out for run in runs),
+        stdout="\n".join(run.stdout for run in runs if run.stdout),
+        stderr="\n".join(run.stderr for run in runs if run.stderr),
+    )
+
+
+def no_supported_tests_verdict(
     paths: Sequence[str], bug_issues: Sequence[int]
 ) -> RedGreenVerdict:
     other_tests = [
@@ -95,13 +125,13 @@ def no_python_tests_verdict(
     ]
     if other_tests:
         detail = (
-            "only non-Python tests changed ("
+            "only unsupported test files changed ("
             + ", ".join(other_tests[:3])
             + (", ..." if len(other_tests) > 3 else "")
-            + "); this runner checks Python tests only"
+            + "); this runner checks Python and New UI tests"
         )
     else:
-        detail = "no test under tests/ changed"
+        detail = "no test under tests/ or gui/next/tests/ changed"
     return RedGreenVerdict(
         outcome="fail",
         classification="no-tests",
@@ -163,12 +193,11 @@ def _case_id(case: tuple[str, str]) -> str:
 
 
 def _correlated_collection_errors(
-    head_run: PytestRunResult, parent_run: PytestRunResult
+    head_run: ReplayRunResult, parent_run: ReplayRunResult
 ) -> tuple[tuple[tuple[str, str, str], ...], int]:
     """Return parent collection errors covering a HEAD pass, and those passes.
 
-    JUnit names a collection error by its dotted module or package
-    (`tests.test_calc`), the prefix of the `classname` of each test in it.
+    Collection errors use the module or file as the prefix of case IDs.
     """
     head_ids = [_case_id(case) for case in head_run.passed]
     correlated: list[tuple[str, str, str]] = []
@@ -186,15 +215,15 @@ def _correlated_collection_errors(
     return tuple(correlated), len(covered)
 
 
-def _stderr_tail(run: PytestRunResult) -> str:
+def _stderr_tail(run: ReplayRunResult) -> str:
     text = (run.stderr or run.stdout).strip()
     lines = [line for line in text.splitlines() if line.strip()]
     return " | ".join(lines[-STDERR_TAIL_LINES:]) or "no output"
 
 
 def evaluate_red_green(
-    head_run: PytestRunResult,
-    parent_run: PytestRunResult | None,
+    head_run: ReplayRunResult,
+    parent_run: ReplayRunResult | None,
     *,
     targets: Sequence[str],
     parent_sha: str,
@@ -282,12 +311,12 @@ def evaluate_red_green(
             ),
             targets=target_tuple,
         )
-    if parent_run.exit_code not in (0, 1) and not parent_run.has_testcases:
+    if parent_run.exit_code != 0 and not parent_run.has_testcases:
         return RedGreenVerdict(
             outcome="fail",
             classification="parent-error",
             summary=(
-                f"pytest stopped on the parent {parent} with exit "
+                f"The test runner stopped on the parent {parent} with exit "
                 f"{parent_run.exit_code} before running any test (for example "
                 "a conftest importing a name the fix adds): "
                 f"{_stderr_tail(parent_run)}"

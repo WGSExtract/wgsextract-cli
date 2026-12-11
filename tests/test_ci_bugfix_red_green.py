@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -228,9 +229,126 @@ def test_2290_plan_changed_tests_maps_deleted_lines_to_surviving_targets(
     assert targets == [path + suffix for suffix in expected_suffixes]
 
 
+def test_2607_preflight_selects_only_changed_new_ui_test_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = _make_fixture_repo(tmp_path)
+    # Sandbox paths, not inputs in the checkout used by test selection.
+    gui = "/".join(("gui", "next"))
+    tests = f"{gui}/tests/"
+    _write_files(repo, {tests + "removed.test.ts": "", tests + "unchanged.test.ts": ""})
+    parent = _commit(repo, "existing GUI tests")
+    _write_files(
+        repo,
+        {
+            tests + "added.test.ts": "// new unit test\n",
+            tests + "new.browser.mjs": "// new browser test\n",
+            tests + "removed.test.ts": None,
+            tests + "browser.mjs": "// fixture helper\n",
+            tests + "nested/unregistered.test.ts": "// no matching runner\n",
+            f"{gui}/src/demo.test.ts": "// outside the test directory\n",
+        },
+    )
+    head = _commit(repo, "change New UI tests")
+
+    _, targets, failure = plan_changed_tests(repo, parent, head, repo, [2592])
+    assert failure is None
+    assert targets == [tests + "added.test.ts", tests + "new.browser.mjs"]
+
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert (
+        bugfix_main(
+            [
+                "preflight",
+                "--repo",
+                str(repo),
+                "--base",
+                parent,
+                "--head",
+                head,
+                "--bug-issues",
+                "[2592]",
+            ]
+        )
+        == 0
+    )
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "python": "false",
+        "gui": "true",
+        "browser": "true",
+    }
+
+
+@pytest.mark.parametrize(
+    ("regression", "want"),
+    [
+        pytest.param("assert.equal(value, 1)", "red-green", id="assertion-red"),
+        pytest.param(
+            "await import(`../src/${value}.ts`)",
+            "red-green-collection",
+            id="runtime-import",
+        ),
+        pytest.param("assert.ok(value >= 0)", "green-green", id="green-on-parent"),
+    ],
+)
+def test_2607_fixture_repo_replays_node_unit_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regression: str, want: str
+) -> None:
+    if (
+        not shutil.which("node")
+        or int(
+            subprocess.check_output(["node", "--version"], text=True).split(".")[0][1:]
+        )
+        < 22
+    ):
+        pytest.skip("requires Node 22+ for native TypeScript tests")
+    repo, _ = _make_fixture_repo(tmp_path)
+    gui = "/".join(("gui", "next"))
+    source = f"{gui}/src/value.ts"
+    test = f"{gui}/tests/value.test.ts"
+    _write_files(
+        repo,
+        {
+            source: "export const value = 0;\n",
+            f"{gui}/src/1.ts": "export {};\n",
+            f"{gui}/package.json": '{"type":"module"}',
+            f"{gui}/tests/use-catalogues.mjs": "",
+            f"{gui}/tests/unchanged.test.ts": "throw Error('must not run');\n",
+        },
+    )
+    parent = _commit(repo, "GUI code with bug")
+    _write_files(
+        repo,
+        {
+            source: "export const value = 1;\n",
+            test: (
+                'import { test } from "node:test";\n'
+                'import assert from "node:assert/strict";\n'
+                'import { value } from "../src/value.ts";\n'
+                f'test("regression", async () => {{ {regression}; }});\n'
+            ),
+        },
+    )
+    head = _commit(repo, "fix GUI and add test")
+    # The fixture has no npm dependencies; use the actual Node runner and reporter.
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", lambda *_: None)
+    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
+    assert verdict.targets == (test,)
+    assert verdict.classification == want
+    if want == "red-green":
+        assert verdict.red_tests == ("tests/value.test.ts.4:1::regression",)
+    assert _worktree_count(repo) == 1
+
+
 def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    def unexpected_setup(*_args: object) -> None:
+        pytest.fail("Python-only replay must not set up GUI tools")
+
+    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", unexpected_setup)
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
@@ -752,7 +870,9 @@ def test_2290_cli_verify_and_classify_outputs(
     assert bugfix_main(preflight) == 0
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
-    assert "no test under tests/ changed" in summary.read_text(encoding="utf-8")
+    assert "no test under tests/ or gui/next/tests/ changed" in summary.read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.parametrize("initial_body", ["Part of #99", "Fixes #99"])
@@ -853,6 +973,19 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     assert "needs.changes.outputs.bugfix_red_green == 'true'" in replay["if"]
     assert all("continue-on-error" not in step for step in replay["steps"])
     assert all("GH_TOKEN" not in step.get("env", {}) for step in replay["steps"])
+    setup = {step.get("uses"): step for step in replay["steps"]}
+    assert (
+        setup["./.github/actions/setup-gui"]["if"]
+        == "steps.bugfix-targets.outputs.gui == 'true'"
+    )
+    assert (
+        setup["./.github/actions/setup-pixi"]["if"]
+        == "steps.bugfix-targets.outputs.python != 'false'"
+    )
+    chromium = next(
+        step for step in replay["steps"] if step.get("name") == "Restore Chromium"
+    )
+    assert chromium["if"] == "steps.bugfix-targets.outputs.browser == 'true'"
     for name in ("changes", "bugfix-red-green", "required"):
         root = next(
             step for step in jobs[name]["steps"] if step.get("id") == "bugfix-root"
