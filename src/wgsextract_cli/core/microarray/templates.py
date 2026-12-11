@@ -372,8 +372,7 @@ def _resolve_templates_for_format(
     if not roots:
         raise WGSExtractError(
             f"Microarray templates not found near {templates_dir!r}; "
-            f"cannot generate {format_name} output. Run 'wgsextract ref bootstrap' "
-            "to install the templates."
+            f"cannot generate {format_name} output."
         )
     selected = _select_template_root(roots, format_name, fmt_info)
     if selected is not None:
@@ -387,10 +386,7 @@ def _resolve_templates_for_format(
         ),
         _template_body_paths(roots[0], format_name, fmt_info)[0],
     )
-    raise WGSExtractError(
-        f"Template body not found: {first_missing}. "
-        "Run 'wgsextract ref bootstrap' to install the templates."
-    )
+    raise WGSExtractError(f"Template body not found: {first_missing}")
 
 
 def template_resource_paths(

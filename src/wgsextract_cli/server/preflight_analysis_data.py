@@ -25,9 +25,7 @@ from wgsextract_cli.core.microarray.targets import (
     HG19_TO_HG38_CHAIN,
     HG38_TO_HG19_CHAIN,
     ChainSource,
-    installed_lifted_chain,
-    missing_hg38_target_chain,
-    template_chain_requirement,
+    missing_target_chains,
 )
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.annotation_resolver import (
@@ -535,7 +533,6 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
             find_installed_aadr_2m,
             find_installed_aadr_chain,
         )
-        from wgsextract_cli.core.microarray.formats import resolve_format_key
 
         filled_micro = with_config_defaults(params)
         missing: list[Asset] = []
@@ -548,29 +545,14 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         legacy_keys = [key for key in keys if aadr_panel(key) is None]
         legacy_requested = bool(legacy_keys)
         if legacy_requested:
-            legacy_chains: dict[ChainSource, list[str]] = {}
+            legacy_chains: list[ChainSource] = []
             if (
                 resolved_build == "hg38"
                 and find_liftover_chain(resource_roots, resolved_build, exists=_present)
                 is None
             ):
-                legacy_chains[HG38_TO_HG19_CHAIN] = []
-            if resolved_build in ("hg19", "hg38"):
-                for key in legacy_keys:
-                    try:
-                        name = resolve_format_key(key)
-                    except UsageError:
-                        continue
-                    if name and (requirement := template_chain_requirement(name)):
-                        template_build, source = requirement
-                        if (
-                            installed_lifted_chain(root, template_build, resource_roots)
-                            is None
-                        ):
-                            names = legacy_chains.setdefault(source, [])
-                            if name not in names:
-                                names.append(name)
-            if not filled_micro.ref_vcf_tab and resolved_build == "hg38":
+                legacy_chains.append(HG38_TO_HG19_CHAIN)
+            if not filled_micro.ref_vcf_tab and resolved_build in ("hg19", "hg38"):
                 from wgsextract_cli.commands._microarray.outputs import (
                     target_root as microarray_target_root,
                 )
@@ -585,17 +567,23 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
                 target_root = str(
                     resolve_reference_library(microarray_target_root(roots))
                 )
-                if chain := missing_hg38_target_chain(
-                    target_root, template_roots, scoped_roots
-                ):
-                    legacy_chains.setdefault(chain, [])
-            for resource, names in legacy_chains.items():
-                label = resource.name
-                if names:
-                    label += f" (required for {', '.join(names)})"
+                try:
+                    target_chains = missing_target_chains(
+                        target_root,
+                        resolved_build,
+                        legacy_keys,
+                        template_roots,
+                        scoped_roots,
+                    )
+                except UsageError:
+                    target_chains = []
+                for chain in target_chains:
+                    if chain not in legacy_chains:
+                        legacy_chains.append(chain)
+            for resource in legacy_chains:
                 missing.append(
                     Asset(
-                        label,
+                        resource.name,
                         tuple(resource.urls),
                         root,
                         "analysis",

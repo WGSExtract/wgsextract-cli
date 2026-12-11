@@ -616,8 +616,14 @@ def test_each_source_keeps_its_own_resumable_partial(tmp_path, chain_servers):
 
 
 @pytest.mark.parametrize("sub", ["", "downloads", "ref", "microarray"])
-def test_installed_lifted_chain_is_found_in_library_subdirectories(tmp_path, sub):
+def test_requested_chain_is_found_in_library_subdirectories(tmp_path, monkeypatch, sub):
     chain = tmp_path / sub / "hg38ToHg19.over.chain.gz"
     chain.parent.mkdir(parents=True, exist_ok=True)
     chain.write_bytes(b"")
-    assert mt.installed_lifted_chain(str(tmp_path), "GRCh38") == str(chain)
+    monkeypatch.setattr(
+        mt, "download_chain", lambda *_: pytest.fail("must not download")
+    )
+    assert mt.fetch_requested_chains(str(tmp_path), ["23andme_v5", "ftdna_v4y"]) == {
+        "GRCh38": str(chain)
+    }
+    assert mt.fetch_requested_chains(str(tmp_path), ["23andme_v5"]) == {}

@@ -24,7 +24,6 @@ from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
 )
-from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.genotype_qc import (
     region_targets,
     warn_about_genotypes,
@@ -37,7 +36,10 @@ from wgsextract_cli.core.microarray.aadr import (
     build_aadr_target,
     validate_aadr_sample_id,
 )
-from wgsextract_cli.core.microarray.formats import resolve_format_key
+from wgsextract_cli.core.microarray.formats import (
+    COMBINED_V3_FORMAT,
+    resolve_format_key,
+)
 from wgsextract_cli.core.microarray.identity import identity_policy, load_rsid_map
 from wgsextract_cli.core.microarray.indels import (
     call_manifest_indels,
@@ -50,11 +52,11 @@ from wgsextract_cli.core.microarray.quirks import (
 )
 from wgsextract_cli.core.microarray.targets import (
     build_genome_wide_target,
-    chain_to_grch37,
+    fetch_requested_chains,
     installed_lifted_chain,
     is_genome_wide_target,
+    lifted_chain,
     output_chain_key,
-    template_chain_requirement,
 )
 from wgsextract_cli.core.microarray.templates import (
     GenotypeTally,
@@ -118,35 +120,6 @@ def _target_root(lib: ReferenceLibrary) -> str | None:
     library when chip templates are found from there (the target is built from
     those), else in the library."""
     return _microarray_target_root(LibraryRoots(lib.root, lib.fasta, lib.beside_fasta))
-
-
-def _requested_template_chains(
-    formats: list[str], lib: ReferenceLibrary, *, download: bool
-) -> dict[str, str]:
-    chains: dict[str, str] = {}
-    for key in formats:
-        if aadr_panel(key) or not (name := resolve_format_key(key)):
-            continue
-        if not (requirement := template_chain_requirement(name)):
-            continue
-        build, source = requirement
-        chain = installed_lifted_chain(lib.root, build, lib.resource_roots)
-        if chain is None and download and lib.root:
-            try:
-                chain = chain_to_grch37(lib.root, build, lib.resource_roots)
-            except WGSExtractError as error:
-                raise CodedError(
-                    PUBLIC_DATA_MISSING, f"{name} needs {source.name}: {error}"
-                ) from error
-        if chain is None:
-            raise CodedError(
-                PUBLIC_DATA_MISSING,
-                f"{name} needs {source.name} to place its markers. Install the "
-                f"chain in the reference library, rerun with --download, or "
-                f"remove {key.strip()!r} from --formats.",
-            )
-        chains[name] = chain
-    return chains
 
 
 def _aadr_panels(formats: str) -> list[str]:
@@ -359,9 +332,6 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         if is_variant_input
         else ploidy_args(None, ploidy_file, lib, options="--ploidy-file")
     )
-    template_chains = _requested_template_chains(
-        requested, lib, download=params.download is True
-    )
     if legacy_requested:
         lib.liftover_chain = _liftover_chain_for(lib, download=params.download is True)
 
@@ -379,13 +349,17 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         )
         and (target_root := _target_root(lib))
     ):
-        # Build or refresh the union from templates and installed chains.
+        # A library set up with `ref bootstrap` has the chip templates but no
+        # genome-wide target: build it from them, and rebuild one an older
+        # version of the CLI built. A requested GRCh38 template (FTDNA's Y
+        # files) needs its chain installed first for its markers to join it.
+        keys = [k for k in params.formats.split(",") if aadr_panel(k) is None]
+        fetch_requested_chains(lib.root, keys, lib.resource_roots)
         ref_vcf_tab = build_genome_wide_target(
             target_root,
             lib.build,
             _template_search_roots(ref_fasta, lib),
             lib.resource_roots,
-            download_affy_chain=False,
         )
 
     # Reuse what an earlier run made from these same inputs (see
@@ -454,11 +428,16 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
                     _template_search_roots(ref_fasta, lib), key
                 )
             ]
-            if requirement := template_chain_requirement(key):
-                build, _source = requirement
-                units[key].extra[output_chain_key(build)] = resource_identity(
-                    template_chains[key]
+            if key == COMBINED_V3_FORMAT:
+                chain = (
+                    lifted_chain(lib.root, "NCBI36", lib.resource_roots)
+                    if params.download is True and lib.root
+                    else installed_lifted_chain(lib.root, "NCBI36", lib.resource_roots)
                 )
+                units[key].extra[output_chain_key("NCBI36")] = resource_identity(chain)
+            elif (fmt := get_template_format(key)) and (lifted := fmt.get("build")):
+                chain = lifted_chain(lib.root, lifted, lib.resource_roots)
+                units[key].extra[output_chain_key(lifted)] = resource_identity(chain)
     for unit in units.values():
         reuse.check(unit, inputs)
     stale = [key for key, unit in units.items() if not unit.fresh]
@@ -497,7 +476,6 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
             ref_fasta=ref_fasta,
             start_total=time.time(),
             formats=[unit_formats[key] for key in stale],
-            template_chains=template_chains,
             resolve_template_roots=_template_search_roots,
         )
         _finish_run(
@@ -640,7 +618,6 @@ def _run(params: MicroarrayParams, cleanup: contextlib.ExitStack) -> None:
         legacy_combined_kit_txt=legacy_combined_kit_txt,
         # The combined kit was just written; skip the up-to-date kits.
         formats=[unit_formats[key] for key in stale if key in unit_formats],
-        template_chains=template_chains,
         resolve_template_roots=_template_search_roots,
     )
     if table_format:
@@ -723,6 +700,7 @@ def _output_units(
     generates each vendor or AADR unit. The combined unit exists when the run
     keeps something of its own: the combined kit (not kept beside AADR files,
     which are called in a scratch directory) or the genotype table."""
+    from wgsextract_cli.core.microarray.templates import get_template_format
 
     units: dict[str, reuse.Unit] = {}
     formats: dict[str, str] = {}
