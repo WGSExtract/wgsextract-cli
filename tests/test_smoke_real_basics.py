@@ -656,7 +656,9 @@ class TestRepairBasicsSmoke:
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
             "chr1\t100\t.\tA\tG\t100\tDP=1\t.\tGT\t0/1\n"
         )
-        rc, stdout, stderr = run_cli(["repair", "ftdna-vcf"], stdin_str=vcf_content)
+        rc, stdout, stderr = run_cli(
+            ["vcf", "repair", "--source", "ftdna"], stdin_str=vcf_content
+        )
         assert rc == 0
         assert "DP1" in stdout
 

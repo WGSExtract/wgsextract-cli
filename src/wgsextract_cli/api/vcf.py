@@ -154,10 +154,11 @@ def repair(
 ) -> CommandResult:
     """Write the prepared VCF (role ``prepared_vcf``, with its ``records``) and
     its index (``prepared_vcf_index``); every repair is a ``vcf_prepare_*``
-    warning."""
-    from wgsextract_cli.commands.vcf.repair import run_prepare
+    warning. With ``source="ftdna"``, write a plain VCF (role ``repaired_vcf``)
+    instead, fixing legacy FILTER values."""
+    from wgsextract_cli.commands.vcf.repair import run_repair
 
-    return execute(params, run_prepare, progress=progress, cancel=cancel, check=check)
+    return execute(params, run_repair, progress=progress, cancel=cancel, check=check)
 
 
 def trio(

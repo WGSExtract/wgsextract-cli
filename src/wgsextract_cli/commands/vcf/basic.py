@@ -94,6 +94,16 @@ def require_vcf_input(params: _VcfFileParams) -> str:
     return os.fspath(chosen)
 
 
+def ftdna_pipe_mode(args: argparse.Namespace) -> bool:
+    return (
+        getattr(args, "vcf_cmd", None) == "repair"
+        and args.source == "ftdna"
+        and not {"input", "vcf_input"}.intersection(
+            getattr(args, "_explicit_dests", ())
+        )
+    )
+
+
 def resolve_vcf_input(args: argparse.Namespace) -> None:
     """Leave set only the option naming the VCF the command reads, so that
     only it is checked and recorded as an input: ``vcf_input`` (config
@@ -102,7 +112,7 @@ def resolve_vcf_input(args: argparse.Namespace) -> None:
     explicit: set[str] = getattr(args, "_explicit_dests", set())
     if getattr(args, "vcf_input", None) is None and "vcf_input" not in explicit:
         args.vcf_input = settings.get("default_input_vcf")
-    if getattr(args, "proband", None):
+    if getattr(args, "proband", None) or ftdna_pipe_mode(args):
         args.input = args.vcf_input = None
         return
     option = vcf_input_option(args)

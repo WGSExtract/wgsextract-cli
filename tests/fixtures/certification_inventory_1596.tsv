@@ -106,7 +106,6 @@ ref status	Tested
 ref test-genome	Tested
 ref verify	Tested
 ref ybrowse	Tested
-repair ftdna-vcf	Tested
 report	Tested
 report-delta	Tested
 report-issue	Tested

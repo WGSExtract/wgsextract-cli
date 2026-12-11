@@ -2029,7 +2029,9 @@
 "next.data.recipe.variant-vcfs" = "Variantes des FCR"  # i18n-source-hash:5f091873
 "next.data.recipe.variants-only" = "Variantes seulement"  # i18n-source-hash:535225e4
 "next.data.recipe.vcf" = "VCF"  # i18n-ignore
+"next.data.recipe.vcf-ftdna-repair" = "FamilyTreeDNA"  # i18n-ignore i18n-source-hash:e754b9d6
 "next.data.recipe.vcf-sample" = "Échantillon du VCF"  # i18n-source-hash:6e3c1189
+"next.data.recipe.vcf-standard-repair" = "VCF standard"  # i18n-source-hash:1e118ad1
 "next.data.recipe.vep" = "VEP"  # i18n-ignore
 "next.data.recipe.vep-rs" = "Vep-rs"  # i18n-source-hash:3b8ca11d
 "next.data.recipe.version-is-the-compatibility-default" = "La version 3.0 est la compatibilité par défaut."  # i18n-source-hash:c4f08751
@@ -2213,7 +2215,7 @@
 "next.data.run.repair-ftdna-bam.lesson" = "Réparer le problème connu de fichier FamilyTreeDNA dans une nouvelle copie. Gardez l'original pour comparaison."  # i18n-source-hash:0dc8e29a
 "next.data.run.repair-ftdna-bam.output" = "Alignement réparé"  # i18n-source-hash:e98e0403
 "next.data.run.repair-ftdna-vcf.action" = "Réparer une copie"  # i18n-source-hash:d00d1e56
-"next.data.run.repair-ftdna-vcf.lesson" = "Réparer le problème connu de fichier FamilyTreeDNA sans remplacer l'entrée."  # i18n-source-hash:877cf4f6
+"next.data.run.repair-ftdna-vcf.lesson" = "Écrire une copie réparée. Sélectionner FamilyTreeDNA pour corriger les anciennes valeurs FILTER."  # i18n-source-hash:b97b21b9
 "next.data.run.repair-ftdna-vcf.output" = "VCF réparé"  # i18n-source-hash:b84ef55b
 "next.data.run.sample-set.action" = "Enregistrer des exemples de faits"  # i18n-source-hash:6bdaf1cd
 "next.data.run.sample-set.lesson" = "Définir un fait explicite seulement lorsque vous avez de meilleures preuves que la valeur inférée."  # i18n-source-hash:06e7b96f

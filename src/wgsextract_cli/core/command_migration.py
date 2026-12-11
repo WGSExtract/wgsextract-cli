@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 5
+MIGRATION_VERSION = 6
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -113,8 +113,15 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "vcf chain-annotate": "annotate chain",
         "raw to-fasta": "consensus dfasta",
         "raw from-fasta": "consensus to-gvcf",
+        "repair ftdna-vcf": "vcf repair",
     }
 )
+
+# Retired commands whose new entry point needs a selector to do the same work.
+RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {"repair ftdna-vcf": {"source": "ftdna"}}
+)
+
 
 # Retired HTTP op name ("group/verb") -> current HTTP op name.
 RENAMED_OPS: Mapping[str, str] = MappingProxyType(

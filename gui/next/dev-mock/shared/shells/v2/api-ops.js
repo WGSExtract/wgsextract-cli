@@ -87,7 +87,7 @@
     "reads/merge": ["job", "Merge runs", 35, "Merge sorted files from one sample"],
     "bam/identify": ["query", "Identify reference", 0.1, "Read the sequence dictionary"],
     "reads/repair": ["job", "Repair FTDNA read names", 20, "Write a repaired BAM copy"],
-    "repair/ftdna-vcf": ["job", "Repair FTDNA FILTER labels", 1, "Write a repaired plain VCF"],
+    "vcf/repair": ["job", "Repair a VCF", 1, "Write a repaired VCF copy"],
     "sample/set": ["job", "Set sample overrides", 0.1, "Record sex and platform overrides"],
     "sample/unset": ["job", "Remove sample overrides", 0.1, "Return selected facts to detection"],
     "sign/create": ["job", "Create checksums", 5, "Hash files and optionally sign the manifest"],
@@ -253,7 +253,7 @@
     }
     if (op === "reads/merge") return output("merged" + (p.cram ? ".cram" : ".bam"), bamSize * (p.inputs || []).length * (p.cram ? 0.38 : 1), p.cram ? "cram" : "bam");
     if (op === "reads/repair") return output(stem + "_repaired.bam", bamSize, "bam");
-    if (op === "repair/ftdna-vcf") return output(stem + "_repaired.vcf", size * 4, "vcf");
+    if (op === "vcf/repair") return output(stem + (p.source === "ftdna" ? "_repaired.vcf" : "_prepared.vcf.gz"), size, "vcf");
     if (op === "sign/create") return output("SHA256SUMS", 0.000001, "text");
     if (op === "analyze/batch-gen") return output("batch.csv", 0.00001, "csv");
     if (/^deps\//.test(op)) return [];

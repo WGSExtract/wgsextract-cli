@@ -2,7 +2,6 @@
 
 CLI_HELP = {
     "cmd_repair-ftdna-bam": "Fix formatting errors specific to Family Tree DNA (FTDNA) BAM files that cause them to fail in standard tools like GATK.",
-    "cmd_repair-ftdna-vcf": "Fix formatting errors in FTDNA VCF files to make them compatible with modern annotation tools like VEP.",
 }
 
 LOG_MESSAGES = {

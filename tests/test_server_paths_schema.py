@@ -288,8 +288,8 @@ def test_repair_paths_cover_every_file():
     assert {(op, item.name) for op, item in _REPAIR_PATHS} == {
         ("reads/repair", "input"), ("reads/repair", "output"),
         ("reads/repair", "ref"), ("reads/repair", "outdir"),
-        ("repair/ftdna-vcf", "input"), ("repair/ftdna-vcf", "output"),
-        ("repair/ftdna-vcf", "outdir"),
+        ("vcf/repair", "input"), ("vcf/repair", "output"),
+        ("vcf/repair", "outdir"), ("vcf/repair", "vcf_input"), ("vcf/repair", "ref"),
     }  # fmt: skip
 
 

@@ -91,7 +91,7 @@ const variantInputs = new Set([
   "vcf/variantqc",
   "lookup",
   "qc/vcf",
-  "repair/ftdna-vcf",
+  "vcf/repair",
   "health/pgs",
 ]);
 const mixedInputs = new Set([

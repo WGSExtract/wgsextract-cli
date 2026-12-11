@@ -213,7 +213,7 @@ publishing, so no record is lost.
   left-aligned.
 - Undeclared IDs are declared as `Type=String` so their values stay exactly
   as written. Legacy FTDNA FILTER expressions such as `DP=1` are refused with
-  a pointer to [`repair ftdna-vcf`](ftdna-vcf-repair.md).
+  a pointer to [`vcf repair --source ftdna`](ftdna-vcf-repair.md).
 - An already valid VCF is copied and indexed with no repairs; running it
   again on its own output repairs nothing.
 

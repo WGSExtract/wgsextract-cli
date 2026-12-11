@@ -91,7 +91,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-read-subset.html`          | `reads/subset`                                                                                                                          | On server |
 | `tool-region.html`               | `extract/custom`                                                                                                                        | On server |
 | `tool-relatedness.html`          | `ancestry/relate`                                                                                                                       | On server |
-| `tool-repair-ftdna.html`         | `reads/repair`, `repair/ftdna-vcf`                                                                                                      | On server |
+| `tool-repair-ftdna.html`         | `reads/repair`, `vcf/repair`                                                                                                            | On server |
 | `tool-report.html`               | `report`                                                                                                                                | On server |
 | `tool-research-acmg.html`        | `health/acmg`                                                                                                                           | On server |
 | `tool-sample-facts.html`         | `sample/show`, `sample/set`, `sample/unset`                                                                                             | On server |

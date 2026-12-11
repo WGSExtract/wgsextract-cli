@@ -197,6 +197,7 @@ def test_rename_table_targets_exist_and_sources_are_retired(
         ["fastq", "split", "--help"],
         ["extract", "bam-subset", "--help"],
         ["repair", "ftdna-bam", "--help"],
+        ["repair", "ftdna-vcf", "--help"],
         ["fastq", "archive", "--help"],
         ["fastq", "restore", "--help"],
     ],
@@ -1373,3 +1374,20 @@ def test_retired_name_scan_catches_operation_in_task_route(
     git_bytes("init", "-q", cwd=tmp_path)
     git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
     assert _find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]
+
+
+def test_consolidated_ftdna_vcf_repair_migrates_saved_job_params(
+    tmp_path: Path,
+) -> None:
+    job = tmp_path / "job-repair.json"
+    job.write_text(
+        json.dumps(_job_doc("job-repair", "repair/ftdna-vcf", "repair ftdna-vcf")),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "vcf/repair"
+    assert saved["params"] == {"input": "/tmp/sample.cram", "source": "ftdna"}
+    assert saved["result"]["command"] == "vcf repair"
+    assert migrate_paths([job]).rewritten == 0

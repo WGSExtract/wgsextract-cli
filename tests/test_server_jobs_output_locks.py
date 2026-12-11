@@ -161,8 +161,9 @@ def test_a_repair_writing_its_output_into_a_busy_folder_waits(
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
             "POST",
-            "/ops/repair/ftdna-vcf",
+            "/ops/vcf/repair",
             {
+                "source": "ftdna",
                 "input": str(FAKE_DIR / "fake.vcf.gz"),
                 "output": str(work / "r.vcf"),
                 "outdir": str(other),

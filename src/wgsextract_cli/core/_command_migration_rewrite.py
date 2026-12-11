@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -98,6 +99,33 @@ def _rewrite_name_field(
     return False
 
 
+def _renamed_arguments(command: str) -> Mapping[str, str]:
+    from .command_migration import RENAMED_COMMAND_ARGUMENTS
+
+    return RENAMED_COMMAND_ARGUMENTS.get(command, {})
+
+
+def _renamed_argv(old: str, new: str) -> list[str]:
+    return [
+        *new.split(),
+        *(
+            arg
+            for key, value in _renamed_arguments(old).items()
+            for arg in ("--" + key.replace("_", "-"), value)
+        ),
+    ]
+
+
+def _rewrite_op(mapping: dict[str, Any], renamed_ops: Mapping[str, str]) -> bool:
+    old = mapping.get("op")
+    if not isinstance(old, str) or not _rewrite_name_field(mapping, renamed_ops, "op"):
+        return False
+    if added := _renamed_arguments(old.replace("/", " ")):
+        current = mapping.get("params")
+        mapping["params"] = {**(current if isinstance(current, dict) else {}), **added}
+    return True
+
+
 def _rewrite_command_prefix(
     value: str, renamed_commands: Mapping[str, str]
 ) -> str | None:
@@ -107,7 +135,7 @@ def _rewrite_command_prefix(
         renamed_commands.items(), key=lambda item: len(item[0]), reverse=True
     ):
         if body == old or (body.startswith(old) and body[len(old)].isspace()):
-            return f"{prefix}{new}{body[len(old) :]}"
+            return f"{prefix}{shlex.join(_renamed_argv(old, new))}{body[len(old) :]}"
     return None
 
 
@@ -189,7 +217,7 @@ def _rewrite_step_argv(
     for old in sorted(renamed_commands, key=len, reverse=True):
         words = old.split()
         if argv[: len(words)] == words:
-            return [*renamed_commands[old].split(), *argv[len(words) :]]
+            return [*_renamed_argv(old, renamed_commands[old]), *argv[len(words) :]]
     return None
 
 
@@ -291,7 +319,7 @@ def _rewrite_document(
     if schema == _STEPS_SCHEMA:
         return _rewrite_step_journal(document, renamed_commands)
     if schema == _JOB_SCHEMA:
-        changed = _rewrite_name_field(document, renamed_ops, "op")
+        changed = _rewrite_op(document, renamed_ops)
         if changed:
             document.pop("invocation", None)
         error = document.get("error")
@@ -299,7 +327,7 @@ def _rewrite_document(
             changed |= _rewrite_name_field(error, renamed_ops, "repair_op")
             repair = error.get("repair")
             if isinstance(repair, dict):
-                changed |= _rewrite_name_field(repair, renamed_ops, "op")
+                changed |= _rewrite_op(repair, renamed_ops)
         result = document.get("result")
         if isinstance(result, dict) and _rewrite_result_dict(result, renamed_commands):
             changed = True

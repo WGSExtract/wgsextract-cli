@@ -435,7 +435,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.repair-familytreedna-files");
     },
-    ops: ["reads/repair", "repair/ftdna-vcf"],
+    ops: ["reads/repair", "vcf/repair"],
     group: "Files",
     keywords: "ftdna gatk filter",
   },

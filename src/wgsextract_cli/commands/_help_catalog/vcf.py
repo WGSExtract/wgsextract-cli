@@ -107,8 +107,10 @@ ENTRIES: dict[str, CommandHelp] = {
         "--father father.vcf.gz --mode denovo",
     ),
     "vcf repair": _h(
-        "<input stem>_prepared.vcf.gz (+ .tbi, or .csi for contigs over 512 Mb).",
+        "<input stem>_prepared.vcf.gz (+ .tbi or .csi); with --source ftdna, "
+        "<input stem>_repaired.vcf.",
         f"wgsextract vcf repair {_VCF_IN}",
         f"wgsextract vcf repair {_VCF_IN} --ref hs38.fa --normalize",
+        "wgsextract vcf repair --source ftdna --input ftdna.vcf",
     ),
 }

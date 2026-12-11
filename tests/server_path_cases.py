@@ -195,7 +195,7 @@ _CALLER_PATHS = [
 
 _REPAIR_PATHS = [
     (op, item)
-    for op in ("reads/repair", "repair/ftdna-vcf")
+    for op in ("reads/repair", "vcf/repair")
     for item in find(op).fields()
     if item.spec.path or item.spec.may_name_file
 ]

@@ -16,7 +16,7 @@ CLI_HELP = {
     "cmd_phase": "Phase heterozygous calls with sequencing reads. Uses WhatsHap, or LongPhase for Nanopore and PacBio, and can tag reads by haplotype. Optional; Linux and macOS, install with `pixi install -e phasing`.",
     "cmd_annotate": "Add external metadata (like population frequencies or disease risk) to your VCF file.",
     "cmd_filter": "Filter your results. Use this to focus on specific genes of interest or to remove low-quality 'noisy' variant calls.",
-    "cmd_vcf-prepare": "Repair and index a sequencing-service VCF. Fixes BGZF compression, sorting, contig names and headers; optionally splits multiallelics and left-aligns indels. Reports every change.",
+    "cmd_vcf-prepare": "Repair and index a sequencing-service VCF. Fixes BGZF compression, sorting, contig names and headers; optionally splits multiallelics and left-aligns indels. Use --source ftdna to fix legacy Family Tree DNA FILTER IDs instead. Reports every change.",
     "cmd_vcf-to-fasta": "Apply variants to a reference FASTA to build a consensus. Uses IUPAC codes for heterozygous SNVs by default and N where a gVCF has no call.",
     "cmd_trio": "Find de novo and inherited variants in a trio.",
     "cmd_vcf": "Variant calling (bcftools, freebayes, GATK, DeepVariant, Clair3, Delly, pbsv, Sniffles), annotation, filtering, and trio analysis.",

@@ -80,7 +80,7 @@ CERTIFICATION = {
     "vcf repair": tested(
         _REVIEWED,
         "test_vcf_prepare.py",
-        "Normalization and preparation checked on fixture VCFs.",
+        "Normalization, indexing and legacy FTDNA FILTER repair checked on fixture VCFs.",
     ),
     "vcf compare": validated(
         _REVIEWED,
@@ -232,7 +232,7 @@ cmd_gvcf_to_vcf = command_handler(
     "wgsextract_cli.commands.vcf.index_files", "cmd_gvcf_to_vcf"
 )
 cmd_merge = command_handler("wgsextract_cli.commands.vcf.merge", "cmd_vcf_merge")
-cmd_prepare = command_handler("wgsextract_cli.commands.vcf.repair", "cmd_prepare")
+cmd_repair = command_handler("wgsextract_cli.commands.vcf.repair", "cmd_repair")
 cmd_snp = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_snp")
 cmd_table = command_handler("wgsextract_cli.commands.vcf.export", "cmd_table")
 cmd_trio = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_trio")
@@ -274,7 +274,7 @@ def register(
         base_parser,
         CLI_HELP["cmd_vcf-prepare"],
         VcfRepairParams,
-        cmd_prepare,
+        cmd_repair,
     )
     add_vcf_command(
         vcf_subs, base_parser, CLI_HELP["cmd_trio"], VcfTrioParams, cmd_trio

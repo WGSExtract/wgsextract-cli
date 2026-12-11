@@ -431,7 +431,7 @@ def _run_heavy_vcf_analysis_and_repair_steps(
             job,
             name="FTDNA VCF text repair",
             slug="18c-repair-ftdna-vcf",
-            command_args=["repair", "ftdna-vcf"],
+            command_args=["vcf", "repair", "--source", "ftdna"],
             input_file=repair_vcf_input,
             output_file=repair_vcf_output,
             output_dir=repair_dir,

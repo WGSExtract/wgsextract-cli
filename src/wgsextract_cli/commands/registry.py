@@ -50,7 +50,6 @@ COMMAND_MODULES = tuple(
         "annotate",
         "vcf",
         "cohort",
-        "repair",
         "qc",
         "ref",
         "reads",
@@ -166,7 +165,6 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
         "Inspect, compare and phase diploid FASTA (.dfna) files.",
     ),
     CommandTier("cohort", ADVANCED, "Summarize variants across a local cohort."),
-    CommandTier("repair", ADVANCED, "Fix FTDNA VCF formatting problems."),
     CommandTier(
         "analyze", ADVANCED, "Run several analyses in one go, for one or many genomes."
     ),

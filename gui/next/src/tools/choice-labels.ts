@@ -55,6 +55,8 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   hs38DH: "next.data.choice.hs38dh",
 
   // File & table formats
+  generic: "next.data.recipe.vcf-standard-repair",
+  ftdna: "next.data.recipe.vcf-ftdna-repair",
   bam: "next.data.recipe.bam",
   BAM: "next.data.recipe.bam",
   cram: "next.data.recipe.cram",

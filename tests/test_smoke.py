@@ -97,7 +97,7 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ),
     ("lineage y-str", ["lineage", "y-str", "--input", "{bam}"]),
     ("reads repair", ["reads", "repair", "--input", "{bam}"]),
-    ("repair ftdna-vcf", ["repair", "ftdna-vcf", "--input", "{vcf}"]),
+    ("vcf repair", ["vcf", "repair", "--source", "ftdna", "--input", "{vcf}"]),
     ("qc fastp", ["qc", "fastp", "--r1", "{fastq}", "--r2", "{fastq}"]),
     ("qc fastqc", ["qc", "fastqc", "--input", "{bam}"]),
     ("qc vcf", ["qc", "vcf", "--input", "{vcf}"]),

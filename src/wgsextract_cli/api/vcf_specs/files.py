@@ -555,19 +555,25 @@ class VcfRepairParams(_VcfFileParams):
     reference) into ``<stem>_prepared.vcf.gz`` with its index; never changes
     the input. With ``ref``, contigs take the reference's names, order and
     lengths and REFs are checked; ``normalize`` also splits multiallelic
-    records and left-aligns indels. Each repair is a structured warning."""
+    records and left-aligns indels. Each repair is a structured warning. With
+    ``source="ftdna"``, instead write a plain ``<stem>_repaired.vcf`` with
+    valid FILTER IDs. Failed calls never become PASS; original expressions
+    are kept in INFO/FTDNA_FILTER."""
 
     COMMAND = "vcf repair"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
+    source: str = param(
+        "generic",
+        help="generic: repair and index a VCF; ftdna: fix legacy Family Tree DNA FILTER IDs.",
+        choices=("generic", "ftdna"),
+    )
     ref: Path | None = ref_param()
     threads: int | None = threads_param()
     output: Path | None = param(
         None,
-        help="Prepared VCF to write, ending in .vcf.gz (default: "
-        "<outdir>/<input>_prepared.vcf.gz).",
-        doc="Prepared VCF to write, ending in .vcf.gz (default: "
-        "<outdir>/<input stem>_prepared.vcf.gz); never the input itself.",
+        help="Output VCF path; .vcf.gz for generic repair, .vcf for FTDNA.",
+        doc="Output VCF path, never the input itself; .vcf.gz for generic repair, .vcf for FTDNA.",
         path="file",
     )
     normalize: bool = param(
@@ -576,6 +582,11 @@ class VcfRepairParams(_VcfFileParams):
         "--ref (bcftools norm -m -any); originals are kept in INFO.",
         action="store_true",
     )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.source == "ftdna" and self.normalize:
+            raise UsageError("--normalize requires --source generic.")
 
     def write_folders(self) -> Iterator[Path]:
         if self.output is not None:

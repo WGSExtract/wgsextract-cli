@@ -544,7 +544,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     .sections.find((section) => section.id === "vcf-management")
     .actions.find((action) => action.id === "vcf-repair-ftdna");
   assert.equal(repairVcfAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
-  assert.deepEqual(repairVcfAction.command.arguments, ["repair", "ftdna-vcf", "--input", "{{vcf_path}}"]);
+  assert.deepEqual(repairVcfAction.command.arguments, ["vcf", "repair", "--source", "ftdna", "--input", "{{vcf_path}}"]);
   assert.deepEqual(repairVcfAction.command.optionalArguments[0], ["--outdir", "{{out_dir}}"]);
 
   const vcfInfo = bundle.manifest.pages

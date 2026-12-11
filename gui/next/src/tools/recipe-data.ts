@@ -744,10 +744,16 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.repair-ftdna-bam.lesson",
     "output"
   ),
-  "repair/ftdna-vcf": recipe(
+  "vcf/repair": recipe(
     "next.data.run.repair-ftdna-vcf.action",
     "next.data.run.repair-ftdna-vcf.output",
     "next.data.run.repair-ftdna-vcf.lesson",
+    segments(
+      "source",
+      "next.ui.tools.toolForm.source",
+      [choice("generic", "next.data.recipe.vcf-standard-repair"), choice("ftdna", "next.data.recipe.vcf-ftdna-repair")],
+      "next.data.run.repair-ftdna-vcf.lesson"
+    ),
     "output"
   ),
   "sample/show": recipe(

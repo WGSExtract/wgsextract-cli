@@ -85,7 +85,7 @@ DIRECTORY_INPUTS = [
     ["--input", "{dir}", "lineage", "y"],
     ["--input", "{dir}", "lineage", "y-str"],
     ["--input", "{dir}", "reads", "repair"],
-    ["--input", "{dir}", "repair", "ftdna-vcf"],
+    ["--input", "{dir}", "vcf", "repair", "--source", "ftdna"],
     ["qc", "fastp", "--r1", "{dir}"],
     ["qc", "fastqc", "--fastq", "{dir}"],
     ["pet-align", "--r1", "{dir}", "--species", "dog", "--ref", "{dir}"],
@@ -112,7 +112,7 @@ def test_help_exits_zero() -> None:
 
 
 @pytest.mark.parametrize(
-    "argv", [["reads", "repair"], ["repair", "ftdna-vcf"]], ids=" ".join
+    "argv", [["reads", "repair"], ["vcf", "repair", "--source", "ftdna"]], ids=" ".join
 )
 def test_repair_accepts_empty_stdin(argv: list[str]) -> None:
     rc, stdout, stderr = run_cli(argv, stdin_str="", timeout=TIMEOUT)

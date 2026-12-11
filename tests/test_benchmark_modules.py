@@ -732,7 +732,7 @@ def test_pipe_step_runs_real_ftdna_vcf_repair_on_benchmark_fixture(tmp_path):
         BenchmarkJob(),
         "Repair",
         "18c",
-        ["repair", "ftdna-vcf"],
+        ["vcf", "repair", "--source", "ftdna"],
         vcf,
         out,
         tmp_path,

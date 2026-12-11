@@ -858,7 +858,16 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
         "1\t300\t.\tG\tA\t50\tq10\t.\n", encoding="utf-8"
     )  # fmt: skip
     rc, stdout, stderr = run_cli_in_process(
-        ["repair", "ftdna-vcf", "--input", str(vcf), "--outdir", str(tmp_path / "o")]
+        [
+            "vcf",
+            "repair",
+            "--source",
+            "ftdna",
+            "--input",
+            str(vcf),
+            "--outdir",
+            str(tmp_path / "o"),
+        ]
         + ["--json"]
     )
     assert rc == 0, stderr
@@ -870,7 +879,7 @@ def test_cli_repair_vcf_counts_only_changed_records(tmp_path):
 
 
 def test_cli_repair_pipe_mode_refuses_json():
-    rc, stdout, _ = run_cli_in_process(["repair", "ftdna-vcf", "--json"])
+    rc, stdout, _ = run_cli_in_process(["vcf", "repair", "--source", "ftdna", "--json"])
     document = json.loads(stdout)
     assert_valid(document)
     assert rc == document["exit_code"] == 2 and document["error"]["kind"] == "usage"

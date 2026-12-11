@@ -158,6 +158,7 @@ export function listValue(field: Field, value?: Draft) {
 export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
   if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  if (op === "vcf/repair" && slug === "repair-ftdna") return { source: "ftdna" };
   return {};
 }
 
