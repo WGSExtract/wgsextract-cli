@@ -1,0 +1,115 @@
+{
+  "docs/aadr.md": {
+    "generic-kit": 1
+  },
+  "docs/ancestry-painting-v2-options.md": {
+    "generic-kit": 4
+  },
+  "docs/ancestry.md": {
+    "generic-kit": 5,
+    "reference-build-conflation": 2
+  },
+  "docs/contamination.md": {
+    "reference-build-conflation": 1
+  },
+  "docs/genotype-qc.md": {
+    "generic-kit": 2
+  },
+  "docs/interop.md": {
+    "generic-kit": 5
+  },
+  "docs/lineage.md": {
+    "generic-kit": 1,
+    "reference-build-conflation": 2
+  },
+  "docs/microarray-benchmarks.md": {
+    "generic-kit": 11
+  },
+  "docs/microarray.md": {
+    "generic-kit": 5
+  },
+  "docs/migrating-from-v4.md": {
+    "generic-kit": 2
+  },
+  "docs/mygenomes.md": {
+    "generic-kit": 1
+  },
+  "docs/parquet.md": {
+    "generic-kit": 2
+  },
+  "docs/relate.md": {
+    "generic-kit": 2,
+    "reference-build-conflation": 1
+  },
+  "docs/result-manifest.md": {
+    "generic-kit": 1
+  },
+  "docs/server.md": {
+    "generic-kit": 2
+  },
+  "docs/variants.md": {
+    "reference-build-conflation": 1
+  },
+  "gui/docs/reference-genomes.md": {
+    "reference-build-conflation": 2
+  },
+  "gui/examples/WGSExtract/strings/strings.en.toml": {
+    "app-plumbing-raw-enum": 2,
+    "app-plumbing-terms": 29,
+    "generic-kit": 1,
+    "reference-build-conflation": 3
+  },
+  "gui/resources/BuiltinStrings/strings.en.toml": {
+    "app-plumbing-terms": 23,
+    "dna-test-files": 1,
+    "generic-kit": 7,
+    "reference-build-conflation": 2
+  },
+  "site_src/install.md": {
+    "reference-build-conflation": 2
+  },
+  "site_src/reference.md": {
+    "ai-marketing-adjectives": 1
+  },
+  "site_src/wgs-guide.md": {
+    "ai-marketing-adjectives": 2,
+    "generic-kit": 2,
+    "reference-build-conflation": 3
+  },
+  "site_src/workflows.md": {
+    "generic-kit": 3
+  },
+  "src/wgsextract_cli/api/_specs/ancestry.py": {
+    "ancestry-proportion": 1
+  },
+  "src/wgsextract_cli/api/_specs/health/_typing_specs.py": {
+    "reference-build-conflation": 1
+  },
+  "src/wgsextract_cli/api/_specs/microarray.py": {
+    "generic-kit": 3
+  },
+  "src/wgsextract_cli/api/_specs/qc.py": {
+    "reference-build-conflation": 2
+  },
+  "src/wgsextract_cli/api/ancestry.py": {
+    "ancestry-proportion": 2
+  },
+  "src/wgsextract_cli/api/microarray.py": {
+    "generic-kit": 1
+  },
+  "src/wgsextract_cli/cli/registration/info.py": {
+    "generic-kit": 1
+  },
+  "src/wgsextract_cli/commands/_help_catalog/ancestry.py": {
+    "ancestry-proportion": 1
+  },
+  "src/wgsextract_cli/commands/_help_topics.py": {
+    "reference-build-conflation": 2
+  },
+  "src/wgsextract_cli/commands/_messages/ancestry.py": {
+    "ancestry-proportion": 2
+  },
+  "src/wgsextract_cli/core/command_messages/microarray.py": {
+    "generic-kit": 1
+  }
+}

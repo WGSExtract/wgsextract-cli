@@ -266,10 +266,11 @@ jobs:
             echo '::warning::Linux selector verification unavailable; the current selection remains in force when the gate cannot validate its inputs.'
             exit 1
           fi
-      - name: Check CLI environment settings and tracked machine paths
+      - name: Check CLI environment settings, machine paths and terminology
         run: |
           python3 scripts/check_env_settings.py
           python3 scripts/check_machine_paths.py
+          python3 scripts/check_terminology.py
       - name: Compare output contracts with the base's pinned baselines
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
