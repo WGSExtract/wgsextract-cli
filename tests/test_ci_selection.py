@@ -284,7 +284,13 @@ def test_914_workflow_only_selects_ci_tests_and_only_changed_os_smoke() -> None:
     paths = [".github/workflows/macos_ci.yml"]
     selection = select_tests(paths)
     # The retired-command scan reads workflow files, so workflow edits run it too.
-    assert selection == sorted({*ci_policy_tests(), "tests/test_command_renames.py"})
+    assert selection == sorted(
+        {
+            *ci_policy_tests(),
+            "tests/test_command_renames.py",
+            *repository_guard_targets(paths),
+        }
+    )
     matrix = os_selection(paths, selection, cli=False)
     assert matrix["macos"]
     assert not any(matrix[os] for os in ("ubuntu", "windows", "arm64"))
