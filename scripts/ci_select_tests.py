@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.ci_scan_cache import digest, shared_entries
+from scripts.ci_selector_argv import first_token, main_commands
 from scripts.ci_test_dependencies import (
     EXPLICIT_TEST_INPUTS,
     GENERATED_DOCS,
@@ -56,11 +57,48 @@ OS_WORKFLOWS = {
 # scan doesn't mistake these comparisons for application dependencies.
 APP_PACKAGE = "wgsextract_cli"
 APP_PREFIX = APP_PACKAGE + "."
+API_PACKAGE = APP_PREFIX + "api"
+API_PUBLIC = API_PACKAGE + "._public"
+API_EXPORT_PREFIX = API_PACKAGE + "._exports."
 CLI_MAIN = APP_PREFIX + "main"
+CLI_ENTRY = APP_PREFIX + "__main__"
 CLI_PARSER = APP_PREFIX + "cli.parser"
+CLI_HELP = APP_PREFIX + "cli.help"
+INFO_ROUTING = APP_PREFIX + "cli.info_routing"
+# These consumers construct or inspect parsers but do not execute their callbacks.
+PARSER_METADATA_READERS = frozenset(
+    {
+        CLI_MAIN,
+        CLI_HELP,
+        APP_PREFIX + "cli.help_index",
+        APP_PREFIX + "commands.ref.needs",
+    }
+)
 LAZY_LOADER = APP_PREFIX + "cli._lazy"
 COMMAND_REGISTRY = APP_PREFIX + "commands.registry"
 REGISTRATION_PREFIX = APP_PREFIX + "cli.registration."
+REGISTRY_METADATA_READERS = frozenset(
+    {
+        CLI_PARSER,
+        APP_PREFIX + "commands._certification",
+        APP_PREFIX + "commands._command_needs",
+    }
+)
+REGISTRY_METADATA_NAMES = frozenset(
+    {
+        "ADVANCED",
+        "ADVANCED_SUBCOMMANDS",
+        "COMMAND_TIERS",
+        "CORE",
+        "DEPRECATED",
+        "JOURNEYS",
+        "SETUP",
+        "TIERS",
+        "Deprecation",
+        "Journey",
+        "command_tier",
+    }
+)
 HELP_INDEX = APP_PREFIX + "cli.help_index"
 PACKAGE_SMOKE_FILES = frozenset(
     {
@@ -121,11 +159,82 @@ def _call_argument(call: ast.Call, index: int, keyword: str) -> ast.AST | None:
 # (kind, value) operations replayed against a checkout's module set, and the
 # string constants that ci_moves checks for renamed modules. Kinds: "statement"
 # (import statements), "import" (literal dynamic imports), "reference" (patch
-# targets and similar), "registry" (all-or-nothing registration targets) and
-# "unsafe" (an import the scan cannot resolve).
+# targets and similar), facade exports, command metadata and execution edges,
+# and "unsafe" (an import the scan cannot resolve).
 FileScan = dict[str, list[Any]]
 # Scans depend on this file and on the Python version's ast.
-_SCANNER = Path(__file__).read_bytes() + sys.version.encode()
+_SCANNER = (
+    Path(__file__).read_bytes()
+    + Path(__file__).with_name("ci_selector_argv.py").read_bytes()
+    + sys.version.encode()
+)
+
+
+def _api_uses(
+    binding: str,
+    nodes: list[ast.AST],
+    parents: dict[ast.AST, ast.AST],
+    *,
+    dotted: bool,
+    allow_unused: bool = False,
+) -> set[str]:
+    """Follow direct facade attributes; an escaped facade needs all exports."""
+    uses = set()
+    for node in nodes:
+        if not (
+            isinstance(node, ast.Name)
+            and node.id == binding
+            and isinstance(node.ctx, ast.Load)
+        ):
+            continue
+        use = parents.get(node)
+        if dotted:
+            if isinstance(use, ast.Attribute) and use.attr != "api":
+                if use.attr.startswith("__"):
+                    return {"*"}
+                continue
+            use = parents.get(use) if isinstance(use, ast.Attribute) else None
+        if not isinstance(use, ast.Attribute) or not isinstance(use.ctx, ast.Load):
+            return {"*"}
+        uses.add(use.attr)
+    return uses if uses or allow_unused else {"*"}
+
+
+def _exported_imports(tree: ast.Module) -> tuple[str, ...] | None:
+    """Read an export group's import-only namespace, or decline to narrow it."""
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if not isinstance(node, ast.ImportFrom) or any(
+            alias.name == "*" for alias in node.names
+        ):
+            return None
+        names.extend(alias.asname or alias.name for alias in node.names)
+    if "__all__" in names:
+        return None
+    return tuple(name for name in names if not name.startswith("_"))
+
+
+def _lazy_api_initializer(tree: ast.Module) -> bool:
+    # If the initializer grows execution outside these hooks, model its imports
+    # normally rather than assuming it cannot activate the facade at import time.
+    return all(
+        isinstance(node, (ast.Import, ast.ImportFrom))
+        or isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Constant)
+        or isinstance(node, ast.If)
+        and isinstance(node.test, ast.Name)
+        and node.test.id == "TYPE_CHECKING"
+        and not node.orelse
+        and all(isinstance(item, ast.ImportFrom) for item in node.body)
+        or isinstance(node, ast.FunctionDef)
+        and node.name in {"__getattr__", "__dir__"}
+        and not node.decorator_list
+        and not node.args.defaults
+        and not node.args.kw_defaults
+        for node in tree.body
+    )
 
 
 def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
@@ -141,6 +250,24 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
     builtin_names = {"__import__"}
     dynamic_names: set[str] = set()
     lazy_names = {"command_handler"}
+    lazy_api = name == API_PACKAGE and _lazy_api_initializer(tree)
+    if (
+        name.startswith(API_EXPORT_PREFIX)
+        and (names := _exported_imports(tree)) is not None
+    ):
+        add("api-exports", names)
+    if name == API_PUBLIC:
+        for statement in tree.body:
+            if isinstance(statement, ast.ImportFrom):
+                for alias in statement.names:
+                    if alias.name != "*":
+                        add("api-definition", alias.asname or alias.name)
+            elif isinstance(statement, ast.Assign) and isinstance(
+                statement.value, ast.Name
+            ):
+                for target_node in statement.targets:
+                    if isinstance(target_node, ast.Name):
+                        add("api-definition", target_node.id)
     for node in nodes:
         if isinstance(node, ast.ImportFrom) and node.module == "importlib":
             dynamic_names.update(
@@ -164,6 +291,29 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 add("statement", alias.name)
+                if alias.name == CLI_MAIN:
+                    for command in main_commands(
+                        alias.asname or APP_PACKAGE,
+                        ("main",) if alias.asname else ("main", "main"),
+                        nodes,
+                        parents,
+                    ):
+                        add("cli", command)
+                elif alias.name in {CLI_ENTRY, CLI_PARSER, COMMAND_REGISTRY}:
+                    add("cli")
+                if alias.name == API_PUBLIC:
+                    add("api-symbol", "*")
+                elif alias.name == API_PACKAGE or (
+                    alias.asname is None and alias.name.startswith(API_PACKAGE + ".")
+                ):
+                    for symbol in _api_uses(
+                        alias.asname or APP_PACKAGE,
+                        nodes,
+                        parents,
+                        dotted=alias.asname is None,
+                        allow_unused=alias.name != API_PACKAGE,
+                    ):
+                        add("api-symbol", symbol)
         elif isinstance(node, ast.ImportFrom):
             prefix = node.module or ""
             if node.level:
@@ -171,25 +321,77 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                 prefix = ".".join(parts[: len(parts) - node.level + 1])
                 if node.module:
                     prefix += "." + node.module
+            if (
+                lazy_api
+                and prefix == API_PUBLIC
+                and isinstance(guard := parents.get(node), ast.If)
+                and isinstance(guard.test, ast.Name)
+                and guard.test.id == "TYPE_CHECKING"
+                and node in guard.body
+            ):
+                continue
+            if (
+                name == API_PUBLIC
+                and len(node.names) == 1
+                and node.names[0].name == "*"
+                and prefix.startswith(API_EXPORT_PREFIX)
+                and parents.get(node) is tree
+            ):
+                add("api-forward", prefix)
+                continue
             add("statement", prefix)
             for alias in node.names:
-                add("statement", f"{prefix}.{alias.name}")
+                target = f"{prefix}.{alias.name}"
+                add("statement", target)
+                binding = alias.asname or alias.name
+                if target in {CLI_MAIN, CLI_MAIN + ".main"}:
+                    for command in main_commands(
+                        binding, ("main",) if target == CLI_MAIN else (), nodes, parents
+                    ):
+                        add("cli", command)
+                elif (
+                    prefix == CLI_MAIN
+                    or target == CLI_ENTRY
+                    or (target == CLI_PARSER or prefix == CLI_PARSER)
+                    and name not in PARSER_METADATA_READERS
+                    and target != CLI_PARSER + ".config_path_from_argv"
+                    or (target == COMMAND_REGISTRY or prefix == COMMAND_REGISTRY)
+                    and name not in REGISTRY_METADATA_READERS
+                    and alias.name not in REGISTRY_METADATA_NAMES
+                ):
+                    add("cli")
+                if target == API_PACKAGE:
+                    for symbol in _api_uses(
+                        alias.asname or alias.name, nodes, parents, dotted=False
+                    ):
+                        add("api-symbol", symbol)
+                elif target == API_PUBLIC or prefix == API_PUBLIC:
+                    add("api-symbol", "*")
+                elif prefix == API_PACKAGE and not name.startswith(API_EXPORT_PREFIX):
+                    add("api-symbol", alias.name)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             strings.add(node.value)
             # Patch targets and subprocess -m are useful, but not proof of an import.
-            if node.value.startswith(APP_PREFIX):
-                add("reference", node.value)
+            parent = parents.get(node)
             if (
-                name.startswith("tests.")
-                and node.value
-                in {
-                    "wgsextract",
-                    "wgsextract-cli",
-                    "wgsextract_cli",
-                }
-                and isinstance(parents.get(node), (ast.List, ast.Tuple))
+                node.value in {"wgsextract", "wgsextract-cli", APP_PACKAGE, CLI_MAIN}
+                and isinstance(parent, (ast.List, ast.Tuple))
+                and (name.startswith("tests.") or node.value == CLI_MAIN)
             ):
-                add("reference", CLI_MAIN)
+                index = parent.elts.index(node)
+                if index == 0 or first_token(parent, index - 1) == "-m":
+                    add("cli-reference", first_token(parent, index + 1))
+                    continue
+                if node.value != CLI_MAIN:
+                    add("cli-reference")
+            call = parents.get(parent) if isinstance(parent, ast.keyword) else parent
+            if node.value.startswith(APP_PREFIX) and not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id in lazy_names
+                and _call_argument(call, 0, "module") is node
+            ):
+                add("reference", node.value)
         elif isinstance(node, ast.Call):
             func = node.func
             builtin = (isinstance(func, ast.Name) and func.id in builtin_names) or (
@@ -228,23 +430,49 @@ def scan_module(name: str, is_package: bool, tree: ast.Module) -> FileScan:
                     except ImportError:
                         add("unsafe")
                         continue
-                add("import", target)
+                if (
+                    lazy_api
+                    and target == API_PUBLIC
+                    and any(
+                        isinstance(hook, ast.FunctionDef)
+                        and hook.name in {"__getattr__", "__dir__"}
+                        and parents.get(hook) is tree
+                        and node in ast.walk(hook)
+                        for hook in tree.body
+                    )
+                ):
+                    continue
+                add("handler" if lazy else "import", target)
+                if target in {CLI_MAIN, CLI_ENTRY, CLI_PARSER, COMMAND_REGISTRY}:
+                    add("cli")
+                if target in {API_PACKAGE, API_PUBLIC}:
+                    add("api-symbol", "*")
                 if (
                     builtin
-                    and (names := _call_argument(node, 3, "fromlist")) is not None
+                    and (fromlist := _call_argument(node, 3, "fromlist")) is not None
                 ):
-                    if isinstance(names, ast.Constant) and names.value is None:
+                    if isinstance(fromlist, ast.Constant) and fromlist.value is None:
                         continue
-                    if not isinstance(names, (ast.List, ast.Tuple)):
+                    if not isinstance(fromlist, (ast.List, ast.Tuple)):
                         add("unsafe")
                         continue
-                    for item in names.elts:
+                    for item in fromlist.elts:
                         if (
                             isinstance(item, ast.Constant)
                             and isinstance(item.value, str)
                             and item.value != "*"
                         ):
-                            add("import", f"{target}.{item.value}")
+                            member = f"{target}.{item.value}"
+                            add("import", member)
+                            if member in {API_PACKAGE, API_PUBLIC}:
+                                add("api-symbol", "*")
+                            if member in {
+                                CLI_MAIN,
+                                CLI_ENTRY,
+                                CLI_PARSER,
+                                COMMAND_REGISTRY,
+                            }:
+                                add("cli")
                         else:
                             add("unsafe")
             elif name == LAZY_LOADER:
@@ -281,18 +509,32 @@ def registry_targets(
         and isinstance(argument.values[0], ast.Constant)
         and argument.values[0].value == REGISTRATION_PREFIX
         and isinstance(argument.values[1], ast.FormattedValue)
+        and argument.values[1].conversion == -1
+        and argument.values[1].format_spec is None
         and isinstance(argument.values[1].value, ast.Attribute)
         and ast.unparse(argument.values[1].value) == "self.module"
     ):
         return None
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.GeneratorExp):
+    for assignment in tree.body:
+        if not (
+            isinstance(assignment, ast.Assign)
+            and len(assignment.targets) == 1
+            and isinstance(assignment.targets[0], ast.Name)
+            and assignment.targets[0].id == "COMMAND_MODULES"
+            and isinstance(constructor := assignment.value, ast.Call)
+            and isinstance(constructor.func, ast.Name)
+            and constructor.func.id == "tuple"
+            and len(constructor.args) == 1
+            and not constructor.keywords
+            and isinstance(node := constructor.args[0], ast.GeneratorExp)
+        ):
             continue
         if not (
             isinstance(node.elt, ast.Call)
             and isinstance(node.elt.func, ast.Name)
             and node.elt.func.id == "CommandRegistration"
             and node.elt.args
+            and not node.elt.keywords
             and isinstance(node.elt.args[0], ast.Name)
             and len(node.generators) == 1
         ):
@@ -305,11 +547,44 @@ def registry_targets(
             or not isinstance(generator.iter, (ast.Tuple, ast.List))
         ):
             return None
-        targets = []
+        # The registry's second constructor argument maps public spellings
+        # (e.g. pet-align) to registrar modules. Reject other constructions.
+        names: dict[str, str] = {}
+        if len(node.elt.args) == 2:
+            public = node.elt.args[1]
+            if not (
+                isinstance(public, ast.Call)
+                and isinstance(public.func, ast.Attribute)
+                and public.func.attr == "get"
+                and isinstance(public.func.value, ast.Dict)
+                and len(public.args) == 2
+                and not public.keywords
+                and all(
+                    isinstance(arg, ast.Name) and arg.id == generator.target.id
+                    for arg in public.args
+                )
+            ):
+                return None
+            for private, alias in zip(
+                public.func.value.keys, public.func.value.values, strict=True
+            ):
+                if not (
+                    isinstance(private, ast.Constant)
+                    and isinstance(private.value, str)
+                    and isinstance(alias, ast.Constant)
+                    and isinstance(alias.value, str)
+                ):
+                    return None
+                names[private.value] = alias.value
+        elif len(node.elt.args) != 1:
+            return None
+        targets: list[str] = []
         for item in generator.iter.elts:
             if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
                 return None
-            targets.append(REGISTRATION_PREFIX + item.value)
+            targets.extend(
+                (names.get(item.value, item.value), REGISTRATION_PREFIX + item.value)
+            )
         return tuple(targets)
     return None
 
@@ -369,14 +644,51 @@ class ImportGraph:
         self.scans: dict[str, FileScan | None] = {}
         if parse is None:
             self.scans = _scan_files(self.files)
-        for name, file in self.files.items():
-            try:
-                if parse is not None:
+        if parse is not None:
+            for name, file in self.files.items():
+                try:
                     self.scans[name] = scan_module(
                         name, file.name == "__init__.py", parse(file)
                     )
-            except (SyntaxError, ValueError, OSError):
-                self.scans[name] = None
+                except (SyntaxError, ValueError, OSError):
+                    self.scans[name] = None
+        self.api_groups: set[str] = set()
+        self.api_symbols: dict[str, set[str]] = {}
+        self.api_unresolved = False
+        public = self.scans.get(API_PUBLIC)
+        for kind, group in public["ops"] if public else ():
+            if kind == "api-definition":
+                self.api_symbols.setdefault(group, set())
+            if kind != "api-forward":
+                continue
+            self.api_groups.add(group)
+            exports = self.scans.get(group)
+            if not exports or not any(
+                kind == "api-exports" for kind, _ in exports["ops"]
+            ):
+                self.api_unresolved = True
+                continue
+            for kind, names in exports["ops"]:
+                if kind == "api-exports":
+                    for symbol in names:
+                        self.api_symbols.setdefault(symbol, set()).add(group)
+        self.registrations: dict[str, set[str]] = {}
+        registry = self.scans.get(COMMAND_REGISTRY)
+        for kind, entries in registry["ops"] if registry else ():
+            if kind == "registry":
+                for command, registrar in zip(entries[::2], entries[1::2], strict=True):
+                    self.registrations.setdefault(command, set()).add(registrar)
+        self.handlers = {
+            name: {
+                target
+                for kind, value in scan["ops"]
+                if kind == "handler"
+                for target in self.module(value)
+            }
+            for name, scan in self.scans.items()
+            if scan and (name.startswith(REGISTRATION_PREFIX) or name == INFO_ROUTING)
+        }
+        for name, file in self.files.items():
             scan = self.scans[name]
             if scan is None:
                 self.edges[name] = set()
@@ -415,6 +727,34 @@ class ImportGraph:
             if ".".join(parts[:length]) in self.files
         }
 
+    def api_export(self, symbol: str) -> set[str]:
+        direct = self.module(f"{API_PACKAGE}.{symbol}")
+        if (
+            symbol.startswith("_")
+            and not symbol.startswith("__")
+            and symbol != "_public"
+        ):
+            return direct
+        groups = self.api_symbols.get(symbol)
+        if groups is None or self.api_unresolved:
+            groups = self.api_groups
+        return direct.union(
+            self.module(API_PUBLIC), *(self.module(group) for group in groups)
+        )
+
+    def cli_dependencies(self, command: str) -> set[str]:
+        """Registry metadata is shared; execution follows a proven top-level group."""
+        registrars = self.registrations.get(command)
+        if registrars is None:
+            registrars = set().union(*self.registrations.values())
+            registrars.add(INFO_ROUTING)
+        elif command == "info":
+            registrars = registrars | {INFO_ROUTING}
+        return set().union(
+            self.module(COMMAND_REGISTRY),
+            *(self.handlers.get(registrar, set()) for registrar in registrars),
+        )
+
     def resolve(
         self, name: str, file: Path, scan: FileScan
     ) -> tuple[set[str], set[str]]:
@@ -423,12 +763,45 @@ class ImportGraph:
         result = self.module(package) - {name}
         references: set[str] = set()
         for kind, value in scan["ops"]:
-            if kind in {"statement", "import"}:
-                result.update(self.module(value))
+            if kind in {"statement", "import", "handler"}:
+                if kind != "handler" or name not in self.handlers:
+                    result.update(self.module(value))
+                # Direct registrar imports may call or unwrap its callbacks.
+                for target in self.module(value) & self.handlers.keys():
+                    if target != INFO_ROUTING or name != CLI_PARSER:
+                        result.update(self.handlers[target])
+            elif kind == "cli":
+                result.update(self.cli_dependencies(value))
+            elif kind == "cli-reference":
+                references.update(self.module(CLI_MAIN) | self.cli_dependencies(value))
             elif kind == "reference":
-                references.update(self.module(value))
-            elif kind == "registry" and all(target in self.files for target in value):
-                for target in value:
+                targets = self.module(value)
+                references.update(targets)
+                for target in targets & self.handlers.keys():
+                    references.update(self.handlers[target])
+                if (
+                    targets & {CLI_ENTRY, CLI_PARSER, COMMAND_REGISTRY}
+                    or CLI_MAIN in targets
+                ):
+                    references.update(self.cli_dependencies(""))
+                if (
+                    value == API_PACKAGE
+                    or value.startswith(API_PUBLIC + ".")
+                    or value == API_PUBLIC
+                ):
+                    references.update(self.api_export("*"))
+                elif value.startswith(API_PACKAGE + "."):
+                    symbol = value[len(API_PACKAGE) + 1 :].split(".", 1)[0]
+                    references.update(self.api_export(symbol))
+            elif kind == "api-symbol":
+                result.update(self.api_export(value))
+            elif kind in {"api-forward", "api-exports", "api-definition"}:
+                if kind == "api-forward" and value not in self.files:
+                    self.unsafe.add(name)
+            elif kind == "registry" and all(
+                target in self.files for target in value[1::2]
+            ):
+                for target in value[1::2]:
                     result.update(self.module(target))
             else:
                 self.unsafe.add(name)
@@ -441,6 +814,9 @@ class ImportGraph:
         edges = self.import_edges if imports_only else self.edges
         seen: set[str] = set()
         pending = [name]
+        if name in {CLI_MAIN, CLI_ENTRY, CLI_PARSER, COMMAND_REGISTRY}:
+            pending.extend(self.cli_dependencies(""))
+        pending.extend(self.handlers.get(name, ()))
         while pending:
             current = pending.pop()
             if current in seen:
