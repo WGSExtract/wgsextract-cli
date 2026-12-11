@@ -8,11 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { dataEnvironment } from "../../app/tests/workspace-fixture.mjs";
 import { launchBrowser } from "./browser.mjs";
 
 const app = fileURLToPath(new URL("../../app/", import.meta.url));
-// These tests exercise the production Node bridge, rather than the Vite mock.
+// Build the production bridge before importing it or the workspace fixture.
 for (const script of ["build", "build:next"]) {
   const args = ["--prefix", app, "run", script];
   if (process.platform === "win32") execFileSync("cmd.exe", ["/d", "/s", "/c", "npm", ...args]);
@@ -22,6 +21,7 @@ const { createRequestHandler } = await import("../../app/dist/web/src/server/rou
 const { loadLocalizedBundle } = await import("../../app/dist/web/src/server/bundle-loader.js");
 const { takeNativePickerEndpoint } = await import("../../app/dist/web/src/server/path-picker.js");
 const { appSettingsPath } = await import("../../app/dist/web/src/server/workspace-location.js");
+const { isolateWorkspaceEnvironment } = await import("../../app/tests/workspace-fixture.mjs");
 
 async function listen(t, handler) {
   const server = createServer(handler);
@@ -48,14 +48,7 @@ const fullLog = "Complete job log\nSecond line\n";
 async function pickerPage(t) {
   const temp = await mkdtemp(path.join(tmpdir(), "wgse-browser-picker-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  for (const [key, value] of Object.entries(dataEnvironment(temp))) {
-    const old = process.env[key];
-    process.env[key] = value;
-    t.after(() => {
-      if (old === undefined) delete process.env[key];
-      else process.env[key] = old;
-    });
-  }
+  isolateWorkspaceEnvironment(t, temp);
   await mkdir(path.dirname(appSettingsPath()), { recursive: true });
   await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
 
