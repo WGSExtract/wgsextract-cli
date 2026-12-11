@@ -16,6 +16,7 @@ from wgsextract_cli.api._ref_genomes import (
     RefIndexParams,
     RefVerifyParams,
 )
+from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.api._specs.ref import RefGeneMapParams
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -179,29 +180,32 @@ def _online_only_reference_files(
     *,
     include_gzi: bool = False,
     probe: ReferenceProbe | None = None,
-) -> tuple[tuple[Path, ...], Path | None]:
-    """The online-only files of every FASTA the worker may select in
-    ``folders`` or by ``input_path``'s manifest, and of their indexes. Else,
-    with no files, the folder that can't be listed or the manifest beyond the
-    probe's bounds: the worker's FASTA may then be any file."""
-    try:
-        fastas = [
-            *(
-                fasta
-                for folder in folders
-                for fasta in reference_fasta_candidates(folder, probe=probe)
-            ),
-            resolve_input_reference_fasta(input_path, probe=probe or DISCLOSURE_PROBE),
-        ]
-    except ReferenceProbeLimit as limit:
-        return (), limit.path
-    except OSError as error:
-        return (), Path(
-            error.filename or (folders[0] if folders else input_path or ".")
-        )
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """List online-only candidates and each folder or manifest we could not probe."""
+    fastas: list[str] = []
+    unconfirmed: list[Path] = []
+    with online_only.local_reads_only():
+        for folder in folders:
+            try:
+                fastas.extend(reference_fasta_candidates(folder, probe=probe))
+            except ReferenceProbeLimit as limit:
+                unconfirmed.append(limit.path)
+            except OSError as error:
+                unconfirmed.append(Path(error.filename or folder))
+        if input_path is not None:
+            try:
+                fastas.append(
+                    resolve_input_reference_fasta(
+                        input_path, probe=probe or DISCLOSURE_PROBE
+                    )
+                )
+            except ReferenceProbeLimit as limit:
+                unconfirmed.append(limit.path)
+            except OSError as error:
+                unconfirmed.append(Path(error.filename or input_path))
     files = (
         path
-        for fasta in fastas
+        for fasta in dict.fromkeys(fastas)
         if fasta
         for path in online_only_fasta_candidates(Path(fasta), include_gzi=include_gzi)
     )
@@ -209,7 +213,7 @@ def _online_only_reference_files(
         path
         for path in files
         if read_scope.may_follow(path) and is_cloud_offline_path(path)
-    ), None
+    ), tuple(unconfirmed)
 
 
 def _reference_folders(
@@ -301,20 +305,19 @@ def _dfasta_worker_reference(
 
 def _dfasta_reference_candidates(
     op_name: str, specified: Path | None, input_path: Path
-) -> tuple[tuple[Path, ...], Path | None]:
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     # List every candidate when a metadata bound leaves the worker's reference
     # unknown, without relaxing the byte limit on metadata reads.
     root = library_roots(specified).root
     if root is None:
-        return (), None
+        return (), ()
     beside_input = input_path if op_name in _DFASTA_LIBRARY_FIRST_OPERATIONS else None
     folders = reference_search_dirs(root, beside_input)
     if op_name != "extract/region":
         folders = list(dict.fromkeys([*folders, str(Path(root, "genomes"))]))
-    with online_only.local_reads_only():
-        return _online_only_reference_files(
-            folders, beside_input, include_gzi=True, probe=DISCLOSURE_PROBE
-        )
+    return _online_only_reference_files(
+        folders, beside_input, include_gzi=True, probe=DISCLOSURE_PROBE
+    )
 
 
 def _has_local_dfasta_header(path: Path) -> bool:
@@ -413,7 +416,6 @@ def online_only_input_entries(
     verify_dfasta_md5 = op_name == "raw/info" and getattr(params, "verify_md5", False)
 
     def record_dfasta_indexes(field_name: str, path: Path) -> bool:
-        # BGZF data can have any suffix; the reader checks gzip magic bytes.
         indexes = (Path(f"{path}.fai"), Path(f"{path}.gzi"))
         # CLI admission doesn't record the sample, even if it's online-only.
         source_online_only = (
@@ -433,7 +435,7 @@ def online_only_input_entries(
         )
         # Can't classify an online-only input by its header at admission.
         if identified or (source_online_only and field_name in dfasta_fields):
-            for index in indexes:
+            for index in online_only.fasta_index_candidates(path):
                 record(field_name, index)
         return identified
 
@@ -476,6 +478,18 @@ def online_only_input_entries(
                 ):
                     # Indexing reads the FASTA and its receipt, not the old indexes.
                     record(field.name, manifest_path(path))
+                    continue
+                if (
+                    field.name == "ref"
+                    and isinstance(params, LineageMtParams)
+                    and is_dfasta_path(params.input)
+                    and not is_fasta_path(path)
+                    and read_scope.may_follow(path)
+                    and path.is_file()
+                ):
+                    # The dFASTA worker passes explicit files to faidx regardless of name.
+                    for index in online_only.fasta_index_candidates(path):
+                        record(field.name, index)
                     continue
                 from_dfasta = op_name == "raw/from-fasta" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
@@ -535,8 +549,8 @@ def online_only_input_entries(
                         )
                         for candidate in candidates:
                             record("ref", candidate)
-                        if unlisted is not None:
-                            unconfirmed_references.setdefault(unlisted)
+                        for bound in unlisted:
+                            unconfirmed_references.setdefault(bound)
                 if dfasta or (check_dfasta and op_name in {"raw/info", "raw/compare"}):
                     continue
                 suffix = path.suffix.casefold()
@@ -656,10 +670,12 @@ def online_only_input_entries(
                     files, unlisted = _online_only_reference_files(
                         *_reference_folders(op_name, specified, input_path)
                     )
-                    for candidate in files:
-                        record(ref_field, candidate)
-                    if unlisted is not None:
-                        unconfirmed_references.setdefault(unlisted)
+                    if unlisted:
+                        # Keep marker-only disclosure for the non-dFASTA path.
+                        unconfirmed_references.setdefault(unlisted[0])
+                    else:
+                        for candidate in files:
+                            record(ref_field, candidate)
         if op_name == "extract/y-mt-extract" and getattr(params, "t2t", False):
             # An input already on T2T is only extracted; any other, or one
             # whose header isn't read here, is realigned to T2T CHM13 v2.0.

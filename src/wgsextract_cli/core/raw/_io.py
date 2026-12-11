@@ -14,7 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
 
-from wgsextract_cli.core.online_only import indexed_fasta_read, may_read, reference_read
+from wgsextract_cli.core.online_only import (
+    fasta_body_read,
+    indexed_fasta_read,
+    may_read,
+    reference_read,
+)
 from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -43,10 +48,10 @@ class InsertionContig:
 
 
 @contextmanager
-def open_text_maybe_gz(path: str | Path) -> Iterator[IO[str]]:
+def open_text_maybe_gz(path: str | Path, *, sample: bool = False) -> Iterator[IO[str]]:
     """Open plain or gzipped/bgzipped UTF-8 sequence text."""
     target = Path(path)
-    with reference_read(target):
+    with fasta_body_read(target, sample=sample):
         with target.open("rb") as probe:
             magic = probe.read(2)
         if magic == b"\x1f\x8b":
@@ -314,13 +319,13 @@ def _parse_first_header_chunk(chunk: str) -> FastaHeader | None:
 
 
 def peek_dfna_header(
-    fasta_path: str | Path, *, max_bytes: int = 8192
+    fasta_path: str | Path, *, max_bytes: int = 8192, sample: bool = True
 ) -> FastaHeader | None:
     """Read the first ``>`` header line from a plain or gzipped ``.dfna`` file (bounded)."""
     if not may_read(fasta_path):
         return None
     try:
-        with open_text_maybe_gz(fasta_path) as handle:
+        with open_text_maybe_gz(fasta_path, sample=sample) as handle:
             chunk = handle.read(max_bytes)
     except (OSError, EOFError, gzip.BadGzipFile, zlib.error) as error:
         if dataless_read_refused(error):
@@ -528,7 +533,7 @@ def _finalize_insertion(
 
 
 def scan_insertions_and_metadata(
-    fasta_path: str, ref_contig_names: set[str]
+    fasta_path: str, ref_contig_names: set[str], *, sample: bool = True
 ) -> tuple[dict[tuple[str, int], InsertionContig], dict[str, str], list[FastaHeader]]:
     """Pass 1: collect insertion contigs and headers without storing chromosome bases."""
     insertions: dict[tuple[str, int], InsertionContig] = {}
@@ -538,7 +543,7 @@ def scan_insertions_and_metadata(
     active_ins: tuple[tuple[str, int], FastaHeader] | None = None
     chunks: list[str] = []
 
-    with open_text_maybe_gz(fasta_path) as handle:
+    with open_text_maybe_gz(fasta_path, sample=sample) as handle:
         for line in handle:
             if line.startswith(">"):
                 if active_ins is not None:
@@ -572,14 +577,14 @@ def scan_insertions_and_metadata(
 
 
 def iter_main_sequences(
-    fasta_path: str, ref_contig_names: set[str]
+    fasta_path: str, ref_contig_names: set[str], *, sample: bool = True
 ) -> Iterator[tuple[FastaHeader, str]]:
     """Pass 2: yield ``(header, sequence)`` for each non-insertion contig."""
     known_names = set(ref_contig_names)
     current_header: FastaHeader | None = None
     chunks: list[str] = []
 
-    with open_text_maybe_gz(fasta_path) as handle:
+    with open_text_maybe_gz(fasta_path, sample=sample) as handle:
         for line in handle:
             if line.startswith(">"):
                 if current_header is not None:

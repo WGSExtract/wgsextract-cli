@@ -312,7 +312,7 @@ def extract_dfasta_target_vcf(
 
     with (
         DiploidFastaReader(dfna_path) as dfna_reader,
-        DiploidFastaReader(ref_path) as ref_reader,
+        DiploidFastaReader(ref_path, reference=True) as ref_reader,
     ):
         sample_name = _normalized_sample_name(dfna_reader.sample)
         ref_lengths = ref_reader.contig_lengths or reference_contig_lengths(

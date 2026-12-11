@@ -45,12 +45,17 @@ def is_bgzf(path: str) -> bool:
     """
     try:
         with open(path, "rb") as f:
-            header = f.read(12)
-            if len(header) < 12 or header[:4] != _GZIP_MAGIC + b"\x08\x04":
-                return False
-            extra = f.read(int.from_bytes(header[10:12], "little"))
+            return is_bgzf_stream(f)
     except OSError as e:
         raise WGSExtractError(f"Failed to inspect gzip header for {path}: {e}") from e
+
+
+def is_bgzf_stream(stream: IO[bytes]) -> bool:
+    """Check the gzip header of an already-open stream for a BGZF block."""
+    header = stream.read(12)
+    if len(header) < 12 or header[:4] != _GZIP_MAGIC + b"\x08\x04":
+        return False
+    extra = stream.read(int.from_bytes(header[10:12], "little"))
     while len(extra) >= 4:
         length = int.from_bytes(extra[2:4], "little")
         if extra[:2] == b"BC" and length == 2:

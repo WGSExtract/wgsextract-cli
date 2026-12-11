@@ -49,7 +49,7 @@ def select_dfasta_y_calls(
 
     with (
         DiploidFastaReader(dfna_path) as dfna_reader,
-        DiploidFastaReader(ref_p) as ref_reader,
+        DiploidFastaReader(ref_p, reference=True) as ref_reader,
     ):
         sample_name = sanitize_vcf_sample(dfna_reader.sample)
         ref_y = _resolve_y_contig(list(ref_reader.main_contigs), chr_y, ref_reader)

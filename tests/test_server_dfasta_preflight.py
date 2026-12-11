@@ -658,6 +658,111 @@ def test_dfasta_reference_probe_limit_requires_approval(
     }
 
 
+@needs_tools("bcftools", "bgzip", "samtools", "tabix")
+@pytest.mark.parametrize("bgzf", [False, True], ids=["plain", "bgzf"])
+def test_extract_region_discloses_indexed_reference_despite_oversized_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bgzf: bool
+) -> None:
+    source = _write_plain_dfna(tmp_path / "sample.dfna", seq="TCGTACGTAC")
+    library = tmp_path / "library"
+    library.mkdir()
+    for entry in range(257):
+        (library / f"unrelated-{entry}.txt").touch()
+    ref = tmp_path / "selected.fa"
+    decoy = tmp_path / "alternate.fa"
+    decoy.write_bytes(b">chr1\nGGGGGGGGGG\n")
+    plain = b">chr1\nACGTACGTAC\n"
+    if bgzf:
+        uncompressed = tmp_path / "uncompressed.txt"
+        uncompressed.write_bytes(plain)
+        with ref.open("wb") as stream:
+            run_command(["bgzip", "-c", str(uncompressed)], stdout=stream)
+    else:
+        ref.write_bytes(plain)
+    run_command(["samtools", "faidx", str(ref)])
+    fai, gzi = Path(f"{ref}.fai"), Path(f"{ref}.gzi")
+    if not bgzf:
+        # An unused sidecar is online-only both at admission and in the worker.
+        gzi.touch()
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"files": {"ref": ref.name}}).ljust(MAX_INDEX_BYTES + 1),
+        encoding="utf-8",
+    )
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[fai, gzi])
+    route = "/ops/extract/region?wait=15"
+    params = {
+        "input": str(source),
+        "ref": str(library),
+        "target": "autox",
+        "formats": "vcf",
+        "outdir": str(tmp_path),
+    }
+    cloud = (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        with monkeypatch.context() as first:
+            placeholders = [fai] if bgzf else [fai, gzi]
+            _patch_cloud_stats(
+                first, {_cloud_stat_key(path.stat()): cloud for path in placeholders}
+            )
+            with record_consent_access() as access:
+                status, refused = client.request("POST", route, params)
+            access.assert_disclosed(urls=[f"{client.url}{route}"])
+        assert status == 409, refused
+        review = refused["online_only"]
+        assert review["files"] == [fai.name]
+        assert review["references"] == [manifest.name]
+        assert not trace.exists()
+
+        _patch_cloud_stats(
+            monkeypatch, {_cloud_stat_key(path.stat()): cloud for path in (fai, gzi)}
+        )
+        approved_route = f"{route}&allow_online_only=1&online_only_digest="
+        if bgzf:
+            status, refused = client.request(
+                "POST", approved_route + review["digest"], params
+            )
+            assert status == 409, refused
+            fresh = refused["online_only"]
+            assert fresh["digest"] != review["digest"]
+            assert set(fresh["files"]) == {fai.name, gzi.name}
+            assert fresh["references"] == [manifest.name]
+            assert not trace.exists()
+            review = fresh
+        status, done = client.request("POST", approved_route + review["digest"], params)
+        assert status == 200 and done["status"] == "succeeded", done
+
+    read_worker_access(trace).assert_disclosed(paths=[fai, gzi] if bgzf else [fai])
+    # Query the indexed output; the alternate reference would call other alleles.
+    output = tmp_path / "sample_autosomes_X.vcf.gz"
+    calls = run_command(
+        ["bcftools", "query", "-r", "chr1:1-1", "-f", "%REF\t%ALT\n", str(output)],
+        capture_output=True,
+    )
+    assert calls.stdout.strip() == "A\tT"
+
+
+def test_raw_info_ignores_online_only_gzi_for_plain_dfasta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write_plain_dfna(tmp_path / "sample.dfna")
+    gzi = Path(f"{source}.gzi")
+    gzi.touch()
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[gzi])
+    _patch_cloud_stats(
+        monkeypatch,
+        {_cloud_stat_key(gzi.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
+    )
+    with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
+        status, done = client.request(
+            "POST", "/ops/raw/info?wait=15", {"input": str(source)}
+        )
+    assert status == 200 and done["status"] == "succeeded", done
+    read_worker_access(trace).assert_disclosed()
+
+
 def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -753,8 +858,11 @@ def test_dfasta_bgzf_indexes_are_disclosed_before_worker_reads(
 
 
 @needs_tools("bcftools", "bgzip", "samtools")
+@pytest.mark.parametrize(
+    "name", ["reference.fa", "reference"], ids=["fa", "suffixless"]
+)
 def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     rcrs, _ = pinned_sequences()
     source = _write_plain_dfna(
@@ -762,7 +870,7 @@ def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
     )
     plain = tmp_path / "rcrs.fa"
     plain.write_text(f">chrM\n{rcrs}\n", encoding="utf-8", newline="\n")
-    ref = tmp_path / "reference.fa"
+    ref = tmp_path / name
     with ref.open("wb") as stream:
         run_command(["bgzip", "-c", str(plain)], stdout=stream)
     run_command(["samtools", "faidx", str(ref)])

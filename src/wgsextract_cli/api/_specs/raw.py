@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import messages, online_only, read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.utils import UsageError
@@ -45,7 +46,7 @@ def _yield_ref_companions(
                 found = ReferenceLibrary(ref, None, input_path=in_arg).fasta
             if found:
                 resolved = Path(found)
-        except (OSError, ReferenceProbeLimit):
+        except (OSError, OnlineOnlyError, ReferenceProbeLimit):
             resolved = None
     if resolved is not None:
         ref_p = (

@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 from wgsextract_cli.core.artifact_facts import assembly_of
+from wgsextract_cli.core.bgzf import is_bgzf_stream
 from wgsextract_cli.core.builds import build_from_reference_header
-from wgsextract_cli.core.online_only import reference_read
+from wgsextract_cli.core.online_only import fasta_body_read, reference_read
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -332,31 +333,34 @@ def _split_fai_contigs(
 class DiploidFastaReader:
     """Indexed random-access and streaming reader for ``.dfna`` / ``.dfna.gz``."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, reference: bool = False) -> None:
         self.path = Path(path)
+        self._sample = not reference
         if not self.path.is_file():
             raise WGSExtractError(f"Diploid consensus FASTA not found: {self.path}")
 
-        with reference_read(self.path), self.path.open("rb") as probe:
-            magic = probe.read(2)
-        self.compressed = magic == b"\x1f\x8b"
+        self._gzi_path = Path(f"{self.path}.gzi")
+        with (
+            fasta_body_read(self.path, sample=self._sample),
+            self.path.open("rb") as probe,
+        ):
+            self.compressed = probe.read(2) == b"\x1f\x8b"
+            has_bgzf_index = False
+            if self.compressed and self._gzi_path.is_file():
+                probe.seek(0)
+                has_bgzf_index = is_bgzf_stream(probe)
 
-        self.header = peek_dfna_header(self.path)
+        self.header = peek_dfna_header(self.path, sample=self._sample)
         self.metadata: dict[str, str] = (
             dict(self.header.modifiers) if self.header is not None else {}
         )
 
         self._fai_path = Path(f"{self.path}.fai")
-        self._gzi_path = Path(f"{self.path}.gzi")
         self.fai_entries: dict[str, FaiEntry] = (
             parse_fai(self._fai_path) if self._fai_path.is_file() else {}
         )
         self.main_contigs, self.insertion_index = _split_fai_contigs(self.fai_entries)
-        self._gzi: _GziIndex | None = (
-            _GziIndex.load(self._gzi_path)
-            if self.compressed and self._gzi_path.is_file()
-            else None
-        )
+        self._gzi = _GziIndex.load(self._gzi_path) if has_bgzf_index else None
         self._fh: BinaryIO | None = None
 
     def __enter__(self) -> DiploidFastaReader:
@@ -433,7 +437,7 @@ class DiploidFastaReader:
     def _read_uncompressed(self, offset: int, length: int) -> bytes:
         self._require_indexed()
         # An open handle does not keep a cloud placeholder from being evicted.
-        with reference_read(self.path):
+        with fasta_body_read(self.path, sample=self._sample):
             if self._fh is None:
                 self._fh = self.path.open("rb")
             fh = self._fh
@@ -652,13 +656,15 @@ class DiploidFastaReader:
         """
         known = set(self.main_contigs)
         insertions, _meta, _headers = scan_insertions_and_metadata(
-            str(self.path), known
+            str(self.path), known, sample=self._sample
         )
         known.update(h.name for h in _headers)
         by_chrom: dict[str, dict[int, InsertionContig]] = {}
         for (chrom, pos1), contig in insertions.items():
             by_chrom.setdefault(chrom, {})[pos1] = contig
-        for header, seq in iter_main_sequences(str(self.path), known):
+        for header, seq in iter_main_sequences(
+            str(self.path), known, sample=self._sample
+        ):
             base_chrom, _, _ = parse_region_spec(
                 header.name, known_contigs=known, strict=False
             )

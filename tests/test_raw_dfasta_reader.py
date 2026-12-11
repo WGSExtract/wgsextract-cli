@@ -10,6 +10,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.library_scan_helpers import _files, _scan, _scan_server
+from tests.vep_pgs_helpers import bgzf_block
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
 from wgsextract_cli.api._specs.raw import RawToFastaParams
@@ -403,7 +404,7 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
         assert ins.alleles == (long_ins_a, long_ins_b)
 
     # Truncated BGZF block must raise WGSExtractError instead of returning partial bytes.
-    raw_block = gzip.compress(b">chr1\n" + b"ACGT" * 2000)
+    raw_block = bgzf_block(b">chr1\n" + b"ACGT" * 2000)
     truncated = tmp_path / "trunc.dfna.gz"
     truncated.write_bytes(raw_block[:-10])
     Path(f"{truncated}.fai").write_text(

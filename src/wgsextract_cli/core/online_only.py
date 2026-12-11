@@ -7,12 +7,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-from . import execution_context
+from . import execution_context, read_scope
+from .bgzf import is_bgzf_stream
 from .dataless_io import (
     OnlineOnlyError,
     with_dataless_materialization,
     without_dataless_materialization,
 )
+from .folder_scope import is_network_path
 from .paths import (
     ONLINE_ONLY_APPROVAL_FLAG,
     PathInput,
@@ -31,7 +33,8 @@ def local_reads_only() -> Iterator[None]:
     """Use only local content, even in readers shared with execution."""
     token = _LOCAL_READS_ONLY.set(True)
     try:
-        yield
+        with without_dataless_materialization():
+            yield
     finally:
         _LOCAL_READS_ONLY.reset(token)
 
@@ -123,6 +126,40 @@ def reference_read(path: PathInput) -> Iterator[None]:
 
 
 @contextmanager
+def fasta_body_read(path: PathInput, *, sample: bool) -> Iterator[None]:
+    """A CLI user's selected sample body needs no additional approval."""
+    context = execution_context.current()
+    if (
+        sample
+        and context.cli_run
+        and not context.server_job
+        and not _LOCAL_READS_ONLY.get()
+    ):
+        yield
+        return
+    with reference_read(path):
+        yield
+
+
+def fasta_index_candidates(fasta: Path) -> tuple[Path, ...]:
+    """Plan offline; keep the BGZF index when the body's format is unknown."""
+    indexes = (Path(f"{fasta}.fai"),)
+    gzi = Path(f"{fasta}.gzi")
+    if is_network_path(str(fasta)):
+        return (*indexes, gzi)
+    if not read_scope.may_follow(gzi) or not gzi.is_file():
+        return indexes
+    if read_scope.may_follow(fasta) and fasta.is_file():
+        try:
+            with local_reads_only(), reference_read(fasta), fasta.open("rb") as source:
+                if not is_bgzf_stream(source):
+                    return indexes
+        except (OSError, OnlineOnlyError):
+            pass
+    return (*indexes, gzi)
+
+
+@contextmanager
 def _local_reference_reads(
     unapproved: Iterable[PathInput], *, fallback: PathInput
 ) -> Iterator[None]:
@@ -155,8 +192,13 @@ def indexed_fasta_read(path: PathInput) -> Iterator[None]:
     fasta = Path(path)
     if execution_context.current().cli_run:
         fasta = fasta.absolute()
+    with reference_read(fasta), fasta.open("rb") as source:
+        bgzf = is_bgzf_stream(source)
+    indexes = [Path(f"{fasta}.fai")]
+    if bgzf:
+        indexes.append(Path(f"{fasta}.gzi"))
     unapproved = []
-    for candidate in (Path(f"{fasta}.fai"), Path(f"{fasta}.gzi"), fasta):
+    for candidate in indexes:
         if planning or not execution_context.has_online_only_approval(candidate):
             unapproved.append(candidate)
         elif is_cloud_offline_path(candidate):
@@ -164,6 +206,8 @@ def indexed_fasta_read(path: PathInput) -> Iterator[None]:
             # on its own before disabling materialization for the combined read.
             with reference_read(candidate), candidate.open("rb") as source:
                 source.read(1)
+    if planning or not execution_context.has_online_only_approval(fasta):
+        unapproved.append(fasta)
     with _local_reference_reads(unapproved, fallback=fasta):
         yield
 
