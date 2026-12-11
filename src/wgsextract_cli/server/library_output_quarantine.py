@@ -43,7 +43,7 @@ from wgsextract_cli.core.paths import retry_windows_file_in_use
 
 from .library import _linked, file_stamp
 from .library_browse import _directory, _entry_info
-from .operations import RequestError
+from .request_validation import RequestError
 
 if sys.platform == "win32":
     from ._private_folder_windows import (

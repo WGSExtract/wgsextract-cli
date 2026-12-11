@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from wgsextract_cli.api._params import Params, param
 from wgsextract_cli.api._shared import (
@@ -16,16 +16,7 @@ from wgsextract_cli.api._shared import (
 from wgsextract_cli.core.settings_schema import REFERENCE_EVIDENCE_MODES
 from wgsextract_cli.core.utils import UsageError
 
-_Public = TypeVar("_Public")
 
-
-def _public(value: _Public) -> _Public:
-    """Keep helper function exports in the public API documentation."""
-    value.__module__ = "wgsextract_cli.api.vcf"
-    return value
-
-
-@_public
 def reference_evidence_param(gvcf: str, cost: str) -> Any:
     """``--reference-evidence``: every caller's opt-in gVCF (#863)."""
     return param(
@@ -45,7 +36,6 @@ def reference_evidence_param(gvcf: str, cost: str) -> Any:
 _OVERRIDE_HELP = "Optional override for VCF input file."
 
 
-@_public
 def _vcf_input_param(help: str = _OVERRIDE_HELP) -> Any:
     return param(
         None,
@@ -55,12 +45,10 @@ def _vcf_input_param(help: str = _OVERRIDE_HELP) -> Any:
     )
 
 
-@_public
 def _resource_param(help: str, config_key: str, **kwargs: Any) -> Any:
     return param(None, help=help, path="file", config_key=config_key, **kwargs)
 
 
-@_public
 def _min_score_param(label: str, example: str) -> Any:
     return param(
         None,
@@ -69,14 +57,12 @@ def _min_score_param(label: str, example: str) -> Any:
     )
 
 
-@_public
 def _comma_items(params: Any, text: str) -> list[str]:
     from wgsextract_cli.core.region_selection import region_items
 
     return region_items(text, commas=True)
 
 
-@_public
 def _deepvariant_items(params: Any, text: str) -> list[str]:
     """Parabricks (``gpu``) splits on commas, DeepVariant on whitespace."""
     from wgsextract_cli.core.region_selection import region_items
@@ -84,7 +70,6 @@ def _deepvariant_items(params: Any, text: str) -> list[str]:
     return region_items(text, commas=params.gpu)
 
 
-@_public
 def _region_param(help: str = "Chromosomal region") -> Any:
     return param(None, help=help, flags=("-r", "--region"))
 

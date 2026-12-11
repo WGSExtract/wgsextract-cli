@@ -30,7 +30,7 @@ from wgsextract_cli.core.mygenomes.walk import (
 )
 
 from .library_browse import require_local_library_edit
-from .operations import RequestError
+from .request_validation import RequestError
 
 if TYPE_CHECKING:
     import re

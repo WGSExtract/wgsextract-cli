@@ -4,8 +4,8 @@ import argparse
 from collections.abc import Callable
 from functools import wraps
 
+from wgsextract_cli.api._arguments import add_arguments
 from wgsextract_cli.api._clair3_onnx import RefClair3OnnxParams
-from wgsextract_cli.api._cli import add_arguments
 from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._ref_acmg import RefAcmgDataParams
 from wgsextract_cli.api._ref_genomes import (

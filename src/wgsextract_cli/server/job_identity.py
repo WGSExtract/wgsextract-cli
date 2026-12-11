@@ -4,7 +4,11 @@ import hashlib
 import json
 
 from .job_paths import display_inputs
-from .operations import RequestError, find, params_from_json
+from .operation_lookup import (
+    find,
+    params_from_json,
+)
+from .request_validation import RequestError
 
 _ATTEMPT_OPTIONS = {
     "network",

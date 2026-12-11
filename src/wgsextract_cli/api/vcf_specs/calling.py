@@ -26,7 +26,6 @@ from wgsextract_cli.core.utils import UsageError
 from .shared import (
     _comma_items,
     _deepvariant_items,
-    _public,
     _region_param,
     _structural_region_param,
     reference_evidence_param,
@@ -219,7 +218,6 @@ class VcfSvParams(_CallerParams):
 CALL_TYPES = ("snp", "indel", "sv", "cnv")
 
 
-@_public
 def call_types(value: str) -> list[str]:
     """``--types``' variant types, each once, in ``CALL_TYPES`` order."""
     given = {t.strip().lower() for t in value.split(",")} - {""}
@@ -232,7 +230,6 @@ def call_types(value: str) -> list[str]:
     return [t for t in CALL_TYPES if t in given]
 
 
-@_public
 def _call_types_arg(text: str) -> str:
     """``--types`` checked as it is parsed, so a bad list is a usage error
     before the input is looked at."""

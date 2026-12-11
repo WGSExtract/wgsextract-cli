@@ -9,7 +9,7 @@ from contextlib import contextmanager, suppress
 import psutil
 from platformdirs import user_state_path
 
-from .operations import RequestError
+from .request_validation import RequestError
 
 _LEASE_NAME = re.compile(r"(job|remove)-([1-9]\d*)-(\d+)-[a-f0-9]+")
 

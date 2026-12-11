@@ -39,7 +39,8 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from .library import _id, _linked
 from .library_catalog_sync import effective_origin
 from .library_mygenomes import canonical_dir, canonical_file
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 
 if TYPE_CHECKING:
     from .library_registry import Assignment, PersonEdit, Registry, ResolvedScan

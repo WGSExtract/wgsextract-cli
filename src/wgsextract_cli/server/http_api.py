@@ -56,8 +56,11 @@ from .listener import (
     local_hosts,
     parse_listener,
 )
-from .operations import PathGuard, RequestError, find, operations
+from .operation_catalogue import operations
+from .operation_lookup import find
 from .queries import QUERIES
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import Health, Index, Operations
 from .transport import Job as JobView
 

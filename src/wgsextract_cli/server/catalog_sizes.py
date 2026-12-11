@@ -5,13 +5,12 @@ from collections.abc import Collection
 from pathlib import Path
 
 from wgsextract_cli.core import online_only
+from wgsextract_cli.core.folder_scope import FolderScope
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.resource_mirrors import resources
 
-from .operations import PathGuard
 
-
-def catalog_sizes(root: str | Path | None, scope: PathGuard) -> dict[str, int]:
+def catalog_sizes(root: str | Path | None, scope: FolderScope) -> dict[str, int]:
     if not root:
         return {}
     cache = Path(root) / CACHE_FILE

@@ -13,7 +13,8 @@ from wgsextract_cli.core.working_copies import (
     working_copy_policy,
 )
 
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import WorkingCopies, WorkingCopyRemoved, WorkingCopyView
 
 

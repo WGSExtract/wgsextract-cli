@@ -9,6 +9,18 @@ from wgsextract_cli.commands._certification import record_certification
 from wgsextract_cli.commands._command_needs import COMMAND_NEEDS, HOURS, MINUTES
 from wgsextract_cli.commands.registry import DEPRECATED
 from wgsextract_cli.core import execution_context, live_status, read_scope, stop
+from wgsextract_cli.core.command_execution import (
+    CLI_READ_ONLY_COMMANDS as READ_ONLY_COMMANDS,
+)
+from wgsextract_cli.core.command_execution import (
+    INPUT_ARGS,
+    card_wanted,
+    input_role,
+    reports_status,
+)
+from wgsextract_cli.core.command_execution import (
+    checks_alignment_input as checks_alignment_input,
+)
 from wgsextract_cli.core.genome_library import apply_genome_selection
 from wgsextract_cli.core.keep_awake import keep_awake
 from wgsextract_cli.core.last_run import LogTail, record_last_run
@@ -34,69 +46,11 @@ from .help import deprecation_message
 from .hints import print_next_steps
 from .platform_support import verify_platform_support
 
-# Commands that only report: they mustn't create the configured output folder
-# (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file; `mygenomes` only
-# its library's catalogs.
-READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
-)
-
 
 class _SignalCancelToken(CancelToken):
     @property
     def cancelled(self) -> bool:
         return stop.requested() or super().cancelled
-
-
-_NO_ALIGNMENT_PREFLIGHT = {
-    *READ_ONLY_COMMANDS,
-    "ref",
-    "benchmark",
-    "sign",
-    "report",
-    "fastq",
-}
-
-
-_NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
-    {
-        ("qc", "fake-data"),
-        ("reads", "archive"),
-        ("reads", "restore"),
-        ("reads", "split"),
-    }
-)
-
-
-def checks_alignment_input(path: str) -> bool:
-    """Whether the command at ``path`` (e.g. 'vcf snp') runs ``samtools
-    quickcheck`` on a BAM/CRAM ``--input`` before its handler starts."""
-    words = tuple(path.split())
-    exempt = not words or words[0] in _NO_ALIGNMENT_PREFLIGHT
-    return not exempt and words not in _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS
-
-
-def reports_status(args: object) -> bool:
-    """Whether a ``--status`` run only reports on existing outputs: it neither
-    reads its input nor makes its output folder."""
-    return bool(getattr(args, "status", False))
-
-
-# Arguments that name a command's primary input files, and their manifest role.
-INPUT_ARGS = {
-    "input": "input",
-    "vcf_input": "vcf_input",
-    "proband": "proband",
-    "r1": "fastq_r1",
-    "r2": "fastq_r2",
-}
-
-
-def input_role(command: str, dest: str) -> str:
-    if command == "reads restore" and dest == "input":
-        return "fastq_archive"
-    return INPUT_ARGS[dest]
 
 
 def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None:
@@ -198,20 +152,6 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
 
 def _to_stdout(text: str) -> None:
     print(text, end="")
-
-
-def card_wanted(command: str, requested: bool | None) -> bool:
-    """Whether a run of ``command`` writes a result card: as ``requested``
-    (--card/--no-card), else as config.toml's result_card. Help and settings
-    commands never do, so a config that asks for cards doesn't litter the
-    output folder with one per `config` run."""
-    if command.split()[:1] and command.split()[0] in READ_ONLY_COMMANDS:
-        return False
-    if requested is None:
-        from wgsextract_cli.core.config import settings
-
-        return bool(settings.get("result_card", False))
-    return requested
 
 
 def _card_path(args: argparse.Namespace, result: CommandResult) -> Path | None:
@@ -342,7 +282,7 @@ def _run_command(
     ):
         # Unset, outputs go to WGSEv6/ beside the lab's primary input, never in
         # its folder (core/output_location.py).
-        from wgsextract_cli.api._cli import command_params
+        from wgsextract_cli.api._arguments import command_params
         from wgsextract_cli.api._params import (
             output_directory_default,
             param_fields,

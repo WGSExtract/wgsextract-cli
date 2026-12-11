@@ -30,13 +30,15 @@ from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .online_only_approval import reference_names, reference_unconfirmed_message
-from .operations import PathGuard, RequestError, find
+from .operation_lookup import find
 from .preflight_analysis_data import Asset
 from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
 from .preflight_downloads import estimate_downloads
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
 from .repair_hints import repair_hint
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import Capabilities, Diagnostic, Estimate
 
 # These are inputs in the named operations, not outputs or installation targets.

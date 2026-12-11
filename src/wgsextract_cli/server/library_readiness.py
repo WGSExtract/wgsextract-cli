@@ -52,7 +52,6 @@ from .library_catalog import (
 )
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, variant_header
-from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
 from .repair_hints import (
     alignment_indexable,
@@ -61,6 +60,7 @@ from .repair_hints import (
     sort_hint,
     vcf_sort_hint,
 )
+from .request_paths import PathGuard
 from .transport import LibraryFile, LibraryReadiness, RepairHint
 
 _HEADER_LIMIT = 256 << 10
