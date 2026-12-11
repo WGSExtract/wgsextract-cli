@@ -161,10 +161,13 @@ disagree on which chrM it is (rCRS or CHM13) is refused before calling.
 ## Regeneration
 
 `scripts/build_microarray_chm13_map.py --help` documents the developer generator.
-It requires the complete marker-only templates, direct and reciprocal chains,
-the pinned `hg18ToHg19` and `hg38ToHg19` lifts (in the `--chains` folder),
-the independent GRCh38 cross-check chains, indexed source/native references with
-sequence dictionaries, and the published CHM13 PAR BED.
+It requires the complete marker-only templates (reference bootstrap v1's, on
+their native builds), the T2T direct and reciprocal chains, the Ensembl
+`NCBI36_to_GRCh37` and `GRCh38_to_GRCh37` lifts and the Ensembl GRCh37↔GRCh38
+cross-check chains (all in the `--chains` folder, as the bootstrap ships them),
+indexed source/native references with sequence dictionaries (the masked-Y set,
+plus the unmasked official release to record its chrY), and the published
+CHM13 PAR BED.
 
 The runtime asset is bounded delta-encoded arrays plus a JSON manifest and its
 SHA256 sidecar. The independent GRCh38 eligibility
@@ -174,11 +177,14 @@ authoritative when the GRCh38 route disagrees.
 The v2 map covers every CombinedKit v5 template (`CHM13_V2_FORMATS` in
 `core/microarray/targets.py`), including the merged 23andMe v4 (v4a–c) and
 FTDNA v2 (v2a–d) layouts, letter-named variants, FTDNA's GRCh38 Y files (lifted
-with `hg38ToHg19`), tellmeGen, Genera, MTHFR Genetics, meuDNA and SelfDecode
-(GRCh38, as SelfDecode delivers it, also lifted with `hg38ToHg19`; its MT keeps
-its rCRS positions). Its union contains 2,991,108 sites (2,529,911 template
-sites plus the pinned AADR union); the sites v1 had keep identical projections.
-Its compact payload is 7,016,828 compressed / 17,295,163 decoded bytes. The map
+with Ensembl `GRCh38_to_GRCh37`), tellmeGen, Genera, MTHFR Genetics, meuDNA and
+SelfDecode (GRCh38, as SelfDecode delivers it, lifted the same way; its MT keeps
+its rCRS positions). FTDNA v1 and 23andMe v2 are lifted from Build 36 with
+Ensembl `NCBI36_to_GRCh37`. Its union contains 2,991,181 sites (2,531,149
+template sites plus the pinned AADR union). Its compact payload is 7,017,278
+compressed / 17,295,623 decoded bytes. The map was rebuilt for reference
+bootstrap v1 (#2609), which replaced the UCSC lifts with Ensembl's and moved
+23andMe v2 to Build 36: 73 more sites than before. The map
 was rebuilt when SelfDecode's template moved from GRCh37 to GRCh38: 1,480
 earlier SelfDecode-only sites left it, 940 of them MT positions the GRCh37
 export had placed on hg19's Yoruba chrM rather than the rCRS.
@@ -187,9 +193,10 @@ export had placed on hg19's Yoruba chrM rather than the rCRS.
 |---|---:|---:|---:|
 | v1 (pre-v5 templates) | 2,862,500 | 6,802,944 | 16,621,310 |
 | v2 (CombinedKit v5) | 2,991,108 | 7,016,828 | 17,295,163 |
+| v2, bootstrap v1 (Ensembl lifts) | 2,991,181 | 7,017,278 | 17,295,623 |
 
 Runtime limits are 7 MiB (7,340,032) compressed, 17 MiB (17,825,792) decoded
-and 3,000,000 rows, so v2 has about 8,900 rows of headroom: the next template
+and 3,000,000 rows, so v2 has about 8,800 rows of headroom: the next template
 that adds many new markers will need these budgets raised. Changing these
 measured budgets requires an explicit asset update, not a writable cache or an
 automatic download. A template added to `_FORMATS` after `CHM13_V2_FORMATS`
