@@ -418,7 +418,7 @@ class DiploidFastaReader:
             return chrom
         return match_chromosome_name(chrom, list(self.main_contigs))
 
-    def _require_indexed(self) -> BinaryIO:
+    def _require_indexed(self) -> None:
         if not self.indexed:
             missing = (
                 f"{self.path.name}.fai and {self.path.name}.gzi"
@@ -429,17 +429,18 @@ class DiploidFastaReader:
                 f"{self.path.name} is not indexed for random access (missing {missing}). "
                 f"Build indexes with 'samtools faidx {self.path.name}'."
             )
-        if self._fh is None:
-            with reference_read(self.path):
-                self._fh = self.path.open("rb")
-        return self._fh
 
     def _read_uncompressed(self, offset: int, length: int) -> bytes:
-        fh = self._require_indexed()
-        if self._gzi is not None:
-            return self._gzi.read_uncompressed(fh, offset, length)
-        fh.seek(offset)
-        data = fh.read(length)
+        self._require_indexed()
+        # An open handle does not keep a cloud placeholder from being evicted.
+        with reference_read(self.path):
+            if self._fh is None:
+                self._fh = self.path.open("rb")
+            fh = self._fh
+            if self._gzi is not None:
+                return self._gzi.read_uncompressed(fh, offset, length)
+            fh.seek(offset)
+            data = fh.read(length)
         if len(data) < length:
             raise WGSExtractError(
                 f"Unexpected EOF reading {self.path.name} at offset {offset}."

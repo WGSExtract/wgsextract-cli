@@ -24,6 +24,7 @@ from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
 from tests.test_shared_library_mygenomes import _inventory, _raw, _vcf
+from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
 from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
 from wgsextract_cli.commands.mygenomes import run_import
 from wgsextract_cli.core import dataless_io, execution_context, paths
@@ -33,6 +34,7 @@ from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
 from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.pinned_folder import PinnedFolder
+from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
@@ -982,6 +984,53 @@ def test_library_scan_reports_a_file_evicted_during_its_read(
         assert file["include"] is False
 
     assert attempts == [sample]
+
+
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "bgzf"])
+@pytest.mark.parametrize("cached", [False, True], ids=["new-handle", "cached-handle"])
+def test_dfasta_indexed_read_refuses_eviction_after_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    compressed: bool,
+    cached: bool,
+) -> None:
+    raw = b">chr1\nACGT\n"
+    sample = tmp_path / ("sample.dfna.gz" if compressed else "sample.dfna")
+    payload = bgzf_block(raw) + BGZF_EOF if compressed else raw
+    sample.write_bytes(payload)
+    Path(f"{sample}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    if compressed:
+        Path(f"{sample}.gzi").write_bytes(b"\0" * 8)
+
+    evicted = not cached
+    original_open = Path.open
+
+    class DatalessStream(io.BytesIO):
+        def seek(self, offset: int, whence: int = 0) -> int:
+            assert mac_thread_io_policy.current() == 1
+            return super().seek(offset, whence)
+
+        def read(self, size: int = -1) -> bytes:
+            assert mac_thread_io_policy.current() == 1
+            if evicted:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(sample))
+            return super().read(size)
+
+    def open_body(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == sample:
+            return DatalessStream(payload)
+        return original_open(path, *args, **kwargs)
+
+    with execution_context.bound(server_job=True), DiploidFastaReader(sample) as reader:
+        # The probes see a resident file; body opens still succeed after eviction.
+        monkeypatch.setattr(Path, "open", open_body)
+        if cached:
+            assert reader.fetch_region("chr1", 1, 2).sequence == "AC"
+            evicted = True
+        with pytest.raises(dataless_io.OnlineOnlyError, match="Make sample"):
+            reader.fetch_region("chr1", 3, 4)
+    assert mac_thread_io_policy.current() == 2
 
 
 def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(
