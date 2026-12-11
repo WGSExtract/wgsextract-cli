@@ -91,8 +91,11 @@ test(
         pseudo
       );
     const european = [];
+    // Cold preview loads also fetch unrelated assets. Wait for the rendered result UI instead of window.load.
     for (const { person, file } of profiles) {
-      await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`);
+      await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`, {
+        waitUntil: "commit",
+      });
       await page.getByRole("heading", { name: `Ancestry and lineage for ${person.name}` }).waitFor();
       await page.getByText("Continental", { exact: true }).click();
       const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "european", exact: true }) }); // locator-guard: dynamic — fixture result value
@@ -114,7 +117,7 @@ test(
       await page.emulateMedia({ colorScheme: "light" });
       await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
 
-      await page.goto(`${url}/next/people/${slugFor(person.id)}`);
+      await page.goto(`${url}/next/people/${slugFor(person.id)}`, { waitUntil: "commit" });
       const summary = page.getByRole("region", { name: "Ancestry and lineage results" });
       const legend = summary.getByRole("list", { name: "Largest reported components" });
       const librarySegments = summary.locator(".ancestry-chart > span");
