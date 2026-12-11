@@ -2,11 +2,14 @@
 
 import json
 import shutil
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, write_fasta
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_pharmcat import (
     REF_SEQS,
     SNPS,
@@ -19,31 +22,62 @@ from tests.test_pharmcat import (
     pharmcat_env as pharmcat_env,
 )
 from tests.test_pharmcat_resources import update_positions
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.config import get_config_path
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, ROLE, Provenance
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.main import main
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
+
+_POSITIONS_CACHE: dict[str | None, tuple[bytes, bytes]] = {}
+_BAM_ALIGNMENT_CACHE: dict[tuple[str, str | None], tuple[bytes, bytes]] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
 
 
 @pytest.fixture
 def inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     release = _release(tmp_path / "pharmcat")
-    targets = [
-        (p, _base(p))
-        for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
-    ] + [(165, _base(165) + _base(166))]
-    update_positions(
-        release,
-        "".join(
-            f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
-            for pos, ref in targets
-        ),
-    )
+    bgzip = get_tool_path("bgzip")
+    cached_pos = _POSITIONS_CACHE.get(bgzip)
+    if cached_pos is None:
+        targets = [
+            (p, _base(p))
+            for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
+        ] + [(165, _base(165) + _base(166))]
+        update_positions(
+            release,
+            "".join(
+                f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
+                for pos, ref in targets
+            ),
+        )
+        _POSITIONS_CACHE[bgzip] = (
+            (release / "pharmcat_positions.vcf").read_bytes(),
+            (release / "pharmcat_positions.vcf.bgz").read_bytes(),
+        )
+    else:
+        (release / "pharmcat_positions.vcf").write_bytes(cached_pos[0])
+        (release / "pharmcat_positions.vcf.bgz").write_bytes(cached_pos[1])
     vcf = Path(
         _vcf(
             tmp_path / "sample.vcf.gz",
@@ -110,8 +144,24 @@ def _alignment(
                 f"indel{i}\t0\t{contig}\t{start}\t60\t{cigar}\t*\t0\t0\t"
                 f"{seq}\t{'I' * len(seq)}{rg}\n"
             )
-    options = ["-C", "-T", str(reference)] if reference else ["-b"]
-    run_command(["samtools", "view", *options, "-o", str(path), str(sam)])
+    if reference is None:
+        sam_text = sam.read_text(encoding="utf-8")
+        key = (sam_text, get_tool_path("samtools"))
+        cached_bam = _BAM_ALIGNMENT_CACHE.get(key)
+        if cached_bam is not None:
+            path.write_bytes(cached_bam[0])
+            Path(f"{path}.bai").write_bytes(cached_bam[1])
+            return path
+        run_command(["samtools", "view", "-b", "-o", str(path), str(sam)])
+        run_command(["samtools", "index", str(path)])
+        _BAM_ALIGNMENT_CACHE[key] = (
+            path.read_bytes(),
+            Path(f"{path}.bai").read_bytes(),
+        )
+        return path
+    run_command(
+        ["samtools", "view", "-C", "-T", str(reference), "-o", str(path), str(sam)]
+    )
     run_command(["samtools", "index", str(path)])
     return path
 
