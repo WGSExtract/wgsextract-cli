@@ -47,8 +47,9 @@ nothing); `--json` puts detection, detailed summary, or catalogue in manifest
 
 Nuclear exports use hg19 coordinates. The existing hg38 vendor route retains
 legacy Yoruba-to-hg19 mitochondrial chain shifts and gaps: those positions
-are **not rCRS**. CHM13v2 original-MT/masked-Y has a separate pinned hg19/rCRS
-projection; read [CHM13 reference requirements and limits](microarray-chm13.md).
+are **not rCRS**. CHM13v2 with its original MT (chrY PARs masked or not) has
+a separate pinned hg19/rCRS projection; read
+[CHM13 reference requirements and limits](microarray-chm13.md).
 
 hg38 input never chooses among multiple hg19 placements. Unmapped,
 alternate-contig, multiply placed sites, and sites colliding with any other

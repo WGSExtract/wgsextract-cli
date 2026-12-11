@@ -17,15 +17,22 @@ or convert a nucleotide call into a vendor insertion/deletion code.
 
 ## Reference requirements
 
-Only the CHM13v2.0 analysis set with **original chrM and masked chrY PARs** is
-supported. The unmasked-Y and masked-Y/rCRS analysis sets are different reference
-variants and are rejected. The packaged manifest records all 25 primary sequence
-lengths and MD5s, the reference/index hashes, and the published PAR intervals.
+CHM13v2.0 with its **original chrM** is supported in two forms: the analysis
+set with masked chrY PARs (`chm13v2.0_maskedY.fa.gz`) and the official release
+with unmasked chrY PARs (`chm13v2.0.fa.gz`, #2609). Their sequences differ only
+in chrY's PARs. chrY PAR sites are never called on either; PAR genotypes come
+from chrX. On the unmasked release, reads in the PARs can align to either copy,
+so some chrX PAR sites have less depth and come out as no-calls more often.
+The masked-Y/rCRS set (rCRS chrM) and earlier CHM13 builds with another chrY
+are rejected. The packaged manifest records all 25 primary sequence lengths and
+MD5s, both accepted chrY MD5s, the reference/index hashes, and the published PAR
+intervals.
 
 The FASTA must already be indexed. Equivalent FASTA encodings are checked through
 their actual indexed sequences, not a filename or a stale sequence dictionary.
 BAM/CRAM input must carry matching primary `@SQ` names, lengths and `M5`
-signatures; missing signatures cannot establish which reference variant was used.
+signatures, with the same chrY as the FASTA; missing signatures cannot
+establish which reference variant was used.
 VCF input is normalized to the reference's chromosome names, checked against any
 declared contig signatures, and every observed REF is checked against the actual
 FASTA before projection.
