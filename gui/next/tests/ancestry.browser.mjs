@@ -20,7 +20,7 @@ test(
   "European ancestry keeps its swatch when another person's largest region differs",
   { timeout: 45_000 },
   async (t) => {
-    const url = await startPreview(t);
+    const url = await startPreview(t, ["--mock-speed", "10", "--warm-app"]);
     const browser = await launchBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1440, height: 1160 }, colorScheme: "light" });
     page.setDefaultTimeout(10_000);
@@ -91,7 +91,7 @@ test(
         pseudo
       );
     const european = [];
-    // Cold preview loads also fetch unrelated assets. Wait for the rendered result UI instead of window.load.
+    // The rendered results, not the page-wide load event, tell us when to check the colours.
     for (const { person, file } of profiles) {
       await page.goto(`${url}/next/task/haplogroups/${slugFor(person.id)}/${slugFor(file.id)}`, {
         waitUntil: "commit",
