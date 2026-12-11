@@ -13,9 +13,12 @@ from wgsextract_cli.commands.ancestry._relate_vcf import (
 )
 from wgsextract_cli.commands.vcf.basic import plain_reference
 from wgsextract_cli.core.chromosomes import match_chromosome_name
-from wgsextract_cli.core.execution_context import current
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
-from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
+from wgsextract_cli.core.online_only import (
+    guards_reference_reads,
+    indexed_fasta_read,
+    reference_read,
+)
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna, sanitize_vcf_sample
 from wgsextract_cli.core.raw.dfasta_ancestry import decode_biallelic_dosage
@@ -180,18 +183,18 @@ def resolve_relate_reference(
         raise WGSExtractError(
             f"--ref is required for {item_path}: the reference FASTA it was aligned or called against."
         )
-    server_dfasta = item_kind == "dfasta" and current().server_job
-    cache_key = (fasta, server_dfasta)
+    guard_reference = item_kind == "dfasta" and guards_reference_reads()
+    cache_key = (fasta, guard_reference)
     if cache_key in prepared:
         return prepared[cache_key]
     if fasta.lower().endswith(".gz") and not Path(f"{fasta}.gzi").is_file():
-        # A server dFASTA job approved this exact FASTA, not its plain sibling.
-        with reference_read(fasta) if server_dfasta else contextlib.nullcontext():
+        # Approval covers the selected FASTA, not its plain sibling.
+        with reference_read(fasta) if guard_reference else contextlib.nullcontext():
             prepared[cache_key] = stack.enter_context(
-                plain_reference(fasta, tmp, reuse_sibling=not server_dfasta)
+                plain_reference(fasta, tmp, reuse_sibling=not guard_reference)
             )
         return prepared[cache_key]
     if not Path(f"{fasta}.fai").is_file():
-        with indexed_fasta_read(fasta) if server_dfasta else contextlib.nullcontext():
+        with indexed_fasta_read(fasta) if guard_reference else contextlib.nullcontext():
             build_fasta_indexes(fasta)
     return fasta

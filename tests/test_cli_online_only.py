@@ -1,14 +1,17 @@
 """Exact per-run CLI approval and the fallback when reference admission is incomplete."""
 
+import gzip
 import json
 import os
 import struct
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.consent_disclosure import record_consent_access
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_build_vcf
 from tests.test_online_only_approvals import _offline
@@ -16,6 +19,7 @@ from tests.test_online_only_files import _forbid_reads
 from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
 from wgsextract_cli.api import (
     AnalyzeComprehensiveParams,
+    AncestryRelateParams,
     BamToCramParams,
     RawInfoParams,
     RefDenseSaParams,
@@ -23,7 +27,9 @@ from wgsextract_cli.api import (
     RefStatusParams,
     RefVerifyParams,
 )
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.cli import online_only as cli_online_only
+from wgsextract_cli.commands.ancestry._dfasta_relate import resolve_relate_reference
 from wgsextract_cli.commands.ref.core_commands import run_verify
 from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
@@ -220,6 +226,111 @@ def test_raw_info_cli_can_read_the_explicit_online_only_dfasta_body(
             assert reader.fetch_region("chr1", 1, 4).sequence == "ACGT"
         with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
             DiploidFastaReader(sample, reference=True)
+
+
+@needs_tools("samtools")
+@pytest.mark.parametrize("approved", [False, True], ids=["refused", "approved"])
+def test_relate_cli_guards_gzip_dfasta_reference_after_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool
+) -> None:
+    source = tmp_path / "sample.dfna"
+    source.write_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nACGT\n")
+    fasta = tmp_path / "ref.fa.gz"
+    contents = b">chr1\nACGT\n"
+    fasta.write_bytes(gzip.compress(contents))
+    sibling = tmp_path / "ref.fa"
+    sibling.write_bytes(b">chr1\nAAAA\n")
+    Path(f"{sibling}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    params = AncestryRelateParams(inputs=(source,), ref=fasta)
+    verify_fasta = ReferenceLibrary.verify_fasta
+
+    def verify_then_evict(library: ReferenceLibrary) -> None:
+        verify_fasta(library)
+        _offline(monkeypatch, sibling, fasta)
+
+    _offline(monkeypatch, sibling)
+    with (
+        execution_context.bound(
+            cli_run=True,
+            approved_online_only=approval_keys((fasta,) if approved else ()),
+        ),
+        record_consent_access() as access,
+        ExitStack() as stack,
+    ):
+        cli_online_only.check_reference_inputs(params)
+        monkeypatch.setattr(ReferenceLibrary, "verify_fasta", verify_then_evict)
+        if approved:
+            prepared = resolve_relate_reference(
+                str(source), "dfasta", fasta, str(tmp_path), stack, {}
+            )
+            assert Path(prepared).read_bytes() == contents
+            assert Path(f"{prepared}.fai").is_file()
+            assert access.opened_paths == {fasta.resolve()}
+        else:
+            with pytest.raises(
+                OnlineOnlyError, match="--allow-online-only PATH"
+            ) as denied:
+                resolve_relate_reference(
+                    str(source), "dfasta", fasta, str(tmp_path), stack, {}
+                )
+            assert f"\n  {fasta}" in str(denied.value)
+            access.assert_disclosed()
+
+
+@pytest.mark.parametrize("locus", ["1", "1-2"], ids=["site", "region"])
+@pytest.mark.parametrize("approved", [False, True], ids=["refused", "approved"])
+def test_lookup_cli_guards_dfasta_reference_after_admission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    locus: str,
+    approved: bool,
+) -> None:
+    source = tmp_path / "sample.dfna"
+    source.write_bytes(b">chr1 [format=wgse-diploid-fasta/1.0]\nTCGT\n")
+    fasta = tmp_path / "ref.fa"
+    fasta.write_bytes(b">chr1\nACGT\n")
+    Path(f"{fasta}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    args = [
+        "lookup",
+        "--input",
+        str(source),
+        "--ref",
+        str(fasta),
+        "--locus",
+        f"GRCh38:chr1:{locus}",
+        "--build",
+        "GRCh38",
+        "--network",
+        "off",
+        "--json",
+    ]
+    check_reference_inputs = cli_online_only.check_reference_inputs
+
+    def admit_then_evict(params: Params) -> None:
+        check_reference_inputs(params)
+        _offline(monkeypatch, fasta)
+
+    _offline(monkeypatch)
+    monkeypatch.setattr(cli_online_only, "check_reference_inputs", admit_then_evict)
+    with record_consent_access() as access:
+        if not approved:
+            with pytest.raises(SystemExit) as denied:
+                main(args)
+            assert denied.value.code == 2
+            error = capsys.readouterr().err
+            assert f"\n  {fasta}" in error
+            assert "--allow-online-only PATH" in error
+            access.assert_disclosed()
+        else:
+            main([*args, "--allow-online-only", str(fasta)])
+            result = json.loads(capsys.readouterr().out)
+            assert result["status"] == "ok"
+            target = "site" if locus == "1" else "region"
+            [call] = result["details"][target]["calls"]
+            assert call["ref"] == "A"
+            assert call["alts"] == ["T"]
+            assert access.opened_paths == {fasta.resolve()}
 
 
 def test_analyze_cli_discloses_inferred_cadd_indel_track_index_and_receipt(

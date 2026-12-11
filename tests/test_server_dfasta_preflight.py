@@ -767,7 +767,7 @@ def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ref = _write_plain_dfna(tmp_path / "hg38.fa")
-    with DiploidFastaReader(ref) as reader:
+    with DiploidFastaReader(ref, reference=True) as reader:
         _patch_cloud_stats(
             monkeypatch,
             {_cloud_stat_key(ref.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
@@ -780,7 +780,7 @@ def test_dfasta_reference_body_that_becomes_online_only_is_not_opened(
             with pytest.raises(OnlineOnlyError, match=ref.name):
                 next(iter_reference_fasta(str(ref)))
             with pytest.raises(OnlineOnlyError, match=ref.name):
-                DiploidFastaReader(ref)
+                DiploidFastaReader(ref, reference=True)
             with pytest.raises(OnlineOnlyError, match=ref.name):
                 reader.fetch_raw_slice(entry, 0, 1)
         access.assert_disclosed()
