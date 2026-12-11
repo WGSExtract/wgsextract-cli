@@ -55,6 +55,7 @@ from wgsextract_cli.core.microarray.templates import (
     convert_to_vendor_format,
     get_template_format,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference_library
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result
@@ -129,7 +130,10 @@ def _marker_ids(
 
     all_sites = all_sites_target(lib.root, "GRCh37", None)
     markers: dict[tuple[str, int], str] = {}
-    with gzip.open(all_sites, "rt", encoding="utf-8") as source:
+    with (
+        reference_read(all_sites),
+        gzip.open(all_sites, "rt", encoding="utf-8") as source,
+    ):
         for line in source:
             if line.startswith("#"):
                 continue

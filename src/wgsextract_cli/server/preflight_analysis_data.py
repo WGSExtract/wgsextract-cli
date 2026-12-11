@@ -9,6 +9,7 @@ from wgsextract_cli.api._specs.ancestry import AncestryAdmixtureParams
 from wgsextract_cli.api._specs.health import HealthPgsParams
 from wgsextract_cli.api._specs.lineage import LineageMtParams, LineageYParams
 from wgsextract_cli.api._specs.microarray import (
+    MicroarrayLiftoverParams,
     MicroarrayParams,
 )
 from wgsextract_cli.api.vcf_specs.annotations import (
@@ -32,7 +33,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.resolver import library_roots
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .analysis_downloads import analysis_reference_files
 from .reference_checksum_paths import INDEXED_ANNOTATIONS
@@ -222,6 +223,77 @@ def _pgs_missing(params: HealthPgsParams) -> list[Asset]:
                 )
             )
     return missing
+
+
+def _liftover_missing(params: MicroarrayLiftoverParams) -> list[Asset]:
+    """Chains a RAW liftover needs but the library lacks. They ship with
+    reference bootstrap v1, so this blocks and points there (#2609)."""
+    params = with_config_defaults(params)
+    if params.targets or not params.input or not params.target:
+        return []
+    from wgsextract_cli.commands.microarray_liftover import (
+        liftover_library,
+        resolve_source_build,
+    )
+    from wgsextract_cli.core.microarray import raw_liftover_chains
+
+    try:
+        target = raw_liftover_chains.parse_build(params.target, "--target")
+        if params.source_build:
+            source = raw_liftover_chains.parse_build(
+                params.source_build, "--source-build"
+            )
+        else:
+            input_path = Path(params.input).expanduser().absolute()
+            # Parsing an online-only kit would download it.
+            if not (
+                read_scope.may_follow(input_path)
+                and input_path.is_file()
+                and online_only.may_read(input_path)
+            ):
+                return []
+            source, _, _ = resolve_source_build(params, input_path)
+    except WGSExtractError:
+        return []
+    _reflib, directories = liftover_library(params)
+    status = raw_liftover_chains.target_status(source, target, directories)
+    if status.state != "missing":
+        return []
+    return [Asset(raw_liftover_chains.missing_chains_message(status, source))]
+
+
+def _microarray_bootstrap_missing(
+    params: MicroarrayParams, root: str, resource_roots: list[str], build: str | None
+) -> list[Asset]:
+    """A vendor-kit run needs reference bootstrap v1's templates, targets and
+    chains, and an hg38 AADR run its GRCh37->GRCh38 chain. Nothing is
+    downloaded for them: the run is blocked until ``ref bootstrap`` (#2609)."""
+    from wgsextract_cli.core.liftover_chains import MISSING_CHAIN_HINT
+    from wgsextract_cli.core.microarray.aadr import (
+        aadr_panel,
+        find_installed_aadr_chain,
+    )
+    from wgsextract_cli.core.ref_library.processing import require_bootstrap_major
+
+    keys = [key.strip() for key in params.formats.split(",") if key.strip()]
+    if not params.ref_vcf_tab and any(aadr_panel(key) is None for key in keys):
+        try:
+            require_bootstrap_major(root, "Microarray generation")
+        except UsageError as error:
+            return [Asset(str(error))]
+    resolved = canonical_build(build) if build else None
+    if (
+        resolved == "hg38"
+        and any(aadr_panel(key) for key in keys)
+        and find_installed_aadr_chain(resolved, resource_roots, exists=_present) is None
+    ):
+        return [
+            Asset(
+                "AADR exports on GRCh38 need the reference bootstrap's "
+                f"GRCh37->GRCh38 liftOver chain. {MISSING_CHAIN_HINT}"
+            )
+        ]
+    return []
 
 
 # track -> (display label, supported builds, whether ref installer takes --build)
@@ -471,6 +543,8 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         ]
     elif isinstance(params, HealthPgsParams):
         return _pgs_missing(params)
+    elif isinstance(params, MicroarrayLiftoverParams):
+        return _liftover_missing(params)
     elif isinstance(params, MicroarrayParams):
         from wgsextract_cli.core.aadr_resources import AADR_2M_URL
         from wgsextract_cli.core.microarray.aadr import (
@@ -484,7 +558,10 @@ def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
         root = str(resolve_reference_library(roots.root))
         resource_roots = list(dict.fromkeys(d for d in (roots.beside_fasta, root) if d))
         # LiftOver chains and all-sites targets ship with reference bootstrap
-        # v1 (#2609); only AADR 2M is a separate download.
+        # v1 (#2609): they block without a download; AADR 2M downloads.
+        missing.extend(
+            _microarray_bootstrap_missing(filled_micro, root, resource_roots, build)
+        )
         keys = [key.strip() for key in filled_micro.formats.split(",") if key.strip()]
         aadr_panels = [panel for key in keys if (panel := aadr_panel(key))]
         if aadr_panels:
