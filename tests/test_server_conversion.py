@@ -260,56 +260,6 @@ def _alignment(root, *, known_reference=True):
     return Path(bam), ref
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows chmod does not revoke directory writes"
-)
-def test_2608_guided_fastq_export_uses_configured_output_from_read_only_input(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    bam, _ = _alignment(source)
-    output = tmp_path / "output"
-    output.mkdir()
-    config = tmp_path / "config.toml"
-    config.write_text(
-        f"output_directory = {json.dumps(str(output))}\n", encoding="utf-8"
-    )
-    mode = source.stat().st_mode
-    source.chmod(0o555)
-    try:
-        if os.access(source, os.W_OK):
-            pytest.skip("This account can still write to a read-only directory")
-        job_id = str(uuid4())
-        with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
-            status, job = client.request(
-                "POST",
-                "/ops/bam/unalign?wait=30&full=1",
-                {
-                    "input": str(bam),
-                    "se": "unpaired.fastq.gz",
-                    "network": "off",
-                    "threads": 1,
-                },
-                headers={
-                    "X-WGSE-Origin": '{"surface":"guided"}',
-                    "X-WGSE-Job-ID": job_id,
-                },
-            )
-        assert status == 200 and job["status"] == "succeeded", job
-        files = {item["role"]: Path(item["path"]) for item in job["result"]["outputs"]}
-        run = output / f"convert-{job_id}"
-        assert {file.parent for file in files.values()} == {run}
-        assert files["fastq_single"] == run / "unpaired.fastq.gz"
-        assert (
-            b"@read1"
-            in gzip.decompress(files["fastq_single"].read_bytes()).splitlines()
-        )
-        assert not (source / "WGSEv6").exists()
-    finally:
-        source.chmod(mode)
-
-
 def _job(client, op, **params):
     status, job = client.request("POST", f"/ops/{op}?wait=60", params)
     assert status == 200, job

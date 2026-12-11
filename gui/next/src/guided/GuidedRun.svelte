@@ -14,6 +14,7 @@
   import PublicDataPrompt from "../tools/PublicDataPrompt.svelte";
   import { selectionFor, selectionKey, unresolvedDownload } from "../tools/public-data.ts";
   import { childPath } from "./convert.ts";
+  import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
   import { jobLink, operationSchema, RequestError, startOperation, type Parameters } from "./operations.ts";
@@ -49,10 +50,12 @@
   const planned = $derived.by<Parameters | undefined>(() => {
     const properties = schema?.properties;
     if (!properties || typeof params?.input !== "string") return;
-    const { outdir, ...options } = params;
     const values = {
-      ...options,
-      ...(typeof outdir === "string" && outdir.trim() ? { outdir: childPath(outdir, `ancestry-${nextId}`) } : {}),
+      ...params,
+      outdir:
+        typeof params.outdir === "string"
+          ? childPath(params.outdir, `ancestry-${nextId}`)
+          : runFolder(params.input, nextId),
       network: "off",
     };
     return Object.fromEntries(Object.entries(values).filter(([name]) => Object.hasOwn(properties, name)));

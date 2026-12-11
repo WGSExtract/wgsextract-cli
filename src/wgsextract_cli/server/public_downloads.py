@@ -133,11 +133,6 @@ def review_or_launch(
                     op,
                     {**selection, **extra},
                     guard,
-                    guided_job_id=(
-                        job_id
-                        if origin and origin["surface"] == "guided" and not review
-                        else None
-                    ),
                 )
                 # Consent for public downloads never approves online-only inputs.
                 submission.require_approved(frozenset())

@@ -32,9 +32,9 @@ test(
         ["/invalid/", 400, "The selected settings are invalid"],
         ["/unavailable/", 503, "Internal service detail"],
       ];
-      const failure = errors.find(([folder]) => body.params.outdir?.startsWith(folder));
+      const failure = errors.find(([folder]) => body.params.outdir.startsWith(folder));
       if (failure) return route.fulfill({ status: failure[1], json: { error: { message: failure[2] } } });
-      const blocked = body.params.outdir?.startsWith("/blocked/");
+      const blocked = body.params.outdir.startsWith("/blocked/");
       await route.fulfill({
         json: {
           ready: !blocked,
@@ -99,7 +99,7 @@ test(
     await page.getByText("Offline estimate unavailable.").waitFor();
     assert.equal(await page.getByText("Internal service detail").count(), 0); // locator-guard: dynamic — mocked diagnostic or log line
     assert.equal(
-      checks.find((body) => body.op === "reads/subset" && body.params.outdir?.startsWith("/unavailable/"))?.params
+      checks.find((body) => body.op === "reads/subset" && body.params.outdir.startsWith("/unavailable/"))?.params
         .network,
       "off"
     );
@@ -155,7 +155,6 @@ test(
     await source.fill("/data/fixture.bam");
     await page.getByText("All options", { exact: true }).click();
     await page.getByRole("radio", { name: /Subset reads/ }).check();
-    await page.getByLabel("Save under").fill("/chosen");
     const percent = page.getByLabel("Reads to keep (%)");
     await percent.fill("100");
     assert.equal(await run.isDisabled(), true);
@@ -225,7 +224,7 @@ test(
     const requestId = receipt.request.headers()["x-wgse-job-id"];
     assert.equal(requestId, firstId);
     assert.match(requestId, /^[a-f0-9-]{36}$/);
-    assert.equal(outdir, `/chosen/convert-${requestId}`);
+    assert.equal(outdir, `/data/WGSEv6/convert-${requestId}`);
     const job = receipt.body;
     assert.equal(job.id, requestId);
     await source.fill("/data/fixture.cram");
@@ -361,15 +360,10 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   const r2 = "/data/Alice/reads_R2.fastq.bgz";
   const outName = "reads.unaligned.bam";
   const op = "bam/to-ubam";
-  const outputDirectory = "/results";
   let job;
-  let submitted;
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
   });
-  await page.route("**/api/next/settings", (route) =>
-    route.fulfill({ json: { remote: false, values: { output_directory: outputDirectory } } })
-  );
   await page.route("**/v1/library?include_unlisted=1", (route) =>
     route.fulfill({
       json: {
@@ -392,15 +386,14 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
       return route.fulfill({ json: { op, params: { properties: { r1: path, r2: path } } } });
     }
     const id = request.headers()["x-wgse-job-id"];
-    submitted = request.postDataJSON();
-    const outdir = `${outputDirectory}/convert-${id}`;
+    const params = request.postDataJSON();
     job = {
       id,
       op,
       status: "succeeded",
       created: "2026-01-01",
-      params: { ...submitted, outdir },
-      result: { outputs: [{ path: `${outdir}/${outName}` }] },
+      params,
+      result: { outputs: [{ path: `${params.outdir}/${outName}` }] },
     };
     await route.fulfill({ status: 202, json: { id } });
   });
@@ -423,8 +416,7 @@ test("person-page Convert runs from assigned FASTQ and reopens the saved uBAM", 
   const action = page.getByRole("region", { name: "Conversion action" });
   await action.getByRole("button", { name: "Convert", exact: true }).click();
   await action.getByRole("link", { name: "View job" }).waitFor();
-  assert.equal(submitted.outdir, undefined, "blank Save under must defer to the configured output directory");
-  assert.deepEqual(submitted, { r1, r2, network: "off" });
+  assert.deepEqual(job.params, { r1, r2, network: "off", outdir: `/data/Alice/WGSEv6/convert-${job.id}` });
 
   await page.reload();
   const saved = page.getByRole("link", { name: "View saved result" });

@@ -559,6 +559,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
         "input": str(calls),
         "bootstrap": 0,
         "threads": 1,
+        "outdir": str(tmp_path),
     }
     assets = [("", base, sample["sha256"]), ("REGIONS_", regions, regional_pin)]
     if paint:
@@ -566,8 +567,6 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
         fixture_painting = ancestry_reference.painting_path(str(sample["reflib"]))
         pin = painting_file(regions, fixture_painting, base)
         assets.append(("PAINTING_", fixture_painting, pin))
-    else:
-        options["outdir"] = str(tmp_path)
     selector = {"kind": "analysis", "id": "ancestry/admixture", "options": options}
     trace = tmp_path / "consent-access.json"
     files = {path.name: path.read_bytes() for _, path, _ in assets}
@@ -605,9 +604,6 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
 
         monkeypatch.setattr(public_downloads, "public_download_plan", slow_plan)
         job_id = str(uuid4())
-        headers = {"X-WGSE-Job-ID": job_id}
-        if paint:
-            headers["X-WGSE-Origin"] = '{"surface":"guided"}'
         first_result: list[tuple[int, dict[str, object]]] = []
 
         def launch_with_stale_plan() -> None:
@@ -621,7 +617,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
                         "network": "full",
                         "allow_large_download": False,
                     },
-                    headers=headers,
+                    headers={"X-WGSE-Job-ID": job_id},
                 )
             )
 
@@ -645,7 +641,7 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
                     "network": "full",
                     "allow_large_download": False,
                 },
-                headers=headers,
+                headers={"X-WGSE-Job-ID": job_id},
             )
             assert (dup_status, dup_body["error"]["code"]) == (409, "job_id_in_use")
         finally:
@@ -671,19 +667,14 @@ def test_2224_launch_reserves_job_id_before_plan_and_releases_on_error(
                 "network": "full",
                 "allow_large_download": False,
             },
-            headers=headers,
+            headers={"X-WGSE-Job-ID": job_id},
         )
         assert ok_status == 202 and launched["id"] == job_id
         _, done = client.request("GET", f"/jobs/{job_id}?wait=15&full=1")
         assert done["status"] == "succeeded", done
         assert_reviewed_download(trace, origins=plan["origins"], fixture_urls=urls)
         if paint:
-            assert (
-                tmp_path
-                / "WGSEv6"
-                / f"ancestry-{job_id}"
-                / "calls.ancestry.painting.tsv"
-            ).is_file()
+            assert (tmp_path / "calls.ancestry.painting.tsv").is_file()
 
 
 def test_2224_job_lookup_during_admission_never_reports_unknown_job(

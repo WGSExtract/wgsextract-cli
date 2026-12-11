@@ -12,6 +12,7 @@
     conversionChoices,
     conversions,
     convertRequest,
+    outputParent,
     validPath,
     validPercent,
     type Conversion,
@@ -118,6 +119,7 @@
   const heading = $derived(
     person && kind ? message("next.guided.convert.personTitle", { person: person.name, kind }) : text.convert
   );
+  const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
   const history = useSavedResults(
     () => (validPath(input) && (kind || fastq) ? [input] : []),
@@ -383,7 +385,7 @@
         <input
           type="text"
           bind:value={outdir}
-          placeholder={message("next.ui.guided.convert.server-default")}
+          placeholder={outputHint}
           spellcheck="false"
           aria-invalid={Boolean(outdir && !validPath(outdir))}
         />
