@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import sys
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from fnmatch import fnmatch
@@ -86,6 +87,11 @@ class ReferenceProbe(NamedTuple):
 
     max_index_bytes: int | None = MAX_INDEX_BYTES
     max_entries: int = 256
+
+
+# Retry entry-limited searches with a complete listing (islice takes one more
+# than the bound), while still bounding metadata reads.
+DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
 
 
 class ReferenceProbeLimit(Exception):

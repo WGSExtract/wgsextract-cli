@@ -30,6 +30,7 @@ from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import expand_path, is_cloud_offline_path
 from wgsextract_cli.core.raw.reader import is_dfasta_file, is_dfasta_path
 from wgsextract_cli.core.ref_library.assets import (
+    DISCLOSURE_PROBE,
     ReferenceProbeLimit,
     is_fasta_path,
     online_only_fasta_candidates,
@@ -56,7 +57,6 @@ from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from . import online_only_approval
-from .analysis_downloads import analysis_reference_files
 from .download_jobs import bind_destination, is_download
 from .operations import (
     Operation,
@@ -68,8 +68,6 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
-from .reference_checksum_paths import DISCLOSURE_PROBE, reference_checksum_paths
-from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic, JobInputs
 
 # In precedence order: a trio's proband overrides its other inputs.
@@ -458,14 +456,20 @@ def online_only_input_entries(
                 if selection.unconfirmed is not None:
                     unconfirmed_references.setdefault(selection.unconfirmed)
 
-        for _, candidate in analysis_reference_files(params):
-            record("ref", candidate)
+        # Plain info still checks its FASTA below, but it does not read
+        # analysis resources or the assets handled by checksum discovery.
+        if op_name != "info":
+            from .analysis_downloads import analysis_reference_files
+            from .reference_checksum_paths import reference_checksum_paths
 
-        with online_only.local_reads_only():
-            for field_name, candidate in reference_checksum_paths(
-                params, report_unconfirmed=record_unconfirmed_annotation
-            ):
-                record(field_name, candidate)
+            for _, candidate in analysis_reference_files(params):
+                record("ref", candidate)
+
+            with online_only.local_reads_only():
+                for field_name, candidate in reference_checksum_paths(
+                    params, report_unconfirmed=record_unconfirmed_annotation
+                ):
+                    record(field_name, candidate)
 
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (
@@ -631,6 +635,8 @@ def prepare_submission(
     allow_online_only: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
+    from .repair_hints import safe_ref_index_destination
+
     original = params_from_json(op, raw)
     if guard is not None:
         guard.check_request(original)
