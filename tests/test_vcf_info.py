@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import shlex
 import shutil
@@ -31,6 +32,7 @@ from wgsextract_cli.core.atomic_output import (
     publication_lock,
     publish_new_output_set,
 )
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import (
     clear_tool_caches,
     find_discvrseq_jar,
@@ -265,6 +267,30 @@ def test_vcf_info_reports_indexed_counts_samples_and_build(tmp_path):
     assert "GRCh38" in result.text
     assert "NA12878" in result.text
     assert "3 across 2 contigs" in result.text
+
+
+@needs_tools("bcftools")
+@pytest.mark.parametrize(
+    ("engine", "tool", "key", "error"),
+    [
+        ("variantqc", "discvrseq", "discvrseq_jar", "DISCVRSeq JAR not found"),
+        ("granite", "granite", "granite_executable", "granite executable not found"),
+    ],
+)
+def test_qc_vcf_rejects_bad_configured_tool_even_with_path_fallback(
+    tmp_path, monkeypatch, engine, tool, key, error
+):
+    vcf = _write_vcf(tmp_path / "sample.vcf", ["##fileformat=VCFv4.2"], [])
+    python_tool(tmp_path, tool, "raise SystemExit('unexpected fallback tool')\n")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    missing = tmp_path / "missing"
+    config = tmp_path / "config.toml"
+    config.write_text(f"{key} = {json.dumps(str(missing))}\n", encoding="utf-8")
+    with scoped_config(config):
+        assert get_tool_path(tool)
+        with pytest.raises(api.CommandFailed, match=error) as failed:
+            api.qc.vcf(QcVcfParams(engine=engine, input=vcf))
+        assert str(missing) in str(failed.value)
 
 
 @needs_tools("bcftools")

@@ -292,8 +292,10 @@ def online_only_input_entries(
     still identify those files.
     """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if (op_name == "annotate/custom" and values.get("ann_vcf")) or (
-        op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna"
+    if (
+        (op_name == "annotate/custom" and values.get("ann_vcf"))
+        or (op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna")
+        or (op_name == "qc/vcf" and getattr(params, "engine", None) != "variantqc")
     ):
         skipped.add("ref")
     if references_only and isinstance(params, RefGeneMapParams):
@@ -471,7 +473,6 @@ def online_only_input_entries(
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (
             ref_field in field_names
-            and (op_name != "qc/vcf" or getattr(params, "engine", None) == "variantqc")
             and ref_field not in skipped
             and (genomic_inputs or online_only_genomic)
         ):

@@ -14,6 +14,7 @@ from typing import Any
 
 from wgsextract_cli.api._specs.qc import QcVcfParams
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.dependencies import find_discvrseq_jar, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -154,8 +155,8 @@ def run_variantqc(params: QcVcfParams) -> None:
     all_vcfs = [vcf_path, *extra_paths]
 
     _, memory = get_resource_defaults(None, params.memory)
-    explicit_jar = os.fspath(params.discvrseq_jar) if params.discvrseq_jar else None
-    cmd_base = _discvrseq_argv(explicit_jar, memory)
+    jar = params.discvrseq_jar or settings.get("discvrseq_jar")
+    cmd_base = _discvrseq_argv(os.fspath(jar) if jar else None, memory)
 
     ref_arg = os.fspath(params.ref) if params.ref else None
     user_fasta = ref_arg if ref_arg and is_fasta_path(ref_arg) else None
@@ -391,8 +392,8 @@ def run_granite_qc(params: QcVcfParams) -> None:
         str(vcf_path), "vcf_input" if params.vcf_input else "input"
     )
 
-    explicit_granite = os.fspath(params.granite_path) if params.granite_path else None
-    granite_cmd = _granite_argv(explicit_granite)
+    granite = params.granite_path or settings.get("granite_executable")
+    granite_cmd = _granite_argv(os.fspath(granite) if granite else None)
 
     from wgsextract_cli.core.vcf_samples import list_samples
 
