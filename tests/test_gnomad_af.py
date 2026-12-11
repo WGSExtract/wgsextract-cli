@@ -82,8 +82,8 @@ def test_1419_same_columns_do_not_make_old_gnomad_tables_current(
 
         with pytest.raises(api.CommandFailed, match="needs rebuilding.*--download"):
             api.ref.gnomad(check)
-        result = api.vcf.gnomad(
-            api.VcfGnomadParams(
+        result = api.annotate.gnomad(
+            api.AnnotateGnomadParams(
                 vcf_input=sample, gnomad_file=table, outdir=tmp_path / "out"
             )
         )
@@ -139,8 +139,8 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
     rebuild = api.RefGnomadParams(ref=library, release="4.1", download=True, threads=2)
 
     def annotate(path: Path, folder: str):
-        return api.vcf.gnomad(
-            api.VcfGnomadParams(
+        return api.annotate.gnomad(
+            api.AnnotateGnomadParams(
                 vcf_input=sample, gnomad_file=path, outdir=tmp_path / folder, max_af=0.2
             )
         )
@@ -179,8 +179,8 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
         assert "gnomad_faf95_unavailable" in {w.code for w in legacy.warnings}
         result = tmp_path / "legacy" / "gnomad_annotated.vcf.gz"
         assert _query(result, "%ALT:%GNOMAD_AF")[:3] == ["G:.", "T:0.25", "A:."]
-        exported = api.vcf.table(
-            api.VcfTableParams(vcf_input=result, outdir=tmp_path / "legacy")
+        exported = api.vcf.export(
+            api.VcfExportParams(vcf_input=result, outdir=tmp_path / "legacy")
         )
         assert "gnomad_faf95_unavailable" in {w.code for w in exported.warnings}
         assert not server.requests
@@ -285,8 +285,8 @@ def test_1623_cold_and_warm_gnomad_match_shifted_indels_with_faf95(
     data = []
     for folder, cached in (("cold", False), ("warm", True)):
         outdir = tmp_path / folder
-        result = api.vcf.gnomad(
-            api.VcfGnomadParams(
+        result = api.annotate.gnomad(
+            api.AnnotateGnomadParams(
                 vcf_input=sample, gnomad_file=compressed, ref=ref, outdir=outdir
             )
         )

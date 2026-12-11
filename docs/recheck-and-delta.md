@@ -18,7 +18,7 @@ resources the run used, each with:
 | `path`, `fingerprint` | The file and its [fingerprint](result-manifest.md#fingerprints). |
 | `source_url`, `licence`, `licence_url`, `attribution` | The publisher and its terms from the audited [resource catalog](resource-mirrors.md). Recording a resource's terms doesn't make the data redistributable; see the source's own terms. |
 
-The `vcf` annotators (`vcf clinvar`, `vcf revel`, `vcf gnomad`, ...) record
+The `vcf` annotators (`annotate clinvar`, `annotate revel`, `annotate gnomad`, ...) record
 the resource they read. `report` records its gene list and copies the
 resources of the runs its sections show, so a report's manifest keeps the
 releases its findings rest on. Manifests written before this have no
@@ -61,7 +61,7 @@ runs used (`same`, `changed` with its release as `installed_release`,
 folders). Copies of the same release at different paths are checked separately.
 `used_by` lists the runs, and `next_step` says what to do: download
 the newer release yourself (for ClinVar from NCBI, then pass it with
-`vcf clinvar --clinvar-file`), then rerun those commands, the analyses before
+`annotate clinvar --clinvar-file`), then rerun those commands, the analyses before
 the report. If the installed file already has that release, rerun without
 downloading it again. `wgsextract ref <resource>` installs the release this WGS Extract
 pins, often an audited mirror snapshot, which may be older than the newest. A
@@ -105,7 +105,7 @@ sample, else the sample the run recorded selecting, else the input's file
 name), by meaning
 rather than bytes. Timestamps, ordering, file paths and regenerated documents
 are ignored, and no network request is made. Two report manifests are
-compared section by section; any other pair of manifests (two `vcf clinvar`
+compared section by section; any other pair of manifests (two `annotate clinvar`
 runs, say) is compared by status, warnings, metrics, outputs and provenance.
 
 Report findings are matched by section and variant (`chrom:pos:ref:alt`), or

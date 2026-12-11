@@ -27,7 +27,7 @@ def test_1087_inferred_output_symlink_cannot_escape_allowed_input_folder(tmp_pat
     except OSError:
         pytest.skip("symlinks are unavailable")
     params = params_from_json(
-        find("vcf/table"), {"vcf_input": str(allowed / "sample.vcf")}
+        find("vcf/export"), {"vcf_input": str(allowed / "sample.vcf")}
     )
     with pytest.raises(RequestError) as error:
         PathGuard([allowed]).check(params)
@@ -70,7 +70,7 @@ def test_1087_server_output_follows_the_vcf_override(tmp_path, monkeypatch):
     monkeypatch.delitem(settings, "output_directory", raising=False)
     checked = PathGuard([tmp_path]).check(
         params_from_json(
-            find("vcf/table"),
+            find("vcf/export"),
             {
                 "input": str(tmp_path / "old" / "sample.vcf"),
                 "vcf_input": str(tmp_path / "current" / "sample.vcf"),
@@ -135,14 +135,14 @@ def test_path_guard_checks_the_library_of_a_home_relative_fasta(
         PathGuard([genomes]).check(find(op).params(ref="~/lib/genomes/x.fa"))
 
 
-@pytest.mark.parametrize("op", ["vcf/impute", "ref/imputation"])
+@pytest.mark.parametrize("op", ["call/impute", "ref/imputation"])
 def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
     genomes = tmp_path / "library" / "genomes"
     genomes.mkdir(parents=True)
     fasta = genomes / "hg38.fa"
     fasta.write_text(">chr20\nA\n", encoding="utf-8")
     request = {"ref": str(fasta), "chromosomes": "chr20"}
-    if op == "vcf/impute":
+    if op == "call/impute":
         request["vcf_input"] = str(genomes / "chip.vcf.gz")
     params = params_from_json(find(op), request)
     with pytest.raises(RequestError) as error:
@@ -153,7 +153,7 @@ def test_732_imputation_checks_the_library_above_an_allowed_fasta(tmp_path, op):
 
 @pytest.mark.parametrize(
     ("op", "delete"),
-    [("vcf/impute", False), ("ref/imputation", False), ("ref/imputation", True)],
+    [("call/impute", False), ("ref/imputation", False), ("ref/imputation", True)],
 )
 @pytest.mark.parametrize("configured", ["reference_library", "reference_fasta"])
 def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
@@ -172,7 +172,7 @@ def test_732_omitted_imputation_ref_cannot_escape_allowed_roots(
         monkeypatch.setitem(settings, "reference_library", str(allowed))
         monkeypatch.setitem(settings, "reference_fasta", str(fasta))
     request = {"chromosomes": "chr20"}
-    if op == "vcf/impute":
+    if op == "call/impute":
         request["vcf_input"] = str(allowed / "chip.vcf.gz")
     else:
         request["delete"] = delete
@@ -313,7 +313,7 @@ def test_1186_server_refuses_unauthorized_grch37_ybrowse_paths(tmp_path, relativ
 
 
 @pytest.mark.parametrize(
-    "op", ["ref/regulatory", "vcf/regulatory", "vcf/chain-annotate"]
+    "op", ["ref/regulatory", "annotate/regulatory", "annotate/chain"]
 )
 def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, op):
     library = tmp_path / "library"
@@ -327,7 +327,7 @@ def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, o
     request = {"ref": str(library)}
     if op != "ref/regulatory":
         request["input"] = str(library / "sample.vcf")
-    if op == "vcf/chain-annotate":
+    if op == "annotate/chain":
         request["annotations"] = "regulatory"
     params = params_from_json(find(op), request)
     with pytest.raises(RequestError) as error:
@@ -339,10 +339,10 @@ def test_1624_screen_refuses_a_downloads_symlink_outside_the_library(tmp_path, o
     ("op", "receipt", "pairs"),
     [
         ("ref/gtex", False, None),
-        ("vcf/gtex", True, None),
-        ("vcf/chain-annotate", True, None),
+        ("annotate/gtex", True, None),
+        ("annotate/chain", True, None),
         ("ref/gtex", False, "Whole_Blood"),
-        ("vcf/chain-annotate", True, "Whole_Blood"),
+        ("annotate/chain", True, "Whole_Blood"),
     ],
 )
 def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
@@ -366,7 +366,7 @@ def test_gtex_1662_1669_refuses_track_and_receipt_symlinks_outside_library(
         request["pairs"] = pairs
     if op != "ref/gtex":
         request["input"] = str(library / "sample.vcf")
-    if op == "vcf/chain-annotate":
+    if op == "annotate/chain":
         request["annotations"] = "gtex"
     with pytest.raises(RequestError) as error:
         PathGuard([library]).check(params_from_json(find(op), request))
@@ -401,7 +401,7 @@ def test_2009_download_refuses_an_escaping_segment_progress_file(tmp_path, op):
     assert error.value.code == "path_not_allowed"
 
 
-@pytest.mark.parametrize("op", ["vcf/impute", "ref/imputation"])
+@pytest.mark.parametrize("op", ["call/impute", "ref/imputation"])
 @pytest.mark.parametrize("escape", ["panel-folder", "binary", "marker-path"])
 def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
     from wgsextract_cli.core import imputation_panel
@@ -432,7 +432,7 @@ def test_732_imputation_rejects_escaping_panel_paths(tmp_path, op, escape):
                 encoding="utf-8",
             )
     request = {"ref": str(library), "chromosomes": "chr20"}
-    if op == "vcf/impute":
+    if op == "call/impute":
         request["vcf_input"] = str(library / "chip.vcf.gz")
     with pytest.raises(RequestError) as error:
         PathGuard([library]).check(params_from_json(find(op), request))

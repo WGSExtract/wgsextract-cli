@@ -144,7 +144,7 @@ When `vcf merge` or `analyze comprehensive` takes a multi-sample input, its
 resolved sample name must match across inputs; it will not rename another
 person's calls to match.
 
-Site-only readers such as `info gene` and `vcf table` can still describe
+Site-only readers such as `info gene` and `vcf export` can still describe
 VCFs without genotypes. Cohort analyses, relationship analysis
 and VCF header inspection still read all samples by design. Site annotation
 keeps all samples unless the output is explicitly a single-person confidence

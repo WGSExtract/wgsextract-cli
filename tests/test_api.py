@@ -267,17 +267,17 @@ def test_the_human_report_is_on_the_result_as_the_cli_prints_it(
     fake_data, tmp_path, capsys
 ):
     """#346: an API caller gets the text the CLI prints, both from
-    ``human_output`` (vcf table) and from a former print() renderer that
+    ``human_output`` (vcf export) and from a former print() renderer that
     --json skipped (ref status); --json stdout is still only the manifest."""
     vcf = FAKE_DIR / "fake.vcf.gz"
-    table = api.vcf.table(api.VcfTableParams(input=vcf, outdir=tmp_path))
+    table = api.vcf.export(api.VcfExportParams(input=vcf, outdir=tmp_path))
     status = api.ref.status(api.RefStatusParams(ref=FAKE_DIR))
     assert capsys.readouterr().out == ""
     assert "variant rows" in table.text
     assert "Reference library:" in status.text
 
     cli_runs = [
-        (["vcf", "table", "-i", str(vcf), "--outdir", str(tmp_path)], table),
+        (["vcf", "export", "-i", str(vcf), "--outdir", str(tmp_path)], table),
         (["ref", "status", "--ref", str(FAKE_DIR)], status),
     ]
     all_argvs = [
@@ -928,8 +928,8 @@ def test_vcf_filter_and_table_read_vcf_input(fake_data, tmp_path):
     expected = _vcf_records(vcf, "-r", "chr1", "-i", "QUAL>30")
     assert expected and _vcf_records(out) == expected
 
-    table = api.vcf.table(
-        api.VcfTableParams(input=out, outdir=tmp_path, no_sqlite=True)
+    table = api.vcf.export(
+        api.VcfExportParams(input=out, outdir=tmp_path, no_sqlite=True)
     )
     assert_valid(table)
     (row_file,) = [o for o in table.outputs if o.role == "variant_table"]
@@ -939,16 +939,16 @@ def test_vcf_filter_and_table_read_vcf_input(fake_data, tmp_path):
 
 def test_vcf_confidence_thresholds_are_two_non_negative_numbers():
     vcf = Path("in.vcf.gz")
-    params = api.VcfGnomadParams(input=vcf, confidence_depth=[5, 12.5])
+    params = api.AnnotateGnomadParams(input=vcf, confidence_depth=[5, 12.5])
     assert params.confidence_depth == (5, 12.5)
     with pytest.raises(api.UsageError, match="takes 2 values"):
-        api.VcfClinvarParams(input=vcf, confidence_gq=(10,))
+        api.AnnotateClinvarParams(input=vcf, confidence_gq=(10,))
     for bad in (-1, float("nan")):
         with pytest.raises(api.UsageError, match="at least 0"):
             api.HealthPgxParams(input=vcf, confidence_depth=(bad, 20))
     # PR #452 review: crossed thresholds failed only after the annotation ran.
     with pytest.raises(api.UsageError, match="LOW <= HIGH"):
-        api.VcfClinvarParams(input=vcf, confidence_gq=(30, 20))
+        api.AnnotateClinvarParams(input=vcf, confidence_gq=(30, 20))
 
 
 @needs_tools("bwa", "samblaster", "samtools")

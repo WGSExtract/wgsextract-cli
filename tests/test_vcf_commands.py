@@ -1,7 +1,6 @@
 """Focused regressions for vcf/, VEP and analyze command helpers."""
 
 import argparse
-import contextlib
 import csv
 import gzip
 import json
@@ -15,18 +14,41 @@ from unittest.mock import patch
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_tools,
     reference_for_vcf,
-    run_wgsextract,
     write_fasta,
 )
 from tests.http_server import serving
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    fast_tabix_tsv,
+    query_vcf_colon_format,
+    run_cli_in_process,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
-from wgsextract_cli.main import main
 
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 needs_bcftools = needs_tools("bcftools", "bgzip", "tabix")
+
+
+@pytest.fixture(scope="module")
+def _commands_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("vcf-commands-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_commands_xdg_cache(
+    monkeypatch: pytest.MonkeyPatch, _commands_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_commands_xdg_cache))
 
 
 def _write_vcf(
@@ -43,20 +65,11 @@ def _write_vcf(
         + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO{fmt}\n"
         + body.format(c=contig)
     )
-    plain = path.with_suffix("")
-    plain.write_text(text, encoding="utf-8")
-    return bgzip_index(plain, path)
+    return fast_bgzip_index_text(path, text)
 
 
 def _query(vcf: str, fmt: str = "%ID\n") -> list[str]:
-    res = subprocess.run(
-        [get_tool_path("bcftools"), "query", "-f", fmt, vcf],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return res.stdout.split()
+    return query_vcf_colon_format(vcf, fmt)
 
 
 # --- BSD sum (VEP cache checksums) ---------------------------------------------
@@ -130,7 +143,7 @@ def test_vcf_type_detection_uses_basename_tokens(path, expected):
 
 
 def test_vep_output_paths():
-    from wgsextract_cli.commands._vep_run import vep_output_paths
+    from wgsextract_cli.commands.annotate.vep import vep_output_paths
 
     assert vep_output_paths("/x/clinvar_annotated.vcf.gz", "/o", "vcf") == (
         str(Path("/o", "clinvar_annotated_vep.vcf")),
@@ -143,7 +156,7 @@ def test_vep_output_paths():
 
 def test_vep_requires_input():
     with pytest.raises(UsageError, match="--input is required"):
-        run_wgsextract("vep", "run")
+        run_wgsextract("annotate", "vep")
 
 
 @needs_bcftools
@@ -168,12 +181,12 @@ def test_discovery_spliceai_expression_matches_high_scores(tmp_path):
     assert _query(str(out)) == ["high", "one", "multi"]
 
 
-# --- vcf chain-annotate ---------------------------------------------------------
+# --- annotate chain ---------------------------------------------------------
 
 
 @pytest.mark.parametrize("keep_awake", [None, True, False])
 def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
-    from wgsextract_cli.commands.vcf import chain
+    from wgsextract_cli.commands.annotate import chain
     from wgsextract_cli.core import config
 
     monkeypatch.setitem(config.settings, "keep_awake", True)
@@ -233,7 +246,7 @@ def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
 
 
 def test_chain_rejects_unknown_or_empty_annotations(tmp_path):
-    from wgsextract_cli.commands.vcf import chain
+    from wgsextract_cli.commands.annotate import chain
 
     for annotations in (" , ", "clinvar,clinvr"):
         args = argparse.Namespace(
@@ -252,7 +265,7 @@ def test_chain_rejects_unknown_or_empty_annotations(tmp_path):
 
 @pytest.mark.parametrize("scenario", ["all_skipped", "step_fails"])
 def test_chain_fails_instead_of_copying_unannotated_input(tmp_path, scenario):
-    from wgsextract_cli.commands.vcf import chain
+    from wgsextract_cli.commands.annotate import chain
 
     input_vcf = tmp_path / "in.vcf.gz"
     input_vcf.write_bytes(b"")
@@ -366,9 +379,9 @@ def test_filter_reads_the_vcf_input_not_the_alignment(tmp_path):
 
 def _cli_json(capsys: pytest.CaptureFixture[str], *argv: str) -> dict:
     """The --json result of a full CLI run (dispatch included)."""
-    with contextlib.suppress(SystemExit):
-        main([*argv, "--json"])
-    return json.loads(capsys.readouterr().out)
+    del capsys
+    _code, stdout, _stderr = run_cli_in_process([*argv, "--json"])
+    return json.loads(stdout)
 
 
 def _inputs(result: dict) -> list[tuple[str, str]]:
@@ -393,7 +406,7 @@ def _sample_and_other(tmp_path: Path) -> tuple[str, str]:
 
 
 def _clinvar(tmp_path: Path, sample: str) -> tuple[str, ...]:
-    """`vcf clinvar` options for a one-entry ClinVar file and the sample's
+    """`annotate clinvar` options for a one-entry ClinVar file and the sample's
     reference (ClinVar matching needs --ref)."""
     clinvar = _write_vcf(
         tmp_path / "clinvar.vcf.gz",
@@ -408,8 +421,8 @@ def _clinvar(tmp_path: Path, sample: str) -> tuple[str, ...]:
 @pytest.mark.parametrize(
     ("command", "status"),
     [
-        (("vcf", "clinvar"), "ok"),
-        (("vcf", "table"), "ok"),
+        (("annotate", "clinvar"), "ok"),
+        (("vcf", "export"), "ok"),
         (("qc", "vcf"), "ok"),
         (("vcf", "filter", "--expr", "NOPE>1"), "failed"),
     ],
@@ -439,7 +452,7 @@ def test_report_of_another_sample_leaves_out_a_run_on_vcf_input(tmp_path, capsys
     sample's VCF into another sample's report."""
     sample, other = _sample_and_other(tmp_path)
     results = tmp_path / "results"
-    _cli_json(capsys, "vcf", "clinvar", "--input", other, "--vcf-input", sample,
+    _cli_json(capsys, "annotate", "clinvar", "--input", other, "--vcf-input", sample,
               *_clinvar(tmp_path, sample), "--outdir", str(results))  # fmt: skip
     genes = tmp_path / "genes.tsv"
     genes.write_text("gene\nBRCA1\n", encoding="utf-8")
@@ -566,7 +579,7 @@ def test_filter_refuses_to_overwrite_its_input(tmp_path, alias):
 
 @needs_bcftools
 def test_clinvar_normalizes_contigs_and_leaves_no_temporaries(tmp_path):
-    from wgsextract_cli.commands.vcf import clinvar_revel
+    from wgsextract_cli.commands.annotate import clinvar_revel
 
     inputs = tmp_path / "in"
     inputs.mkdir()
@@ -619,7 +632,7 @@ def test_clinvar_normalizes_contigs_and_leaves_no_temporaries(tmp_path):
 
 @needs_bcftools
 def test_cadd_scores_snvs_and_indels_per_allele(tmp_path):
-    from wgsextract_cli.commands.vcf import deleteriousness
+    from wgsextract_cli.commands.annotate import deleteriousness
 
     sample = _write_vcf(
         tmp_path / "sample.vcf.gz",
@@ -675,7 +688,7 @@ def test_cadd_scores_snvs_and_indels_per_allele(tmp_path):
 @needs_bcftools
 def test_gerp_scores_variants_by_max_over_ref_span(tmp_path):
     pyBigWig = pytest.importorskip("pyBigWig")
-    from wgsextract_cli.commands.vcf import deleteriousness
+    from wgsextract_cli.commands.annotate import deleteriousness
 
     bigwig = str(tmp_path / "gerp_hg38.bw")
     bw = pyBigWig.open(bigwig, "w")
@@ -725,7 +738,7 @@ def test_gerp_scores_variants_by_max_over_ref_span(tmp_path):
 @needs_bcftools
 def test_phylop_scores_variants_from_ucscs_bigwig(tmp_path):
     pyBigWig = pytest.importorskip("pyBigWig")
-    from wgsextract_cli.commands.vcf import population
+    from wgsextract_cli.commands.annotate import population
 
     # UCSC's PhyloP bigWigs name contigs chr1, ...; this sample uses 1, ...
     bigwig = str(tmp_path / "phylop_hg38.bw")
@@ -857,7 +870,7 @@ def test_1289_gnomad_v4_build_and_annotation_keep_group_max_and_homozygotes(tmp_
     outdir = tmp_path / "out"
     reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
     run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", sample, "--outdir", str(outdir),
+        "annotate", "gnomad", "--vcf-input", sample, "--outdir", str(outdir),
         "--gnomad-file", str(table), "--max-af", "0.2", "--ref", str(reference),
     )  # fmt: skip
     assert _query(
@@ -918,11 +931,13 @@ def test_1623_reannotation_replaces_stale_faf95_with_the_selected_callset(
         ),
     )
     outdir = tmp_path / "out"
-    result = api.vcf.gnomad(
-        api.VcfGnomadParams(vcf_input=Path(sample), gnomad_file=resource, outdir=outdir)
+    result = api.annotate.gnomad(
+        api.AnnotateGnomadParams(
+            vcf_input=Path(sample), gnomad_file=resource, outdir=outdir
+        )
     )
     run_wgsextract(
-        "vcf", "table", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
+        "vcf", "export", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
         "--outdir", str(outdir),
     )  # fmt: skip
     with (outdir / "gnomad_annotated_variants.tsv").open(
@@ -953,12 +968,9 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
     )
     sample = _write_vcf(tmp_path / "s.vcf.gz", body, header=contigs)
     table = tmp_path / "t.tsv"
-    table.write_text(
-        "1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n", encoding="utf-8"
-    )
-    subprocess.run([get_tool_path("bgzip"), "-f", str(table)], check=True)
-    subprocess.run(
-        [get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{table}.gz"], check=True
+    fast_tabix_tsv(
+        f"{table}.gz",
+        "1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n",
     )
     results = []
     for threads in (1, 4):
@@ -1163,7 +1175,7 @@ def test_ploidy_requires_explicit_value_without_known_build(build):
         ploidy_args(None, None, lib)  # type: ignore[arg-type]
 
 
-# --- vcf to-fasta ---------------------------------------------------------------
+# --- consensus apply ---------------------------------------------------------------
 
 _CONSENSUS_HEADER = (
     '##FILTER=<ID=FAIL,Description="f">\n'
@@ -1172,7 +1184,7 @@ _CONSENSUS_HEADER = (
 
 
 def _consensus(tmp_path: Path, vcf: str, **overrides) -> str:
-    from wgsextract_cli.commands.vcf.consensus import cmd_to_fasta
+    from wgsextract_cli.commands.consensus.apply import cmd_to_fasta
 
     ref = tmp_path / "ref.fa"
     if not ref.exists():
@@ -1221,7 +1233,7 @@ def test_to_fasta_applies_passing_variants_with_iupac_hets(tmp_path):
 
 @needs_bcftools
 def test_to_fasta_failure_before_writing_keeps_earlier_output(tmp_path, monkeypatch):
-    from wgsextract_cli.commands.vcf import consensus
+    from wgsextract_cli.commands.consensus import apply as consensus
 
     body = "{c}\t10\t.\tC\tA\t50\tPASS\t.\tGT\t1/1\n"
     vcf = _write_vcf(tmp_path / "k.vcf.gz", body, "chr1", "S", _CONSENSUS_HEADER)

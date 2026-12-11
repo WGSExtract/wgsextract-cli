@@ -114,10 +114,10 @@ def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
 
 
 _OUTPUT_PATH_FIELDS = frozenset({"outdir", "output", "output_r2", "save_answers"})
-# Operations whose worker reads no reference FASTA for a VCF input. (vep run
+# Operations whose worker reads no reference FASTA for a VCF input. (annotate vep
 # passes its FASTA to VEP, --fasta.)
 _NO_VCF_REFERENCE_OPERATIONS = frozenset(
-    {"lineage/mt", "lineage/y-private", "vcf/annotate", "vcf/impute"}
+    {"lineage/mt", "lineage/y-private", "annotate/custom", "call/impute"}
 )
 
 
@@ -366,7 +366,7 @@ def online_only_input_entries(
     still identify those files.
     """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if op_name == "vcf/annotate" and values.get("ann_vcf"):
+    if op_name == "annotate/custom" and values.get("ann_vcf"):
         skipped.add("ref")
     if references_only and isinstance(params, RefGeneMapParams):
         # --ref locates the library. Checksum discovery below handles installs.
@@ -492,7 +492,7 @@ def online_only_input_entries(
                         for index in online_only.fasta_index_candidates(path):
                             record(field.name, index)
                         continue
-                from_dfasta = op_name == "raw/from-fasta" and field.name == "input"
+                from_dfasta = op_name == "consensus/to-gvcf" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
                 # checking for a dFASTA header.
                 check_dfasta = field.name in dfasta_fields and not (
@@ -818,7 +818,7 @@ def prepare_submission(
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
-        if op.name in {"raw/info", "raw/from-fasta"}:
+        if op.name in {"raw/info", "consensus/to-gvcf"}:
             with read_scope.limited_to(location_guard.allows):
                 location_guard.check_implied_locations(checked)
         else:

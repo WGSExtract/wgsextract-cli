@@ -76,12 +76,12 @@ sample name.
 | Medication review (only with `--pgx-context`) | the pharmacogenomics runs above, the CPIC database | for each listed medication, CPIC's guidance or why none is given; each gene's genetic and medication-adjusted phenotype. See [below](#medication-review-cpic-not-a-prescription) |
 | Carrier screening by copy number | `health smn` (SMNCopyNumberCaller) | SMA carrier status from the SMN1 copy number, with SMN2 and g.27134T>G; two SMN1 copies carry the silent (2+0) carrier caveat |
 | Repeat Expansions | `health repeats` (ExpansionHunter, LongTR or STRkit) | Flagged and unconfirmed repeat sizes, counts of flagged, unconfirmed and normal calls, and caller and coverage caveats |
-| ClinVar | `vcf clinvar` | each carried ClinVar pathogenic or likely-pathogenic call in a gene of the gene list (default ACMG SF v3.3), and per gene the calls by zygosity, with recessive genes marked carrier or (possibly) biallelic |
+| ClinVar | `annotate clinvar` | each carried ClinVar pathogenic or likely-pathogenic call in a gene of the gene list (default ACMG SF v3.3), and per gene the calls by zygosity, with recessive genes marked carrier or (possibly) biallelic |
 | Exon callability | `health callability` | none: per gene of its gene list, whether every coding exon was read (callable, partial, not readable, not run) and what the ClinVar section's silence means: reported, not reported (every coding exon read; never a negative result), not readable or not run, with the exons not read. See [exon-callability.md](exon-callability.md) |
 | Mitochondrial DNA: heteroplasmy at reviewed variants | `lineage mt --contamination` on a BAM or CRAM (mutserve) | each reviewed mtDNA variant (ClinVar expert-panel pathogenic SNVs, CPIC's MT-RNR1 aminoglycoside-risk alleles) found homoplasmic, heteroplasmic or with weak evidence, with its level; every reviewed variant's state in `sites`. See [below](#mitochondrial-dna-heteroplasmy-at-reviewed-variants) |
 | Automated ACMG classes (research only) | `health acmg`, only when it ran | the carried P/LP calls in a gene of the gene list, from fastVEP's automated classes; counts of the carried alleles' classes. See [below](#automated-acmg-classes-research-only) |
 | Gene panel audit (research only) | latest successful [`health panel audit --research-panel`](panel.md#audit-a-sample) for this sample | total qualifying allele copies by group, the matched null p-value with the copy and eligible gene counts used for that comparison (when available), and links to the audit's local genotype and watchlist evidence. Use a different audit output directory to keep results for a second panel. The report does not rerun the audit. |
-| Rare structural variants | `vcf sv-freq` | each carried PASS SV whose matching gnomAD SV has AF below 0.1% (`--rare-af`), labelled "rare (AF < 0.001)", rarest first (up to 100; the rest in `sv_freq.tsv`), and counts of common, low-frequency, rare and novel SVs. Confidence is `not_assessed`: the frequency comes from the gnomAD match, not the call's read support |
+| Rare structural variants | `annotate gnomad-sv` | each carried PASS SV whose matching gnomAD SV has AF below 0.1% (`--rare-af`), labelled "rare (AF < 0.001)", rarest first (up to 100; the rest in `sv_freq.tsv`), and counts of common, low-frequency, rare and novel SVs. Confidence is `not_assessed`: the frequency comes from the gnomAD match, not the call's read support |
 | Microarray export | `microarray` | none: the files produced, with sites, called sites and no-call rate |
 
 Warnings the source runs recorded (low coverage, high no-call rates, ...) are
@@ -230,9 +230,9 @@ Pick another list with `--gene-list` or `report_gene_list` in config.toml:
   the VCF's build. A gene keeps every interval, on any chromosome.
 
 A call is placed in a gene by ClinVar's own gene symbols (`GENEINFO`, which
-`vcf clinvar` carries over when the ClinVar file has it). For calls annotated
+`annotate clinvar` carries over when the ClinVar file has it). For calls annotated
 without `GENEINFO`, it is placed by the gene spans, in the build of the VCF
-`vcf clinvar` read. A list of symbols alone therefore needs `GENEINFO`; calls
+`annotate clinvar` read. A list of symbols alone therefore needs `GENEINFO`; calls
 that neither can place are counted as `unplaced`, with a
 `gene_annotation_missing` warning (or `build_unknown` when the VCF's build is
 unknown). A variant ClinVar places in several listed genes is one finding,
@@ -265,7 +265,7 @@ autosomal recessive (`inheritance` `AR`; the built-in lists take it from Table
 1) it gives a status:
 
 - **biallelic**: a homozygous call; calls of two ALTs of one multi-allelic
-  call such as `1/2` (one on each copy; `vcf clinvar` keeps the split record
+  call such as `1/2` (one on each copy; `annotate clinvar` keeps the split record
   in `OLD_MULTIALLELIC`); or heterozygous calls phased on opposite copies
   (trans: `0|1` and `1|0`) in one phase set;
 - **possible biallelic**: two or more heterozygous calls whose phase is
@@ -277,7 +277,7 @@ autosomal recessive (`inheritance` `AR`; the built-in lists take it from Table
 
 Calls are on known copies only when their genotypes are phased (`|`) and share
 a phase set: the same chromosome and `FORMAT/PS`, as WhatsHap, LongPhase
-(`vcf phase`) and read-backed callers write it. Unphased calls, calls in
+(`call phase`) and read-backed callers write it. Unphased calls, calls in
 different phase sets and pipes without a PS (statistical phasing doesn't say
 which calls were phased together) leave the phase unknown, as do a triploid
 or partly called genotype. Each gene's `phase` is `trans` when two of its
@@ -415,7 +415,7 @@ section without findings; the rest of the report is still written.
 Every finding has a label, `high`, `moderate`, `low` or `not_assessed`, with
 reason codes. The JSON document explains each code in `confidence_reasons`.
 
-- **ClinVar**: the call's own label from `vcf clinvar`
+- **ClinVar**: the call's own label from `annotate clinvar`
   ([variant-confidence.md](variant-confidence.md)): depth, genotype quality,
   allele balance, mapping quality and strand bias.
 - **PharmCAT**: the weakest label among the gene's labelled calls in the
@@ -530,7 +530,7 @@ the complete raw TypeScript contract is generated into
         "disclaimer": "Technical result, not diagnosis."
       }],
       "missing": [], "warnings": [],
-      "sources": [{"command": "vcf clinvar", "status": "ok",
+      "sources": [{"command": "annotate clinvar", "status": "ok",
                    "finished": "2025-06-01T11:00:00+00:00",
                    "manifest": "clinvar_pathogenic.vcf.manifest.json",
                    "latest_attempt": null}],

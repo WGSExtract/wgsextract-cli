@@ -296,7 +296,7 @@ def test_dfasta_header_tag_discloses_index_without_dfna_suffix(
     ("op", "options", "offline_file", "input_name"),
     [
         ("raw/info", {"verify_md5": True}, "hg38.fa", "sample.dfna"),
-        ("raw/from-fasta", {}, "hg38.fa", "sample.dfna"),
+        ("consensus/to-gvcf", {}, "hg38.fa", "sample.dfna"),
         ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.dfna"),
         ("microarray", {"formats": "combined_v5"}, "hg38.fa.fai", "sample.txt"),
         ("lineage/y-private", {}, "hg38.fa", "sample.dfna"),
@@ -958,7 +958,7 @@ def test_dfasta_preflight_selects_matching_header_reference_from_library(
 
     with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, extra in (
-            ("raw/from-fasta", {}),
+            ("consensus/to-gvcf", {}),
             ("raw/info", {"verify_md5": True}),
         ):
             status, report = client.request(

@@ -147,7 +147,7 @@
         "dfasta"
       )}
       {@render item(
-        toolTaskHref("diploid-consensus", { person, file: singleDfasta, op: "raw/from-fasta" }),
+        toolTaskHref("diploid-consensus", { person, file: singleDfasta, op: "consensus/to-gvcf" }),
         message("next.personTasks.dfastaToGvcf"),
         message("next.personTasks.dfastaToGvcfNote"),
         "vcf"

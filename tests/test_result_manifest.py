@@ -18,7 +18,7 @@ from tests.lineage_test_helpers import run_cli_in_process
 from tests.smoke_utils import ensure_fake_data
 from tests.test_trio_vcfs import _trio
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.api import VepRunParams
+from wgsextract_cli.api import AnnotateVepParams
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import build_parser
 from wgsextract_cli.core import results
@@ -355,22 +355,24 @@ def test_cli_extract_writes_a_valid_manifest(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8")) == document
 
 
-@pytest.mark.parametrize("pair", [("mito-fasta", "mito-vcf"), ("ydna-bam", "ydna-vcf")])
-def test_cli_extract_pairs_keep_both_manifests(tmp_path, pair):
+@pytest.mark.parametrize(
+    "pair", [("consensus mt", "call mt"), ("extract ydna-bam", "call y")]
+)
+def test_cli_region_output_pairs_keep_both_manifests(tmp_path, pair):
     if not (shutil.which("samtools") and shutil.which("bcftools")):
         pytest.skip("samtools/bcftools not found in PATH")
     ensure_fake_data(str(FAKE_DIR))
     common = ["--input", str(FAKE_DIR / "fake.bam")]
     common += ["--ref", str(FAKE_DIR / "fake_ref.fa"), "--outdir", str(tmp_path)]
     for command in pair:
-        rc, _, stderr = run_cli_in_process(["extract", command, *common])
+        rc, _, stderr = run_cli_in_process([*command.split(), *common])
         assert rc == 0, stderr
     commands = set()
     for manifest in tmp_path.glob("manifests/*.manifest.json"):
         document = json.loads(manifest.read_text(encoding="utf-8"))
         assert_valid(document)
         commands.add(document["command"])
-    assert commands == {f"extract {command}" for command in pair}
+    assert commands == set(pair)
 
 
 def test_urls_and_secret_options_are_redacted_from_argv_and_params(tmp_path, capsys):
@@ -629,7 +631,7 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["vcf", "sv", "--pacbio", "--ont"],
+        ["call", "sv", "--pacbio", "--ont"],
         ["vcf", "deepvariant", "--batch-size", "0"],
         ["vcf", "deepvariant", "--gpu", "--checkpoint", "model.ckpt"],
         ["vcf", "deepvariant", "--ont", "--pacbio"],
@@ -940,14 +942,14 @@ def test_cli_sign_create_never_lists_its_own_result_manifest(tmp_path):
 
 
 def test_vep_records_an_existing_output_it_skips(tmp_path):
-    from wgsextract_cli.commands import _vep_run
+    from wgsextract_cli.commands.annotate import vep as _vep_run
 
     vcf = tmp_path / "s.vcf.gz"
     vcf.write_bytes(b"")
     _, final = _vep_run.vep_output_paths(str(vcf), str(tmp_path), "tab")
     Path(final).write_text("annotated\n", encoding="utf-8")
-    params = VepRunParams(input=vcf, outdir=tmp_path, format="tab")
-    result = results.CommandResult("vep run")
+    params = AnnotateVepParams(input=vcf, outdir=tmp_path, format="tab")
+    result = results.CommandResult("annotate vep")
     with results.collecting(result):
         status, _ = _vep_run._run_vep_on_input(params, str(vcf), "1")
     assert status == "SKIPPED"

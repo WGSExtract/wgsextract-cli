@@ -505,7 +505,7 @@ def validate_dfasta_microarray_params(
     if (min_dp is not None and min_dp > 0) or (min_gq is not None and min_gq > 0):
         raise UsageError(
             "dFASTA (.dfna) stores pre-filtered genotypes without per-site "
-            "DP/GQ; apply --min-dp/--min-gq when running 'raw to-fasta', "
+            "DP/GQ; apply --min-dp/--min-gq when running 'consensus dfasta', "
             "or omit them here."
         )
 

@@ -4,16 +4,19 @@ import gzip
 import json
 import logging
 import platform
-import random
 import re
 from pathlib import Path
 
 import pytest
 
 from tests.disk_volumes import GIB, Volumes
-from tests.htslib_helpers import needs_tools, sam_to_bam, write_read_pairs
+from tests.htslib_helpers import needs_tools, write_read_pairs
 from tests.http_server import serving
 from tests.prepared_data import sparse_truncate
+from tests.realign_fixtures import prepare_padded_alignment, prepare_realign_sample
+from tests.realign_fixtures import (
+    reuse_realign_tool_versions as reuse_realign_tool_versions,
+)
 from tests.test_chunked_realign import _chunk_size
 from tests.test_chunked_realign import ont as ont
 from tests.test_realign import (
@@ -29,9 +32,6 @@ from tests.test_realign import (
     _Fakes as _Fakes,
 )
 from tests.test_realign import (
-    _old_alignment as _old_alignment,
-)
-from tests.test_realign import (
     _preflight_gib as _preflight_gib,
 )
 from tests.test_realign import (
@@ -39,9 +39,6 @@ from tests.test_realign import (
 )
 from tests.test_realign import (
     _write_alignment as _write_alignment,
-)
-from tests.test_realign import (
-    _write_realign_reference as _write_realign_reference,
 )
 from tests.test_realign import (
     genome_and_ref as genome_and_ref,
@@ -61,17 +58,18 @@ from wgsextract_cli.commands.realignment import resources as realign_resources
 from wgsextract_cli.commands.realignment import steps as realign_steps
 from wgsextract_cli.core.alignment.memory import MappingMemory
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
 
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("mode", ["stream", "keep-fastq", "low-ram"])
 def test_1728_realign_dry_run_assigns_remaining_space_to_each_volume(
-    tmp_path, genome_and_ref, monkeypatch, mode
+    tmp_path, monkeypatch, mode
 ):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path, bwa_index=False)
     out, scratch = tmp_path / "out", tmp_path / "scratch"
     out.mkdir()
     scratch.mkdir()
@@ -131,11 +129,8 @@ def test_1728_realign_dry_run_assigns_remaining_space_to_each_volume(
 
 
 @needs_tools("bwa", "samtools")
-def test_1728_realign_dry_run_only_needs_new_index_after_journal_reuse(
-    tmp_path, genome_and_ref
-):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+def test_1728_realign_dry_run_only_needs_new_index_after_journal_reuse(tmp_path):
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     out = tmp_path / "out"
     options = {"ref": ref, "outdir": out, "aligner": "bwa", "native_aligners": "off"}
     realign_api(_args(source, **options))
@@ -159,10 +154,9 @@ def test_1728_realign_dry_run_only_needs_new_index_after_journal_reuse(
 @needs_tools("bwa", "samtools")
 @pytest.mark.parametrize("atomic", [False, True])
 def test_1728_realign_dry_run_budgets_replacing_a_symlink_on_its_own_volume(
-    tmp_path, genome_and_ref, monkeypatch, atomic
+    tmp_path, monkeypatch, atomic
 ):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path, bwa_index=False)
     out, archive = tmp_path / "out", tmp_path / "archive"
     out.mkdir()
     archive.mkdir()
@@ -210,9 +204,8 @@ def test_1728_realign_dry_run_budgets_replacing_a_symlink_on_its_own_volume(
 
 
 @needs_tools("bwa", "samtools")
-def test_1728_realign_dry_run_sizes_a_different_fastq_input(tmp_path, genome_and_ref):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+def test_1728_realign_dry_run_sizes_a_different_fastq_input(tmp_path):
+    genome, ref, source, _ = prepare_realign_sample(tmp_path, bwa_index=False)
     r1, r2 = tmp_path / "reads_R1.fq", tmp_path / "reads_R2.fq"
     needs = []
     for pairs in (10, 100):
@@ -273,14 +266,13 @@ def test_1728_realign_dry_run_does_not_query_remote_alignment(tmp_path, ont, cap
 
 @needs_tools("bwa", "samtools")
 def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
-    tmp_path, genome_and_ref, monkeypatch
+    tmp_path, monkeypatch
 ):
     from tests.test_alignment_commands import _m1_core_levels
 
     _m1_core_levels(monkeypatch)
     monkeypatch.setitem(settings, "cpu_threads", "auto")
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     records = []
     for threads, alignment, sort in ((None, 8, 4), (2, 2, 2)):
         result = realign_api(
@@ -304,27 +296,7 @@ def test_968_realign_auto_plan_survives_extraction_and_matches_explicit_threads(
 @pytest.fixture(scope="module")
 def padded_alignment(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
     root = tmp_path_factory.mktemp("padded-realign")
-    genome, ref = _write_realign_reference(root)
-    source, _ = _old_alignment(root, genome)
-    lines = _view("view", "-H", source).splitlines()
-    rng = random.Random(997)
-    # Budget-sensitive buckets and coincident fragments expose reordered duplicates.
-    padding = "".join(
-        rng.choices(
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", k=200_000
-        )
-    )
-    for row in _view("view", source).splitlines():
-        fields = row.split("\t")
-        first = int(fields[1]) & 64
-        fields[3], fields[7], fields[8] = (
-            ("101", "301", "300") if first else ("301", "101", "-300")
-        )
-        fields[9] = genome[100:200] if first else genome[300:400]
-        lines.append("\t".join([*fields, f"ZZ:Z:{padding}"]))
-    source = sam_to_bam(lines, root / "old" / "padded.bam")
-    run_command(["bwa", "index", ref])
-    return source, ref
+    return prepare_padded_alignment(root)
 
 
 @needs_tools("bwa", "samtools", "samblaster")

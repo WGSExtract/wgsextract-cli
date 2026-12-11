@@ -4,7 +4,7 @@ Everything comes from this computer: the gene span from the bundled NCBI
 RefSeq annotations (core/panel.py), transcript and exon models from the
 library's ``ref gene-map`` download (core/gene_models.py), the sample's
 variants and their annotations from its VCF (core/variant_table.py, as
-``vcf table`` reads them) and depth from its BAM/CRAM (``samtools depth``).
+``vcf export`` reads them) and depth from its BAM/CRAM (``samtools depth``).
 What is missing is a notice naming the command that makes it; nothing is
 downloaded. The document is the desktop app's gene page.
 """
@@ -265,7 +265,7 @@ def variant_filters(row: Mapping[str, object], annotations: Sequence[str]) -> li
 
 
 def read_variants(query: GeneQuery, region: GeneRegion) -> Variants:
-    """The sample's carried alleles in the gene, as ``vcf table`` rows."""
+    """The sample's carried alleles in the gene, as ``vcf export`` rows."""
     from wgsextract_cli.core.variant_files import ensure_vcf_prepared
     from wgsextract_cli.core.vcf_samples import (
         check_sample_view,
@@ -298,9 +298,9 @@ def read_variants(query: GeneQuery, region: GeneRegion) -> Variants:
 def _annotation_notices(vcf: str, annotations: Sequence[str], notices: Notices) -> None:
     path = quote(vcf)
     needed = (
-        (("vep", "snpeff"), "consequence", "consequences", f"wgsextract vep run --vcf-input {path}"),
-        (("clinvar",), "clinvar", "ClinVar significance", f"wgsextract vcf clinvar --vcf-input {path}"),
-        (("gnomad",), "gnomad", "gnomAD frequencies", f"wgsextract vcf gnomad --vcf-input {path}"),
+        (("vep", "snpeff"), "consequence", "consequences", f"wgsextract annotate vep --vcf-input {path}"),
+        (("clinvar",), "clinvar", "ClinVar significance", f"wgsextract annotate clinvar --vcf-input {path}"),
+        (("gnomad",), "gnomad", "gnomAD frequencies", f"wgsextract annotate gnomad --vcf-input {path}"),
         (("acmg",), "acmg", "research-only ACMG classes", f"wgsextract health acmg --vcf-input {path}"),
     )  # fmt: skip
     for names, key, label, command in needed:
@@ -319,7 +319,7 @@ def _variants(
 ) -> tuple[dict[str, object], Variants | None]:
     if not query.vcf:
         command = (
-            f"wgsextract vcf call --input {quote(query.alignment)}"
+            f"wgsextract call all --input {quote(query.alignment)}"
             if query.alignment
             else ""
         )

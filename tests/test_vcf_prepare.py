@@ -1,4 +1,4 @@
-"""vcf prepare (#1292): consumer-VCF repairs with real bcftools, tabix and samtools."""
+"""vcf repair (#1292): consumer-VCF repairs with real bcftools, tabix and samtools."""
 
 import gzip
 import hashlib
@@ -8,15 +8,22 @@ from threading import Barrier
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, write_fasta
+from tests.htslib_helpers import needs_htslib, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index,
+    fast_run_wgsextract,
+    read_vcf_rows,
+)
 from wgsextract_cli import api
+from wgsextract_cli.core import file_lock
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.temp_directory import run_temporary_directory
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 # chr1 has an A homopolymer at 501-510, so a 1 bp deletion written at its
 # right end (509 AA>A) left-aligns to 500 (CA>C).
@@ -79,12 +86,11 @@ def _valid_vcf(tmp_path: Path) -> Path:
         + _record("chr1", "chr1", 200) + _record("chr2", "chr2", 100),
         encoding="utf-8", newline="\n",
     )  # fmt: skip
-    return Path(bgzip_index(plain))
+    return Path(fast_bgzip_index(plain))
 
 
 def _records(vcf: Path) -> list[list[str]]:
-    out = run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True)
-    return [line.split("\t") for line in out.stdout.splitlines()]
+    return read_vcf_rows(vcf)
 
 
 def _codes(result: api.Result) -> dict[str, dict]:
@@ -101,8 +107,8 @@ def test_consumer_vcf_is_recompressed_renamed_declared_sorted_and_indexed(
     vcf = _consumer_vcf(tmp_path / "provider.vcf.gz")
     before = _digest(vcf)
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=vcf, ref=reference, outdir=tmp_path / "out")
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=vcf, ref=reference, outdir=tmp_path / "out")
     )
 
     prepared = tmp_path / "out" / "provider_prepared.vcf.gz"
@@ -155,7 +161,7 @@ def test_1925_rename_does_not_collapse_distinct_mitochondrial_contigs(
         encoding="utf-8",
     )
     out = tmp_path / "out"
-    api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
+    api.vcf.repair(api.VcfRepairParams(input=vcf, ref=ref, outdir=out))
     rows = _records(out / "mito_prepared.vcf.gz")
     assert [(row[0], row[2]) for row in rows] == [("chrMT", "rcrs"), ("chrM", "other")]
 
@@ -182,7 +188,7 @@ def test_1925_competing_mitochondrial_aliases_use_lengths_not_input_order(
         encoding="utf-8",
     )
     out = tmp_path / "out"
-    api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
+    api.vcf.repair(api.VcfRepairParams(input=vcf, ref=ref, outdir=out))
     rows = _records(out / "mito_prepared.vcf.gz")
     assert [(row[0], row[2]) for row in rows] == [("chrMT", "rcrs"), ("chrM", "other")]
 
@@ -192,8 +198,8 @@ def test_normalize_splits_multiallelics_and_left_aligns_keeping_every_record(
 ):
     vcf = _consumer_vcf(tmp_path / "provider.vcf.gz")
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(
+    result = api.vcf.repair(
+        api.VcfRepairParams(
             input=vcf, ref=reference, outdir=tmp_path / "out", normalize=True
         )
     )
@@ -227,9 +233,9 @@ def test_1630_vcf_normalization_preserves_breakend_contig_case(tmp_path, referen
         encoding="utf-8",
     )  # fmt: skip
 
-    api.vcf.prepare(
-        api.VcfPrepareParams(
-            input=Path(bgzip_index(vcf)),
+    api.vcf.repair(
+        api.VcfRepairParams(
+            input=Path(fast_bgzip_index(vcf)),
             ref=reference,
             outdir=tmp_path / "out",
             normalize=True,
@@ -253,15 +259,15 @@ def test_1630_vcf_normalization_preserves_breakend_contig_case(tmp_path, referen
 
 def test_prepared_output_needs_no_further_repairs(tmp_path, reference):
     vcf = _consumer_vcf(tmp_path / "provider.vcf.gz")
-    api.vcf.prepare(
-        api.VcfPrepareParams(
+    api.vcf.repair(
+        api.VcfRepairParams(
             input=vcf, ref=reference, outdir=tmp_path / "once", normalize=True
         )
     )
     once = tmp_path / "once" / "provider_prepared.vcf.gz"
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(
+    result = api.vcf.repair(
+        api.VcfRepairParams(
             input=once, ref=reference, outdir=tmp_path / "twice", normalize=True
         )
     )
@@ -276,8 +282,8 @@ def test_prepared_output_needs_no_further_repairs(tmp_path, reference):
 def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path):
     vcf = _valid_vcf(tmp_path)
 
-    run_wgsextract(
-        "vcf", "prepare", "--input", str(vcf), "--outdir", str(tmp_path / "o")
+    fast_run_wgsextract(
+        "vcf", "repair", "--input", str(vcf), "--outdir", str(tmp_path / "o")
     )
 
     prepared = tmp_path / "o" / "valid_prepared.vcf.gz"
@@ -286,8 +292,8 @@ def test_valid_bgzf_vcf_is_copied_with_zero_repairs(tmp_path):
 
 
 def test_valid_vcf_records_no_warnings(tmp_path):
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=_valid_vcf(tmp_path), outdir=tmp_path / "o")
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=_valid_vcf(tmp_path), outdir=tmp_path / "o")
     )
 
     assert result.warnings == []
@@ -299,7 +305,7 @@ def test_stale_index_is_rebuilt(tmp_path):
     index = Path(f"{vcf}.tbi")
     os.utime(index, ns=(1, 1))
 
-    result = api.vcf.prepare(api.VcfPrepareParams(input=vcf, outdir=tmp_path / "o"))
+    result = api.vcf.repair(api.VcfRepairParams(input=vcf, outdir=tmp_path / "o"))
 
     assert _codes(result)["vcf_prepare_index_rebuilt"]["input_index"] == "stale"
     counted = run_command(
@@ -323,7 +329,7 @@ def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
          str(vcf)]
     )  # fmt: skip
 
-    result = api.vcf.prepare(api.VcfPrepareParams(input=source, outdir=tmp_path / "o"))
+    result = api.vcf.repair(api.VcfRepairParams(input=source, outdir=tmp_path / "o"))
 
     prepared = tmp_path / "o" / "in_prepared.vcf.gz"
     assert is_bgzf(str(prepared))
@@ -333,8 +339,9 @@ def test_plain_text_and_bcf_inputs_become_bgzf(tmp_path, kind):
 
 @pytest.mark.parametrize("explicit_scratch", [False, True])
 def test_1904_concurrent_bcf_preparation_produces_an_indexed_vcf(
-    tmp_path, explicit_scratch
+    tmp_path, explicit_scratch, monkeypatch
 ):
+    monkeypatch.setattr(file_lock, "BUILD_LOCK_POLL_SECONDS", 0.02)
     vcf = _valid_vcf(tmp_path)
     bcf = tmp_path / "input.BCF"
     run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
@@ -409,8 +416,8 @@ def test_records_on_contigs_missing_from_ref_are_kept_unnormalized(tmp_path, ref
         encoding="utf-8", newline="\n",
     )  # fmt: skip
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(
+    result = api.vcf.repair(
+        api.VcfRepairParams(
             input=plain, ref=reference, outdir=tmp_path / "o", normalize=True
         )
     )
@@ -425,8 +432,8 @@ def test_ftdna_filter_expressions_point_to_repair_ftdna_vcf(tmp_path):
     """#1292: legacy FTDNA FILTERs are routed to `repair ftdna-vcf`."""
     fixture = Path(__file__).parent / "fixtures" / "ftdna_vcf" / "legacy_filters.vcf"
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=fixture, outdir=tmp_path / "o"), check=False
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=fixture, outdir=tmp_path / "o"), check=False
     )
 
     assert result.error is not None and "repair ftdna-vcf" in result.error.message
@@ -441,8 +448,8 @@ def test_vcf_for_another_build_is_refused_before_writing(tmp_path, reference):
         encoding="utf-8", newline="\n",
     )  # fmt: skip
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=plain, ref=reference, outdir=tmp_path / "o"),
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=plain, ref=reference, outdir=tmp_path / "o"),
         check=False,
     )
 
@@ -454,7 +461,7 @@ def test_output_naming_the_input_is_refused(tmp_path):
     vcf = _valid_vcf(tmp_path)
     before = _digest(vcf)
 
-    result = api.vcf.prepare(api.VcfPrepareParams(input=vcf, output=vcf), check=False)
+    result = api.vcf.repair(api.VcfRepairParams(input=vcf, output=vcf), check=False)
 
     assert result.error is not None and "overwrite the input" in result.error.message
     assert _digest(vcf) == before
@@ -474,8 +481,8 @@ def test_vcf_whose_refs_mostly_differ_from_ref_is_refused(tmp_path, reference):
         newline="\n",
     )
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=plain, ref=reference, outdir=tmp_path / "o"),
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=plain, ref=reference, outdir=tmp_path / "o"),
         check=False,
     )
 
@@ -490,7 +497,7 @@ def test_rerun_retires_an_old_short_name_index(tmp_path):
     stale.parent.mkdir()
     stale.write_bytes(b"stale")
 
-    api.vcf.prepare(api.VcfPrepareParams(input=vcf, outdir=tmp_path / "o"))
+    api.vcf.repair(api.VcfRepairParams(input=vcf, outdir=tmp_path / "o"))
 
     assert not stale.exists()
     assert Path(tmp_path / "o" / "valid_prepared.vcf.gz.tbi").is_file()
@@ -502,8 +509,8 @@ def test_bgz_output_beside_input_keeps_the_inputs_short_name_index(tmp_path):
     shared = tmp_path / "valid.vcf.tbi"
     Path(f"{vcf}.tbi").replace(shared)
 
-    result = api.vcf.prepare(
-        api.VcfPrepareParams(input=vcf, output=tmp_path / "valid.vcf.bgz"),
+    result = api.vcf.repair(
+        api.VcfRepairParams(input=vcf, output=tmp_path / "valid.vcf.bgz"),
         check=False,
     )
 

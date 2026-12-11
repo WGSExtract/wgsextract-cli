@@ -45,7 +45,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.copy-annotation-columns");
     },
-    ops: ["vcf/annotate"],
+    ops: ["annotate/custom"],
     group: "Annotate",
   },
   {
@@ -53,7 +53,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.annotation-chain");
     },
-    ops: ["vcf/chain-annotate"],
+    ops: ["annotate/chain"],
     group: "Annotate",
   },
   {
@@ -77,7 +77,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.variant-calling");
     },
-    ops: ["vcf/call"],
+    ops: ["call/all"],
     group: "Call variants",
     keywords: "bcftools vcf snp indel delly sv cnv",
   },
@@ -121,7 +121,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.clinvar");
     },
-    ops: ["vcf/clinvar"],
+    ops: ["annotate/clinvar"],
     group: "Annotate",
     keywords: "pathogenic benign clinical significance health",
   },
@@ -130,7 +130,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.copy-number-changes");
     },
-    ops: ["vcf/cnv"],
+    ops: ["call/cnv"],
     group: "Call variants",
     keywords: "cnv delly copy number",
   },
@@ -148,7 +148,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.consensus-sequence");
     },
-    ops: ["vcf/to-fasta"],
+    ops: ["consensus/apply"],
     group: "Extract",
   },
   {
@@ -219,9 +219,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.diploid-consensus-fasta-dfna");
     },
-    ops: ["raw/to-fasta", "raw/from-fasta"],
+    ops: ["consensus/dfasta", "consensus/to-gvcf"],
     group: "Extract",
-    keywords: "generate dfasta dfna diploid consensus fasta raw to-fasta from-fasta gvcf",
+    keywords: "generate dfasta dfna diploid consensus fasta consensus dfasta from-fasta gvcf",
   },
   {
     slug: "file-info",
@@ -271,7 +271,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.imputation");
     },
-    ops: ["vcf/impute"],
+    ops: ["call/impute"],
     group: "Call variants",
     keywords: "glimpse beagle low pass kit",
   },
@@ -323,7 +323,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.mitochondrial-dna");
     },
-    ops: ["extract/mito-fasta", "extract/mito-vcf", "extract/mt-bam"],
+    ops: ["consensus/mt", "call/mt", "extract/mt-bam"],
     group: "Extract",
     keywords: "mtdna fasta yfull mitochondria",
   },
@@ -383,7 +383,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.drug-response-annotations");
     },
-    ops: ["vcf/pharmgkb"],
+    ops: ["annotate/pharmgkb"],
     group: "Annotate",
   },
   {
@@ -391,7 +391,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.phase-variants");
     },
-    ops: ["vcf/phase"],
+    ops: ["call/phase"],
     group: "Call variants",
     keywords: "whatshap longphase haplotag",
   },
@@ -470,7 +470,15 @@ const entries = [
     get label() {
       return message("next.data.catalog.frequencies-and-scores");
     },
-    ops: ["vcf/gnomad", "vcf/revel", "vcf/alphamissense", "vcf/cadd", "vcf/spliceai", "vcf/gerp", "vcf/phylop"],
+    ops: [
+      "annotate/gnomad",
+      "annotate/revel",
+      "annotate/alphamissense",
+      "annotate/cadd",
+      "annotate/spliceai",
+      "annotate/gerp",
+      "annotate/phylop",
+    ],
     group: "Annotate",
   },
   {
@@ -494,7 +502,7 @@ const entries = [
       "reads/unindex",
       "vcf/sort",
       "vcf/index",
-      "vcf/bgzf",
+      "vcf/compress",
       "ref/index",
     ],
     group: "Files",
@@ -504,7 +512,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.structural-variants");
     },
-    ops: ["vcf/sv"],
+    ops: ["call/sv"],
     group: "Call variants",
     keywords: "delly sniffles pbsv large deletions",
   },
@@ -513,7 +521,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.structural-variant-frequencies");
     },
-    ops: ["vcf/sv-freq"],
+    ops: ["annotate/gnomad-sv"],
     group: "Annotate",
   },
   {
@@ -547,7 +555,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.variant-table");
     },
-    ops: ["vcf/table"],
+    ops: ["vcf/export"],
     group: "Annotate",
     keywords: "spreadsheet sqlite tsv parquet search",
   },
@@ -565,7 +573,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.vep");
     },
-    ops: ["vep/run"],
+    ops: ["annotate/vep"],
     group: "Annotate",
     keywords: "variant effect predictor consequence gene transcript ensembl vep-rs",
   },
@@ -574,7 +582,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.y-chromosome");
     },
-    ops: ["extract/ydna-bam", "extract/ydna-vcf"],
+    ops: ["extract/ydna-bam", "call/y"],
     group: "Extract",
     keywords: "ydna yfull big y",
   },
@@ -722,7 +730,7 @@ export function linksInGroup(group: string, links: readonly ToolLink[]) {
 export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
   if (!/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
   const tool =
-    slug === "scores" && op === "vcf/chain-annotate"
+    slug === "scores" && op === "annotate/chain"
       ? catalog.find((item) => item.slug === slug)
       : [...catalog, ...taskOnlyTools].find(({ ops }) => ops.includes(op));
   if (tool) return toolTaskHref(tool.slug, { op, receipt });
@@ -765,7 +773,7 @@ export const operationLabels: Record<string, string> = {
   get "vcf/index"() {
     return message("next.data.catalog.index-vcf-or-bcf");
   },
-  get "vcf/bgzf"() {
+  get "vcf/compress"() {
     return message("next.data.catalog.compress-vcf-with-bgzf");
   },
   get "ref/index"() {

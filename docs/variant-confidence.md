@@ -4,7 +4,7 @@ A ClinVar "pathogenic" match or an allele missing from gnomAD is only as good
 as the variant call under it. A 30x genome still has stretches at 5x, collapsed
 duplications where reads map ambiguously, and strand-specific artifacts, and
 the rarest variants in any genome are disproportionately calling errors. So
-`vcf clinvar`, `vcf gnomad --max-af`, `health pgx` and the `analyze`
+`annotate clinvar`, `annotate gnomad --max-af`, `health pgx` and the `analyze`
 SNP/indel discovery report label every call they report. (Structural-variant
 and CNV calls are not labelled: these rules read short-variant evidence.)
 
@@ -33,7 +33,7 @@ online genome service. A visual check does not replace clinical confirmation.
 
 ### ClinVar review evidence is not sequencing confidence
 
-`vcf clinvar` requires a matching indexed FASTA (`--ref`, or the resolved
+`annotate clinvar` requires a matching indexed FASTA (`--ref`, or the resolved
 reference library). It normalizes working copies of both inputs with
 `bcftools norm -f` and splits multiallelics before matching. Incompatible
 sample REF bases or contig lengths fail rather than being silently corrected.
@@ -62,7 +62,7 @@ table keeps hg19 REF bases, about 1% of which differ on GRCh38) is excluded,
 so it can never annotate a call, with a counted
 `annotation_ref_mismatch_excluded` warning once per resource per command,
 including when the same resource is used in multiple workflow steps.
-`vcf chain-annotate` forwards its steps' `annotation_*` warnings. Counts
+`annotate chain` forwards its steps' `annotation_*` warnings. Counts
 come from records before splitting, so each multiallelic record counts once.
 A resource where more than half of at least 20 checked records differ is refused
 as built for another genome build. Fields refreshed from the resource are cleared
@@ -104,7 +104,7 @@ prefix and `low_confidence_conflicts` warning, without changing the pathogenic
 subset's `confidence_*` totals or warnings.
 They are not consensus P/LP findings and do not contribute to report gene
 carrier/biallelic counts. Review tiers, conflict evidence and ClinVar IDs
-appear in `vcf table` and the report's JSON, findings table, HTML and Markdown.
+appear in `vcf export` and the report's JSON, findings table, HTML and Markdown.
 Deduplication is scoped to the genes whose evidence a composed MNV replaces;
 fully phased calls restricted to one haplotype retain carrier status.
 
@@ -178,7 +178,7 @@ measure allele balance. The confidence label falls back to the caller's
 `FORMAT/VAF` or `FORMAT/AF`, then to `INFO/DP4` for an unsplit, biallelic
 single-sample call. Without those, it reports `allele_balance_unknown`.
 
-An imputed genotype (`INFO/IMP`, from [`vcf impute`](imputation.md)) has no
+An imputed genotype (`INFO/IMP`, from [`call impute`](imputation.md)) has no
 reads behind it to judge, so it is always `low`, reason `imputed` (with
 `filtered` when it is `ImpLowConf`). An imputed allele rarer than 1% in the
 panel (GLIMPSE2's `INFO/RAF`, or Beagle's dedicated `WGSE_PANEL_AC`/
@@ -230,11 +230,11 @@ weakest base's state (`uncovered`, `low_quality_reference`, `filtered`,
 A findings VCF lists only what the sample carries, so a ClinVar pathogenic
 site it doesn't list can be confident reference or a stretch no read
 covered. When the input VCF's caller published a gVCF beside it
-([reference-evidence.md](reference-evidence.md)), `vcf clinvar`,
-`vcf gnomad --max-af` and `analyze` add `reference_evidence` to their entry
+([reference-evidence.md](reference-evidence.md)), `annotate clinvar`,
+`annotate gnomad --max-af` and `analyze` add `reference_evidence` to their entry
 in `details.confidence`: the gVCF, and the number of sites in each gVCF state
 for each set of sites checked, `calls` (the labelled calls) and, for
-`vcf clinvar` and `analyze`, `clinvar_pathogenic_sites` (every ClinVar
+`annotate clinvar` and `analyze`, `clinvar_pathogenic_sites` (every ClinVar
 pathogenic/likely pathogenic site the filter looked for, carried or not). A
 site is `callable_reference` only when every base of it is; otherwise it
 takes its strongest state against reference. Symbolic alleles use `INFO/END`
@@ -284,7 +284,7 @@ confidence_high_gq = 30.0
 ```
 
 ```sh
-wgsextract vcf clinvar --input s.vcf.gz --confidence-depth 8 15 --confidence-gq 20 30
+wgsextract annotate clinvar --input s.vcf.gz --confidence-depth 8 15 --confidence-gq 20 30
 ```
 
 ## Why these thresholds

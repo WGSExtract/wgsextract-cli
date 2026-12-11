@@ -46,7 +46,7 @@ class VcfInfoParams(_VcfFileParams):
 class VcfIndexParams(_VcfFileParams):
     """Index a bgzipped VCF (``.tbi``, or ``.csi`` for contigs over 512 Mb)
     or a BCF (``.csi``) in place, replacing any index it has. A plain or
-    gzip (not BGZF) VCF can't be indexed: ``vcf bgzf`` recompresses it."""
+    gzip (not BGZF) VCF can't be indexed: ``vcf compress`` recompresses it."""
 
     COMMAND = "vcf index"
 
@@ -76,11 +76,11 @@ class VcfUnindexParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfBgzfParams(_VcfFileParams):
+class VcfCompressParams(_VcfFileParams):
     """BGZF-compress and index a plain or gzip VCF without changing its
     contents or replacing the input. Rejects BGZF and BCF inputs."""
 
-    COMMAND = "vcf bgzf"
+    COMMAND = "vcf compress"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     output: Path | None = param(
@@ -354,10 +354,10 @@ class VcfGraniteQcParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfAnnotateParams(_VcfFileParams):
+class AnnotateCustomParams(_VcfFileParams):
     """Copy columns from an annotation VCF or tab file into ``annotated.vcf.gz``."""
 
-    COMMAND = "vcf annotate"
+    COMMAND = "annotate custom"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
@@ -457,12 +457,12 @@ class VcfFilterParams(_VcfSliceParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfTableParams(_VcfSliceParams):
+class VcfExportParams(_VcfSliceParams):
     """One row per ALT with offline annotations, as ``<stem>_variants.tsv``
     (or ``.parquet``) and SQLite. Reports ClinVar significance provenance and
     split multiallelic records alongside the other annotations."""
 
-    COMMAND = "vcf table"
+    COMMAND = "vcf export"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     sample: str | None = param(
@@ -496,11 +496,11 @@ class VcfTableParams(_VcfSliceParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfToFastaParams(_VcfFileParams):
+class ConsensusApplyParams(_VcfFileParams):
     """The reference with the VCF's variants applied, as
     ``<stem>_consensus.fa.gz`` (and optionally a liftover chain)."""
 
-    COMMAND = "vcf to-fasta"
+    COMMAND = "consensus apply"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
@@ -549,7 +549,7 @@ class VcfToFastaParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfPrepareParams(_VcfFileParams):
+class VcfRepairParams(_VcfFileParams):
     """Repair a VCF that downstream tools reject (plain gzip, unsorted, missing
     or stale index, undeclared contigs or IDs, other contig names than the
     reference) into ``<stem>_prepared.vcf.gz`` with its index; never changes
@@ -557,7 +557,7 @@ class VcfPrepareParams(_VcfFileParams):
     lengths and REFs are checked; ``normalize`` also splits multiallelic
     records and left-aligns indels. Each repair is a structured warning."""
 
-    COMMAND = "vcf prepare"
+    COMMAND = "vcf repair"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     ref: Path | None = ref_param()
@@ -626,7 +626,7 @@ class VcfTrioParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfImputeParams(Params):
+class CallImputeParams(Params):
     """Impute one GRCh38 sample's genotypes from the 1000 Genomes 30x panel
     into ``imputed.vcf.gz``: low-coverage reads (``input``) with GLIMPSE2, or
     a genotype-only VCF such as microarray calls (``vcf_input``) with Beagle 5.
@@ -643,7 +643,7 @@ class VcfImputeParams(Params):
     the output doesn't depend on how many.
     """
 
-    COMMAND = "vcf impute"
+    COMMAND = "call impute"
     UI_INPUT_ALTERNATIVES = (("input",), ("vcf_input", "sample"))
 
     input: Path | None = optional_input_param(

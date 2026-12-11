@@ -160,14 +160,16 @@ def test_1669_pair_install_and_ref_needs_are_tissue_specific(
     library = tmp_path / "library"
     tissue = "Whole_Blood"
     args = [
-        "vcf", "chain-annotate", "--annotations", "gtex", "--input", str(sample),
+        "annotate", "chain", "--annotations", "gtex", "--input", str(sample),
         "--ref", str(library), "--pairs", tissue,
     ]  # fmt: skip
     (need,) = check_command(args)
     assert need.id == "gtex-pairs"
     assert (need.install_arguments or [])[-3:] == ["--pairs", tissue, "--download"]
     with pytest.raises(api.CommandFailed, match=r"--pairs Whole_Blood --download"):
-        api.vcf.gtex(api.VcfGtexParams(input=sample, ref=library, pairs=tissue))
+        api.annotate.gtex(
+            api.AnnotateGtexParams(input=sample, ref=library, pairs=tissue)
+        )
     assert not server.requests
 
     installed = api.ref.gtex(
@@ -196,11 +198,11 @@ def test_1669_pairs_are_exact_alt_and_use_the_egene_threshold(
         "pairs": tissue,
     }  # fmt: skip
     if chain:
-        result = api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(**common, annotations="gtex", region="1:10-10")
+        result = api.annotate.chain(
+            api.AnnotateChainParams(**common, annotations="gtex", region="1:10-10")
         )
     else:
-        result = api.vcf.gtex(api.VcfGtexParams(**common))
+        result = api.annotate.gtex(api.AnnotateGtexParams(**common))
     assert sample.read_bytes() == before
     filename = ("chain_" if chain else "") + "gtex_eqtl_pairs.tsv"
     with (tmp_path / filename).open(encoding="utf-8", newline="") as stream:
@@ -232,8 +234,8 @@ def test_1669_chain_pair_sidecar_cannot_replace_input(tmp_path, sample):
     with pytest.raises(
         api.CommandFailed, match=r"chain_gtex_eqtl_pairs\.tsv.*overwrite an input"
     ):
-        api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(
+        api.annotate.chain(
+            api.AnnotateChainParams(
                 input=collision,
                 ref=tmp_path,
                 outdir=tmp_path,
@@ -254,11 +256,11 @@ def test_1662_ref_gtex_needs_explicit_download(
     with pytest.raises(api.CommandFailed, match=r"ref gtex.*--download"):
         api.ref.gtex(params)
     with pytest.raises(api.CommandFailed, match=r"ref gtex.*--download"):
-        api.vcf.gtex(api.VcfGtexParams(input=sample, ref=library))
-    for operation in (["gtex"], ["chain-annotate", "--annotations", "gtex"]):
+        api.annotate.gtex(api.AnnotateGtexParams(input=sample, ref=library))
+    for operation in (["gtex"], ["chain", "--annotations", "gtex"]):
         rc, stdout, err = run_cli(
             [
-                "--json", "ref", "needs", "--", "vcf", *operation,
+                "--json", "ref", "needs", "--", "annotate", *operation,
                 "--input", str(sample), "--ref", str(library),
             ]
         )  # fmt: skip
@@ -340,7 +342,7 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
     original = sample.read_bytes()
     common = {"input": sample, "ref": library, "outdir": output, "network": "off"}
     if mode == "standalone":
-        result = api.vcf.gtex(api.VcfGtexParams(**common))
+        result = api.annotate.gtex(api.AnnotateGtexParams(**common))
     else:
         annotations, region = "gtex", None
         if mode == "scoped-screen-chain":
@@ -350,8 +352,8 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
             )
             api.ref.regulatory(api.RefRegulatoryParams(ref=library, bed=bed))
             annotations, region = "gtex,regulatory", "1:10-10"
-        result = api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(**common, annotations=annotations, region=region)
+        result = api.annotate.chain(
+            api.AnnotateChainParams(**common, annotations=annotations, region=region)
         )
         variants = run_command(
             [
@@ -418,25 +420,23 @@ def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
         assert [(step["step"], step["action"]) for step in result.details["steps"]] == [
             ("gtex", "run")
         ]
-        rerun = api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(**common, annotations="gtex")
+        rerun = api.annotate.chain(
+            api.AnnotateChainParams(**common, annotations="gtex")
         )
         assert rerun.details["steps"][0]["action"] == "skip"
         assert rerun.metrics["gtex_associations"] == len(expected)
     if mode == "scoped-screen-chain":
         previous_sidecar = sidecar.read_bytes()
-        api.vcf.gtex(api.VcfGtexParams(**common))
-        api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(
+        api.annotate.gtex(api.AnnotateGtexParams(**common))
+        api.annotate.chain(
+            api.AnnotateChainParams(
                 **common, annotations="regulatory", region="1:20-20"
             )
         )
         assert sidecar.read_bytes() == previous_sidecar
         assert (output / "gtex_eqtl.tsv").is_file()
         sidecar.write_bytes(b"User data, not a GTEx output\n")
-        api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(**common, annotations="regulatory")
-        )
+        api.annotate.chain(api.AnnotateChainParams(**common, annotations="regulatory"))
         assert sidecar.read_bytes() == b"User data, not a GTEx output\n"
     assert not server.requests
 
@@ -448,7 +448,7 @@ def test_1662_chain_refuses_to_delete_a_configured_phylop_input(
     library = tmp_path / "library"
     api.ref.gtex(api.RefGtexParams(ref=library, download=True))
     common = {"input": sample, "ref": library, "outdir": tmp_path, "network": "off"}
-    api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common, annotations="gtex"))
+    api.annotate.chain(api.AnnotateChainParams(**common, annotations="gtex"))
     sidecar = tmp_path / "chain_gtex_eqtl.tsv"
     phylop = b"#Chr\tStart\tEnd\tScore\n1\t10\t10\t3.0\n"
     sidecar.unlink()
@@ -464,9 +464,7 @@ def test_1662_chain_refuses_to_delete_a_configured_phylop_input(
     with pytest.raises(
         api.CommandFailed, match=r"chain_gtex_eqtl\.tsv.*overwrite an input"
     ):
-        api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(**common, annotations="phylop")
-        )
+        api.annotate.chain(api.AnnotateChainParams(**common, annotations="phylop"))
     assert sidecar.read_bytes() == source.read_bytes() == phylop
 
 
@@ -481,7 +479,7 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
         "input": sample, "ref": library, "outdir": out, "annotations": "gtex",
         "network": "off",
     }  # fmt: skip
-    api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common))
+    api.annotate.chain(api.AnnotateChainParams(**common))
     sidecar = out / "chain_gtex_eqtl.tsv"
     final = out / "chain_annotated.vcf.gz"
     previous_sidecar, previous_vcf = sidecar.read_bytes(), final.read_bytes()
@@ -490,18 +488,14 @@ def test_1662_failed_gtex_chain_rebuild_keeps_sidecar_and_can_retry(
         db.execute("UPDATE association SET pip=0.25 WHERE pos=20")
 
     with pytest.raises(api.CommandFailed, match="missing or damaged"):
-        api.vcf.chain_annotate(
-            api.VcfChainAnnotateParams(
-                **common, region="1:10-10", force_steps=("gtex",)
-            )
+        api.annotate.chain(
+            api.AnnotateChainParams(**common, region="1:10-10", force_steps=("gtex",))
         )
     assert sidecar.read_bytes() == previous_sidecar
     assert final.read_bytes() == previous_vcf
 
     api.ref.gtex(install)
-    retry = api.vcf.chain_annotate(
-        api.VcfChainAnnotateParams(**common, region="1:10-10")
-    )
+    retry = api.annotate.chain(api.AnnotateChainParams(**common, region="1:10-10"))
     assert retry.metrics["gtex_associations"] == 4
     assert sidecar.read_bytes() != previous_sidecar
 
@@ -529,14 +523,14 @@ def test_1887_failed_gtex_does_not_block_completed_vcf_steps(
         out.mkdir()
         sidecar.write_text("unrelated user file\n", encoding="utf-8")
     else:
-        api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common))
+        api.annotate.chain(api.AnnotateChainParams(**common))
         assert sidecar.is_file()
         status = api.ref.status(api.RefStatusParams(ref=library))
         with closing(sqlite3.connect(status.details["gtex"]["file"])) as db, db:
             db.execute("UPDATE association SET pip=0.25 WHERE pos=20")
     requests = list(server.requests)
-    result = api.vcf.chain_annotate(
-        api.VcfChainAnnotateParams(**common, continue_on_error=True)
+    result = api.annotate.chain(
+        api.AnnotateChainParams(**common, continue_on_error=True)
     )
     assert result.status == "ok"
     assert result.metrics["annotations_applied"] == "revel"
@@ -557,7 +551,7 @@ def test_1887_denied_track_is_fatal_in_best_effort_mode(tmp_path, sample):
     out = tmp_path / "chain"
     track = gtex_data.path(str(library))
     with read_scope.limited_to(lambda path: Path(path) != track):
-        result = api.vcf.chain_annotate(api.VcfChainAnnotateParams(
+        result = api.annotate.chain(api.AnnotateChainParams(
             input=sample, ref=library, outdir=out, annotations="gtex",
             network="off", continue_on_error=True,
         ), check=False)  # fmt: skip
@@ -586,7 +580,7 @@ def test_1887_stopped_gtex_query_cancels_the_chain(
 
     monkeypatch.setattr(gtex_matches, "popen", stopped_query)
     out = tmp_path / "chain"
-    result = api.vcf.chain_annotate(api.VcfChainAnnotateParams(
+    result = api.annotate.chain(api.AnnotateChainParams(
         input=sample, ref=library, outdir=out, annotations="revel,gtex",
         network="off", continue_on_error=True,
     ), check=False)  # fmt: skip
@@ -607,21 +601,19 @@ def test_1662_gtex_rebuild_keeps_private_sidecar_mode(
     previous_umask = os.umask(0o022)
     try:
         if chain:
-            api.vcf.chain_annotate(
-                api.VcfChainAnnotateParams(**common, annotations="gtex")
-            )
+            api.annotate.chain(api.AnnotateChainParams(**common, annotations="gtex"))
         else:
-            api.vcf.gtex(api.VcfGtexParams(**common))
+            api.annotate.gtex(api.AnnotateGtexParams(**common))
         assert stat.S_IMODE(sidecar.stat().st_mode) == 0o644
         sidecar.chmod(0o600)
         if chain:
-            api.vcf.chain_annotate(
-                api.VcfChainAnnotateParams(
+            api.annotate.chain(
+                api.AnnotateChainParams(
                     **common, annotations="gtex", force_steps=("gtex",)
                 )
             )
         else:
-            api.vcf.gtex(api.VcfGtexParams(**common))
+            api.annotate.gtex(api.AnnotateGtexParams(**common))
         assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
     finally:
         os.umask(previous_umask)
@@ -637,7 +629,7 @@ def test_1662_failed_sidecar_rename_rolls_back_the_chain_vcf(
         "input": sample, "ref": library, "outdir": out, "annotations": "gtex",
         "network": "off",
     }  # fmt: skip
-    api.vcf.chain_annotate(api.VcfChainAnnotateParams(**common))
+    api.annotate.chain(api.AnnotateChainParams(**common))
     final = out / "chain_annotated.vcf.gz"
     index = final.with_suffix(".gz.tbi")
     sidecar = out / "chain_gtex_eqtl.tsv"
@@ -652,13 +644,9 @@ def test_1662_failed_sidecar_rename_rolls_back_the_chain_vcf(
     with monkeypatch.context() as fs:
         fs.setattr(os, "replace", deny_sidecar_replace)
         with pytest.raises(api.CommandFailed, match="The sidecar is locked"):
-            api.vcf.chain_annotate(
-                api.VcfChainAnnotateParams(**common, region="1:10-10")
-            )
+            api.annotate.chain(api.AnnotateChainParams(**common, region="1:10-10"))
     assert {p: p.read_bytes() for p in previous} == previous
-    retry = api.vcf.chain_annotate(
-        api.VcfChainAnnotateParams(**common, region="1:10-10")
-    )
+    retry = api.annotate.chain(api.AnnotateChainParams(**common, region="1:10-10"))
     assert retry.metrics["gtex_associations"] == 4
 
 
@@ -694,14 +682,14 @@ def test_1662_ref_gtex_rejects_and_repairs_corruption(
                 db.execute("UPDATE association SET pip=0.25 WHERE pos=20")
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
         api.ref.gtex(api.RefGtexParams(ref=library, network="off"))
-    annotate = api.VcfGtexParams(
+    annotate = api.AnnotateGtexParams(
         input=sample, ref=library, outdir=tmp_path, network="off"
     )
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
-        api.vcf.gtex(annotate)
+        api.annotate.gtex(annotate)
     assert not (tmp_path / "gtex_eqtl.tsv").exists()
     api.ref.gtex(install)
-    result = api.vcf.gtex(annotate)
+    result = api.annotate.gtex(annotate)
     assert result.metrics["gtex_associations"] == 5
     with (tmp_path / "gtex_eqtl.tsv").open(encoding="utf-8", newline="") as stream:
         (repaired,) = (
@@ -717,7 +705,7 @@ def test_1682_ref_needs_agrees_with_gtex_when_an_association_is_deleted(
     result = api.ref.gtex(api.RefGtexParams(ref=library, download=True))
     (track,) = (file.path for file in result.outputs if file.role == "gtex_track")
     args = [
-        "vcf", "gtex", "--input", str(sample), "--ref", str(library),
+        "annotate", "gtex", "--input", str(sample), "--ref", str(library),
     ]  # fmt: skip
     assert not check_command(args)
 
@@ -727,7 +715,9 @@ def test_1682_ref_needs_agrees_with_gtex_when_an_association_is_deleted(
     (need,) = check_command(args)
     assert need.id == "gtex" and "--download" in (need.install_arguments or [])
     with pytest.raises(api.CommandFailed, match=r"missing or damaged"):
-        api.vcf.gtex(api.VcfGtexParams(input=sample, ref=library, network="off"))
+        api.annotate.gtex(
+            api.AnnotateGtexParams(input=sample, ref=library, network="off")
+        )
 
 
 def test_1662_gtex_refuses_grch37_without_replacing_sidecar(tmp_path, sample):
@@ -741,7 +731,9 @@ def test_1662_gtex_refuses_grch37_without_replacing_sidecar(tmp_path, sample):
     with pytest.raises(
         api.CommandFailed, match="GTEx annotation requires a GRCh38 VCF"
     ):
-        api.vcf.gtex(api.VcfGtexParams(input=sample, ref=tmp_path, network="off"))
+        api.annotate.gtex(
+            api.AnnotateGtexParams(input=sample, ref=tmp_path, network="off")
+        )
     assert old.read_text(encoding="utf-8") == "previous successful output\n"
 
 

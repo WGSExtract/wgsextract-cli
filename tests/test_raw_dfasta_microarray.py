@@ -10,7 +10,7 @@ import pytest
 from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
-from wgsextract_cli.api._specs.raw import RawToFastaParams
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.core.microarray import aadr
 from wgsextract_cli.core.utils import run_command
 
@@ -134,7 +134,7 @@ def test_dfasta_combined_kit_and_vendor_match_gvcf_exactly(tmp_path: Path) -> No
 
     # 2. Convert gVCF -> indexed .dfna.gz -> microarray
     dfna_dir = tmp_path / "dfna"
-    api.raw.to_fasta(RawToFastaParams(input=gvcf, ref=ref, outdir=dfna_dir))
+    api.consensus.dfasta(ConsensusDfastaParams(input=gvcf, ref=ref, outdir=dfna_dir))
     dfna_gz = dfna_dir / "sample.dfna.gz"
 
     dfna_out = tmp_path / "from_dfna_gz"
@@ -237,7 +237,7 @@ def test_dfasta_aadr_export_matches_gvcf(
     )
 
     dfna_dir = tmp_path / "dfna"
-    api.raw.to_fasta(RawToFastaParams(input=gvcf, ref=ref, outdir=dfna_dir))
+    api.consensus.dfasta(ConsensusDfastaParams(input=gvcf, ref=ref, outdir=dfna_dir))
     dfna = dfna_dir / "sample.dfna.gz"
 
     dfna_out = tmp_path / "aadr_dfna"

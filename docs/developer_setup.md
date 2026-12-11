@@ -72,14 +72,14 @@ You may also run a whole command inside its installed environment.
 | Environment | Used for |
 | :--- | :--- |
 | `default` | Standard commands |
-| `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract vcf sv --pacbio` |
-| `vep-rs` | Default `vep run` / `vep download`, all platforms; [engines](vep-engines.md) |
-| `vep` | `vep run --engine ensembl`, not native Windows |
+| `pacbio` | pbmm2, pbsv, Sniffles; `pixi run -e pacbio wgsextract call sv --pacbio` |
+| `vep-rs` | Default `annotate vep` / `vep download`, all platforms; [engines](vep-engines.md) |
+| `vep` | `annotate vep --engine ensembl`, not native Windows |
 | `cyrius`, `smn`, `t1k`, `expansionhunter`, `longtr`, `strkit` | CYP2D6, SMN, HLA and repeat typing, Linux/macOS; [requirements/licences](variants.md#pharmacogenomics-and-repeat-typing) |
 | `pharmcat` | PharmCAT Python/Java/bcftools runtime |
 | `modkit` | Methylation pileup, Linux/macOS |
 | `verifybamid2` | Contamination QC, Linux/macOS |
-| `parquet` | pyarrow for `--format parquet`, e.g. `pixi run -e parquet wgsextract vcf table ... --format parquet`; no Windows ARM64; [details](parquet.md) |
+| `parquet` | pyarrow for `--format parquet`, e.g. `pixi run -e parquet wgsextract vcf export ... --format parquet`; no Windows ARM64; [details](parquet.md) |
 | `dev` | pytest, Ruff, mypy; automatically selected by development tasks |
 
 Other optional environments are documented with their features:

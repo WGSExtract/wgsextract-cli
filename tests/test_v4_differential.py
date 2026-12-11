@@ -316,7 +316,7 @@ def test_mt_vcf_homoplasmic_and_low_depth_variants(tmp_path):
     run_wgsextract("sample", "set", "--input", bam, "--sex", "Female")
 
     run_wgsextract(
-        "extract", "mito-vcf", "--input", bam, "--ref", fasta,
+        "call", "mt", "--input", bam, "--ref", fasta,
         "--outdir", str(tmp_path / "out"),
     )  # fmt: skip
 

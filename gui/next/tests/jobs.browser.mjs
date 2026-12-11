@@ -871,7 +871,7 @@ test(
     const { page, url } = await openBrowser(t);
     const job = {
       id: "saved-variants",
-      op: "vcf/table",
+      op: "vcf/export",
       status: "succeeded",
       created: "2026-01-01",
       result: { outputs: [{ path: "/fixture/reads_variants.sqlite", role: "variant_database" }] },

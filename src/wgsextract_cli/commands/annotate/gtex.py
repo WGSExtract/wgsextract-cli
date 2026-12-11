@@ -2,7 +2,9 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf_specs.annotations import VcfGtexParams
+from wgsextract_cli.api.vcf_specs.annotations import AnnotateGtexParams
+from wgsextract_cli.commands.vcf.annotation_helpers import annotation_context
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
 from wgsextract_cli.core import gtex_data, gtex_matches, resource_releases
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -10,9 +12,6 @@ from wgsextract_cli.core.paths import same_path
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.vcf_build import require_grch38
-
-from .annotation_helpers import annotation_context
-from .basic import vcf_input_handler
 
 GTEX_TSV = "gtex_eqtl.tsv"
 GTEX_PAIRS_TSV = "gtex_eqtl_pairs.tsv"
@@ -73,7 +72,7 @@ def write_sidecar(
     return metrics
 
 
-def run_gtex(params: VcfGtexParams) -> None:
+def run_gtex(params: AnnotateGtexParams) -> None:
     verify_dependencies(["bcftools"])
     pairs = params.pairs
     filename = GTEX_TSV if pairs is None else GTEX_PAIRS_TSV
@@ -86,4 +85,4 @@ def run_gtex(params: VcfGtexParams) -> None:
     current_result().add_output(output, "gtex_eqtl_associations")
 
 
-cmd_gtex = vcf_input_handler(VcfGtexParams, run_gtex)
+cmd_gtex = vcf_input_handler(AnnotateGtexParams, run_gtex)

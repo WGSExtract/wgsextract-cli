@@ -846,7 +846,7 @@ def test_863_definition_partly_outside_the_gvcfs_region_is_not_reference(tmp_pat
 def test_a_depth_only_gvcf_given_directly_reads_its_blocks_as_reference_evidence(
     tmp_path, pharmcat_env, monkeypatch
 ):
-    """PR 1060 review: vcf call --reference-evidence gvcf writes SNPs and
+    """PR 1060 review: call all --reference-evidence gvcf writes SNPs and
     indels only as bcftools' depth-only gVCF. Given to health pgx directly,
     its variants are the calls and its blocks the reference evidence, so a
     covered definition is reference, not a no-call for want of GQ."""

@@ -1,4 +1,4 @@
-"""``vcf prepare``: diagnose a VCF and repair what stops downstream tools
+"""``vcf repair``: diagnose a VCF and repair what stops downstream tools
 reading it (#1292). The prepared copy is a coordinate-sorted, BGZF-compressed,
 indexed VCF whose header declares every contig (with ``--ref``: named, ordered
 and sized as the reference) and every INFO, FORMAT and FILTER ID its records
@@ -19,7 +19,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import cancel_event
-from wgsextract_cli.api.vcf_specs.files import VcfPrepareParams
+from wgsextract_cli.api.vcf_specs.files import VcfRepairParams
+from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
+from wgsextract_cli.commands.vcf.prepare_header import (
+    HeaderPlan,
+    Scan,
+    plan_header,
+    refuse_records_beyond_reference,
+    scan_records,
+    sort_reason,
+)
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.output_location import single_output_path
@@ -45,16 +54,6 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_output import uppercase_vcf
-
-from .basic import require_vcf_input, vcf_input_handler
-from .prepare_header import (
-    HeaderPlan,
-    Scan,
-    plan_header,
-    refuse_records_beyond_reference,
-    scan_records,
-    sort_reason,
-)
 
 # INFO tag holding a left-aligned record's original CHR|POS|REF|ALT.
 OLD_VARIANT_TAG = "OLD_VARIANT"
@@ -153,7 +152,7 @@ class _Reference:
     lengths: dict[str, int]
 
 
-def _reference(params: VcfPrepareParams, input_vcf: str) -> _Reference | None:
+def _reference(params: VcfRepairParams, input_vcf: str) -> _Reference | None:
     if params.ref is None:
         return None
     fasta = ReferenceLibrary(params.ref, None, input_path=input_vcf).fasta
@@ -226,7 +225,7 @@ def _rewrite(source: str, job: _Rewrite, staged: Path, work: Path) -> NormReport
     norm_stage = None
     if job.normalize is not None:
         if job.split:
-            # Split ALTs keep their original record in the tag vcf table and
+            # Split ALTs keep their original record in the tag vcf export and
             # the confidence rules read.
             filters.append(
                 ["bcftools", "norm", "--no-version", "-m", "-any", "-N",
@@ -295,7 +294,7 @@ def _examples(names: list[str]) -> str:
     )
 
 
-def run_prepare(params: VcfPrepareParams) -> None:
+def run_prepare(params: VcfRepairParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     input_vcf = require_vcf_input(params)
     verify_paths_exist({"--input": input_vcf})
@@ -545,4 +544,4 @@ def _report(
     return repairs
 
 
-cmd_prepare = vcf_input_handler(VcfPrepareParams, run_prepare)
+cmd_prepare = vcf_input_handler(VcfRepairParams, run_prepare)
