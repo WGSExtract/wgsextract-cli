@@ -1,0 +1,243 @@
+"""Reference bootstrap v1 inputs: Ensembl/T2T chains, native-build templates and
+all-sites VCFs (#2609)."""
+
+import gzip
+import hashlib
+import io
+import json
+import tarfile
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import bootstrap_chains, build_all_sites, build_reference_bootstrap
+from scripts.build_23andme_b36_template import build36_rows
+
+ENSEMBL = """\
+chain 100 1 1000 + 10 20 1 1000 + 10 20 7
+10
+
+chain 100 chr1 1000 + 10 20 chr1 1000 + 10 20 8
+10
+
+chain 90 MT 16569 + 0 5 MT 16569 + 0 5 9
+5
+
+chain 80 HG1007_PATCH 500 + 0 5 2 900 + 0 5 10
+5
+
+chain 70 X 900 + 0 5 X 900 + 0 3 11
+3 0 2
+0
+"""
+
+
+def test_2609_ensembl_chains_ship_primary_chromosomes_with_chr_names_once() -> None:
+    text = bootstrap_chains.normalize_ensembl_chain(ENSEMBL)
+    headers = [line for line in text.splitlines() if line.startswith("chain")]
+    assert headers == [
+        "chain 100 chr1 1000 + 10 20 chr1 1000 + 10 20 1",
+        "chain 90 chrM 16569 + 0 5 chrM 16569 + 0 5 2",
+        "chain 70 chrX 900 + 0 5 chrX 900 + 0 3 3",
+    ]
+    assert "3 0 2\n0\n" in text
+    assert "PATCH" not in text
+
+
+def test_2609_shipped_chains_are_reproducible_and_t2t_unchanged(tmp_path: Path) -> None:
+    ensembl = next(c for c in bootstrap_chains.CHAINS if c.ensembl)
+    t2t = next(c for c in bootstrap_chains.CHAINS if not c.ensembl)
+    upstream = tmp_path / "up.chain.gz"
+    upstream.write_bytes(gzip.compress(ENSEMBL.encode()))
+    first = bootstrap_chains.shipped_chain(ensembl, upstream)
+    assert first == bootstrap_chains.shipped_chain(ensembl, upstream)
+    assert gzip.decompress(first).startswith(b"chain 100 chr1 ")
+    raw = tmp_path / "t2t.chain"
+    raw.write_bytes(b"chain 1 chr1 10 + 0 1 chr1 10 + 0 1 1\n1\n")
+    assert bootstrap_chains.shipped_chain(t2t, raw) == raw.read_bytes()
+
+
+def test_2609_no_ucsc_chain_is_shipped() -> None:
+    assert len(bootstrap_chains.CHAINS) == 10
+    assert all("ucsc" not in c.url for c in bootstrap_chains.CHAINS)
+    assert "UCSC" not in bootstrap_chains.readme_section()
+
+
+def test_2609_every_template_build_reaches_every_all_sites_build() -> None:
+    for source in ("NCBI36", "GRCh37", "GRCh38"):
+        for target in build_all_sites.BUILDS:
+            assert source == target or (source, target) in build_all_sites.ROUTES
+    shipped = {c.shipped_as for c in bootstrap_chains.CHAINS}
+    assert {n for names in build_all_sites.ROUTES.values() for n in names} <= shipped
+
+
+def test_2609_bootstrap_templates_are_on_native_builds() -> None:
+    assert build_all_sites.native_build("23andMe_V2") == "NCBI36"
+    assert build_all_sites.native_build("FTDNA_V1_Affy") == "NCBI36"
+    assert build_all_sites.native_build("SelfDecode_V1") == "GRCh38"
+    assert build_all_sites.native_build("FTDNA_V4Y") == "GRCh38"
+    assert build_all_sites.native_build("23andMe_V5") == "GRCh37"
+
+
+def _templates(
+    *items: tuple[str, str, list[tuple[str, tuple[str, int]]]],
+) -> Iterator[tuple[str, str, Iterator[tuple[str, tuple[str, int]]]]]:
+    return iter([(name, build, iter(rows)) for name, build, rows in items])
+
+
+def test_2609_all_sites_keep_native_lift_others_and_keep_rcrs_mito() -> None:
+    lifts = {"NCBI36": lambda c, p: None if p == 99 else (c, p + 1000)}
+    markers, lost = build_all_sites.all_sites(
+        _templates(
+            ("TellMeGen_V1", "GRCh37", [(".", ("chr2", 7))]),
+            ("23andMe_V5", "GRCh37", [("rs1", ("chr1", 10)), ("i5", ("chrM", 73))]),
+            (
+                "23andMe_V2",
+                "NCBI36",
+                [("rs2", ("chr1", 20)), ("rs3", ("chr1", 99)), ("i6", ("chrM", 73))],
+            ),
+        ),
+        "GRCh37",
+        lifts,
+    )
+    assert markers == {
+        ("chr2", 7): "chr2_7",
+        ("chr1", 10): "rs1",
+        ("chrM", 73): "i5",
+        ("chr1", 1020): "rs2",
+    }
+    assert lost == Counter({"23andMe_V2": 1})
+
+
+def test_2609_all_sites_vcf_in_both_naming_styles() -> None:
+    markers = {("chrM", 73): "i5", ("chr10", 5): "rs2", ("chr2", 9): "rs1"}
+    chr_text = build_all_sites.vcf_text(markers, "GRCh38", prefixed=True)
+    num_text = build_all_sites.vcf_text(markers, "GRCh38", prefixed=False)
+    body = [line for line in chr_text.splitlines() if not line.startswith("#")]
+    assert body == [
+        "chr2\t9\trs1\tN\t.\t.\t.\t.",
+        "chr10\t5\trs2\tN\t.\t.\t.\t.",
+        "chrM\t73\ti5\tN\t.\t.\t.\t.",
+    ]
+    assert "\nMT\t73\ti5\tN" in num_text and "\n2\t9\trs1\tN" in num_text
+    assert "##reference=GRCh38" in chr_text
+
+
+class _Lifter:
+    def __init__(self, table: dict[tuple[str, int], tuple[str, int]]) -> None:
+        self.table = table
+
+    def convert_coordinate(
+        self, chrom: str, zero: int
+    ) -> list[tuple[str, int, str, int]]:
+        hit = self.table.get((chrom, zero + 1))
+        return [(hit[0], hit[1] - 1, "+", 1)] if hit else []
+
+
+def test_2609_23andme_v2_takes_reported_build36_positions_then_lifts() -> None:
+    rows = [("rs1", "1", 500), ("rsY", "Y", 900), ("rsGone", "2", 7), ("i1", "MT", 3)]
+    reported = {"rs1": ("1", 400), "i1": ("MT", 3), "rsNew": ("3", 50)}
+    lifter = _Lifter({("chr1", 500): ("chr1", 400), ("chrY", 900): ("chrY", 800)})
+    out, tally = build36_rows(rows, reported, lifter)
+    assert out == [
+        ("rs1", "1", 400),
+        ("rsNew", "3", 50),
+        ("rsY", "Y", 800),
+        ("i1", "MT", 3),
+    ]
+    assert tally == Counter(reported=2, lift_agrees=1, lifted=1, dropped=1, added=1)
+
+
+def _source(path: Path, members: dict[str, bytes]) -> str:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+README_V040 = (
+    "Intro\n\n"
+    "Liftover Chain file (ucsc.edu, T2T):\n-- old\n* hg38ToHg19.over.chain.gz\n\n"
+    "Y Chromosome SNPs file (yBrowse.org):\n"
+    "-- Not included since reference bootstrap v0.2.0: gone\n\n"
+    "Exome BED:\n-- exome.bed\n\n"
+    "Microarray/:\n"
+    "-- All Variants file to create CombinedKit from BAM; one for each build \n"
+    "     and naming style\n"
+    "-- Microarray RAW file templates\n"
+).replace("\n", "\r\n")
+
+
+def test_2609_v1_archive_drops_ucsc_chain_replaces_templates_and_has_manifest(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "v040.tar.gz"
+    _source(
+        source,
+        {
+            "reference/00README.txt": README_V040.encode(),
+            "reference/hg38ToHg19.over.chain.gz": b"ucsc",
+            "reference/hg38ToHg19.over.chain.gz.gzi": b"ucsc",
+            "reference/hg19-chm13v2.chain": b"t2t",
+            "reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz": b"old",
+        },
+    )
+    new_body = tmp_path / "SelfDecode_V1.txt.gz"
+    new_body.write_bytes(b"grch38")
+    sites = tmp_path / "all_sites_GRCh37_chr.vcf.gz"
+    sites.write_bytes(b"vcf")
+    additions = [
+        ("reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz", new_body),
+        ("reference/microarray/all_sites/all_sites_GRCh37_chr.vcf.gz", sites),
+    ]
+    v1 = SimpleNamespace(native_builds={"SelfDecode_V1": "GRCh38"})
+    out = tmp_path / "out.tar.gz"
+    removed, added = build_reference_bootstrap._copy(
+        source,
+        out,
+        "1.0.0",
+        additions,
+        v1,  # type: ignore[arg-type]
+    )
+    assert removed == [
+        "reference/hg38ToHg19.over.chain.gz",
+        "reference/hg38ToHg19.over.chain.gz.gzi",
+    ]
+    assert "reference/bootstrap_manifest.json" in added
+    with tarfile.open(out) as tar:
+        names = tar.getnames()
+
+        def read(name: str) -> bytes:
+            member = tar.extractfile(name)
+            assert member is not None
+            return member.read()
+
+        body = read("reference/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz")
+        readme = read("reference/00README.txt").decode()
+        manifest = json.loads(read("reference/bootstrap_manifest.json"))
+    assert body == b"grch38"
+    assert not any("hg38ToHg19" in n for n in names)
+    assert "ucsc" not in readme.lower()
+    assert (
+        "Ensembl" in readme and "all_sites/: since reference bootstrap v1.0.0" in readme
+    )
+    assert "\n" not in readme.replace("\r\n", "")
+    assert manifest["bootstrap_version"] == "1.0.0"
+    assert manifest["template_builds"] == {"SelfDecode_V1": "GRCh38"}
+    assert "reference/hg19-chm13v2.chain" in manifest["files"]
+
+
+def test_2609_v1_readme_without_a_chain_section_is_refused() -> None:
+    with pytest.raises(SystemExit, match="no liftover chain section"):
+        build_reference_bootstrap._update_readme(
+            b"Y Chromosome SNPs file (yBrowse.org):\r\n-- Not included since "
+            b"reference bootstrap v0.2.0\r\n\r\nExome BED\r\n",
+            "1.0.0",
+            has_templates=False,
+            v1=True,
+        )
