@@ -9,7 +9,6 @@ import pytest
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-from tests.server_worker_zygote import install_warm_server_workers
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.file_lock import build_lock, shared_file_lock
 from wgsextract_cli.core.ref_library.assets import genome_restart_dir
@@ -18,11 +17,6 @@ from wgsextract_cli.core.ref_library.removal import genome_removal_token, remove
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.main import main
 from wgsextract_cli.server.operations import RequestError, find, params_from_json
-
-
-@pytest.fixture(autouse=True)
-def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_warm_server_workers(monkeypatch)
 
 
 def test_ref_library_list_is_a_query_with_the_listing_as_details(client, work):

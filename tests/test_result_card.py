@@ -12,18 +12,11 @@ from jsonschema import Draft202012Validator
 
 from tests.home_isolation import state_directory_setting
 from tests.server_helpers import Mcp, _serve
-from tests.server_worker_zygote import install_warm_server_workers
 from tests.smoke_utils import ensure_fake_data, run_cli
 from wgsextract_cli import __version__
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import read_scope, result_card, results
 from wgsextract_cli.core.utils import WGSExtractError
-
-
-@pytest.fixture(autouse=True)
-def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_warm_server_workers(monkeypatch, patch_cli_popen=True)
-
 
 pytestmark = pytest.mark.shared_fake_data
 

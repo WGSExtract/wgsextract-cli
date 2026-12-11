@@ -23,7 +23,6 @@ from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
 from tests.server_helpers import work as work
-from tests.server_worker_zygote import install_warm_server_workers
 from tests.test_server_library_visibility import _library_files
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
@@ -39,11 +38,6 @@ from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.job_record import Job, save_record
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
-
-
-@pytest.fixture(autouse=True)
-def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_warm_server_workers(monkeypatch)
 
 
 def test_1992_saved_conversion_matches_the_current_source_after_restart(

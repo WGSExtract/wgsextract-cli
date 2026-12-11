@@ -12,7 +12,6 @@ from tests.consent_disclosure import record_consent_access
 from tests.consent_worker import read_worker_access, recorded_worker
 from tests.htslib_helpers import needs_tools, write_build_vcf, write_fasta
 from tests.server_helpers import _serve
-from tests.server_worker_zygote import install_warm_server_workers
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
     _cloud_stat_key,
@@ -24,11 +23,6 @@ from wgsextract_cli.core.paths import FILE_ATTRIBUTE_OFFLINE
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.online_only_approval import online_only_digest
-
-
-@pytest.fixture(autouse=True)
-def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_warm_server_workers(monkeypatch)
 
 
 @pytest.fixture

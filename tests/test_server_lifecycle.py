@@ -33,7 +33,6 @@ from tests.server_helpers import (
 )
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
-from tests.server_worker_zygote import install_warm_server_workers
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
@@ -44,11 +43,6 @@ from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager, write_private_json
 
 pytestmark = pytest.mark.shared_fake_data
-
-
-@pytest.fixture(autouse=True)
-def _warm_workers(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_warm_server_workers(monkeypatch, patch_cli_popen=True)
 
 
 def _job_logs(tmp_path: Path) -> str:
