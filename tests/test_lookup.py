@@ -297,7 +297,7 @@ def test_1900_lookup_selects_literal_sample_names(tmp_path):
 
 @pytest.fixture(scope="module")
 def _reported_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    """One real vcf clinvar + report build on two phased MUTYH calls, copied per test."""
+    """One real annotate clinvar + report build on two phased MUTYH calls, copied per test."""
     import hashlib
 
     from tests.test_personal_report import MINI_LIST
@@ -356,7 +356,7 @@ def reported(
     _reported_template: tuple[Path, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Path, Path]:
-    """Per-test writable copy of the real vcf clinvar and report run."""
+    """Per-test writable copy of the real annotate clinvar and report run."""
     from wgsextract_cli.core.config import settings
 
     template_root, template_lib = _reported_template

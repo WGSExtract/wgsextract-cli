@@ -213,7 +213,7 @@ def test_1293_untagged_alignment_names_the_missing_hp_tags(tmp_path, island_para
     result = methylation.regions(params, check=False)
     assert result.status == "failed"
     assert result.error and "HP:i:1 or HP:i:2" in result.error.message
-    assert "vcf phase --haplotag" in result.error.message
+    assert "call phase --haplotag" in result.error.message
     assert not list(params.outdir.glob("*.tsv"))
 
 

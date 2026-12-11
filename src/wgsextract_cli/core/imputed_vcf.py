@@ -1,4 +1,4 @@
-"""Recognise a VCF that ``vcf impute`` wrote, from its header line
+"""Recognise a VCF that ``call impute`` wrote, from its header line
 ``##wgsextract_imputation=<Tool=...,Version="...",Panel="...",...>``."""
 
 from __future__ import annotations

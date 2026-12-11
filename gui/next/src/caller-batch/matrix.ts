@@ -27,12 +27,12 @@ export const callers: Caller[] = [
   {
     name: "Delly",
     cells: [
-      { id: "delly-sv", op: "vcf/sv", type: "sv", options: { caller: "delly" } },
-      { id: "delly-cnv", op: "vcf/cnv", type: "cnv" },
+      { id: "delly-sv", op: "call/sv", type: "sv", options: { caller: "delly" } },
+      { id: "delly-cnv", op: "call/cnv", type: "cnv" },
     ],
   },
-  { name: "Sniffles", cells: [{ id: "sniffles", op: "vcf/sv", type: "sv", options: { caller: "sniffles" } }] },
-  { name: "pbsv", cells: [{ id: "pbsv", op: "vcf/sv", type: "sv", options: { caller: "pbsv" } }] },
+  { name: "Sniffles", cells: [{ id: "sniffles", op: "call/sv", type: "sv", options: { caller: "sniffles" } }] },
+  { name: "pbsv", cells: [{ id: "pbsv", op: "call/sv", type: "sv", options: { caller: "pbsv" } }] },
 ];
 
 const variantTypeKeys = {

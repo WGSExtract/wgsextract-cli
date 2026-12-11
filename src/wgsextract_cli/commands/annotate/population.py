@@ -4,7 +4,21 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import VcfGnomadParams, VcfPhylopParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateGnomadParams,
+    AnnotatePhylopParams,
+)
+from wgsextract_cli.commands.vcf.annotation_helpers import (
+    annotate_vcf,
+    annotation_context,
+    prepare_tabix_annotation,
+    record_annotated,
+    require_annotation_file,
+    resource,
+    run_min_score_filter,
+)
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.bigwig_scores import annotate_from_bigwig
 from wgsextract_cli.core import variant_confidence
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -29,18 +43,6 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_prepared, is_vcf_path
 from wgsextract_cli.core.variant_table import parse_header
 
-from .annotation_helpers import (
-    annotate_vcf,
-    annotation_context,
-    prepare_tabix_annotation,
-    record_annotated,
-    require_annotation_file,
-    resource,
-    run_min_score_filter,
-)
-from .basic import vcf_input_handler
-from .bigwig_scores import annotate_from_bigwig
-
 PHYLOP_ANNOTATED = "phylop_annotated.vcf.gz"
 GNOMAD_ANNOTATED = "gnomad_annotated.vcf.gz"
 _GNOMAD_TAGS = {
@@ -57,7 +59,7 @@ _GNOMAD_TAGS = {
 }
 
 
-def run_phylop(params: VcfPhylopParams) -> None:
+def run_phylop(params: AnnotatePhylopParams) -> None:
     verify_dependencies(["bcftools", "tabix", "bgzip"])
     log_dependency_info(["bcftools", "tabix", "bgzip"])
     input_file, outdir, lib = annotation_context(params, PHYLOP_ANNOTATED)
@@ -102,7 +104,7 @@ def run_phylop(params: VcfPhylopParams) -> None:
 
 
 def _annotate_from_phylop_table(
-    params: VcfPhylopParams,
+    params: AnnotatePhylopParams,
     input_file: str,
     phylop_file: str,
     ann_out: str,
@@ -180,7 +182,7 @@ def _gnomad_table_columns(fields: tuple[str, ...]) -> tuple[list[str], list[str]
     return columns, destinations
 
 
-def run_gnomad(params: VcfGnomadParams) -> None:
+def run_gnomad(params: AnnotateGnomadParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, GNOMAD_ANNOTATED)
@@ -248,7 +250,7 @@ def run_gnomad(params: VcfGnomadParams) -> None:
         "gnomAD",
         header,
         threads=params.threads,
-        # Don't let an older native FAF95 reappear in `vcf table` after reannotation.
+        # Don't let an older native FAF95 reappear in `vcf export` after reannotation.
         remove=[
             f"INFO/{tag}"
             for tag in (*_GNOMAD_TAGS, *GNOMAD_NATIVE_FAF95)
@@ -306,5 +308,5 @@ def run_gnomad(params: VcfGnomadParams) -> None:
     logging.info(f"gnomAD filtering complete: {filter_out}")
 
 
-cmd_phylop = vcf_input_handler(VcfPhylopParams, run_phylop)
-cmd_gnomad = vcf_input_handler(VcfGnomadParams, run_gnomad)
+cmd_phylop = vcf_input_handler(AnnotatePhylopParams, run_phylop)
+cmd_gnomad = vcf_input_handler(AnnotateGnomadParams, run_gnomad)

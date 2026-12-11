@@ -1,6 +1,6 @@
 """Genotype imputation from the 1000 Genomes 30x panel (optional).
 
-``vcf impute`` imputes one GRCh38 sample, chromosome by chromosome, against
+``call impute`` imputes one GRCh38 sample, chromosome by chromosome, against
 the panel ``ref imputation`` installs: GLIMPSE2 for low-coverage reads (it
 computes genotype likelihoods from the reads at the panel's sites), Beagle 5
 for a genotype-only VCF such as microarray calls. Both come from the opt-in
@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf_specs.files import VcfImputeParams
+from wgsextract_cli.api.vcf_specs.files import CallImputeParams
 from wgsextract_cli.core import imputation_panel
 from wgsextract_cli.core.alignment.memory import available_memory
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
@@ -200,7 +200,7 @@ def _glimpse_tool(
 
 
 def _glimpse(
-    params: VcfImputeParams,
+    params: CallImputeParams,
     panels: list[imputation_panel.ChromosomePanel],
     jobs: int,
     memory_budget: int,
@@ -325,7 +325,7 @@ def beagle_command(prefix: Path) -> list[str]:
 
 
 def _beagle(
-    params: VcfImputeParams,
+    params: CallImputeParams,
     sample: str,
     panels: list[imputation_panel.ChromosomePanel],
     threads: str,
@@ -427,7 +427,7 @@ def _beagle(
     return parts, {"sample": sample}
 
 
-def _header_lines(tool: str, version: str, params: VcfImputeParams) -> str:
+def _header_lines(tool: str, version: str, params: CallImputeParams) -> str:
     site_filter = f"MinINFO={params.min_info:g}," if params.min_info is not None else ""
     return (
         '##INFO=<ID=IMP,Number=0,Type=Flag,Description="Imputed genotype">\n'
@@ -442,7 +442,7 @@ def _label(
     parts: list[Path],
     tool: str,
     version: str,
-    params: VcfImputeParams,
+    params: CallImputeParams,
     work: Path,
     out: str,
 ) -> None:
@@ -511,8 +511,8 @@ def _summary(vcf: str) -> dict[str, Scalar]:
     }
 
 
-def run_impute(params: VcfImputeParams) -> None:
-    """``vcf impute``: impute a sample into ``imputed.vcf.gz``."""
+def run_impute(params: CallImputeParams) -> None:
+    """``call impute``: impute a sample into ``imputed.vcf.gz``."""
     require_supported_platform()
     source = params.input or params.vcf_input
     assert source is not None
@@ -527,7 +527,7 @@ def run_impute(params: VcfImputeParams) -> None:
         and Path(out_vcf).samefile(source_path)
     ):
         raise UsageError(
-            f"vcf impute would overwrite its input {source}; choose another --outdir."
+            f"call impute would overwrite its input {source}; choose another --outdir."
         )
     reads_mode = params.input is not None
     verify_dependencies(["bcftools", "bgzip", "tabix"])
@@ -604,4 +604,4 @@ def run_impute(params: VcfImputeParams) -> None:
     )
 
 
-cmd_impute = cli_handler(VcfImputeParams, run_impute)
+cmd_impute = cli_handler(CallImputeParams, run_impute)

@@ -1,0 +1,22 @@
+"""Help entries for ``consensus``."""
+
+from . import _VCF_IN, CommandHelp, _h
+
+ENTRIES: dict[str, CommandHelp] = {
+    "consensus apply": _h(
+        "<input stem>_consensus.fa.gz (+ .fai); with --chain, a .chain file.",
+        f"wgsextract consensus apply {_VCF_IN} --ref hs38.fa",
+    ),
+    "consensus to-gvcf": _h(
+        "<stem>.g.vcf.gz (+ .tbi) reconstructed from a .dfna file.",
+        "wgsextract consensus to-gvcf --input sample.dfna.gz --ref hs38.fa.gz",
+    ),
+    "consensus dfasta": _h(
+        "<stem>.dfna.gz (+ .fai/.gzi) or plain .dfna with --no-compress.",
+        "wgsextract consensus dfasta --input sample.g.vcf.gz --ref hs38.fa.gz",
+    ),
+    "consensus mt": _h(
+        "<input stem>_MT.fasta: the mtDNA consensus sequence.",
+        "wgsextract consensus mt --input sample.cram",
+    ),
+}

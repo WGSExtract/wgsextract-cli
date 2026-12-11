@@ -30,7 +30,7 @@ from .shared import (
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfClinvarParams(_AnnotatorParams):
+class AnnotateClinvarParams(_AnnotatorParams):
     """ClinVar significance and disease (CLNSIG, CLNDN) as
     ``clinvar_annotated.vcf.gz``; the pathogenic and likely pathogenic calls,
     with sequencing confidence labels, as ``clinvar_pathogenic.vcf.gz``.
@@ -40,7 +40,7 @@ class VcfClinvarParams(_AnnotatorParams):
     confidence. Conflicting assertions go to ``clinvar_conflicts.vcf.gz`` and
     their own confidence table, not the consensus pathogenic subset."""
 
-    COMMAND = "vcf clinvar"
+    COMMAND = "annotate clinvar"
 
     clinvar_file: Path | None = _resource_param(
         "Path to ClinVar VCF data file.", "clinvar_vcf_path"
@@ -62,10 +62,10 @@ class VcfClinvarParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfRevelParams(_AnnotatorParams):
+class AnnotateRevelParams(_AnnotatorParams):
     """REVEL missense pathogenicity scores as ``revel_annotated.vcf.gz``."""
 
-    COMMAND = "vcf revel"
+    COMMAND = "annotate revel"
 
     revel_file: Path | None = _resource_param(
         "Path to REVEL TSV or VCF data file.", "revel_tsv_path"
@@ -74,10 +74,10 @@ class VcfRevelParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfPhylopParams(_AnnotatorParams):
+class AnnotatePhylopParams(_AnnotatorParams):
     """PhyloP conservation scores as ``phylop_annotated.vcf.gz``."""
 
-    COMMAND = "vcf phylop"
+    COMMAND = "annotate phylop"
 
     phylop_file: Path | None = _resource_param(
         "Path to a PhyloP bigWig (phylop_<build>.bw), or a TSV/VCF of scores.",
@@ -87,11 +87,11 @@ class VcfPhylopParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfCaddParams(_AnnotatorParams):
+class AnnotateCaddParams(_AnnotatorParams):
     """CADD deleteriousness scores (CADD_RAW, CADD_PHRED) as
     ``cadd_annotated.vcf.gz``."""
 
-    COMMAND = "vcf cadd"
+    COMMAND = "annotate cadd"
 
     cadd_file: Path | None = _resource_param(
         "Path to the CADD whole-genome SNV TSV (cadd_<build>.tsv.gz).",
@@ -105,10 +105,10 @@ class VcfCaddParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfGerpParams(_AnnotatorParams):
+class AnnotateGerpParams(_AnnotatorParams):
     """GERP++ conservation scores as ``gerp_annotated.vcf.gz``."""
 
-    COMMAND = "vcf gerp"
+    COMMAND = "annotate gerp"
 
     gerp_file: Path | None = _resource_param(
         "Path to a GERP++ RS bigWig (gerp_<build>.bw).", "gerp_bigwig_path"
@@ -117,11 +117,11 @@ class VcfGerpParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfGnomadParams(_AnnotatorParams):
+class AnnotateGnomadParams(_AnnotatorParams):
     """gnomAD allele frequencies, available ancestry-group maximum FAF95 and homozygote counts as
     ``gnomad_annotated.vcf.gz``."""
 
-    COMMAND = "vcf gnomad"
+    COMMAND = "annotate gnomad"
 
     gnomad_file: Path | None = _resource_param(
         "Path to gnomAD data: a sites VCF, or the allele-frequency table "
@@ -148,18 +148,18 @@ class VcfGnomadParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfSvFreqParams(_AnnotatorParams):
+class AnnotateGnomadSvParams(_AnnotatorParams):
     """Population frequencies of structural variants (SV_AF, SV_POPMAX_AF,
     SV_FREQ, SV_COMMON, ...) from gnomAD-SV and gnomAD-LR as
     ``sv_freq_annotated.vcf.gz``, and one row per SV in ``sv_freq.tsv``.
 
-    For the SV calls of ``vcf sv`` (Delly, Sniffles, pbsv) and ``vcf cnv``,
+    For the SV calls of ``call sv`` (Delly, Sniffles, pbsv) and ``call cnv``,
     or any VCF of SVs. A call matches a gnomAD SV of the same type by
     reciprocal overlap (deletions, duplications, inversions) or by
     breakpoint distance and size similarity (insertions). Nondirectional
     CNV carrier frequencies and cross-type INS/DUP matches are excluded."""
 
-    COMMAND = "vcf sv-freq"
+    COMMAND = "annotate gnomad-sv"
 
     sample: str | None = param(
         None, help="VCF sample for the genotype table.", sample_role="input_selector"
@@ -208,10 +208,10 @@ class VcfSvFreqParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfSpliceaiParams(_AnnotatorParams):
+class AnnotateSpliceaiParams(_AnnotatorParams):
     """SpliceAI splicing scores as ``spliceai_annotated.vcf.gz``."""
 
-    COMMAND = "vcf spliceai"
+    COMMAND = "annotate spliceai"
 
     spliceai_file: Path | None = _resource_param(
         "Path to SpliceAI VCF data file.", "spliceai_vcf_path"
@@ -219,10 +219,10 @@ class VcfSpliceaiParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfAlphamissenseParams(_AnnotatorParams):
+class AnnotateAlphamissenseParams(_AnnotatorParams):
     """AlphaMissense pathogenicity scores as ``alphamissense_annotated.vcf.gz``."""
 
-    COMMAND = "vcf alphamissense"
+    COMMAND = "annotate alphamissense"
 
     am_file: Path | None = _resource_param(
         "Path to AlphaMissense VCF data file.", "alphamissense_vcf_path"
@@ -231,11 +231,11 @@ class VcfAlphamissenseParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfGtexParams(_VcfFileParams):
+class AnnotateGtexParams(_VcfFileParams):
     """Write exact-ALT GTEx v10 matches to ``gtex_eqtl.tsv`` (SuSiE) or
     ``gtex_eqtl_pairs.tsv`` (significant pairs for a selected tissue)."""
 
-    COMMAND = "vcf gtex"
+    COMMAND = "annotate gtex"
 
     ref: Path | None = ref_param()
     pairs: str | None = gtex_pairs_param()
@@ -254,10 +254,10 @@ class VcfGtexParams(_VcfFileParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfRegulatoryParams(_AnnotatorParams):
+class AnnotateRegulatoryParams(_AnnotatorParams):
     """Research-only SCREEN cCRE overlap per ALT in ``regulatory_annotated.vcf.gz``."""
 
-    COMMAND = "vcf regulatory"
+    COMMAND = "annotate regulatory"
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         from wgsextract_cli.core import regulatory_data
@@ -267,11 +267,11 @@ class VcfRegulatoryParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfPharmgkbParams(_AnnotatorParams):
+class AnnotatePharmgkbParams(_AnnotatorParams):
     """PharmGKB drug-response annotations as ``pharmgkb_annotated.vcf.gz``
     (GRCh38 only)."""
 
-    COMMAND = "vcf pharmgkb"
+    COMMAND = "annotate pharmgkb"
 
     pharmgkb_file: Path | None = _resource_param(
         "Path to PharmGKB VCF or data file.", "pharmgkb_vcf_path"
@@ -279,12 +279,12 @@ class VcfPharmgkbParams(_AnnotatorParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfChainAnnotateParams(_VcfFileParams):
+class AnnotateChainParams(_VcfFileParams):
     """Apply tracks in order to ``chain_annotated.vcf.gz``. A journal supports
     resuming. Missing tracks warn except SCREEN and GTEx, which fail by default.
     Set ``continue_on_error`` to warn and skip missing or failed tracks."""
 
-    COMMAND = "vcf chain-annotate"
+    COMMAND = "annotate chain"
 
     ref: Path | None = ref_param()
     threads: int | None = threads_param()

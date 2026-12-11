@@ -40,13 +40,13 @@ class IntervalLookup:
 def read_phase_blocks(
     path: Path, aliases: Mapping[str, Chromosome]
 ) -> dict[str, IntervalLookup]:
-    """Load vcf phase's 1-based inclusive first/last positions as BED bounds."""
+    """Load call phase's 1-based inclusive first/last positions as BED bounds."""
     intervals: dict[str, list[tuple[int, int, int]]] = {}
     seen: set[tuple[str, int]] = set()
     with path.open(encoding="utf-8", newline="") as handle:
         rows = csv.DictReader(handle, delimiter="\t")
         if not {"contig", "phase_set", "first", "last"} <= set(rows.fieldnames or []):
-            raise UsageError(f"{path} is not a phased.blocks.tsv from vcf phase.")
+            raise UsageError(f"{path} is not a phased.blocks.tsv from call phase.")
         for row in rows:
             if (chrom := aliases.get(row["contig"])) is None:
                 continue

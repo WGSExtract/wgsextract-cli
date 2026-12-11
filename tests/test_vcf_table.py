@@ -190,7 +190,7 @@ def test_843_variant_table_keeps_ambiguous_pharmcat_alternatives(
     out = tmp_path / "out"
     run_wgsextract(
         "vcf",
-        "table",
+        "export",
         "--vcf-input",
         annotated_vcf,
         "--outdir",
@@ -229,10 +229,10 @@ def test_vcf_table_flattens_annotations_one_row_per_carried_allele(
         encoding="utf-8",
     )
     out = tmp_path / "out"
-    result = CommandResult("vcf table")
+    result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", annotated_vcf, "--outdir", str(out),
+            "vcf", "export", "--vcf-input", annotated_vcf, "--outdir", str(out),
             "--pharmcat-json", str(phenotype),
         )  # fmt: skip
 
@@ -332,7 +332,7 @@ def test_vcf_table_flattens_annotations_one_row_per_carried_allele(
 @needs_htslib
 def test_vcf_table_all_alleles_keeps_alleles_the_sample_lacks(annotated_vcf, tmp_path):
     run_wgsextract(
-        "vcf", "table", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path),
+        "vcf", "export", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path),
         "--all-alleles", "--no-sqlite", "--region", "chr1:300-400",
     )  # fmt: skip
     rows = _tsv(tmp_path / "sample_variants.tsv")
@@ -362,7 +362,7 @@ def _rows(records: list[str], csq: str = CSQ, **kwargs) -> dict:
 
 
 def test_split_records_take_only_their_own_alleles_csq():
-    # `vcf clinvar` splits A>AAA,AA into two records that both keep every
+    # `annotate clinvar` splits A>AAA,AA into two records that both keep every
     # allele's CSQ entries, with the original ALLELE_NUM.
     entries = ",".join([_csq("AA", "c.5_6dup", "1"), _csq("A", "c.6dup", "2")])
     records = [
@@ -377,7 +377,7 @@ def test_split_records_take_only_their_own_alleles_csq():
 
 @pytest.mark.parametrize(("ref", "alts"), [("A", ("C", "G")), ("a", ("c", "g"))])
 def test_1630_split_record_matches_its_own_csq_without_allele_num(ref, alts):
-    # A>C,G split by `vcf clinvar`; VEP had annotated only C, so the G record
+    # A>C,G split by `annotate clinvar`; VEP had annotated only C, so the G record
     # must not inherit C's gene just because every entry names one allele.
     entries = _csq("C", "c.1A>C")
     records = [
@@ -456,7 +456,7 @@ def test_vcf_table_region_reads_a_bcf_in_place(annotated_vcf, tmp_path):
     bcf = tmp_path / "sample.bcf"
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), annotated_vcf])
     run_wgsextract(
-        "vcf", "table", "--vcf-input", str(bcf), "--outdir", str(tmp_path / "o"),
+        "vcf", "export", "--vcf-input", str(bcf), "--outdir", str(tmp_path / "o"),
         "--no-sqlite", "--region", "chr1:300-400",
     )  # fmt: skip
     rows = _tsv(tmp_path / "o" / "sample_variants.tsv")
@@ -468,7 +468,7 @@ def test_vcf_table_region_reads_a_bcf_in_place(annotated_vcf, tmp_path):
 @needs_htslib
 def test_vcf_table_parquet_holds_the_tsv_rows(annotated_vcf, tmp_path, monkeypatch):
     pq = pytest.importorskip("pyarrow.parquet")
-    from wgsextract_cli.commands.vcf import table as table_command
+    from wgsextract_cli.commands.vcf import export as table_command
 
     hashed = []
     sha256 = table_command._sha256
@@ -477,7 +477,7 @@ def test_vcf_table_parquet_holds_the_tsv_rows(annotated_vcf, tmp_path, monkeypat
     )
     for fmt in ("tsv", "parquet"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path),
+            "vcf", "export", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path),
             "--no-sqlite", "--format", fmt,
         )  # fmt: skip
         # A TSV alone has nowhere to keep the digest, so the VCF isn't hashed.
@@ -544,7 +544,7 @@ def test_1289_phased_alleles_and_picked_transcripts_round_trip(tmp_path):
         encoding="utf-8",
         newline="\n",
     )
-    args = ("vcf", "table", "--vcf-input", bgzip_index(sample))
+    args = ("vcf", "export", "--vcf-input", bgzip_index(sample))
     for fmt in ("tsv", "parquet"):
         run_wgsextract(*args, "--outdir", str(tmp_path / fmt), "--format", fmt)
     columns = "pos alt phase_set alt_fraction transcript_id gnomad_popmax_af gnomad_nhomalt".split()
@@ -603,11 +603,11 @@ def test_1289_split_annotation_preserves_original_allele_fraction(
         reference = reference_for_vcf(tmp_path / "ref.fa.gz", sample)
         ref_args = ("--ref", str(reference))
     run_wgsextract(
-        "vcf", "gnomad", "--vcf-input", sample, "--gnomad-file", str(resource),
+        "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file", str(resource),
         "--outdir", str(outdir), *ref_args,
     )  # fmt: skip
     run_wgsextract(
-        "vcf", "table", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
+        "vcf", "export", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
         "--outdir", str(outdir),
     )  # fmt: skip
     rows = _tsv(outdir / "gnomad_annotated_variants.tsv")
@@ -631,10 +631,10 @@ def test_1289_missing_fields_in_unannotated_vcf_stay_empty(tmp_path):
         encoding="utf-8",
         newline="\n",
     )
-    result = CommandResult("vcf table")
+    result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", str(plain), "--outdir", str(tmp_path)
+            "vcf", "export", "--vcf-input", str(plain), "--outdir", str(tmp_path)
         )
     row = _tsv(tmp_path / "unannotated_variants.tsv")["50", "G"]
     assert not any(
@@ -700,10 +700,10 @@ def test_629_acmg_classes_become_research_only_columns(tmp_path):
         + _record("chr1", "200", ".", "A", "G", "50", "PASS", ".", "GT", "0/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
-    result = CommandResult("vcf table")
+    result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
+            "vcf", "export", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
         )  # fmt: skip
 
     rows = _tsv(out / "acmg_annotated_variants.tsv")
@@ -724,10 +724,10 @@ def test_629_acmg_classes_become_research_only_columns(tmp_path):
 
 @needs_htslib
 def test_629_a_table_without_acmg_classes_says_nothing_of_them(annotated_vcf, tmp_path):
-    result = CommandResult("vcf table")
+    result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path)
+            "vcf", "export", "--vcf-input", annotated_vcf, "--outdir", str(tmp_path)
         )  # fmt: skip
     db = sqlite3.connect(tmp_path / "sample_variants.sqlite")
     keys = {key for (key,) in db.execute("SELECT key FROM metadata")}
@@ -760,10 +760,10 @@ def test_1354_vep_1000_genomes_frequencies_never_pass_for_gnomad(tmp_path):
                   "GT", "1/1"), encoding="utf-8"
     )  # fmt: skip
     out = tmp_path / "out"
-    result = CommandResult("vcf table")
+    result = CommandResult("vcf export")
     with collecting(result):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
+            "vcf", "export", "--vcf-input", bgzip_index(plain), "--outdir", str(out)
         )  # fmt: skip
 
     rows = _tsv(out / "vep_variants.tsv")
@@ -777,7 +777,7 @@ def test_1354_vep_1000_genomes_frequencies_never_pass_for_gnomad(tmp_path):
     assert metadata["population_af_sources"] == "1000genomes"
     assert (result.metrics["gnomad_af_rows"], result.metrics["kg_af_rows"]) == (0, 2)
     warning = next(w for w in result.warnings if w.code == "gnomad_af_missing")
-    assert "1000 Genomes" in warning.message and "vcf gnomad" in warning.message
+    assert "1000 Genomes" in warning.message and "annotate gnomad" in warning.message
     # VEP declares gnomAD fields: a cache without gnomAD and variants gnomAD
     # lacks look alike, so the warning doesn't claim which (PR #1366 review).
     assert "may mean not annotated" in warning.message

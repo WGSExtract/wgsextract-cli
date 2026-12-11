@@ -2,7 +2,20 @@ import logging
 import tempfile
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.annotations import VcfCaddParams, VcfGerpParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateCaddParams,
+    AnnotateGerpParams,
+)
+from wgsextract_cli.commands.vcf.annotation_helpers import (
+    annotate_vcf,
+    annotation_context,
+    prepare_tabix_annotation,
+    require_annotation_file,
+    resource,
+    run_min_score_filter,
+)
+from wgsextract_cli.commands.vcf.basic import vcf_input_handler
+from wgsextract_cli.commands.vcf.bigwig_scores import annotate_from_bigwig
 from wgsextract_cli.core import resource_releases
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.dependency_checks import (
@@ -15,17 +28,6 @@ from wgsextract_cli.core.variant_files import (
     ensure_vcf_prepared,
 )
 
-from .annotation_helpers import (
-    annotate_vcf,
-    annotation_context,
-    prepare_tabix_annotation,
-    require_annotation_file,
-    resource,
-    run_min_score_filter,
-)
-from .basic import vcf_input_handler
-from .bigwig_scores import annotate_from_bigwig
-
 CADD_ANNOTATED = "cadd_annotated.vcf.gz"
 # CADD TSV: #Chrom, Pos, Ref, Alt, RawScore, PHRED (one row per allele)
 _CADD_COLUMNS = "CHROM,POS,REF,ALT,INFO/CADD_RAW,INFO/CADD_PHRED"
@@ -37,7 +39,7 @@ _CADD_HEADER = [
 GERP_ANNOTATED = "gerp_annotated.vcf.gz"
 
 
-def run_cadd(params: VcfCaddParams) -> None:
+def run_cadd(params: AnnotateCaddParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     log_dependency_info(["bcftools", "tabix"])
     input_file, outdir, lib = annotation_context(params, CADD_ANNOTATED)
@@ -120,7 +122,7 @@ def run_cadd(params: VcfCaddParams) -> None:
     )
 
 
-def run_gerp(params: VcfGerpParams) -> None:
+def run_gerp(params: AnnotateGerpParams) -> None:
     verify_dependencies(["bcftools", "tabix", "bgzip"])
     log_dependency_info(["bcftools", "tabix", "bgzip"])
     input_file, outdir, lib = annotation_context(params, GERP_ANNOTATED)
@@ -151,5 +153,5 @@ def run_gerp(params: VcfGerpParams) -> None:
     )
 
 
-cmd_cadd = vcf_input_handler(VcfCaddParams, run_cadd)
-cmd_gerp = vcf_input_handler(VcfGerpParams, run_gerp)
+cmd_cadd = vcf_input_handler(AnnotateCaddParams, run_cadd)
+cmd_gerp = vcf_input_handler(AnnotateGerpParams, run_gerp)

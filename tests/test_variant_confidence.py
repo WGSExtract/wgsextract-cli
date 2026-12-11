@@ -181,7 +181,7 @@ def _table(path: Path) -> list[dict[str, str]]:
 
 def _run(tmp_path: Path, *argv: str) -> dict:
     """Run a command as `wgsextract` does and return its result manifest."""
-    if argv[:2] == ("vcf", "clinvar"):
+    if argv[:2] == ("annotate", "clinvar"):
         from tests.htslib_helpers import reference_for_vcf
 
         sample = argv[argv.index("--vcf-input") + 1]
@@ -227,7 +227,7 @@ def _clinvar(tmp_path: Path) -> str:
 def test_clinvar_findings_carry_labels_reasons_and_a_disclaimer(tmp_path):
     sample = _vcf(tmp_path / "s.vcf.gz", CALLS)
     out = tmp_path / "out"
-    document = _run(tmp_path, "vcf", "clinvar", "--vcf-input", sample,
+    document = _run(tmp_path, "annotate", "clinvar", "--vcf-input", sample,
                     "--clinvar-file", _clinvar(tmp_path), "--outdir", str(out))  # fmt: skip
 
     assert _labels(out / "clinvar_pathogenic.vcf.gz") == [
@@ -288,7 +288,7 @@ def test_clinvar_carries_its_geneinfo_into_the_calls_table(
         header=geneinfo if clinvar_has_geneinfo else "",
     )
     out = tmp_path / "out"
-    _run(tmp_path, "vcf", "clinvar", "--vcf-input", sample, "--clinvar-file",
+    _run(tmp_path, "annotate", "clinvar", "--vcf-input", sample, "--clinvar-file",
          clinvar, "--outdir", str(out))  # fmt: skip
     rows = _table(out / "clinvar_pathogenic.confidence.tsv")
     expected = "BRCA2:675|ZAR1L:345862" if clinvar_has_geneinfo else ""
@@ -299,7 +299,7 @@ def test_clinvar_carries_its_geneinfo_into_the_calls_table(
 def test_command_line_thresholds_override_the_defaults(tmp_path):
     sample = _vcf(tmp_path / "s.vcf.gz", CALLS[:2])
     out = tmp_path / "out"
-    _run(tmp_path, "vcf", "clinvar", "--vcf-input", sample, "--clinvar-file",
+    _run(tmp_path, "annotate", "clinvar", "--vcf-input", sample, "--clinvar-file",
          _clinvar(tmp_path), "--outdir", str(out), "--confidence-depth", "5", "6",
          "--confidence-gq", "10", "20")  # fmt: skip
     assert _labels(out / "clinvar_pathogenic.vcf.gz") == ["100:high:.", "200:high:."]
@@ -334,7 +334,7 @@ def test_bug_862_mutect2_germline_policy_is_explicit(tmp_path, header):
     out = tmp_path / "out"
     document = _run(
         tmp_path,
-        "vcf",
+        "annotate",
         "clinvar",
         "--vcf-input",
         sample,
@@ -379,7 +379,7 @@ def test_bug_862_germline_gatk_keeps_imbalance_safeguard(tmp_path, header):
     )
     document = _run(
         tmp_path,
-        "vcf",
+        "annotate",
         "clinvar",
         "--vcf-input",
         sample,
@@ -406,7 +406,7 @@ def test_rare_variant_output_is_labelled(tmp_path):
         header='##INFO=<ID=AF,Number=A,Type=Float,Description="AF">\n',
     )
     out = tmp_path / "out"
-    document = _run(tmp_path, "vcf", "gnomad", "--vcf-input", sample, "--gnomad-file",
+    document = _run(tmp_path, "annotate", "gnomad", "--vcf-input", sample, "--gnomad-file",
                     gnomad, "--max-af", "0.01", "--outdir", str(out))  # fmt: skip
     # The download hint is not part of the dataset identity (PR #1363).
     resources = {resource["id"]: resource for resource in document["resources"]}
@@ -513,7 +513,7 @@ def test_split_multiallelic_calls_are_not_judged_by_site_level_evidence(tmp_path
          for pos in (100, 200, 300) for alt in "GT"],
     )  # fmt: skip
     out = tmp_path / "out"
-    _run(tmp_path, "vcf", "clinvar", "--vcf-input", f"{plain}.gz",
+    _run(tmp_path, "annotate", "clinvar", "--vcf-input", f"{plain}.gz",
          "--clinvar-file", sites, "--outdir", str(out))  # fmt: skip
 
     assert _labels(out / "clinvar_pathogenic.vcf.gz") == [
@@ -749,7 +749,7 @@ def test_imputed_rare_variants_are_never_listed_as_clinvar_findings(tmp_path):
          "CLNSIG=Pathogenic GT 0/1" for c in calls],
     )  # fmt: skip
     out = tmp_path / "out"
-    document = _run(tmp_path, "vcf", "clinvar", "--vcf-input", sample,
+    document = _run(tmp_path, "annotate", "clinvar", "--vcf-input", sample,
                     "--clinvar-file", clinvar, "--outdir", str(out))  # fmt: skip
 
     rows = _table(out / "clinvar_pathogenic.confidence.tsv")

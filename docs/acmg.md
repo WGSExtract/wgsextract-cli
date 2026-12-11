@@ -1,7 +1,7 @@
 # Automated ACMG classification (research only)
 
 **Research use only; not a diagnosis.** `health acmg` adds automated ACMG/AMP
-classes (P, LP, VUS, LB, B) to a VCF annotated by `vep run`. They come from
+classes (P, LP, VUS, LB, B) to a VCF annotated by `annotate vep`. They come from
 [fastVEP](https://github.com/Huang-lab/fastVEP)'s classifier and public
 databases only. It has no clinical, family or functional evidence (PS3/BS3,
 PS4, PP1, PP4), BP3 needs an optional RepeatMasker track, and a VUS can mean
@@ -14,7 +14,7 @@ runs it for you.
 ```bash
 wgsextract ref acmg-data --dry-run    # plan and terms, offline
 wgsextract ref acmg-data --download   # download and build, once
-wgsextract vep run --input sample.vcf.gz --engine vep-rs
+wgsextract annotate vep --input sample.vcf.gz --engine vep-rs
 wgsextract health acmg --vcf-input sample_vep.vcf.gz --research-acmg
 ```
 
@@ -49,7 +49,7 @@ wgsextract health acmg --vcf-input sample_vep.vcf.gz --research-acmg
   record; in particular, fastVEP can still assign PM2_Supporting to an
   unmatched allele in one of these regions.
 
-[`vcf table`](variant-table.md) of `acmg_annotated.vcf.gz` has the columns
+[`vcf export`](variant-table.md) of `acmg_annotated.vcf.gz` has the columns
 `acmg_class`, `acmg_criteria` and `acmg_transcript`, with the disclaimer in
 its metadata. [`report`](personal-report.md) then adds a research-only
 section: the classes of the alleles the sample carries, and its P/LP calls in
@@ -63,7 +63,7 @@ vep-rs stays the consequence engine. fastVEP reads the same records with its
 own transcript models (the Ensembl GFF3), the reference FASTA and the
 databases, with `--acmg --pick-allele --pick-order
 mane_select,canonical,biotype,rank`. Each allele's class is the one fastVEP
-gives on the transcript [`vcf table`](variant-table.md) picks; when fastVEP
+gives on the transcript [`vcf export`](variant-table.md) picks; when fastVEP
 has no row for that transcript, its own pick is used and
 `transcript_choice.other_transcript` counts it. fastVEP's own consequences
 and annotations are discarded.

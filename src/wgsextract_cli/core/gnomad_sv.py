@@ -1,4 +1,4 @@
-"""gnomAD structural-variant sites tables for `vcf sv-freq`, installed into the
+"""gnomAD structural-variant sites tables for `annotate gnomad-sv`, installed into the
 reference library by ``ref gnomad-sv``.
 
 Each catalogue's sites VCFs are downloaded one at a time, checked against a

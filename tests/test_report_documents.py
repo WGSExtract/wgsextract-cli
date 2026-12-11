@@ -237,7 +237,7 @@ def test_929_missing_sv_chromosome_does_not_emit_schema_invalid_null(
     )
     manifest = tmp_path / "sv.manifest.json"
     document = {
-        "command": "vcf sv-freq",
+        "command": "annotate gnomad-sv",
         "status": "ok",
         "inputs": [],
         "outputs": [{"path": str(table), "role": "sv_frequencies"}],

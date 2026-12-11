@@ -1,4 +1,4 @@
-"""Offline row selection shared by ``vcf filter`` and ``vcf table``."""
+"""Offline row selection shared by ``vcf filter`` and ``vcf export``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.api.vcf_specs.files import VcfFilterParams, VcfTableParams
+from wgsextract_cli.api.vcf_specs.files import VcfExportParams, VcfFilterParams
 from wgsextract_cli.core import panel, read_scope
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
 from wgsextract_cli.core.paths import append_suffix
@@ -101,7 +101,7 @@ def _fasta_builds(ref: Path | None) -> set[str]:
 
 
 def _gene_annotations(
-    params: VcfFilterParams | VcfTableParams,
+    params: VcfFilterParams | VcfExportParams,
     header: str,
     vcf_lengths: dict[str, int],
 ) -> panel.Annotations:
@@ -144,7 +144,7 @@ def _gene_annotations(
 
 
 def _panel_loci(
-    params: VcfFilterParams | VcfTableParams, notes: panel.Annotations
+    params: VcfFilterParams | VcfExportParams, notes: panel.Annotations
 ) -> list[panel.Locus]:
     names = panel.split_gene_names((params.gene or "", *params.genes))
     if params.gene_file:
@@ -194,7 +194,7 @@ def _intersect(panel_ranges: Intervals, bounds: Intervals) -> Intervals:
 
 
 def resolve_panel_slice(
-    params: VcfFilterParams | VcfTableParams, vcf: str
+    params: VcfFilterParams | VcfExportParams, vcf: str
 ) -> PanelSlice | None:
     """Resolve and record the gene/BED union, intersected with --region."""
     if not (params.has_gene_panel or params.bed):

@@ -116,8 +116,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "raw",
-              "to-fasta",
+              "consensus",
+              "dfasta",
               "--input",
               "{{selectedPath.dfasta_input_source}}"
             ],

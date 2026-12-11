@@ -483,7 +483,7 @@ class _Context:
 
     def command_for(self, command: str, input_file: str | None, what: str) -> str:
         target = input_file or f"YOUR.{what}"
-        uses_vcf_flag = command.startswith("vcf ") or command in {
+        uses_vcf_flag = command.startswith(("vcf ", "annotate ")) or command in {
             "health acmg",
             "health pgx",
             "health callability",

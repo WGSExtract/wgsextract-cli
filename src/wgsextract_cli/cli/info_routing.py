@@ -71,7 +71,7 @@ def route_info(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
             parser,
             f"{shown} is a FASTA: info describes BAM/CRAM, FASTQ, VCF and "
             "microarray raw-data files. For a reference genome use 'ref verify' "
-            "or 'ref count-ns'; for a consensus FASTA, 'raw from-fasta' makes "
+            "or 'ref count-ns'; for a consensus FASTA, 'consensus to-gvcf' makes "
             "a RAW file from it.",
         )
     command, handler, kept = _ROUTES[kind]

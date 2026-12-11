@@ -206,7 +206,7 @@ external locations or replace config values.
 | `POST /v1/downloads` | Review a scoped catalog or public resource download offline, or start the reviewed transfer |
 | `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
-| `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
+| `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf export` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
 | `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
 
@@ -394,7 +394,7 @@ For example:
 | --- | --- |
 | `index_missing`, `index_stale`, `index_mismatch` | `reads/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
 | `alignment_not_coordinate_sorted` | `reads/sort` with the mapped alignment. |
-| `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
+| `variant_not_indexable` | `vcf/compress` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
 | `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
 | `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/library-list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
@@ -404,7 +404,7 @@ not permission to download: clients must use the public-download consent
 flow and its `network` and `allow_large_download` flags before submitting. Preflight never runs repairs,
 creates sidecars, or follows reference URIs in headers.
 
-The `vcf/bgzf --new-copy` repair has no input-size cap. It appends `.gz` to
+The `vcf/compress --new-copy` repair has no input-size cap. It appends `.gz` to
 a plain VCF or uses `_bgzf.vcf.gz` for an ordinary `.vcf.gz` or `.vcf.bgz`.
 For plain VCFs, preflight estimates space on the input's filesystem and
 the active job reserves that estimate. For gzip inputs, the server reports
@@ -449,8 +449,8 @@ The loopback analysis-batch endpoint accepts two distinct request shapes:
   the same operation on every member.
 - `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
   the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
-  `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/freebayes`, `vcf/sv`,
-  and `vcf/cnv`. Use `params.caller` on `vcf/sv` to select a specific caller.
+  `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/freebayes`, `call/sv`,
+  and `call/cnv`. Use `params.caller` on `call/sv` to select a specific caller.
   Review local caller readiness with `POST /v1/estimate?caller_checks=1`
   before submitting. Admission repeats those checks.
 
@@ -699,7 +699,7 @@ check what a specific operation needs, including a usable reference or index.
 that can get a new `.vcf.gz` and index beside it. Contig blocks must be
 contiguous and positions must not decrease within a contig. The size limit
 keeps batch repairs short. Comparisons against an existing sibling also
-cap its compressed size, with room for BGZF block overhead. Submit `vcf/bgzf`
+cap its compressed size, with room for BGZF block overhead. Submit `vcf/compress`
 with `new_copy: true` to require both outputs and refuse to replace any
 existing file. The successful job records the original as the copy's source.
 `compressed_copy_id` points to a visible sibling in the same Library group
@@ -980,7 +980,7 @@ With `section`, all fields of the selected section, including unknown extension
 fields, are merged into that projected header (section fields win on key
 collisions).
 
-- **Variants.** `path` is a [`vcf table`](variant-table.md) output:
+- **Variants.** `path` is a [`vcf export`](variant-table.md) output:
   `*_variants.sqlite`, `.tsv` or `.parquet` (needs pyarrow). The filters
   combine: `gene` (symbol), `rsid` (one rsID), `region` (`chr1`,
   `chr1:1000` or `chr1:1000-2000`, named as in the table), `clinvar` (a

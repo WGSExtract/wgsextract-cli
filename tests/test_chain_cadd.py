@@ -23,7 +23,7 @@ def test_1093_chain_cadd_applies_the_resolved_snv_and_indel_resources(
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", sample)
     output = tmp_path / "out"
     run_wgsextract(
-        "vcf", "chain-annotate", "--vcf-input", sample, "--ref", str(library),
+        "annotate", "chain", "--vcf-input", sample, "--ref", str(library),
         "--annotations", "cadd", "--outdir", str(output),
     )  # fmt: skip
     scores = dict(

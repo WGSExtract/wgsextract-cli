@@ -21,6 +21,24 @@ def command_params(command: str) -> type[Params] | None:
     return _COMMAND_PARAMS.get(command)
 
 
+def add_typed_subcommand(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    base_parser: argparse.ArgumentParser,
+    cls: type[Params],
+    func: Callable[[argparse.Namespace], None],
+    *,
+    help_text: str,
+    config_defaults: bool = False,
+) -> argparse.ArgumentParser:
+    """Register the CLI leaf using the same command path as API discovery."""
+    parser = subparsers.add_parser(
+        cls.COMMAND.rsplit(" ", 1)[-1], parents=[base_parser], help=help_text
+    )
+    add_arguments(parser, cls, config_defaults=config_defaults)
+    parser.set_defaults(func=func)
+    return parser
+
+
 def add_arguments(
     parser: argparse.ArgumentParser, cls: type[Params], *, config_defaults: bool = False
 ) -> None:

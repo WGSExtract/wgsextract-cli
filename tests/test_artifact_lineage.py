@@ -116,7 +116,7 @@ def test_1182_bam_to_vcf_to_analyze_links_runs_sources_and_indexes(
     assert vcf_input["producer"]["run"] == run["id"]
     children = parent["run"]["children"]
     assert children and all(c["status"] == "ok" for c in children)
-    annotate = next(c for c in children if c["command"] == "vcf chain-annotate")
+    annotate = next(c for c in children if c["command"] == "annotate chain")
     # A step done in this process names this run.
     assert {c["run"] for c in children if c["command"] == "analyze comprehensive"} == {
         parent["run"]["id"]
@@ -202,8 +202,8 @@ def test_1182_failed_child_run_is_attributed_in_both_manifests(
     parent = _manifest(analysis / "manifests" / "analyze.manifest.json")
     failed = [c for c in parent["run"]["children"] if c["status"] == "failed"]
     assert len(failed) == 1 and failed[0]["run"]
-    # chain-annotate, the step's command, ran vcf clinvar, which failed.
-    assert failed[0]["command"] == "vcf chain-annotate"
+    # chain-annotate, the step's command, ran annotate clinvar, which failed.
+    assert failed[0]["command"] == "annotate chain"
     clinvar = _manifest(next(analysis.rglob("*.failed.manifest.json")))
     assert clinvar["status"] == "failed"
     assert clinvar["run"]["parent"] == failed[0]["run"]
@@ -218,7 +218,7 @@ def test_1182_merge_keeps_discarded_parts_as_temp_sources_not_outputs(
     sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
     code, _, stderr = run_cli_in_process([
-        "vcf", "call", "--types", "snp,indel", "--merge", "--input", sample.bam,
+        "call", "all", "--types", "snp,indel", "--merge", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
     ])  # fmt: skip
     assert code == 0, stderr
@@ -528,7 +528,7 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
     sample = snp_bam_sample(tmp_path / "in")
     calls = tmp_path / "calls"
     code, _, stderr = run_cli_in_process([
-        "vcf", "call", "--types", "snp,indel", "--input", sample.bam,
+        "call", "all", "--types", "snp,indel", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(calls), "--ploidy", "2",
         "--threads", "1",
     ])  # fmt: skip
@@ -653,7 +653,7 @@ def test_1182_merged_calls_of_another_person_are_refused(tmp_path: Path) -> None
     sample = snp_bam_sample(tmp_path / "in")
     out = tmp_path / "out"
     code, _, stderr = run_cli_in_process([
-        "vcf", "call", "--types", "snp,indel", "--merge", "--input", sample.bam,
+        "call", "all", "--types", "snp,indel", "--merge", "--input", sample.bam,
         "--ref", sample.ref, "--outdir", str(out), "--ploidy", "2", "--threads", "1",
     ])  # fmt: skip
     assert code == 0, stderr

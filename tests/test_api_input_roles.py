@@ -93,8 +93,8 @@ def test_1367_api_vcf_input_keeps_a_configured_resource_named_by_its_setting(
         encoding="utf-8",
     )
     with api.scoped_config(config):
-        result = api.vcf.clinvar(
-            api.VcfClinvarParams(vcf_input=child, outdir=tmp_path / "out"),
+        result = api.annotate.clinvar(
+            api.AnnotateClinvarParams(vcf_input=child, outdir=tmp_path / "out"),
             check=False,
         )
     assert result.error is not None

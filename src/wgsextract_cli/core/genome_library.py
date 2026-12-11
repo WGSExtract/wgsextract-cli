@@ -34,9 +34,8 @@ _FASTQ_EXT_RE = re.compile(r"\.(?:fastq|fq)(?:\.gz)?$", re.IGNORECASE)
 _EXPLICIT_MATE_RE = re.compile(r"(?<![^._-])(?:r|read)([12])(?![^._-])", re.IGNORECASE)
 _TRAILING_MATE_RE = re.compile(r"(?<![^._-])([12])((?:[._-]\d{3})?)$")
 # Commands that take their default VCF from the genome instead of global config.
-VCF_FILE_COMMANDS = {
-    "annotate",
-    "filter",
+ANNOTATORS_WITH_GENOME_VCF = {
+    "custom",
     "clinvar",
     "revel",
     "phylop",
@@ -46,7 +45,7 @@ VCF_FILE_COMMANDS = {
     "spliceai",
     "alphamissense",
     "pharmgkb",
-    "chain-annotate",
+    "chain",
 }
 
 
@@ -91,7 +90,9 @@ def apply_genome_selection(
         command == "reads" and getattr(args, "reads_cmd", None) == "archive"
     ):
         pass
-    elif command == "vcf" or getattr(args, "qc_cmd", None) == "vcf":
+    elif command in {"annotate", "call", "consensus", "vcf"} or (
+        getattr(args, "qc_cmd", None) == "vcf"
+    ):
         _set_vcf_input(args, genome_dir, config, explicit_dests)
     elif (
         (command == "reads" and getattr(args, "reads_cmd", None) == "align")
@@ -419,7 +420,7 @@ def _set_vcf_input(
         if "input" not in explicit_dests and hasattr(args, "input"):
             args.input = None
         return
-    if vcf_cmd == "phase":
+    if getattr(args, "call_cmd", None) == "phase":
         # Two inputs: the genome's calls and its reads, each unless given.
         if not ("vcf_input" in explicit_dests and getattr(args, "vcf_input", None)):
             args.vcf_input = str(
@@ -429,8 +430,12 @@ def _set_vcf_input(
         return
     if "vcf_input" in explicit_dests and getattr(args, "vcf_input", None):
         return
+    genome_vcf_default = (
+        vcf_cmd == "filter"
+        or getattr(args, "annotate_cmd", None) in ANNOTATORS_WITH_GENOME_VCF
+    )
     should_resolve_vcf = getattr(args, "qc_cmd", None) == "vcf" or (
-        vcf_cmd in VCF_FILE_COMMANDS and "vcf_input" not in explicit_dests
+        genome_vcf_default and "vcf_input" not in explicit_dests
     )
     if should_resolve_vcf and hasattr(args, "vcf_input"):
         args.vcf_input = str(_resolve_category(genome_dir, config, "vcf", VCF_SUFFIXES))

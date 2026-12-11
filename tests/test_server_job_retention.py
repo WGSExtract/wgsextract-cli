@@ -256,14 +256,14 @@ def test_2103_failed_batch_keeps_published_output_links_but_not_scratch_outputs(
         directory,
         "failed-batch",
         0,
-        op="vep/run",
+        op="annotate/vep",
         result={"status": "failed", "outputs": [expected]},
     )
     _saved_job(
         directory,
         "no-published-outputs",
         1,
-        op="vep/run",
+        op="annotate/vep",
         result={
             "status": "failed",
             "outputs": [

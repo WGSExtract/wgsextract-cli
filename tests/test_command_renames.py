@@ -21,6 +21,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     import tomli as tomllib
 
+from scripts.maintainer_git import git_bytes
 from tests.powershell_array import extract_ps_array_tokens
 from wgsextract_cli import api
 from wgsextract_cli.cli import help as cli_help
@@ -50,27 +51,6 @@ REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_SKIP_DIRS = frozenset(
-    {
-        ".git",
-        ".pixi",
-        "node_modules",
-        "vendor",
-        "dist",
-        "build",
-        "target",
-        "__pycache__",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".pytest_cache",
-        ".hypothesis",
-        ".venv",
-        "venv",
-        "htmlcov",
-        "out",
-        "tmp",
-    }
-)
 _BINARY_SUFFIXES = frozenset(
     {
         ".png",
@@ -111,6 +91,9 @@ _ALLOWED_EXACT = frozenset(
         "tests/test_command_renames.py",
         "gui/docs/CHANGELOG.md",
         "docs/release-notes/unreleased/2181-cli-reorganisation.md",
+        "docs/release-notes/unreleased/2181-phase-3-command-renames.md",
+        # The pinned previous-release contract must preserve historical enum values.
+        "contracts/baselines/v0.15.0.json",
         "gui/docs/changelog/unreleased/2181-cli-reorganisation.md",
         # Guard test listing retired op names so humanised labels never show them.
         "gui/next/tests/humanised-labels.test.ts",
@@ -479,6 +462,77 @@ def test_migrate_paths_leaves_non_manifest_files_untouched(tmp_path: Path) -> No
     assert plain_text.read_text(encoding="utf-8") == plain_body
 
 
+def test_migrate_paths_rewrites_analyze_journal_command_metadata(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core.steps import ResumePolicy, Step, StepJournal
+
+    path = tmp_path / "analyze.steps.json"
+    workflow = "analyze comprehensive"
+    input_path = str(tmp_path / "vcf chain-annotate.vcf.gz")
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        step = Step(
+            "annotate:snp",
+            params={"command": ["vcf", "chain-annotate", "--input", input_path]},
+        )
+        with journal.running(journal.decide(step)) as run:
+            run.metrics["result_runs"] = [
+                {"run": "child", "command": "vcf chain-annotate"}
+            ]
+            output = tmp_path / "annotated.vcf"
+            output.touch()
+            run.add_output(
+                output,
+                result_producer={"run": "child", "command": "vcf chain-annotate"},
+            )
+        # Do not turn an unverifiable completion key into a trusted one.
+        with journal.running(
+            journal.decide(Step("annotate:other", params=step.params))
+        ):
+            pass
+    old = json.loads(path.read_text(encoding="utf-8"))
+    old["steps"]["annotate:other"]["key"] = "0" * 64
+    path.write_text(json.dumps(old), encoding="utf-8")
+
+    assert migrate_paths([tmp_path]).rewritten == 1
+    updated_params = {"command": ["annotate", "chain", "--input", input_path]}
+    with StepJournal(path, workflow, ResumePolicy()) as journal:
+        decision = journal.check(Step("annotate:snp", params=updated_params))
+        assert not decision.run
+        assert decision.metrics["result_runs"] == [
+            {"run": "child", "command": "annotate chain"}
+        ]
+        assert decision.outputs[0]["result_producer"]["command"] == "annotate chain"
+        assert journal.check(Step("annotate:other", params=updated_params)).run
+    assert migrate_paths([tmp_path]).rewritten == 0
+
+
+def test_migrate_paths_rewrites_sample_workspace_output_index(tmp_path: Path) -> None:
+    from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
+    workspace = SampleWorkspace(tmp_path)
+    workspace.path.write_text(
+        "schema = 'wgsextract.sample/1'\n"
+        "[override]\n"
+        "sex = 'female'\n"
+        "[outputs.'sample.manifest.json']\n"
+        "command = 'vcf chain-annotate'\n"
+        "status = 'ok'\n",
+        encoding="utf-8",
+    )
+    assert migrate_paths([tmp_path]).rewritten == 1
+    migrated = workspace.path.read_text(encoding="utf-8")
+    assert tomllib.loads(migrated) == {
+        "schema": "wgsextract.sample/1",
+        "override": {"sex": "female"},
+        "outputs": {
+            "sample.manifest.json": {"command": "annotate chain", "status": "ok"}
+        },
+    }
+    assert migrate_paths([tmp_path]).rewritten == 0
+    assert workspace.path.read_text(encoding="utf-8") == migrated
+
+
 def test_migrate_paths_survives_read_only_file(tmp_path: Path) -> None:
     readonly = tmp_path / "readonly.manifest.json"
     writable = tmp_path / "writable.manifest.json"
@@ -765,10 +819,64 @@ def test_migrate_paths_rewrites_phase2_reads_and_upgrades_v1_marker(
     assert subset_job["result"]["command"] == "reads subset"
 
 
+def test_v4_migrates_variant_commands_and_saved_repair_hints_from_v3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "mygenomes"
+    state_dir = tmp_path / "state"
+    jobs_dir = state_dir / "server" / "jobs"
+    library.mkdir()
+    jobs_dir.mkdir(parents=True)
+    marker = state_dir / MARKER_FILENAME
+    marker.write_text(
+        json.dumps(
+            {
+                "schema": MARKER_SCHEMA,
+                "version": 3,
+                "migrated_roots": [str(library.resolve()), str(jobs_dir.resolve())],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = library / "sample.manifest.json"
+    manifest.write_text(json.dumps(_manifest("vcf clinvar")), encoding="utf-8")
+    job = jobs_dir / "job-filter.json"
+    # The job itself hasn't changed names, but its saved repair action has.
+    doc = _job_doc("job-filter", "vcf/filter", "vcf filter")
+    doc["error"] = {"repair_op": "vcf/bgzf", "repair": {"op": "vcf/bgzf"}}
+    job.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(
+        "wgsextract_cli.core.users_workspace.users_workspace",
+        lambda: tmp_path / "workspace",
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.config.settings", {"mygenomes_library": str(library)}
+    )
+
+    summary = ensure_migrated(state_dir=state_dir)
+
+    assert summary is not None and summary.rewritten == 2
+    assert (
+        json.loads(marker.read_text(encoding="utf-8"))["version"] == MIGRATION_VERSION
+    )
+    assert (
+        json.loads(manifest.read_text(encoding="utf-8"))["command"]
+        == "annotate clinvar"
+    )
+    migrated = json.loads(job.read_text(encoding="utf-8"))
+    assert migrated["op"] == "vcf/filter"
+    assert migrated["error"] == {
+        "repair_op": "vcf/compress",
+        "repair": {"op": "vcf/compress"},
+    }
+    assert ensure_migrated(state_dir=state_dir) is None
+
+
 _LEFT_CMD = frozenset(string.ascii_letters + string.digits + "_-")
 _RIGHT_CMD = frozenset(string.ascii_letters + string.digits + "_/-")
 _IDENT_CHARS = frozenset(string.ascii_letters + string.digits + "_")
 _QUOTE_CHARS = frozenset("\"'`")
+_OP_SEPARATORS = ("/", "%2F", "%2f")
 _IDENT_ANCHORS = ("api.align", "AlignParams", "RealignParams", "BasecallParams")
 
 
@@ -826,7 +934,9 @@ def _retired_scanner_tables() -> tuple[
         cmd_groups[k.split()[0] + " "].append(k)
     op_groups: dict[str, list[str]] = defaultdict(list)
     for k in unambiguous_ops:
-        op_groups[k.split("/")[0] + "/"].append(k)
+        group = k.split("/", 1)[0]
+        for sep in _OP_SEPARATORS:
+            op_groups[group + sep].append(k.replace("/", sep))
 
     english_phrases = tuple(sorted(_ENGLISH_PHRASE_COMMANDS, key=len, reverse=True))
     single_words = tuple(sorted(_SINGLE_WORD_COMMANDS, key=len, reverse=True))
@@ -857,7 +967,8 @@ def _retired_scanner_tables() -> tuple[
                     f'"{b}"',
                     f"'{b}'",
                     re.compile(
-                        rf'(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
+                        # A Literal type is a set of values, not CLI arguments.
+                        rf'(?<!Literal\[)(["\']){re.escape(a)}\1\s*,\s*(["\']){re.escape(b)}\2'
                     ),
                 )
             )
@@ -1026,96 +1137,101 @@ def _find_retired_command_references(root: Path) -> list[str]:
     retired_top, global_val_opts = _cli_caller_metadata()
     findings: list[str] = []
 
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
-        current = Path(dirpath)
-        for name in sorted(filenames):
-            path = current / name
-            if path.suffix.lower() in _BINARY_SUFFIXES or path.is_symlink():
-                continue
-            rel = path.relative_to(root).as_posix()
-            if _is_allowed(rel):
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
-            hits: set[str] = set()
-            n = len(text)
-            for pfx, toks in cmd_groups:
-                if pfx in text:
-                    for tok in toks:
-                        if tok in text:
-                            guard = "health " if tok.startswith("panel ") else None
-                            if _find_literal_bounded(
-                                text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                            ):
-                                hits.add(tok)
-            for pfx, toks in op_groups:
-                if pfx in text:
-                    for tok in toks:
-                        if tok in text:
-                            guard = "health/" if tok.startswith("panel/") else None
-                            if _find_literal_bounded(
-                                text, tok, _LEFT_CMD, _RIGHT_CMD, guard
-                            ):
-                                hits.add(tok)
-            if "wgsextract " in text:
-                for m in wgse_rx.finditer(text):
-                    hits.add(m.group(1))
-            if "/ops/" in text:
-                for m in ops_rx.finditer(text):
-                    hits.add(m.group(1))
-            for tok in english_phrases:
-                if tok in text:
-                    guard = "health " if tok.startswith("panel ") else None
-                    pos = text.find(tok)
-                    tlen = len(tok)
-                    while pos != -1:
-                        end = pos + tlen
+    # Downloaded reference bundles can contain historical command examples.
+    for name in git_bytes("ls-files", "-z", cwd=root).split(b"\0"):
+        if not name:
+            continue
+        rel = os.fsdecode(name)
+        path = root / rel
+        if (
+            _is_allowed(rel)
+            or "vendor" in Path(rel).parts[:-1]
+            or path.suffix.lower() in _BINARY_SUFFIXES
+            or path.is_symlink()
+        ):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        hits: set[str] = set()
+        n = len(text)
+        for pfx, toks in cmd_groups:
+            if pfx in text:
+                # In `tabix -p vcf gnomad.vcf.gz`, `vcf` is the format preset.
+                guard = {"panel ": "health ", "vcf ": "tabix -p "}.get(pfx)
+                for tok in toks:
+                    if tok in text and _find_literal_bounded(
+                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                    ):
+                        hits.add(tok)
+        for pfx, toks in op_groups:
+            if pfx in text:
+                sep = pfx.removeprefix("panel")
+                guard = "health" + sep if sep in _OP_SEPARATORS else None
+                for tok in toks:
+                    if tok in text and _find_literal_bounded(
+                        text, tok, _LEFT_CMD, _RIGHT_CMD, guard
+                    ):
+                        hits.add(tok)
+        if "wgsextract " in text:
+            for m in wgse_rx.finditer(text):
+                hits.add(m.group(1))
+        if "/ops/" in text:
+            for m in ops_rx.finditer(text):
+                hits.add(m.group(1))
+        for tok in english_phrases:
+            if tok in text:
+                guard = "health " if tok.startswith("panel ") else None
+                pos = text.find(tok)
+                tlen = len(tok)
+                while pos != -1:
+                    end = pos + tlen
+                    if (
+                        pos > 0
+                        and end < n
+                        and text[pos - 1] in _QUOTE_CHARS
+                        and text[end] in _QUOTE_CHARS
+                    ):
                         if (
-                            pos > 0
-                            and end < n
-                            and text[pos - 1] in _QUOTE_CHARS
-                            and text[end] in _QUOTE_CHARS
+                            guard is None
+                            or text[max(0, pos - len(guard)) : pos] != guard
                         ):
-                            if (
-                                guard is None
-                                or text[max(0, pos - len(guard)) : pos] != guard
-                            ):
-                                hits.add(tok)
-                                break
-                        pos = text.find(tok, pos + 1)
-            for tok in _IDENT_ANCHORS:
-                if tok in text and _find_literal_bounded(
-                    text, tok, _IDENT_CHARS, _IDENT_CHARS
-                ):
-                    hits.add(tok)
-            for (dq_a, sq_a), items in pair_groups:
-                if dq_a not in text and sq_a not in text:
+                            hits.add(tok)
+                            break
+                    pos = text.find(tok, pos + 1)
+        for tok in _IDENT_ANCHORS:
+            if tok in text and _find_literal_bounded(
+                text, tok, _IDENT_CHARS, _IDENT_CHARS
+            ):
+                hits.add(tok)
+        for (dq_a, sq_a), items in pair_groups:
+            if dq_a not in text and sq_a not in text:
+                continue
+            for label, dq_b, sq_b, rx in items:
+                if dq_b not in text and sq_b not in text:
                     continue
-                for label, dq_b, sq_b, rx in items:
-                    if dq_b not in text and sq_b not in text:
+                for m in rx.finditer(text):
+                    before = text[max(0, m.start() - 40) : m.start()]
+                    if label.startswith("panel ") and _HEALTH_PREFIX_RX.search(before):
                         continue
-                    for m in rx.finditer(text):
-                        if label.startswith("panel "):
-                            before = text[max(0, m.start() - 40) : m.start()]
-                            if _HEALTH_PREFIX_RX.search(before):
-                                continue
-                        hits.add(f"argv:{label}")
-                        break
-            if _is_cli_caller_file(rel):
-                hits.update(
-                    _scan_cli_caller_text(rel, text, retired_top, global_val_opts)
-                )
-            if hits:
-                findings.append(f"{rel}: {', '.join(sorted(hits))}")
+                    # JSON Schema enums, like Literal types, are not argv lists.
+                    if path.name.endswith(".schema.json") and re.search(
+                        r'"enum"\s*:\s*\[\s*$', before
+                    ):
+                        continue
+                    hits.add(f"argv:{label}")
+                    break
+        if _is_cli_caller_file(rel):
+            hits.update(_scan_cli_caller_text(rel, text, retired_top, global_val_opts))
+        if hits:
+            findings.append(f"{rel}: {', '.join(sorted(hits))}")
     return findings
 
 
 def test_no_retired_command_paths_remain_in_repository() -> None:
     """Guard driven by core.command_migration.RENAMED_COMMANDS: fails if any
-    retired command path, op name or argv pair remains anywhere in the repo."""
+    retired command path, op name or argv pair remains in a tracked file."""
     assert command_migration.RENAMED_COMMANDS
     findings = _find_retired_command_references(ROOT)
     assert not findings, (
@@ -1124,6 +1240,22 @@ def test_no_retired_command_paths_remain_in_repository() -> None:
         + "\n  ".join(findings[:60])
         + (f"\n  ... and {len(findings) - 60} more files" if len(findings) > 60 else "")
     )
+
+
+def test_retired_name_scan_ignores_untracked_reference_bootstrap(
+    tmp_path: Path,
+) -> None:
+    git_bytes("init", "-q", cwd=tmp_path)
+    readme = tmp_path / "reference" / "00README.txt"
+    readme.parent.mkdir()
+    readme.write_text("wgsextract extract ydna-vcf --ybrowse\n", encoding="utf-8")
+
+    assert _find_retired_command_references(tmp_path) == []
+
+    git_bytes("add", "-f", "--", "reference/00README.txt", cwd=tmp_path)
+    assert _find_retired_command_references(tmp_path) == [
+        "reference/00README.txt: extract ydna-vcf"
+    ]
 
 
 def test_retired_name_scan_catches_synthetic_cli_caller_violations(
@@ -1162,6 +1294,8 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         encoding="utf-8",
     )
 
+    git_bytes("init", "-q", cwd=bad)
+    git_bytes("add", "-f", "--", ".", cwd=bad)
     findings = _find_retired_command_references(bad)
     by_file = {entry.split(": ", 1)[0]: entry.split(": ", 1)[1] for entry in findings}
     assert set(by_file) == {
@@ -1204,4 +1338,38 @@ def test_retired_name_scan_catches_synthetic_cli_caller_violations(
         '[tasks]\ncurrent = "wgsextract reads realign --help"\n',
         encoding="utf-8",
     )
+    git_bytes("init", "-q", cwd=good)
+    git_bytes("add", "-f", "--", ".", cwd=good)
     assert _find_retired_command_references(good) == []
+
+
+def test_retired_name_scan_distinguishes_tabix_preset_from_wgsextract_command(
+    tmp_path: Path,
+) -> None:
+    docs = tmp_path / "roh.md"
+    tabix = "tabix -p vcf gnomad.v4.1.chr15.af.vcf.gz"
+    docs.write_text(f"```sh\n{tabix}\n```\n", encoding="utf-8")
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", "roh.md", cwd=tmp_path)
+    assert _find_retired_command_references(tmp_path) == []
+
+    docs.write_text(
+        f"```sh\n{tabix} && wgsextract vcf gnomad --input sample.vcf.gz\n```\n",
+        encoding="utf-8",
+    )
+    assert _find_retired_command_references(tmp_path) == ["roh.md: vcf gnomad"]
+
+
+@pytest.mark.parametrize("sep", _OP_SEPARATORS)
+def test_retired_name_scan_catches_operation_in_task_route(
+    tmp_path: Path, sep: str
+) -> None:
+    route = tmp_path / "route.ts"
+    route.write_text(
+        f'const current = "/next/task/panel?op=health{sep}panel{sep}bed";\n'
+        f'const retired = "/next/task/indexes?op=vcf{sep}bgzf";',
+        encoding="utf-8",
+    )
+    git_bytes("init", "-q", cwd=tmp_path)
+    git_bytes("add", "-f", "--", "route.ts", cwd=tmp_path)
+    assert _find_retired_command_references(tmp_path) == [f"route.ts: vcf{sep}bgzf"]

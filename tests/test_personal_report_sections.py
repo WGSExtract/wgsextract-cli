@@ -148,7 +148,7 @@ def test_1967_cram_report_evidence_requires_a_matching_header(
     with pytest.raises(pr.UsageError, match="--input"):
         pr.build_report(tmp_path)
     for reads in tmp_path.glob("*.cram"):
-        _manifest(tmp_path, f"{reads.stem}-phase", "vcf phase",
+        _manifest(tmp_path, f"{reads.stem}-phase", "call phase",
                   inputs=((family_vcf, "vcf_input"), (reads, "input")))  # fmt: skip
     for participant, expected in (("CHILD", "H1a"), ("MOTHER", "J1a")):
         report = pr.build_report(tmp_path, input_file=family_vcf, sample=participant)
@@ -219,7 +219,7 @@ def test_1900_shared_vcf_reports_do_not_borrow_other_participants_reads(
             f"@RG\tID:run\tSM:{subject}",
             "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
         ], tmp_path / f"{subject}.bam"))  # fmt: skip
-        _manifest(tmp_path, f"{subject}-phase", "vcf phase",
+        _manifest(tmp_path, f"{subject}-phase", "call phase",
                   inputs=((family, "vcf_input"), (bam, "input")))  # fmt: skip
         evidence = _touch(tmp_path / f"{subject}-lineage.txt")
         manifest = _manifest(

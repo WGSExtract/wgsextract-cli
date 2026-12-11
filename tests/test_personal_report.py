@@ -237,7 +237,7 @@ def sample(tmp_path: Path) -> Path:
     _manifest(
         folder,
         "clinvar_pathogenic.vcf",
-        "vcf clinvar",
+        "annotate clinvar",
         inputs=((vcf, "input"),),
         outputs=(
             (_touch(folder / "clinvar_pathogenic.vcf.gz"), "clinvar_pathogenic"),
@@ -311,8 +311,8 @@ def test_sections_follow_the_runs_and_missing_ones_say_how_to_run(sample):
         "wgsextract lineage mt -i HG002.cram --contamination"
     ]
     assert hints["structural_variants"] == [  # #618
-        "wgsextract vcf sv -i HG002.cram, then "
-        "wgsextract vcf sv-freq --vcf-input sv.vcf.gz"
+        "wgsextract call sv -i HG002.cram, then "
+        "wgsextract annotate gnomad-sv --vcf-input sv.vcf.gz"
     ]
     sex = next(f for f in sections["overview"]["facts"] if f["name"] == "sex")
     assert (sex["value"], sex["method"], sex["confidence"]) == (
@@ -328,6 +328,16 @@ def test_y_dna_is_not_asked_for_a_female_sample(sample):
     lineage = pr.build_report(sample)["sections"]["lineage"]
     assert lineage["missing"] == []
     assert "recorded sex Female" in lineage["summary"]
+
+
+def test_missing_clinvar_run_suggests_annotating_the_vcf(sample):
+    (sample / "manifests/clinvar_pathogenic.vcf.manifest.json").unlink()
+
+    clinvar = pr.build_report(sample)["sections"]["clinvar"]
+
+    assert clinvar["status"] == "not_run"
+    (hint,) = clinvar["missing"]
+    assert hint["command"] == "wgsextract annotate clinvar --vcf-input HG002.vcf.gz"
 
 
 def test_clinvar_lists_gene_list_hits_with_their_call_confidence(sample):
@@ -436,7 +446,7 @@ def _phased_mutyh_report(
     clinvar_file: str | None = None,
     cached_run: tuple[str, Path] | None = None,
 ) -> tuple[dict, str]:
-    """Run vcf clinvar and report (CLI) on a one-sample GRCh38 VCF of MUTYH
+    """Run annotate clinvar and report (CLI) on a one-sample GRCh38 VCF of MUTYH
     calls, each "POS REF ALT FORMAT VALUES" (DP30, GQ99, AD15,15 added),
     every ALT of them a ClinVar P/LP MUTYH record; MUTYH's report gene and
     the HTML page's text. With ``calls_from`` "manifest" the report reads the
@@ -497,7 +507,7 @@ def _phased_mutyh_report(
             from tests.htslib_helpers import reference_for_vcf
 
             reference = reference_for_vcf(tmp_path / "ref.fa.gz", vcf, clinvar)
-        code, log = _cli("vcf", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
+        code, log = _cli("annotate", "clinvar", "--vcf-input", vcf, "--clinvar-file", clinvar,
                          "--outdir", str(results), "--ref", str(reference))  # fmt: skip
         assert code == 0, log
     if calls_from != "table":

@@ -46,9 +46,9 @@ merged, say) is reported by `info` (the `Platforms` line, `platforms` in the
 manifest's metrics and details, warning `mixed_platforms`). Commands whose
 defaults depend on the platform refuse it unless an option chooses:
 `reads align`/`reads realign` (`--platform`), `vcf deepvariant` (`--model-type`, `--ont`
-or `--pacbio`), `vcf sv` (`--caller`, `--ont` or `--pacbio`) and `health repeats`
+or `--pacbio`), `call sv` (`--caller`, `--ont` or `--pacbio`) and `health repeats`
 (`--caller`); `vcf clair3` calls `PL:ONT` read groups only. Other callers
-(`vcf snp`, `vcf indel`, `vcf phase` and the like) and `methylation pileup`
+(`vcf snp`, `vcf indel`, `call phase` and the like) and `methylation pileup`
 warn `mixed_platforms` and carry on. Or split the reads by read group with `samtools split` and process
 each platform separately.
 
@@ -639,7 +639,7 @@ full-alignment calling. To try LongPhase, pass
 launcher**, not to `wgsextract vcf clair3`. On Apple Silicon, the native
 `wgse-clair3` launcher also accepts `--device=mps --use_gpu=False` to keep
 the streaming pipeline. Native invocations bypass WGS Extract's preflight.
-This setting is separate from the phaser selection in [`vcf phase`](#phasing).
+This setting is separate from the phaser selection in [`call phase`](#phasing).
 
 In the [paired HG002 ONT run](https://github.com/WGSExtract/wgsextract-cli/issues/1124#issuecomment-7175184658)
 on the M1 Pro (Clair3 2.0.5, four threads, gVCF), switching from WhatsHap
@@ -680,7 +680,7 @@ qualify a PacBio default.
 
 ## Structural variants
 
-`vcf sv` runs Sniffles2 for detected ONT input; `--ont` requests the same
+`call sv` runs Sniffles2 for detected ONT input; `--ont` requests the same
 explicitly, and the platform-neutral `--long-read` selects Sniffles for any
 long-read data. pbsv is PacBio-only, so it is refused for ONT (detected or
 `--ont`), whether chosen by `--caller pbsv` or by `--pacbio`'s pbsv default. `--ont`/`--long-read` with `--caller delly`, and `--ont`
@@ -693,14 +693,14 @@ PacBio input gets a long-read caller too, whether detected (read group
 HiFi reads get pbsv's CCS thresholds; detected subreads (CLR, every read group's
 `DS` naming `READTYPE=SUBREAD`) keep its defaults, as does an explicit
 `--caller pbsv` unless `--ccs` is added. When neither pbsv nor
-Sniffles is installed, `vcf sv` stops and names the `pacbio` Pixi environment
+Sniffles is installed, `call sv` stops and names the `pacbio` Pixi environment
 that provides them, rather than silently falling back to Delly; it never
 installs them. Pass `--caller delly` to use Delly anyway. The result manifest's
 `caller` metric names the tool and `caller_reason` says why it was chosen (for
 example `detected PacBio HiFi reads`, `--pacbio`, or `--caller`).
 
 ```sh
-wgsextract vcf sv -i hg002-ont.bam --ref chr20.fa \
+wgsextract call sv -i hg002-ont.bam --ref chr20.fa \
   --region chr20:10000000-11000000 --threads 1 --outdir ont-svs
 ```
 
@@ -871,7 +871,7 @@ cites a different coordinate source, is omitted; `MEG3:TSS-DMR` is retained.
 ### Split region summaries by haplotype
 
 On Linux or macOS with modkit 0.6.4, add `--partition-hp` and pass the
-coordinate-sorted, indexed BAM or CRAM from `vcf phase --haplotag`. The
+coordinate-sorted, indexed BAM or CRAM from `call phase --haplotag`. The
 alignment must retain its MM/ML tags and have HP tags on reads in the
 selected regions. Use the original indexed alignment FASTA. The command
 does not phase the reads again, and it does not fetch sample data.
@@ -914,14 +914,14 @@ rules are the same as for the precomputed workflow.
 
 ## Phasing
 
-`vcf phase` phases a sample's heterozygous calls with its own reads and writes
+`call phase` phases a sample's heterozygous calls with its own reads and writes
 `phased.vcf.gz` (phased `GT` with `PS` phase sets), `phased.blocks.tsv` (one
 row per phase block) and, with `--haplotag`, `haplotagged.bam`/`.cram` with
 `HP`/`PS` read tags for haplotype-resolved views or methylation.
 
 ```bash
 pixi install -e phasing          # WhatsHap and LongPhase; checked, not installed
-wgsextract vcf phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.gz \
+wgsextract call phase --input sample.cram --vcf-input calls.vcf.gz --ref hs38.fa.gz \
   --outdir phased --haplotag
 ```
 
@@ -1119,7 +1119,7 @@ permission. The steps were:
 
 - `extract` a region from ONT's alignment;
 - `reads realign` it to hs38 with the ONT preset;
-- call variants with `vcf deepvariant`, `vcf clair3` and `vcf sv`;
+- call variants with `vcf deepvariant`, `vcf clair3` and `call sv`;
 - score the calls against GIAB.
 
 Small variants were scored with hap.py (vcfeval engine) against v4.2.1 inside
@@ -1140,7 +1140,7 @@ The 5 Mb slice has 6,037 truth SNVs and 1,018 truth indels; all of chr20 has
 71,333 SNVs and 11,256 indels. Indel accuracy is limited by ONT homopolymer
 errors, as is expected for R10.4.1 sup v4.0.0 at this depth.
 
-| Region | `vcf sv` (Sniffles 2.8.1) | Truth SVs | Recall | Precision | F1 |
+| Region | `call sv` (Sniffles 2.8.1) | Truth SVs | Recall | Precision | F1 |
 | --- | --- | --- | --- | --- | --- |
 | chr20:10-15 Mb | defaults | 27 | 0.704 | 1.000 | 0.826 |
 | chr20 | defaults | 802 | 0.783 | 0.956 | 0.861 |
@@ -1159,7 +1159,7 @@ Time and peak memory on chr20 (278,216 reads), 4 threads:
 | `reads realign` to full hs38 (`--memory 512M`) | 40 min | 14.8 GB |
 | `vcf deepvariant` (CPU container) | 31 min | 9.8 GB |
 | `vcf clair3` | 10.5 min | 4.7 GB |
-| `vcf sv` | 70 s | 0.7 GB |
+| `call sv` | 70 s | 0.7 GB |
 
 `reads realign`'s peak is mostly minimap2's hs38 `map-ont` index. With the default
 sort memory (about 1 GB per thread on a 30 GB machine) it exceeded a 14 GB
@@ -1180,7 +1180,7 @@ about 51x, GRCh38 analysis set), without realigning it:
 | `lineage y` | J-ZS2721, inside J1-M267 and two levels below YFull's J-ZS2729 for HG002 | 3.5 min | 0.8 GB |
 | `lineage mt` | H5a7 (Haplogrep quality 0.95) | 12 s | 0.2 GB |
 | `microarray --formats 23andme_v5`, 2 threads | 638,466 markers, 0.17% no-calls; 99.82% genotype concordance with v4.2.1 at 2.26 M benchmark sites (99.53% where the truth has a variant) | 31 min | 1.7 GB |
-| `vcf sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
+| `call sv`, 4 threads | 25,672 SVs; recall 0.758, precision 0.939 against 28,123 v5.0q SVs (table above) | 24 min | 5.6 GB |
 | `methylation --region chr20` | 65.5% of 746,117 CpGs methylated (>= 5 calls) | 43 s | 1.7 GB |
 
 `info --detailed` estimates short-read depth as mapped records x mean read
@@ -1338,7 +1338,7 @@ tag-preservation limitations above.
 Expose `ONT_R104` and `--ont` for DeepVariant, preserve an unset model for
 automatic selection, and show its chemistry and architecture restrictions.
 For `vcf clair3`, expose `--model` (leave it unset for config or metadata
-selection) and hide the command on Windows. For `vcf sv`, expose `--ont`/`--long-read`, leave `--caller` unset for
+selection) and hide the command on Windows. For `call sv`, expose `--ont`/`--long-read`, leave `--caller` unset for
 automatic Sniffles (ONT) or pbsv/Sniffles (PacBio) selection, and do not offer
 pbsv for ONT input.
 For `methylation pileup`, leave `--context`, `--5hmc` and `--combine-strands`

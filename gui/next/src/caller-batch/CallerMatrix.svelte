@@ -61,7 +61,7 @@
   const paths = $derived(
     libraryChoices(library, person).flatMap(({ file, name }) => {
       const path = sourcePath(file);
-      return path && compatibleFile(file, "vcf/call", "input")
+      return path && compatibleFile(file, "call/all", "input")
         ? [{ id: file.id, path, label: `${name} · ${file.name}` }]
         : [];
     })

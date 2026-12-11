@@ -61,7 +61,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
-      op: "vcf/clinvar",
+      op: "annotate/clinvar",
       kind: "job",
       params: {
         properties: {
@@ -78,7 +78,7 @@ test(
 
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
-    await page.route("**/v1/ops/vcf/clinvar", (route) => route.fulfill({ json: op }));
+    await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
     await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({
@@ -613,7 +613,7 @@ test(
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
     const op = {
-      op: "vcf/clinvar",
+      op: "annotate/clinvar",
       kind: "job",
       params: {
         properties: { vcf_input: { type: "string", format: "path" } },
@@ -624,7 +624,7 @@ test(
 
     await page.route("**/v1/library*", (route) => route.fulfill({ json: vcfLibrary }));
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [op] } }));
-    await page.route("**/v1/ops/vcf/clinvar", (route) => route.fulfill({ json: op }));
+    await page.route("**/v1/ops/annotate/clinvar", (route) => route.fulfill({ json: op }));
     await page.route("**/v1/system", (route) => route.fulfill({ json: { logical_cpus: 4 } }));
     await page.route("**/v1/estimate*", (route) =>
       route.fulfill({

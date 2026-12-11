@@ -129,7 +129,7 @@ def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
 
     rc, _, stderr = run_cli(
         [
-            "vcf",
+            "annotate",
             "pharmgkb",
             "--input",
             vcf_gz,
@@ -189,7 +189,7 @@ def test_864_vcf_pharmgkb_carries_the_clinpgx_licence_into_its_outputs(tmp_path)
 
     rc, stdout, stderr = run_cli(
         [
-            "vcf",
+            "annotate",
             "pharmgkb",
             "--input",
             vcf_gz,
@@ -221,7 +221,7 @@ def test_864_vcf_pharmgkb_warns_when_the_table_records_no_licence(tmp_path):
 
     rc, stdout, stderr = run_cli(
         [
-            "vcf",
+            "annotate",
             "pharmgkb",
             "--input",
             vcf_gz,
@@ -259,7 +259,7 @@ def test_vcf_pharmgkb_on_grch37_says_the_data_is_grch38(tmp_path):
 
     rc, _, stderr = run_cli(
         [
-            "vcf",
+            "annotate",
             "pharmgkb",
             "--input",
             bgzip_index(vcf),
@@ -288,7 +288,7 @@ def test_vcf_pharmgkb_on_grch37_without_a_library_says_the_data_is_grch38(tmp_pa
 
     rc, _, stderr = run_cli(
         [
-            "vcf",
+            "annotate",
             "pharmgkb",
             "--input",
             bgzip_index(vcf),

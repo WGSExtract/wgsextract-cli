@@ -3,7 +3,7 @@
 ClinPGx publishes its clinical annotations by rsID, with no coordinates, and
 each variant's GRCh38 location and alleles (as HGVS synonyms) in a separate
 file. `ref pharmgkb` joins the two into downloads/pharmgkb_hg38.tsv.gz (#CHROM, POS,
-REF, ALT, PHARMGKB; bgzipped and tabix-indexed) for `vcf pharmgkb`, which
+REF, ALT, PHARMGKB; bgzipped and tabix-indexed) for `annotate pharmgkb`, which
 annotates the records carrying one of those alleles; matching by allele keeps a
 gVCF reference block that merely spans a site from being labelled with it.
 Left out: star alleles and haplotypes (CYP2D6*4, HLA-B*15:02), which have no
@@ -12,7 +12,7 @@ single position, and the few indels, whose HGVS doesn't give VCF alleles.
 ClinPGx data is CC BY-SA 4.0 with its own data usage policy (research use, no
 sale of the data). The table's ``##`` header keeps each download's URL and
 creation date, the retrieval date, the licence, attribution, the changes made
-and ClinPGx's LICENSE.txt; `vcf pharmgkb` copies all but the licence text into
+and ClinPGx's LICENSE.txt; `annotate pharmgkb` copies all but the licence text into
 the annotated VCF's header and its result manifest.
 """
 

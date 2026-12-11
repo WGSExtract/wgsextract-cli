@@ -143,10 +143,10 @@ class _CallerParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfCnvParams(_CallerParams):
+class CallCnvParams(_CallerParams):
     """Call copy-number variants with delly into ``cnv.vcf.gz``."""
 
-    COMMAND = "vcf cnv"
+    COMMAND = "call cnv"
 
     region: str | None = _structural_region_param(
         "One region, a comma-separated list, or a BED file."
@@ -161,7 +161,7 @@ class VcfCnvParams(_CallerParams):
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfSvParams(_CallerParams):
+class CallSvParams(_CallerParams):
     """Call structural variants into ``sv.vcf.gz`` (delly), ``pbsv.vcf.gz``
     or ``sniffles.vcf.gz``.
 
@@ -170,7 +170,7 @@ class VcfSvParams(_CallerParams):
     or ``pacbio``), else delly. The ``caller_reason`` metric says why.
     """
 
-    COMMAND = "vcf sv"
+    COMMAND = "call sv"
 
     region: str | None = _structural_region_param(
         "Delly/Sniffles: one region, a comma-separated list, or BED; "
@@ -245,17 +245,17 @@ def _call_types_arg(text: str) -> str:
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfCallParams(_CallerParams):
+class CallAllParams(_CallerParams):
     """Call the chosen variant types in one run, each into the file its own
     command writes: ``snps.vcf.gz`` (``vcf snp``), ``indels.vcf.gz``
-    (``vcf indel``), the SV caller's VCF (``vcf sv``) and ``cnv.vcf.gz``
-    (``vcf cnv``). With ``reference_evidence`` gvcf, SNPs and indels go into
+    (``vcf indel``), the SV caller's VCF (``call sv``) and ``cnv.vcf.gz``
+    (``call cnv``). With ``reference_evidence`` gvcf, SNPs and indels go into
     ``bcftools.g.vcf.gz`` alone. ``merge`` joins the parts, by position, into
     ``variants.vcf.gz`` (``variants.g.vcf.gz`` with the gVCF, or
     ``variants_<caller>.vcf.gz`` for SV/CNV alone; output role
     ``merged_variants``) and removes them."""
 
-    COMMAND = "vcf call"
+    COMMAND = "call all"
 
     region: str | None = _structural_region_param(
         "One region, a comma-separated list, or BED (Delly/Sniffles without "
@@ -264,7 +264,7 @@ class VcfCallParams(_CallerParams):
     types: str = param(
         "snp,indel",
         help="Comma-separated variant types to call: snp and indel (bcftools), "
-        "sv (as vcf sv picks the caller) and cnv (Delly). Default: snp,indel.",
+        "sv (as call sv picks the caller) and cnv (Delly). Default: snp,indel.",
         metavar="LIST",
         cli_type=_call_types_arg,
     )
@@ -288,29 +288,29 @@ class VcfCallParams(_CallerParams):
         None, help="SNP and indel ploidy name or value, as for vcf snp."
     )
     cnv_ploidy: int | None = param(
-        None, help="CNV baseline ploidy, as vcf cnv's --ploidy (default: 2)."
+        None, help="CNV baseline ploidy, as call cnv's --ploidy (default: 2)."
     )
     sv_caller: str | None = param(
         None,
-        help="SV caller (default: as vcf sv picks: sniffles for ONT or long "
+        help="SV caller (default: as call sv picks: sniffles for ONT or long "
         "reads, pbsv/sniffles for PacBio, else delly).",
         choices=SV_CALLERS,
     )
     pacbio: bool = param(
-        False, help="PacBio HiFi/CCS data, as for vcf sv.", action="store_true"
+        False, help="PacBio HiFi/CCS data, as for call sv.", action="store_true"
     )
     ont: bool = param(
-        False, help="Oxford Nanopore data, as for vcf sv.", action="store_true"
+        False, help="Oxford Nanopore data, as for call sv.", action="store_true"
     )
     long_read: bool = param(
-        False, help="Long-read data, as for vcf sv.", action="store_true"
+        False, help="Long-read data, as for call sv.", action="store_true"
     )
     ccs: bool = param(
-        False, help="pbsv CCS/HiFi thresholds, as for vcf sv.", action="store_true"
+        False, help="pbsv CCS/HiFi thresholds, as for call sv.", action="store_true"
     )
     tandem_repeats: Path | None = param(
         None,
-        help="Tandem-repeat BED for pbsv or Sniffles, as for vcf sv.",
+        help="Tandem-repeat BED for pbsv or Sniffles, as for call sv.",
         path="file",
     )
     qc_min_depth: float | None = depth_param()
@@ -513,7 +513,7 @@ PHASERS = ("whatshap", "longphase")
 
 
 @dataclass(frozen=True, kw_only=True)
-class VcfPhaseParams(_CallerParams):
+class CallPhaseParams(_CallerParams):
     """Phase one sample's heterozygous calls with its reads into
     ``phased.vcf.gz``, with WhatsHap or LongPhase.
 
@@ -522,7 +522,7 @@ class VcfPhaseParams(_CallerParams):
     HP/PS tags to ``haplotagged.bam`` (or ``.cram``).
     """
 
-    COMMAND = "vcf phase"
+    COMMAND = "call phase"
 
     input: Path = input_param("BAM or CRAM of the sample's reads.")
     vcf_input: Path | None = param(

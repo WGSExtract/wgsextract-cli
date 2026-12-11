@@ -1,7 +1,7 @@
-"""Shared descriptions of the engines ``vep run`` can annotate with.
+"""Shared descriptions of the engines ``annotate vep`` can annotate with.
 
 Each engine names its executable, where its cache lives under the VEP cache
-folder, and the VEP options it can't honour. ``vep run``, ``vep download``,
+folder, and the VEP options it can't honour. ``annotate vep``, ``vep download``,
 ``vep verify`` and ``deps check`` look the engine up here, so another engine
 (fastVEP, say) is one more entry plus its command and cache builder.
 """

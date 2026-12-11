@@ -59,10 +59,10 @@ export function readinessConfig(
   sourceBuild: string | null | undefined,
   drafts: Record<string, Draft>
 ) {
-  if (op === "vcf/chain-annotate" && slug === "scores") {
+  if (op === "annotate/chain" && slug === "scores") {
     return { build: sourceBuild, scores: scoreTracks(drafts.annotations) };
   }
-  if (op === "vep/run") {
+  if (op === "annotate/vep") {
     return {
       build: (typeof drafts.vep_assembly === "string" && drafts.vep_assembly) || sourceBuild,
       engine: typeof drafts.engine === "string" ? drafts.engine : undefined,

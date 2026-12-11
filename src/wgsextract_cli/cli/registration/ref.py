@@ -497,7 +497,7 @@ def register(
         "gnomad-sv",
         RefGnomadSvParams,
         cmd_gnomad_sv,
-        "Explicitly fetch hash-pinned gnomAD SV tables for vcf sv-freq.",
+        "Explicitly fetch hash-pinned gnomAD SV tables for annotate gnomad-sv.",
     )
     add(
         "imputation",

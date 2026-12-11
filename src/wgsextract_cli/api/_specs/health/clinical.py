@@ -33,7 +33,7 @@ from ...vcf_specs.shared import (
 
 @dataclass(frozen=True, kw_only=True)
 class HealthAcmgParams(_AnnotatorParams):
-    """Research-only ACMG/AMP classes from fastVEP for a ``vep run`` (vep-rs)
+    """Research-only ACMG/AMP classes from fastVEP for a ``annotate vep`` (vep-rs)
     VCF, as ``acmg_annotated.vcf.gz`` (INFO ACMG_CLASS, ACMG_CRITERIA,
     ACMG_TRANSCRIPT) and ``acmg_summary.json``. Not a diagnosis. Refused
     unless ``research_acmg`` is set; GRCh38 only."""

@@ -87,7 +87,7 @@ LIMITATIONS = {
 UNASSESSED_CLASSES = {
     "copy_number_and_structural": "Exon or gene deletions and duplications and "
     "other structural variants: reference evidence is for small variants; see "
-    "vcf sv and vcf cnv.",
+    "call sv and call cnv.",
     "repeat_expansions": "Repeat expansions longer than a read: see health repeats.",
     "outside_coding_exons": "Promoters, untranslated regions and deep intronic "
     "variants, beyond the coding exons and their flanks.",

@@ -17,7 +17,7 @@
   let report = $state.raw<Estimate>();
   const repair = $derived(indexRepair(file));
   const sortCopy = $derived(repair.kind === "eligible" && repair.op === "vcf/sort");
-  const copy = $derived(repair.kind === "eligible" && (repair.op === "vcf/bgzf" || repair.op === "vcf/sort"));
+  const copy = $derived(repair.kind === "eligible" && (repair.op === "vcf/compress" || repair.op === "vcf/sort"));
 
   async function confirm() {
     if (repair.kind !== "eligible") return;
