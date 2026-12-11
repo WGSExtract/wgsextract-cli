@@ -52,12 +52,14 @@ def _write_plain_dfna(
         + (f" [M5={ref_md5}]" if ref_md5 else "")
         + f"\n{seq}\n"
     )
-    path.write_text(header, encoding="utf-8")
+    # The .fai offsets below count LF bytes, even on Windows.
+    path.write_text(header, encoding="utf-8", newline="\n")
     if make_fai:
         offset = len(header.splitlines(keepends=True)[0].encode("utf-8"))
         Path(f"{path}.fai").write_text(
             f"{chrom}\t{len(seq)}\t{offset}\t{len(seq)}\t{len(seq) + 1}\n",
             encoding="utf-8",
+            newline="\n",
         )
     return path
 
@@ -316,8 +318,8 @@ def test_dfasta_discloses_header_selected_library_reference(
     library = tmp_path / "ref"
     library.mkdir()
     (library / "first.fa").write_text(">chr1\nAAAAAAAAAA\n", encoding="utf-8")
-    (library / "hg38.fa").write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
-    (library / "hg38.fa.fai").write_text("chr1\t10\t6\t10\t11\n", encoding="utf-8")
+    (library / "hg38.fa").write_bytes(b">chr1\nACGTACGTAC\n")
+    (library / "hg38.fa.fai").write_bytes(b"chr1\t10\t6\t10\t11\n")
     placeholder = library / offline_file
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=(placeholder,))
@@ -598,7 +600,7 @@ def test_dfasta_reference_probe_limit_requires_approval(
     library = tmp_path / "ref"
     library.mkdir()
     ref = library / "hg38.fa"
-    ref.write_text(">chr1\nACGTACGTAC\n", encoding="utf-8")
+    ref.write_bytes(b">chr1\nACGTACGTAC\n")
     fai = library / "hg38.fa.fai"
     with fai.open("wb") as index:
         index.write(b"chr1\t10\t6\t10\t11\n")
@@ -746,7 +748,7 @@ def test_lineage_mt_dfasta_discloses_explicit_bgzf_reference_index(
         tmp_path / "sample.dfna", chrom="chrM", seq=rcrs, ref_md5=RCRS_MD5
     )
     plain = tmp_path / "rcrs.fa"
-    plain.write_text(f">chrM\n{rcrs}\n", encoding="utf-8")
+    plain.write_text(f">chrM\n{rcrs}\n", encoding="utf-8", newline="\n")
     ref = tmp_path / "reference.fa"
     with ref.open("wb") as stream:
         run_command(["bgzip", "-c", str(plain)], stdout=stream)
