@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import IO, TypeVar
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.region_selection import comma_region_items
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -266,7 +267,8 @@ def _ensure_ref_indexed(ref_fasta: str | Path) -> Path:
     compressed = ref_path.name.lower().endswith((".gz", ".bgz"))
     gzi = Path(f"{ref_path}.gzi")
     if not fai.is_file() or (compressed and not gzi.is_file()):
-        build_fasta_indexes(str(ref_path))
+        with reference_read(ref_path):
+            build_fasta_indexes(str(ref_path))
     return ref_path
 
 

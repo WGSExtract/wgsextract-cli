@@ -24,6 +24,7 @@ from tests.server_helpers import _serve
 from tests.test_mygenomes import _mg
 from tests.test_online_only_files import _DecoratedScandir, _forbid_reads
 from tests.test_shared_library_mygenomes import _inventory, _raw, _vcf
+from tests.vep_pgs_helpers import BGZF_EOF, bgzf_block
 from wgsextract_cli.api._specs.mygenomes import MyGenomesImportParams
 from wgsextract_cli.commands.mygenomes import run_import
 from wgsextract_cli.core import dataless_io, execution_context, paths
@@ -31,8 +32,13 @@ from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.online_only import local_reads_only, reference_read
+from wgsextract_cli.core.online_only import (
+    indexed_fasta_read,
+    local_reads_only,
+    reference_read,
+)
 from wgsextract_cli.core.pinned_folder import PinnedFolder
+from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.server import library_mygenomes
@@ -492,6 +498,56 @@ def test_approved_reference_read_can_materialize_inside_unapproved_guard(
             with local_reads_only(), pytest.raises(dataless_io.OnlineOnlyError):
                 with reference_read(cloud):
                     cloud.read_bytes()
+    assert mac_thread_io_policy.current() == 2
+
+
+@pytest.mark.parametrize("suffix", [".fai", ".gzi"])
+@pytest.mark.parametrize("approved", [True, False], ids=["approved", "unapproved"])
+def test_indexed_fasta_read_materializes_only_approved_indexes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    suffix: str,
+    approved: bool,
+) -> None:
+    fasta = tmp_path / "reference.fa.gz"
+    fasta.write_bytes(b"reference")
+    index = Path(f"{fasta}{suffix}")
+    index.write_bytes(b"index")
+    _patch_macos_stat_flags(monkeypatch, {index: _SF_DATALESS})
+    original = Path.open
+    materialized = False
+
+    class DatalessIndex(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            nonlocal materialized
+            if mac_thread_io_policy.current() == 1:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(index))
+            materialized = True
+            return super().read(size)
+
+    def cloud_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == index and not materialized:
+            return DatalessIndex(b"index")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", cloud_open)
+    approvals = frozenset(
+        {execution_context.online_only_key(index)} if approved else ()
+    )
+    with execution_context.bound(cli_run=True, approved_online_only=approvals):
+        if approved:
+            with indexed_fasta_read(fasta):
+                assert mac_thread_io_policy.current() == 1
+                assert fasta.read_bytes() == b"reference"
+                assert index.read_bytes() == b"index"
+        else:
+            with (
+                pytest.raises(dataless_io.OnlineOnlyError, match=index.name),
+                indexed_fasta_read(fasta),
+            ):
+                pytest.fail("Entered the combined read with an unapproved index")
+    assert materialized is approved
     assert mac_thread_io_policy.current() == 2
 
 
@@ -982,6 +1038,53 @@ def test_library_scan_reports_a_file_evicted_during_its_read(
         assert file["include"] is False
 
     assert attempts == [sample]
+
+
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "bgzf"])
+@pytest.mark.parametrize("cached", [False, True], ids=["new-handle", "cached-handle"])
+def test_dfasta_indexed_read_refuses_eviction_after_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mac_thread_io_policy: Any,
+    compressed: bool,
+    cached: bool,
+) -> None:
+    raw = b">chr1\nACGT\n"
+    sample = tmp_path / ("sample.dfna.gz" if compressed else "sample.dfna")
+    payload = bgzf_block(raw) + BGZF_EOF if compressed else raw
+    sample.write_bytes(payload)
+    Path(f"{sample}.fai").write_bytes(b"chr1\t4\t6\t4\t5\n")
+    if compressed:
+        Path(f"{sample}.gzi").write_bytes(b"\0" * 8)
+
+    evicted = not cached
+    original_open = Path.open
+
+    class DatalessStream(io.BytesIO):
+        def seek(self, offset: int, whence: int = 0) -> int:
+            assert mac_thread_io_policy.current() == 1
+            return super().seek(offset, whence)
+
+        def read(self, size: int = -1) -> bytes:
+            assert mac_thread_io_policy.current() == 1
+            if evicted:
+                raise OSError(errno.EDEADLK, os.strerror(errno.EDEADLK), str(sample))
+            return super().read(size)
+
+    def open_body(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == sample:
+            return DatalessStream(payload)
+        return original_open(path, *args, **kwargs)
+
+    with execution_context.bound(server_job=True), DiploidFastaReader(sample) as reader:
+        # The probes see a resident file; body opens still succeed after eviction.
+        monkeypatch.setattr(Path, "open", open_body)
+        if cached:
+            assert reader.fetch_region("chr1", 1, 2).sequence == "AC"
+            evicted = True
+        with pytest.raises(dataless_io.OnlineOnlyError, match="Make sample"):
+            reader.fetch_region("chr1", 3, 4)
+    assert mac_thread_io_policy.current() == 2
 
 
 def test_dfasta_stream_facts_propagate_a_dataless_read_refusal(

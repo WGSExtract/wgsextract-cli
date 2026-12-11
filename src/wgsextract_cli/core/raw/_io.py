@@ -9,11 +9,12 @@ import subprocess
 import tempfile
 import zlib
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
 
-from wgsextract_cli.core.online_only import may_read
+from wgsextract_cli.core.online_only import indexed_fasta_read, may_read, reference_read
 from wgsextract_cli.core.paths import dataless_read_refused
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
 from wgsextract_cli.core.variant_files import match_chromosome_name
@@ -41,14 +42,19 @@ class InsertionContig:
     anchor_alleles: tuple[str, str] | None = None
 
 
-def open_text_maybe_gz(path: str | Path) -> IO[str]:
+@contextmanager
+def open_text_maybe_gz(path: str | Path) -> Iterator[IO[str]]:
     """Open plain or gzipped/bgzipped UTF-8 sequence text."""
     target = Path(path)
-    with target.open("rb") as probe:
-        magic = probe.read(2)
-    if magic == b"\x1f\x8b":
-        return gzip.open(target, "rt", encoding="utf-8", errors="replace")
-    return target.open("r", encoding="utf-8", errors="replace")
+    with reference_read(target):
+        with target.open("rb") as probe:
+            magic = probe.read(2)
+        if magic == b"\x1f\x8b":
+            with gzip.open(target, "rt", encoding="utf-8", errors="replace") as stream:
+                yield stream
+        else:
+            with target.open("r", encoding="utf-8", errors="replace") as stream:
+                yield stream
 
 
 def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) -> None:
@@ -114,7 +120,8 @@ def iter_reference_fasta(ref_path: str) -> Iterator[tuple[str, bytes]]:
 
 def fetch_reference_region(ref_path: str, region: str) -> tuple[str, bytes]:
     """Fetch one contig or interval via ``samtools faidx`` as uppercase ASCII bytes."""
-    proc = run_command(["samtools", "faidx", ref_path, region], capture_output=True)
+    with indexed_fasta_read(ref_path):
+        proc = run_command(["samtools", "faidx", ref_path, region], capture_output=True)
     lines = proc.stdout.splitlines()
     if not lines or not lines[0].startswith(">"):
         raise WGSExtractError(f"Could not read region '{region}' from {ref_path}.")
@@ -429,9 +436,12 @@ def reference_contig_lengths(ref_path: str) -> dict[str, int]:
     if not fai.is_file():
         from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
-        build_fasta_indexes(ref_path)
+        with reference_read(ref_path):
+            build_fasta_indexes(ref_path)
+    with reference_read(fai):
+        rows = fai.read_text(encoding="utf-8").splitlines()
     lengths: dict[str, int] = {}
-    for line in fai.read_text(encoding="utf-8").splitlines():
+    for line in rows:
         if line.strip():
             parts = line.split("\t")
             lengths[parts[0]] = int(parts[1])

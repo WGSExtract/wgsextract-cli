@@ -397,7 +397,9 @@ def read_fai_lengths(
     return lengths
 
 
-def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
+def online_only_fasta_candidates(
+    fasta: Path, *, include_gzi: bool = False
+) -> tuple[Path, ...]:
     """Files admission discloses and FASTA readers check, excluding aligner indexes."""
     from .download_manifest import manifest_path
 
@@ -407,7 +409,7 @@ def online_only_fasta_candidates(fasta: Path) -> tuple[Path, ...]:
         Path(reference_dict_path(fasta)),
         manifest_path(fasta),
     ]
-    if fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
+    if include_gzi or fasta.name.casefold().endswith((".gz", ".bgz", ".bgzf")):
         candidates.append(Path(f"{fasta}.gzi"))
     return tuple(candidates)
 
@@ -514,8 +516,10 @@ def _fasta_description(fasta: PathInput, *, probe: ReferenceProbe | None = None)
     import zlib
 
     path = fspath(fasta)
-    if not read_scope.may_follow(path) or execution_context.is_unapproved_online_only(
-        path
+    if (
+        not read_scope.may_follow(path)
+        or not online_only.may_read(path)
+        or execution_context.is_unapproved_online_only(path)
     ):
         return ""
     if probe is not None and not Path(path).is_file():
@@ -609,6 +613,7 @@ def resolve_input_reference_fasta(
     manifest_path = directory / "manifest.json"
     if (
         read_scope.may_follow(manifest_path)
+        and online_only.may_read(manifest_path)
         and manifest_path.is_file()
         and not execution_context.is_unapproved_online_only(manifest_path)
     ):
