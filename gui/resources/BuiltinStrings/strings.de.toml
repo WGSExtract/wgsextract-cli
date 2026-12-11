@@ -836,7 +836,7 @@
 "next.context.ancestryNotLoaded" = "Für diese Quelle wurde kein Abstammungsergebnis geladen."  # i18n-source-hash:af1414e8
 "next.context.checkLocalInputs" = "Prüfen Sie vor dem Start die lokalen Eingaben."  # i18n-source-hash:74b8243f
 "next.context.checkResults" = "Prüfergebnisse"  # i18n-source-hash:af9b297f
-"next.context.conversionDefault" = "Neuer Ergebnisordner neben der Quelldatei."  # i18n-source-hash:f01a8f61
+"next.context.conversionDefault" = "Neuer Ergebnisordner am Standard-Ausgabeort des Servers."  # i18n-source-hash:d88f8a77
 "next.context.conversionDestination" = "Neuer Ordner unter %{folder}."  # i18n-source-hash:bd86a0a7
 "next.context.conversionFormat" = "%{format} · Original bleibt erhalten"  # i18n-source-hash:88ae602b
 "next.context.cramReference" = "Diese CRAM-Datei benötigt die passende Referenz"  # i18n-source-hash:e9a59dac
@@ -5102,7 +5102,7 @@
 "next.ui.guided.convert.cram-stores-aligned-reads-more-compactly" = "CRAM speichert ausgerichtete Lesevorgänge kompakter und erfordert den genauen Bezug zu öffnen. FASTQ behält Sequenz und Qualität, nicht Kartenpositionen oder Lesegruppen. Es schreibt Matched Mates und eine separate Datei für ungepaarte Lesevorgänge; Lesevorgänge, die als gepaart markiert sind, deren Partner fehlt, werden ausgelassen."  # i18n-source-hash:926dcf2e
 "next.ui.guided.convert.cram-version" = "CRAM Version"  # i18n-source-hash:0663bb0c
 "next.ui.guided.convert.default" = "Standard"  # i18n-source-hash:808d7dca
-"next.ui.guided.convert.each-run-gets-its-own-folder" = "Jeder Durchlauf erhält einen eigenen Ordner unter diesem Pfad. Leer lassen für einen Ergebnisordner neben der Quelldatei."  # i18n-source-hash:4e8e20f7
+"next.ui.guided.convert.each-run-gets-its-own-folder" = "Jeder Durchlauf erhält einen eigenen Ordner. Leer lassen, um den Standard-Ausgabeort des Servers zu verwenden."  # i18n-source-hash:9a066797
 "next.ui.guided.convert.enter-to-the-number-of-reads" = "Geben Sie 0,01 bis 99,99 ein."  # i18n-source-hash:116002f2
 "next.ui.guided.convert.from" = "von"  # i18n-source-hash:3f66052a
 "next.ui.guided.convert.instead" = "Stattdessen."  # i18n-source-hash:6568964b

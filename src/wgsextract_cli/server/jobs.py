@@ -328,6 +328,7 @@ class JobManager:
             guard,
             rerun=rerun_of is not None,
             allow_online_only=allow_online_only,
+            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
         )
         return self.submit_prepared(
             op,
@@ -396,6 +397,7 @@ class JobManager:
         *,
         rerun: bool = False,
         allow_online_only: bool = False,
+        guided_job_id: str | None = None,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -407,6 +409,7 @@ class JobManager:
             rerun=rerun,
             default_outdir=self.default_outdir,
             allow_online_only=allow_online_only,
+            guided_job_id=guided_job_id,
         )
 
     def _submit(

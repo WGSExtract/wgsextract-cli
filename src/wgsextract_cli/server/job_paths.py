@@ -70,6 +70,20 @@ from .operations import (
 from .preflight_sex import sex_diagnostic
 from .transport import Diagnostic, JobInputs
 
+# Guided jobs use private run directories even when Settings chooses the root.
+_GUIDED_RUN_PREFIXES = {
+    "bam/to-cram": "convert",
+    "bam/to-bam": "convert",
+    "reads/sort": "convert",
+    "bam/unalign": "convert",
+    "bam/to-ubam": "convert",
+    "reads/subset": "convert",
+    "ancestry/admixture": "ancestry",
+    "lineage/y": "ancestry",
+    "lineage/mt": "ancestry",
+    "lineage/y-str": "ancestry",
+}
+
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
 # Main data inputs, not reference assets, output paths, or auxiliary options.
@@ -633,6 +647,7 @@ def prepare_submission(
     rerun: bool,
     default_outdir: str | None,
     allow_online_only: bool = False,
+    guided_job_id: str | None = None,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -648,6 +663,15 @@ def prepare_submission(
     values = op.request_values(filled)
     if guard is not None:
         guard.check_request(params_from_json(op, values))
+    if (
+        guided_job_id is not None
+        and (prefix := _GUIDED_RUN_PREFIXES.get(op.name))
+        and not getattr(original, "outdir", None)
+        and (root := values.get("outdir"))
+    ):
+        require_uuid4(guided_job_id)
+        values["outdir"] = str(Path(root) / f"{prefix}-{guided_job_id}")
+        filled = with_config_defaults(params_from_json(op, values))
     bound = bind_destination(filled) if op.kind != "query" else {}
     values.update(bound)
     ceiling = network or network_mode()

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conversionJobParams } from "../src/guided/convert-jobs.ts";
-import { conversionChoices, convertRequest, outputParent, runFolder } from "../src/guided/convert.ts";
+import { conversionChoices, convertRequest } from "../src/guided/convert.ts";
 import {
   canRetryMove,
   isScopedConversion,
@@ -38,10 +38,15 @@ test("guided Convert sends a fraction for read subsets and refuses invalid or no
   assert.deepEqual(convertRequest({ input, op, percent: 12.5 }), { input, fraction: 0.125, network: "off" });
 });
 
-test("guided Convert puts each run in a new child folder without nesting WGSEv6", () => {
-  assert.equal(runFolder(outputParent("/WGSEv6/fixture.cram"), "one"), "/WGSEv6/convert-one");
-  assert.equal(runFolder(outputParent("C:\\fixture.bam"), "two"), "C:\\WGSEv6\\convert-two");
-  assert.equal(runFolder("D:\\", "three"), "D:\\convert-three");
+test("guided FASTQ export keeps unpaired reads in the run folder", () => {
+  const input = "/samples/fixture.bam";
+  const op = "bam/unalign";
+  const defaults = conversionJobParams(op, { input }, "one");
+  assert.equal(defaults.outdir, undefined);
+  assert.equal(defaults.se, "unpaired.fastq.gz");
+  const chosen = conversionJobParams(op, { input, outdir: "D:\\" }, "two");
+  assert.equal(chosen.outdir, "D:\\convert-two");
+  assert.equal(chosen.se, "unpaired.fastq.gz");
 });
 
 test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", () => {
@@ -57,7 +62,7 @@ test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", ()
   assert.equal(plan.input, undefined);
   assert.equal(plan.r1, input);
   assert.equal(plan.r2, "/samples/reads_R2.fq.gz");
-  assert.equal(plan.outdir, "/samples/WGSEv6/convert-one");
+  assert.equal(plan.outdir, undefined);
 });
 
 for (const suffix of [".fastq.bgz", ".fq.bgz"]) {

@@ -836,7 +836,7 @@
 "next.context.ancestryNotLoaded" = "Nenhum resultado de ancestralidade foi carregado para esta fonte."  # i18n-source-hash:af1414e8
 "next.context.checkLocalInputs" = "Verifique as entradas locais antes de começar."  # i18n-source-hash:74b8243f
 "next.context.checkResults" = "Resultados da verificação"  # i18n-source-hash:af9b297f
-"next.context.conversionDefault" = "Nova pasta de resultados ao lado do arquivo de origem."  # i18n-source-hash:f01a8f61
+"next.context.conversionDefault" = "Nova pasta de resultados no local de saída padrão do servidor."  # i18n-source-hash:d88f8a77
 "next.context.conversionDestination" = "Nova pasta em %{folder}."  # i18n-source-hash:bd86a0a7
 "next.context.conversionFormat" = "%{format} · Original mantido"  # i18n-source-hash:88ae602b
 "next.context.cramReference" = "Este CRAM precisa da referência correspondente"  # i18n-source-hash:e9a59dac
@@ -5102,7 +5102,7 @@
 "next.ui.guided.convert.cram-stores-aligned-reads-more-compactly" = "As lojas do CRAM alinhadas lêem mais compactamente e requerem a referência exata para serem abertas. O FASTQ mantém a sequência e a qualidade, não as posições do mapa ou grupos de leitura. Ele escreve mates pareados e um arquivo separado para leituras não pareadas; lê marcados como pares cujo companheiro está faltando são deixados de fora."  # i18n-source-hash:926dcf2e
 "next.ui.guided.convert.cram-version" = "Versão do CRAM"  # i18n-source-hash:0663bb0c
 "next.ui.guided.convert.default" = "Padrão"  # i18n-source-hash:808d7dca
-"next.ui.guided.convert.each-run-gets-its-own-folder" = "Cada execução recebe sua própria pasta neste caminho. Deixe em branco para usar uma pasta de resultados ao lado do arquivo de origem."  # i18n-source-hash:4e8e20f7
+"next.ui.guided.convert.each-run-gets-its-own-folder" = "Cada execução recebe sua própria pasta. Deixe em branco para usar o local de saída padrão do servidor."  # i18n-source-hash:9a066797
 "next.ui.guided.convert.enter-to-the-number-of-reads" = "Digite 0.01 a 99.99. O número de leituras mantidas variará."  # i18n-source-hash:116002f2
 "next.ui.guided.convert.from" = "De"  # i18n-source-hash:3f66052a
 "next.ui.guided.convert.instead" = "Em vez disso."  # i18n-source-hash:6568964b
