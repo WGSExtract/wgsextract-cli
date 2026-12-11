@@ -1,3 +1,4 @@
+import type { IncomingMessage } from "node:http";
 import type { LooseRecord } from "../../../../shared/types.js";
 import { multiPathControlsFromManifest } from "../../../../shared/rendering.js";
 import { resultDocumentSpecFor } from "../../../../shared/result-document.js";
@@ -17,7 +18,7 @@ import { openResultPath, type ResultPaths } from "../result-paths.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { assertCurrentBundleGeneration, jsonRoute, readBody } from "./json.js";
 
-export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
+export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths, desktopOutput: (request: IncomingMessage) => boolean): PostRoutes {
     type ActiveRun = { stop?: () => void | Promise<void>; detached?: boolean };
     const activeRuns = new Map<string, ActiveRun>();
     const liveCards = new LiveJobResultCards();
@@ -88,7 +89,7 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                                 resultPaths.remember(event.result.resultDocument, bundleRoot);
                                 await rememberLastResultDocument(bundleRoot, action, event.result);
                                 return emit({ ...event, result: { ...event.result, historyCardID, lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) } });
-                            }, resultSpec, (stopJob) => { active.stop = stopJob; });
+                            }, resultSpec, (stopJob) => { active.stop = stopJob; }, desktopOutput(request));
                         }
                         catch (error) {
                             if (!completed) {

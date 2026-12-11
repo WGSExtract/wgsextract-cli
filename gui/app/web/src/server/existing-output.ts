@@ -97,9 +97,15 @@ async function savedFallbackFolders(bundleRoot: string): Promise<string[]> {
     if (!workspace) return [];
     const root = path.join(workspace, "output");
     if (await safeRealpath(root) !== root) return [];
-    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-    const folders = await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async ({ name }) => {
-        const folder = path.join(root, name);
+    const inputs = await containedFolders(root);
+    const runs = await Promise.all(inputs.map(containedFolders));
+    return [...inputs, ...runs.flat()];
+}
+
+async function containedFolders(parent: string): Promise<string[]> {
+    const entries = await readdir(parent, { withFileTypes: true }).catch(() => []);
+    const folders = await Promise.all(entries.filter((entry) => entry.isDirectory() && entry.name !== "manifests").map(async ({ name }) => {
+        const folder = path.join(parent, name);
         return await safeRealpath(folder) === folder ? folder : undefined;
     }));
     return folders.filter((folder): folder is string => folder !== undefined);

@@ -264,7 +264,9 @@ def selects_sample(job: Job) -> bool:
     )
 
 
-def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
+def library_results(
+    job: Job, resolve: PathResolver, resolve_output: PathResolver | None = None
+) -> list[LibraryResult]:
     if job.status != "succeeded" or not job.result:
         return []
     inputs = job.result.get("inputs")
@@ -272,6 +274,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
     resolve = cache(resolve)
+    output_path = cache(resolve_output) if resolve_output is not None else resolve
     input_alignments: list[AlignmentEvidence] = []
     person_inputs = not selects_sample(job) and all(
         isinstance(record, dict) and _single_sample(record, resolve, input_alignments)
@@ -283,13 +286,14 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     default_sources: set[LibraryIdentity] = set()
     reads: set[LibraryIdentity] = set()
     results: list[LibraryResult] = []
-    for record in [*inputs, *outputs]:
-        if (
-            isinstance(record, dict)
-            and (identity := record_identity(record, resolve)) is not None
-            and isinstance(digest := record.get("fingerprint"), str)
-        ):
-            by_edge[identity.path, digest] = identity
+    for records, path_resolver in ((inputs, resolve), (outputs, output_path)):
+        for record in records:
+            if (
+                isinstance(record, dict)
+                and (identity := record_identity(record, path_resolver)) is not None
+                and isinstance(digest := record.get("fingerprint"), str)
+            ):
+                by_edge[identity.path, digest] = identity
     for record in inputs:
         if (
             isinstance(record, dict)
@@ -305,7 +309,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     for record in outputs:
         if (
             not isinstance(record, dict)
-            or (output := record_identity(record, resolve)) is None
+            or (output := record_identity(record, output_path)) is None
             # An in-place operation isn't a producer.
             or output.path in input_paths
         ):
@@ -325,7 +329,8 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 for edge in retained
                 if isinstance(path := edge.get("path"), str)
                 and isinstance(digest := edge.get("fingerprint"), str)
-                and (canonical := resolve(path, None)) is not None
+                and (canonical := resolve(path, None) or output_path(path, None))
+                is not None
                 and (key := (canonical, digest)) in by_edge
             }
             # FASTQ inputs have file records, but aren't typed artifacts.
@@ -338,7 +343,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             sources = default_sources
             complete = len(sources) == len(inputs)
         alignments = input_alignments.copy()
-        person_safe = person_inputs and _single_sample(record, resolve, alignments)
+        person_safe = person_inputs and _single_sample(record, output_path, alignments)
         results.append(
             LibraryResult(
                 output,

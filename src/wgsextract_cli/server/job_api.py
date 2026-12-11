@@ -46,6 +46,7 @@ def list_jobs(
     guard: PathGuard | None,
     authenticated: bool,
     include_inputs: bool = False,
+    desktop_session: bool = False,
 ) -> DetailedJobs | Jobs:
     if "source" in query:
         if guard is None:
@@ -56,7 +57,7 @@ def list_jobs(
             raise RequestError(
                 401, "unauthorized", "Source results require a server token."
             )
-        return source_results(manager, guard, query)
+        return source_results(manager, guard, query, desktop_session=desktop_session)
     filters = {
         key: nonblank
         for key, values in query.items()
@@ -76,7 +77,11 @@ def list_jobs(
 
 
 def source_results(
-    manager: JobManager, guard: PathGuard, query: dict[str, list[str]]
+    manager: JobManager,
+    guard: PathGuard,
+    query: dict[str, list[str]],
+    *,
+    desktop_session: bool,
 ) -> Jobs:
     sources = query["source"]
     if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
@@ -95,12 +100,23 @@ def source_results(
             snapshot = manager.get(job_id)
             if snapshot is None or snapshot.status != "succeeded":
                 continue
+            try:
+                output_guard = manager.saved_output_guard(
+                    guard, snapshot, desktop_session=desktop_session
+                )
+            except RequestError:
+                continue
+            job_resolve = (
+                resolve
+                if output_guard is guard
+                else lineage_path_resolver(output_guard.effective_allowed())
+            )
             job = snapshot.view()
             op = job["op"]
             if op in seen or not available(
                 job,
                 source,
-                resolve,
+                job_resolve,
                 manager.history.matches_guided_alignment,
                 params=snapshot.params,
             ):
@@ -121,7 +137,12 @@ def source_results(
 
 
 def rerun(
-    manager: JobManager, guard: PathGuard, job: JobSnapshot, query: dict[str, list[str]]
+    manager: JobManager,
+    guard: PathGuard,
+    job: JobSnapshot,
+    query: dict[str, list[str]],
+    *,
+    desktop_session: bool = False,
 ) -> JobSnapshot:
     check_finished(job)
     op = find(job.op)
@@ -147,8 +168,9 @@ def rerun(
                     {**values, "network": mode, "download": True},
                     guard,
                     rerun=True,
-                    saved_fallback=job.output_fallback,
-                    resume=True,
+                    saved_fallback=job.output_fallback if desktop_session else None,
+                    keep_destination=True,
+                    desktop_session=desktop_session,
                     allow_online_only=flag(query, "allow_online_only"),
                 ).require_admissible(
                     allow_online_only=flag(query, "allow_online_only"),
@@ -156,7 +178,7 @@ def rerun(
                 )
         current = describe_rerun(
             job,
-            manager.saved_output_guard(guard, job),
+            manager.saved_output_guard(guard, job, desktop_session=desktop_session),
             review=not job.is_download,
             allow_online_only=flag(query, "allow_online_only"),
             online_only_digest=online_only_digest(query),
@@ -210,8 +232,9 @@ def rerun(
         card=job.card,
         rerun_of=job.id,
         origin=job.origin,
-        saved_fallback=job.output_fallback,
-        resume=resume,
+        saved_fallback=job.output_fallback if desktop_session else None,
+        keep_destination=resume or plan is not None,
+        desktop_session=desktop_session,
         approved_download_plan=plan,
         allow_online_only=flag(query, "allow_online_only"),
         online_only_digest=online_only_digest(query),

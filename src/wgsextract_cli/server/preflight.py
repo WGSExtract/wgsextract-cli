@@ -360,6 +360,7 @@ def estimate(
     caller_checks: bool = False,
     job_id: str | None = None,
     origin: JobOrigin | None = None,
+    desktop_session: bool = False,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
         raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
@@ -367,7 +368,13 @@ def estimate(
     if not isinstance(name, str) or name != name.strip("/"):
         raise RequestError(400, "usage", "'op' must be an operation ID.")
     submission = manager.prepare_submission(
-        find(name), payload["params"], guard, rerun=rerun, job_id=job_id, origin=origin
+        find(name),
+        payload["params"],
+        guard,
+        rerun=rerun,
+        job_id=job_id,
+        origin=origin,
+        desktop_session=desktop_session,
     )
     inspection = inspect_submission(
         name,

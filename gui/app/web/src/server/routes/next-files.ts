@@ -9,7 +9,7 @@ import { isOnlineOnlyPath } from "../cloud-offline.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { requiredString } from "../request-bodies.js";
-import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
+import { desktopJobServerAddress, openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { pickSavePath } from "../path-picker.js";
 import { extractNamedCookies, type RemoteSessionSummary } from "../remote-access.js";
 import { isHttpsRequest, isLocalDesktopRequest, remoteAccessSuppressedError, requireLocalDesktopRequest } from "../request-guard.js";
@@ -165,7 +165,7 @@ async function jobOutput(id: string, receipt: string, context: RequestHandlerCon
     if (job.id !== id || job.status === "queued" || job.status === "running") return;
     const file = job.result?.outputs?.find((output) => receiptFor(context, id, output) === receipt);
     if (!file) return;
-    const fallbackRoot = local ? await savedFallbackRoot(context.bundleRoot, job.output_fallback?.destination) : undefined;
+    const fallbackRoot = local && address.desktopToken === address.token ? await savedFallbackRoot(context.bundleRoot, job.output_fallback?.destination) : undefined;
     return { file, fallbackRoot };
 }
 
@@ -174,7 +174,8 @@ export async function serveNextFiles(
     response: ServerResponse,
     url: URL,
     context: RequestHandlerContext,
-    remoteSession?: RemoteSessionSummary,
+    remoteSession: RemoteSessionSummary | undefined,
+    desktopOutput: boolean,
 ) {
     const match = routePattern.exec(url.pathname);
     const [, logId, logAction] = logPattern.exec(url.pathname) ?? [];
@@ -238,8 +239,10 @@ export async function serveNextFiles(
                 const folder = await resolveBrowseSelection(address, destinationRequest.folder, "directory", signal);
                 return path.join(folder, name);
             };
+            const local = isLocalDesktopRequest(request);
+            const scopedAddress = desktopOutput ? desktopJobServerAddress(address) : address;
             if (library) {
-                const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library", signal);
+                const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(scopedAddress, "/v1/library", signal);
                 if (remoteSession && isRemoteAccessSuppressed(context)) throw remoteAccessSuppressedError();
                 json(response, { people, unassigned });
                 return;
@@ -283,7 +286,7 @@ export async function serveNextFiles(
                 }
                 return { kind: "log" as const, log, status, logId };
             }
-            const saved = jobId && receipt ? await jobOutput(jobId, receipt, context, address, signal, isLocalDesktopRequest(request)) : undefined;
+            const saved = jobId && receipt ? await jobOutput(jobId, receipt, context, scopedAddress, signal, local) : undefined;
             const file = libraryId ? await libraryEntry(libraryId, address, signal) : saved?.file;
             if (!file) throw new HttpError(404, "No saved file matches this entry.");
             const roots = await allowedPaths(address, signal);

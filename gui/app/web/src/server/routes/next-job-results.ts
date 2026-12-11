@@ -130,7 +130,7 @@ export async function savedFallbackRoot(bundleRoot: string, destination: unknown
 
 export async function serveNextJobResult(
     route: NonNullable<ReturnType<typeof nextResultRoute>>, response: ServerResponse,
-    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal, local: boolean,
+    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal, local: boolean, desktopOutput: boolean,
 ) {
     const { id, action, receipt } = route;
     const snapshot = await read(`/jobs/${id}${action === "provenance" || action === "current" ? "?full=1" : ""}`);
@@ -170,7 +170,7 @@ export async function serveNextJobResult(
     if (!Array.isArray(allowed)) throw new HttpError(502, "The job server did not report its allowed folders.");
     // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
     const roots = allowed.filter(localAbsolute);
-    const fallback = local ? await savedFallbackRoot(context.bundleRoot, job.output_fallback?.destination) : undefined;
+    const fallback = local && desktopOutput ? await savedFallbackRoot(context.bundleRoot, job.output_fallback?.destination) : undefined;
     if (fallback) roots.push(fallback);
     if (action === "relatedness") {
         const [pairs, samples] = await Promise.all(

@@ -84,6 +84,7 @@ def _run(argv: Sequence[str] | None, workspace: ExitStack, shutdown: ExitStack) 
         and args.parent_pid
         and os.getenv("WGSEXTRACT_GUI_APP_DATA")
     ):
+        args.desktop_launch = True
         workspace.close()
 
     try:

@@ -75,6 +75,7 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
                 server.guard,
                 allow_online_only=allow_online_only,
                 batch_job_id=job_id,
+                desktop_session=handler.desktop_session,
             )
             submission.require_valid()
             if mixed and name in CALLER_OPERATIONS:

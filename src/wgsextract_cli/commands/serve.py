@@ -287,6 +287,7 @@ def _run(args: argparse.Namespace) -> None:
                 port,
                 discovery,
                 ready_json=args.ready_json,
+                desktop_launch=getattr(args, "desktop_launch", False),
                 browse_guard=PathGuard(explicit_roots),
                 mygenomes_root=mygenomes_root,
                 listen=args.listen or configured.server.listen,
@@ -383,6 +384,7 @@ def _serve_http(
     *,
     ready_json: bool,
     browse_guard: PathGuard,
+    desktop_launch: bool = False,
     mygenomes_root: Path | None = None,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
@@ -415,6 +417,14 @@ def _serve_http(
             token,
             manager,
             guard,
+            desktop_token=(
+                secrets.token_urlsafe(32)
+                if desktop_launch
+                and ready_json
+                and parse_listener(options.listen, port).loopback
+                and not options.public_url
+                else None
+            ),
             browse_guard=browse_guard,
             mygenomes_root=mygenomes_root,
             listen=listener.address,
@@ -453,6 +463,7 @@ def _serve_http(
             reference_removal=guard.allow_destructive or guard.allow_reference_removal,
             destructive_allowed=guard.allow_destructive,
             concurrent_job_events=options.max_connections > 1,
+            desktop_token=server.desktop_token,
         )
         server.serve_forever()
     except (KeyboardInterrupt, SystemExit):
@@ -475,6 +486,7 @@ def _announce(
     reference_removal: bool = False,
     destructive_allowed: bool = False,
     concurrent_job_events: bool = False,
+    desktop_token: str | None = None,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
     --ready-json, the program that started the server (on stdout) where the
@@ -514,6 +526,9 @@ def _announce(
         flush=True,
     )
     if ready_json:
+        # Only the desktop launcher sees this credential, never discovery or stderr.
+        if desktop_token is not None:
+            address["desktop_token"] = desktop_token
         print(json.dumps(address), flush=True)
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from email.message import Message
@@ -120,11 +121,25 @@ def check_request(handler: Handler, path: str, *, preflight: bool = False) -> No
     check_http_singletons(handler.headers)
     server = handler.server
     viewer = path == "/v1/viewer-file"
+    scheme, _, sent = handler.headers.get("Authorization", "").partition(" ")
+    desktop_token = server.desktop_token
+    handler.desktop_session = bool(
+        not preflight
+        and desktop_token
+        and scheme.lower() == "bearer"
+        and hmac.compare_digest(sent.strip().encode(), desktop_token.encode())
+        and not any(
+            name.lower() == "forwarded" or name.lower().startswith("x-forwarded-")
+            for name in handler.headers
+        )
+    )
     check_headers(
         handler.headers.get,
         server.hosts,
         None
         if preflight or (path == "/v1/health" and server.loopback)
+        else desktop_token
+        if handler.desktop_session
         else server.token,
         "server.json",
         server.allowed_origins if viewer or not server.loopback else None,

@@ -307,7 +307,9 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
         headers = {"X-WGSE-Origin": '{"surface":"guided"}', "X-WGSE-Job-ID": job_id}
         with (
             scoped_config(config),
-            _serve(tmp_path, [source, configured, requested]) as client,
+            _serve(
+                tmp_path, [source, configured, requested], desktop_session=True
+            ) as client,
         ):
             estimate_status, estimate = client.request(
                 "POST",

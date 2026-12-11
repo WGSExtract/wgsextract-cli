@@ -312,9 +312,10 @@ class LibraryRegistry:
         ]
         | None = None,
         active_sources: Mapping[SourceStamp, str] | None = None,
+        recorded_outputs: Collection[Path] = (),
     ) -> Library:
         guard = canonical_library_scope(guard)
-        scanned = scan_library(guard)
+        scanned = scan_library(guard, recorded_outputs=recorded_outputs)
         with self.lock:
             registry = self._read()
         resolved = self._resolve(scanned, registry, guard, browse_guard)

@@ -25,6 +25,7 @@ from wgsextract_cli.core.settings_schema import (
 from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
 from .guided_results import source_paths
+from .job_paths import check_fallback_destination, unchanged_destination
 from .job_record import (
     FINISHED,
     Job,
@@ -33,6 +34,7 @@ from .job_record import (
     read_record,
     save_record,
 )
+from .library import MAX_FILES
 from .library_lineage import (
     AlignmentEvidence,
     AlignmentVerificationCache,
@@ -132,9 +134,12 @@ class JobHistory:
         directory: Path,
         allowed: Iterable[str] | Callable[[], Iterable[str] | None],
         policy: JobHistoryPolicy,
+        *,
+        fallback_root: Path | None = None,
     ) -> None:
         self.directory = directory
         self.policy = policy
+        self._fallback_root = fallback_root
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
         self._pending_lock = threading.Lock()
@@ -205,7 +210,7 @@ class JobHistory:
             db.execute(
                 "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
                 "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
-                "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
+                "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, fallback_destination TEXT, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             db.execute(
@@ -247,7 +252,7 @@ class JobHistory:
                     append_completion_notes(directory / f"{job.id}.log", job)
                     save_record(directory, job.record())
                 job.prepare_reference_identity(self._resolve)
-                self._index(db, job, library_results(job, self._resolve))
+                self._index(db, job, self._library_results(job))
             db.executemany(
                 "UPDATE jobs SET keep_record = 1 WHERE id = ?",
                 ((job_id,) for job_id in self._rerun_origins),
@@ -270,8 +275,39 @@ class JobHistory:
             save_record(self.directory, job.record())
             self._rerun_origins.add(origin)
 
+    def _fallback_destination(self, job: Job) -> Path | None:
+        notice = job.output_fallback
+        if notice is not None and job.params.get("outdir") == notice["destination"]:
+            destination = Path(notice["destination"])
+            with suppress(RequestError):
+                check_fallback_destination(destination, self._fallback_root)
+                return destination
+        return None
+
+    def _library_results(self, job: Job) -> list[tuple[LibraryResult, str | None]]:
+        ordinary = library_results(job, self._resolve)
+        results: list[tuple[LibraryResult, str | None]] = [
+            (row, None) for row in ordinary
+        ]
+        if (destination := self._fallback_destination(job)) is not None:
+            private = lineage_path_resolver([str(destination)])
+
+            def output_path(path: str, expected: str | None) -> str | None:
+                return self._resolve(path, expected) or private(path, expected)
+
+            public_paths = {row.output.path for row in ordinary}
+            results.extend(
+                (row, str(destination))
+                for row in library_results(job, self._resolve, output_path)
+                if row.output.path not in public_paths
+            )
+        return results
+
     def _index(
-        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+        self,
+        db: sqlite3.Connection,
+        job: Job,
+        results: list[tuple[LibraryResult, str | None]],
     ) -> None:
         path = self.directory / f"{job.id}.json"
         record = path.stat()
@@ -310,7 +346,7 @@ class JobHistory:
             ),
         )
         db.executemany(
-            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 (
                     os.fsencode(result.output.path),
@@ -323,8 +359,9 @@ class JobHistory:
                     result.person_safe,
                     json.dumps(result.alignments),
                     result.exact_copy,
+                    destination,
                 )
-                for result in results
+                for result, destination in results
             ),
         )
         if guided_paths:
@@ -442,8 +479,41 @@ class JobHistory:
     ) -> bool:
         return self._alignment_verification.matches_single_sample(record, resolve)
 
+    def _current_private_output(self, path: str, destination: str) -> bool:
+        with suppress(RequestError):
+            root = Path(destination)
+            check_fallback_destination(root, self._fallback_root)
+            file = Path(path)
+            return (
+                file != root
+                and file.is_relative_to(root)
+                and unchanged_destination(file, file)
+            )
+        return False
+
+    def private_library_outputs(self) -> set[Path]:
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        paths = {
+            Path(row.output.path)
+            for job in pending
+            for row, destination in self._library_results(job)
+            if destination is not None
+            and self._current_private_output(row.output.path, destination)
+        }
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            for path, destination in db.execute(
+                "SELECT DISTINCT path, fallback_destination FROM library_outputs "
+                "WHERE fallback_destination IS NOT NULL LIMIT ?",
+                (MAX_FILES,),
+            ):
+                name = os.fsdecode(path)
+                if self._current_private_output(name, destination):
+                    paths.add(Path(name))
+        return paths
+
     def library_results(
-        self, files: Collection[LibraryIdentity]
+        self, files: Collection[LibraryIdentity], *, desktop_session: bool = False
     ) -> list[LibraryResult]:
         self._alignment_verification.retain(files)
         if not files:
@@ -452,22 +522,28 @@ class JobHistory:
         with self._pending_lock:
             pending = tuple(self._pending.values())
         results = [
-            row
+            (row, destination)
             for job in pending
-            for row in library_results(job, self._resolve)
-            if row.output in files
+            for row, destination in self._library_results(job)
+            if row.output in files and (destination is None or desktop_session)
         ]
         with self._lock, closing(sqlite3.connect(self.path)) as db:
             find = db.cursor()
             for identity in files:
-                row = find.execute(
-                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments, exact_copy "
+                rows = find.execute(
+                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments, exact_copy, fallback_destination "
                     "FROM library_outputs "
                     "WHERE path = ? AND size = ? AND mtime = ? "
-                    "ORDER BY finished DESC, job_id DESC LIMIT 1",
-                    (os.fsencode(identity.path), identity.size, identity.mtime),
-                ).fetchone()
-                if row is not None:
+                    "AND (fallback_destination IS NULL OR ?) "
+                    "ORDER BY finished DESC, job_id DESC",
+                    (
+                        os.fsencode(identity.path),
+                        identity.size,
+                        identity.mtime,
+                        desktop_session,
+                    ),
+                )
+                for row in rows:
                     (
                         finished,
                         job_id,
@@ -476,31 +552,50 @@ class JobHistory:
                         person_safe,
                         alignments,
                         exact_copy,
+                        destination,
                     ) = row
-                    results.append(
-                        LibraryResult(
-                            identity,
-                            finished,
-                            job_id,
-                            tuple(
-                                LibraryIdentity(*source)
-                                for source in json.loads(sources)
-                            ),
-                            bool(complete),
-                            bool(person_safe),
-                            tuple(
-                                AlignmentEvidence(LibraryIdentity(*saved), digest, kind)
-                                for saved, digest, kind in json.loads(alignments)
-                            ),
-                            bool(exact_copy),
-                        )
+                    if destination is not None and not self._current_private_output(
+                        identity.path, destination
+                    ):
+                        continue
+                    result = LibraryResult(
+                        identity,
+                        finished,
+                        job_id,
+                        tuple(
+                            LibraryIdentity(*source) for source in json.loads(sources)
+                        ),
+                        bool(complete),
+                        bool(person_safe),
+                        tuple(
+                            AlignmentEvidence(LibraryIdentity(*saved), digest, kind)
+                            for saved, digest, kind in json.loads(alignments)
+                        ),
+                        bool(exact_copy),
                     )
-        return [
-            result.with_verified_person_sources(
-                files, self._resolve, self._alignment_verification
+                    results.append((result, destination))
+                    break
+
+        def verify(result: LibraryResult, destination: str | None) -> LibraryResult:
+            if destination is None:
+                resolve = self._resolve
+            else:
+                private_destination = destination
+
+                def resolve(path: str, expected: str | None) -> str | None:
+                    if (
+                        path == result.output.path
+                        and expected in (None, path)
+                        and self._current_private_output(path, private_destination)
+                    ):
+                        return path
+                    return self._resolve(path, expected)
+
+            return result.with_verified_person_sources(
+                files, resolve, self._alignment_verification
             )
-            for result in results
-        ]
+
+        return [verify(result, destination) for result, destination in results]
 
     def note_finished(self, job: Job) -> None:
         # A terminal event may reach clients before the record writer runs.
@@ -828,7 +923,7 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
-            results = library_results(job, self._resolve)
+            results = self._library_results(job)
             with self._lock:
                 with closing(sqlite3.connect(self.path, timeout=0)) as db, db:
                     self._index(db, job, results)

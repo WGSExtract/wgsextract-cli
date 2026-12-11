@@ -658,7 +658,7 @@ def prepare_submission(
     batch_job_id: str | None = None,
     fallback_root: Path | None = None,
     saved_fallback: OutputFallbackNotice | None = None,
-    resume: bool = False,
+    keep_destination: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
@@ -672,7 +672,7 @@ def prepare_submission(
     ):
         saved = Path(saved_fallback["destination"])
         check_fallback_destination(saved, fallback_root)
-        destination = saved if resume else saved / f"rerun-{uuid4()}"
+        destination = saved if keep_destination else saved / f"rerun-{uuid4()}"
         fallbacks.append(
             OutputFallback(
                 saved_fallback["reason"],
@@ -820,6 +820,19 @@ def prepare_submission(
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
     )
+
+
+def workspace_fallback_root() -> Path | None:
+    from wgsextract_cli.core.output_location import workspace_output_directory
+
+    path = workspace_output_directory()
+    if is_network_path(str(path)):
+        return None
+    try:
+        root = path.parent.resolve() / path.name
+    except (OSError, RuntimeError):
+        return None
+    return root if unchanged_destination(path, root) else None
 
 
 def check_fallback_destination(destination: Path, root: Path | None) -> None:

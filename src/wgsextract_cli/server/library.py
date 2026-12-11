@@ -7,7 +7,7 @@ import shutil
 import stat
 import sys
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -266,6 +266,33 @@ def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
+def _inventory_file(
+    path: Path, entry_info: os.stat_result
+) -> tuple[LibraryFile, os.stat_result] | None:
+    info = _file_info(path, entry_info)
+    if info is None:
+        return None
+    online_only = is_cloud_offline(entry_info) or is_cloud_offline(info)
+    try:
+        kind = _kind(path, allow_read=not online_only)
+        if not online_only and kind == "RAW" and _header_only(path, info.st_size):
+            return None
+    except OSError as error:
+        if not dataless_read_refused(error):
+            raise
+        online_only = True
+        kind = _kind(path, allow_read=False)
+    if kind is None:
+        return None
+    return LibraryFile(
+        id=_id(path),
+        name=path.name,
+        kind=kind,
+        size_bytes=info.st_size,
+        status="online_only" if online_only else "ready",
+    ), info
+
+
 @without_dataless_materialization()
 def scan_library(
     guard: PathGuard,
@@ -273,6 +300,7 @@ def scan_library(
     preview: bool = False,
     preview_allowed: Callable[[Path], bool] | None = None,
     preview_exclude: Path | None = None,
+    recorded_outputs: Collection[Path] = (),
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
     people: dict[str, LibraryPerson] = {}
@@ -352,39 +380,21 @@ def scan_library(
                             continue
                         if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
                             continue
-                        info = _file_info(path, entry_info)
-                        if info is None:
+                        found = _inventory_file(path, entry_info)
+                        if found is None:
                             continue
-                        online_only = is_cloud_offline(entry_info) or is_cloud_offline(
-                            info
-                        )
-                        try:
-                            kind = _kind(path, allow_read=not online_only)
-                            if (
-                                not online_only
-                                and kind == "RAW"
-                                and _header_only(path, info.st_size)
-                            ):
-                                continue
-                        except OSError as error:
-                            if not dataless_read_refused(error):
-                                raise
-                            online_only = True
-                            kind = _kind(path, allow_read=False)
-                        if kind is None:
+                        file, info = found
+                        if preview and (
+                            file["kind"] != "VCF" or file["status"] == "online_only"
+                        ):
                             continue
-                        if preview and (kind != "VCF" or online_only):
-                            continue
-                        file = LibraryFile(
-                            id=_id(path),
-                            name=entry.name,
-                            kind=kind,
-                            size_bytes=info.st_size,
-                            status="online_only" if online_only else "ready",
-                        )
                         if assign_owner and subfolder:
                             file["folder"] = subfolder
-                        if not preview and not online_only and workspace:
+                        if (
+                            not preview
+                            and file["status"] != "online_only"
+                            and workspace
+                        ):
                             _add_facts(file, path, *workspace)
                             workspaces[file["id"]] = workspace
                     except OSError:
@@ -405,6 +415,30 @@ def scan_library(
         except OSError:
             truncated |= preview
             continue
+    # Private destinations are not scan roots: inventory only the saved output files.
+    for path in sorted(recorded_outputs):
+        if files >= MAX_FILES:
+            truncated = True
+            break
+        if not _visible(path.name) or _id(path) in locations:
+            continue
+        try:
+            info = path.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or _linked(info)
+                or path.resolve(strict=True) != path
+            ):
+                continue
+            found = _inventory_file(path, info)
+        except (OSError, RuntimeError):
+            continue
+        if found is not None:
+            file, info = found
+            unassigned.append(file)
+            stamps[file["id"]] = file_stamp(info)
+            locations[file["id"]] = path
+            files += 1
     for person in people.values():
         person["files"].sort(key=file_order)
     return LibraryScan(

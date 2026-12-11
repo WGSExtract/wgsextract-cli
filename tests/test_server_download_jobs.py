@@ -120,6 +120,63 @@ def test_2009_pgs_retry_discloses_catalog_data_without_reusing_approval(tmp_path
         )
 
 
+def test_reviewed_pgs_retry_keeps_the_saved_fallback_destination(tmp_path, monkeypatch):
+    from wgsextract_cli.core import users_workspace
+    from wgsextract_cli.core.output_location import fallback_output_directory
+
+    workspace = tmp_path / "workspace"
+    monkeypatch.setattr(users_workspace, "users_workspace", lambda: workspace)
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    source = lab / "sample.vcf"
+    source.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    destination = fallback_output_directory(source, workspace / "output")
+    original = Job(
+        id="failed-pgs",
+        op="health/pgs",
+        kind="job",
+        status="failed",
+        params={
+            "input": str(source),
+            "outdir": str(destination),
+            "build": "GRCh37",
+            "trait": "height",
+        },
+        output_fallback={
+            "reason": "not_writable",
+            "lab_folder": str(lab),
+            "destination": str(destination),
+        },
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, original.record())
+    # The real worker rechecks the digest; only the scientific operation after
+    # that check is stubbed so no test traffic reaches the public catalogue.
+    worker = recorded_worker(
+        tmp_path / "traffic.json",
+        """
+from dataclasses import replace
+from wgsextract_cli.server import operations
+from wgsextract_cli.core.results import CommandResult
+find = operations.find
+operations.find = lambda name: replace(find(name), run=lambda *args, **kwargs: CommandResult("health pgs"))
+""",
+    )
+    with _serve(tmp_path, [lab], desktop_session=True, worker_command=worker) as client:
+        path = f"/jobs/{original.id}/rerun"
+        status, review = client.request("GET", f"{path}?download=1")
+        assert status == 200 and review["folders"] == [str(destination / "pgs_catalog")]
+        status, approved = client.request(
+            "POST", f"{path}?download=1&network=full&plan={review['plan']}"
+        )
+        assert status == 202, approved
+        _, done = client.request("GET", f"/jobs/{approved['id']}?wait=10&full=1")
+        assert done["status"] == "succeeded", done
+        assert done["params"]["outdir"] == str(destination)
+    assert read_worker_access(tmp_path / "traffic.json").fetched_urls == set()
+
+
 def _pause(
     server: RangeServer, name: str, prefix: int = 512 * 1024
 ) -> tuple[threading.Event, threading.Event]:
