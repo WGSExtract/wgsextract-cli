@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.raw import ConsensusDfastaParams, RawInfoParams
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
 
 
 def _write_ref(path: Path, contigs: dict[str, str]) -> Path:
@@ -115,6 +117,23 @@ def test_raw_info_fast_and_detailed_and_cli_routing(
     assert "DIPLOID CONSENSUS FASTA (.dfna) SUMMARY" in out
     assert "Integrity:   OK" in out
     assert (cli_out / "sample_dfasta_info.html").is_file()
+
+
+@needs_htslib
+def test_raw_info_reads_local_index_under_parent_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_ref(tmp_path / "sample.dfna", {"chr1": "ACGT"})
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+    main(["raw", "info", "--input", "../sample.dfna", "--json"])
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["details"]["index_state"] == "present"
+    assert result["details"]["total_bases"] == 4
 
 
 def test_raw_info_sex_inference_female_and_male(tmp_path: Path) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.commands.lineage import alignment_mito_problem
-from wgsextract_cli.core import reference_evidence, variant_confidence
+from wgsextract_cli.core import online_only, reference_evidence, variant_confidence
 from wgsextract_cli.core.artifacts import (
     Producer,
     artifact_from_dict,
@@ -397,6 +397,7 @@ def run_cli_subcommand(
         "-m",
         "wgsextract_cli.main",
         *config_args(keep_awake=job.keep_awake),
+        *online_only.child_args(),
         *cmd_args,
     ]
 

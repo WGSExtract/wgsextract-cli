@@ -1,5 +1,6 @@
 import type { GenomeFile, Library } from "../library.ts";
 import { message } from "../locale.ts";
+import { hirisplexOp } from "../guided/hirisplex-s.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
 import { describe, newJobId, type Diagnostic } from "./api.ts";
@@ -135,7 +136,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["consensus/to-gvcf", "raw/info", "raw/phase"].includes(op)) return dfasta;
   if (op === "raw/compare") return [...dfasta, ...kit];
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit, ...dfasta];
-  if (op === "ancestry/admixture") return [...alignmentOrVariants, ...kit, ...dfasta];
+  if (op === "ancestry/admixture" || op === hirisplexOp) return [...alignmentOrVariants, ...kit, ...dfasta];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
   if (["fastq/info", "fastq/merge", "reads/split"].includes(op)) return reads;

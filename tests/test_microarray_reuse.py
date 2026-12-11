@@ -9,9 +9,9 @@ regenerates exactly what is affected.
 import csv
 import gzip
 import json
+import logging
 import os
-import subprocess
-import sys
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,12 +20,15 @@ import pytest
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.test_microarray_library import MARKERS, _library, _sample_bam
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api.microarray import MicroarrayParams
 from wgsextract_cli.commands._microarray import reuse
+from wgsextract_cli.core.config import get_config_path, reload_settings, set_config_path
 from wgsextract_cli.core.microarray.targets import build_genome_wide_target
 from wgsextract_cli.core.results import CommandResult, collecting
+from wgsextract_cli.main import main
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.usefixtures("reuse_tool_versions")]
 
 V3 = "sample_23andMe_V3.txt"
 V5 = "sample_23andMe_V4.txt"
@@ -33,11 +36,58 @@ KIT = "sample_CombinedKit.txt"
 CALLS = "sample_combined.vcf.gz"
 
 
-@pytest.fixture
-def run(tmp_path: Path) -> Any:
-    """``run(*args)`` runs microarray on a small library's sample BAM and
-    returns the output directory."""
-    library = tmp_path / "reference"
+def _run_in_process_cli(args: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Invoke the CLI entrypoint in-process while isolating config and logging."""
+    root = logging.getLogger()
+    level = root.level
+    saved_config = get_config_path()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(root, "handlers", [])
+        try:
+            main(args)
+            code = 0
+        except SystemExit as exc:
+            if not isinstance(exc.code, int):
+                raise
+            code = exc.code
+        finally:
+            root.setLevel(level)
+            set_config_path(saved_config)
+            reload_settings()
+    assert code == 0, f"CLI exited with {code} for {args}"
+
+
+def _rebase_sidecar(data: Any, src_root: Path, dst_root: Path) -> Any:
+    """Rebase absolute paths and file stat stamps inside a copied .inputs.json."""
+    src_str = str(src_root.resolve())
+    dst_str = str(dst_root.resolve())
+    if isinstance(data, list):
+        return [_rebase_sidecar(item, src_root, dst_root) for item in data]
+    if isinstance(data, dict):
+        rebased = {
+            key: _rebase_sidecar(val, src_root, dst_root) for key, val in data.items()
+        }
+        raw_path = rebased.get("path")
+        if isinstance(raw_path, str):
+            path_obj = Path(raw_path)
+            if path_obj.is_relative_to(src_root.resolve()):
+                new_path = dst_root.resolve() / path_obj.relative_to(src_root.resolve())
+                rebased["path"] = str(new_path)
+            elif raw_path.startswith(src_str):
+                rebased["path"] = dst_str + raw_path[len(src_str) :]
+            if "mtime_ns" in rebased and "size" in rebased:
+                stat = Path(rebased["path"]).stat()
+                rebased["mtime_ns"] = stat.st_mtime_ns
+                rebased["size"] = stat.st_size
+        return rebased
+    return data
+
+
+@pytest.fixture(scope="module")
+def _base_reuse_workspace(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    """Build the small library, target, BAM and baseline output once per module."""
+    base = tmp_path_factory.mktemp("microarray_reuse_base")
+    library = base / "reference"
     fasta, seq = _library(library)
     templates = library / "microarray" / "raw_file_templates"
     for part in ("head", "body"):
@@ -49,7 +99,52 @@ def run(tmp_path: Path) -> Any:
     # markers, then a copy for the 5 kb genome's contigs, ~15 MB through bgzip
     # per run; on CI macOS one of those writes failed.
     target = build_genome_wide_target(str(library), "hg19", [str(library)])
-    bam = _sample_bam(tmp_path, seq)
+    bam = _sample_bam(base, seq)
+    config = base / "config.toml"
+    config.write_text(
+        f'reference_library = "{library.as_posix()}"\n' + state_directory_setting(base),
+        encoding="utf-8",
+    )
+    outdir = base / "out"
+    with pytest.MonkeyPatch.context() as mp:
+        _run_in_process_cli(
+            [
+                "--config",
+                str(config),
+                "microarray",
+                "--formats",
+                "23andme_v3",
+                "--input",
+                bam,
+                "--ref",
+                str(fasta),
+                "--ref-vcf-tab",
+                target,
+                "--outdir",
+                str(outdir),
+            ],
+            mp,
+        )
+    return base, seq
+
+
+@pytest.fixture
+def run(
+    tmp_path: Path,
+    _base_reuse_workspace: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """``run(*args)`` runs microarray on a small library's sample BAM and
+    returns the output directory."""
+    base, _ = _base_reuse_workspace
+    library = tmp_path / "reference"
+    shutil.copytree(base / "reference", library)
+    fasta = library / "genomes" / "hg19.fa"
+    target = str(library / "microarray" / "All_SNPs_hg19_ref.tab.gz")
+    bam_path = tmp_path / "sample.bam"
+    shutil.copy2(base / "sample.bam", bam_path)
+    shutil.copy2(base / "sample.bam.bai", tmp_path / "sample.bam.bai")
+    bam = str(bam_path)
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
@@ -58,20 +153,33 @@ def run(tmp_path: Path) -> Any:
     )
     outdir = tmp_path / "out"
 
+    def cli(*args: str) -> None:
+        _run_in_process_cli(["--config", str(config), *args], monkeypatch)
+
+    def seed() -> Path:
+        shutil.copytree(base / "out", outdir)
+        for sidecar in outdir.glob("*.inputs.json"):
+            payload = json.loads(sidecar.read_text(encoding="utf-8"))
+            sidecar.write_text(
+                json.dumps(_rebase_sidecar(payload, base, tmp_path)),
+                encoding="utf-8",
+            )
+        return outdir
+
     def microarray(*args: str, formats: str = "23andme_v3") -> Path:
-        subprocess.run(
-            [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-            + ["microarray", "--formats", formats, "--input", bam]
-            + [
-                "--ref",
-                str(fasta),
-                "--ref-vcf-tab",
-                target,
-                "--outdir",
-                str(outdir),
-                *args,
-            ],
-            check=True,
+        cli(
+            "microarray",
+            "--formats",
+            formats,
+            "--input",
+            bam,
+            "--ref",
+            str(fasta),
+            "--ref-vcf-tab",
+            target,
+            "--outdir",
+            str(outdir),
+            *args,
         )
         return outdir
 
@@ -79,6 +187,8 @@ def run(tmp_path: Path) -> Any:
     microarray.library = library  # type: ignore[attr-defined]
     microarray.bam = bam  # type: ignore[attr-defined]
     microarray.config = config  # type: ignore[attr-defined]
+    microarray.cli = cli  # type: ignore[attr-defined]
+    microarray.seed = seed  # type: ignore[attr-defined]
     return microarray
 
 
@@ -122,7 +232,7 @@ def test_unchanged_inputs_reuse_every_output(run: Any) -> None:
 
 
 def test_a_changed_option_regenerates(run: Any) -> None:
-    outdir = run()
+    outdir = run.seed()
 
     run("--min-dp", "1000")
 
@@ -137,7 +247,7 @@ def test_a_changed_option_regenerates(run: Any) -> None:
 def test_issue_1043_changed_template_regenerates_affected_outputs(
     run: Any, part: str
 ) -> None:
-    outdir = run()
+    outdir = run.seed()
     before = _stamps(outdir, KIT, CALLS)
     template = (
         run.library / "microarray" / "raw_file_templates" / part / "23andMe_V3.txt"
@@ -166,23 +276,8 @@ def test_issue_1043_changed_template_regenerates_affected_outputs(
 
 
 def test_issue_1043_changed_declared_sex_invalidates_reuse(run: Any) -> None:
-    outdir = run()
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "wgsextract_cli.main",
-            "--config",
-            str(run.config),
-            "sample",
-            "set",
-            "--input",
-            run.bam,
-            "--sex",
-            "Male",
-        ],
-        check=True,
-    )
+    outdir = run.seed()
+    run.cli("sample", "set", "--input", run.bam, "--sex", "Male")
     run()
     assert not _reused(outdir)[KIT]
     assert not _reused(outdir)[V3]
@@ -226,7 +321,7 @@ def test_issue_1043_external_effective_sex_invalidates_saved_outputs(
 
 
 def test_issue_1043_config_quality_changes_invalidate_reuse(run: Any) -> None:
-    outdir = run()
+    outdir = run.seed()
     with run.config.open("a", encoding="utf-8") as config:
         config.write("microarray_min_dp = 1000\n")
     run()
@@ -281,7 +376,7 @@ def test_issue_1043_ncbi36_chain_edit_regenerates_explicit_target_vendor(
 def test_issue_1042_outputs_from_old_projection_policy_are_regenerated(
     run: Any,
 ) -> None:
-    outdir = run()
+    outdir = run.seed()
     for name in (KIT, V3):
         sidecar = outdir / f"{name}.inputs.json"
         saved = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -293,7 +388,7 @@ def test_issue_1042_outputs_from_old_projection_policy_are_regenerated(
 
 
 def test_a_changed_reference_regenerates(run: Any) -> None:
-    outdir = run()
+    outdir = run.seed()
     before = _stamps(outdir, V3, KIT)
     stat = run.fasta.stat()
     os.utime(run.fasta, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
@@ -307,7 +402,7 @@ def test_a_changed_reference_regenerates(run: Any) -> None:
 
 
 def test_a_new_format_generates_only_that_format(run: Any) -> None:
-    outdir = run()
+    outdir = run.seed()
     before = _stamps(outdir, V3, KIT, CALLS)
 
     run(formats="23andme_v3,23andme_v4")
@@ -327,7 +422,7 @@ def test_a_new_format_generates_only_that_format(run: Any) -> None:
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt"])
 def test_a_missing_or_corrupt_sidecar_regenerates(run: Any, damage: str) -> None:
-    outdir = run()
+    outdir = run.seed()
     before = _stamps(outdir, V3, KIT)
     sidecar = outdir / f"{V3}.inputs.json"
     if damage == "missing":
@@ -349,11 +444,14 @@ def test_a_missing_or_corrupt_sidecar_regenerates(run: Any, damage: str) -> None
 
 def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     tmp_path: Path,
+    _base_reuse_workspace: tuple[Path, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Issue 853: a rerun that reuses hg38 vendor kits still reports how the
     liftover placed the sites, including the ambiguous one it left out."""
+    base, seq = _base_reuse_workspace
     library = tmp_path / "reference"
-    _, seq = _library(library)
+    shutil.copytree(base / "reference", library)
     identity = "chain 1 chr1 5000 + 0 5000 chr1 5000 + 0 5000 1\n5000\n\n"
     (library / "hg19ToHg38.over.chain.gz").write_bytes(gzip.compress(identity.encode()))
     # rs103 (chr1:3000) gets a second hg19 placement.
@@ -369,7 +467,10 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
         library / "genomes" / "hs38.fa", {"chr1": seq}, assembly="GRCh38"
     )
     target = build_genome_wide_target(str(library), "hg38", [str(library)])
-    bam = _sample_bam(tmp_path, seq)
+    bam_path = tmp_path / "sample.bam"
+    shutil.copy2(base / "sample.bam", bam_path)
+    shutil.copy2(base / "sample.bam.bai", tmp_path / "sample.bam.bai")
+    bam = str(bam_path)
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
@@ -379,11 +480,23 @@ def test_issue_853_reused_hg38_outputs_keep_the_liftover_counts(
     outdir = tmp_path / "out"
     manifests = []
     for _ in range(2):
-        subprocess.run(
-            [sys.executable, "-m", "wgsextract_cli.main", "--config", str(config)]
-            + ["microarray", "--formats", "23andme_v3", "--input", bam]
-            + ["--ref", str(fasta), "--outdir", str(outdir), "--ref-vcf-tab", target],
-            check=True,
+        _run_in_process_cli(
+            [
+                "--config",
+                str(config),
+                "microarray",
+                "--formats",
+                "23andme_v3",
+                "--input",
+                bam,
+                "--ref",
+                str(fasta),
+                "--outdir",
+                str(outdir),
+                "--ref-vcf-tab",
+                target,
+            ],
+            monkeypatch,
         )
         manifests.append(
             json.loads(

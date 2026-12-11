@@ -63,7 +63,11 @@ from wgsextract_cli.core.ref_library.annotation_resolver import (
     annotation_path_spellings,
     resolve_annotation_track,
 )
-from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
+from wgsextract_cli.core.ref_library.assets import (
+    DISCLOSURE_PROBE,
+    ReferenceProbe,
+    ReferenceProbeLimit,
+)
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_key,
     indexed_download_files,
@@ -117,9 +121,6 @@ INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
 _INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
 
 _ANNOTATION_PROBE = ReferenceProbe()
-# Retry entry-limited searches with a complete listing (islice takes one more
-# than the bound), while still bounding metadata reads.
-DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
 
 CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")
@@ -457,8 +458,60 @@ def _recorded_verification_paths(path: Path) -> Iterator[Path]:
         yield path
 
 
+# Distinct aliases can multiply the scan even without a directory cycle.
+_BOOTSTRAP_FALLBACK_ENTRY_LIMIT = 20_000
+
+
+def _bootstrap_manifest_asset_candidates(root: Path) -> Iterator[Path]:
+    if not _metadata_directory(root):
+        return
+    with without_dataless_materialization():
+        try:
+            resolved_root = root.resolve()
+        except (OSError, RuntimeError):
+            return
+        pending: list[tuple[Path, frozenset[Path]]] = [(root, frozenset())]
+        remaining = _BOOTSTRAP_FALLBACK_ENTRY_LIMIT
+        while pending and remaining:
+            base, ancestors = pending.pop()
+            if not _metadata_directory(base):
+                continue
+            try:
+                resolved = base.resolve()
+                if resolved in ancestors:
+                    continue
+                # Approval uses the recorded spelling, so only prune cycles
+                # on this branch, not other aliases of the same directory.
+                trail = ancestors | {resolved}
+                with os.scandir(base) as entries:
+                    for entry in entries:
+                        if not remaining:
+                            return
+                        remaining -= 1
+                        path = base / entry.name
+                        if not read_scope.may_follow(path):
+                            continue
+                        try:
+                            is_directory = entry.is_dir()
+                        except OSError:
+                            continue
+                        if is_directory:
+                            pending.append((path, trail))
+                        else:
+                            yield path
+                            # Verification accepts either spelling of the root.
+                            if resolved_root != root:
+                                alternate = resolved_root / path.relative_to(root)
+                                if read_scope.may_follow(alternate):
+                                    yield alternate
+            except (OSError, RuntimeError):
+                continue  # A directory may become unavailable or unresolvable.
+
+
 def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.commands.ref.managed_resources import (
+        bootstrap_manifest_path,
+        bootstrap_manifest_records,
         bootstrap_raw_verification_chains,
     )
     from wgsextract_cli.core.microarray import targets
@@ -467,8 +520,12 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         PLOIDY_FILENAMES,
     )
 
-    for name in (*LEGACY_BOOTSTRAP_SENTINELS, *PLOIDY_FILENAMES):
+    for name in LEGACY_BOOTSTRAP_SENTINELS:
         yield from _recorded_verification_paths(root / name)
+    for name in PLOIDY_FILENAMES:
+        path = root / name
+        yield path
+        yield manifest_path(path)
     for chain, _ in bootstrap_raw_verification_chains():
         path = root / chain.name
         if _candidate(path):
@@ -479,6 +536,21 @@ def _bootstrap_verification_paths(root: Path) -> Iterator[Path]:
         yield path
         yield manifest_path(path)
 
+    try:
+        manifest = bootstrap_manifest_path(root)
+        if manifest is None:
+            return
+        yield manifest
+        for path, record in bootstrap_manifest_records(root, manifest):
+            if isinstance(record.get("fingerprint"), str):
+                yield path
+    except OnlineOnlyError:
+        # An unreadable manifest can list files from anywhere under the
+        # library. Disclose individual candidates using metadata only.
+        yield from _bootstrap_manifest_asset_candidates(root)
+    except (WGSExtractError, OSError, ValueError):
+        return  # Verification reports malformed or out-of-scope records.
+
 
 def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     from wgsextract_cli.core import ybrowse
@@ -486,25 +558,30 @@ def _ybrowse_verification_paths(root: Path) -> Iterator[Path]:
     pointer = root / "current.json"
     if not _candidate(pointer):
         return
+    yield pointer
     directories: Iterator[Path]
     try:
-        with online_only.reference_read(pointer):
-            version = ybrowse.current_version(root)
+        version = ybrowse.current_version(root, guard_reads=True)
     except OnlineOnlyError:
         # The pointer is unknown. Disclose candidate snapshots without opening it.
         directories = (
             entry
             for entry in _directory_entries(root)
             if re.fullmatch(r"[a-f0-9]{64}", entry.name)
+            and read_scope.may_follow(entry)
+            and entry.is_dir()
         )
     else:
         directories = iter((root / version,)) if version else iter(())
     for directory in directories:
-        yield from (directory / name for name in ybrowse.RESOURCE_FILES)
+        yield from (
+            path for path in ybrowse.resource_paths(directory) if path != directory
+        )
 
 
 def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.commands.ref.managed_resources import (
+        BUILDS,
         annotation_verification_files,
     )
     from wgsextract_cli.commands.ref.status import resolve_status_library
@@ -518,13 +595,23 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
         params.resource_build,
         params.resource_release,
     )
-    if not kind or (release is not None and kind != "gnomad"):
+    if (not kind and params.inventory_only) or (
+        kind and release is not None and kind != "gnomad"
+    ):
         return
     library = resolve_status_library(params.ref)
-    if kind == "gene-map":
+    if not kind:
+        for assembly in BUILDS:
+            if database := dbsnp.find_dbsnp_sqlite(library, assembly):
+                yield "ref", database
+            yield "ref", Path(library, "ybrowse", assembly, "current.json")
+    elif kind == "gene-map":
         if path := gene_map_path(library, build):
-            yield from (("ref", item) for item in _recorded_verification_paths(path))
+            yield "ref", path
+            yield "ref", manifest_path(path)
     elif kind == "dbsnp":
+        if database := dbsnp.find_dbsnp_sqlite(library, build):
+            yield "ref", database
         if path := dbsnp.find_dbsnp_vcf(library, build):
             yield from _indexed_verification_paths("ref", path)
     elif kind == "microarray-targets":
@@ -536,6 +623,8 @@ def _status_checksum_paths(params: RefStatusParams) -> Iterator[tuple[str, Path]
             ("ref", path) for path in _bootstrap_verification_paths(Path(library))
         )
     elif kind == "ybrowse":
+        if build == "hg19":  # Provenance reads only the source snapshot pointer.
+            yield "ref", Path(library, "ybrowse", "hg38", "current.json")
         paths = _ybrowse_verification_paths(Path(library, "ybrowse", build))
         yield from (("ref", path) for path in paths)
     elif kind == "aadr":

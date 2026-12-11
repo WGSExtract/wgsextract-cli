@@ -7,7 +7,12 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import execution_context, read_scope, sample_workspace
+from wgsextract_cli.core import (
+    execution_context,
+    online_only,
+    read_scope,
+    sample_workspace,
+)
 from wgsextract_cli.core.alignment.metadata import (
     get_bam_header,
     get_vcf_build,
@@ -36,6 +41,7 @@ from wgsextract_cli.core.ref_library.assets import (
     find_reference_target_tab,
     is_fasta_path,
     library_of_genomes_dir,
+    online_only_fasta_candidates,
     read_fai_lengths,
     reference_dict_path,
     reference_directory_entries,
@@ -400,12 +406,7 @@ class ReferenceLibrary:
     # --- FASTA resolution -------------------------------------------------
 
     def verify_fasta(self) -> None:
-        """Check a resolved managed FASTA before analysis, not during preflight.
-        A server job skips verification when the FASTA or its download manifest
-        is online-only and undisclosed by admission: reading either would
-        download it. Nothing records the FASTA as checked, so a tool that then
-        reads an online-only FASTA must still refuse it
-        (``refuse_unapproved_online_only_reference``)."""
+        """Check a resolved managed FASTA before analysis, not during preflight."""
         if self.fasta:
             verify_reference_fasta(Path(self.fasta))
 
@@ -485,9 +486,15 @@ class ReferenceLibrary:
             if fact.confidence == "high":
                 self._confirmed_input_build = build
         elif header_target:
-            build, method, confidence = self._build_from_header(
-                header_target, is_vcf, header, probe=self._probe is not None
-            )
+            # With no sample input, the header probe opens the explicit reference.
+            with (
+                online_only.reference_read(header_target)
+                if sample is None and header is None
+                else nullcontext()
+            ):
+                build, method, confidence = self._build_from_header(
+                    header_target, is_vcf, header, probe=self._probe is not None
+                )
             if confidence == "high":
                 self._confirmed_input_build = build
             if self._probe is not None and is_vcf and not build:
@@ -791,13 +798,17 @@ class ReferenceLibrary:
 
 
 def verify_reference_fasta(fasta: Path) -> None:
-    """Verify a managed FASTA offline without recalling undisclosed files."""
+    """Verify a managed FASTA without recalling unapproved files."""
     from .download_manifest import manifest_path, verify_if_recorded
 
-    if execution_context.current().server_job and (
-        execution_context.is_unapproved_online_only(fasta)
-        or execution_context.is_unapproved_online_only(manifest_path(fasta))
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads(online_only_fasta_candidates(fasta))
+    elif context.server_job and any(
+        map(execution_context.is_unapproved_online_only, (fasta, manifest_path(fasta)))
     ):
+        # Admission can leave a library FASTA undisclosed. This check is only
+        # verification; a tool that needs it still has its own read guard.
         return
     verify_if_recorded(fasta)
 
