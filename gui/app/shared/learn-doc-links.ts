@@ -1,8 +1,10 @@
-// Exact public destinations used by Next Learn, About and installation help.
+// Exact public destinations opened by Next on request.
 export const PROJECT_REPOSITORY_URL = "https://github.com/WGSExtract/wgsextract-cli";
+export const HIRISPLEX_CALCULATOR_URL = "https://hirisplex.erasmusmc.nl/";
 
 const allowed = new Set([
     PROJECT_REPOSITORY_URL,
+    HIRISPLEX_CALCULATOR_URL,
     "https://github.com/marbl/CHM13",
     "https://gnomad.broadinstitute.org/",
     "https://h600.org/wiki/Dante+Labs",
