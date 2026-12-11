@@ -20,11 +20,11 @@ from wgsextract_cli.api._params import (
     UNSET,
     ParamField,
     Params,
-    json_schema,
     param_fields,
     with_config_defaults,
 )
 from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
+from wgsextract_cli.api._schema import json_schema
 from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.commands._certification import (
     Certification,

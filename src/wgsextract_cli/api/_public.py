@@ -38,7 +38,6 @@ from ._exports.support import *  # noqa: F403
 from ._exports.vcf import *  # noqa: F403
 from ._exports.vep import *  # noqa: F403
 from ._params import Params as Params
-from ._params import json_schema as json_schema
 from ._runtime import Cancelled as Cancelled
 from ._runtime import CancelToken as CancelToken
 from ._runtime import CommandFailed as CommandFailed
@@ -46,6 +45,7 @@ from ._runtime import ProgressCallback as ProgressCallback
 from ._runtime import ProgressEvent as ProgressEvent
 from ._runtime import scoped_config as scoped_config
 from ._runtime import use_config as use_config
+from ._schema import json_schema as json_schema
 
 Result = _CommandResult
 

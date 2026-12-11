@@ -16,7 +16,7 @@ from tests.server_path_cases import _EVERY_PATH as _EVERY_PATH
 from tests.server_path_cases import _IN, _RecordingFlavour
 from tests.server_path_cases import _base_request as _base_request
 from tests.server_path_cases import _path_value as _path_value
-from wgsextract_cli.api._params import json_schema as json_schema
+from wgsextract_cli.api._schema import json_schema as json_schema
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.utils import UsageError as UsageError

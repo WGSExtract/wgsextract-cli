@@ -756,3 +756,20 @@ def granite_qc(
     return execute(
         params, run_granite_qc, progress=progress, cancel=cancel, check=check
     )
+
+
+# Public helper functions keep their historical API module identity without
+# making their spec modules depend on this execution facade.
+for _helper in (
+    reference_evidence_param,
+    _vcf_input_param,
+    _resource_param,
+    _min_score_param,
+    _comma_items,
+    _deepvariant_items,
+    _region_param,
+    call_types,
+    _call_types_arg,
+):
+    _helper.__module__ = __name__
+del _helper

@@ -342,7 +342,7 @@ def _run_command(
     ):
         # Unset, outputs go to WGSEv6/ beside the lab's primary input, never in
         # its folder (core/output_location.py).
-        from wgsextract_cli.api._cli import command_params
+        from wgsextract_cli.api._arguments import command_params
         from wgsextract_cli.api._params import (
             output_directory_default,
             param_fields,
