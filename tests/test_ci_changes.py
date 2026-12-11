@@ -90,6 +90,13 @@ def empty_routing_checkout(tmp_path: Path) -> Path:
         (["scripts/installlab/lab.py"], {"cli"}),
         ([".github/actions/download-cache/action.yml"], {"docs"}),
         ([".pre-commit-config.yaml"], {"docs"}),
+        (
+            [
+                "scripts/ci_bugfix_browser_names.mjs",
+                "scripts/ci_bugfix_node_reporter.mjs",
+            ],
+            {"docs"},
+        ),
         (["install.sh"], {"cli"}),
         (["uninstall.sh"], {"cli"}),
         (["uninstall_windows.bat"], {"cli"}),
