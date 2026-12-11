@@ -450,7 +450,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "convert",
       group: "make",
-      kinds: alignments,
+      kinds: [...alignments, "FASTQ"],
       page: "convert",
       parts: [{ tool: "convert-format" }],
       top: 4,

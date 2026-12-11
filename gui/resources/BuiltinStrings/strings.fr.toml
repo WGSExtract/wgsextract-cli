@@ -5107,7 +5107,7 @@
 "next.ui.guided.convert.sort-or-index-without-converting" = "Tri ou index sans conversion"  # i18n-source-hash:7039246e
 "next.ui.guided.convert.source-file" = "Fichier source"  # i18n-source-hash:f0504d68
 "next.ui.guided.convert.the-original" = "L'original"  # i18n-source-hash:af3027a0
-"next.ui.guided.convert.there-s-no-ready-bam-or" = "Il n'y a pas de BAM prêt ou CRAM assigné à cette personne."  # i18n-source-hash:02ddc2c6
+"next.ui.guided.convert.there-s-no-ready-bam-or" = "Aucun fichier BAM, CRAM ou FASTQ prêt à l’emploi n’est attribué à cette personne."  # i18n-source-hash:cdb04ad9
 "next.ui.guided.convert.threads" = "Fils"  # i18n-source-hash:bb12e8aa
 "next.ui.guided.convert.unaligned-bam-keeps-read-groups-but" = "Un BAM non aligné conserve les groupes de lectures mais supprime les alignements. La conversion ne change pas la version du génome de référence. Pour changer de version, réalignez les lectures."  # i18n-source-hash:ced9e5d5
 "next.ui.guided.convert.use-the-server-s-reference" = "Utiliser la référence par défaut"  # i18n-source-hash:d49a1e72
