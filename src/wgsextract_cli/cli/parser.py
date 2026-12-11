@@ -212,7 +212,38 @@ class WgsArgumentParser(argparse.ArgumentParser):
                 raise
             raise argparse.ArgumentError(action, f"{error.message}. {hint}") from None
 
+    def _deferred_ambiguous_option(self, arg_string: str) -> Any:
+        """Defer an ambiguous prefix match until this parser consumes it.
+
+        Python 3.10 and 3.11 call ``self.error`` inside ``_parse_optional``
+        while scanning tokens ahead of a subcommand, rejecting subcommand
+        options like ``example-genome download --all`` against parent
+        ``--allow-*`` globals. Returning an action that raises only if
+        consumed gives the same behaviour on Python 3.10 through 3.13+.
+        """
+        if (
+            not arg_string
+            or arg_string[0] not in self.prefix_chars
+            or len(arg_string) == 1
+            or arg_string in self._option_string_actions
+        ):
+            return None
+        option_prefix, sep, _ = arg_string.partition("=")
+        if sep and option_prefix in self._option_string_actions:
+            return None
+        option_tuples = self._get_option_tuples(arg_string)
+        if len(option_tuples) <= 1:
+            return None
+        action = _AmbiguousOptionAction(arg_string, [item[1] for item in option_tuples])
+        if sys.version_info >= (3, 12):
+            return [(action, arg_string, None, None)]
+        if sys.version_info >= (3, 11):
+            return action, arg_string, None, None
+        return action, arg_string, None
+
     def _parse_optional(self, arg_string):  # type: ignore[no-untyped-def]
+        if (deferred := self._deferred_ambiguous_option(arg_string)) is not None:
+            return deferred
         # A command without subcommands knows every option it accepts, so an
         # unknown one is an error now, with a suggestion, rather than an
         # "unrecognized arguments" error (or a misread value) later.
@@ -234,6 +265,8 @@ class WgsArgumentParser(argparse.ArgumentParser):
         for token in self._parsing_args:
             if token in (value, "--"):
                 break
+            if self._deferred_ambiguous_option(token) is not None:
+                continue
             if _is_unknown_option(argparse.ArgumentParser._parse_optional(self, token)):
                 return token
         return None
@@ -258,6 +291,24 @@ def _is_unknown_option(parsed: Any) -> bool:
         return False
     first = parsed[0] if isinstance(parsed, list) else parsed
     return first[0] is None
+
+
+class _AmbiguousOptionAction(argparse.Action):
+    """Raise argparse's ambiguous-option error only when consumed."""
+
+    def __init__(self, option_string: str, matches: list[str]) -> None:
+        super().__init__(
+            option_strings=[option_string], dest=argparse.SUPPRESS, nargs=0
+        )
+        self._matches = matches
+
+    def __call__(  # type: ignore[no-untyped-def]
+        self, parser, namespace, values, option_string=None
+    ) -> None:
+        message = (
+            f"ambiguous option: {option_string} could match {', '.join(self._matches)}"
+        )
+        raise argparse.ArgumentError(None, message)
 
 
 class _HelpAllAction(argparse._HelpAction):

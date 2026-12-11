@@ -550,3 +550,110 @@ def test_2195_server_allow_removals_setting_defaults_false_and_validates_bool(ca
 
     with pytest.raises(WGSExtractError, match="server.allow_removals"):
         _config('[server]\nallow_removals = "yes"\n')
+
+
+@pytest.mark.parametrize("lazy", [False, True])
+def test_2617_subcommand_all_and_allow_options_parse_with_global_allow_flags(lazy):
+    built = parser.build_parser(lazy=lazy)
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert {"config_path", "tag", "all", "method", "force"} <= explicit
+
+    help_args, help_explicit = parser.parse_args(*built, ["help", "--all"])
+    assert help_args._command == "help"
+    assert help_args.all_commands is True
+    assert "all_commands" in help_explicit
+
+    serve_args, _ = parser.parse_args(*built, ["serve", "--allow", "/tmp"])
+    assert serve_args._command == "serve"
+    assert serve_args.allow == ["/tmp"]
+
+    serve_eq_args, _ = parser.parse_args(*built, ["serve", "--allow=/tmp"])
+    assert serve_eq_args._command == "serve"
+    assert serve_eq_args.allow == ["/tmp"]
+
+
+def test_2617_subcommand_option_defers_ambiguity_against_eager_base_parser(
+    monkeypatch,
+):
+    """Python 3.10–3.11 ArgumentParser._parse_optional errors eagerly on any
+    ambiguous prefix match before a subparser can claim the token."""
+    base_parse_optional = argparse.ArgumentParser._parse_optional
+
+    def eager_py311_parse_optional(self, arg_string):
+        result = base_parse_optional(self, arg_string)
+        if isinstance(result, list) and len(result) > 1:
+            matches = ", ".join(item[1] for item in result)
+            self.error(f"ambiguous option: {arg_string} could match {matches}")
+        return result
+
+    monkeypatch.setattr(
+        argparse.ArgumentParser, "_parse_optional", eager_py311_parse_optional
+    )
+
+    built = parser.build_parser(lazy=False)
+    args, explicit = parser.parse_args(
+        *built,
+        [
+            "--config",
+            "settings.toml",
+            "example-genome",
+            "download",
+            "--tag",
+            "smallest",
+            "--all",
+            "--method",
+            "auto",
+            "--force",
+        ],
+    )
+    assert args._command == "example-genome download"
+    assert args.all is True
+    assert "all" in explicit
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_prog", "expected_option"),
+    [
+        (["--all", "help"], "wgsextract", "--all"),
+        (
+            ["example-genome", "--all", "download"],
+            "wgsextract example-genome",
+            "--all",
+        ),
+        (["--allow=/tmp", "serve"], "wgsextract", "--allow=/tmp"),
+        (["info", "--all"], "wgsextract info", "--all"),
+        (
+            ["example-genome", "download", "--allow"],
+            "wgsextract example-genome download",
+            "--allow",
+        ),
+    ],
+)
+def test_2617_genuinely_ambiguous_options_still_fail(
+    argv, expected_prog, expected_option, capsys
+):
+    with pytest.raises(SystemExit) as exit_info:
+        _parse(argv)
+
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert (
+        f"{expected_prog}: error: ambiguous option: {expected_option} could match "
+        "--allow-large-download, --allow-online-only"
+    ) in err
