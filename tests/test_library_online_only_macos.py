@@ -32,11 +32,7 @@ from wgsextract_cli.core.mygenomes.catalog import create_entry
 from wgsextract_cli.core.mygenomes.facts import file_facts_from_stream
 from wgsextract_cli.core.mygenomes.plan import add_files, catalog_file
 from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
-from wgsextract_cli.core.online_only import (
-    indexed_fasta_read,
-    local_reads_only,
-    reference_read,
-)
+from wgsextract_cli.core.online_only import local_reads_only, reference_read
 from wgsextract_cli.core.pinned_folder import PinnedFolder
 from wgsextract_cli.core.raw.reader import DiploidFastaReader
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -510,6 +506,9 @@ def test_indexed_fasta_read_materializes_only_approved_indexes(
     suffix: str,
     approved: bool,
 ) -> None:
+    # Keep the older implementation collectable for the red-green replay.
+    from wgsextract_cli.core.online_only import indexed_fasta_read
+
     fasta = tmp_path / "reference.fa.gz"
     fasta.write_bytes(b"reference")
     index = Path(f"{fasta}{suffix}")
