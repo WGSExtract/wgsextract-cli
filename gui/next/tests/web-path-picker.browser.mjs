@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
-import { fileURLToPath } from "node:url";
+import test, { before } from "node:test";
+import { pathToFileURL } from "node:url";
 import { launchBrowser } from "./browser.mjs";
+import { buildProductionPicker } from "./production-picker-build.mjs";
 
-const app = fileURLToPath(new URL("../../app/", import.meta.url));
-// Build the production bridge before importing it or the workspace fixture.
-for (const script of ["build", "build:next"]) {
-  const args = ["--prefix", app, "run", script];
-  if (process.platform === "win32") execFileSync("cmd.exe", ["/d", "/s", "/c", "npm", ...args]);
-  else execFileSync("npm", args);
-}
-const { createRequestHandler } = await import("../../app/dist/web/src/server/routes.js");
-const { loadLocalizedBundle } = await import("../../app/dist/web/src/server/bundle-loader.js");
-const { takeNativePickerEndpoint } = await import("../../app/dist/web/src/server/path-picker.js");
-const { appSettingsPath } = await import("../../app/dist/web/src/server/workspace-location.js");
-const { isolateWorkspaceEnvironment } = await import("../../app/tests/workspace-fixture.mjs");
+let production;
+before(async (t) => {
+  production = await buildProductionPicker(t);
+});
 
 async function listen(t, handler) {
   const server = createServer(handler);
@@ -46,6 +38,15 @@ const jobId = "saved-qc";
 const fullLog = "Complete job log\nSecond line\n";
 
 async function pickerPage(t) {
+  const { appRoot, repoRoot, webRoot, distRoot } = production;
+  const serverModule = (file) => import(pathToFileURL(path.join(distRoot, "web/src/server", file)).href);
+  const { createRequestHandler } = await serverModule("routes.js");
+  const { loadLocalizedBundle } = await serverModule("bundle-loader.js");
+  const { takeNativePickerEndpoint } = await serverModule("path-picker.js");
+  const { appSettingsPath } = await serverModule("workspace-location.js");
+  const { isolateWorkspaceEnvironment } = await import(
+    pathToFileURL(path.join(appRoot, "tests/workspace-fixture.mjs")).href
+  );
   const temp = await mkdtemp(path.join(tmpdir(), "wgse-browser-picker-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   isolateWorkspaceEnvironment(t, temp);
@@ -114,7 +115,6 @@ async function pickerPage(t) {
     }
     return send({}, 404);
   });
-  const repoRoot = path.dirname(app);
   const load = (locale) => loadLocalizedBundle(locale, repoRoot, bundleRoot, bundleRoot);
   const loaded = await load("en");
   const address = { url: `${cli}/v1`, token: "mock-cli-token" };
@@ -125,8 +125,8 @@ async function pickerPage(t) {
     repoRoot,
     bundleRoot,
     maxBodyBytes: 1_048_576,
-    distRoot: path.join(app, "dist"),
-    webRoot: path.join(app, "web"),
+    distRoot,
+    webRoot,
     jobServer: { address: async () => address, activeAddress: () => address },
     nativePicker: takeNativePickerEndpoint(apiToken, {}),
     macPickerAvailable: false,
