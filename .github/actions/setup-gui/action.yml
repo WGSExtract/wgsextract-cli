@@ -8,8 +8,7 @@ inputs:
   npm-install:
     description: >-
       Install the locked GUI npm dependencies: "ci", "ci-ignore-scripts" (lint and
-      tests, no install scripts), "node-only" (Node and npm cache, no npm ci),
-      or "none" (skip Node and npm setup).
+      tests, no install scripts) or "none" (skip Node and npm setup).
     required: false
     default: ci
   rust:
@@ -98,12 +97,11 @@ runs:
         case "$MODE" in
           ci) npm ci ;;
           ci-ignore-scripts) npm ci --ignore-scripts ;;
-          node-only) ;;
-          *) echo "::error::Invalid npm-install mode '$MODE'."; exit 1 ;;
+          *) echo "::error::npm-install must be ci, ci-ignore-scripts or none, not '$MODE'."; exit 1 ;;
         esac
 
     - name: Install the new UI's npm dependencies
-      if: inputs.npm-install == 'ci' || inputs.npm-install == 'ci-ignore-scripts'
+      if: inputs.npm-install != 'none'
       shell: bash
       working-directory: gui/next
       run: npm ci --ignore-scripts

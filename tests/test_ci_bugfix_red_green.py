@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import ci_bugfix_gui
 from scripts.ci_bugfix_red_green import (
     main as bugfix_main,
 )
@@ -249,261 +248,9 @@ def test_2290_plan_changed_tests_maps_deleted_lines_to_surviving_targets(
     assert targets == [path + suffix for suffix in expected_suffixes]
 
 
-def test_2607_preflight_selects_only_changed_new_ui_test_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, _ = _make_fixture_repo(tmp_path)
-    # Sandbox paths, not inputs in the checkout used by test selection.
-    gui = "/".join(("gui", "next"))
-    tests = f"{gui}/tests/"
-    _write_files(repo, {tests + "removed.test.ts": "", tests + "unchanged.test.ts": ""})
-    parent = _commit(repo, "existing GUI tests")
-    _write_files(
-        repo,
-        {
-            tests + "added.test.mjs": "// new JavaScript test\n",
-            tests + "added.test.ts": "// new unit test\n",
-            tests + "new.browser.mjs": "// new browser test\n",
-            tests + "removed.test.ts": None,
-            tests + "browser.mjs": "// fixture helper\n",
-            tests + "nested/unregistered.test.ts": "// no matching runner\n",
-            f"{gui}/src/demo.test.ts": "// outside the test directory\n",
-        },
-    )
-    head = _commit(repo, "change New UI tests")
-
-    _, targets, failure = plan_changed_tests(repo, parent, head, repo, [2592])
-    assert failure is None
-    assert targets == [
-        tests + "added.test.mjs",
-        tests + "added.test.ts",
-        tests + "new.browser.mjs",
-    ]
-
-    output = tmp_path / "outputs"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    assert (
-        bugfix_main(
-            [
-                "preflight",
-                "--repo",
-                str(repo),
-                "--base",
-                parent,
-                "--head",
-                head,
-                "--bug-issues",
-                "[2592]",
-            ]
-        )
-        == 0
-    )
-    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
-        "python": "false",
-        "gui": "true",
-        "browser": "true",
-    }
-
-
-@pytest.fixture(scope="module")
-def typescript_entry() -> str:
-    if (
-        not shutil.which("node")
-        or int(
-            subprocess.check_output(["node", "--version"], text=True).split(".")[0][1:]
-        )
-        < 22
-    ):
-        pytest.skip("requires Node 22+ for native TypeScript tests")
-    entry = ROOT / ci_bugfix_gui.GUI_ROOT / "node_modules/typescript/lib/typescript.js"
-    if not entry.is_file():
-        pytest.skip("requires npm ci in gui/next for the TypeScript parser")
-    return f"module.exports = require({json.dumps(str(entry))});\n"
-
-
-@pytest.mark.parametrize(
-    ("suffix", "test_change", "want"),
-    [
-        pytest.param(
-            ".test.ts",
-            'test("regression", () => assert.equal(value, 1));',
-            "red-green",
-            id="added-typescript",
-        ),
-        pytest.param(
-            ".test.mjs",
-            'test("context", () => assert.equal(value, 1, "edited"));',
-            "red-green",
-            id="edited-javascript",
-        ),
-        pytest.param(
-            ".test.ts",
-            'test("regression", async () => await import(`../src/${value}.ts`));',
-            "red-green-collection",
-            id="runtime-import",
-        ),
-        pytest.param(
-            ".test.ts",
-            'test("regression", () => assert.ok(value >= 0));',
-            "green-green",
-            id="green-on-parent",
-        ),
-        pytest.param(
-            ".test.ts",
-            'test.skip("context", () => assert.equal(value, 1));',
-            "no-head-passes",
-            id="unchanged-red-next-to-skipped",
-        ),
-        pytest.param(
-            ".browser.mjs",
-            'const name = "dynamic regression"; test(name, () => assert.equal(value, 1));',
-            "no-head-passes",
-            id="unresolved-browser-filter",
-        ),
-    ],
-)
-def test_2607_fixture_repo_replays_only_edited_or_added_node_cases(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    typescript_entry: str,
-    suffix: str,
-    test_change: str,
-    want: str,
-) -> None:
-    repo, _ = _make_fixture_repo(tmp_path)
-    gui = "/".join(("gui", "next"))
-    source = f"{gui}/src/value.ts"
-    test = f"{gui}/tests/value{suffix}"
-    imports = (
-        'import { test } from "node:test";\n'
-        'import assert from "node:assert/strict";\n'
-        'import { value } from "../src/value.ts";\n'
-    )
-    context = 'test("context", () => assert.equal(value, 1));\n'
-    _write_files(
-        repo,
-        {
-            source: "export const value = 0;\n",
-            f"{gui}/src/1.ts": "export {};\n",
-            f"{gui}/package.json": '{"type":"module"}',
-            f"{gui}/tests/use-catalogues.mjs": "",
-            f"{gui}/tests/unchanged.test.ts": "throw Error('must not run');\n",
-            test: imports + context,
-            ".gitignore": "node_modules/\n",
-        },
-    )
-    parent = _commit(repo, "GUI code with bug and existing test")
-    if want == "red-green" and suffix == ".test.mjs":
-        context = ""
-    _write_files(
-        repo,
-        {
-            source: "export const value = 1;\n",
-            test: imports + context + test_change + "\n",
-        },
-    )
-    head = _commit(repo, "fix GUI and change a test case")
-
-    def seed_parser(tree: Path, _targets: list[str]) -> None:
-        _write_files(
-            tree, {f"{gui}/node_modules/typescript/index.js": typescript_entry}
-        )
-
-    # Use the actual parser and Node reporter without installing GUI packages in mini repos.
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", seed_parser)
-    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
-    assert verdict.targets == (test,)
-    assert verdict.classification == want
-    if want == "red-green":
-        name = "regression" if suffix == ".test.ts" else "context"
-        line = 5 if suffix == ".test.ts" else 4
-        assert verdict.red_tests == (f"tests/value{suffix}.{line}:1::{name}",)
-    else:
-        assert not verdict.passed
-    assert _worktree_count(repo) == 1
-
-
-def _locked_local_node_dependency(root: str, name: str, script: str) -> dict[str, str]:
-    dep = {"name": name, "version": "0.0.0"}
-    project = {"name": "fixture", "dependencies": {name: "file:./local"}}
-    lock = {
-        "name": "fixture",
-        "lockfileVersion": 3,
-        "packages": {
-            "": project,
-            "local": dep,
-            f"node_modules/{name}": {"resolved": "local", "link": True},
-        },
-    }
-    return {
-        f"{root}/package.json": json.dumps(project),
-        f"{root}/package-lock.json": json.dumps(lock),
-        f"{root}/local/package.json": json.dumps(dep),
-        f"{root}/local/index.js": script,
-    }
-
-
-def test_2607_browser_replay_installs_each_trees_locked_app_dependencies(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    typescript_entry: str,
-) -> None:
-    if not shutil.which("npm"):
-        pytest.skip("requires npm for locked dependency installation")
-    repo, _ = _make_fixture_repo(tmp_path)
-    app = "/".join(("gui", "app"))
-    picker = ci_bugfix_gui.PRODUCTION_PICKER
-    _write_files(
-        repo,
-        {
-            ".gitignore": "node_modules/\n",
-            **_locked_local_node_dependency(
-                str(ci_bugfix_gui.GUI_ROOT), "typescript", typescript_entry
-            ),
-            **_locked_local_node_dependency(app, "app-build", "module.exports = 0;\n"),
-        },
-    )
-    parent = _commit(repo, "lock local packages for the GUI and app")
-    _write_files(
-        repo,
-        {
-            f"{app}/local/index.js": "module.exports = 1;\n",
-            picker: (
-                'import { before, test } from "node:test";\n'
-                'import assert from "node:assert/strict";\n'
-                'import { createRequire } from "node:module";\n'
-                "let built;\n"
-                'before(() => { built = createRequire(new URL("../../app/package.json", import.meta.url))("app-build"); });\n'
-                'test("picker (production app)", () => assert.equal(built, 1));\n'
-            ),
-        },
-    )
-    head = _commit(repo, "fix the app and add a picker regression")
-    setup = ci_bugfix_gui._setup
-
-    def setup_without_chromium(command: list[str], cwd: Path, **kwargs: Any) -> str:
-        if command == ["node", "node_modules/playwright/cli.js", "install", "chromium"]:
-            return (
-                ""  # Test the real npm and replay paths without downloading Chromium.
-            )
-        return setup(command, cwd, **kwargs)
-
-    monkeypatch.setattr(ci_bugfix_gui, "_setup", setup_without_chromium)
-    verdict = verify_red_green(repo=repo, base=parent, head=head, bug_issues=[2592])
-    assert verdict.passed, verdict.summary
-    assert verdict.red_tests == (
-        "tests/web-path-picker.browser.mjs.6:1::picker (production app)",
-    )
-
-
 def test_2290_fixture_repo_detects_red_to_green_and_runs_only_changed_test(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def unexpected_setup(*_args: object) -> None:
-        pytest.fail("Python-only replay must not set up GUI tools")
-
-    monkeypatch.setattr("scripts.ci_bugfix_red_green.prepare_gui", unexpected_setup)
     repo, base = _make_fixture_repo(tmp_path)
     _write_files(
         repo,
@@ -1025,9 +772,7 @@ def test_2290_cli_verify_and_classify_outputs(
     assert bugfix_main(preflight) == 0
     preflight[preflight.index("--head") + 1] = base
     assert bugfix_main(preflight + ["--summary", str(summary)]) == 1
-    assert "no test under tests/ or gui/next/tests/ changed" in summary.read_text(
-        encoding="utf-8"
-    )
+    assert "no test under tests/ changed" in summary.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("initial_body", ["Part of #99", "Fixes #99"])
@@ -1128,19 +873,6 @@ def test_2290_pr_ci_requires_bugfix_red_green_read_only() -> None:
     assert "needs.changes.outputs.bugfix_red_green == 'true'" in replay["if"]
     assert all("continue-on-error" not in step for step in replay["steps"])
     assert all("GH_TOKEN" not in step.get("env", {}) for step in replay["steps"])
-    setup = {step.get("uses"): step for step in replay["steps"]}
-    assert (
-        setup["./.github/actions/setup-gui"]["if"]
-        == "steps.bugfix-targets.outputs.gui == 'true'"
-    )
-    assert (
-        setup["./.github/actions/setup-pixi"]["if"]
-        == "steps.bugfix-targets.outputs.python != 'false'"
-    )
-    chromium = next(
-        step for step in replay["steps"] if step.get("name") == "Restore Chromium"
-    )
-    assert chromium["if"] == "steps.bugfix-targets.outputs.browser == 'true'"
     for name in ("changes", "bugfix-red-green", "required"):
         root = next(
             step for step in jobs[name]["steps"] if step.get("id") == "bugfix-root"
