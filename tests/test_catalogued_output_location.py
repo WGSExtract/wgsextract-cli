@@ -6,7 +6,7 @@ import pytest
 
 from tests.htslib_helpers import run_wgsextract, write_build_vcf
 from tests.server_helpers import _serve
-from wgsextract_cli.api.vcf import VcfTableParams, table
+from wgsextract_cli.api.vcf import VcfExportParams, export
 from wgsextract_cli.core import users_workspace
 from wgsextract_cli.core.config import output_directory, scoped_config, settings
 from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
@@ -70,17 +70,17 @@ def test_cli_api_server_output_location_contract(
                     "--config",
                     str(config),
                     "vcf",
-                    "table",
+                    "export",
                     "--vcf-input",
                     str(vcf),
                     *flags,
                 )
             elif layer == "api":
-                assert table(VcfTableParams(**params)).status == "ok"
+                assert export(VcfExportParams(**params)).status == "ok"
             else:
                 with _serve(tmp_path, [lab, configured, requested, fallback]) as client:
                     status, check = client.request(
-                        "POST", "/estimate", {"op": "vcf/table", "params": params}
+                        "POST", "/estimate", {"op": "vcf/export", "params": params}
                     )
                     assert status == 200 and check["ready"], check
                     assert Path(check["params"]["outdir"]) == expected
@@ -88,7 +88,7 @@ def test_cli_api_server_output_location_contract(
                         issue["code"] == "output_fallback"
                         for issue in check["diagnostics"]
                     ) == (choice == "read-only")
-                    status, job = client.request("POST", "/ops/vcf/table", params)
+                    status, job = client.request("POST", "/ops/vcf/export", params)
                     assert status == 202, job
                     client.events(job["id"])
                     status, saved = client.request("GET", f"/jobs/{job['id']}?full=1")
@@ -129,7 +129,7 @@ def test_catalogued_output_falls_back_until_the_lab_folder_is_allowed(
     params = {"vcf_input": str(source)}
     with scoped_config(config):
         with _serve(tmp_path, [library, fallback], mygenomes_root=library) as client:
-            status, job = client.request("POST", "/ops/vcf/table", params)
+            status, job = client.request("POST", "/ops/vcf/export", params)
             assert status == 202, job
             client.events(job["id"])
             _, saved = client.request("GET", f"/jobs/{job['id']}?full=1")
@@ -140,7 +140,7 @@ def test_catalogued_output_falls_back_until_the_lab_folder_is_allowed(
                 "destination": str(fallback),
             }
             status, explicit = client.request(
-                "POST", "/ops/vcf/table", {**params, "outdir": str(lab / "WGSEv6")}
+                "POST", "/ops/vcf/export", {**params, "outdir": str(lab / "WGSEv6")}
             )
             assert status == 403 and explicit["error"]["code"] == "path_not_allowed"
             assert not (lab / "WGSEv6").exists()
@@ -152,7 +152,7 @@ def test_catalogued_output_falls_back_until_the_lab_folder_is_allowed(
         with _serve(
             tmp_path, [library, fallback, lab], mygenomes_root=library
         ) as client:
-            status, job = client.request("POST", "/ops/vcf/table", params)
+            status, job = client.request("POST", "/ops/vcf/export", params)
             assert status == 202, job
             client.events(job["id"])
             _, saved = client.request("GET", f"/jobs/{job['id']}?full=1")
