@@ -39,6 +39,13 @@ export function recipeDefaults(op: string, schema: InputSchema): Record<string, 
 
 export function inactiveFields(op: string, drafts: Record<string, Draft>) {
   if (op === "extract/y-mt-extract") return drafts.t2t !== false ? ["y_scope"] : [];
+  if (op === "qc/vcf") {
+    return [
+      ...(drafts.engine === "variantqc" ? [] : ["extra_vcf", "ref", "memory"]),
+      ...(drafts.engine === "granite" ? [] : ["samples", "trio_errors"]),
+      ...(drafts.engine === "granite" || drafts.engine === "variantqc" ? [] : ["pedigree"]),
+    ];
+  }
   if (op !== "extract/region") return [];
   const target = drafts.target;
   const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];

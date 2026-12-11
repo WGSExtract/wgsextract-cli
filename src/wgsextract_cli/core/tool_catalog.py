@@ -90,16 +90,16 @@ INSTALL_HINTS = {
     "PATH; set deepvariant_weights in config.toml (native/deepvariant/README.md).",
     "java17": "Install Java 17 with 'wgsextract deps install java17' (or "
     "install OpenJDK 17 yourself and put it on PATH or set java17_executable "
-    "in config.toml). Required by vcf variantqc (DISCVRSeq).",
+    "in config.toml). Required by DISCVRSeq VariantQC.",
     "discvrseq": "Install with 'wgsextract deps install discvrseq' (or download "
     "DISCVRSeq.jar from https://github.com/BimberLab/DISCVRSeq/releases into "
-    "jartools, set discvrseq_jar in config.toml, or pass vcf variantqc "
-    "--discvrseq-jar). Requires Java 17 (java17); optional, used by vcf variantqc.",
+    "jartools, set discvrseq_jar in config.toml, or pass qc vcf --engine variantqc "
+    "--discvrseq-jar). Requires Java 17 (java17); optional, used by qc vcf --engine variantqc.",
     "granite": "Install with 'wgsextract deps install granite' (or install "
     "granite-suite from https://github.com/dbmi-bgm/granite with "
     "'pip install granite-suite' and put granite on PATH, or set "
-    "granite_executable in config.toml / pass vcf granite-qc --granite-path). "
-    "Optional, used by vcf granite-qc.",
+    "granite_executable in config.toml / pass qc vcf --engine granite --granite-path). "
+    "Optional, used by qc vcf --engine granite.",
 }
 # What a tool still needs after its Pixi environment is installed.
 PIXI_SETUP_HINTS = {

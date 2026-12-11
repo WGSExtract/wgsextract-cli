@@ -29,9 +29,6 @@ from ..vcf import (
     VcfGatkParams as VcfGatkParams,
 )
 from ..vcf import (
-    VcfGraniteQcParams as VcfGraniteQcParams,
-)
-from ..vcf import (
     VcfGvcfToVcfParams as VcfGvcfToVcfParams,
 )
 from ..vcf import (
@@ -60,7 +57,4 @@ from ..vcf import (
 )
 from ..vcf import (
     VcfUnindexParams as VcfUnindexParams,
-)
-from ..vcf import (
-    VcfVariantQcParams as VcfVariantQcParams,
 )

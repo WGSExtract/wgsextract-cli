@@ -675,8 +675,6 @@ const pageOrder: Record<string, string[]> = {
     "contamination",
     "relatedness",
     "vcf-quality",
-    "variantqc",
-    "granite-qc",
     "compare-raw",
     "dfasta-compare",
     "reference-n-counts",

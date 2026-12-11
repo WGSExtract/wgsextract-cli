@@ -844,7 +844,22 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "next.data.run.extract-unmapped.lesson",
     "fastq"
   ),
-  "qc/vcf": recipe("next.data.run.qc-vcf.action", "next.data.run.qc-vcf.output", "next.data.run.qc-vcf.lesson"),
+  "qc/vcf": {
+    ...recipe("next.data.run.qc-vcf.action", "next.data.run.qc-vcf.output", "next.data.run.qc-vcf.lesson"),
+    rows: [
+      "engine",
+      "vcf_input",
+      field("pedigree", "next.data.recipe.pedigree-file", "next.data.recipe.qc-pedigree-help"),
+      field("ref", "next.data.recipe.matching-reference", "next.data.recipe.choose-a-local-reference-fasta-or"),
+      field("samples", "next.data.recipe.samples-to-check", "next.data.recipe.enter-comma-separated-sample-ids-or"),
+      field(
+        "trio_errors",
+        "next.data.recipe.count-trio-inheritance-errors",
+        "next.data.recipe.report-calls-inconsistent-with-the-recorded"
+      ),
+      field("outdir", "next.data.recipe.output-folder", "next.data.recipe.choose-where-to-save-the-new"),
+    ],
+  },
   "extract/ydna-bam": recipe(
     "next.data.run.extract-ydna-bam.action",
     "next.data.run.extract-ydna-bam.output",

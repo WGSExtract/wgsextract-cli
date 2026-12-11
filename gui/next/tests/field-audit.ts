@@ -16,7 +16,7 @@ export const sharedFieldMeanings: Readonly<Record<string, string>> = {
   detailed: "Report detailed file facts",
   download: "Allow downloads of missing public data",
   dry_run: "Plan without running",
-  engine: "VEP engine",
+  engine: "Tool that generates the report or annotation",
   entry: "My Genomes library entry",
   exons: "Exon model TSV",
   fast: "bwa-mem3 fast preset",
@@ -107,7 +107,7 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "vcf/filter",
       "annotate/gerp",
       "annotate/gnomad",
-      "vcf/granite-qc",
+      "qc/vcf",
       "vcf/gvcf-to-vcf",
       "vcf/index",
       "vcf/info",
@@ -122,7 +122,6 @@ export const caveatHelpDrops: Readonly<Record<string, string>> = {
       "consensus/apply",
       "vcf/trio",
       "vcf/unindex",
-      "vcf/variantqc",
     ].map((op) => [`${op}.input`, variantFilePrecedence])
   ),
   "ancestry/relate.require_pair":

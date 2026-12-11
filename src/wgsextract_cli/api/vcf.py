@@ -84,7 +84,6 @@ from .vcf_specs.files import HAPLOTYPES as HAPLOTYPES
 from .vcf_specs.files import VcfCompressParams as VcfCompressParams
 from .vcf_specs.files import VcfExportParams as VcfExportParams
 from .vcf_specs.files import VcfFilterParams as VcfFilterParams
-from .vcf_specs.files import VcfGraniteQcParams as VcfGraniteQcParams
 from .vcf_specs.files import VcfGvcfToVcfParams as VcfGvcfToVcfParams
 from .vcf_specs.files import VcfIndexParams as VcfIndexParams
 from .vcf_specs.files import VcfInfoParams as VcfInfoParams
@@ -93,7 +92,6 @@ from .vcf_specs.files import VcfRepairParams as VcfRepairParams
 from .vcf_specs.files import VcfSortParams as VcfSortParams
 from .vcf_specs.files import VcfTrioParams as VcfTrioParams
 from .vcf_specs.files import VcfUnindexParams as VcfUnindexParams
-from .vcf_specs.files import VcfVariantQcParams as VcfVariantQcParams
 from .vcf_specs.shared import _OVERRIDE_HELP as _OVERRIDE_HELP
 from .vcf_specs.shared import _AnnotatorParams as _AnnotatorParams
 from .vcf_specs.shared import _comma_items as _comma_items
@@ -182,7 +180,6 @@ __all__ = [
     "VcfIndelParams",
     "VcfRepairParams",
     "VcfSnpParams",
-    "VcfGraniteQcParams",
     "VcfInfoParams",
     "VcfIndexParams",
     "VcfUnindexParams",
@@ -192,10 +189,8 @@ __all__ = [
     "VcfMergeParams",
     "VcfExportParams",
     "VcfCompareParams",
-    "VcfVariantQcParams",
     "VcfTrioParams",
     "filter",
-    "granite_qc",
     "indel",
     "info",
     "index",
@@ -209,7 +204,6 @@ __all__ = [
     "export",
     "compare",
     "trio",
-    "variantqc",
 ]
 
 
@@ -394,31 +388,3 @@ def merge(
     from wgsextract_cli.commands.vcf.merge import run_vcf_merge
 
     return execute(params, run_vcf_merge, progress=progress, cancel=cancel, check=check)
-
-
-def variantqc(
-    params: VcfVariantQcParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Run DISCVRSeq VariantQC; output role ``variantqc_report``."""
-    from wgsextract_cli.commands.vcf.qc_tools import run_variantqc
-
-    return execute(params, run_variantqc, progress=progress, cancel=cancel, check=check)
-
-
-def granite_qc(
-    params: VcfGraniteQcParams,
-    *,
-    progress: ProgressCallback | None = None,
-    cancel: CancelToken | None = None,
-    check: bool = True,
-) -> CommandResult:
-    """Run granite qcVCF; output role ``granite_qc_json``."""
-    from wgsextract_cli.commands.vcf.qc_tools import run_granite_qc
-
-    return execute(
-        params, run_granite_qc, progress=progress, cancel=cancel, check=check
-    )

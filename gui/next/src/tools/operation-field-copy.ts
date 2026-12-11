@@ -85,7 +85,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   extra_vcf: {
     "vcf/merge": ["next.data.recipe.other-variant-files", "next.data.recipe.use-calls-from-the-same-sample"],
-    "vcf/variantqc": ["next.data.recipe.other-variant-files", "next.data.field.variantqc-extra-help"],
+    "qc/vcf": ["next.data.recipe.other-variant-files", "next.data.field.variantqc-extra-help"],
   },
   force: {
     ...forOps(["lineage/y", "lineage/y-private", "lineage/y-str"], yForce),
@@ -280,7 +280,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "vcf/filter",
         "annotate/gerp",
         "annotate/gnomad",
-        "vcf/granite-qc",
         "annotate/gtex",
         "vcf/gvcf-to-vcf",
         "vcf/index",
@@ -298,7 +297,6 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
         "consensus/apply",
         "vcf/trio",
         "vcf/unindex",
-        "vcf/variantqc",
       ],
       variantFileOverride
     ),

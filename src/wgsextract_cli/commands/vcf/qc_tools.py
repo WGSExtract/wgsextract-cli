@@ -1,4 +1,4 @@
-"""`vcf variantqc` (DISCVRSeq VariantQC) and `vcf granite-qc` (granite qcVCF)."""
+"""DISCVRSeq VariantQC and granite qcVCF report engines."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf_specs.files import VcfGraniteQcParams, VcfVariantQcParams
+from wgsextract_cli.api._specs.qc import QcVcfParams
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.dependencies import find_discvrseq_jar, get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -40,7 +40,7 @@ from wgsextract_cli.core.variant_sample import indexed_sample_vcf
 from wgsextract_cli.core.vcf_reference import identify_vcf_reference
 
 from .._extract_helpers import cleanup_files
-from .basic import require_vcf_input, vcf_input_handler
+from .basic import require_vcf_input
 
 
 def _vcf_stem(path: Path) -> str:
@@ -135,7 +135,7 @@ def _variantqc_input(vcf: Path, outdir: Path, cleanup: ExitStack) -> str:
     return str(copy)
 
 
-def run_variantqc(params: VcfVariantQcParams) -> None:
+def run_variantqc(params: QcVcfParams) -> None:
     """Run DISCVRSeq VariantQC to produce an interactive HTML VCF QC report."""
     input_file = require_vcf_input(params)
     verify_paths_exist({"--vcf-input": input_file})
@@ -379,7 +379,7 @@ def _run_granite_with_diploid_fallback(
     )
 
 
-def run_granite_qc(params: VcfGraniteQcParams) -> None:
+def run_granite_qc(params: QcVcfParams) -> None:
     """Run granite qcVCF for single-sample or family VCF quality control metrics."""
     input_file = require_vcf_input(params)
     verify_paths_exist({"--vcf-input": input_file})
@@ -482,7 +482,3 @@ def run_granite_qc(params: VcfGraniteQcParams) -> None:
     human_output(f"granite qcVCF report: {out_json}")
     for line in summary_lines:
         human_output(line)
-
-
-cmd_variantqc = vcf_input_handler(VcfVariantQcParams, run_variantqc)
-cmd_granite_qc = vcf_input_handler(VcfGraniteQcParams, run_granite_qc)

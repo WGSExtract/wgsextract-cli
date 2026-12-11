@@ -516,3 +516,9 @@ test("#2176: unsorted VCF repair plans queue vcf/sort with new_copy and route pr
     "This VCF needs to be sorted before it can be indexed"
   );
 });
+
+test("VCF quality forms omit options that belong to a different engine", () => {
+  assert.ok(inactiveFields("qc/vcf", {}).includes("pedigree"));
+  assert.deepEqual(inactiveFields("qc/vcf", { engine: "variantqc" }), ["samples", "trio_errors"]);
+  assert.deepEqual(inactiveFields("qc/vcf", { engine: "granite" }), ["extra_vcf", "ref", "memory"]);
+});

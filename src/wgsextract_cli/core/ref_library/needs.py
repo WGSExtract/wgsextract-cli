@@ -56,7 +56,6 @@ GENOME_COMMANDS = frozenset(
 VCF_GENOME_COMMANDS = frozenset(
     {
         "consensus apply",
-        "vcf variantqc",
     }
 )
 
@@ -288,7 +287,9 @@ def usable_fasta(fasta: str | None, input_path: str, header: str) -> bool:
 
 def genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | None:
     """Resolve the command's input genome when needed and identifiable."""
-    if command in VCF_GENOME_COMMANDS:
+    if command in VCF_GENOME_COMMANDS or (
+        command == "qc vcf" and getattr(args, "engine", None) == "variantqc"
+    ):
         return _vcf_genome_need(command, args)
     input_path = _given_path(args, "input")
     if (

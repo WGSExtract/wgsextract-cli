@@ -56,7 +56,7 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     onePerson: true,
     guidance: "Choose calls from the same sample and reference build. The first file is the main VCF.",
   },
-  "vcf/variantqc": {
+  "qc/vcf": {
     field: "extra_vcf",
     primary: "vcf_input",
     title: "Variant files to check",

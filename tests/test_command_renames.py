@@ -1391,3 +1391,22 @@ def test_consolidated_ftdna_vcf_repair_migrates_saved_job_params(
     assert saved["params"] == {"input": "/tmp/sample.cram", "source": "ftdna"}
     assert saved["result"]["command"] == "vcf repair"
     assert migrate_paths([job]).rewritten == 0
+
+
+@pytest.mark.parametrize(
+    "engine,leaf", [("variantqc", "variantqc"), ("granite", "granite-qc")]
+)
+def test_consolidated_vcf_qc_migrates_engine_in_saved_jobs(
+    tmp_path: Path, engine: str, leaf: str
+) -> None:
+    job = tmp_path / "job-qc.json"
+    job.write_text(
+        json.dumps(_job_doc("job-qc", f"vcf/{leaf}", f"vcf {leaf}")), encoding="utf-8"
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "qc/vcf"
+    assert saved["params"]["engine"] == engine
+    assert saved["result"]["command"] == "qc vcf"
+    assert migrate_paths([job]).rewritten == 0

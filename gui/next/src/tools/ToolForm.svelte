@@ -134,7 +134,9 @@
   const moreOptions = $derived(moreLabel ?? recipe?.more ?? formText.moreOptions);
   const mode = $derived(operation && recipeMode(op, operation.params));
   const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
-  const multi = $derived(operation && sourceRule(op, operation.params));
+  const multi = $derived(
+    (operation && (op !== "qc/vcf" || drafts.engine === "variantqc") && sourceRule(op, operation.params)) || undefined
+  );
   const familyOption = $derived(op === "ancestry/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "ancestry/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));

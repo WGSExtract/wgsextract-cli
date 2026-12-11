@@ -209,20 +209,6 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
     ["merge-raw", "microarray/merge", "Merge microarray files", "Microarray files to merge", { inputs: paths }],
     ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
     ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
-    [
-      "variantqc",
-      "vcf/variantqc",
-      "DISCVRSeq VariantQC",
-      "Variant files to check",
-      { vcf_input: path, extra_vcf: paths },
-    ],
-    [
-      "granite-qc",
-      "vcf/granite-qc",
-      "Granite QC",
-      "Count trio inheritance errors",
-      { vcf_input: path, trio_errors: toggle },
-    ],
     ["reference-n-counts", "ref/count-ns", "Reference N counts", "Reference FASTA", { ref: path }],
   ];
   const describe = Object.fromEntries(

@@ -87,6 +87,9 @@ export const choiceLabels: Readonly<Record<string, string>> = {
   strkit: "next.data.recipe.strkit",
   ensembl: "next.data.recipe.ensembl-vep",
   "vep-rs": "next.data.recipe.vep-rs",
+  bcftools: "next.data.choice.bcftools-stats",
+  variantqc: "next.data.file-catalog.discvrseq-variantqc",
+  granite: "next.data.file-catalog.granite-qc",
 
   // DeepVariant models
   WGS: "next.data.recipe.whole-genome-wgs",

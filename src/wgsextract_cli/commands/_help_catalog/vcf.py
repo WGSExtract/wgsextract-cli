@@ -91,14 +91,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "<stem>_merged.vcf.gz + .tbi: every record of the VCFs, sorted by position.",
         "wgsextract vcf merge --vcf-input snps.vcf.gz --extra-vcf sv.vcf.gz",
     ),
-    "vcf variantqc": _h(
-        "<stem>.variantqc.html interactive VariantQC report from DISCVRSeq.",
-        f"wgsextract vcf variantqc {_VCF_IN}",
-    ),
-    "vcf granite-qc": _h(
-        "<stem>.granite_qc.json quality metrics report from granite qcVCF.",
-        f"wgsextract vcf granite-qc {_VCF_IN}",
-    ),
     "vcf trio": _h(
         "trio_<mode>.vcf.gz, trio.manifest.json. VCF denovo/comphet: "
         "trio_<mode>_inconclusive.vcf.gz. BAM/CRAM: trio_joint.vcf.gz "

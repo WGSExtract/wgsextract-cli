@@ -19,7 +19,6 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfCompressParams,
     VcfExportParams,
     VcfFilterParams,
-    VcfGraniteQcParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
     VcfInfoParams,
@@ -28,7 +27,6 @@ from wgsextract_cli.api.vcf_specs.files import (
     VcfSortParams,
     VcfTrioParams,
     VcfUnindexParams,
-    VcfVariantQcParams,
 )
 from wgsextract_cli.cli._lazy import command_handler
 from wgsextract_cli.cli.registration._vcf_input import add_vcf_command
@@ -118,20 +116,6 @@ CERTIFICATION = {
         "test_vcf_call.py",
         "Fixture SNP, indel and SV VCFs merged and checked with bcftools.",
     ),
-    "vcf variantqc": validated(
-        "2026-11-26",
-        "Real DISCVRSeq 1.3.86 on Java 17 matched bcftools counts for HG002 GRCh38 "
-        "calls on Windows; the same tool WGS Extract v5 used. Report content "
-        "beyond variant counts is DISCVRSeq's own.",
-        ("Windows",),
-        "https://github.com/BimberLab/DISCVRSeq",
-        f"{_TESTS}/test_vcf_info.py",
-    ),
-    "vcf granite-qc": experimental(
-        _REVIEWED,
-        "External GRANITE integration does not establish output correctness.",
-        f"{_TESTS}/test_genotype_qc.py",
-    ),
     "vcf trio": tested(
         _REVIEWED,
         "test_trio_vcfs.py",
@@ -176,10 +160,6 @@ NEEDS = {
     "vcf sort": _n(MINUTES, "bcftools", "tabix"),
     "vcf gvcf-to-vcf": _n(MINUTES, "bcftools", "tabix"),
     "vcf merge": _n(MINUTES, "bcftools", "tabix", optional="bgzip"),
-    "vcf variantqc": _n(
-        MINUTES, optional="bcftools bgzip discvrseq java17 samtools tabix"
-    ),
-    "vcf granite-qc": _n(MINUTES, "bcftools", optional="granite samtools"),
     "vcf filter": _n(MINUTES, *_VCF, optional="bgzip samtools"),
     "vcf export": _n(MINUTES, "bcftools", optional="bgzip tabix"),
     "vcf compare": _n(MINUTES, "bcftools", optional="samtools tabix"),
@@ -217,9 +197,6 @@ cmd_filter = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_fil
 cmd_compare = command_handler("wgsextract_cli.commands.vcf.compare", "cmd_compare")
 cmd_freebayes = command_handler("wgsextract_cli.commands.vcf.callers", "cmd_freebayes")
 cmd_gatk = command_handler("wgsextract_cli.commands.vcf.callers", "cmd_gatk")
-cmd_granite_qc = command_handler(
-    "wgsextract_cli.commands.vcf.qc_tools", "cmd_granite_qc"
-)
 cmd_indel = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_indel")
 cmd_info = command_handler("wgsextract_cli.commands.vcf.info", "cmd_vcf_info")
 cmd_index = command_handler("wgsextract_cli.commands.vcf.index_files", "cmd_vcf_index")
@@ -236,7 +213,6 @@ cmd_repair = command_handler("wgsextract_cli.commands.vcf.repair", "cmd_repair")
 cmd_snp = command_handler("wgsextract_cli.commands.vcf.basic", "cmd_snp")
 cmd_table = command_handler("wgsextract_cli.commands.vcf.export", "cmd_table")
 cmd_trio = command_handler("wgsextract_cli.commands.vcf.filter_trio", "cmd_trio")
-cmd_variantqc = command_handler("wgsextract_cli.commands.vcf.qc_tools", "cmd_variantqc")
 
 
 def register(
@@ -342,16 +318,6 @@ def register(
             "Merge one sample's VCFs into one.",
             VcfMergeParams,
             cmd_merge,
-        ),
-        (
-            "Run DISCVRSeq VariantQC to generate an interactive HTML VCF quality report.",
-            VcfVariantQcParams,
-            cmd_variantqc,
-        ),
-        (
-            "Run granite qcVCF (dbmi-bgm/granite) for single-sample or family VCF quality metrics.",
-            VcfGraniteQcParams,
-            cmd_granite_qc,
         ),
     ):
         add_vcf_command(vcf_subs, base_parser, help_text, cls, func)

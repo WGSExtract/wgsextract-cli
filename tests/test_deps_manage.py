@@ -72,7 +72,7 @@ def test_list_names_the_commands_that_use_each_tool(host, capsys):
     """The desktop app hides, in Basic mode, tools only Advanced commands use."""
     _, document = _json(capsys, "deps", "list")
 
-    assert "vcf variantqc" in _row(document, "discvrseq")["used_by"]
+    assert "qc vcf" in _row(document, "discvrseq")["used_by"]
     assert "vcf info" in _row(document, "bcftools")["used_by"]
     assert all(isinstance(row["used_by"], list) for row in document["details"]["tools"])
 
@@ -472,7 +472,7 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     clear_tool_caches()
 
     # Before install: both java17 and discvrseq are missing and installable, and
-    # ref needs asks for BOTH for `vcf variantqc`.
+    # ref needs asks for BOTH for VariantQC.
     _, before = _json(capsys, "--config", str(cfg), "deps", "list")
     row = _row(before, "discvrseq")
     assert (
@@ -483,7 +483,15 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     assert java17_row["status"] == "missing" and java17_row["can_install"]
 
     missing = _needs(
-        capsys, "--config", str(cfg), "vcf", "variantqc", "--vcf-input", "x.vcf.gz"
+        capsys,
+        "--config",
+        str(cfg),
+        "qc",
+        "vcf",
+        "--engine",
+        "variantqc",
+        "--vcf-input",
+        "x.vcf.gz",
     )
     by_name = {item["name"]: item for item in missing}
     assert by_name["java17"]["installArguments"][-3:] == ["deps", "install", "java17"]
@@ -521,7 +529,15 @@ def test_discvrseq_install_and_uninstall_managed_jar(
     assert not any(
         item["name"] == "discvrseq"
         for item in _needs(
-            capsys, "--config", str(cfg), "vcf", "variantqc", "--vcf-input", "x.vcf.gz"
+            capsys,
+            "--config",
+            str(cfg),
+            "qc",
+            "vcf",
+            "--engine",
+            "variantqc",
+            "--vcf-input",
+            "x.vcf.gz",
         )
     )
 
@@ -569,7 +585,7 @@ def test_user_configured_discvrseq_jar_is_not_uninstallable(host, tmp_path, caps
 
 
 def test_needs_offers_granite_install_for_vcf_granite_qc(host, fake_pixi, capsys):
-    """`vcf granite-qc` reports granite as a missing installable tool on Unix."""
+    """Granite QC reports granite as a missing installable tool on Unix."""
     if "granite" in platform_unavailable_tools():
         pytest.skip("granite isn't built for this platform")
     fake_pixi.env("granite", locked=("granite_suite",), installed=False)
@@ -579,7 +595,9 @@ def test_needs_offers_granite_install_for_vcf_granite_qc(host, fake_pixi, capsys
     assert row["status"] == "missing" and row["can_install"]
     assert row["environment"] == "granite"
 
-    (item,) = _needs(capsys, "vcf", "granite-qc", "--vcf-input", "x.vcf.gz")
+    (item,) = _needs(
+        capsys, "qc", "vcf", "--engine", "granite", "--vcf-input", "x.vcf.gz"
+    )
     assert item["name"] == "granite"
     assert item["installArguments"] == ["deps", "install", "granite"]
 

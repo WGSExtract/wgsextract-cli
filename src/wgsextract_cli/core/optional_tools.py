@@ -596,6 +596,14 @@ def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
     return list(yfull_realign_mappers(path, ref=getattr(args, "ref", None)))
 
 
+def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
+    if getattr(args, "engine", None) == "variantqc":
+        return ["java17", "discvrseq", "bcftools", "tabix", "bgzip"]
+    if getattr(args, "engine", None) == "granite":
+        return ["granite"]
+    return []
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
 # annotate vep and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
@@ -605,15 +613,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "call phase": _phase_tools,
     "call impute": _impute_tools,
     "vcf deepvariant": _gvcf_tools,
-    # Preparing an input without its <vcf>.tbi indexes it or copies it.
-    "vcf variantqc": lambda _args: [
-        "java17",
-        "discvrseq",
-        "bcftools",
-        "tabix",
-        "bgzip",
-    ],
-    "vcf granite-qc": lambda _args: ["granite"],
+    "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
 

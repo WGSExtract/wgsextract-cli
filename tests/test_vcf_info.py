@@ -1,4 +1,4 @@
-"""Tests for layered VCF reference detection, `vcf info`, `vcf variantqc`, and `vcf granite-qc`."""
+"""Tests for layered VCF reference detection, `vcf info`, `qc vcf --engine variantqc`, and `qc vcf --engine granite`."""
 
 from __future__ import annotations
 
@@ -18,13 +18,12 @@ from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from wgsextract_cli import api
 from wgsextract_cli.api import (
+    QcVcfParams,
     VcfCompressParams,
-    VcfGraniteQcParams,
     VcfGvcfToVcfParams,
     VcfIndexParams,
     VcfInfoParams,
     VcfUnindexParams,
-    VcfVariantQcParams,
 )
 from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.atomic_output import (
@@ -294,10 +293,12 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
         lambda t: None if t in ("discvrseq", "granite") else t,
     )
     with pytest.raises(api.CommandFailed, match="DISCVRSeq") as vqc_err:
-        api.vcf.variantqc(VcfVariantQcParams(vcf_input=vcf, ref=ref, outdir=tmp_path))
+        api.qc.vcf(
+            QcVcfParams(engine="variantqc", vcf_input=vcf, ref=ref, outdir=tmp_path)
+        )
     assert isinstance(vqc_err.value.__cause__, MissingDependencyError)
     with pytest.raises(api.CommandFailed, match="granite") as gqc_err:
-        api.vcf.granite_qc(VcfGraniteQcParams(vcf_input=vcf, outdir=tmp_path))
+        api.qc.vcf(QcVcfParams(engine="granite", vcf_input=vcf, outdir=tmp_path))
     assert isinstance(gqc_err.value.__cause__, MissingDependencyError)
 
     # Fake discvrseq wrapper writes the HTML report.
@@ -333,8 +334,8 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
         ),
     )
 
-    vqc_result = api.vcf.variantqc(
-        VcfVariantQcParams(vcf_input=vcf, ref=ref, outdir=tmp_path)
+    vqc_result = api.qc.vcf(
+        QcVcfParams(engine="variantqc", vcf_input=vcf, ref=ref, outdir=tmp_path)
     )
     assert (tmp_path / "sample.variantqc.html").is_file()
     assert any(o.role == "variantqc_report" for o in vqc_result.outputs)
@@ -350,13 +351,21 @@ def test_vcf_variantqc_and_granite_qc_validate_optional_tools_and_run(
         ],
         ["chr1\t20\t.\tC\tT\t50\tPASS\t.\tGT\t0/1"],
     )
-    multi_result = api.vcf.variantqc(
-        VcfVariantQcParams(vcf_input=vcf, extra_vcf=(vcf2,), ref=ref, outdir=tmp_path)
+    multi_result = api.qc.vcf(
+        QcVcfParams(
+            engine="variantqc",
+            vcf_input=vcf,
+            extra_vcf=(vcf2,),
+            ref=ref,
+            outdir=tmp_path,
+        )
     )
     assert multi_result.metrics["vcfs"] == 2
     assert any(o.role == "extra_vcf" for o in multi_result.inputs)
 
-    gqc_result = api.vcf.granite_qc(VcfGraniteQcParams(vcf_input=vcf, outdir=tmp_path))
+    gqc_result = api.qc.vcf(
+        QcVcfParams(engine="granite", vcf_input=vcf, outdir=tmp_path)
+    )
     assert (tmp_path / "sample.granite_qc.json").is_file()
     assert any(o.role == "granite_qc_json" for o in gqc_result.outputs)
     assert gqc_result.metrics["TiTv"] == 2.08
@@ -454,8 +463,8 @@ def test_vcf_variantqc_real_discvrseq_reads_any_indexed_bgzipped_vcf(
         subprocess.run(["tabix", "-p", "vcf", vcf], check=True)
         Path(f"{vcf}.tbi").rename(tmp_path / "sample.vcf.tbi")
 
-    result = api.vcf.variantqc(
-        VcfVariantQcParams(vcf_input=vcf, ref=ref, outdir=tmp_path / "qc")
+    result = api.qc.vcf(
+        QcVcfParams(engine="variantqc", vcf_input=vcf, ref=ref, outdir=tmp_path / "qc")
     )
 
     report = (tmp_path / "qc" / "sample.variantqc.html").read_text(encoding="utf-8")

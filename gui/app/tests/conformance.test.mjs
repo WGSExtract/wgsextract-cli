@@ -559,10 +559,10 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(vcfInfo.actions[1].command.arguments, ["qc", "vcf", "--vcf-input", "{{vcf_path}}"]);
   assert.equal(vcfInfo.actions[2].viewerInput, "vcf_path");
   assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["consensus", "apply", "--vcf-input", "{{vcf_path}}"]);
-  assert.deepEqual(vcfInfo.actions[3].command.arguments, ["vcf", "variantqc", "--vcf-input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[3].command.arguments, ["qc", "vcf", "--engine", "variantqc", "--vcf-input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[3].openOutput, ["variantqc_report"]);
   assert.equal(vcfInfo.actions[3].resultCard, undefined);
-  assert.deepEqual(vcfInfo.actions[4].command.arguments, ["vcf", "granite-qc", "--vcf-input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[4].command.arguments, ["qc", "vcf", "--engine", "granite", "--vcf-input", "{{vcf_path}}"]);
 
   const vcfPage = bundle.manifest.pages.find((page) => page.id === "vcf");
   const vcfPathControl = vcfPage.sections
@@ -580,17 +580,17 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const basicCmd = displayCommand(vcfInfo.actions[0].command, multiVcfContext);
   assert.match(basicCmd, / info --input \/data\/first\.vcf\.gz$/);
   const graniteCmd = displayCommand(vcfInfo.actions[4].command, multiVcfContext);
-  assert.match(graniteCmd, /vcf granite-qc --vcf-input \/data\/first\.vcf\.gz$/);
+  assert.match(graniteCmd, /qc vcf --engine granite --vcf-input \/data\/first\.vcf\.gz$/);
   const variantqcCmd = displayCommand(vcfInfo.actions[3].command, multiVcfContext);
   assert.match(
     variantqcCmd,
-    /vcf variantqc --vcf-input \/data\/first\.vcf\.gz --extra-vcf \/data\/second\.vcf\.gz --extra-vcf \/data\/third\.vcf\.gz$/,
+    /qc vcf --engine variantqc --vcf-input \/data\/first\.vcf\.gz --extra-vcf \/data\/second\.vcf\.gz --extra-vcf \/data\/third\.vcf\.gz$/,
   );
   const singleVcfCmd = displayCommand(vcfInfo.actions[3].command, {
     ...multiVcfContext,
     fieldValues: { vcf_path: "/data/only.vcf.gz" },
   });
-  assert.match(singleVcfCmd, /vcf variantqc --vcf-input \/data\/only\.vcf\.gz$/);
+  assert.match(singleVcfCmd, /qc vcf --engine variantqc --vcf-input \/data\/only\.vcf\.gz$/);
   const multilineTextCmd = displayCommand(
     { executable: "curl", arguments: ["--data", "{{body}}"] },
     multiVcfContext,

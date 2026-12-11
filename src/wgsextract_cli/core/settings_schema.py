@@ -336,15 +336,15 @@ class Settings:
         None, "Path to ONT's dorado executable for `basecall`", path=True
     )
     discvrseq_jar: str | None = setting(
-        None, "Path to DISCVRseq.jar for `vcf variantqc`", path=True
+        None, "Path to DISCVRseq.jar for `qc vcf --engine variantqc`", path=True
     )
     java17_executable: str | None = setting(
         None,
-        "Path to a Java 17 binary for tools requiring Java 17 (such as `vcf variantqc`)",
+        "Path to a Java 17 binary for tools requiring Java 17 (such as `qc vcf --engine variantqc`)",
         path=True,
     )
     granite_executable: str | None = setting(
-        None, "Path to the granite executable for `vcf granite-qc`", path=True
+        None, "Path to the granite executable for `qc vcf --engine granite`", path=True
     )
     native_aligners: str | None = setting(
         None,

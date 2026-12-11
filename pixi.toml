@@ -445,7 +445,7 @@ paraphase = "==3.3.1"
 samtools = ">=1.24,<2"
 minimap2 = ">=2.31,<3"
 
-# granite-suite (`granite qcVCF`) for VCF quality control (`vcf granite-qc`).
+# granite-suite (`granite qcVCF`) for VCF quality control (`qc vcf --engine granite`).
 # Needs pysam and pytabix (Unix only; no native Windows builds).
 [feature.granite]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64"]

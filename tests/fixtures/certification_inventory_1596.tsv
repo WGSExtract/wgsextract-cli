@@ -130,7 +130,6 @@ vcf freebayes	Tested
 vcf gatk	Tested
 annotate gerp	Tested
 annotate gnomad	Tested
-vcf granite-qc	Experimental
 annotate gtex	Tested
 call impute	Validated
 vcf indel	Validated
@@ -147,7 +146,6 @@ annotate gnomad-sv	Tested
 vcf export	Tested
 consensus apply	Tested
 vcf trio	Tested
-vcf variantqc	Validated
 vep delete	Tested
 vep download	Experimental
 annotate vep	Tested

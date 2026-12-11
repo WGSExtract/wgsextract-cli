@@ -210,11 +210,6 @@ def _reference_folders(
     return reference_search_dirs(root, input_path), input_path
 
 
-# Operations whose worker's ReferenceLibrary falls back to the built-in default
-# library (resolve_reference_library()) when --ref is not given.
-_DEFAULT_LIBRARY_OPERATIONS = frozenset({"vcf/variantqc"})
-
-
 def _worker_references(
     op_name: str,
     params: Params,
@@ -474,6 +469,7 @@ def online_only_input_entries(
         ref_field = "input_ref" if op_name == "reads/realign" else "ref"
         if (
             ref_field in field_names
+            and (op_name != "qc/vcf" or getattr(params, "engine", None) == "variantqc")
             and ref_field not in skipped
             and (genomic_inputs or online_only_genomic)
         ):
@@ -485,7 +481,11 @@ def online_only_input_entries(
                 and read_scope.may_follow(specified)
                 and specified.is_dir()
             ):
-                if specified is None and op_name in _DEFAULT_LIBRARY_OPERATIONS:
+                if (
+                    specified is None
+                    and op_name == "qc/vcf"
+                    and getattr(params, "engine", None) == "variantqc"
+                ):
                     specified = Path(resolve_reference_library())
                 for input_path, kind in (*genomic_inputs, *online_only_genomic):
                     alignment = kind in {"bam", "cram"}

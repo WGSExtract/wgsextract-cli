@@ -30,7 +30,7 @@ from tests.test_online_only_files import (
 from tests.test_online_only_files_jobs import _write_bam_with_m5
 from tests.test_online_only_files_remaining import _write_download_manifest
 from wgsextract_cli import api
-from wgsextract_cli.api import VcfGraniteQcParams
+from wgsextract_cli.api import QcVcfParams
 from wgsextract_cli.core import (
     ancestry_reference,
     execution_context,
@@ -633,7 +633,7 @@ def test_2274_yfull_preflight_does_not_open_an_online_only_ref_fai(
 def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vcf granite-qc names the library's FASTA for provenance only, so it
+    """qc vcf --engine granite names the library's FASTA for provenance only, so it
     doesn't read a managed online-only FASTA to verify its SHA-256."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -662,8 +662,8 @@ def test_2351_granite_qc_does_not_hash_an_online_only_library_fasta(
     _offline(monkeypatch, fasta)
     attempts = _forbid_reads(monkeypatch, {fasta})
 
-    result = api.vcf.granite_qc(
-        VcfGraniteQcParams(vcf_input=vcf, outdir=tmp_path / "out")
+    result = api.qc.vcf(
+        QcVcfParams(engine="granite", vcf_input=vcf, outdir=tmp_path / "out")
     )
 
     reference = result.provenance.reference
