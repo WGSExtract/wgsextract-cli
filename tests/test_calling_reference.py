@@ -13,7 +13,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfSnpParams
+from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
@@ -26,8 +26,8 @@ def test_wrong_reference_851_fails_before_calling(tmp_path, kind, sequences):
     sample = snp_sample(tmp_path)
     wrong = write_fasta(tmp_path / "wrong.fa", sequences)
     output = tmp_path / "calls"
-    result = api.vcf.snp(
-        VcfSnpParams(
+    result = api.call.small(
+        CallSmallParams(
             input=Path(getattr(sample, kind)),
             ref=wrong,
             outdir=output,
@@ -99,8 +99,8 @@ def test_ploidy_825_comes_from_a_standalone_fasta_dictionary(tmp_path):
     dictionary = fasta.with_suffix(".dict")
     run_command(["samtools", "dict", "-a", "GRCh37", "-o", str(dictionary), str(fasta)])
     output = tmp_path / "calls"
-    api.vcf.snp(
-        VcfSnpParams(input=Path(sample.bam), ref=fasta, outdir=output, threads=1)
+    api.call.small(
+        CallSmallParams(input=Path(sample.bam), ref=fasta, outdir=output, threads=1)
     )
     vcf = output / "snps.vcf.gz"
     assert vcf_calls(vcf) == sample.calls
@@ -123,9 +123,11 @@ def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp
     )
     (library / "ploidy_hg38.txt").write_text("* * * * 1\n", encoding="utf-8")
     output = tmp_path / "calls"
-    params = VcfSnpParams(input=Path(sample.bam), ref=library, outdir=output, threads=1)
+    params = CallSmallParams(
+        input=Path(sample.bam), ref=library, outdir=output, threads=1
+    )
 
-    result = api.vcf.snp(params, check=False)
+    result = api.call.small(params, check=False)
 
     assert result.status == "failed"
     assert "not confirmed" in str(result.error)
@@ -133,16 +135,16 @@ def test_1346_snp_does_not_use_a_ploidy_table_from_the_reference_folder_name(tmp
     assert "--ploidy-file" in str(result.error)
     assert not (output / "snps.vcf.gz").exists()
 
-    api.vcf.snp(
-        VcfSnpParams(input=Path(sample.bam), ref=fasta, outdir=output, ploidy="2")
+    api.call.small(
+        CallSmallParams(input=Path(sample.bam), ref=fasta, outdir=output, ploidy="2")
     )
     assert vcf_calls(output / "snps.vcf.gz") == sample.calls
 
 
 def test_ploidy_825_still_required_when_a_fasta_names_no_build(tmp_path):
     sample = snp_sample(tmp_path)
-    result = api.vcf.snp(
-        VcfSnpParams(
+    result = api.call.small(
+        CallSmallParams(
             input=Path(sample.bam),
             ref=_standalone_fasta(tmp_path, sample, "chr1"),
             outdir=tmp_path / "calls",

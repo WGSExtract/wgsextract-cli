@@ -10,6 +10,7 @@
   /* op: [kind, title, minutes (CPU) or GB (download), summary]. "net" ops
    * are downloads: their time comes from the simulated network speed. */
   var OPS = {
+    "call/small": ["job", "Call small variants", 40, "Call small variants from aligned reads"],
     info: ["query", "File info", 0.2, "Read a BAM, CRAM or FASTQ header and summarise it"],
     "info/calculate-coverage": ["job", "Coverage", 25, "Coverage per chromosome"],
     "sample/show": ["query", "Sample", 0.1, "Show a sample's settings"],
@@ -20,11 +21,7 @@
     "reads/align": ["job", "Align", 300, "Align FASTQ reads to a reference"],
     "reads/index": ["job", "Index", 6, "Create a BAM or CRAM index"],
     "bam/to-cram": ["job", "Convert to CRAM", 55, "Convert a BAM to CRAM"],
-    "vcf/snp": ["job", "Call SNPs", 40, "Call SNPs with bcftools"],
-    "vcf/indel": ["job", "Call indels", 45, "Call indels with bcftools"],
     "call/all": ["job", "Variant calling", 45, "Call the selected variant types"],
-    "vcf/deepvariant": ["job", "DeepVariant", 190, "Call variants with DeepVariant"],
-    "vcf/gatk": ["job", "GATK HaplotypeCaller", 420, "Call variants with GATK"],
     "call/phase": ["job", "Phase", 70, "Phase variants"],
     "call/impute": ["job", "Impute", 90, "Impute genotypes from a panel"],
     "annotate/clinvar": ["job", "ClinVar", 4, "Annotate with ClinVar"],
@@ -44,8 +41,6 @@
     "ref/gnomad": ["net", "Download gnomAD", 34, "Install gnomAD frequencies"],
     "ref/gnomad-sv": ["net", "Download gnomAD-SV", 1.7, "Install gnomAD structural variants"],
     "ref/test-genome": ["net", "Download an example genome", 9.6, "Install an example genome"],
-    "vcf/freebayes": ["job", "FreeBayes", 300, "Call variants with FreeBayes"],
-    "vcf/clair3": ["job", "Clair3", 165, "Call long-read variants with Clair3"],
     "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
     "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
@@ -133,11 +128,9 @@
 
   /* Steps: [name, weight] (CPU: share of the time; downloads: GB) */
   var STEPS = {
+    "call/small": [["Call variants", 36], ["Index variants", 4]],
     "reads/realign": [["Extract reads", 37.7], ["Align", 135.1, "reads"], ["Sort and index", 40.4]],
     "reads/align": [["Align", 240, "reads"], ["Sort", 40], ["Index", 20]],
-    "vcf/snp": [["Call by chromosome", 36], ["Merge", 4]],
-    "vcf/indel": [["Call by chromosome", 40], ["Merge", 5]],
-    "vcf/deepvariant": [["Make examples", 80], ["Call variants", 90], ["Write VCF", 20]],
     microarray: [["Call chip positions", 9], ["Write files", 2]],
     "bam/to-cram": [["Convert", 50], ["Index", 5]],
     "reads/index": [["Index", 1]],
@@ -208,10 +201,7 @@
           { path: dir + "/" + stem + "_CombinedKit_v5.txt", gb: 0.024, kind: "tsv", role: "kit" },
           { path: dir + "/" + stem + "_23andMe_v5.txt.zip", gb: 0.006, kind: "zip", role: "kit" },
         ];
-      case "vcf/snp":
-      case "vcf/indel":
-      case "vcf/deepvariant":
-      case "vcf/gatk":
+      case "call/small":
         return [{ path: dir + "/" + stem + "." + op.split("/")[1] + ".vcf.gz", gb: 0.15, kind: "vcf", role: "calls" }];
       case "call/all":
         var types = (p.types || "snp,indel").split(",");

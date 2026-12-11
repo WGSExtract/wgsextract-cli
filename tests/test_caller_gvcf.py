@@ -34,7 +34,7 @@ from tests.test_parabricks import gpu as gpu
 from tests.test_parabricks import parabricks_x86 as parabricks_x86
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfClair3Params, VcfGatkParams
+from wgsextract_cli.api import CallSmallParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
 from wgsextract_cli.core.dependencies import clear_tool_caches
@@ -139,12 +139,14 @@ def call(sample, caller, request, sex, region=None, **extra):
         **extra,
     }
     if caller == "gatk":
-        return api.vcf.gatk(VcfGatkParams(**common), check=False)
+        return api.call.small(CallSmallParams(caller="gatk", **common), check=False)
     request.getfixturevalue("fake_clair3")
     model = sample.root / "custom"
     if not model.exists():
         make_model(sample.root, "custom")
-    return api.vcf.clair3(VcfClair3Params(**common, model=str(model)), check=False)
+    return api.call.small(
+        CallSmallParams(caller="clair3", **common, model=str(model)), check=False
+    )
 
 
 def records(gvcf):
@@ -387,7 +389,7 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
 ):
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
     out = sample.root / "calls"
-    params = VcfGatkParams(
+    params = CallSmallParams(caller="gatk",
         input=sample.bam, ref=sample.ref, outdir=out, threads=1,
         region="chr20:500-1500,chrX:9000-11000",
         reference_evidence="gvcf" if evidence else "none",
@@ -406,7 +408,7 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
             for suffix in ("", ".tbi"):
                 shutil.copyfile(cached_dir / (name + suffix), out / (name + suffix))
     else:
-        api.vcf.gatk(params)
+        api.call.small(params)
         for name in names:
             for suffix in ("", ".tbi"):
                 shutil.copyfile(out / (name + suffix), cached_dir / (name + suffix))
@@ -429,7 +431,7 @@ def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
     )  # fmt: skip
     expose_tool_fakes(monkeypatch, bindir, "bcftools")
     clear_tool_caches()
-    result = api.vcf.gatk(params, check=False)
+    result = api.call.small(params, check=False)
 
     assert result.status == "failed"
     assert "controlled gather failure" in str(result.error)
@@ -666,15 +668,15 @@ def test_clair3_missed_deletion_bases_arent_callable_reference_1028(tmp_path, re
 def test_parabricks_deepvariant_calls_sex_chromosomes_in_ploidy_partitions_1058(
     sample, gpu, sex, bounded, evidence
 ):
-    """Issue #1058: vcf deepvariant --gpu refused every whole genome, since
+    """Issue #1058: call small --caller deepvariant --gpu refused every whole genome, since
     a man's non-PAR chrX/chrY (and every chrM) isn't diploid. pbrun has
     --haploid-contigs but no PAR option, so the haploid bases run apart,
     limited by an interval file, and the runs are gathered in reference
     order with a gVCF that claims each base once."""
     region = "chr20:500-1500,chrX:9000-11000,chrY:100-600" if bounded else None
     run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", sex)
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=sample.bam, ref=sample.ref, outdir=sample.root / "calls",
             gpu=True, region=region, reference_evidence=evidence,
         ),

@@ -220,7 +220,7 @@ class ExtractRegionParams(_ExtractParams):
     ``<input>_Y_MT_associated.*``.
     chrM and chrY are called haploid with bcftools, indels included; autosomes
     and X are SNPs called contig by contig with the sex-aware ploidy of
-    ``vcf snp``. The FASTA is the region's reference with those calls applied,
+    ``call small``. The FASTA is the region's reference with those calls applied,
     a heterozygous SNP as its IUPAC code. VCF and FASTA need the matching
     reference. Warns when a Y target's sample appears female, whose chrY reads
     are mismapped."""

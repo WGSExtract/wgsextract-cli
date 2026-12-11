@@ -77,9 +77,9 @@ const entries = [
     get label() {
       return message("next.data.catalog.variant-calling");
     },
-    ops: ["call/all"],
+    ops: ["call/all", "call/small"],
     group: "Call variants",
-    keywords: "bcftools vcf snp indel delly sv cnv",
+    keywords: "bcftools snp indel vcf delly sv cnv",
   },
   {
     slug: "callability",
@@ -112,7 +112,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.clair3");
     },
-    ops: ["vcf/clair3"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "nanopore pacbio long read",
   },
@@ -192,7 +192,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.deepvariant");
     },
-    ops: ["vcf/deepvariant"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "google deep learning",
   },
@@ -245,7 +245,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.freebayes");
     },
-    ops: ["vcf/freebayes"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "haplotype bayesian",
   },
@@ -254,7 +254,7 @@ const entries = [
     get label() {
       return message("next.data.catalog.gatk-haplotypecaller");
     },
-    ops: ["vcf/gatk"],
+    ops: ["call/small"],
     group: "Call variants",
     keywords: "broad java",
   },

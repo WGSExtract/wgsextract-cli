@@ -37,7 +37,7 @@ ENTRIES: dict[str, CommandHelp] = {
         "that installs each; writes no files. With --json, the result's "
         "details.missing lists them.",
         "wgsextract ref needs -- info --input sample.cram",
-        "wgsextract --json ref needs -- vcf snp --input sample.bam",
+        "wgsextract --json ref needs -- call small --input sample.bam",
     ),
     "ref download": _h(
         "The FASTA at --out.",

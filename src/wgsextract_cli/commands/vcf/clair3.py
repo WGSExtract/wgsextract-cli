@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
 from wgsextract_cli.core.alignment.cram_staging import (
     needs_cram30,
@@ -129,12 +128,12 @@ _CUDA_PROBE = "import torch; print(torch.cuda.is_available())"
 # memory (CallVariantsFromCffiGPU); pileup workers need 5000 MiB.
 GPU_FREE_MIB = 8000
 _GPU_SETUP = (
-    "vcf clair3 --gpu needs x86-64 Linux (or WSL2) with an NVIDIA GPU, Docker, "
+    "call small --caller clair3 --gpu needs x86-64 Linux (or WSL2) with an NVIDIA GPU, Docker, "
     "the NVIDIA Container Toolkit and HKU's Clair3 GPU image: docker pull {image}"
 )
 WINDOWS_UNSUPPORTED = (
     "Clair3 is not available on Windows (Bioconda builds it for Linux and macOS "
-    "only). Run `vcf clair3` on Linux, for example under WSL2."
+    "only). Run `call small --caller clair3` on Linux, for example under WSL2."
 )
 # Before 2.0.5, libclair3 linked its own htslib, whose CRAM 3.1 decoder fails
 # on valid blocks (#604) that the host samtools reads; 2.0.5 bundles htslib
@@ -156,7 +155,7 @@ def require_supported_platform() -> None:
     if not clair3_host_supported():
         raise WGSExtractError(
             "Clair3 runs on Linux (x86-64, ARM64) and Apple Silicon macOS only; "
-            "Bioconda has no Clair3 2.x build for this host. Use `vcf deepvariant` "
+            "Bioconda has no Clair3 2.x build for this host. Use `call small --caller deepvariant` "
             "(the ONT default) here."
         )
 
@@ -167,7 +166,7 @@ def clair3_gpu_image() -> str:
 
 @dataclass(frozen=True)
 class GpuSetup:
-    """What `vcf clair3 --gpu` runs: the image, the Clair3 in it (None when
+    """What `call small --caller clair3 --gpu` runs: the image, the Clair3 in it (None when
     unknown) and the GPUs (nvidia-smi indexes) with room for its workers."""
 
     image: str
@@ -250,7 +249,7 @@ def verify_gpu() -> GpuSetup | MpsSetup:
         return verify_mps()
     if not sys.platform.startswith("linux") or machine not in ("x86_64", "amd64"):
         raise UsageError(
-            "vcf clair3 --gpu needs x86-64 Linux with an NVIDIA GPU, "
+            "call small --caller clair3 --gpu needs x86-64 Linux with an NVIDIA GPU, "
             "or Apple Silicon macOS with the WGSE-built MPS package. "
             "Run without --gpu here."
         )
@@ -309,7 +308,7 @@ def require_ont_read_groups(header: str) -> None:
     if platforms - {"ONT"}:
         raise WGSExtractError(
             f"The read groups name platform(s) {', '.join(sorted(platforms))}; "
-            "`vcf clair3` calls Nanopore (PL:ONT) reads only. Use `vcf deepvariant` "
+            "`call small --caller clair3` calls Nanopore (PL:ONT) reads only. Use `call small --caller deepvariant` "
             "for other platforms, or split out the ONT read groups."
         )
 
@@ -564,7 +563,7 @@ def _run_clair3(
     gpu: GpuSetup | None = None,
     mps: MpsSetup | None = None,
 ) -> None:
-    """``vcf clair3``: Clair3 on Nanopore reads into ``clair3.vcf.gz``, and
+    """``call small --caller clair3``: Clair3 on Nanopore reads into ``clair3.vcf.gz``, and
     with ``gvcf`` its gVCF there."""
     setup = setup or setup_caller(params)
     threads, outdir, ref = setup.threads, setup.outdir, setup.ref
@@ -572,8 +571,8 @@ def _run_clair3(
     detected = setup.platform
     if detected not in (None, "ont"):
         raise WGSExtractError(
-            f"The input looks like {detected} reads; `vcf clair3` calls Nanopore "
-            "reads. Use `vcf deepvariant` for other platforms."
+            f"The input looks like {detected} reads; `call small --caller clair3` calls Nanopore "
+            "reads. Use `call small --caller deepvariant` for other platforms."
         )
     header = get_bam_header(input_file, ref)
     require_ont_read_groups(header)
@@ -694,6 +693,3 @@ def _run_clair3(
                 raise WGSExtractError("Clair3 failed to produce merge_output.gvcf.gz.")
     if record:
         record_variants(out_vcf, "variants", warn_if_no_variants(out_vcf, ref, region))
-
-
-cmd_clair3 = cli_handler(VcfClair3Params, run_clair3)

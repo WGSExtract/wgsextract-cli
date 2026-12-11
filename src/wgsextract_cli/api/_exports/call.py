@@ -16,6 +16,7 @@ from ..call import (
 from ..call import (
     CallPhaseParams as CallPhaseParams,
 )
+from ..call import CallSmallParams as CallSmallParams
 from ..call import (
     CallSvParams as CallSvParams,
 )

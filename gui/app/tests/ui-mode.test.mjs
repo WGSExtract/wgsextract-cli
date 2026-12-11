@@ -52,7 +52,7 @@ test("an action's command words run from its first word to its first option, or 
 
   const prefixes = [commandPrefix(["qc", "vcf", "--engine", "variantqc", "--vcf", "x"]), commandPrefix(["health", "{{kind}}"])];
   assert.ok(commandRunBy("qc vcf", prefixes));
-  assert.ok(commandRunBy("vcf", prefixes));
+  assert.ok(commandRunBy("qc", prefixes));
   assert.ok(commandRunBy("health cyp2d6", prefixes));
   assert.ok(!commandRunBy("call phase", prefixes));
 });
@@ -63,7 +63,7 @@ test("WGS Extract's Basic mode runs VariantQC but not DeepVariant, and the Tools
   const prefixes = basicCommandPrefixes(manifest, tools);
 
   assert.ok(commandRunBy("qc vcf", prefixes));
-  assert.ok(!commandRunBy("vcf deepvariant", prefixes));
+  assert.ok(!commandRunBy("call small", prefixes));
   assert.ok(!commandRunBy("deps install", prefixes));
   assert.ok(commandRunBy("deps install", basicCommandPrefixes(manifest)));
 });

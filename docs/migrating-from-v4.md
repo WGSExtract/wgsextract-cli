@@ -83,8 +83,8 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `bam unalign` | |
 | Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `reads align` | Also BWA-MEM2 and pbmm2; platform checks |
 | fastp; FastQC (+MultiQC) | FASTQ: Analyze & Report: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
-| Whole-genome SNP VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf snp` | Sex-aware ploidy |
-| InDel VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
+| Whole-genome SNP VCF | BAM / CRAM: Extract & Transform: BCFTools | `call small` | Sex-aware ploidy |
+| InDel VCF | BAM / CRAM: Extract & Transform: BCFTools | `call small --variants indel` | v44.2 wrote no indels (below) |
 | Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `annotate custom`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
 | CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `call cnv`, `call sv` | New |
 | DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `reads subset --fraction 0.1` | Combines with `--wes` |
@@ -123,8 +123,8 @@ wgsextract reads extract --input sample.cram --region exome_targets.bed --outdir
 # FASTQ QC, alignment and variant calling
 wgsextract qc fastqc --input sample_R1.fastq.gz --r2 sample_R2.fastq.gz --multiqc
 wgsextract reads align --r1 sample_R1.fastq.gz --r2 sample_R2.fastq.gz --ref hs38.fa
-wgsextract vcf snp --input sample.cram --outdir new_outputs
-wgsextract vcf indel --input sample.cram --outdir new_outputs
+wgsextract call small --input sample.cram --outdir new_outputs
+wgsextract call small --variants indel --input sample.cram --outdir new_outputs
 ```
 
 ## Changed defaults

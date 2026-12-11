@@ -216,8 +216,8 @@ def test_691_lossless_profiles_are_readable_by_calling_extract_and_info(
                 if (fields := line.split("\t"))
             ]
         )
-        api.vcf.snp(
-            api.VcfSnpParams(
+        api.call.small(
+            api.CallSmallParams(
                 input=output,
                 ref=reads.ref,
                 outdir=out / "calls",

@@ -51,17 +51,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
-  const recipes = [
-    "call/all",
-    "vcf/snp",
-    "vcf/indel",
-    "vcf/deepvariant",
-    "vcf/gatk",
-    "vcf/clair3",
-    "vcf/freebayes",
-    "call/sv",
-    "call/cnv",
-  ].map((op) => ({
+  const recipes = ["call/all", "call/small", "call/sv", "call/cnv"].map((op) => ({
     op,
     kind: "job",
     params: { properties: { input: { type: "string", format: "path" } } },
@@ -88,15 +78,15 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     route.fulfill({ json: recipes.find(({ op }) => route.request().url().endsWith(`/ops/${op}`)) })
   );
   await page.route("**/v1/estimate?caller_checks=1", (route) => {
-    const { op, params } = route.request().postDataJSON();
+    const { params } = route.request().postDataJSON();
     assert.equal(params.input, reads);
     assert.equal(params.ref, reference);
     const diagnostics =
-      op === "vcf/freebayes"
+      params.caller === "freebayes"
         ? [{ code: "tool_missing", severity: "error", tool: "freebayes", message: "FreeBayes is not installed." }]
-        : op === "vcf/deepvariant" && params.gpu
+        : params.caller === "deepvariant" && params.gpu
           ? [{ code: "caller_backend_incompatible", severity: "error", message: "This host has no compatible GPU." }]
-          : op === "vcf/clair3"
+          : params.caller === "clair3"
             ? [
                 {
                   code: "caller_input_incompatible",
@@ -115,7 +105,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     assert.equal(op, undefined);
     assert.deepEqual(
       jobs.map(({ op }) => op),
-      ["vcf/snp", "vcf/gatk", "call/sv"]
+      ["call/small", "call/small", "call/sv"]
     );
     for (const { id, op, params } of jobs) {
       assert.equal(params.input, reads);

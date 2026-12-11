@@ -66,7 +66,7 @@ class RequestError(Exception):
 
 @dataclass(frozen=True)
 class Operation:
-    """One API function: ``name`` is its CLI command path ("vcf/snp")."""
+    """One API function: ``name`` is its CLI command path ("call/small")."""
 
     name: str
     params: type[Params]
@@ -93,7 +93,7 @@ class Operation:
 
     @property
     def tool_name(self) -> str:
-        """The MCP tool name: ``vcf_snp``."""
+        """The MCP tool name: ``call_small``."""
         return self.name.replace("/", "_").replace("-", "_")
 
     @property

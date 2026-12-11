@@ -59,7 +59,9 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
     "reads/align": { r1: path, r2: path, ref: path, format: enumField("BAM", "CRAM") },
     "reads/realign": { input: path, ref: path, dry_run: toggle, format: enumField("BAM", "CRAM") },
     "call/all": { input: path, types: { ...text, default: "snp,indel" }, reference_evidence: evidence },
-    "vcf/deepvariant": {
+    "call/small": {
+      caller: text,
+      model: text,
       input: path,
       region: text,
       reference_evidence: evidence,
@@ -67,8 +69,6 @@ test("#2009: paired reads and caller modes check the actual offline request", { 
       gpu: toggle,
       dry_run: toggle,
     },
-    "vcf/gatk": { input: path, region: text, reference_evidence: evidence, gpu: toggle },
-    "vcf/clair3": { input: path, region: text, reference_evidence: evidence, model: text },
   });
   await go("align");
   await chooseRadio(page, "Paired-end");

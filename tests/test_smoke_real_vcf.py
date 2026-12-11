@@ -80,7 +80,9 @@ class TestVcfCallingSmoke:
     @pytest.mark.skipif(FREEBAYES_MISSING or SAMTOOLS_MISSING, reason="tools missing")
     def test_vcf_freebayes(self):
         args = [
-            "vcf",
+            "call",
+            "small",
+            "--caller",
             "freebayes",
             "--input",
             self.fake_bam,

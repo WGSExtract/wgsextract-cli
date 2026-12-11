@@ -352,7 +352,7 @@ def run_small_variants(
     variants: bool = True,
     multi_pass: bool = False,
 ) -> None:
-    """``vcf snp`` / ``vcf indel``: bcftools mpileup | call into the output folder.
+    """``call small`` / ``call small --variants indel``: bcftools mpileup | call into the output folder.
 
     Without ``variants`` (``call all`` asked only for the gVCF, which holds
     SNPs and indels) the variant VCF isn't written, only the gVCF."""
@@ -563,10 +563,6 @@ def record_variants(out_vcf: str, role: str, count: int | None) -> None:
     """Register a called VCF and its record count on the result manifest."""
     current_result().add_output(out_vcf, role, metrics={"variants": count})
     current_result().add_metrics(variants=count)
-
-
-cmd_snp = cli_handler(VcfSnpParams, run_small_variants)
-cmd_indel = cli_handler(VcfIndelParams, run_small_variants)
 
 
 def _annotation_columns(ann_vcf: str) -> str:

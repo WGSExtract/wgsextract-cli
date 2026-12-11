@@ -312,8 +312,8 @@ def test_cli_result_file_records_a_missing_tool(tmp_path):
 
 def test_every_subcommand_gets_its_full_command_name():
     parser, _ = build_parser()
-    args = parser.parse_args(["vcf", "snp", "--json"])
-    assert args._command == "vcf snp" and args.json is True
+    args = parser.parse_args(["call", "small", "--json"])
+    assert args._command == "call small" and args.json is True
     assert parser.parse_args(["info", "chip", "--list"])._command == "info chip"
     assert parser.parse_args(["info"])._command == "info"
 
@@ -634,9 +634,17 @@ def test_cli_failed_run_reports_failure_with_exit_1(tmp_path):
     "argv",
     [
         ["call", "sv", "--pacbio", "--ont"],
-        ["vcf", "deepvariant", "--batch-size", "0"],
-        ["vcf", "deepvariant", "--gpu", "--checkpoint", "model.ckpt"],
-        ["vcf", "deepvariant", "--ont", "--pacbio"],
+        ["call", "small", "--caller", "deepvariant", "--batch-size", "0"],
+        [
+            "call",
+            "small",
+            "--caller",
+            "deepvariant",
+            "--gpu",
+            "--checkpoint",
+            "model.ckpt",
+        ],
+        ["call", "small", "--caller", "deepvariant", "--ont", "--pacbio"],
         ["reads", "realign", "--aligner", "bwa", "--preset", "map-ont"],
     ],
 )

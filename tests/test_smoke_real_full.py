@@ -371,7 +371,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
 
     _run_ok(
         [
-            "vcf",
+            "call",
+            "small",
+            "--caller",
             "freebayes",
             "--input",
             str(real_dataset.bam),
@@ -390,7 +392,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
     if check_tool("gatk"):
         _run_ok(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "gatk",
                 "--input",
                 str(real_dataset.bam),
@@ -407,7 +411,9 @@ def test_real_variant_calling(real_dataset: RealDataset, tmp_path: Path) -> None
     if check_tool("deepvariant"):
         _run_ok(
             [
-                "vcf",
+                "call",
+                "small",
+                "--caller",
                 "deepvariant",
                 "--input",
                 str(real_dataset.bam),

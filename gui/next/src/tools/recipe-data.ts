@@ -54,6 +54,15 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("sample", "next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"),
     ],
   },
+  "call/small": recipe(
+    "next.data.catalog.variant-calling",
+    "next.data.recipe.small-variant-calls-vcf",
+    "next.data.recipe.deepvariant-classifies-evidence-from-aligned-reads",
+    "caller",
+    "variants",
+    region,
+    evidence
+  ),
   "call/all": {
     action: "next.data.recipe.call-variants",
     output: "next.data.recipe.variant-calls-vcf",
@@ -86,34 +95,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         "next.data.recipe.a-gvcf-adds-reference-evidence-and"
       ),
       toggle("merge", "next.data.recipe.one-merged-vcf", "next.data.recipe.combine-selected-variant-types-in-one"),
-    ],
-  },
-  "vcf/deepvariant": {
-    action: "next.data.recipe.start-deepvariant",
-    output: "next.data.recipe.small-variant-calls-vcf",
-    topic: "variants",
-    dryRun: true,
-    summary: "next.data.recipe.call-snps-and-small-insertions-and",
-    lesson: "next.data.recipe.deepvariant-classifies-evidence-from-aligned-reads",
-    rows: [
-      toggle("gpu", "next.data.recipe.use-the-gpu", "next.data.recipe.check-inputs-to-validate-accelerator-and"),
-      {
-        name: "model_type",
-        label: "next.data.recipe.model",
-        control: "select",
-        unset: "next.data.recipe.automatic",
-        help: "next.data.recipe.detects-ont-reads-and-ultima-flow",
-        choices: [
-          choice("WGS", "next.data.recipe.whole-genome-wgs"),
-          choice("WES", "next.data.recipe.exome-wes"),
-          choice("PACBIO", "next.data.recipe.pacbio-hifi"),
-          choice("HYBRID_PACBIO_ILLUMINA", "next.data.recipe.pacbio-illumina"),
-          choice("ULTIMA", "next.data.recipe.ultima"),
-          choice("ONT_R104", "next.data.recipe.nanopore-r10"),
-        ],
-      },
-      region,
-      evidence,
     ],
   },
   "annotate/vep": {
@@ -335,15 +316,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     },
     yScope
   ),
-  "vcf/clair3": recipe(
-    "next.data.run.vcf-clair3.action",
-    "next.data.run.vcf-clair3.output",
-    "next.data.run.vcf-clair3.lesson",
-    "model",
-    region,
-    evidence,
-    "gpu"
-  ),
   "annotate/clinvar": {
     ...recipe(
       "next.data.run.vcf-clinvar.action",
@@ -497,22 +469,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "gene",
     field("expr", "next.data.recipe.include-expression"),
     "exclude_near_gaps"
-  ),
-  "vcf/freebayes": recipe(
-    "next.data.run.vcf-freebayes.action",
-    "next.data.run.vcf-freebayes.output",
-    "next.data.run.vcf-freebayes.lesson",
-    region,
-    "qc_min_depth"
-  ),
-  "vcf/gatk": recipe(
-    "next.data.run.vcf-gatk.action",
-    "next.data.run.vcf-gatk.output",
-    "next.data.run.vcf-gatk.lesson",
-    region,
-    evidence,
-    "scatter",
-    "gpu"
   ),
   "info/gene": recipe(
     "next.data.run.info-gene.action",
@@ -931,5 +887,61 @@ export const readExtractRecipes: Readonly<Record<string, Recipe>> = {
     "next.data.run.extract-unmapped.output",
     "next.data.run.extract-unmapped.lesson",
     "fastq"
+  ),
+};
+
+export const smallCallerRecipes: Readonly<Record<string, Recipe>> = {
+  deepvariant: {
+    action: "next.data.recipe.start-deepvariant",
+    output: "next.data.recipe.small-variant-calls-vcf",
+    topic: "variants",
+    dryRun: true,
+    summary: "next.data.recipe.call-snps-and-small-insertions-and",
+    lesson: "next.data.recipe.deepvariant-classifies-evidence-from-aligned-reads",
+    rows: [
+      toggle("gpu", "next.data.recipe.use-the-gpu", "next.data.recipe.check-inputs-to-validate-accelerator-and"),
+      {
+        name: "model_type",
+        label: "next.data.recipe.model",
+        control: "select",
+        unset: "next.data.recipe.automatic",
+        help: "next.data.recipe.detects-ont-reads-and-ultima-flow",
+        choices: [
+          choice("WGS", "next.data.recipe.whole-genome-wgs"),
+          choice("WES", "next.data.recipe.exome-wes"),
+          choice("PACBIO", "next.data.recipe.pacbio-hifi"),
+          choice("HYBRID_PACBIO_ILLUMINA", "next.data.recipe.pacbio-illumina"),
+          choice("ULTIMA", "next.data.recipe.ultima"),
+          choice("ONT_R104", "next.data.recipe.nanopore-r10"),
+        ],
+      },
+      region,
+      evidence,
+    ],
+  },
+  clair3: recipe(
+    "next.data.run.vcf-clair3.action",
+    "next.data.run.vcf-clair3.output",
+    "next.data.run.vcf-clair3.lesson",
+    "model",
+    region,
+    evidence,
+    "gpu"
+  ),
+  gatk: recipe(
+    "next.data.run.vcf-gatk.action",
+    "next.data.run.vcf-gatk.output",
+    "next.data.run.vcf-gatk.lesson",
+    region,
+    evidence,
+    "scatter",
+    "gpu"
+  ),
+  freebayes: recipe(
+    "next.data.run.vcf-freebayes.action",
+    "next.data.run.vcf-freebayes.output",
+    "next.data.run.vcf-freebayes.lesson",
+    region,
+    "qc_min_depth"
   ),
 };

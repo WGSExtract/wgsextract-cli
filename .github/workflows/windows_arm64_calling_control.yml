@@ -94,7 +94,7 @@ jobs:
             --input out/calling-control/inputs/HG00096.final.cram `
             --ref out/calling-control/inputs/GRCh38_full_analysis_set_plus_decoy_hla.fa `
             --threads 16 --memory 256M --outdir out/calling-control/calls `
-            vcf snp --region chr20:10000000-11000000 2>&1 |
+            call small --region chr20:10000000-11000000 2>&1 |
             Tee-Object out/calling-control/command.log
           if ($LASTEXITCODE) { throw "Native x64 public calling failed" }
       - name: Compare raw decoded VCF records without normalization
@@ -104,7 +104,7 @@ jobs:
           from pathlib import Path
           # Pinned from native Windows x64 and Linux x64 runs of main on 2026-11-14.
           # The previous pin (589fb4b1..., 251,928 bytes, FORMAT GT:PL:AD) predates
-          # `vcf snp` requesting FORMAT/AD,FORMAT/DP for depth-aware confidence
+          # `call small` requesting FORMAT/AD,FORMAT/DP for depth-aware confidence
           # labels (#383); the only body change is the added per-sample DP.
           expected = {"records": 1437, "body_bytes": 260506, "formats": ["GT:PL:DP:AD"],
                       "body_sha256": "d74f491db6eb9f2f6ee3188639d4ad44fd9c276f4af102f23d7c64eff8aff77f"}

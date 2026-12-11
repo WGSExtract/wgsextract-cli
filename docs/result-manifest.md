@@ -93,7 +93,7 @@ parser still treats external/compact documents as unvalidated input.
 | Field | Meaning |
 | --- | --- |
 | `schema` | Always `"wgsextract.result/1"`. |
-| `command` | The subcommand path, e.g. `"vcf snp"` or `"lineage y"`. |
+| `command` | The subcommand path, e.g. `"call small"` or `"lineage y"`. |
 | `certification` | Command certification at the time of the run. Older manifests omit it. The Tested or Experimental run notice is logged separately, not listed in `warnings`. Set `certification_notices = false` in `config.toml` to hide it without changing the recorded level. See `wgsextract help <command>` for evidence and limits. |
 | `status`, `exit_code`, `error` | `ok`, `failed` or `cancelled`; the process exit code; and `null` or `{kind, message}`, where `kind` is one of `failure`, `usage`, `missing_dependency` or `cancelled`. An error may include a stable message `code` and a `doc_url`. |
 | `inputs`, `outputs` | File records: `path` (absolute), optional `canonical_path` (the resolved local path at recording time), `kind` (`bam`, `cram`, `vcf`, `fasta`, `fastq`, `tsv`, `json`, `directory`, ...), `role` (what the file is to this command, e.g. `input`, `snps`, `mt_bam`, `haplogroup_report`), `exists`, `size_bytes`, `mtime` (UTC ISO 8601), `fingerprint`, `index` (the `.bai`/`.crai`/`.csi`/`.tbi`/`.fai` beside it, if any) and per-file `metrics`. |
@@ -206,7 +206,7 @@ size goes unnoticed. Use `wgsextract sign` for full-file digests.
 ### Run lineage and artifacts (pilot)
 
 The pilot of [#1182](https://github.com/WGSExtract/wgsextract-cli/issues/1182)
-links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
+links the manifests of a BAM/VCF workflow, such as `call small` followed by
 `analyze comprehensive --vcf-inputs`, without a separate lineage file.
 
 - **`run`.** Every document has a run record. `id` is a random 32-character
@@ -261,7 +261,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 
   | Code | Raised by | Problem |
   | --- | --- | --- |
-  | `assembly_mismatch` | BAM/CRAM variant callers (`vcf snp`, `vcf indel`, `call all`, ...), `analyze comprehensive` | The input is on another genome build than the reference or the other inputs. |
+  | `assembly_mismatch` | BAM/CRAM variant callers (`call small`, `call small --variants indel`, `call all`, ...), `analyze comprehensive` | The input is on another genome build than the reference or the other inputs. |
   | `reference_mismatch` | the same | Same build, but the contig names, lengths or MD5s differ from the reference. |
   | `index_stale`, `index_mismatch` | the same | The BAM/CRAM index is `stale` or `mismatched`. A `mismatched` VCF index is refused too. A missing or older VCF index is rebuilt, as before. |
   | `index_missing` | BAM/CRAM variant callers with `--region` | The region is read through the index. Calling the whole file still streams an unindexed BAM. |
@@ -283,7 +283,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `short_read_n50` | `info` | Long reads' N50 is under 3 kb, which suggests degraded DNA or a failed library (`read_n50`, `exact`, `threshold`). |
 | `low_mapped_read_fraction` | `info --detailed` | Under 95% of long reads map: contamination, a failed library or the wrong reference (`mapped_read_pct`, `threshold`). |
 | `mapped_read_fraction_unavailable` | `info --detailed` | Long reads' mapped percentage could not be estimated: no read starts in the sampled windows (a small targeted file). |
-| `alt_unaware`, `duplicates_unmarked` | `info`, `vcf snp`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
+| `alt_unaware`, `duplicates_unmarked` | `info`, `call small`/`indel`, `microarray` | The alignment has ALT contigs without ALT-aware mapping, or its duplicates are not marked. |
 | `high_homozygosity`, `low_homozygosity`, `high_no_call_rate` | `microarray` | Genotype statistics outside the expected range. |
 | `liftover_ambiguous` | `microarray` on hg38 | Sites the hg38-to-hg19 chain places more than once (`ambiguous`), or distinct sites that land on one hg19 position (`collision`), are exported as no-calls rather than placed arbitrarily. The run's `liftover_*` metrics count every outcome. |
 | `alignment_memory` | `reads align`, `reads realign` | minimap2 is estimated to need more RAM than is available (`aligner`, `estimated_gib`, `available_gib`, and `suggested_threads`/`suggested_memory` that fit, or `null`). The run continues. |
@@ -295,7 +295,7 @@ links the manifests of a BAM/VCF workflow, such as `vcf snp` followed by
 | `high_depth_imputation` | `call impute` | The reads average more than 8x on the autosomes (`depth`): calling them directly is as accurate and keeps rare variants. |
 | `rare_imputed_not_listed` | `annotate clinvar`, `annotate gnomad --max-af`, `analyze` | Imputed alleles rarer than 1% in the panel (`count`) were left out of the findings. |
 | `imputed_vcf` | `qc vcf`, `microarray` | The VCF was written by `call impute` (`tool`, `panel`): its genotypes are predicted from a reference panel, not read from the sample. `microarray` exports its `ImpLowConf` genotypes as no-calls. |
-| `parabricks_low_memory` | `reads align`/`reads realign`/`vcf gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
+| `parabricks_low_memory` | `reads align`/`reads realign`/`call small --caller gatk` with `--gpu` | The GPU had too little free memory for the tool's default mode, so it ran with its low-memory option (`tool`, `option`, `gpu_free_gib`). |
 | `parabricks_host_memory` | `--gpu` commands | Less RAM is available than the Parabricks tool needs for a whole genome, though the computer has its minimum (`tool`, `needed_gib`, `available_gib`); the run continues and may be killed partway. |
 | `parabricks_memory` | `--gpu` commands with `--no-gpu-memory-check` | The GPU or host memory is below what the tool needs (`tool`); the run continues and may fail. |
 | `no_variants`, `no_reads`, `nothing_annotated` | variant calling, alignment, extraction, annotation | An output is empty. `annotate chain` still writes an indexed, header-only VCF. |
@@ -358,12 +358,12 @@ as generic warnings.
 How refusals are classified:
 
 - **Your option choice is unsupported → 2.** Conflicting flags (`call sv
-  --pacbio --ont`, `reads align --r2` with ONT, Ultima or pbmm2 reads, `vcf gatk
+  --pacbio --ont`, `reads align --r2` with ONT, Ultima or pbmm2 reads, `call small --caller gatk
   --scatter --gpu`, a `--batch-size` that is not positive), aligner, preset
   and platform combinations that `reads align` and `reads realign` refuse (`--preset` with
   BWA, BWA for long reads, pbmm2 for ONT, `--gpu` with ONT, Ultima,
   `bwa-mem2`, PacBio CLR/subreads or a minimap2 preset Parabricks lacks, pbmm2
-  with a temporary directory), `vcf deepvariant --gpu` with `--checkpoint` or
+  with a temporary directory), `call small --caller deepvariant --gpu` with `--checkpoint` or
   a model Parabricks lacks, conflicting DeepVariant model selectors, a Clair3
   `--model` for another platform, a malformed `call sv --region`, `reads merge`
   with fewer than two distinct inputs or an `--output` extension that
@@ -379,9 +379,9 @@ How refusals are classified:
   Linux x86-64, and `--aligner pbmm2` on Windows. Choosing different options
   fixes the run.
 - **The command or input is unsupported here → 1.** A command with no native
-  build on this platform (for example `vep`, `health` typing commands, `vcf deepvariant` or
+  build on this platform (for example `vep`, `health` typing commands, `call small --caller deepvariant` or
   `call sv` on Windows), or an input that needs one (Ultima reads needing
-  GATK, or `vcf deepvariant --gpu` on reads it detects as Ultima). No choice
+  GATK, or `call small --caller deepvariant --gpu` on reads it detects as Ultima). No choice
   of options would help.
 - **A required tool is missing → 3.** This includes `deps check` when a
   mandatory tool is missing, `deps check --tool NAME` when `NAME` is not
@@ -441,7 +441,7 @@ BAM also `mapped_records` and `unmapped_records` (from the index, without
 decoding reads). CRAM counts come from container headers, which also count
 unmapped reads placed beside their mates, so a CRAM reports `records` only.
 Variant callers and annotators record `variants` per output VCF;
-`vcf snp` and `vcf indel` also record `bcftools_allocator` (`mimalloc` when
+`call small` and `call small --variants indel` also record `bcftools_allocator` (`mimalloc` when
 bcftools ran with wgse-mimalloc on Apple Silicon, else `system`; see
 [hardware.md](hardware.md#bcftools-with-mimalloc)); filtered
 outputs (`--min-score`, `--max-af`) are separate outputs with their own counts.

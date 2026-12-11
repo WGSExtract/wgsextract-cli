@@ -126,7 +126,7 @@ def test_1895_extraction_and_variant_calling_agree_on_regions(
     )
 
     run_wgsextract(
-        "vcf", "snp", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(called), "--region", region, "--ploidy", "2",
         "--reference-evidence", "gvcf",
     )  # fmt: skip
@@ -147,7 +147,7 @@ def test_1895_clair3_staging_and_calling_select_the_same_single_base(
     cram = as_cram(reads, "3.1", tmp_path / "reads.cram")
     outdir = tmp_path / "out"
     run_wgsextract(
-        "vcf", "clair3", "--input", cram, "--ref", reads.ref,
+        "call", "small", "--caller", "clair3", "--input", cram, "--ref", reads.ref,
         "--outdir", str(outdir), "--model", str(model), "-r", "chr1:1,000",
     )  # fmt: skip
 

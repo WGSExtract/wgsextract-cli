@@ -465,13 +465,13 @@ def test_global_options_parse_the_same_before_or_after_the_command(
     ("argv", "message"),
     [
         (["-i", "a.bam", "info", "--input", "b.bam"], "'-i a.bam' and '--input b.bam'"),
-        (["vcf", "-t", "auto", "snp", "-t", "4"], "'-t auto' and '-t 4'"),
+        (["call", "-t", "auto", "small", "-t", "4"], "'-t auto' and '-t 4'"),
         (["--keep-awake", "info", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
         (["--outdir", "a", "--outdir", "b", "info", "-o", "a"], "'--outdir b' and '-o a'"),
         # Only each level's last value counts, whatever the order (#371 review).
         (["--input", "a", "info", "--input", "a", "--input", "b"], "'--input a' and '--input b'"),
         (["--keep-awake", "info", "--keep-awake", "--no-keep-awake"], "'--keep-awake' and '--no-keep-awake'"),
-        (["--no-atomic-output", "vcf", "--atomic-output", "snp", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
+        (["--no-atomic-output", "call", "--atomic-output", "small", "--no-atomic-output"], "'--no-atomic-output' and '--atomic-output'"),
     ],
 )  # fmt: skip
 def test_conflicting_global_options_are_a_usage_error(argv, message, capsys):
@@ -507,14 +507,14 @@ def test_the_last_global_option_wins_within_one_command_level():
 def test_config_defaults_do_not_hide_a_global_given_before_the_command():
     _config('input = "/cfg/in.bam"\nthreads = 6\n')
 
-    args, _ = _parse(["--input", "x.bam", "vcf", "snp", "-t", "3"])
+    args, _ = _parse(["--input", "x.bam", "call", "small", "-t", "3"])
 
     assert (args.input, args.threads) == ("x.bam", 3)
 
 
 def test_command_help_lists_global_options_in_one_short_group(capsys):
     with pytest.raises(SystemExit):
-        main(["vcf", "snp", "--help"])
+        main(["call", "small", "--help"])
 
     out = capsys.readouterr().out
     usage, rest = out.split("\n\n", 1)

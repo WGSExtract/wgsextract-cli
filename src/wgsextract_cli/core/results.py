@@ -249,7 +249,7 @@ class CommandResult:
     schema: Literal["wgsextract.result/1"] = field(init=False, default=SCHEMA_ID)
     command: Annotated[
         str,
-        Constraints(description='The subcommand path, e.g. "vcf snp".', minLength=1),
+        Constraints(description='The subcommand path, e.g. "call small".', minLength=1),
     ]
     status: Status = "ok"
     exit_code: Annotated[

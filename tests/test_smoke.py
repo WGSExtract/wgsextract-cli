@@ -47,8 +47,11 @@ COMMANDS: list[tuple[str, list[str]]] = [
         "reads extract --region mt",
         ["reads", "extract", "--region", "mt", "--input", "{bam}", "--ref", "{ref}"],
     ),
-    ("vcf snp", ["vcf", "snp", "--input", "{bam}", "--ref", "{ref}"]),
-    ("vcf indel", ["vcf", "indel", "--input", "{bam}", "--ref", "{ref}"]),
+    ("call small", ["call", "small", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "call small --variants indel",
+        ["call", "small", "--variants", "indel", "--input", "{bam}", "--ref", "{ref}"],
+    ),
     (
         "annotate custom",
         [
@@ -69,7 +72,19 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ),
     ("call cnv", ["call", "cnv", "--input", "{bam}", "--ref", "{ref}"]),
     ("call sv", ["call", "sv", "--input", "{bam}", "--ref", "{ref}"]),
-    ("vcf freebayes", ["vcf", "freebayes", "--input", "{bam}", "--ref", "{ref}"]),
+    (
+        "call small --caller freebayes",
+        [
+            "call",
+            "small",
+            "--caller",
+            "freebayes",
+            "--input",
+            "{bam}",
+            "--ref",
+            "{ref}",
+        ],
+    ),
     (
         "vcf trio",
         [

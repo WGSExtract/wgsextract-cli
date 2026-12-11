@@ -8,36 +8,6 @@ ENTRIES: dict[str, CommandHelp] = {
         "wgsextract vcf clair3-onnx --stage pileup --model pileup.onnx "
         "--tensors pileup.npy --output pileup.prediction",
     ),
-    "vcf snp": _h(
-        "snps.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
-        "bcftools.g.vcf.gz (+ .tbi).",
-        "wgsextract vcf snp --input sample.cram",
-        "wgsextract vcf snp --input sample.cram --region chrM",
-    ),
-    "vcf indel": _h(
-        "indels.vcf.gz (+ .tbi); with --reference-evidence gvcf also "
-        "bcftools.g.vcf.gz (+ .tbi).",
-        "wgsextract vcf indel --input sample.cram",
-    ),
-    "vcf freebayes": _h(
-        "freebayes.vcf.gz (+ .tbi).",
-        "wgsextract vcf freebayes --input sample.cram --region chr20",
-    ),
-    "vcf gatk": _h(
-        "gatk.vcf.gz (+ .tbi).",
-        "wgsextract vcf gatk --input sample.cram",
-    ),
-    "vcf deepvariant": _h(
-        "deepvariant.vcf.gz (+ .tbi), deepvariant.vcf.gz.steps.json; optional "
-        "deepvariant.g.vcf.gz (+ .tbi). Resume work: .deepvariant.work.",
-        "wgsextract vcf deepvariant --input sample.cram",
-        "wgsextract vcf deepvariant --input hifi.bam --pacbio",
-        "wgsextract vcf deepvariant --input sample.cram --force-step call_variants",
-    ),
-    "vcf clair3": _h(
-        "clair3.vcf.gz (+ .tbi).",
-        "wgsextract vcf clair3 --input ont.bam",
-    ),
     # vcf: annotation, filtering and analysis
     "vcf filter": _h(
         "filtered.vcf.gz (+ .tbi).",

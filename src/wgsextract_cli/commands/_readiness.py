@@ -6,7 +6,7 @@ and each prerequisite is checked by the resolver the command itself uses:
 the platform refusals (``verify_platform_support``), the tools it runs
 (``COMMAND_NEEDS`` and the options that select tools, found and probed as
 ``deps check`` does), its input, reference genome and annotation data as
-``ref needs`` resolves them, and for ``vcf clair3`` and ``vcf deepvariant``
+``ref needs`` resolves them, and for ``call small --caller clair3`` and ``call small --caller deepvariant``
 the backend, images, GPUs and model weights their runs verify. Nothing is
 installed, pulled, downloaded or written, and no network request is made.
 """
@@ -39,17 +39,17 @@ DATA_CHECKED = frozenset(
         "qc fastp", "qc fastqc", "qc vcf",
         "reads index", "reads merge", "reads sort", "reads subset",
         "reads unindex", "reads unsort",
-        "annotate alphamissense", "annotate cadd", "call all", "vcf clair3", "annotate clinvar",
-        "vcf deepvariant", "vcf filter", "vcf freebayes", "annotate gerp",
-        "annotate gnomad", "vcf indel", "annotate pharmgkb", "annotate phylop", "annotate revel",
-        "vcf snp", "annotate spliceai", "vcf export",
+        "annotate alphamissense", "annotate cadd", "call all", "call small", "annotate clinvar",
+        "vcf filter", "annotate gerp",
+        "annotate gnomad", "annotate pharmgkb", "annotate phylop", "annotate revel",
+        "annotate spliceai", "vcf export",
     }
 )  # fmt: skip
 
 # Tools a caller family reports itself, as its backend.
 _FAMILY_TOOLS = {
-    "vcf clair3": {"docker", "run_clair3.sh", "wgse-clair3"},
-    "vcf deepvariant": {"docker", "run_deepvariant", "wgse-deepvariant"},
+    "clair3": {"docker", "run_clair3.sh", "wgse-clair3"},
+    "deepvariant": {"docker", "run_deepvariant", "wgse-deepvariant"},
 }
 
 
@@ -63,7 +63,7 @@ def inspect_command(argv: list[str]) -> Report:
     if not argv:
         raise UsageError(
             "Give the command to check after --, e.g. "
-            "deps ready -- vcf snp --input sample.bam"
+            "deps ready -- call small --input sample.bam"
         )
     config = config_path_from_argv(argv)
     with command_config(config) as loaded:
@@ -114,7 +114,8 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
         verify_platform_support(args)
     except WGSExtractError as error:
         report.add(Item("platform", command, UNSUPPORTED, detail=str(error)))
-    family = _FAMILY_TOOLS.get(command, set())
+    caller = str(getattr(args, "caller", "") or "") if command == "call small" else ""
+    family = _FAMILY_TOOLS.get(caller, set())
     for tool in command_tools(args):
         if tool not in family:
             report.add(tool_item(tool, override=executable_override(tool, args)))
@@ -132,19 +133,19 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
                 "lists what is installed",
             )
         )
-    if command in _FAMILY_TOOLS:
-        report.add(*_family_items(command, args, data))
+    if caller in _FAMILY_TOOLS:
+        report.add(*_family_items(caller, args, data))
 
 
 def _family_items(
-    command: str, args: argparse.Namespace, data: list[Item]
+    caller: str, args: argparse.Namespace, data: list[Item]
 ) -> list[Item]:
     from wgsextract_cli.api._params import from_namespace
 
     reference = next(
         (item.path for item in data if item.kind == "reference" and item.path), None
     )
-    if command == "vcf clair3":
+    if caller == "clair3":
         from wgsextract_cli.api.vcf_specs.calling import VcfClair3Params
         from wgsextract_cli.commands.vcf.clair3_readiness import clair3_items
 

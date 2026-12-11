@@ -153,8 +153,8 @@ component doesn't grant a right to redistribute it. The server doesn't offer
 the check, since its command line names paths on the host.
 
 ```sh
-wgsextract deps ready -- vcf clair3 --input ont.bam --gpu
-wgsextract --json deps ready -- vcf deepvariant --input sample.cram
+wgsextract deps ready -- call small --caller clair3 --input ont.bam --gpu
+wgsextract --json deps ready -- call small --caller deepvariant --input sample.cram
 ```
 
 ## What goes where

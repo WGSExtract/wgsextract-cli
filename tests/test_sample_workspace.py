@@ -501,7 +501,7 @@ from wgsextract_cli.commands.info.metrics import sample_sex
 from wgsextract_cli.core.alignment.sequencing import input_platform
 from wgsextract_cli.core.results import CommandResult, collecting
 
-result = CommandResult(command="vcf snp")
+result = CommandResult(command="call small")
 with collecting(result):
     sex = sample_sex(sys.argv[1])
     platform = input_platform(sys.argv[1])

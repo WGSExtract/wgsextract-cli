@@ -96,6 +96,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   input: ["next.data.recipe.input-file", "next.data.recipe.choose-the-local-source-this-recipe"],
   input_ref: ["next.data.field.input-ref", "next.data.field.input-ref-help"],
   inputs: ["next.data.recipe.input-files", "next.data.recipe.add-each-local-source-you-want"],
+  variants: ["next.data.recipe.small-variant-output", "next.data.recipe.bcftools-variant-type-help"],
   keep_fastq: ["next.data.field.keep-fastq", "next.data.field.keep-fastq-help"],
   library: ["next.data.recipe.read-group-library-name", "next.data.recipe.set-the-library-name-in-the"],
   list_revisions: [

@@ -38,7 +38,7 @@ from ._command_migration_rewrite import (
 # Increment whenever a reorganisation phase adds entries to RENAMED_COMMANDS or
 # extends the fields rewritten, so the automatic one-time migration runs once
 # after upgrade.
-MIGRATION_VERSION = 8
+MIGRATION_VERSION = 9
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
@@ -121,6 +121,12 @@ RENAMED_COMMANDS: Mapping[str, str] = MappingProxyType(
         "extract y-mt-extract": "reads extract",
         "extract unmapped": "reads extract",
         "extract custom": "reads extract",
+        "vcf snp": "call small",
+        "vcf indel": "call small",
+        "vcf freebayes": "call small",
+        "vcf gatk": "call small",
+        "vcf deepvariant": "call small",
+        "vcf clair3": "call small",
     }
 )
 
@@ -134,6 +140,12 @@ RENAMED_COMMAND_ARGUMENTS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         "extract ydna-bam": {"region": "y"},
         "extract y-mt-extract": {"region": "ymt"},
         "extract unmapped": {"region": "unmapped"},
+        "vcf snp": {"caller": "bcftools", "variants": "snp"},
+        "vcf indel": {"caller": "bcftools", "variants": "indel"},
+        "vcf freebayes": {"caller": "freebayes"},
+        "vcf gatk": {"caller": "gatk"},
+        "vcf deepvariant": {"caller": "deepvariant"},
+        "vcf clair3": {"caller": "clair3"},
     }
 )
 

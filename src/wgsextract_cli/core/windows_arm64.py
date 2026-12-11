@@ -51,13 +51,13 @@ def unsupported_windows_arm64_tool(tool: str) -> str | None:
             "GATK is not supported on native Windows ARM64 (win-arm64) in phase 1: "
             "the pinned GKL PairHMM and Smith-Waterman kernels are x86-only. "
             "Java fallback, Prism and ARM64EC are not supported. "
-            "Use `vcf snp` or `vcf indel` with native bcftools."
+            "Use `call small` or `call small --variants indel` with native bcftools."
         )
     return (
         "DeepVariant is not supported on native Windows ARM64 (win-arm64): "
         "no qualified native toolchain is available. "
         "Prism, WSL and x86 containers are not supported. "
-        "Use `vcf snp` or `vcf indel` with native bcftools."
+        "Use `call small` or `call small --variants indel` with native bcftools."
     )
 
 

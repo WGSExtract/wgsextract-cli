@@ -88,9 +88,9 @@ def test_the_line_shows_the_step_and_clears_before_other_output():
 
 def test_the_line_names_the_running_tool():
     with _terminal() as tty:
-        with live_status.LiveStatus("vcf snp", tty, delay=0, interval=0.01):
+        with live_status.LiveStatus("call small", tty, delay=0, interval=0.01):
             run_command([sys.executable, "-c", "import time; time.sleep(0.3)"])
-    assert "vcf snp: python" in tty.getvalue()
+    assert "call small: python" in tty.getvalue()
 
 
 @contextlib.contextmanager
@@ -130,8 +130,8 @@ def test_tools_writing_to_the_terminal_do_not_overwrite_the_line():
     through the line-clearing streams too."""
     write = "import sys; sys.stdout.write('out\\n'); sys.stderr.write('err\\n')"
     with _pty_terminal() as (terminal, side, received):
-        with live_status.LiveStatus("vcf snp", terminal, delay=0, interval=0.01):
-            _wait_for(lambda: b"vcf snp" in received)
+        with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
+            _wait_for(lambda: b"call small" in received)
             run_command([sys.executable, "-c", write], check=False)
             popen([sys.executable, "-c", write], stdout=side, stderr=side).wait()
         # Everything is on the terminal; wait for the pty to deliver it.
@@ -159,7 +159,7 @@ def test_a_started_tool_has_written_everything_once_it_has_finished(
     is on the terminal, ahead of whatever is written next."""
     _slow_relays(monkeypatch, 0.3)
     with _pty_terminal() as (terminal, _side, received):
-        with live_status.LiveStatus("vcf snp", terminal, delay=0, interval=0.01):
+        with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
             finish(popen([sys.executable, "-c", "print('done')"]))
             sys.stdout.write("next\n")
         _wait_for(lambda: b"next" in received and b"done" in received)
@@ -173,7 +173,7 @@ def test_a_timed_wait_counts_relaying_against_its_timeout(monkeypatch):
     _slow_relays(monkeypatch, 1.4)
     tool = [sys.executable, "-c", "import time; time.sleep(0.6); print('done')"]
     with _pty_terminal() as (terminal, _side, _received):
-        with live_status.LiveStatus("vcf snp", terminal, delay=0, interval=0.01):
+        with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
             process = popen(tool)
             with pytest.raises(subprocess.TimeoutExpired):
                 process.wait(timeout=1.0)
@@ -185,7 +185,7 @@ def test_a_timed_wait_counts_relaying_against_its_timeout(monkeypatch):
 def test_1213_cancellation_stops_relay_after_launcher_exits():
     cancel = threading.Event()
     with _pty_terminal() as (terminal, _side, received):
-        with live_status.LiveStatus("vcf snp", terminal, delay=0, interval=0.01):
+        with live_status.LiveStatus("call small", terminal, delay=0, interval=0.01):
             process = popen(["sh", "-c", 'sleep 30 & echo "$!"; exit'])
             try:
                 _wait_for(lambda: process.returncode is not None and b"\n" in received)
@@ -239,7 +239,7 @@ def test_steps_do_nothing_without_a_display():
 
 def test_finished_contigs_reach_the_line_through_progress_events():
     with _terminal() as tty:
-        line = live_status.LiveStatus("vcf snp", tty, delay=0, interval=0.01)
+        line = live_status.LiveStatus("call small", tty, delay=0, interval=0.01)
         with line, dispatch._rendering_progress(line):
             # Parallel workers' steps overlap; one ending doesn't clear the count.
             with live_status.step("bcftools call"):

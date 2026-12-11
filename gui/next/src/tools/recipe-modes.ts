@@ -53,6 +53,32 @@ export function inactiveFields(op: string, drafts: Record<string, Draft>) {
         : ["y_scope"]),
     ];
   }
+  if (op === "call/small") {
+    const caller = drafts.caller || "bcftools";
+    return [
+      ...(caller === "bcftools" ? [] : ["variants", "parallel", "baq", "mimalloc", "ploidy", "ploidy_file"]),
+      ...(caller === "gatk" ? [] : ["scatter", "pair_hmm_cuda", "pair_hmm_neon"]),
+      ...(caller === "deepvariant"
+        ? []
+        : [
+            "wes",
+            "ont",
+            "pacbio",
+            "model_type",
+            "checkpoint",
+            "batch_size",
+            "direct_cram31",
+            "restart",
+            "force_steps",
+            "dry_run",
+          ]),
+      ...(caller === "clair3" ? [] : ["model"]),
+      ...(caller === "deepvariant" || caller === "clair3" ? [] : ["no_preflight"]),
+      ...(caller === "gatk" || caller === "deepvariant" ? [] : ["no_gpu_memory_check"]),
+      ...(caller === "gatk" || caller === "deepvariant" || caller === "clair3" ? [] : ["gpu"]),
+      ...(caller === "freebayes" ? ["reference_evidence"] : []),
+    ];
+  }
   if (op === "qc/vcf") {
     return [
       ...(drafts.engine === "variantqc" ? [] : ["extra_vcf", "ref", "memory"]),

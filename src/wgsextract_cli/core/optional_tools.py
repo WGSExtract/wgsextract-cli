@@ -575,15 +575,25 @@ def _impute_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
-def _gvcf_tools(args: argparse.Namespace) -> list[str]:
-    """DeepVariant writes its gVCF reference evidence with bcftools."""
-    return ["bcftools"] if getattr(args, "reference_evidence", None) == "gvcf" else []
+def _small_call_tools(args: argparse.Namespace) -> list[str]:
+    caller = getattr(args, "caller", None) or "bcftools"
+    if caller == "bcftools":
+        return ["bcftools"]
+    tools = ["bgzip"]
+    if (
+        caller in {"freebayes", "clair3"}
+        or getattr(args, "reference_evidence", None) == "gvcf"
+    ):
+        tools.append("bcftools")
+    if caller == "gatk" and not getattr(args, "gpu", False):
+        tools.append("gatk")
+    return tools
 
 
 def _y_mt_extract_tools(args: argparse.Namespace) -> list[str]:
+    """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
     if getattr(args, "region", None) != "ymt":
         return []
-    """T2T YFull extraction realigns non-T2T alignments with bwa or minimap2."""
     if getattr(args, "t2t", False) is not True:
         return []
     raw_input = getattr(args, "input", None)
@@ -614,7 +624,7 @@ _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "vep download": lambda args: _vep_tools(args, download=True),
     "call phase": _phase_tools,
     "call impute": _impute_tools,
-    "vcf deepvariant": _gvcf_tools,
+    "call small": _small_call_tools,
     "qc vcf": _qc_vcf_tools,
 }
 _VEP_TOOLS = frozenset({"vep", "vep-rs", "vep-cache-builder"})
@@ -660,6 +670,12 @@ def command_tools(
     if getattr(args, "delete", False) is True:
         return []  # `ref imputation --delete` removes files; it runs no tools.
     wanted = [*tools, *_chosen(args, optional)]
+    if (
+        command == "call small"
+        and getattr(args, "gpu", False)
+        and getattr(args, "caller", None) == "gatk"
+    ):
+        wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
     if resolver := _COMMAND_TOOLS.get(command):

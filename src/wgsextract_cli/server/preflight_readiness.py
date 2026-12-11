@@ -99,7 +99,6 @@ _ALIGNMENT_INDEX = frozenset(
     {
         "info/coverage-sample",
         "reads/extract",
-        "vcf/clair3",
         "call/impute",
     }
 )
@@ -727,7 +726,8 @@ def _index_diagnostics(
     if name == "vcf/index":
         return []
     needed = alignment and (
-        name in _ALIGNMENT_INDEX
+        (name == "call/small" and values.get("caller") == "clair3")
+        or name in _ALIGNMENT_INDEX
         and not (name == "reads/extract" and values.get("region") == "unmapped")
         or (
             name in _INDEX_IF_REGION

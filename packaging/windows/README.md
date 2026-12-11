@@ -58,7 +58,7 @@ Unix tools assume what Windows doesn't give them. The recipes deal with:
 
 Each tool's output was compared with the Linux Bioconda build on the same
 input, using real reads against the full hs38DH reference: bwa, minimap2,
-samblaster, fastp, and the `reads align`, `vcf snp`, `bam unalign` and `microarray`
+samblaster, fastp, and the `reads align`, `call small`, `bam unalign` and `microarray`
 workflows give identical results. bwa-mem2 alignment equivalence was verified
 with the chr20 reference. Its `windows-tools-8` package (`2.3-wgse_2`) also
 passed the separate native Windows/Linux full-human index gate: all five

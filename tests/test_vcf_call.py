@@ -216,7 +216,7 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     out = tmp_path / "gvcf output"
 
     run_wgsextract(
-        "vcf", "snp", "--input", sample.cram, "--ref", sample.ref, "--outdir", str(out),
+        "call", "small", "--input", sample.cram, "--ref", sample.ref, "--outdir", str(out),
         "--ploidy-file", str(table), "--reference-evidence=gvcf", "--threads", "1",
     )  # fmt: skip
 

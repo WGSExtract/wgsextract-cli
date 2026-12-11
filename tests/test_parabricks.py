@@ -288,7 +288,7 @@ def test_gpu_calling_runs_the_parabricks_caller_over_each_region(
     out = tmp_path / "out"
 
     run_wgsextract(
-        "vcf", command, "--gpu", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--caller", command, "--gpu", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(out), "-r", "chr1:1000-1100,chr1:2000-2100", *options,
     )  # fmt: skip
 
@@ -311,7 +311,7 @@ def test_1654_parabricks_publishes_uppercase_calls(tmp_path, gpu, caller):
     out = tmp_path / "calls"
 
     run_wgsextract(
-        "vcf", caller, "--gpu", "--input", sample.bam, "--ref", masked,
+        "call", "small", "--caller", caller, "--gpu", "--input", sample.bam, "--ref", masked,
         "--outdir", str(out), "--threads", "1", "-r", "chr1:1000-1100",
     )  # fmt: skip
 
@@ -344,7 +344,7 @@ def test_gpu_calling_reads_a_bed_region_from_its_own_folder(tmp_path, gpu, linke
     out = tmp_path / "out"
 
     run_wgsextract(
-        "vcf", "deepvariant", "--gpu", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--caller", "deepvariant", "--gpu", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(out), "-r", os.path.relpath(bed),
     )  # fmt: skip
 
@@ -355,7 +355,7 @@ def test_gpu_calling_reads_a_bed_region_from_its_own_folder(tmp_path, gpu, linke
 def test_gpu_deepvariant_refuses_a_custom_checkpoint(tmp_path, parabricks_x86):
     with pytest.raises(UsageError, match="checkpoint"):
         run_wgsextract(
-            "vcf", "deepvariant", "--gpu", "--input", str(tmp_path / "x.bam"),
+            "call", "small", "--caller", "deepvariant", "--gpu", "--input", str(tmp_path / "x.bam"),
             "--checkpoint", str(tmp_path / "model.ckpt"),
         )  # fmt: skip
 
@@ -443,7 +443,7 @@ def test_a_16_gb_gpu_runs_haplotypecaller_in_low_memory_mode(tmp_path, gpu):
     gpu.set_gpus((15_360, 300))
     sample = snp_sample(tmp_path, read_group="@RG\tID:rg\tSM:S")
     run_wgsextract(
-        "vcf", "gatk", "--gpu", "--input", sample.bam, "--ref", sample.ref,
+        "call", "small", "--caller", "gatk", "--gpu", "--input", sample.bam, "--ref", sample.ref,
         "--outdir", str(tmp_path / "out"), "-r", "chr1:1000-1100",
     )  # fmt: skip
     assert (tmp_path / "out" / "gatk.vcf.gz").is_file()
@@ -593,8 +593,8 @@ def test_gpu_deepvariant_writes_the_gvcf_in_the_same_run_863(tmp_path, gpu):
 
     (tmp_path / "sample").mkdir()
     sample = snp_sample(tmp_path / "sample")
-    result = api.vcf.deepvariant(
-        api.VcfDeepvariantParams(
+    result = api.call.small(
+        api.CallSmallParams(caller="deepvariant",
             input=sample.bam, ref=sample.ref, outdir=tmp_path / "out", gpu=True,
             region="chr1:1000-1100", reference_evidence="gvcf",
         )

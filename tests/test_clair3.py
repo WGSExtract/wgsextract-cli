@@ -244,7 +244,7 @@ def test_clair3_calls_the_region_for_the_reads_sample(
     monkeypatch.setenv("PYTHONPATH", str(tmp_path / "our-site-packages"))
     outdir = tmp_path / "out"
     run_wgsextract(
-        "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref,
+        "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref,
         "--outdir", str(outdir), "--model", str(model), "-r", "chr1:900-1100",
     )  # fmt: skip
 
@@ -295,7 +295,7 @@ def test_clair3_reads_cram_31(
     outdir = tmp_path / "out dir"
     with caplog.at_level("INFO"):
         run_wgsextract(
-            "vcf", "clair3", "--input", cram, "--ref", reads.ref,
+            "call", "small", "--caller", "clair3", "--input", cram, "--ref", reads.ref,
             "--outdir", str(outdir), "--model", str(model), "-r", "chr1:900-1100",
         )  # fmt: skip
 
@@ -328,7 +328,7 @@ def test_clair3_calls_from_paths_with_spaces(
         source = as_cram(reads, "3.0", home / "my reads.cram")
     outdir = home / "wgse out"
     run_wgsextract(
-        "vcf", "clair3", "--input", source, "--ref", reads.ref,
+        "call", "small", "--caller", "clair3", "--input", source, "--ref", reads.ref,
         "--outdir", str(outdir), "--model", str(model), "-r", "chr1:900-1100",
     )  # fmt: skip
 
@@ -366,7 +366,7 @@ def test_clair3_model_given_as_dot_or_dotdot(
     monkeypatch.chdir(model if relative == "." else model / "sub")
     outdir = tmp_path / "out"
     run_wgsextract(
-        "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref,
+        "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref,
         "--outdir", str(outdir), "--model", relative, "-r", "chr1:900-1100",
     )  # fmt: skip
 
@@ -395,7 +395,7 @@ def test_clair3_links_go_in_the_configured_temp_directory(
     chosen = tmp_path / "scratch"
     chosen.mkdir()
     monkeypatch.setitem(clair3.settings, "temp_directory", str(chosen))
-    args = ("vcf", "clair3", "--ref", reads.ref, "--model", str(model),
+    args = ("call", "small", "--caller", "clair3", "--ref", reads.ref, "--model", str(model),
             "-r", "chr1:900-1100")  # fmt: skip
     run_wgsextract(*args, "--input", reads.bam, "--outdir", str(tmp_path / "out"))
     (run,) = fake_clair3.runs()
@@ -404,7 +404,7 @@ def test_clair3_links_go_in_the_configured_temp_directory(
 
     plain = snp_sample(tmp_path, DORADO_RG)
     run_wgsextract(
-        "vcf", "clair3", "--ref", plain.ref, "--model", str(model),
+        "call", "small", "--caller", "clair3", "--ref", plain.ref, "--model", str(model),
         "-r", "chr1:900-1100", "--input", plain.bam,
         "--outdir", str(tmp_path / "o3"),
     )  # fmt: skip
@@ -442,7 +442,7 @@ def test_clair3_failure_reports_clair3s_own_errors(
     outdir = tmp_path / "out"
     with pytest.raises(WGSExtractError) as failure:
         run_wgsextract(
-            "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref,
+            "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref,
             "--outdir", str(outdir), "--model", str(model),
         )  # fmt: skip
     message = str(failure.value)
@@ -457,7 +457,16 @@ def test_non_ont_input_is_refused(tmp_path, linux_x86, fake_clair3):
     require_runnable("samtools", "bcftools", "tabix")
     reads = snp_sample(tmp_path, "@RG\tID:rg\tSM:HG002\tPL:PACBIO")
     with pytest.raises(WGSExtractError, match="looks like pacbio"):
-        run_wgsextract("vcf", "clair3", "--input", reads.bam, "--ref", reads.ref)
+        run_wgsextract(
+            "call",
+            "small",
+            "--caller",
+            "clair3",
+            "--input",
+            reads.bam,
+            "--ref",
+            reads.ref,
+        )
     assert fake_clair3.runs() == []
 
 
@@ -498,11 +507,13 @@ def test_missing_clair3_names_its_pixi_environment(fake_pixi, monkeypatch, linux
     clear_tool_caches()
 
     with pytest.raises(MissingDependencyError, match=r"run_clair3\.sh.*-e clair3"):
-        run_wgsextract("vcf", "clair3", "--input", "reads.bam")
+        run_wgsextract("call", "small", "--caller", "clair3", "--input", "reads.bam")
 
 
 def test_windows_is_refused_before_inputs_are_resolved(monkeypatch):
-    args = build_parser()[0].parse_args(["vcf", "clair3", "--input", "reads.bam"])
+    args = build_parser()[0].parse_args(
+        ["call", "small", "--caller", "clair3", "--input", "reads.bam"]
+    )
     monkeypatch.setattr(sys, "platform", "win32")
     with pytest.raises(WGSExtractError, match="not available on Windows.*WSL2"):
         verify_platform_support(args)
@@ -570,7 +581,7 @@ def gpu_call(gpu, model: Path, *options: str, reads=None, cram: str = "") -> Non
     """--gpu on ``reads`` (a snp_sample; default the fixture's), or its ``cram``."""
     reads = reads or gpu.reads
     run_wgsextract(
-        "vcf", "clair3", "--input", cram or reads.bam, "--ref", reads.ref,
+        "call", "small", "--caller", "clair3", "--input", cram or reads.bam, "--ref", reads.ref,
         "--gpu", "--outdir", str(gpu.out), "--model", str(model),
         "-r", "chr1:900-1100", *options,
     )  # fmt: skip
@@ -737,7 +748,7 @@ def test_temp_space_is_sized_for_the_contigs_the_reads_are_on(
     assert room.estimated_bytes
     volumes.free[clair3_gpu.out] = room.estimated_bytes / GIB
     run_wgsextract(
-        "vcf", "clair3", "--input", path, "--ref", str(ref), "--gpu",
+        "call", "small", "--caller", "clair3", "--input", path, "--ref", str(ref), "--gpu",
         "--outdir", str(clair3_gpu.out),
         "--model", str(make_model(tmp_path, "my_r1041_model")),
     )  # fmt: skip
@@ -758,7 +769,7 @@ def test_region_is_sized_at_its_own_depth(tmp_path, clair3_gpu, caplog):
     ).stdout
     depth = int(bedcov.split()[3]) / 3000
     run_wgsextract(
-        "vcf", "clair3", "--input", reads.bam, "--ref", reads.ref, "--gpu",
+        "call", "small", "--caller", "clair3", "--input", reads.bam, "--ref", reads.ref, "--gpu",
         "--outdir", str(clair3_gpu.out), "-r", "chr1:1-3000",
         "--model", str(make_model(tmp_path, "my_r1041_model")),
     )  # fmt: skip
@@ -812,7 +823,7 @@ def test_staged_reads_state_the_host_requirement_once(
     clair3_gpu.docker.add_image("my/clair3:latest")
     monkeypatch.setitem(clair3.settings, "clair3_gpu_image", "my/clair3:latest")
     cram = as_cram(clair3_gpu.reads, "3.1", tmp_path / "reads.cram")
-    result = CommandResult(command="vcf clair3")
+    result = CommandResult(command="call small")
     with collecting(result):
         gpu_call(clair3_gpu, make_model(tmp_path, "my_r1041_model"), cram=cram)
 

@@ -10,7 +10,6 @@ from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
-from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfFreebayesParams, VcfGatkParams
 from wgsextract_cli.core import ultima
 from wgsextract_cli.core.alignment.cram_staging import (
@@ -187,7 +186,7 @@ def _gatk_cram_hint(input_file: str, stderr: object) -> str | None:
 
 
 def run_freebayes(params: VcfFreebayesParams) -> None:
-    """``vcf freebayes``: FreeBayes into ``freebayes.vcf.gz``."""
+    """``call small --caller freebayes``: FreeBayes into ``freebayes.vcf.gz``."""
     verify_dependencies(["freebayes", "bcftools", "bgzip", "tabix", "samtools"])
     setup = setup_caller(params)
     outdir, ref = setup.outdir, setup.ref
@@ -378,7 +377,7 @@ def _run_gatk(
     read_index: str | None = None,
     gatk_command: list[str] | None = None,
 ) -> None:
-    """``vcf gatk``: HaplotypeCaller into ``gatk.vcf.gz``, or Parabricks.
+    """``call small --caller gatk``: HaplotypeCaller into ``gatk.vcf.gz``, or Parabricks.
 
     With ``gvcf``, HaplotypeCaller writes its gVCF there (-ERC GVCF, GQ
     bands GATK_BANDS) and GenotypeGVCFs genotypes it into the VCF.
@@ -583,7 +582,3 @@ def _run_gatk(
         if region_file:
             Path(region_file).unlink(missing_ok=True)
         shutil.rmtree(gatk_tmp, ignore_errors=True)
-
-
-cmd_freebayes = cli_handler(VcfFreebayesParams, run_freebayes)
-cmd_gatk = cli_handler(VcfGatkParams, run_gatk)

@@ -1,7 +1,7 @@
 name: wgse-mimalloc
 
 # Builds the wgse-mimalloc conda package (packaging/mimalloc): mimalloc with
-# malloc override enabled, which `vcf snp`/`vcf indel` inject into bcftools on
+# malloc override enabled, which `call small`/`call small --variants indel` inject into bcftools on
 # Apple Silicon (#646). Builds on every change to it, and publishes it to a
 # release when asked: Actions > wgse-mimalloc > Run workflow, with a new tag
 # such as wgse-mimalloc-2. Then pin pixi.toml's wgse-mimalloc to the new
@@ -80,4 +80,4 @@ jobs:
           sha256sums: "true"
           description: |
             mimalloc built with malloc override for Apple Silicon, as a conda package that Pixi installs.
-            `vcf snp`/`vcf indel` inject it into bcftools (#646). MIT-licensed (microsoft/mimalloc); the license is in the package.
+            `call small`/`call small --variants indel` inject it into bcftools (#646). MIT-licensed (microsoft/mimalloc); the license is in the package.

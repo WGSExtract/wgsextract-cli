@@ -10,6 +10,7 @@ from ._specs.extract import CallYParams as CallYParams
 from .vcf_specs.calling import CallAllParams as CallAllParams
 from .vcf_specs.calling import CallCnvParams as CallCnvParams
 from .vcf_specs.calling import CallPhaseParams as CallPhaseParams
+from .vcf_specs.calling import CallSmallParams as CallSmallParams
 from .vcf_specs.calling import CallSvParams as CallSvParams
 from .vcf_specs.files import CallImputeParams as CallImputeParams
 
@@ -54,6 +55,19 @@ def all(
     from wgsextract_cli.commands.call.all import run_call
 
     return execute(params, run_call, progress=progress, cancel=cancel, check=check)
+
+
+def small(
+    params: CallSmallParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call small variants (see `CallSmallParams` for callers and formats)."""
+    from wgsextract_cli.commands.call.small import run_small
+
+    return execute(params, run_small, progress=progress, cancel=cancel, check=check)
 
 
 def cnv(

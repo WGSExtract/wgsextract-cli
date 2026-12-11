@@ -203,8 +203,8 @@ def _run_core_benchmark_analysis_steps(
     snp_dir = steps_dir / "vcf-snp"
     snp_vcf = snp_dir / "snps.vcf.gz"
     snp_cmd = [
-        "vcf",
-        "snp",
+        "call",
+        "small",
         "--input",
         str(analysis_bam),
         "--ref",
@@ -230,7 +230,9 @@ def _run_core_benchmark_analysis_steps(
 
     indel_dir = steps_dir / "vcf-indel"
     indel_cmd = [
-        "vcf",
+        "call",
+        "small",
+        "--variants",
         "indel",
         "--input",
         str(analysis_bam),

@@ -1865,7 +1865,7 @@ test(
     const page = await (await openBrowser(t)).newPage();
     const button = (name) => page.getByRole("button", { name, exact: true });
     for (const [op, parameters] of [
-      ["vcf/deepvariant", { input: { type: "string", format: "path" }, region: { type: "string" } }],
+      ["call/small", { input: { type: "string", format: "path" }, region: { type: "string" } }],
       [
         "reads/extract",
         { input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" } },
@@ -3881,7 +3881,7 @@ test(
             },
             {
               id: "job-alex-failed",
-              op: "vcf/snp",
+              op: "call/small",
               status: "failed",
               created: "2026-12-06T08:00:00Z",
               started: "2026-12-06T08:01:00Z",
@@ -4090,7 +4090,7 @@ test(
             },
             {
               id: "job-gordon-failed",
-              op: "vcf/snp",
+              op: "call/small",
               status: "failed",
               created: "2026-12-06T08:00:00Z",
               started: "2026-12-06T08:01:00Z",

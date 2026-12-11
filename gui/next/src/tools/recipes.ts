@@ -4,7 +4,7 @@ import {
   microarrayResourceError,
   recommendedMicroarrayFormats,
 } from "../guided/microarray-formats.ts";
-import { readExtractRecipes, recipes } from "./recipe-data.ts";
+import { readExtractRecipes, recipes, smallCallerRecipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
 import { localizedCopy, message } from "../locale.ts";
@@ -28,9 +28,11 @@ export const recipeFor = (op: string, slug: string): Recipe | undefined =>
         ? yfullRecipe
         : op === "reads/extract" && Object.hasOwn(readExtractRecipes, slug)
           ? readExtractRecipes[slug]
-          : Object.hasOwn(registry, op)
-            ? registry[op]
-            : undefined
+          : op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)
+            ? smallCallerRecipes[slug]
+            : Object.hasOwn(registry, op)
+              ? registry[op]
+              : undefined
   );
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
@@ -175,6 +177,7 @@ export const readExtractPreset = (slug: string) =>
 export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
   if (op === scoresOp && slug === "scores") return { annotations: "" };
   if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  if (op === "call/small" && Object.hasOwn(smallCallerRecipes, slug)) return { caller: slug };
   if (op === "reads/extract") {
     const region = readExtractPreset(slug);
     if (region) return { region };

@@ -70,7 +70,7 @@ _NO_ALIGNMENT_PREFLIGHT_SUBCOMMANDS = frozenset(
 
 
 def checks_alignment_input(path: str) -> bool:
-    """Whether the command at ``path`` (e.g. 'vcf snp') runs ``samtools
+    """Whether the command at ``path`` (e.g. 'call small') runs ``samtools
     quickcheck`` on a BAM/CRAM ``--input`` before its handler starts."""
     words = tuple(path.split())
     exempt = not words or words[0] in _NO_ALIGNMENT_PREFLIGHT

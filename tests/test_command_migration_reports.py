@@ -257,7 +257,7 @@ def test_migrate_paths_rewrites_both_report_recommendation_shapes_idempotently(
     retired_sv_freq = _retired_for("annotate gnomad-sv")
     # The first alignment path also contains a literal copy of the separator
     # and retired command; only the real recommendation after it should change.
-    clinvar_first = f'wgsextract vcf snp -i "samples/a, then wgsextract {retired_clinvar} sample.cram"'
+    clinvar_first = f'wgsextract call small -i "samples/a, then wgsextract {retired_clinvar} sample.cram"'
     sv_alignment = "-i O'Brien.cram"
     recommendations = {
         "clinvar": (

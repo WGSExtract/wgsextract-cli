@@ -3,6 +3,12 @@
 from . import CommandHelp, _h
 
 ENTRIES: dict[str, CommandHelp] = {
+    "call small": _h(
+        "snps.vcf.gz by default, indels.vcf.gz with --variants indel, or a caller-specific VCF, all indexed.",
+        "wgsextract call small --input sample.cram",
+        "wgsextract call small --input sample.cram --variants indel",
+        "wgsextract call small --caller deepvariant --input sample.cram",
+    ),
     "call all": _h(
         "Each type's own VCF (snps.vcf.gz, indels.vcf.gz, the SV caller's VCF, "
         "cnv.vcf.gz), with --reference-evidence gvcf one bcftools.g.vcf.gz for "

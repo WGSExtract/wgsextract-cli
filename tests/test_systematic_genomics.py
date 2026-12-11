@@ -197,7 +197,7 @@ def test_extract_ydna_vcf(fake_data_dir):
 
 
 def test_vcf_snp_indel(fake_data_dir):
-    """Test 'vcf snp' and 'vcf indel' on generated BAM."""
+    """Test 'call small' and 'call small --variants indel' on generated BAM."""
     bam_path = os.path.join(fake_data_dir, "fake.bam")
     ref_path = os.path.join(fake_data_dir, "systematic_fake_ref.fa")
     # Cover autosome, chrX, chrY, and chrM under GRCh38 ploidy without scanning
@@ -207,8 +207,8 @@ def test_vcf_snp_indel(fake_data_dir):
     # Run VCF SNP
     rc, stdout, stderr = run_cli_in_process(
         [
-            "vcf",
-            "snp",
+            "call",
+            "small",
             "--input",
             bam_path,
             "--ref",
@@ -229,7 +229,9 @@ def test_vcf_snp_indel(fake_data_dir):
     # Run VCF Indel
     rc, stdout, stderr = run_cli_in_process(
         [
-            "vcf",
+            "call",
+            "small",
+            "--variants",
             "indel",
             "--input",
             bam_path,

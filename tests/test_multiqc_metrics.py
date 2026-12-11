@@ -58,7 +58,7 @@ def test_sections_rows_and_general_stats(tmp_path):
     )
     _manifest(
         tmp_path / "snps.vcf.manifest.json",
-        "vcf snp",
+        "call small",
         "/data/NA12878.cram",
         variants=4_100_000,
     )

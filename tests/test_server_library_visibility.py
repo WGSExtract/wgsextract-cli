@@ -375,7 +375,7 @@ def test_1994_library_links_job_result_to_current_visible_source(
         "ploidy": "1",
     }
     with _serve(tmp_path, [root]) as http:
-        status, job = http.request("POST", "/ops/vcf/snp", params)
+        status, job = http.request("POST", "/ops/call/small", params)
         assert status == 202
         assert http.events(job["id"])[-1]["status"] == "succeeded"
         validate(_inventory(http), "Library")

@@ -32,9 +32,7 @@ const recipes: Readonly<Record<string, Reader>> = {
       ["variants", "count"],
     ],
   },
-  "vcf/deepvariant": variants,
-  "vcf/gatk": variants,
-  "vcf/clair3": variants,
+  "call/small": variants,
   "annotate/vep": {
     metrics: [
       ["engine", "text"],

@@ -120,11 +120,11 @@ SNP/indel calling uses per-contig workers when `--threads` is above 1, and their
 ::: code-panel title=variants.sh subtitle="small first, then full genome"
 ```
 # Fast region test
-wgsextract --input sample.bam --ref /refs/hs38.fa vcf snp --region chrM
+wgsextract --input sample.bam --ref /refs/hs38.fa call small --region chrM
 
 # Whole-genome small variants
-wgsextract --input sample.bam --ref /refs/hs38.fa vcf snp
-wgsextract --input sample.bam --ref /refs/hs38.fa vcf indel
+wgsextract --input sample.bam --ref /refs/hs38.fa call small
+wgsextract --input sample.bam --ref /refs/hs38.fa call small --variants indel
 
 # Structural variants (Delly; --pacbio uses pbsv or Sniffles)
 wgsextract --input sample.bam --ref /refs/hs38.fa call sv
@@ -172,7 +172,7 @@ For research on noncoding variants, `annotate regulatory` adds offline [SCREEN c
 :::
 
 ::: callout
-{{ text: **NVIDIA GPU option:** `reads align`, `reads realign`, `vcf gatk` and `vcf deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
+{{ text: **NVIDIA GPU option:** `reads align`, `reads realign`, `call small --caller gatk` and `call small --caller deepvariant` accept `--gpu` for Parabricks on Linux x86_64. Prepare Docker, NVIDIA Container Toolkit, a suitable GPU (16 GB+), and the Parabricks image yourself; the CLI only validates them. Native Windows/macOS and Linux ARM64 GPU paths are unsupported; WSL2 is untested. Ultima flow workflows are not supported by this path. See [GPU setup](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md#nvidia-gpus-parabricks){.inline-link} and [hardware and acceleration](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/hardware.md){.inline-link}. }}
 :::
 :::
 :::
@@ -192,7 +192,7 @@ An explicit `--aligner` is always used as given, and combinations that make no s
 
 Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for reliable genotypes without imputation, which WGS Extract does not provide. `info` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
 
-Oxford Nanopore reads are detected from `PL:ONT` read groups or UUID read names (or set `--platform ont`): alignment uses minimap2's `map-ont` preset and keeps MM/ML methylation tags, DeepVariant selects `ONT_R104` on x86-64, `call sv` uses Sniffles, and `vcf clair3` is an optional caller on Linux and Apple Silicon macOS. Whole-genome ONT calling is still **unvalidated**, not a supported end-to-end promise; see the [Nanopore guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ont.md){.inline-link}. Track real-data validation and caller/model work in [#301](https://github.com/WGSExtract/wgsextract-cli/issues/301){.inline-link}.
+Oxford Nanopore reads are detected from `PL:ONT` read groups or UUID read names (or set `--platform ont`): alignment uses minimap2's `map-ont` preset and keeps MM/ML methylation tags, DeepVariant selects `ONT_R104` on x86-64, `call sv` uses Sniffles, and `call small --caller clair3` is an optional caller on Linux and Apple Silicon macOS. Whole-genome ONT calling is still **unvalidated**, not a supported end-to-end promise; see the [Nanopore guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ont.md){.inline-link}. Track real-data validation and caller/model work in [#301](https://github.com/WGSExtract/wgsextract-cli/issues/301){.inline-link}.
 
 Paired short-read realignment streams into BWA/BWA-MEM2 without FASTQ intermediates whenever one collate bucket fits in RAM beside alignment, including 30x genomes; otherwise it uses the file-based path. Fixed BWA batches and memory/disk preflight help reproducibility and planning, but do not guarantee runtime.
 :::

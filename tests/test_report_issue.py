@@ -321,7 +321,7 @@ def test_sample_names_from_the_input_header_are_redacted(tmp_path: Path) -> None
     run = issue_report.RunRecord(
         "last run",
         {
-            "command": "vcf clair3",
+            "command": "call small",
             "exit_code": 1,
             "status": "failed",
             "error": {"message": "Unexpected read group for Ann_Lee"},
@@ -371,7 +371,7 @@ def test_1314_header_samples_are_redacted_with_pixi_only_tools(
     run = issue_report.RunRecord(
         "last run",
         {
-            "command": "vcf clair3",
+            "command": "call small",
             "exit_code": 1,
             "status": "failed",
             "error": {"message": "No reads or calls for Ann_Lee"},
@@ -552,7 +552,7 @@ def test_long_report_is_shortened_to_fit_the_link_and_says_so(
     from wgsextract_cli.core.last_run import record_last_run
     from wgsextract_cli.core.results import CommandResult
 
-    result = CommandResult(command="vcf snp")
+    result = CommandResult(command="call small")
     result.exit_code, result.status = 1, "failed"
     log = [f"INFO step {i}: " + "x" * 150 for i in range(200)]
     record_last_run(result, log_tail=log, log_file=None)
@@ -639,14 +639,14 @@ def test_report_on_a_manifest_or_run_log_and_reject_other_files(
     log.with_name(log.name + ".provenance.json").write_text(
         json.dumps(
             {
-                "argv": ["--log-file", str(log), "vcf", "snp", "-i", "S.bam"],
+                "argv": ["--log-file", str(log), "call", "small", "-i", "S.bam"],
                 "status": "failed",
             }
         ),
         encoding="utf-8",
     )
     report = api.support.build_issue_report(api.ReportIssueParams(run=log))
-    assert report.title == "vcf snp failed (exit code 1)"
+    assert report.title == "call small failed (exit code 1)"
     assert "ERROR boom in <path>/<name>" in report.diagnostics
     assert SAMPLE not in report.url and SAMPLE not in report.diagnostics
 

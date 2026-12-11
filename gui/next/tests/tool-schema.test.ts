@@ -274,7 +274,7 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
   assert.equal(compatibleFile(file("CRAM"), "reads/align", "r2"), false);
   assert.equal(field("reads/realign", "BAM", alignment), "input");
   assert.equal(field("reads/realign", "FASTQ", alignment), undefined);
-  assert.equal(field("vcf/deepvariant", "CRAM"), "input");
+  assert.equal(field("call/small", "CRAM"), "input");
   assert.equal(field("call/phase", "VCF", imputation), undefined);
   assert.equal(field("call/mt", "BAM"), "input");
   assert.equal(field("call/y", "VCF"), undefined);
@@ -307,7 +307,7 @@ test("#1992: catalog operations keep required inputs accessible even when a serv
       allow_large_download: { type: "boolean" },
     },
   };
-  const [future] = resolveRows(description, recipeFor("vcf/deepvariant", "deepvariant"));
+  const [future] = resolveRows(description, recipeFor("call/small", "deepvariant"));
   assert.equal(future?.name, "future_input");
   assert.equal(future?.advanced, false);
   assert.ok(!resolveRows(description).some(({ name }) => name === "network" || name === "allow_large_download"));
@@ -521,4 +521,12 @@ test("VCF quality forms omit options that belong to a different engine", () => {
   assert.ok(inactiveFields("qc/vcf", {}).includes("pedigree"));
   assert.deepEqual(inactiveFields("qc/vcf", { engine: "variantqc" }), ["samples", "trio_errors"]);
   assert.deepEqual(inactiveFields("qc/vcf", { engine: "granite" }), ["extra_vcf", "ref", "memory"]);
+});
+
+test("small-caller forms leave out options for the other callers", () => {
+  const deepvariant = inactiveFields("call/small", { caller: "deepvariant" });
+  assert.ok(deepvariant.includes("scatter") && deepvariant.includes("variants"));
+  assert.ok(!deepvariant.includes("checkpoint") && !deepvariant.includes("gpu"));
+  const freebayes = inactiveFields("call/small", { caller: "freebayes" });
+  assert.ok(freebayes.includes("gpu") && freebayes.includes("reference_evidence"));
 });

@@ -1497,6 +1497,7 @@
 "next.data.recipe.bam" = "BAM"  # i18n-ignore
 "next.data.recipe.basecalling-model" = "Modelo de chamada de base"  # i18n-source-hash:c7ee0b42
 "next.data.recipe.baseline-copies" = "Cópias de base"  # i18n-source-hash:928ad968
+"next.data.recipe.bcftools-variant-type-help" = "Escolha SNPs ou indels para o VCF do bcftools."  # i18n-source-hash:524ad5a5
 "next.data.recipe.bed-panel" = "Painel BED"  # i18n-source-hash:cfb74bf8
 "next.data.recipe.both-intervals-must-meet-this-overlap" = "Ambos os intervalos devem atender a esta fração de sobreposição ao combinar exclusões, duplicações ou inversões do mesmo tipo."  # i18n-source-hash:ef8f4391
 "next.data.recipe.cadd" = "CADD"  # i18n-ignore
@@ -2658,10 +2659,8 @@
 "next.jobs.task.unknown" = "Análise"  # i18n-source-hash:62c7fcf4
 "next.jobs.task.vcfCompare" = "Comparar arquivos de variantes"  # i18n-source-hash:d01e5123
 "next.jobs.task.vcfGtex" = "Sobreposição de expressão GTEx"  # i18n-source-hash:b80b13ed
-"next.jobs.task.vcfIndel" = "Chamar indels"  # i18n-source-hash:8a8bf903
 "next.jobs.task.vcfPrepare" = "Preparar arquivo de variantes"  # i18n-source-hash:42fb68d5
 "next.jobs.task.vcfRegulatory" = "Sobreposição de regiões regulatórias"  # i18n-source-hash:3488eeee
-"next.jobs.task.vcfSnp" = "Chamar SNPs"  # i18n-source-hash:6104aaba
 "next.jobs.task.vepDelete" = "Remover cache VEP"  # i18n-source-hash:4f0f8d05
 "next.jobs.task.vepDownload" = "Baixar cache VEP"  # i18n-source-hash:3f0176f2
 "next.jobs.task.vepVerify" = "Verificar cache VEP"  # i18n-source-hash:b0d16dc9

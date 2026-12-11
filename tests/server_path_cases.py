@@ -181,10 +181,7 @@ _PET_ANALYZE_PATHS = [
 ]
 
 
-_CALLER_OPS = (
-    "call/cnv", "call/sv", "vcf/freebayes", "vcf/gatk",
-    "vcf/deepvariant", "vcf/clair3", "call/phase",
-)  # fmt: skip
+_CALLER_OPS = ("call/cnv", "call/sv", "call/small", "call/phase")
 _CALLER_PATHS = [
     (op, item)
     for op in _CALLER_OPS
@@ -252,7 +249,19 @@ _METHYLATION_PATHS = [
 # Each backend's region list: DeepVariant splits on whitespace, Parabricks
 # (deepvariant/gatk --gpu) and GATK on commas.
 _REGION_LISTS = [
-    ("vcf/deepvariant", {}, " "),
-    ("vcf/deepvariant", {"gpu": True}, ","),
-    ("vcf/gatk", {}, ","),
+    (
+        "call/small",
+        {
+            "caller": "deepvariant",
+        },
+        " ",
+    ),
+    ("call/small", {"caller": "deepvariant", "gpu": True}, ","),
+    (
+        "call/small",
+        {
+            "caller": "gatk",
+        },
+        ",",
+    ),
 ]

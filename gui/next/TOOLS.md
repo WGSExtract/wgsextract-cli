@@ -56,7 +56,7 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-callability.html`          | `health/callability`                                                                                                                    | On server |
 | `tool-chip-info.html`            | `info/chip`                                                                                                                             | On server |
 | `tool-chromosome-set.html`       | `extract/region`                                                                                                                        | On server |
-| `tool-clair3.html`               | `vcf/clair3`                                                                                                                            | On server |
+| `tool-clair3.html`               | `call/small`                                                                                                                            | On server |
 | `tool-clinvar.html`              | `annotate/clinvar`                                                                                                                      | On server |
 | `tool-cnv.html`                  | `call/cnv`                                                                                                                              | On server |
 | `tool-comprehensive.html`        | `analyze/comprehensive`                                                                                                                 | On server |
@@ -65,12 +65,12 @@ PGS Catalog ID lists preserve the chosen order.
 | `tool-convert-format.html`       | `bam/to-cram`, `bam/to-bam`, `bam/to-ubam`, `bam/unalign`                                                                               | On server |
 | `tool-coverage-sample.html`      | `info/coverage-sample`                                                                                                                  | On server |
 | `tool-coverage.html`             | `info/calculate-coverage`                                                                                                               | On server |
-| `tool-deepvariant.html`          | `vcf/deepvariant`                                                                                                                       | On server |
+| `tool-deepvariant.html`          | `call/small`                                                                                                                            | On server |
 | `tool-diploid-consensus.html`    | `consensus/dfasta`, `consensus/to-gvcf`                                                                                                 | On server |
 | `tool-file-info.html`            | `info`, `bam/identify`                                                                                                                  | On server |
 | `tool-filter-vcf.html`           | `vcf/filter`                                                                                                                            | On server |
-| `tool-freebayes.html`            | `vcf/freebayes`                                                                                                                         | On server |
-| `tool-gatk.html`                 | `vcf/gatk`                                                                                                                              | On server |
+| `tool-freebayes.html`            | `call/small`                                                                                                                            | On server |
+| `tool-gatk.html`                 | `call/small`                                                                                                                            | On server |
 | `tool-gene.html`                 | `info/gene`                                                                                                                             | On server |
 | `tool-impute.html`               | `call/impute`                                                                                                                           | On server |
 | `tool-merge-reads.html`          | `reads/merge`                                                                                                                           | On server |

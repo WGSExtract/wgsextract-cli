@@ -334,7 +334,9 @@ def _run_heavy_vcf_analysis_and_repair_steps(
     freebayes_dir = steps_dir / "vcf-freebayes"
     if _benchmark_tool_available("freebayes"):
         freebayes_cmd = [
-            "vcf",
+            "call",
+            "small",
+            "--caller",
             "freebayes",
             "--input",
             str(analysis_bam),

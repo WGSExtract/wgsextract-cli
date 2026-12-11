@@ -113,18 +113,26 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ("info", {"input": "//attacker/share/a.bam"}, 403, "path_not_allowed"),
         ("info", {"input": "\\\\attacker\\share\\a.bam"}, 403, "path_not_allowed"),
         ("info", {"input": "{work}/a.bam", "bogus": 1}, 400, "usage"),
-        ("vcf/snp", {"input": "{work}/a.bam", "threads": "four"}, 400, "usage"),
+        ("call/small", {"input": "{work}/a.bam", "threads": "four"}, 400, "usage"),
         # #1117: executable sidecars must remain local-only, even in allowed folders.
         (
-            "vcf/gatk",
-            {"input": "{work}/a.bam", "pair_hmm_neon": "{work}/neon.jar"},
+            "call/small",
+            {
+                "caller": "gatk",
+                "input": "{work}/a.bam",
+                "pair_hmm_neon": "{work}/neon.jar",
+            },
             400,
             "usage",
         ),
         # #1131: native CUDA also loads executable code from its local JAR.
         (
-            "vcf/gatk",
-            {"input": "{work}/a.bam", "pair_hmm_cuda": "{work}/cuda.jar"},
+            "call/small",
+            {
+                "caller": "gatk",
+                "input": "{work}/a.bam",
+                "pair_hmm_cuda": "{work}/cuda.jar",
+            },
             400,
             "usage",
         ),
@@ -191,7 +199,7 @@ def test_2552_serve_resolves_configured_default_outdir(tmp_path: Path, work: Pat
         ("nope", {}, 404, "unknown_op"),
         # PR #422 review: these were 500 "internal" errors, or jobs with
         # values the schema forbids.
-        ("vcf/snp", {}, 400, "usage"),
+        ("call/small", {}, 400, "usage"),
         (
             "lineage/y",
             {"input": "{work}/a.bam", "min_reads": None},
@@ -292,11 +300,11 @@ def test_server_does_not_offer_benchmark():
 def test_a_negative_or_nan_depth_is_refused(depth):
     # Review of PR #454: --qc-min-depth refused them, the API didn't.
     with pytest.raises(UsageError, match="at least 0"):
-        find("vcf/deepvariant").params(input=Path("a.bam"), qc_min_depth=depth)
+        find("call/small").params(input=Path("a.bam"), qc_min_depth=depth)
     if depth == -1:
         with pytest.raises(RequestError):
             params_from_json(
-                find("vcf/deepvariant"), {"input": "/a.bam", "qc_min_depth": depth}
+                find("call/small"), {"input": "/a.bam", "qc_min_depth": depth}
             )
-    schema = json_schema(find("vcf/deepvariant").params)
+    schema = json_schema(find("call/small").params)
     assert schema["properties"]["qc_min_depth"]["minimum"] == 0

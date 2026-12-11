@@ -1153,6 +1153,9 @@ def _find_retired_command_references(root: Path) -> list[str]:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        if rel == "contracts/output-contracts.json":
+            # Keep this exact stable field meaning from the shipped baseline.
+            text = text.replace("The subcommand path that ran, e.g. 'vcf snp'.", "")
         hits: set[str] = set()
         n = len(text)
         for pfx, toks in cmd_groups:
@@ -1431,3 +1434,30 @@ def test_consolidated_reads_extract_preserves_the_saved_region(tmp_path: Path) -
     }
     assert new_custom["params"] == custom["params"]
     assert new_preset["result"]["provenance"]["params"] == {"region": "ymt"}
+
+
+@pytest.mark.parametrize(
+    "old,options",
+    [
+        ("snp", {"caller": "bcftools", "variants": "snp"}),
+        ("indel", {"caller": "bcftools", "variants": "indel"}),
+        *(
+            (name, {"caller": name})
+            for name in ("freebayes", "gatk", "deepvariant", "clair3")
+        ),
+    ],
+)
+def test_consolidated_small_call_migrates_the_caller(
+    tmp_path: Path, old: str, options: dict[str, str]
+) -> None:
+    job = tmp_path / "job-caller.json"
+    job.write_text(
+        json.dumps(_job_doc("job-caller", f"vcf/{old}", f"vcf {old}")), encoding="utf-8"
+    )
+
+    assert migrate_paths([job]).rewritten == 1
+    saved = json.loads(job.read_text(encoding="utf-8"))
+    assert saved["op"] == "call/small"
+    assert saved["params"] == {"input": "/tmp/sample.cram", **options}
+    assert saved["result"]["provenance"]["params"] == options
+    assert migrate_paths([job]).rewritten == 0

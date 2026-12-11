@@ -51,9 +51,6 @@ from .model import (
 SUBSET_REFERENCE_COMMANDS = frozenset({"call cnv", "call sv"})
 # Fields naming files the command writes, not reads.
 OUTPUT_FIELDS = frozenset({"out", "output"})
-# Fields a caller family checks itself: a DeepVariant checkpoint is a prefix
-# of its .index and .data-* files, not a file.
-FAMILY_FIELDS = {"vcf deepvariant": frozenset({"checkpoint"})}
 
 
 def data_items(
@@ -117,7 +114,7 @@ def given_file_items(
         if (
             name in OUTPUT_FIELDS
             or name in ("ref", "input_ref", *chosen)
-            or name in FAMILY_FIELDS.get(command, ())
+            or (command == "call small" and name == "checkpoint")
         ):
             continue
         values = value if isinstance(value, (list, tuple)) else [value]
@@ -234,7 +231,7 @@ def _index_item(
 
 def reference_items(need: GenomeNeed, command: str) -> list[Item]:
     """The reference genome and its indexes for a BAM/CRAM or VCF."""
-    vcf = command in VCF_GENOME_COMMANDS
+    vcf = command in VCF_GENOME_COMMANDS or command == "qc vcf"
     if need.missing:
         mismatched = bool(need.fasta and Path(need.fasta).is_file())
         return [

@@ -21,7 +21,8 @@ from tests.lineage_test_helpers import snp_bam_sample
 from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
 from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
-from wgsextract_cli.api import call, info, mygenomes, reads, vcf
+from wgsextract_cli.api import call as call_api
+from wgsextract_cli.api import info, mygenomes, reads
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import (
@@ -713,8 +714,8 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
         capsys.readouterr()
         main(
             [
-                "vcf",
-                "snp",
+                "call",
+                "small",
                 "--config",
                 str(config),
                 "--input",
@@ -802,7 +803,7 @@ with MonkeyPatch.context() as patch:
     )
     try:
         job = manager.submit(
-            find("vcf/snp"),
+            find("call/small"),
             {
                 "input": sample.bam,
                 "ref": sample.ref,
@@ -864,8 +865,8 @@ def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
             sample_api.set_overrides(
                 sample_api.SampleSetParams(input=reads, sex="Male")
             )
-        result = vcf.snp(
-            vcf.VcfSnpParams(
+        result = call_api.small(
+            call_api.CallSmallParams(
                 input=reads,
                 ref=Path(made.ref),
                 outdir=out,
@@ -900,8 +901,8 @@ def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
     archive, ssd, *_ = disks
     sample = snp_bam_sample(archive)
     with scoped_config(_config(tmp_path, ssd)):
-        result = call.all(
-            call.CallAllParams(
+        result = call_api.all(
+            call_api.CallAllParams(
                 input=Path(sample.bam),
                 ref=Path(sample.ref),
                 outdir=tmp_path / "calls",

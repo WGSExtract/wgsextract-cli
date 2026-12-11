@@ -154,7 +154,7 @@ def alignment_flow_data(alignment: PathInput, reference: PathInput | None) -> Fl
 def warn_no_flow_model(tool: str) -> None:
     logging.warning(
         f"{tool} has no model of Ultima's homopolymer-length errors and calls "
-        "extra indels in homopolymers. `vcf deepvariant`, `vcf gatk` and `vcf "
+        "extra indels in homopolymers. `call small --caller deepvariant`, `call small --caller gatk` and `vcf "
         "snp`/`indel` (bcftools' Ultima profile) handle Ultima reads."
     )
 

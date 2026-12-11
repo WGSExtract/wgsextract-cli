@@ -2,7 +2,7 @@
 message per line, as the Model Context Protocol specifies. :class:`McpTools`
 is the tools themselves, also served over streamable HTTP (``mcp_http``).
 
-Tools are the API's operations (``info``, ``vcf_snp``, ...) with their Params'
+Tools are the API's operations (``info``, ``call_small``, ...) with their Params'
 JSON Schema, the lookups (``read_manifest``, ``query_variants``,
 ``report_section``), ``list_jobs`` and ``job_status``. Only
 read-only queries are offered unless ``--allow-jobs``; then every operation

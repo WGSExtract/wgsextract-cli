@@ -1497,6 +1497,7 @@
 "next.data.recipe.bam" = "BAM"  # i18n-ignore
 "next.data.recipe.basecalling-model" = "Modèle d'appel de base"  # i18n-source-hash:c7ee0b42
 "next.data.recipe.baseline-copies" = "Copies de référence"  # i18n-source-hash:928ad968
+"next.data.recipe.bcftools-variant-type-help" = "Choisissez les SNP ou les indels pour le VCF de bcftools."  # i18n-source-hash:524ad5a5
 "next.data.recipe.bed-panel" = "Panneau BED"  # i18n-source-hash:cfb74bf8
 "next.data.recipe.both-intervals-must-meet-this-overlap" = "Les deux intervalles doivent satisfaire à cette fraction de chevauchement lorsqu'ils correspondent à des suppressions, des duplications ou des inversions du même type."  # i18n-source-hash:ef8f4391
 "next.data.recipe.cadd" = "CADD"  # i18n-ignore
@@ -2658,10 +2659,8 @@
 "next.jobs.task.unknown" = "Analyse"  # i18n-source-hash:62c7fcf4
 "next.jobs.task.vcfCompare" = "Comparer les fichiers de variants"  # i18n-source-hash:d01e5123
 "next.jobs.task.vcfGtex" = "Chevauchement d’expression GTEx"  # i18n-source-hash:b80b13ed
-"next.jobs.task.vcfIndel" = "Appeler les indels"  # i18n-source-hash:8a8bf903
 "next.jobs.task.vcfPrepare" = "Préparer le fichier de variants"  # i18n-source-hash:42fb68d5
 "next.jobs.task.vcfRegulatory" = "Chevauchement de régions régulatrices"  # i18n-source-hash:3488eeee
-"next.jobs.task.vcfSnp" = "Appeler les SNP"  # i18n-source-hash:6104aaba
 "next.jobs.task.vepDelete" = "Supprimer le cache VEP"  # i18n-source-hash:4f0f8d05
 "next.jobs.task.vepDownload" = "Télécharger le cache VEP"  # i18n-source-hash:3f0176f2
 "next.jobs.task.vepVerify" = "Vérifier le cache VEP"  # i18n-source-hash:b0d16dc9

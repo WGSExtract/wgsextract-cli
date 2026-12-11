@@ -1,4 +1,4 @@
-"""#646: vcf snp/indel run bcftools with wgse-mimalloc on Apple Silicon."""
+"""#646: bcftools SNP and indel calling run bcftools with wgse-mimalloc on Apple Silicon."""
 
 import logging
 import os
@@ -23,12 +23,12 @@ def _call(
     sample: Sample, outdir: Path, kind: str, mimalloc: str
 ) -> tuple[str, dict[str, object]]:
     bam, ref = sample
-    params_type = api.VcfSnpParams if kind == "snp" else api.VcfIndelParams
-    params = params_type(
+    params = api.CallSmallParams(
+        variants=kind,
         input=Path(bam), ref=Path(ref), outdir=outdir, threads=3,
         ploidy="GRCh38", mimalloc=mimalloc,
     )  # fmt: skip
-    result = getattr(api.vcf, kind)(params)
+    result = api.call.small(params)
     vcf = outdir / f"{kind}s.vcf.gz"
     body = run_command(["bcftools", "view", "-H", str(vcf)], capture_output=True)
     return body.stdout, result.metrics

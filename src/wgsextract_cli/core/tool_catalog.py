@@ -236,7 +236,7 @@ CLAIR3_HOSTS = {("linux", "x86_64"), ("linux", "aarch64"), ("darwin", "arm64")}
 
 
 def clair3_host_supported() -> bool:
-    """Whether this OS and CPU can run Clair3 (`vcf clair3`, `deps check`)."""
+    """Whether this OS and CPU can run Clair3 (`call small --caller clair3`, `deps check`)."""
     system = "linux" if sys.platform.startswith("linux") else sys.platform
     machine = platform.machine().lower()
     machine = {"amd64": "x86_64"}.get(machine, machine)
@@ -256,7 +256,7 @@ def imputation_host_supported() -> bool:
 
 def _x86_deepvariant_host() -> bool:
     """Whether Google's run_deepvariant (x86-64) can be used: ARM64 hosts
-    run the native image instead (`vcf deepvariant`, `deps check`)."""
+    run the native image instead (`call small --caller deepvariant`, `deps check`)."""
     from wgsextract_cli.core.native_support import is_arm64_docker_host
 
     return not is_arm64_docker_host()

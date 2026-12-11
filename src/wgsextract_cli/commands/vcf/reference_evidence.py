@@ -1,4 +1,4 @@
-"""``--reference-evidence gvcf``: bcftools' gVCF for ``vcf snp``/``vcf indel``,
+"""``--reference-evidence gvcf``: bcftools' gVCF for ``call small``/``call small --variants indel``,
 and publishing the gVCF other callers write beside their VCF (``publish_gvcf``).
 
 The gVCF comes from its own pass over the reads, apart from the variant VCF,

@@ -129,12 +129,12 @@ class QcVcfParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(CLI_HELP["arg_vcf_input"])
     engine: str = param(
         "bcftools",
-        help="QC engine: bcftools for text statistics, variantqc for HTML, granite for JSON.",
+        help="Report format: bcftools text, VariantQC HTML or granite JSON.",
         choices=("bcftools", "variantqc", "granite"),
     )
     extra_vcf: tuple[Path, ...] | None = param(
         None,
-        help="Additional VCF file(s) to analyze together in the same VariantQC report (repeat flag for multiple).",
+        help="Extra VCF for VariantQC (repeatable).",
         metavar="FILE",
         action="append",
         path="file",
@@ -149,26 +149,24 @@ class QcVcfParams(_VcfFileParams):
     )
     discvrseq_jar: Path | None = param(
         None,
-        help="Path to DISCVRseq.jar (default: config discvrseq_jar or jar_directory).",
+        help="VariantQC JAR (default: discvrseq_jar or jar_directory).",
         metavar="FILE",
         path="file",
-        config_key="discvrseq_jar",
     )
     samples: str | None = param(
         None,
-        help="Comma-separated sample IDs to include (default: all samples in the VCF header).",
+        help="Granite sample IDs (comma-separated; default: all).",
     )
     trio_errors: bool = param(
         False,
-        help="Include Mendelian trio error statistics (requires a pedigree with parents).",
+        help="Count Mendelian errors; needs a pedigree with parents.",
         action="store_true",
     )
     granite_path: Path | None = param(
         None,
-        help="Path to the granite executable (default: config granite_executable or PATH).",
+        help="Granite executable (default: granite_executable or PATH).",
         metavar="FILE",
         path="file",
-        config_key="granite_executable",
     )
 
     def __post_init__(self) -> None:

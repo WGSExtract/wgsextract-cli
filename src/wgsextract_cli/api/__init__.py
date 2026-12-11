@@ -6,7 +6,7 @@ Every operation takes a frozen ``*Params`` dataclass and returns a
     from pathlib import Path
     from wgsextract_cli import api
 
-    res = api.vcf.snp(api.VcfSnpParams(input=Path("x.cram"), region="chrM"))
+    res = api.call.small(api.CallSmallParams(input=Path("x.cram"), region="chrM"))
     res.outputs, res.metrics, res.warnings
 
 Operations raise ``CommandFailed`` (carrying the failed ``Result``) unless

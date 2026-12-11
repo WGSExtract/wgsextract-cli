@@ -64,7 +64,7 @@ Two passes ran every command family:
   ([#552](https://github.com/WGSExtract/wgsextract-cli/pull/552)). 44 passed.
   Of the 9 that exited non-zero, 7 stopped for the right reason, with a clear
   message:
-  - `vcf deepvariant` needs Docker;
+  - `call small --caller deepvariant` needs Docker;
   - `lineage y` and `lineage y-str` find no usable chrY markers in
     the fake genome;
   - `health repeats`, `health hla` and `health cyp2d6` refuse it because its
@@ -87,8 +87,8 @@ Two passes ran every command family:
 | `reads align`, default (`wgse-bwa` on Metal) | 223 s | 7.79 GiB |
 | `reads align --native-aligners off` (bwa on the CPU) | 955 s | 7.55 GiB |
 | `reads realign` of the CRAM | 247 s | 7.83 GiB |
-| `vcf snp`, whole genome, contigs in parallel (4 threads) | 211 s | 0.46 GiB |
-| `vcf snp`, whole genome, one stream (before) | 849 s | 0.52 GiB |
+| `call small`, whole genome, contigs in parallel (4 threads) | 211 s | 0.46 GiB |
+| `call small`, whole genome, one stream (before) | 849 s | 0.52 GiB |
 | `call cnv` | 182 s | 4.46 GiB |
 | `call sv` | 47 s | 1.40 GiB |
 | `health hla` | 161 s | 2.71 GiB |
@@ -159,7 +159,7 @@ in the first item has since been removed; the other changes remain in use.
   subsequent whole run exposed excessive swap traffic. The oversized CPU
   estimate no longer overrides the RAM budget
   ([#747, low-memory realignment](https://github.com/WGSExtract/wgsextract-cli/issues/747)).
-- **`vcf snp` and `vcf indel` used one core.** They now call contigs in
+- **`call small` and `call small --variants indel` used one core.** They now call contigs in
   parallel when `--threads` is above 1, with identical records: 849 s became
   211 s ([#560](https://github.com/WGSExtract/wgsextract-cli/pull/560)).
 - **`deps check` took 32 s warm (74 s cold)**, mostly asking Pixi to size the checkout. It now
@@ -181,7 +181,7 @@ Earlier experiments, with their historical settings:
     after 44 minutes, which would be days for a genome.
   - Google's DeepVariant image is x86-64 only and can't run on Apple Silicon:
     Docker Desktop's emulation lacks the AVX instructions its TensorFlow
-    needs. `vcf deepvariant` refuses it. It runs
+    needs. `call small --caller deepvariant` refuses it. It runs
     [wgse-deepvariant](../native/deepvariant/README.md) when that is on
     `PATH` (no Docker; call_variants on the GPU), else only the native ARM64
     image ([deepvariant-arm64.md](deepvariant-arm64.md#apple-silicon-macs)).
@@ -200,8 +200,8 @@ process list every 30 s
 | :--- | ---: | ---: |
 | `reads realign` (extract 23 min, align and sort 5 h 39 min, index 67 s) | 6 h 2 min | 8.40 GiB |
 | `info --detailed` | 2 s | 0.23 GiB |
-| `vcf snp` | 31 min | 0.53 GiB |
-| `vcf indel` | 37 min | 0.30 GiB |
+| `call small` | 31 min | 0.53 GiB |
+| `call small --variants indel` | 37 min | 0.30 GiB |
 | `microarray` | 196 s | 1.51 GiB |
 | `lineage mt` | 3 s | 0.23 GiB |
 | `lineage y` | 11 s | 0.59 GiB |
@@ -260,7 +260,7 @@ run on a Mac (see above).
 
 The native engine needs no Docker. On this 16 GiB M1, the released
 **wgse-deepvariant 0.1.1** (`macos-deepvariant-2`, DeepVariant 1.10.0) ran
-HG002 NovaSeq PCR-free 35x chr20 through `vcf deepvariant -t 6 -r chr20`,
+HG002 NovaSeq PCR-free 35x chr20 through `call small --caller deepvariant -t 6 -r chr20`,
 with the automatically selected **Metal FP32 batch 512**:
 
 | Stage | Wall seconds | Peak RSS, decimal GB |
@@ -369,8 +369,8 @@ with the same BWA index files.
 | swap | 1.5 to 4.8 GiB | 1.1 to 4.9 GiB |
 | lowest free memory | 16% | 18% |
 | disk above the input | 166 GiB | 164 GiB |
-| `vcf snp` | 31 min | 31.5 min |
-| `vcf indel` | 37 min | 36 min |
+| `call small` | 31 min | 31.5 min |
+| `call small --variants indel` | 37 min | 36 min |
 
 - **`reads realign` chose `wgse-bwa` on the GPU.** It estimated 29.6 GiB for
   `wgse-bwa-mem3` against the 9.7 GiB available when alignment began, after extraction,
@@ -409,8 +409,8 @@ Those are thread counts, not simultaneously busy CPU cores.
 | :--- | ---: | ---: | ---: |
 | Initial `reads realign`: extraction, cold reference index, intentional interruption | 62.65 min | 7.72 GiB | 9.02 GiB |
 | Resumed `reads realign`: cached FASTQs, align, sort and output index | 323.96 min | 8.30 GiB | 10.11 GiB |
-| `vcf snp`, mimalloc | 27.04 min | 0.514 GiB | 1.29 GiB |
-| `vcf indel`, mimalloc | 31.16 min | 0.305 GiB | 1.37 GiB |
+| `call small`, mimalloc | 27.04 min | 0.514 GiB | 1.29 GiB |
+| `call small --variants indel`, mimalloc | 31.16 min | 0.305 GiB | 1.37 GiB |
 | `report` | 0.47 s | 0.063 GiB | — |
 
 The optional `--mimalloc off` comparison then took 29.99 min / 0.533 GiB
@@ -587,7 +587,7 @@ free space restored to about 203 GiB.
 - **Install the `macos-aligners` builds** ([Apple Silicon](hardware.md#apple-silicon-metal)).
   They provide CPU optimizations and GPU acceleration when the pipeline
   fits; installation is not a promise that a whole 35x run will use Metal.
-- **Call with `vcf snp` and `vcf indel`** (`bcftools`). They use the four
+- **Call with `call small` and `call small --variants indel`** (`bcftools`). They use the four
   performance cores and little memory.
 - **Run the other commands as you like.** They take minutes and stay well
   within 16 GB.

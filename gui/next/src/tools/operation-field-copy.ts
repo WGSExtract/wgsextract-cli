@@ -103,7 +103,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     "health/paralogs": ["next.data.field.paraphase-loci", "next.data.field.paraphase-loci-help"],
   },
   gpu: {
-    ...forOps(["vcf/clair3", "vcf/deepvariant", "vcf/gatk"], callerGpu),
+    ...forOps(["call/small"], callerGpu),
     ...forOps(["reads/align", "reads/realign"], ["next.data.recipe.use-the-gpu", "next.data.field.align-gpu-help"]),
   },
   hydroxymethyl: {
@@ -123,10 +123,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   mimalloc: {
     "bam/to-cram": ["next.data.field.mimalloc", "next.data.field.mimalloc-help"],
-    ...forOps(
-      ["vcf/snp", "vcf/indel"],
-      ["next.data.field.mimalloc-bcftools", "next.data.field.mimalloc-bcftools-help"]
-    ),
+    ...forOps(["call/small"], ["next.data.field.mimalloc-bcftools", "next.data.field.mimalloc-bcftools-help"]),
   },
   min_depth: {
     "info/calculate-coverage": [
@@ -154,7 +151,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   },
   model: {
     "reads/basecall": ["next.data.recipe.basecalling-model", "next.data.recipe.choose-a-dorado-model-or-local"],
-    "vcf/clair3": ["next.data.recipe.model", "next.data.recipe.use-a-local-model-for-the"],
+    "call/small": ["next.data.recipe.model", "next.data.recipe.use-a-local-model-for-the"],
   },
   panel: {
     ...forOps(["health/callability", "health/panel/audit", "health/panel/check", "health/panel/bed"], researchPanel),
@@ -170,7 +167,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
     ],
   },
   ploidy: {
-    ...forOps(["call/all", "vcf/indel", "vcf/snp"], ploidy),
+    ...forOps(["call/all", "call/small"], ploidy),
     "call/cnv": ["next.data.recipe.baseline-copies", "next.data.recipe.enter-the-expected-number-of-copies"],
     "annotate/vep": ["next.data.field.ploidy", "next.data.field.vep-ploidy-help"],
   },
@@ -308,7 +305,7 @@ export const perOperationCopy: Readonly<Record<string, Readonly<Record<string, F
   wes: {
     "info/calculate-coverage": ["next.data.field.wes", "next.data.field.coverage-wes-help"],
     "reads/subset": ["next.data.field.wes", "next.data.field.subset-wes-help"],
-    "vcf/deepvariant": ["next.data.field.wes-model", "next.data.field.wes-model-help"],
+    "call/small": ["next.data.field.wes-model", "next.data.field.wes-model-help"],
   },
 };
 
@@ -409,7 +406,11 @@ export const operationRefinements: Readonly<Record<string, Readonly<Record<strin
   "annotate/chain": {
     table_format: ["next.data.recipe.table-format", "next.data.recipe.choose-the-format-used-when-you"],
   },
-  "vcf/deepvariant": { ont: ["next.data.field.ont", "next.data.field.deepvariant-ont-help"] },
+  "call/small": {
+    ont: ["next.data.field.ont", "next.data.field.deepvariant-ont-help"],
+    model_type: ["next.data.recipe.model", "next.data.recipe.detects-ont-reads-and-ultima-flow"],
+    reference_evidence: ["next.data.recipe.matching-sites-too", "next.data.recipe.also-write-a-gvcf-with-reference"],
+  },
   "call/impute": { input: ["next.data.recipe.input-file", "next.data.field.impute-input-help"] },
   "call/sv": {
     caller: ["next.data.recipe.caller", "next.data.field.sv-caller-help"],

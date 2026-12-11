@@ -347,7 +347,7 @@ def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
         "threads": 1,
     }
     with _serve(tmp_path, [tmp_path]) as client:
-        status, job = client.request("POST", "/ops/vcf/snp?wait=30", request)
+        status, job = client.request("POST", "/ops/call/small?wait=30", request)
         assert (status, job["status"]) == (200, "failed")
         status, result = client.request("GET", f"/jobs/{job['id']}")
         assert status == 200
@@ -742,7 +742,7 @@ def test_2526_dfasta_retention_follows_its_reference_header(tmp_path: Path) -> N
     "op",
     [
         "info/coverage-sample",
-        "vcf/snp",
+        "call/small",
         "lineage/y",
         "example-genome/download",
         "microarray",
@@ -815,7 +815,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
 
 @needs_htslib
-@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "vcf/snp"])
+@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "call/small"])
 def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
     tmp_path: Path, op: str
 ) -> None:
@@ -898,23 +898,25 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         assert index["output_bytes"] > 0 and index["memory_bytes"] is None
 
         call = estimate("call/all", **reads, types="snp,indel")
-        snp = estimate("vcf/snp", **reads)
-        assert estimate("vcf/snp", **reads, parallel=False)["wall_time_class"] == (
+        snp = estimate("call/small", **reads)
+        assert estimate("call/small", **reads, parallel=False)["wall_time_class"] == (
             "one_to_four_hours"
         )
-        indel = estimate("vcf/indel", **reads)
+        indel = estimate("call/small", variants="indel", **reads)
         assert call["output_bytes"] == snp["output_bytes"] + indel["output_bytes"]
         assert call["memory_bytes"] == max(snp["memory_bytes"], indel["memory_bytes"])
         assert (
             estimate("call/all", **reads, types="snp,indel", merge=True)["memory_bytes"]
             is None
         )
-        gatk = estimate("vcf/gatk", **reads)
+        gatk = estimate("call/small", caller="gatk", **reads)
         assert gatk["memory_bytes"] > 0
         assert any(
             not row["paths"] and row["estimated_bytes"] is None for row in gatk["disk"]
         )
-        clair = estimate("vcf/clair3", **reads, reference_evidence="gvcf")
+        clair = estimate(
+            "call/small", caller="clair3", **reads, reference_evidence="gvcf"
+        )
         assert clair["temp_bytes"] > 0 and clair["memory_bytes"] > 0
         assert (
             clair["wall_time_class"] == "under_hour" and clair["output_bytes"] is None
@@ -923,14 +925,15 @@ def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
         compressed_ref.write_bytes(gzip.compress(ref.read_bytes()))
         Path(f"{compressed_ref}.fai").write_bytes(Path(f"{ref}.fai").read_bytes())
         compressed = estimate(
-            "vcf/clair3",
+            "call/small",
+            caller="clair3",
             **{**reads, "ref": str(compressed_ref)},
             reference_evidence="gvcf",
         )
         assert (
             compressed["temp_bytes"] is None and "temp_bytes" in compressed["unknown"]
         )
-        dv = estimate("vcf/deepvariant", **reads, model_type="WGS")
+        dv = estimate("call/small", caller="deepvariant", **reads, model_type="WGS")
         if (
             dv["memory_bytes"] is not None
         ):  # CPU image rather than an installed native backend
