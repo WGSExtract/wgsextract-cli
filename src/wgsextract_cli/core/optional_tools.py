@@ -616,8 +616,17 @@ def _qc_vcf_tools(args: argparse.Namespace) -> list[str]:
     return []
 
 
+def _ftdna_repair_tools(args: argparse.Namespace) -> list[str]:
+    from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
+    from wgsextract_cli.core.vcf_input import select_vcf_input
+
+    if ftdna_pipe_mode(args):
+        return []
+    path = select_vcf_input(args)
+    return ["bcftools"] if path and path.lower().endswith(".bcf") else []
+
+
 # Tools a command needs beyond COMMAND_NEEDS, chosen as the command chooses.
-# annotate vep and vep download replace the default engine's tools.
 _COMMAND_TOOLS: dict[str, Callable[[argparse.Namespace], list[str]]] = {
     "reads extract": _y_mt_extract_tools,
     "annotate vep": lambda args: _vep_tools(args, download=False),
@@ -678,6 +687,8 @@ def command_tools(
         wanted = [tool for tool in wanted if tool != "gatk"]
     if command in ("annotate vep", "vep download"):
         wanted = [tool for tool in wanted if tool not in _VEP_TOOLS]
+    if command == "vcf repair" and getattr(args, "source", None) == "ftdna":
+        return _ftdna_repair_tools(args)
     if resolver := _COMMAND_TOOLS.get(command):
         wanted += resolver(args)
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))

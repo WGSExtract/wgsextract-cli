@@ -121,7 +121,10 @@ def _check(report: Report, command: str, args: argparse.Namespace) -> None:
             report.add(tool_item(tool, override=executable_override(tool, args)))
     data = data_items(command, args, _file_options(command, args))
     report.add(*data)
-    if command not in DATA_CHECKED and needs is not None and needs.runtime != DOWNLOAD:
+    data_checked = command in DATA_CHECKED or (
+        command == "vcf repair" and getattr(args, "source", None) == "ftdna"
+    )
+    if not data_checked and needs is not None and needs.runtime != DOWNLOAD:
         report.add(
             Item(
                 "coverage",

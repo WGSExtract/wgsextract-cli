@@ -86,10 +86,16 @@ def input_items(command: str, args: argparse.Namespace) -> list[Item]:
     call variants (--vcf-input before --input, as its handler chooses),
     else its BAM/CRAM ``--input``."""
     if reads_vcf(command, args):
+        ftdna = command == "vcf repair" and getattr(args, "source", None) == "ftdna"
+        if ftdna:
+            from wgsextract_cli.commands.vcf.basic import ftdna_pipe_mode
+
+            if ftdna_pipe_mode(args):
+                return []
         vcf = selected_vcf(args)
         if is_url(vcf):
             return [_remote(str(vcf))]
-        return _vcf_items(vcf) if vcf else []
+        return _vcf_items(vcf, check_index=not ftdna) if vcf else []
     raw = getattr(args, "input", None)
     if is_url(raw):
         return [_remote(str(raw))]
@@ -178,12 +184,12 @@ def _alignment_items(path: str, command: str) -> list[Item]:
     return [found, item]
 
 
-def _vcf_items(vcf: str) -> list[Item]:
+def _vcf_items(vcf: str, *, check_index: bool) -> list[Item]:
     path = Path(vcf)
     if not path.is_file():
         return [Item("input", vcf, MISSING, detail="doesn't exist", path=vcf)]
     items = [Item("input", vcf, INSTALLED, detail="VCF", path=vcf)]
-    if path.suffix not in {".gz", ".bgz"}:
+    if not check_index or path.suffix not in {".gz", ".bgz"}:
         return items
     existing = [
         index

@@ -61,6 +61,39 @@ def sample(tmp_path):
     return snp_sample(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("source", "suffix", "tools"),
+    [
+        ("ftdna", None, set()),
+        ("ftdna", ".vcf", set()),
+        ("ftdna", ".vcf.gz", set()),
+        ("ftdna", ".BCF", {"bcftools"}),
+        ("generic", ".vcf", {"bcftools", "tabix"}),
+    ],
+)
+def test_vcf_repair_readiness_reports_tools_for_source_and_input(
+    offline, tmp_path, capsys, source, suffix, tools
+):
+    config = tmp_path / "config.toml"
+    config.write_text('default_input_vcf = "unused.bcf"\n', encoding="utf-8")
+    argv = ["--config", str(config), "vcf", "repair", "--source", source]
+    if suffix is not None:
+        vcf = tmp_path / f"sample{suffix}"
+        vcf.touch()
+        argv.extend(("--vcf-input", str(vcf)))
+
+    _, details = ready(capsys, *argv)
+
+    assert {i["name"] for i in details["items"] if i["kind"] == "tool"} == tools
+    if source == "ftdna":
+        assert [i["path"] for i in details["items"] if i["kind"] == "input"] == (
+            [str(vcf)] if suffix is not None else []
+        )
+        assert not {"index", "reference", "coverage"} & {
+            i["kind"] for i in details["items"]
+        }
+
+
 @needs_tools("samtools", "bcftools", "tabix")
 def test_1183_a_samtools_bcftools_call_is_ready_offline(offline, sample, capsys):
     code, details = ready(

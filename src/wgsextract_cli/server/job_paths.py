@@ -292,7 +292,9 @@ def online_only_input_entries(
     still identify those files.
     """
     skipped: set[str] = set(_OUTPUT_PATH_FIELDS)
-    if op_name == "annotate/custom" and values.get("ann_vcf"):
+    if (op_name == "annotate/custom" and values.get("ann_vcf")) or (
+        op_name == "vcf/repair" and getattr(params, "source", None) == "ftdna"
+    ):
         skipped.add("ref")
     if references_only and isinstance(params, RefGeneMapParams):
         # --ref locates the library. Checksum discovery below handles installs.
