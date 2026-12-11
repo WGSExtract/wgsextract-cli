@@ -486,8 +486,7 @@ that the verified files and indexes have not changed since then; it neither
 downloads nor rehashes unchanged shared data. Treat the linked library as
 read-only: use a separate `--ref` directory for experiments that write to it.
 If a verified reference or index changed, setup and certification refuse to
-reuse it. Stop jobs using that version, move the version directory named in
-the error aside, then rerun `just certify-setup --reference` to rebuild it.
+reuse it; see [Shared reference recovery](#shared-reference-recovery).
 The initial setup can download several GiB; run it under the resource
 coordinator on shared hosts.
 
@@ -506,6 +505,61 @@ should be run only while nothing is writing to that path.
 
 Each checkout still needs its wheel archives. Generic-only and CI-policy-only
 certifications do not need reference setup.
+
+#### Shared reference recovery
+
+Each shared reference version records `[st_dev, st_ino, st_size, st_mtime_ns,
+st_ctime_ns]` for its verified inputs and hs38 FASTA indexes in
+`<store>/<version>/verified.json`.
+
+- **Filesystem device number (`st_dev`) changes across reboots:** filesystems
+  such as btrfs subvolumes can assign a different `st_dev` after a reboot.
+  When only `st_dev` changed consistently across the store while every file's
+  inode, size, mtime and ctime still match the receipt, `just certify` and
+  `just certify-setup --link-reference` (as well as `--reference` and
+  `--link-hs38`) automatically acquire the version's setup lock, re-verify the
+  bootstrap archive, extracted files, liftOver chain and hs38 FASTA against
+  their pinned SHA-256 digests, verify the hs38 `.fai` and `.gzi` indexes
+  against the verified BGZF FASTA, and rewrite `verified.json`. No manual
+  action is needed; if another job already holds the setup lock past the lock
+  timeout, retry once it finishes.
+- **Out-of-date pins:** when a branch updates the pinned bootstrap, chain or
+  hs38 digest, the worktree's `reference` symlink points at an older version
+  directory. Run `just certify-setup --reference` (or `just certify-setup
+  --link-reference` if another worktree already prepared the new version) to
+  point the worktree at the current version.
+- **Modified, missing or corrupt inputs (recommended rebuild):** any other
+  change—tampered bytes, a changed inode/size/mtime/ctime, an inconsistent
+  single-file `st_dev` change, a symlink replacement, or a modified
+  `.fai`/`.gzi` index—fails closed. Stop any jobs using the version directory
+  named in the error, move that version directory aside (for example,
+  `mv out/shared/certification-reference/<hash> out/shared/certification-reference/<hash>.broken`
+  in the primary checkout, or under the configured
+  `certification_reference_store`), then rerun `just certify-setup --reference`
+  (under `agent-coord` on shared hosts) to download and verify a clean copy.
+  Remove the moved-aside directory once certification succeeds.
+- **Offline re-verification after moving a store to another disk:** if you
+  copied an intact version directory to another filesystem (changing inodes as
+  well as `st_dev`) and want to re-verify every pinned input and hs38
+  `.fai`/`.gzi` index without re-downloading, stop active jobs and run from a
+  checkout:
+
+  ```sh
+  pixi run --no-install python -c '
+  from pathlib import Path
+  from scripts.ci_certify_inputs import check_reference_bytes
+  from scripts.ci_reference_store import ReferenceStore
+  from wgsextract_cli.core.file_lock import exclusive_lock
+
+  store = ReferenceStore.for_checkout(Path.cwd())
+  with exclusive_lock(store.version / "setup", timeout=120):
+      files = check_reference_bytes(store.library, store.version, shared=True)
+      store.record_verified(files)
+  '
+  ```
+
+  If that check fails, move the version directory aside and rebuild with
+  `just certify-setup --reference`.
 
 #### Certifying a PR
 
