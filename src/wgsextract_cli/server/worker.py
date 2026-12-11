@@ -66,8 +66,12 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
 
     from .job_invocation import recorded_invocation
     from .job_origin import log_line
-    from .operations import PathGuard, find, params_from_json
+    from .operation_lookup import (
+        find,
+        params_from_json,
+    )
     from .repair_hints import failed_job_hint
+    from .request_paths import PathGuard
 
     configure_logging(debug=bool(request.get("debug")))
     lock = threading.Lock()

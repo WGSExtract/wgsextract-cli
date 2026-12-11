@@ -22,7 +22,8 @@ from .library_output_quarantine import (
     pinned_output,
     restore_quarantined_outputs,
 )
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import LibraryFile, LibraryRemovableFile
 
 _FORMAT_INDEX_SUFFIXES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (

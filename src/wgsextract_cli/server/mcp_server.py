@@ -27,16 +27,18 @@ from .http_api import INTERNAL_ERROR, MAX_WAIT_SECONDS
 from .http_request import MAX_BODY_BYTES
 from .job_record import JobSnapshot
 from .jobs import JobManager
-from .operations import (
-    Operation,
-    PathGuard,
-    RequestError,
-    find,
+from .operation_catalogue import (
     find_tool,
     operations,
+)
+from .operation_lookup import (
+    Operation,
+    find,
     params_from_json,
 )
 from .queries import QUERIES
+from .request_paths import PathGuard
+from .request_validation import RequestError
 
 # Newest first; a client asking for another gets the newest.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")

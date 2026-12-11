@@ -23,7 +23,7 @@ from typing import (
 from wgsextract_cli.core.personal_report import SECTIONS
 from wgsextract_cli.core.variant_table import COLUMN_NAMES
 
-from .operations import RequestError
+from .request_validation import RequestError
 
 MAX_ROWS = 1000
 CONFIDENCE_RANK = {"low": 0, "moderate": 1, "high": 2}

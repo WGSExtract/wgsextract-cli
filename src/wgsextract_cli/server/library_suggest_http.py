@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from wgsextract_cli.core.config import settings
 
 from .http_request import read_json_body
-from .operations import RequestError
+from .request_validation import RequestError
 from .transport import LibrarySuggestion
 
 if TYPE_CHECKING:

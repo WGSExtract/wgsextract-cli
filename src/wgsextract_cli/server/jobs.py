@@ -71,7 +71,12 @@ from .job_record import write_private_json as write_private_json
 from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .online_only_approval import approval_path_key
-from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
+from .operation_lookup import (
+    Operation,
+    find,
+)
+from .request_paths import PathGuard
+from .request_validation import REFERENCE_REMOVAL, RequestError
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import (
     JobDetail,

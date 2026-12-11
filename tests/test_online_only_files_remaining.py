@@ -705,10 +705,10 @@ def test_2253_confirmed_run_propagates_allow_online_only_to_fai_reader_and_worke
             return _FakeOutcome()
 
     monkeypatch.setattr(
-        "wgsextract_cli.server.operations.find", lambda _name: _FakeOp()
+        "wgsextract_cli.server.operation_lookup.find", lambda _name: _FakeOp()
     )
     monkeypatch.setattr(
-        "wgsextract_cli.server.operations.params_from_json", lambda _op, p: p
+        "wgsextract_cli.server.operation_lookup.params_from_json", lambda _op, p: p
     )
     monkeypatch.setattr(
         "wgsextract_cli.server.job_invocation.recorded_invocation",

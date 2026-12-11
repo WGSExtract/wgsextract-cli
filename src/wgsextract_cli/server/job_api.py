@@ -18,7 +18,9 @@ from .job_record import JobSnapshot, supports_step_resume
 from .job_rerun_plan import check_finished, describe_rerun
 from .jobs import JobManager
 from .library_lineage import lineage_path_resolver
-from .operations import PathGuard, RequestError, find
+from .operation_lookup import find
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import DetailedJobs, JobHistoryRemoved, Jobs, JobSummary
 
 if TYPE_CHECKING:

@@ -8,7 +8,7 @@ from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.variant_index_paths import short_index_sibling
 
-from .operations import PathGuard
+from .request_paths import PathGuard
 
 
 def index_access_problem(path: Path, kind: str, guard: PathGuard) -> str | None:

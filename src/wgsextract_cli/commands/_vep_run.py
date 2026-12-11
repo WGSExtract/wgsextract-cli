@@ -18,6 +18,7 @@ from wgsextract_cli.cli.hints import quote
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
+from wgsextract_cli.core.analysis_annotation_plan import detect_vcf_type
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path, canonical_build
@@ -60,7 +61,6 @@ from wgsextract_cli.core.vep_engines import (
     vep_engine,
 )
 
-from ._analyze_workflows import detect_vcf_type
 from ._vep_resources import preprocess_vcf_chr_prefix
 from .vcf.call_cleanup import indel_cleanup_pipeline
 

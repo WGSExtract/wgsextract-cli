@@ -42,7 +42,7 @@ from .library_lineage import (
     library_results,
     lineage_path_resolver,
 )
-from .operations import RequestError
+from .request_validation import RequestError
 from .transport import CoverageSummary, JobDetail, JobHistoryUsage, JobSummary
 
 if TYPE_CHECKING:

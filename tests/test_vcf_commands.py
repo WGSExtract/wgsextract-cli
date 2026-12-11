@@ -124,7 +124,7 @@ def test_vep_checksums_parse_three_field_lines():
     ],
 )
 def test_vcf_type_detection_uses_basename_tokens(path, expected):
-    from wgsextract_cli.commands._analyze_workflows import detect_vcf_type
+    from wgsextract_cli.core.analysis_annotation_plan import detect_vcf_type
 
     assert detect_vcf_type(path) == expected
 

@@ -30,7 +30,7 @@ from .reference_probe import local_reference
 from .transport import Diagnostic
 
 if TYPE_CHECKING:
-    from .operations import PathGuard
+    from .request_paths import PathGuard
 
 CALLER_OPERATIONS = frozenset(
     f"vcf/{name}"

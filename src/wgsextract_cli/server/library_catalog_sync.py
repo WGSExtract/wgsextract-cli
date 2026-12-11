@@ -48,7 +48,8 @@ from .library_catalog_io import (
     prepare_catalog_save,
     save_catalog,
 )
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 
 _FASTQ_PRIMARY_SLOTS = frozenset({"fastq_r1", "fastq_r2"})
 

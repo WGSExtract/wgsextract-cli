@@ -20,7 +20,8 @@ from .library_metadata import (
     refresh_mygenomes_overlays,
 )
 from .library_outputs import _dir_inside_scope
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 
 if TYPE_CHECKING:
     from .library_registry import Registry, ResolvedScan

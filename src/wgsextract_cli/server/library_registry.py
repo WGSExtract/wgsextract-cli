@@ -59,7 +59,8 @@ from .library_snapshot import (
     selection_file,
 )
 from .library_variant_facts import VariantVerdicts
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
     CoverageSummary,

@@ -23,7 +23,8 @@ from wgsextract_cli.core.result_files import fingerprint
 from .job_record import Job
 from .library import file_stamp
 from .library_browse import canonical_library_scope
-from .operations import PathGuard, get_operation
+from .operation_lookup import get_operation
+from .request_paths import PathGuard
 from .transport import LibraryFile
 
 if sys.platform == "win32":

@@ -54,7 +54,7 @@ from .library_mygenomes_writes import (
     set_mygenomes_file_origin,
 )
 from .library_scan_jobs import SCAN_ID
-from .operations import RequestError
+from .request_validation import RequestError
 from .transport import LIBRARY_VERSION_PATTERN
 
 if TYPE_CHECKING:

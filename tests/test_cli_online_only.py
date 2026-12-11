@@ -23,7 +23,7 @@ from wgsextract_cli.api import (
     RefStatusParams,
     RefVerifyParams,
 )
-from wgsextract_cli.cli import online_only as cli_online_only
+from wgsextract_cli.api import _reference_admission as cli_online_only
 from wgsextract_cli.commands.ref.core_commands import run_verify
 from wgsextract_cli.commands.ref.dense_sa import run_dense_sa
 from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
@@ -43,7 +43,7 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.run_log import tool_hook
 from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.main import main
-from wgsextract_cli.server import job_paths
+from wgsextract_cli.server import input_disclosure, job_paths
 from wgsextract_cli.server.online_only_approval import approval_keys
 
 
@@ -54,7 +54,9 @@ def test_check_reference_inputs_skips_admission_on_linux(
         pytest.fail("Linux does not need cloud-placeholder admission")
 
     monkeypatch.setattr(cli_online_only, "cloud_placeholders_supported", lambda: False)
-    monkeypatch.setattr(job_paths, "online_only_input_entries", unexpected_admission)
+    monkeypatch.setattr(
+        input_disclosure, "online_only_input_entries", unexpected_admission
+    )
     cli_online_only.check_reference_inputs(RefVerifyParams(ref=tmp_path))
 
 

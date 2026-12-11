@@ -23,7 +23,8 @@ from wgsextract_cli.core.paths import (
 )
 
 from .library import _id, _kind, _linked, _visible, file_stamp
-from .operations import PathGuard, RequestError
+from .request_paths import PathGuard
+from .request_validation import RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
 if TYPE_CHECKING:
