@@ -427,6 +427,9 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     "reads/extract": { input: path, region: text, t2t: toggle },
     "call/small": { input: path, caller: { ...text, default: "bcftools" }, dry_run: toggle },
   });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
   const targets = [
     { id: "migrated-yfull", op: "reads/extract", selector: "ymt", tool: "yfull", inputParam: "region", guided: true },
     {
@@ -447,7 +450,15 @@ test("#2181: saved extraction and caller jobs reopen their own recipes", { timeo
     result: { outputs: [] },
   }));
   await page.route("**/v1/jobs?*", (route) => route.fulfill({ json: { jobs } }));
-  for (const job of jobs) await page.route(`**/v1/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  for (const job of jobs) {
+    await page.route(`**/v1/jobs/${job.id}`, (route) => route.fulfill({ json: job }));
+    await page.route(`**/api/next/jobs/${job.id}?*`, (route) => route.fulfill({ json: job }));
+    await page.route(`**/api/next/jobs/${job.id}/outputs`, (route) => route.fulfill({ json: { files: [] } }));
+    await page.route(`**/api/next/jobs/${job.id}/log*`, (route) =>
+      route.fulfill({ contentType: "text/plain", body: "" })
+    );
+  }
 
   for (const { id, op, selector, tool, inputParam, guided } of targets) {
     await page.goto(`${url}/next/jobs/${id}`);
