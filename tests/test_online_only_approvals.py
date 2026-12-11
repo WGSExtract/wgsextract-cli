@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import os
+import struct
 import subprocess
 import sys
 from collections.abc import Callable
@@ -191,6 +192,85 @@ def run_approved_job(
         access.assert_disclosed(paths=submission.online_only)
     assert status == 0
     return submission.online_only, observed[0]
+
+
+def _dense_sa_listing_worker(placeholder: Path) -> list[str]:
+    return [
+        sys.executable,
+        "-c",
+        """
+import sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.test_online_only_approvals import _offline
+from wgsextract_cli.server.worker import main
+
+with MonkeyPatch.context() as patch:
+    _offline(patch, Path(sys.argv[1]))
+    raise SystemExit(main())
+""",
+        str(placeholder),
+    ]
+
+
+def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    sa = Path(f"{fasta}.sa")
+    sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
+    route = "/ops/ref/dense-sa"
+    params = {"ref": str(fasta), "list_files": True, "network": "off"}
+    with _serve(
+        tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(sa)
+    ) as client:
+        # An index can become online-only after admission. The worker must refuse it.
+        status, job = client.request("POST", route, params)
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "failed"), done
+        assert f"Make {sa.name} available" in done["result"]["error"]["message"]
+
+        _offline(monkeypatch, sa)
+        attempts = _forbid_reads(monkeypatch, {sa})
+        status, denied = client.request("POST", route, params)
+        assert (status, denied.get("error", {}).get("code")) == (
+            409,
+            "file_online_only",
+        ), denied
+        assert denied["online_only"]["files"] == [sa.name]
+        digest = denied["online_only"]["digest"]
+        status, job = client.request(
+            "POST", f"{route}?allow_online_only=1&online_only_digest={digest}", params
+        )
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "succeeded"), done
+        assert done["result"]["details"]["dense_suffix_array_files"] == []
+        assert not attempts
+
+
+def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.touch()
+    Path(f"{fasta}.sa").write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+    with _serve(
+        tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(fasta)
+    ) as client:
+        status, job = client.request(
+            "POST",
+            "/ops/ref/dense-sa",
+            {"ref": str(fasta), "list_files": True, "network": "off"},
+        )
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "succeeded"), done
+    assert not attempts
 
 
 def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(

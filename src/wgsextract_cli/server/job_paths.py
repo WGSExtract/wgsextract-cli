@@ -387,11 +387,7 @@ def online_only_input_entries(
                     continue
                 if references_only:
                     path = Path(expand_path(path))
-                if (
-                    references_only
-                    and field.name == "ref"
-                    and isinstance(params, RefDenseSaParams)
-                ):
+                if field.name == "ref" and isinstance(params, RefDenseSaParams):
                     from wgsextract_cli.commands.ref.dense_sa import (
                         reference_read_paths,
                     )
