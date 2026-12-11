@@ -31,6 +31,7 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
   4. open issues with no milestone
   - GitHub milestones are the roadmap; there is no roadmap tracking issue. Issues in the `Later` milestone wait until an owner moves them to an active milestone.
   - Skip issues labelled `check-later` (parked by an owner, for example waiting on a future release or an owner decision), and don't list them as blocked or waiting in status reports. An owner removes the label to bring one back.
+  - Skip issues labelled `randy-reserved`: Randy is working on that area. Only he applies or removes it.
 - **Machine labels.** A `machine-<host>` label claims an issue for one machine. Its description names the agent that owns it: the agent on that machine, or the supervisor that drives it remotely.
   - An issue carries at most one machine label. Every other agent skips a labelled issue; an owner moves it by swapping the label. To coordinate, comment on the issue.
   - **Only that machine can do it:** label the issue in advance (for example, it needs that machine's GPU). The label stays on even while nobody works on it.
