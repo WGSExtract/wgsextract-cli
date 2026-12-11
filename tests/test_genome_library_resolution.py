@@ -183,19 +183,19 @@ def test_vcf_calling_commands_resolve_the_alignment(library):
 
 
 def test_phase_resolves_both_the_calls_and_the_reads(library):
-    # #464 review: `vcf phase --genome` resolved only one of its two inputs.
+    # #464 review: `call phase --genome` resolved only one of its two inputs.
     genome = _genome(library, "ken", "ken.bam", "calls/ken.vcf.gz")
 
-    args = _select("ken", command="vcf", vcf_cmd="phase", vcf_input=None)
+    args = _select("ken", command="call", call_cmd="phase", vcf_input=None)
     assert args.input == str(genome / "ken.bam")
     assert args.vcf_input == str(genome / "calls" / "ken.vcf.gz")
 
     args = _select(
-        "ken", {"vcf_input"}, command="vcf", vcf_cmd="phase", vcf_input="mine.vcf"
+        "ken", {"vcf_input"}, command="call", call_cmd="phase", vcf_input="mine.vcf"
     )
     assert (args.input, args.vcf_input) == (str(genome / "ken.bam"), "mine.vcf")
 
-    args = _select("ken", {"input"}, command="vcf", vcf_cmd="phase", vcf_input=None)
+    args = _select("ken", {"input"}, command="call", call_cmd="phase", vcf_input=None)
     assert args.input is None
     assert args.vcf_input == str(genome / "calls" / "ken.vcf.gz")
 
@@ -216,7 +216,7 @@ def test_ambiguous_vcfs_are_listed(library):
     with pytest.raises(
         WGSExtractError, match=r"Ambiguous vcf files.*a\.vcf\.gz, b\.vcf"
     ):
-        _select("ken", command="vcf", vcf_cmd="annotate", vcf_input=None)
+        _select("ken", command="annotate", annotate_cmd="custom", vcf_input=None)
 
 
 def test_no_vcf_says_where_to_configure_one(library):
@@ -247,8 +247,8 @@ def _indexed_vcf(path: Path, pos: int) -> str:
         (("vcf", "filter"), "both-flags"),
         (("vcf", "filter"), "same-path"),
         (("vcf", "filter"), "genome-only"),
-        (("vcf", "table"), "ambiguous"),
-        (("vcf", "table"), "configured-default"),
+        (("vcf", "export"), "ambiguous"),
+        (("vcf", "export"), "configured-default"),
         (("qc", "vcf"), "ambiguous"),
     ],
 )
@@ -307,7 +307,7 @@ def test_1219_single_vcf_input_wins_over_genome_discovery(
             next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
         )
         assert manifest["inputs"] == result["inputs"]
-    elif command[1] == "table":
+    elif command[1] == "export":
         table = next(out.glob("*.tsv")).read_text(encoding="utf-8")
         assert table.splitlines()[1].split("\t")[:2] == ["chr1", expected_pos]
     else:

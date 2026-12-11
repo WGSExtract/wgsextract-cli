@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
-  import { allowedRootsError, updateAllowedRoots } from "./allowed-roots.ts";
-  import { pickFolder, type DesktopSettings } from "./api.ts";
+  import { allowedRootsError, updateAllowedRoots, type AllowedRootsChange } from "./allowed-roots.ts";
+  import { pickAllowedFolder, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let {
     settings,
@@ -12,7 +12,7 @@
     changed: (patch: Partial<DesktopSettings>) => void;
     disabled: boolean;
   } = $props();
-  let pending = $state<{ action: "add" | "remove"; folder: string }>();
+  let pending = $state<Exclude<AllowedRootsChange, { action: "apply" }>>();
   let busy = $state(false);
   let applied = $state(false);
   let stillBusy = $state(false);
@@ -24,8 +24,8 @@
     applied = false;
     stillBusy = false;
     try {
-      const folder = await pickFolder(t.addRoot, settings.workspace);
-      if (folder) pending = { action: "add", folder };
+      const picked = await pickAllowedFolder(t.addRoot, settings.workspace);
+      if (picked) pending = { action: "add", ...picked };
     } catch {
       error = t.pickError;
     } finally {
@@ -118,7 +118,9 @@
     {#if pending}
       <div class="workspace-confirm" role="group" aria-labelledby="root-confirm-title">
         <strong id="root-confirm-title">{pending.action === "add" ? t.allowRoot : t.removeRootConfirm}</strong>
-        <code class="workspace-destination">{pending.folder}</code>
+        <code class="workspace-destination">
+          {pending.action === "add" ? pending.confirmedCanonicalPath : pending.folder}
+        </code>
         <p>{pending.action === "add" ? t.allowRootHelp : t.removeRootHelp}</p>
         <div class="utility-actions">
           <button type="button" class="primary" disabled={busy || disabled} onclick={save}>

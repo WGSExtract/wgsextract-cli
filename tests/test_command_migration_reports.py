@@ -1,4 +1,4 @@
-"""Regressions for rewriting ``sections[*].sources[*].latest_attempt.command`` in saved reports."""
+"""Regressions for migrating command names and recommendations in saved reports."""
 
 from __future__ import annotations
 
@@ -247,6 +247,53 @@ def test_migrate_paths_rewrites_report_latest_attempt_standalone_embedded_and_id
     assert second.skipped == 0
     for path, before_ns in mtimes_before.items():
         assert path.stat().st_mtime_ns == before_ns
+
+
+def test_migrate_paths_rewrites_both_report_recommendation_shapes_idempotently(
+    tmp_path: Path,
+) -> None:
+    retired_clinvar = _retired_for("annotate clinvar")
+    retired_sv = _retired_for("call sv")
+    retired_sv_freq = _retired_for("annotate gnomad-sv")
+    # The first alignment path also contains a literal copy of the separator
+    # and retired command; only the real recommendation after it should change.
+    clinvar_first = f'wgsextract vcf snp -i "samples/a, then wgsextract {retired_clinvar} sample.cram"'
+    sv_alignment = "-i O'Brien.cram"
+    recommendations = {
+        "clinvar": (
+            f"{clinvar_first}, then wgsextract {retired_clinvar} --vcf-input YOUR.vcf.gz"
+        ),
+        "structural_variants": (
+            f"wgsextract {retired_sv} {sv_alignment}, "
+            f"then wgsextract {retired_sv_freq} --vcf-input sv.vcf.gz"
+        ),
+    }
+    report = tmp_path / "personal.report.json"
+    report.write_text(
+        json.dumps(
+            _report_doc(
+                {
+                    section: {"missing": [{"command": command}]}
+                    for section, command in recommendations.items()
+                }
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    assert migrate_paths([tmp_path]).rewritten == 1
+    migrated = report.read_bytes()
+    sections = json.loads(migrated)["sections"]
+    assert sections["clinvar"]["missing"][0]["command"] == (
+        f"{clinvar_first}, then wgsextract annotate clinvar --vcf-input YOUR.vcf.gz"
+    )
+    assert sections["structural_variants"]["missing"][0]["command"] == (
+        f"wgsextract call sv {sv_alignment}, then wgsextract annotate gnomad-sv --vcf-input sv.vcf.gz"
+    )
+
+    second = migrate_paths([tmp_path])
+    assert (second.rewritten, second.unchanged) == (0, 1)
+    assert report.read_bytes() == migrated
 
 
 def test_ensure_migrated_upgrades_previous_version_marker_for_latest_attempt(

@@ -85,7 +85,7 @@ test(
     };
     const bgzfJob = {
       id: "job-ada-bgzf",
-      op: "vcf/bgzf",
+      op: "vcf/compress",
       status: "running",
       created: "2026-12-06T09:04:00Z",
       started: "2026-12-06T09:04:10Z",
@@ -340,7 +340,7 @@ test(
     // 10. Pending file job absent from the People summary still shows in the sidebar until All files renders its row.
     const gordonBgzfJob = {
       id: "job-gordon-bgzf",
-      op: "vcf/bgzf",
+      op: "vcf/compress",
       status: "running",
       created: "2026-12-06T09:05:00Z",
       started: "2026-12-06T09:05:10Z",

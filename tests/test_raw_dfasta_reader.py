@@ -12,7 +12,7 @@ from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.library_scan_helpers import _files, _scan, _scan_server
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
-from wgsextract_cli.api._specs.raw import RawToFastaParams
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.input_kinds import input_kind
 from wgsextract_cli.core.mygenomes.facts import file_facts
@@ -238,8 +238,8 @@ def test_raw_to_fasta_records_provenance_and_reader_matches_faidx(
 
     for compress in (True, False):
         outdir = tmp_path / ("gz" if compress else "plain")
-        res = api.raw.to_fasta(
-            RawToFastaParams(
+        res = api.consensus.dfasta(
+            ConsensusDfastaParams(
                 input=gvcf,
                 ref=ref,
                 outdir=outdir,

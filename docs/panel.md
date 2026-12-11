@@ -199,10 +199,10 @@ See the [score annotation notes](variant-table.md#in-silico-scores) for
 local inputs and track-specific terms.
 
 The ClinVar veto uses the direct germline `CLNSIG`, ClinVar Variation ID and
-review annotation written by local `vcf clinvar` matching. The evidence
-must be ALT-specific: `vcf clinvar` now writes a per-ALT germline tag so
+review annotation written by local `annotate clinvar` matching. The evidence
+must be ALT-specific: `annotate clinvar` now writes a per-ALT germline tag so
 scalar fields copied by VCF splitting don't qualify as independent evidence.
-Re-run local `vcf clinvar` matching if an older VCF lacks this evidence.
+Re-run local `annotate clinvar` matching if an older VCF lacks this evidence.
 It accepts exact benign, likely benign or combined benign/likely benign
 aggregates only. VEP-only `CLIN_SIG`, ambiguous multiallelic fields,
 conflicting assertions, pathogenicity and missing evidence never veto an

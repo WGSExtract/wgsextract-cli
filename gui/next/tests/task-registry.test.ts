@@ -102,7 +102,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   assert.ok(ancestry);
   const cases = [
     { op: "microarray", curated: microarrayControls },
-    ...["extract/y-mt-extract", "raw/to-fasta"].map((op) => ({ op, curated: genomeExportControls(op) })),
+    ...["extract/y-mt-extract", "consensus/dfasta"].map((op) => ({ op, curated: genomeExportControls(op) })),
     ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
@@ -190,9 +190,9 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
   const advanced = new Map([
     ["reads/unsort", "indexes"],
     ["reads/unindex", "indexes"],
-    ["vcf/bgzf", "indexes"],
-    ["vcf/annotate", "copy-annotations"],
-    ["vcf/chain-annotate", "annotation-chain"],
+    ["vcf/compress", "indexes"],
+    ["annotate/custom", "copy-annotations"],
+    ["annotate/chain", "annotation-chain"],
     ["health/panel/audit", "panel-audit"],
     ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
@@ -306,7 +306,7 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
     new RegExp(`^/next/task/haplogroups/${p}/[0-9a-z]{6}\\?tool=mt-haplogroup$`)
   );
   assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
-  assert.equal(toolTaskHref("sort-index", { op: "vcf/bgzf" }), "/next/task/indexes?op=vcf%2Fbgzf");
+  assert.equal(toolTaskHref("sort-index", { op: "vcf/compress" }), "/next/task/indexes?op=vcf%2Fcompress");
   assert.equal(
     toolTaskHref("convert-format", { op: "bam/to-cram" }),
     "/next/task/convert?tool=convert-format&op=bam%2Fto-cram"
@@ -338,7 +338,7 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   );
   assert.deepEqual(
     topTasks([fastq], { health: true }).map(({ id }) => id),
-    ["check", "align"]
+    ["convert", "check", "align"]
   );
   const cram = file({ id: "cram", tag: "CRAM" });
   const person = { id: "p", name: "Pat", files: [bam, cram, vcf, fastq] } as Person;

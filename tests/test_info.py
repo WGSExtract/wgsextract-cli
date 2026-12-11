@@ -477,8 +477,9 @@ def test_coverage_commands_against_real_samtools(tiny_bam, tmp_path):
     ) == {"2": "~0 %"}
 
 
+@pytest.mark.parametrize("platform_mode", ["native", "cloud-capable"])
 def test_1087_cli_info_no_cache_does_not_create_an_output_folder(
-    tiny_bam: Path, tmp_path: Path
+    tiny_bam: Path, tmp_path: Path, platform_mode: str
 ) -> None:
     config = tmp_path / "config.toml"
     # #1580: this child uses an explicit config and cannot inherit pytest's
@@ -487,9 +488,16 @@ def test_1087_cli_info_no_cache_does_not_create_an_output_folder(
     # #1506: check a fresh process so test imports don't mask startup costs.
     code = """
 import sys
+
+# #2536: exercise online-only admission on hosts without cloud placeholders.
+if sys.argv[1] == "cloud-capable":
+    from wgsextract_cli.core import paths
+
+    paths.cloud_placeholders_supported = lambda: True
+
 from wgsextract_cli.main import main
 
-main(sys.argv[1:])
+main(sys.argv[2:])
 download_modules = {"urllib.request", "wgsextract_cli.core.ref_library.downloads"}
 assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
 """
@@ -498,6 +506,7 @@ assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
             sys.executable,
             "-c",
             code,
+            platform_mode,
             "--config",
             str(config),
             "--json",
@@ -508,8 +517,9 @@ assert not (loaded := download_modules & sys.modules.keys()), sorted(loaded)
         ],
         capture_output=True,
         encoding="utf-8",
-        check=True,
+        check=False,
     )
+    assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["status"] == "ok"
     assert not (tmp_path / "WGSEv6").exists()
     record = json.loads((tmp_path / "state" / "last-run.json").read_text("utf-8"))

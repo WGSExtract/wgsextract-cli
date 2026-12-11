@@ -72,11 +72,11 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `reads realign` | |
 | Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `reads subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
 | Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
-| MT FASTA / BAM / VCF | BAM / CRAM: Extract & Transform: MT-only | `extract mito-fasta`, `extract mt-bam`, `extract mito-vcf` | |
+| MT FASTA / BAM / VCF | BAM / CRAM: Extract & Transform: MT-only | `consensus mt`, `extract mt-bam`, `call mt` | |
 | Y BAM; Y+MT BAM | BAM / CRAM: Extract & Transform: Y-only; Y and MT | `extract ydna-bam`, `extract y-mt-extract` | No `chrY_KI270740v1_random` reads (#1184) |
 | Y+MT BAM for yFull | Tasks: yFull | `extract y-mt-extract --t2t` | New: on T2T CHM13 v2.0, realigned from other builds |
 | Y BAM (Poz) | BAM / CRAM: Extract & Transform | `extract ydna-bam --poz` | |
-| Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `extract ydna-vcf --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
+| Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `call y --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
 | Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y` | Yleaf 4.1.6-derived engine; trees selectable |
 | mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt` | Haplogrep 3, not 2.4.0 |
 | Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
@@ -85,8 +85,8 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | fastp; FastQC (+MultiQC) | FASTQ: Analyze & Report: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
 | Whole-genome SNP VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf snp` | Sex-aware ploidy |
 | InDel VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
-| Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `vcf annotate`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
-| CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `vcf cnv`, `vcf sv` | New |
+| Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `annotate custom`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
+| CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `call cnv`, `call sv` | New |
 | DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `reads subset --fraction 0.1` | Combines with `--wes` |
 | DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
@@ -110,7 +110,7 @@ wgsextract microarray --input sample.cram --formats 23andme_v3,23andme_v5,23andm
 wgsextract microarray --input sample.cram --formats 23andme_v3 --call-reasons --outdir new_outputs
 
 # mtDNA and Y-DNA
-wgsextract extract mito-vcf --input sample.cram --outdir new_outputs
+wgsextract call mt --input sample.cram --outdir new_outputs
 wgsextract extract y-mt-extract --input sample.cram --outdir new_outputs
 wgsextract extract y-mt-extract --input sample.cram --t2t --outdir new_outputs
 wgsextract lineage y --input sample.cram --outdir new_outputs

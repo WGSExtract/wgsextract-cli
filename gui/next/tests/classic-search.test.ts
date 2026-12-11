@@ -63,7 +63,7 @@ test("#2188: every Classic page title resolves to a New UI search destination", 
   }
 });
 
-test("#2188: person-page eligibility matches raw/to-fasta and extract/y-mt-extract inputs", () => {
+test("#2188: person-page eligibility matches consensus/dfasta and extract/y-mt-extract inputs", () => {
   const bam = makeFile({ name: "sample.bam", tag: "BAM" });
   const cram = makeFile({ name: "sample.cram", tag: "CRAM" });
   const gvcf = makeFile({ name: "sample.g.vcf.gz", tag: "gVCF" });

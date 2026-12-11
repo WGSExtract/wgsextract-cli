@@ -78,16 +78,15 @@ def _on(*contigs: str) -> set[str]:
 
 
 def _extract(cmd: str, bam: str, outdir: Path, *extra: str) -> None:
-    group = "reads" if cmd == "subset" else "extract"
-    run_wgsextract(group, cmd, "--input", bam, "--outdir", str(outdir), *extra)
+    run_wgsextract(*cmd.split(), "--input", bam, "--outdir", str(outdir), *extra)
 
 
 @pytest.mark.parametrize(
     ("cmd", "suffix", "contigs"),
     [
-        ("mt-bam", "_mtDNA.bam", ["chrM"]),
-        ("ydna-bam", "_Y.bam", ["chrY"]),
-        ("y-mt-extract", "_Y_MT.bam", ["chrY", "chrM"]),
+        ("extract mt-bam", "_mtDNA.bam", ["chrM"]),
+        ("extract ydna-bam", "_Y.bam", ["chrY"]),
+        ("extract y-mt-extract", "_Y_MT.bam", ["chrY", "chrM"]),
     ],
 )
 def test_contig_extraction_keeps_only_that_contigs_reads(
@@ -103,14 +102,14 @@ def test_contig_extraction_keeps_only_that_contigs_reads(
 
 def test_ydna_bam_of_a_female_sample_warns_it_holds_no_y_dna(genome, tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
-        _extract("ydna-bam", genome["female"], tmp_path)
+        _extract("extract ydna-bam", genome["female"], tmp_path)
     assert _names(tmp_path / "female_Y.bam") == set()
     assert "appears female" in caplog.text
     assert "has no reads" in caplog.text and "a female sample has none" in caplog.text
 
 
 def test_unmapped_keeps_only_unmapped_reads(genome, tmp_path):
-    _extract("unmapped", genome["male"], tmp_path)
+    _extract("extract unmapped", genome["male"], tmp_path)
     assert _names(tmp_path / "male_unmapped.bam") == {"unmapped_1", "unmapped_2"}
     assert not list(tmp_path.glob("*.fastq.gz"))
 
@@ -129,7 +128,9 @@ def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
         tmp_path / "mixed.bam",
     )
     out = tmp_path / "o"
-    _extract("unmapped", bam, out, "--fastq", "--threads", "2", "--memory", "256M")
+    _extract(
+        "extract unmapped", bam, out, "--fastq", "--threads", "2", "--memory", "256M"
+    )
     for suffix, names in [
         ("R1", {"pair"}),
         ("R2", {"pair"}),
@@ -169,13 +170,15 @@ def test_missing_reference_names_the_exact_catalog_install(tmp_path, code, signa
 
 def test_unmapped_says_when_there_are_none(genome, tmp_path, caplog):
     with caplog.at_level(logging.INFO):
-        _extract("unmapped", genome["female"], tmp_path)
+        _extract("extract unmapped", genome["female"], tmp_path)
     assert _names(tmp_path / "female_unmapped.bam") == set()
     assert "has no unmapped reads" in caplog.text
 
 
 def test_custom_extracts_comma_separated_regions(genome, tmp_path):
-    _extract("custom", genome["male"], tmp_path, "-r", "chr1:201-210,chrM:380-388")
+    _extract(
+        "extract custom", genome["male"], tmp_path, "-r", "chr1:201-210,chrM:380-388"
+    )
     out = tmp_path / "male_chr1_201-210_chrM_380-388.bam"
     # Reads overlapping each region: the first two on chr1, the last two on chrM.
     assert _names(out) == {"chr1_201", "chr1_209", "chrM_281", "chrM_289"}
@@ -185,7 +188,7 @@ def test_custom_regions_out_of_order_or_overlapping_give_a_sorted_bam(genome, tm
     # Issue #434: chrM before chr1 wrote an unsorted BAM that failed to index,
     # and overlapping regions repeated the reads they share.
     _extract(
-        "custom",
+        "extract custom",
         genome["male"],
         tmp_path,
         "-r",
@@ -209,7 +212,7 @@ def test_y_mt_extract_with_chrm_before_chry_gives_a_sorted_bam(tmp_path):
     ]
     bam = sam_to_bam(header + reads, tmp_path / "hg19.bam")
     out = tmp_path / "out"
-    _extract("y-mt-extract", bam, out)
+    _extract("extract y-mt-extract", bam, out)
     assert (out / "hg19_Y_MT.bam.bai").is_file()
     reads_out = run_command(
         ["samtools", "view", str(out / "hg19_Y_MT.bam")], capture_output=True
@@ -227,7 +230,7 @@ def test_custom_long_region_list_is_not_file_name_too_long_977(genome, tmp_path)
     # with "[Errno 36] File name too long" when checked for being a BED file.
     region = ",".join(f"chr1:{s}-{s}" for s in range(1, 501))
     assert len(region) > 4096
-    _extract("custom", genome["male"], tmp_path, "-r", region)
+    _extract("extract custom", genome["male"], tmp_path, "-r", region)
     (out,) = tmp_path.glob("*.bam")
     assert len(out.name) < 255
     assert _names(out) == _on("chr1")
@@ -241,14 +244,14 @@ def test_custom_distinct_long_region_lists_keep_distinct_bams_977(tmp_path):
     )
     head = ",".join(f"chr1:{s}-{s}" for s in range(1, 13))
     for last in ("chr1:25281-25281", "chr1:77215-77215"):
-        _extract("custom", bam, tmp_path, "-r", f"{head},{last}")
+        _extract("extract custom", bam, tmp_path, "-r", f"{head},{last}")
     assert len(list(tmp_path.glob("source_*regions-*.bam"))) == 2
 
 
 def test_custom_extracts_bed_regions(genome, tmp_path):
     bed = tmp_path / "targets.bed"
     bed.write_text("chrX\t200\t260\n", encoding="utf-8")
-    _extract("custom", genome["male"], tmp_path, "-r", str(bed))
+    _extract("extract custom", genome["male"], tmp_path, "-r", str(bed))
     assert _names(tmp_path / "male_targets.bed.bam") == {
         f"chrX_{s}" for s in READ_STARTS if s <= 260
     }
@@ -256,7 +259,7 @@ def test_custom_extracts_bed_regions(genome, tmp_path):
 
 def test_custom_warns_when_the_region_has_no_reads(genome, tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
-        _extract("custom", genome["male"], tmp_path, "-r", "chr1:900-950")
+        _extract("extract custom", genome["male"], tmp_path, "-r", "chr1:900-950")
     assert _names(tmp_path / "male_chr1_900-950.bam") == set()
     assert "has no reads: the input has no reads in chr1:900-950" in caplog.text
 
@@ -265,14 +268,14 @@ def test_custom_warns_when_the_region_has_no_reads(genome, tmp_path, caplog):
     ("region", "pool"), [([], _on(*CONTIGS)), (["-r", "chrM"], _on("chrM"))]
 )
 def test_bam_subset_keeps_a_fraction_of_the_reads(genome, tmp_path, region, pool):
-    _extract("subset", genome["male"], tmp_path, "--fraction", "0.5", *region)
+    _extract("reads subset", genome["male"], tmp_path, "--fraction", "0.5", *region)
     kept = _names(tmp_path / "male_subset.bam") - {"unmapped_1", "unmapped_2"}
     assert kept < pool and 0 < len(kept) < len(pool)
 
 
 @pytest.mark.parametrize(
     ("cmd", "contig", "out"),
-    [("mito-vcf", "chrM", "male_MT.vcf.gz"), ("ydna-vcf", "chrY", "male_Y.vcf.gz")],
+    [("call mt", "chrM", "male_MT.vcf.gz"), ("call y", "chrY", "male_Y.vcf.gz")],
 )
 def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, out):
     _extract(cmd, genome["male"], tmp_path, "--ref", genome["ref"])
@@ -289,7 +292,7 @@ def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, ou
 
 
 def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):
-    _extract("mito-fasta", genome["male"], tmp_path, "--ref", genome["ref"])
+    _extract("consensus mt", genome["male"], tmp_path, "--ref", genome["ref"])
     lines = (tmp_path / "male_MT.fasta").read_text(encoding="utf-8").split()
     seq = genome["seqs"]["chrM"]
     assert lines[0] == ">chrM"
@@ -299,7 +302,7 @@ def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["male_MT.fasta"]
 
 
-@pytest.mark.parametrize("cmd", ["mito-fasta", "mito-vcf", "ydna-vcf"])
+@pytest.mark.parametrize("cmd", ["consensus mt", "call mt", "call y"])
 def test_calling_requires_a_reference(genome, tmp_path, cmd):
     with pytest.raises(WGSExtractError, match="--ref is required"):
         _extract(cmd, genome["male"], tmp_path)
@@ -309,14 +312,14 @@ def test_calling_requires_a_reference(genome, tmp_path, cmd):
 @pytest.mark.parametrize(
     ("cmd", "extra", "error"),
     [
-        ("mt-bam", [], "mtDNA extraction failed"),
-        ("ydna-bam", [], "Y BAM extraction failed"),
-        ("y-mt-extract", [], "Y\\+MT extraction failed"),
-        ("custom", ["-r", "chr1:1-100"], "Custom extraction failed"),
-        ("subset", ["-f", "0.5", "-r", "chr1"], "BAM subsetting failed"),
-        ("mito-vcf", ["--ref", None], "Mito VCF extraction failed"),
-        ("mito-fasta", ["--ref", None], "Mito FASTA extraction failed"),
-        ("ydna-vcf", ["--ref", None], "Y VCF extraction failed"),
+        ("extract mt-bam", [], "mtDNA extraction failed"),
+        ("extract ydna-bam", [], "Y BAM extraction failed"),
+        ("extract y-mt-extract", [], "Y\\+MT extraction failed"),
+        ("extract custom", ["-r", "chr1:1-100"], "Custom extraction failed"),
+        ("reads subset", ["-f", "0.5", "-r", "chr1"], "BAM subsetting failed"),
+        ("call mt", ["--ref", None], "Mito VCF extraction failed"),
+        ("consensus mt", ["--ref", None], "Mito FASTA extraction failed"),
+        ("call y", ["--ref", None], "Y VCF extraction failed"),
     ],
 )
 def test_failed_extraction_leaves_no_partial_output(
@@ -334,7 +337,7 @@ def test_failed_extraction_leaves_no_partial_output(
 
 
 @pytest.mark.parametrize(
-    ("cmd", "tool"), [("mt-bam", "samtools"), ("mito-vcf", "bcftools")]
+    ("cmd", "tool"), [("extract mt-bam", "samtools"), ("call mt", "bcftools")]
 )
 def test_extraction_checks_its_tools_before_starting(
     genome, tmp_path, monkeypatch, cmd, tool

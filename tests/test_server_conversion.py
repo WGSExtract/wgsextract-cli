@@ -354,10 +354,10 @@ def _saved_library_result(
     ("op", "suffix", "multisample", "reusable"),
     [
         ("extract/y-mt-extract", ".bam", None, True),
-        ("raw/to-fasta", ".bam", None, True),
-        ("raw/to-fasta", ".g.vcf.gz", False, True),
-        ("raw/to-fasta", ".g.vcf.gz", True, False),
-        ("raw/to-fasta", ".g.vcf.gz", None, False),
+        ("consensus/dfasta", ".bam", None, True),
+        ("consensus/dfasta", ".g.vcf.gz", False, True),
+        ("consensus/dfasta", ".g.vcf.gz", True, False),
+        ("consensus/dfasta", ".g.vcf.gz", None, False),
     ],
 )
 def test_2301_saved_genome_export_is_indexed_by_a_single_person_source(

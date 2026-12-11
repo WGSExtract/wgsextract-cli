@@ -194,14 +194,14 @@ def variant_tables(work: Path) -> dict[str, Path]:
     plain = work / "sample.vcf"
     plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
     vcf = bgzip_index(plain)
-    run_wgsextract("vcf", "table", "--vcf-input", vcf, "--outdir", str(work))
+    run_wgsextract("vcf", "export", "--vcf-input", vcf, "--outdir", str(work))
     tables = {
         "sqlite": work / "sample_variants.sqlite",
         "tsv": work / "sample_variants.tsv",
     }
     if importlib.util.find_spec("pyarrow"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", vcf, "--outdir", str(work),
+            "vcf", "export", "--vcf-input", vcf, "--outdir", str(work),
             "--no-sqlite", "--format", "parquet",
         )  # fmt: skip
         tables["parquet"] = work / "sample_variants.parquet"

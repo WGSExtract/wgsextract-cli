@@ -402,7 +402,7 @@ def test_a_vep_run_on_a_vcf_in_a_busy_folder_waits(
         busy = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, second = client.request(
-            "POST", "/ops/vep/run", {"input": str(vcf), "outdir": str(other)}
+            "POST", "/ops/annotate/vep", {"input": str(vcf), "outdir": str(other)}
         )
         assert status == 202, second
         assert (first["status"], second["status"]) == ("running", "queued")
@@ -540,7 +540,7 @@ def test_a_vep_folder_run_refuses_a_link_out_of_the_allowed_folders(
         pytest.skip("symlinks are not available")
     request = {"input": str(batch), "outdir": str(work)}
     with _serve(tmp_path, [work]) as client:
-        status, job = client.request("POST", "/ops/vep/run?wait=120", request)
+        status, job = client.request("POST", "/ops/annotate/vep?wait=120", request)
     assert (status, job["status"], job["exit_code"]) == (200, "failed", 1), job
     assert "b.vcf.gz leads outside" in job["error"]["message"]
     assert not list(work.glob("*_vep*"))
@@ -550,7 +550,9 @@ def test_a_server_request_cannot_pass_raw_vep_arguments():
     # #478: --vep-args can name files VEP reads or writes (--custom, -o),
     # which the path guard can't see.
     with pytest.raises(RequestError, match="can't be set by a server request"):
-        params_from_json(find("vep/run"), {"input": "a.vcf.gz", "vep_args": "-o x"})
+        params_from_json(
+            find("annotate/vep"), {"input": "a.vcf.gz", "vep_args": "-o x"}
+        )
 
 
 @needs_htslib
@@ -569,7 +571,7 @@ def test_1238_server_ensembl_requires_local_cache(
         "vep_assembly": "GRCh38",
     }
     with _serve(tmp_path, [work]) as client:
-        status, job = client.request("POST", "/ops/vep/run?wait=60", request)
+        status, job = client.request("POST", "/ops/annotate/vep?wait=60", request)
         assert (status, job["status"], job["exit_code"]) == (200, "failed", 1), job
         JOB_VALIDATOR.validate(job)
         assert job["error"]["code"] == "vep_cache_missing"
@@ -578,7 +580,7 @@ def test_1238_server_ensembl_requires_local_cache(
         assert not fake_vep()
 
         ensembl_test_cache(cache)
-        status, job = client.request("POST", "/ops/vep/run?wait=60", request)
+        status, job = client.request("POST", "/ops/annotate/vep?wait=60", request)
 
     assert (status, job["status"]) == (200, "succeeded"), job
     [args] = fake_vep()
@@ -636,7 +638,7 @@ def test_a_ref_job_saving_beside_its_fasta_waits_for_that_folder(
 def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
     tmp_path, work, fake_data, slow_coverage
 ):
-    # PR #464 review: vcf phase writes beside its BAM, but the lock took the
+    # PR #464 review: call phase writes beside its BAM, but the lock took the
     # VCF's folder, so it ran alongside a job writing the BAM's folder.
     bam, ref = fake_data
     reads = work / "reads.bam"
@@ -650,7 +652,7 @@ def test_a_phase_job_saving_beside_its_reads_waits_for_that_folder(
         first = client.request("POST", "/ops/info/calculate-coverage", busy)[1]
         status, phase = client.request(
             "POST",
-            "/ops/vcf/phase",
+            "/ops/call/phase",
             {"input": str(reads), "vcf_input": str(calls), "ref": str(ref)},
         )
         assert status == 202, phase

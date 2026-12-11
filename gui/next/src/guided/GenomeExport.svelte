@@ -43,7 +43,7 @@
   const id = $props.id();
   const yfull = $derived(kind === "yfull");
   // The route keys this component by task and file, so an option controller always has a fixed operation.
-  const op = untrack(() => (kind === "yfull" ? "extract/y-mt-extract" : "raw/to-fasta"));
+  const op = untrack(() => (kind === "yfull" ? "extract/y-mt-extract" : "consensus/dfasta"));
   const title = $derived(yfull ? message("next.tasks.yfull.name") : message("next.tasks.dfasta.name"));
   const hint = $derived(
     yfull
@@ -181,7 +181,7 @@
       <summary>{message("next.ui.guided.genomeExport.related-tools")}</summary>
       <ul>
         <li>
-          <a href={relatedTool("diploid-consensus", "raw/from-fasta")}>{message("next.personTasks.dfastaToGvcf")}</a>
+          <a href={relatedTool("diploid-consensus", "consensus/to-gvcf")}>{message("next.personTasks.dfastaToGvcf")}</a>
         </li>
         <li><a href={relatedTool("consensus")}>{message("next.data.catalog.consensus-sequence")}</a></li>
         <li><a href={relatedTool("dfasta-compare")}>{message("next.data.catalog.compare-dfasta")}</a></li>

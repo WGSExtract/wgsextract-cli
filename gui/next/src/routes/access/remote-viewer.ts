@@ -1,5 +1,6 @@
+import { openBrowserPathPicker, viewerConnectionFile } from "../../../../app/web/src/client/browser-path-picker.ts";
 import type { LibraryViewerSession } from "../../../../app/shared/genome-viewer.js";
-import { desktopFetch } from "../../desktop-api.ts";
+import { desktopBrowsePicker, desktopFetch } from "../../desktop-api.ts";
 import { isRecord } from "../../json.ts";
 import { message } from "../../locale.ts";
 import { accessText } from "./text.ts";
@@ -128,8 +129,22 @@ export async function remoteViewerImport(
   title: string,
   signal?: AbortSignal
 ): Promise<RemoteViewerStatusResult> {
-  const result = await postRemote("import", { requestID, title }, signal);
-  return result.ok ? parseStatus(result.data) : result.failure;
+  const body = { requestID, title };
+  const result = await postRemote("import", body, signal);
+  if (!result.ok) return result.failure;
+  if (isRecord(result.data) && (result.data.picker === "browse" || result.data.picker === "manual")) {
+    const selection = await openBrowserPathPicker(result.data.picker, {
+      title,
+      text: (key) => message(`app.${key}`),
+      browse: desktopBrowsePicker,
+      matchesFile: viewerConnectionFile,
+      signal,
+    });
+    if (!selection || signal?.aborted) return remoteViewerStatus(signal);
+    const imported = await postRemote("import", { ...body, selection }, signal);
+    return imported.ok ? parseStatus(imported.data) : imported.failure;
+  }
+  return parseStatus(result.data);
 }
 
 export async function remoteViewerForget(signal?: AbortSignal): Promise<RemoteViewerStatusResult> {

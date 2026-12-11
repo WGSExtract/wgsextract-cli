@@ -22,14 +22,14 @@
     "bam/to-cram": ["job", "Convert to CRAM", 55, "Convert a BAM to CRAM"],
     "vcf/snp": ["job", "Call SNPs", 40, "Call SNPs with bcftools"],
     "vcf/indel": ["job", "Call indels", 45, "Call indels with bcftools"],
-    "vcf/call": ["job", "Variant calling", 45, "Call the selected variant types"],
+    "call/all": ["job", "Variant calling", 45, "Call the selected variant types"],
     "vcf/deepvariant": ["job", "DeepVariant", 190, "Call variants with DeepVariant"],
     "vcf/gatk": ["job", "GATK HaplotypeCaller", 420, "Call variants with GATK"],
-    "vcf/phase": ["job", "Phase", 70, "Phase variants"],
-    "vcf/impute": ["job", "Impute", 90, "Impute genotypes from a panel"],
-    "vcf/clinvar": ["job", "ClinVar", 4, "Annotate with ClinVar"],
-    "vcf/table": ["job", "Variant table", 8, "Build a searchable variant table"],
-    "vep/run": ["job", "VEP", 75, "Annotate variants with VEP"],
+    "call/phase": ["job", "Phase", 70, "Phase variants"],
+    "call/impute": ["job", "Impute", 90, "Impute genotypes from a panel"],
+    "annotate/clinvar": ["job", "ClinVar", 4, "Annotate with ClinVar"],
+    "vcf/export": ["job", "Variant table", 8, "Build a searchable variant table"],
+    "annotate/vep": ["job", "VEP", 75, "Annotate variants with VEP"],
     microarray: ["job", "DNA-test files", 11, "Make files for DNA-test sites"],
     "lineage/y": ["job", "Y haplogroup", 3.7, "Find the paternal haplogroup"],
     "lineage/mt": ["job", "mtDNA haplogroup", 1, "Find the maternal haplogroup"],
@@ -46,14 +46,14 @@
     "ref/test-genome": ["net", "Download an example genome", 9.6, "Install an example genome"],
     "vcf/freebayes": ["job", "FreeBayes", 300, "Call variants with FreeBayes"],
     "vcf/clair3": ["job", "Clair3", 165, "Call long-read variants with Clair3"],
-    "vcf/sv": ["job", "Structural variants", 80, "Find structural variants"],
-    "vcf/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
+    "call/sv": ["job", "Structural variants", 80, "Find structural variants"],
+    "call/cnv": ["job", "Copy-number changes", 90, "Find copy-number changes"],
     "vcf/trio": ["job", "Family trio", 10, "Analyse a child with both parents"],
-    "vcf/gnomad": ["job", "gnomAD frequencies", 5, "Annotate with gnomAD frequencies"],
-    "vcf/revel": ["job", "REVEL", 3, "Annotate with REVEL scores"],
-    "vcf/cadd": ["job", "CADD", 8, "Annotate with CADD scores"],
-    "vcf/alphamissense": ["job", "AlphaMissense", 3, "Annotate with AlphaMissense"],
-    "vcf/spliceai": ["job", "SpliceAI", 4, "Annotate with SpliceAI"],
+    "annotate/gnomad": ["job", "gnomAD frequencies", 5, "Annotate with gnomAD frequencies"],
+    "annotate/revel": ["job", "REVEL", 3, "Annotate with REVEL scores"],
+    "annotate/cadd": ["job", "CADD", 8, "Annotate with CADD scores"],
+    "annotate/alphamissense": ["job", "AlphaMissense", 3, "Annotate with AlphaMissense"],
+    "annotate/spliceai": ["job", "SpliceAI", 4, "Annotate with SpliceAI"],
     "health/pgx": ["job", "Pharmacogenomics", 6, "Run PharmCAT"],
     "qc/fastqc": ["job", "Read quality", 90, "Check reads with FastQC"],
     "qc/fastp": ["job", "Read quality (fastp)", 15, "Check reads with fastp"],
@@ -66,11 +66,11 @@
     "health/repeats": ["job", "Repeat expansions", 40, "Size repeat expansions"],
     "extract/custom": ["job", "Extract a region", 2, "Copy the reads of a region or gene"],
     "extract/region": ["job", "Extract a region", 10, "Extract a chromosome set"],
-    "extract/mito-fasta": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
-    "extract/mito-vcf": ["job", "mtDNA VCF", 2, "Extract mtDNA variants"],
+    "consensus/mt": ["job", "mtDNA FASTA", 2, "Extract the mtDNA sequence"],
+    "call/mt": ["job", "mtDNA VCF", 2, "Extract mtDNA variants"],
     "extract/mt-bam": ["job", "mtDNA BAM", 2, "Extract mtDNA reads"],
     "extract/ydna-bam": ["job", "Y-DNA BAM", 4, "Extract Y reads"],
-    "extract/ydna-vcf": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
+    "call/y": ["job", "Y-DNA VCF", 4, "Extract Y SNP calls"],
     "extract/unmapped": ["job", "Unmapped reads", 20, "Extract unmapped reads"],
     "health/pgs": ["job", "Polygenic score", 5, "Compute a polygenic score"],
     "methylation/pileup": ["job", "Methylation", 180, "Read methylation marks"],
@@ -99,14 +99,14 @@
     "qc/multiqc": ["job", "MultiQC", 2, "Combine existing quality reports"],
     "qc/multiqc-metrics": ["job", "Export MultiQC metrics", 0.2, "Export custom-content files"],
     "vcf/filter": ["job", "Filter variants", 2, "Keep matching variants in a new VCF"],
-    "vcf/annotate": ["job", "Copy annotations", 3, "Copy columns from a local source"],
-    "vcf/chain-annotate": ["job", "Annotation chain", 20, "Apply installed annotation steps"],
+    "annotate/custom": ["job", "Copy annotations", 3, "Copy columns from a local source"],
+    "annotate/chain": ["job", "Annotation chain", 20, "Apply installed annotation steps"],
     "health/acmg": ["job", "Research ACMG", 8, "Research-only automated classification"],
-    "vcf/gerp": ["job", "GERP++", 3, "Annotate evolutionary constraint"],
-    "vcf/phylop": ["job", "phyloP", 3, "Annotate conservation and acceleration"],
-    "vcf/pharmgkb": ["job", "PharmGKB", 3, "Annotate drug-response associations"],
-    "vcf/sv-freq": ["job", "SV frequencies", 4, "Match structural variants to population data"],
-    "vcf/to-fasta": ["job", "Consensus FASTA", 5, "Apply variants to the reference"],
+    "annotate/gerp": ["job", "GERP++", 3, "Annotate evolutionary constraint"],
+    "annotate/phylop": ["job", "phyloP", 3, "Annotate conservation and acceleration"],
+    "annotate/pharmgkb": ["job", "PharmGKB", 3, "Annotate drug-response associations"],
+    "annotate/gnomad-sv": ["job", "SV frequencies", 4, "Match structural variants to population data"],
+    "consensus/apply": ["job", "Consensus FASTA", 5, "Apply variants to the reference"],
     "reads/subset": ["job", "Random subset", 15, "Downsample reads to a new BAM"],
     "extract/y-mt-extract": ["job", "Y and mtDNA reads", 3, "Copy Y and mitochondrial reads"],
     "health/panel/bed": ["job", "Gene-panel BED", 0.1, "Pad and merge local gene coordinates"],
@@ -217,7 +217,7 @@
       case "vcf/deepvariant":
       case "vcf/gatk":
         return [{ path: dir + "/" + stem + "." + op.split("/")[1] + ".vcf.gz", gb: 0.15, kind: "vcf", role: "calls" }];
-      case "vcf/call":
+      case "call/all":
         var types = (p.types || "snp,indel").split(",");
         var gvcf = p.reference_evidence === "gvcf";
         var names = p.merge ? [gvcf ? "variants.g" : "variants"] : (gvcf ? ["bcftools.g"].concat(types.filter(function (t) { return t === "sv" || t === "cnv"; })) : types.map(function (t) { return t === "snp" ? "snps" : t === "indel" ? "indels" : t; }));
@@ -283,19 +283,19 @@
         .concat(output(petStem + ".vcf.gz", 0.15, "vcf"));
     }
     if (op === "analyze/comprehensive") return output("significant_SNP_" + stem + ".vcf.gz", 0.01, "vcf");
-    if (op === "vcf/to-fasta") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
-    if (op === "raw/to-fasta") return output(stem + ".dfna" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
-    if (op === "raw/from-fasta") return output(stem + ".g.vcf.gz", p.region ? 0.001 : 0.3, "vcf");
+    if (op === "consensus/apply") return output(stem + "_consensus.fa.gz", p.region ? 0.001 : 0.9, "fasta");
+    if (op === "consensus/dfasta") return output(stem + ".dfna" + (p.compress === false ? "" : ".gz"), p.region ? 0.001 : 0.9, "fasta");
+    if (op === "consensus/to-gvcf") return output(stem + ".g.vcf.gz", p.region ? 0.001 : 0.3, "vcf");
     if (op === "vcf/merge") {
       var merged = p.output || dir + "/" + stem + "_merged.vcf.gz";
       return [{ path: merged, gb: 0.15, kind: "vcf", role: "calls" },
         { path: merged + ".tbi", gb: 0.001, kind: "tbi", role: "index" }];
     }
-    if (op === "vcf/table") {
+    if (op === "vcf/export") {
       var tableFormat = p.table_format || "tsv";
       return output(stem + "_variants." + tableFormat, 0.4, tableFormat).concat(p.no_sqlite ? [] : output(stem + "_variants.sqlite", 0.4, "sqlite"));
     }
-    if (op === "vcf/chain-annotate") {
+    if (op === "annotate/chain") {
       var sizeHint = p.region || p.bed ? 0.1 : 1;
       var chain = [
         { path: dir + "/chain_annotated.vcf.gz", gb: size * 1.3 * sizeHint, kind: "vcf", role: "annotated_vcf" },
@@ -307,13 +307,14 @@
         { path: dir + "/chain_annotated_variants.sqlite", gb: 0.4 * sizeHint, kind: "sqlite", role: "variant_database" });
       return chain;
     }
-    var names = { filter: "filtered", annotate: "annotated", "health/acmg": "acmg_annotated",
-      gerp: "gerp_annotated", phylop: "phylop_annotated", pharmgkb: "pharmgkb_annotated", "sv-freq": "sv_freq_annotated" };
-    var name = names[op.replace(/^vcf\//, "")];
+    var names = { "vcf/filter": "filtered", "annotate/custom": "annotated", "health/acmg": "acmg_annotated",
+      "annotate/gerp": "gerp_annotated", "annotate/phylop": "phylop_annotated",
+      "annotate/pharmgkb": "pharmgkb_annotated", "annotate/gnomad-sv": "sv_freq_annotated" };
+    var name = names[op];
     if (name) {
       var results = output(name + ".vcf.gz", size * (op === "vcf/filter" ? 0.2 : 1.3), "vcf");
       if (op === "health/acmg") results = results.concat(output("acmg_summary.json", 0.0001, "json"));
-      if (op === "vcf/sv-freq") results = results.concat(output("sv_freq.tsv", 0.001, "tsv"));
+      if (op === "annotate/gnomad-sv") results = results.concat(output("sv_freq.tsv", 0.001, "tsv"));
       return results;
     }
     return null;
@@ -373,7 +374,7 @@
   function chainAnnotations(p) {
     if (p.region && p.bed) M.fail(400, "usage", "--region and --bed cannot be used together.");
     if (p.table_format && !p.to_table) M.fail(400, "usage", "--table-format requires --to-table.");
-    var defaults = root.WGSMSchema.ops["vcf/chain-annotate"].fields.annotations.default;
+    var defaults = root.WGSMSchema.ops["annotate/chain"].fields.annotations.default;
     var names = (p.annotations === undefined ? defaults : p.annotations).toLowerCase().split(",").map(function (name) { return name.trim(); }).filter(Boolean);
     if (!names.length || names.some(function (name) { return CHAIN_STEPS.indexOf(name) < 0; })) {
       M.fail(400, "usage", "Choose valid annotation steps: " + CHAIN_STEPS.join(", ") + ".");
@@ -408,7 +409,7 @@
       }
       return o2;
     });
-    var annotations = op === "vcf/chain-annotate" ? chainAnnotations(p) : null;
+    var annotations = op === "annotate/chain" ? chainAnnotations(p) : null;
     var chain = annotations && annotations.slice();
     if (chain && (p.region || p.bed)) {
       // The demo assumes a FASTA and bigWig phyloP, so neither phyloP, GERP nor VEP needs whole-contig context.

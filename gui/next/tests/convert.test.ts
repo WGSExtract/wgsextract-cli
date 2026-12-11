@@ -60,6 +60,20 @@ test("guided Convert sends the single From path as read 1 for FASTQ-to-uBAM", ()
   assert.equal(plan.outdir, "/samples/WGSEv6/convert-one");
 });
 
+for (const suffix of [".fastq.bgz", ".fq.bgz"]) {
+  test(`guided Convert accepts ${suffix} as read 1 for FASTQ-to-uBAM`, () => {
+    const input = `/samples/reads_R1${suffix}`;
+    const op = "bam/to-ubam";
+    assert.deepEqual(
+      conversionChoices(input).map((choice) => choice.op),
+      [op]
+    );
+    const request = convertRequest({ input, op });
+    assert.ok(request);
+    assert.equal(conversionJobParams(op, request, "one").r1, input);
+  });
+}
+
 test("guided Convert does not treat a region or gene conversion as the whole alignment", () => {
   for (const scope of [{ region: "chr1:100-200" }, { gene: "BRCA1" }]) {
     assert.equal(isWholeAlignmentConversion("bam/to-cram", isScopedConversion(scope)), false);

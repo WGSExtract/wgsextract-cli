@@ -26,7 +26,7 @@ const yfullOp = {
 };
 
 const dfastaOp = {
-  op: "raw/to-fasta",
+  op: "consensus/dfasta",
   kind: "job",
   params: {
     required: ["input"],
@@ -47,7 +47,7 @@ const dfastaOp = {
 const catalogOps = [
   yfullOp,
   dfastaOp,
-  { op: "raw/from-fasta", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
   {
     op: "raw/compare",
     kind: "job",
@@ -511,7 +511,7 @@ test(
     });
     const source = "/fixture/helen.gvcf.gz";
     const savedId = "saved-export";
-    const savedOp = "raw/to-fasta";
+    const savedOp = "consensus/dfasta";
     let started = false;
     const saved = () => ({
       id: savedId,
@@ -545,7 +545,7 @@ test(
     );
     await page.route(`**/v1/jobs/${savedId}`, (route) => route.fulfill({ json: saved() }));
     const openTask = async () => {
-      await page.goto(`${url}/next/task/dfasta?op=raw%2Fto-fasta`);
+      await page.goto(`${url}/next/task/dfasta?op=consensus%2Fdfasta`);
       await page.getByRole("textbox", { name: "Source file", exact: true }).fill(source);
     };
     await openTask();
@@ -575,6 +575,8 @@ test(
     await main.getByText("helen.dfna", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
 
     await main.getByText("Related tools", { exact: true }).click();
+    const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
+    assert.equal(await decode.getAttribute("href"), "/next/task/dfasta?tool=diploid-consensus&op=consensus%2Fto-gvcf");
     const compare = main.getByRole("link", { name: "Compare dFASTA files", exact: true });
     const phase = main.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true });
     assert.equal(await compare.getAttribute("href"), "/next/task/dfasta?tool=dfasta-compare");

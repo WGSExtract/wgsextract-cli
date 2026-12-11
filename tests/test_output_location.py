@@ -13,8 +13,9 @@ from wgsextract_cli.api.ancestry import (
     AncestryAdmixtureParams,
     AncestryRelateParams,
 )
+from wgsextract_cli.api.call import CallPhaseParams
 from wgsextract_cli.api.health import HealthPanelBedParams
-from wgsextract_cli.api.vcf import VcfPhaseParams, VcfTableParams
+from wgsextract_cli.api.vcf import VcfExportParams
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.output_location import (
     default_output_directory,
@@ -88,12 +89,12 @@ def test_1087_vcf_override_places_outputs_beside_the_file_actually_read(tmp_path
     old = tmp_path / "old" / "sample.vcf"
     current = tmp_path / "current" / "sample.vcf"
     assert (
-        with_config_defaults(VcfTableParams(input=old, vcf_input=current)).outdir
+        with_config_defaults(VcfExportParams(input=old, vcf_input=current)).outdir
         == current.parent / "WGSEv6"
     )
     reads = tmp_path / "reads" / "sample.bam"
     assert (
-        with_config_defaults(VcfPhaseParams(input=reads, vcf_input=current)).outdir
+        with_config_defaults(CallPhaseParams(input=reads, vcf_input=current)).outdir
         == reads.parent / "WGSEv6"
     )
 

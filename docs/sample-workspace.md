@@ -52,7 +52,7 @@ wgsextract vcf filter --genome joe --expr 'QUAL>30'
 
 For commands that accept `--vcf-input` and `--input` for the same VCF,
 `--vcf-input` wins over `--input`. Either explicit option skips VCF selection
-from the genome folder, even when it has multiple VCFs. `vcf phase` and
+from the genome folder, even when it has multiple VCFs. `call phase` and
 `vcf trio` have separate input roles.
 
 ## Example genomes
@@ -69,7 +69,7 @@ wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam --dry-run
 wgsextract example-genome download hgsvc2-hg00733-pacbio-hifi-bam
 
 pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam reads align --platform hifi --ref /path/to/hs38.fa
-pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam vcf sv --pacbio --ref /path/to/hs38.fa
+pixi run -e pacbio wgsextract --genome test-1000genomes/hgsvc2-hg00733-pacbio-hifi-bam call sv --pacbio --ref /path/to/hs38.fa
 ```
 
 See [download safety](reference-genomes.md#download-safety) for partial-file
@@ -151,7 +151,7 @@ at = "2026-11-04T22:31:02+00:00"
 | Fact | Detected by | Used by |
 | :--- | :--- | :--- |
 | `sex` | `info --detailed`, or sampled non-PAR/autosomal depth on first use | `lineage y`, `extract ydna`, chrX/chrY ploidy in `vcf snp`/`indel`, `microarray` and `vep`, `health repeats`, `vcf trio` (proband) |
-| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `vcf sv`, `methylation`, `reads align` |
+| `platform` | read-group `PL` tag, else the first read name or a bounded FASTQ header/length/quality sample (see [platform detection](ont.md)) | `vcf snp`, `vcf deepvariant`, `call sv`, `methylation`, `reads align` |
 | `build` | header contig MD5s or lengths | reference resolution for every command |
 | `target_depths` | `info --detailed`, else a read count on first use | the low-depth warning of `vcf snp`/`indel`, `microarray` and `lineage`; how `ancestry admixture --paint` reads a BAM/CRAM |
 | `read_length`, `mean_coverage` | `info` | `target_depths`; shown by `sample show` |

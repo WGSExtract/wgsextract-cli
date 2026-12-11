@@ -4,12 +4,12 @@ Install the opt-in GRCh38 track, then annotate a VCF or BCF:
 
 ```sh
 wgsextract ref gtex --download
-wgsextract vcf gtex --input sample.vcf.gz --outdir annotations
+wgsextract annotate gtex --input sample.vcf.gz --outdir annotations
 ```
 
-`vcf gtex` writes `gtex_eqtl.tsv` and leaves the input unchanged. To match
+`annotate gtex` writes `gtex_eqtl.tsv` and leaves the input unchanged. To match
 the final variants from a chain, include `gtex` by name, for example
-`vcf chain-annotate --input sample.vcf.gz --annotations regulatory,gtex`.
+`annotate chain --input sample.vcf.gz --annotations regulatory,gtex`.
 GTEx is not in the default chain. The chain's `chain_gtex_eqtl.tsv` reflects
 any region selection and other annotation steps. A rerun without `gtex`
 leaves the old sidecar untouched; it may no longer describe the final VCF.
@@ -54,8 +54,8 @@ Select one GTEx tissue ID with `--pairs TISSUE` instead of using SuSiE:
 
 ```sh
 wgsextract ref gtex --pairs Whole_Blood --download
-wgsextract vcf gtex --input sample.vcf.gz --pairs Whole_Blood --outdir annotations
-wgsextract vcf chain-annotate --input sample.vcf.gz --annotations gtex --pairs Whole_Blood
+wgsextract annotate gtex --input sample.vcf.gz --pairs Whole_Blood --outdir annotations
+wgsextract annotate chain --input sample.vcf.gz --annotations gtex --pairs Whole_Blood
 ```
 
 The standalone command writes `gtex_eqtl_pairs.tsv`; the chain writes

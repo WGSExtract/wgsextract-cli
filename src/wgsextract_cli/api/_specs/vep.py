@@ -47,10 +47,10 @@ def engine_param() -> Any:
 
 
 @dataclass(frozen=True, kw_only=True)
-class VepRunParams(Params):
+class AnnotateVepParams(Params):
     """Annotate variants with VEP (see the module docstring)."""
 
-    COMMAND = "vep run"
+    COMMAND = "annotate vep"
 
     input: Path = param(
         doc="VCF, BCF, BAM or CRAM to annotate, or a folder: every such file "
@@ -104,7 +104,7 @@ class VepRunParams(Params):
         "everything",
         help="What VEP annotates: 'everything' (default), or 'fast' (about twice as "
         "fast: consequences, genes, MANE transcripts, SIFT and PolyPhen; no "
-        "population frequencies, for which use 'vcf gnomad', and no HGVS)",
+        "population frequencies, for which use 'annotate gnomad', and no HGVS)",
         choices=("everything", "fast"),
     )
     vep_args: str | None = param(
@@ -199,7 +199,7 @@ class _VepCacheParams(Params):
 
     def resolved_engine(self) -> VepEngine:
         """The engine whose cache this command uses. ``download`` builds the
-        default's; ``verify`` and ``delete`` follow ``vep run``, so a setup
+        default's; ``verify`` and ``delete`` follow ``annotate vep``, so a setup
         with only an Ensembl VEP cache works on that one."""
         from wgsextract_cli.core.vep_engines import resolve_engine, vep_engine
 
@@ -248,7 +248,7 @@ class VepDownloadParams(_VepCacheParams):
         "frequencies, not gnomAD; ~15 GB; default: on)",
         doc="vep-rs: include Ensembl's known variants (Existing_variation, "
         "1000 Genomes frequencies; ~15 GB). Ensembl publishes no gnomAD "
-        "frequencies to build from: use `vcf gnomad` for those.",
+        "frequencies to build from: use `annotate gnomad` for those.",
         action="boolean_optional",
     )
 

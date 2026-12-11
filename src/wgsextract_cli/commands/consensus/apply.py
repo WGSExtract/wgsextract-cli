@@ -6,7 +6,8 @@ from itertools import islice
 from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
-from wgsextract_cli.api.vcf_specs.files import VcfToFastaParams
+from wgsextract_cli.api.vcf_specs.files import ConsensusApplyParams
+from wgsextract_cli.commands.vcf.basic import require_vcf_input, vcf_input_handler
 from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.chromosomes import match_chromosome_name
@@ -43,8 +44,6 @@ from wgsextract_cli.core.vcf_samples import (
     sample_file_args,
     vcf_sample_index,
 )
-
-from .basic import require_vcf_input, vcf_input_handler
 
 # --haplotype choice -> bcftools consensus genotype option.
 HAPLOTYPE_OPTIONS = {
@@ -339,7 +338,7 @@ def write_uncalled_mask(
                 bed.write(f"{name}\t{lo}\t{hi}\n")
 
 
-def run_to_fasta(params: VcfToFastaParams) -> None:
+def run_to_fasta(params: ConsensusApplyParams) -> None:
     tools = ["bcftools", "samtools", "bgzip", "tabix"]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -456,4 +455,4 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
         result.add_output(out_chain, "liftover_chain", kind="chain")
 
 
-cmd_to_fasta = vcf_input_handler(VcfToFastaParams, run_to_fasta)
+cmd_to_fasta = vcf_input_handler(ConsensusApplyParams, run_to_fasta)

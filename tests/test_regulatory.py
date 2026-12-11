@@ -21,9 +21,9 @@ from smoke_utils import run_cli
 from tests.home_isolation import state_directory_setting
 from tests.http_server import serving
 from wgsextract_cli import api
+from wgsextract_cli.api.annotate import AnnotateRegulatoryParams
 from wgsextract_cli.api.ref import RefRegulatoryParams
-from wgsextract_cli.api.vcf import VcfRegulatoryParams
-from wgsextract_cli.commands.vcf import regulatory
+from wgsextract_cli.commands.annotate import regulatory
 from wgsextract_cli.core import regulatory_data, regulatory_overlap
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import popen, run_command
@@ -145,8 +145,8 @@ def test_1887_stopped_screen_tool_is_reported_as_cancellation(
     monkeypatch.setattr(regulatory, "popen", launch)
     monkeypatch.setattr(regulatory_overlap, "popen", launch)
     out = tmp_path / "stopped"
-    result = api.vcf.regulatory(
-        VcfRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
+    result = api.annotate.regulatory(
+        AnnotateRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
         check=False,
     )
     assert result.status == "cancelled"
@@ -182,8 +182,8 @@ def test_1887_bgzip_exit_one_preserves_the_stop_request(
 
     monkeypatch.setattr(regulatory, "popen", launch)
     out = tmp_path / "exit-one"
-    result = api.vcf.regulatory(
-        VcfRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
+    result = api.annotate.regulatory(
+        AnnotateRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
         cancel=cancel,
         check=False,
     )
@@ -200,7 +200,7 @@ def test_1624_screen_tracks_only_changed_allele_bases(
     vcf = _vcf(tmp_path)
     out = tmp_path / "annotation"
     command = (
-        ["chain-annotate", "--annotations", "regulatory", "--to-table"]
+        ["chain", "--annotations", "regulatory", "--to-table"]
         if chain
         else ["regulatory"]
     )
@@ -208,7 +208,7 @@ def test_1624_screen_tracks_only_changed_allele_bases(
         [
             "--network",
             "off",
-            "vcf",
+            "annotate",
             *command,
             "--input",
             str(vcf),
@@ -237,7 +237,7 @@ def test_1624_screen_tracks_only_changed_allele_bases(
     ]
     assert run_command(["tabix", annotated, "1:13-13"], capture_output=True).stdout
     if not chain:
-        result = api.vcf.table(api.vcf.VcfTableParams(input=annotated, outdir=out))
+        result = api.vcf.export(api.vcf.VcfExportParams(input=annotated, outdir=out))
         tables = [
             Path(item.path)
             for item in result.outputs
@@ -308,18 +308,18 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
         monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
         with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
             api.ref.regulatory(RefRegulatoryParams(ref=library))
-        params = VcfRegulatoryParams(
+        params = AnnotateRegulatoryParams(
             input=vcf, ref=library, outdir=tmp_path / "annotation"
         )
         with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
-            api.vcf.regulatory(params)
+            api.annotate.regulatory(params)
         rc, stdout, err = run_cli(
             [
                 "--json",
                 "ref",
                 "needs",
                 "--",
-                "vcf",
+                "annotate",
                 "regulatory",
                 "--input",
                 str(vcf),
@@ -340,7 +340,7 @@ def test_1624_missing_screen_requires_download_and_is_reused_offline(
 
         server.requests.clear()
         api.ref.regulatory(RefRegulatoryParams(ref=library, network="off"))
-        api.vcf.regulatory(params)
+        api.annotate.regulatory(params)
         assert not server.requests
 
 
@@ -355,15 +355,17 @@ def test_1624_bad_checksum_never_publishes_or_replaces_screen(
         with pytest.raises(api.CommandFailed, match="SHA-256"):
             api.ref.regulatory(RefRegulatoryParams(ref=imported, download=True))
     vcf = _vcf(tmp_path)
-    result = api.vcf.regulatory(VcfRegulatoryParams(input=vcf, ref=imported))
+    result = api.annotate.regulatory(AnnotateRegulatoryParams(input=vcf, ref=imported))
     assert result.details
     track = result.details["regulatory_source"]
     assert isinstance(track, dict) and track["origin"] == "local-import"
     index = imported / "downloads" / "screen-v4-hg38.bed.gz.tbi"
     index.write_bytes(b"damaged")
     with pytest.raises(api.CommandFailed, match=r"SCREEN.*--download"):
-        api.vcf.regulatory(
-            VcfRegulatoryParams(input=vcf, ref=imported, outdir=tmp_path / "damaged")
+        api.annotate.regulatory(
+            AnnotateRegulatoryParams(
+                input=vcf, ref=imported, outdir=tmp_path / "damaged"
+            )
         )
 
 
@@ -385,7 +387,7 @@ def test_1624_refuses_other_or_unidentified_builds(
 ) -> None:
     vcf = _vcf(tmp_path, header)
     with pytest.raises(api.CommandFailed, match=re.escape(evidence)):
-        api.vcf.regulatory(VcfRegulatoryParams(input=vcf, ref=imported))
+        api.annotate.regulatory(AnnotateRegulatoryParams(input=vcf, ref=imported))
     assert not (tmp_path / "regulatory_annotated.vcf.gz").exists()
 
 
@@ -401,16 +403,16 @@ def test_1624_refuses_other_or_unidentified_builds(
 def test_1682_numeric_assembly_declarations_are_build_evidence(
     tmp_path: Path, imported: Path, header: str, conflict: bool
 ) -> None:
-    params = VcfRegulatoryParams(
+    params = AnnotateRegulatoryParams(
         input=_vcf(tmp_path, header), ref=imported, outdir=tmp_path
     )
     output = tmp_path / "regulatory_annotated.vcf.gz"
     if conflict:
         with pytest.raises(api.CommandFailed, match="hg19"):
-            api.vcf.regulatory(params)
+            api.annotate.regulatory(params)
         assert not output.exists()
     else:
-        api.vcf.regulatory(params)
+        api.annotate.regulatory(params)
         assert output.is_file()
 
 
@@ -429,7 +431,7 @@ def test_1624_refseq_and_reannotation_preserve_unrelated_utf8(
     )
     rc, _, err = run_cli(
         [
-            "vcf",
+            "annotate",
             "regulatory",
             "--input",
             str(vcf),
@@ -466,7 +468,9 @@ def test_1663_refuses_to_replace_input_through_symlinked_outdir(
     vcf.write_bytes(original)
 
     with pytest.raises(api.CommandFailed, match=r"overwrite its input.*--outdir"):
-        api.vcf.regulatory(
-            VcfRegulatoryParams(input=vcf, ref=imported, outdir=alias, network="off")
+        api.annotate.regulatory(
+            AnnotateRegulatoryParams(
+                input=vcf, ref=imported, outdir=alias, network="off"
+            )
         )
     assert vcf.read_bytes() == original

@@ -1,0 +1,110 @@
+"""``call``: call variants from reads, phase calls or impute genotypes."""
+
+from __future__ import annotations
+
+from wgsextract_cli.core.results import CommandResult
+
+from ._runtime import CancelToken, ProgressCallback, execute
+from ._specs.extract import CallMtParams as CallMtParams
+from ._specs.extract import CallYParams as CallYParams
+from .vcf_specs.calling import CallAllParams as CallAllParams
+from .vcf_specs.calling import CallCnvParams as CallCnvParams
+from .vcf_specs.calling import CallPhaseParams as CallPhaseParams
+from .vcf_specs.calling import CallSvParams as CallSvParams
+from .vcf_specs.files import CallImputeParams as CallImputeParams
+
+
+def mt(
+    params: CallMtParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call mitochondrial variants (output role ``mt_vcf``; the ``variants``
+    metric counts them)."""
+    from wgsextract_cli.commands.extract import run_mito_vcf
+
+    return execute(params, run_mito_vcf, progress=progress, cancel=cancel, check=check)
+
+
+def y(
+    params: CallYParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call haploid variants on the selected Y contigs (output role ``y_vcf``;
+    the ``variants`` metric counts them)."""
+    from wgsextract_cli.commands.extract import run_ydna_vcf
+
+    return execute(params, run_ydna_vcf, progress=progress, cancel=cancel, check=check)
+
+
+def all(
+    params: CallAllParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call the chosen types; each type's output carries its own role, and
+    ``merge`` adds ``merged_variants``."""
+    from wgsextract_cli.commands.call.all import run_call
+
+    return execute(params, run_call, progress=progress, cancel=cancel, check=check)
+
+
+def cnv(
+    params: CallCnvParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call CNVs; output role ``copy_number_variants``."""
+    from wgsextract_cli.commands.call.structural import run_cnv
+
+    return execute(params, run_cnv, progress=progress, cancel=cancel, check=check)
+
+
+def sv(
+    params: CallSvParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Call SVs; output role ``structural_variants``, the ``caller`` metric
+    names the tool chosen and ``caller_reason`` why."""
+    from wgsextract_cli.commands.call.structural import run_sv
+
+    return execute(params, run_sv, progress=progress, cancel=cancel, check=check)
+
+
+def phase(
+    params: CallPhaseParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Phase a VCF with its reads; output roles ``phased_variants``,
+    ``phase_blocks`` and, with ``haplotag``, ``haplotagged_alignments``."""
+    from wgsextract_cli.commands.call.phasing import run_phase
+
+    return execute(params, run_phase, progress=progress, cancel=cancel, check=check)
+
+
+def impute(
+    params: CallImputeParams,
+    *,
+    progress: ProgressCallback | None = None,
+    cancel: CancelToken | None = None,
+    check: bool = True,
+) -> CommandResult:
+    """Impute a sample's genotypes; output role ``imputed_variants``."""
+    from wgsextract_cli.commands.call.imputation import run_impute
+
+    return execute(params, run_impute, progress=progress, cancel=cancel, check=check)

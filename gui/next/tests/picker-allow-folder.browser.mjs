@@ -38,10 +38,11 @@ async function desktopPage(t, settings) {
 }
 
 test(
-  "#2197: AddFilePicker allows a new folder inline and reloads immediately when idle",
+  "#2603: browser Allow another folder requires explicit path entry and confirmation",
   { timeout: 45_000 },
   async (t) => {
     const newFolder = "/fixture/new-genomes";
+    const alias = "/fixture/alias";
     let roots = [];
     const rootCalls = [];
     const { page, url } = await desktopPage(t, () =>
@@ -71,14 +72,18 @@ test(
       });
     });
     await page.route("**/api/path/pick", (route) => {
-      assert.equal(route.request().postDataJSON().kind, "directory");
-      return route.fulfill({ json: { cancelled: false, path: newFolder } });
+      const { kind, newRoot, selection } = route.request().postDataJSON();
+      assert.equal(kind, "directory");
+      assert.equal(newRoot, true);
+      if (selection === undefined) return route.fulfill({ json: { picker: "manual" } });
+      assert.equal(selection, alias);
+      return route.fulfill({ json: { cancelled: false, path: alias, canonicalPath: newFolder } });
     });
     await page.route("**/api/next/settings/allowed-roots", (route) => {
       const body = route.request().postDataJSON();
       assert.equal(route.request().headers()["x-wgse-workspace-revision"], "rev-2197");
       rootCalls.push(body);
-      roots = [body.folder];
+      roots = [body.confirmedCanonicalPath];
       return route.fulfill({
         json: { allowedRoots: roots, allowedRootLabels: roots, rootsRestartRequired: false },
       });
@@ -87,12 +92,19 @@ test(
     await page.goto(`${url}/next/add`);
     await page.getByRole("button", { name: "Choose files" }).click();
     await page.getByRole("button", { name: "Allow another folder…" }).click();
+    const manual = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Absolute path" }) });
+    await manual.getByRole("textbox", { name: "Absolute path" }).fill(alias);
+    await manual.getByRole("button", { name: "Use selection" }).click();
     const confirm = page.getByRole("group", { name: "Allow access to this folder?" });
     await confirm.getByText(newFolder, { exact: true }).waitFor();
+    assert.equal(await confirm.getByText(alias, { exact: true }).count(), 0);
+    assert.equal(rootCalls.length, 0);
     await confirm.getByRole("button", { name: "Allow folder", exact: true }).click();
     await page.getByRole("button", { name: "new-genomes", exact: true }).click(); // locator-guard: dynamic — fixture directory name
     await page.getByRole("button", { name: /sample\.bam/ }).waitFor();
-    assert.deepEqual(rootCalls, [{ action: "add", folder: newFolder, path: config, target: config, expected: [] }]);
+    assert.deepEqual(rootCalls, [
+      { action: "add", folder: alias, confirmedCanonicalPath: newFolder, path: config, target: config, expected: [] },
+    ]);
   }
 );
 
@@ -139,7 +151,9 @@ test(
         },
       });
     });
-    await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: newFolder } }));
+    await page.route("**/api/path/pick", (route) =>
+      route.fulfill({ json: { cancelled: false, path: newFolder, canonicalPath: newFolder } })
+    );
     await page.route("**/api/next/settings/allowed-roots", (route) => {
       const body = route.request().postDataJSON();
       applyCalls.push(body.action);
@@ -241,7 +255,9 @@ test("#2197: PathPicker allows a new folder inline without leaving the tool form
     return route.fulfill({ json: { entries, truncated: false } });
   });
   await page.route("**/api/path/pick", (route) =>
-    route.fulfill({ json: pickCancelled ? { cancelled: true } : { cancelled: false, path: extraFolder } })
+    route.fulfill({
+      json: pickCancelled ? { cancelled: true } : { cancelled: false, path: extraFolder, canonicalPath: extraFolder },
+    })
   );
   await page.route("**/api/next/settings/allowed-roots", (route) => {
     const body = route.request().postDataJSON();
@@ -287,7 +303,9 @@ test(
     const { page, url } = await desktopPage(t, () =>
       settingsPayload({ allowedRoots: roots, allowedRootLabels: roots })
     );
-    await page.route("**/api/path/pick", (route) => route.fulfill({ json: { cancelled: false, path: picked } }));
+    await page.route("**/api/path/pick", (route) =>
+      route.fulfill({ json: { cancelled: false, path: picked, canonicalPath: picked } })
+    );
     await page.route("**/api/next/settings/allowed-roots", (route) => {
       const body = route.request().postDataJSON();
       if (body.action === "add") roots = [...roots, body.folder];

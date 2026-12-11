@@ -22,7 +22,7 @@ const ops = new Set([
   "lineage/y",
   "lineage/mt",
   "extract/y-mt-extract",
-  "raw/to-fasta",
+  "consensus/dfasta",
 ]);
 
 export function resultRevision(jobs: readonly Summary[]) {

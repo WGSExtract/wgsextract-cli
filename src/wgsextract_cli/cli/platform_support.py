@@ -12,8 +12,6 @@ from wgsextract_cli.core.windows_arm64 import (
 )
 
 _WINDOWS_VCF_TOOLS = {
-    "gerp": "pyBigWig",
-    "cnv": "delly",
     "freebayes": "FreeBayes",
     "deepvariant": "DeepVariant",
 }
@@ -54,6 +52,8 @@ def verify_platform_support(args: argparse.Namespace) -> None:
     the chosen options are unsupported, a failure (exit 1) when the command or
     the input itself is."""
     command = getattr(args, "command", None)
+    call_cmd = getattr(args, "call_cmd", None)
+    annotate_cmd = getattr(args, "annotate_cmd", None)
     reads_cmd = getattr(args, "reads_cmd", None)
     is_align_cmd = command == "reads" and reads_cmd in {"align", "realign"}
     if is_align_cmd and getattr(args, "gpu", False):
@@ -76,14 +76,15 @@ def verify_platform_support(args: argparse.Namespace) -> None:
             from wgsextract_cli.commands.vcf.clair3 import require_supported_platform
 
             require_supported_platform()
-        elif subcommand == "impute":
-            from wgsextract_cli.commands.vcf.imputation import (
+    if command == "call":
+        if call_cmd == "impute":
+            from wgsextract_cli.commands.call.imputation import (
                 require_supported_platform as require_imputation_platform,
             )
 
             require_imputation_platform()
-        elif subcommand == "phase":
-            from wgsextract_cli.commands.vcf.phasing import (
+        elif call_cmd == "phase":
+            from wgsextract_cli.commands.call.phasing import (
                 require_supported_platform as require_phasing_platform,
             )
 
@@ -131,7 +132,7 @@ def verify_platform_support(args: argparse.Namespace) -> None:
     tool = None
     # The tool is unsupported only because an option chose it.
     chosen_by_option = False
-    if command == "vep":
+    if command == "vep" or (command == "annotate" and annotate_cmd == "vep"):
         from wgsextract_cli.core.config import settings
         from wgsextract_cli.core.vep_engines import vep_engine
 
@@ -144,10 +145,16 @@ def verify_platform_support(args: argparse.Namespace) -> None:
     elif command == "vcf":
         subcommand = getattr(args, "vcf_cmd", "") or ""
         tool = _WINDOWS_VCF_TOOLS.get(subcommand)
-        if subcommand == "phylop" and _phylop_needs_bigwig(args):
+    elif command == "annotate":
+        if annotate_cmd == "gerp" or (
+            annotate_cmd == "phylop" and _phylop_needs_bigwig(args)
+        ):
             tool = "pyBigWig"
-        if subcommand == "call":
-            from wgsextract_cli.api.vcf import call_types
+    elif command == "call":
+        if call_cmd == "cnv":
+            tool = "delly"
+        if call_cmd == "all":
+            from wgsextract_cli.api.vcf_specs.calling import call_types
 
             types = call_types(getattr(args, "types", None) or "snp,indel")
             # SV and CNV are unsupported only because --types chose them.
@@ -162,7 +169,7 @@ def verify_platform_support(args: argparse.Namespace) -> None:
                 )
             elif "cnv" in types:
                 tool = "delly"
-        if subcommand == "sv":
+        if call_cmd == "sv":
             tool = getattr(args, "caller", None) or (
                 "pbsv/sniffles"
                 if getattr(args, "pacbio", False)

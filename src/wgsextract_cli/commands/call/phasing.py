@@ -1,6 +1,6 @@
 """Read-backed phasing of a sample's calls with its long reads (optional).
 
-``vcf phase`` phases the heterozygous variants of one sample's VCF with the
+``call phase`` phases the heterozygous variants of one sample's VCF with the
 sample's BAM/CRAM, using WhatsHap or LongPhase from the opt-in ``phasing``
 Pixi environment (checked, never installed), and optionally tags the reads
 with their haplotype (HP) and phase block (PS).
@@ -24,7 +24,8 @@ from pathlib import Path
 from threading import Event
 
 from wgsextract_cli.api._cli import cli_handler
-from wgsextract_cli.api.vcf_specs.calling import VcfPhaseParams
+from wgsextract_cli.api.vcf_specs.calling import CallPhaseParams
+from wgsextract_cli.commands.vcf.basic import setup_caller
 from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
@@ -57,12 +58,10 @@ from wgsextract_cli.core.utils import (
 )
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
 
-from .basic import setup_caller
-
 LONG_READ_PLATFORMS = {"ont": "--ont", "pacbio": "--pb"}
 WINDOWS_UNSUPPORTED = (
     "WhatsHap and LongPhase are not available on Windows (Bioconda builds them "
-    "for Linux and macOS only). Run `vcf phase` on Linux or macOS, for example "
+    "for Linux and macOS only). Run `call phase` on Linux or macOS, for example "
     "under WSL2."
 )
 
@@ -406,13 +405,13 @@ def haplotag_command(
     return command
 
 
-def run_phase(params: VcfPhaseParams) -> None:
-    """``vcf phase``: phase a VCF with its reads into ``phased.vcf.gz``."""
+def run_phase(params: CallPhaseParams) -> None:
+    """``call phase``: phase a VCF with its reads into ``phased.vcf.gz``."""
     require_supported_platform()
     verify_dependencies(["bcftools", "samtools", "tabix"])
     if not params.vcf_input:
         raise UsageError(
-            "`vcf phase` needs the VCF to phase: pass --vcf-input (or set "
+            "`call phase` needs the VCF to phase: pass --vcf-input (or set "
             "default_input_vcf in config.toml)."
         )
     require_a_phaser(params.phaser)
@@ -591,4 +590,4 @@ def haplotag(
     current_result().add_output(output, "haplotagged_alignments")
 
 
-cmd_phase = cli_handler(VcfPhaseParams, run_phase)
+cmd_phase = cli_handler(CallPhaseParams, run_phase)

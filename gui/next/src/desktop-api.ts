@@ -1,3 +1,4 @@
+import type { BrowsePickerListing } from "../../app/shared/types.js";
 import { isRecord } from "./json.ts";
 
 /** Same-origin access with the existing desktop credential. Vite has no shell credential.
@@ -28,4 +29,13 @@ export async function desktopProblem(response: Response) {
     code: typeof error?.code === "string" ? error.code : undefined,
     message: typeof error?.message === "string" ? error.message : undefined,
   };
+}
+
+export async function desktopBrowsePicker(url: `/v1/browse?${string}`, signal: AbortSignal) {
+  const response = await desktopFetch(url, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Folder listing unavailable");
+  }
+  return desktopJson<BrowsePickerListing>(response);
 }

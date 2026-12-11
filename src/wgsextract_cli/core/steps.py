@@ -35,7 +35,6 @@ while a killed run's tagged tools or containers are alive.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import logging
 import os
@@ -61,6 +60,8 @@ from wgsextract_cli.core.step_documents import (
     OutputDocument,
     RunningStepDocument,
     extend_output,
+    journal_lock_path,
+    step_key,
 )
 from wgsextract_cli.core.step_hygiene import RUN_TAG as RUN_TAG
 from wgsextract_cli.core.step_hygiene import remove_partials, tagged_processes
@@ -264,11 +265,14 @@ class StepJournal:
     # --- lifecycle -------------------------------------------------------
 
     def __enter__(self) -> StepJournal:
+        from wgsextract_cli.core.command_migration import migrate_step_journal
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        migrate_step_journal(self.path)
         if not self.dry_run:
             from wgsextract_cli.core.file_lock import build_lock
 
-            lock = str(self.path.parent / f".{self.path.name}.lock")
+            lock = str(journal_lock_path(self.path))
             try:
                 self._lock.enter_context(build_lock(lock, timeout=0))
             except WGSExtractError:
@@ -462,29 +466,20 @@ class StepJournal:
         return item
 
     def _key(self, step: Step, tools: Mapping[str, str | None]) -> str:
-        return self._payload_key(
-            step.name, step.version, _json_mapping(step.params), tools
+        return step_key(
+            self.workflow, step.name, step.version, _json_mapping(step.params), tools
         )
 
     def _record_key(
         self, step: str, record: Mapping[str, Any], params: Mapping[str, Any]
     ) -> str:
-        return self._payload_key(
-            step, record.get("version"), params, record.get("tools") or {}
+        return step_key(
+            self.workflow,
+            step,
+            record.get("version"),
+            params,
+            record.get("tools") or {},
         )
-
-    def _payload_key(
-        self, step: str, version: object, params: object, tools: Mapping[str, object]
-    ) -> str:
-        payload = {
-            "workflow": self.workflow,
-            "step": step,
-            "version": version,
-            "params": params,
-            "tools": tools,
-        }
-        text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     # --- deciding --------------------------------------------------------
 

@@ -130,7 +130,7 @@
             {@const reader =
               job.op === "report" && file.role === "report_json"
                 ? "report"
-                : job.op === "vcf/table" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
+                : job.op === "vcf/export" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
                   ? "variants"
                   : undefined}
             <ArtifactActions

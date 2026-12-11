@@ -81,19 +81,14 @@ _BASE_ARGS_OPERATIONS = frozenset(
         "reads/sort",
         "reads/subset",
         "reads/unsort",
-        *(
-            f"extract/{name}"
-            for name in (
-                "custom",
-                "mito-fasta",
-                "mito-vcf",
-                "mt-bam",
-                "region",
-                "unmapped",
-                "ydna-bam",
-                "ydna-vcf",
-            )
-        ),
+        "extract/custom",
+        "extract/mt-bam",
+        "extract/region",
+        "extract/unmapped",
+        "extract/ydna-bam",
+        "call/mt",
+        "call/y",
+        "consensus/mt",
     }
 )
 

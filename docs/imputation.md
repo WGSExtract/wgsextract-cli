@@ -1,6 +1,6 @@
-# Genotype imputation (`vcf impute`)
+# Genotype imputation (`call impute`)
 
-`wgsextract vcf impute` fills in a GRCh38 sample's genotypes at the sites of
+`wgsextract call impute` fills in a GRCh38 sample's genotypes at the sites of
 the 1000 Genomes 30x reference panel (3,202 people, NYGC, phased):
 
 - **Low-coverage reads** (a BAM or CRAM at about 0.5–8x) with
@@ -14,13 +14,13 @@ the 1000 Genomes 30x reference panel (3,202 people, NYGC, phased):
 ```sh
 pixi install -e imputation                                    # once: GLIMPSE2, Beagle, Java
 wgsextract ref imputation --install --chromosomes chr20      # once per chromosome
-wgsextract vcf impute --input lowpass.cram --chromosomes chr20
-wgsextract vcf impute --vcf-input chip.vcf.gz
+wgsextract call impute --input lowpass.cram --chromosomes chr20
+wgsextract call impute --vcf-input chip.vcf.gz
 ```
 
 Above about 8x, call the reads directly (`vcf snp`, `vcf deepvariant`):
 imputation adds little there and can only find variants the panel holds.
-`vcf impute` warns (`high_depth_imputation`) when the reads are deeper.
+`call impute` warns (`high_depth_imputation`) when the reads are deeper.
 
 ## Low-pass autosomal workflow
 
@@ -113,7 +113,7 @@ disk space on retry (about 1.6 times the download size for pending chunks).
 Downstream commands use these labels:
 
 - `qc vcf` warns that the file is imputed (`imputed_vcf`).
-- `vcf table` has an `imputed` column and the genotype's probability
+- `vcf export` has an `imputed` column and the genotype's probability
   ([variant-table.md](variant-table.md)).
 - Confidence labels ([variant-confidence.md](variant-confidence.md)) make
   every imputed call `low` (reason `imputed`), and an imputed allele rarer
@@ -195,9 +195,9 @@ chunks ran side by side:
 | One-time panel preparation | about 10 min | — |
 
 GLIMPSE2's `--threads` only splits work between target samples, and
-`vcf impute` imputes one, so those four threads did no more than one
+`call impute` imputes one, so those four threads did no more than one
 ([#1118, imputation speed](https://github.com/WGSExtract/wgsextract-cli/issues/1118)).
-`vcf impute` therefore runs **`--threads` chunks at once, one thread each**,
+`call impute` therefore runs **`--threads` chunks at once, one thread each**,
 largest first. Each chunk's peak memory is estimated from its binary
 reference (about 1.2 GB for a typical chunk, 3 GB for chr20's centromeric
 one), and chunks start only while the running ones fit in 80% of the memory
@@ -208,7 +208,7 @@ before, sometimes changed a chunk's genotypes from run to run.) A failed chunk
 stops the others, and the error names it and quotes GLIMPSE2's message.
 
 On an M1 Pro (10 cores, 32 GB, a shared host, so absolute times are
-pessimistic), `vcf impute` of HG002 1x chr20 (26 chunks, 1,430,673 sites) with
+pessimistic), `call impute` of HG002 1x chr20 (26 chunks, 1,430,673 sites) with
 Bioconda's x86-64 GLIMPSE2 2.0.1 under Rosetta took:
 
 | Run | Wall time | GLIMPSE2 memory, all running / largest |
@@ -228,7 +228,7 @@ Extrapolating chr20 (about 2.2% of autosomal bases) gives **about 5.6 hours
 for whole-autosome GLIMPSE2 one chunk at a time, and about 1 hour with eight
 at once**, needing about 10–14 GB at eight. Beagle extrapolates to about 45
 minutes. These are projections, not measured whole-genome runs, and exclude
-panel preparation. `vcf impute` prints its selected-chromosome time/RAM
+panel preparation. `call impute` prints its selected-chromosome time/RAM
 estimate before running.
 
 The Phase 0 scripts, per-bin JSON, time.tsv and logs are retained in
@@ -237,7 +237,7 @@ The Phase 0 scripts, per-bin JSON, time.tsv and logs are retained in
 
 ### Product-command validation
 
-The actual `ref imputation --install --chromosomes chr20` and `vcf impute`
+The actual `ref imputation --install --chromosomes chr20` and `call impute`
 commands were run on the same Linux host against the same 1x BAM, under an agent-coord
 four-core/8 GiB lease (nominal 1x input; product depth estimate 1.15x).
 The installer reused and SHA-256-verified the original

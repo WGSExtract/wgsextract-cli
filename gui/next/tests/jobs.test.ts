@@ -257,7 +257,7 @@ test("#2180: public-data fallback routes non-genome jobs to Reference data and r
   assert.equal(offlineRefHref("reads/align"), "/next/references/genomes");
   assert.equal(offlineRefHref("reads/realign"), "/next/references/genomes");
   assert.equal(offlineRefHref("ref/index"), "/next/references/genomes");
-  assert.equal(offlineRefHref("vep/run"), "/next/references/data");
+  assert.equal(offlineRefHref("annotate/vep"), "/next/references/data");
   assert.equal(offlineRefHref("microarray"), "/next/references/data");
 });
 

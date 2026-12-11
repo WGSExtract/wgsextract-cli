@@ -90,11 +90,11 @@ command that provides it:
 | Missing | Command |
 | --- | --- |
 | Transcript and exon models (hg19 and hg38, about 17 MB from UCSC) | `wgsextract ref gene-map` |
-| Consequences and impacts | `wgsextract vep run --vcf-input VCF` |
-| ClinVar significance | `wgsextract vcf clinvar --vcf-input VCF` |
-| gnomAD frequencies (needed to pick out rare variants) | `wgsextract vcf gnomad --vcf-input VCF` |
+| Consequences and impacts | `wgsextract annotate vep --vcf-input VCF` |
+| ClinVar significance | `wgsextract annotate clinvar --vcf-input VCF` |
+| gnomAD frequencies (needed to pick out rare variants) | `wgsextract annotate gnomad --vcf-input VCF` |
 | Research-only ACMG classes | `wgsextract health acmg --vcf-input VCF` |
-| A VCF | `wgsextract vcf call --input BAM` |
+| A VCF | `wgsextract call all --input BAM` |
 
 When required reference files are missing (such as **Gene Maps** from
 `wgsextract ref gene-map` or the CRAM reference genome), **Show gene** stops

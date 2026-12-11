@@ -198,10 +198,29 @@ export interface ConfigSaveResponse {
     keyCount: number;
 }
 
+export interface BrowseLocation {
+    root: string;
+    path: string;
+}
+
+export interface BrowsePickerEntry extends BrowseLocation {
+    absolute: string;
+    name: string;
+    kind: string;
+}
+
+export interface BrowsePickerListing {
+    entries: BrowsePickerEntry[];
+    folder?: string;
+    truncated: boolean;
+}
+
 export interface PathPickResponse {
+    picker?: "browse" | "manual";
     cancelled?: boolean;
     path?: string;
     paths?: string[];
+    canonicalPath?: string;
 }
 
 export interface FileStateResponse {

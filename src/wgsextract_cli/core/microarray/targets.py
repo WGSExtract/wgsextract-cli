@@ -634,13 +634,13 @@ def installed_chain_copy(
     microarray/ subdirectories (as ReferenceLibrary finds them), with its
     pinned SHA-256, else the first copy by that name (warned): a different
     chain places markers elsewhere, so a pinned copy later in the search order
-    wins. Offline planning and server jobs skip copies they cannot read."""
-    server_job = execution_context.current().server_job
+    wins. Offline planning and guarded runs skip copies they cannot read."""
+    guarded = online_only.guards_reference_reads()
     copies = [
         path
         for path in installed_chain_candidates(source, directories)
         if online_only.may_read(path)
-        and not (server_job and execution_context.is_unapproved_online_only(path))
+        and not (guarded and execution_context.is_unapproved_online_only(path))
     ]
     for path in copies:
         stat = path.stat()
@@ -682,10 +682,10 @@ def _chain(reflib_dir: str, source: ChainSource, search: Sequence[str] = ()) -> 
     chain = str(Path(reflib_dir, source.name))
     if not read_scope.may_follow(chain):
         raise WGSExtractError(f"LiftOver chain {chain} is outside the allowed folders.")
-    if (
-        execution_context.current().server_job
-        and execution_context.is_unapproved_online_only(chain)
-    ):
+    context = execution_context.current()
+    if context.cli_run:
+        online_only.refuse_cli_reference_reads((chain,))
+    elif context.server_job and execution_context.is_unapproved_online_only(chain):
         raise OnlineOnlyError(chain)
     if not Path(chain).is_file():
         Path(chain).parent.mkdir(parents=True, exist_ok=True)

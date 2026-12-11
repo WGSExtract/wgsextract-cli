@@ -43,7 +43,9 @@ def ready(capsys, *command: str) -> tuple[int, dict]:
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
-    return code, json.loads(capsys.readouterr().out)["details"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["details"] is not None, result["error"]
+    return code, result["details"]
 
 
 def item(details: dict, kind: str, name: str | None = None) -> dict:
@@ -86,7 +88,7 @@ def test_1183_reports_the_vcf_reference_found_by_ref_needs(offline, tmp_path, ca
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t2\t.\tA\tG\t.\tPASS\t.\n"
     )
-    command = ("vcf", "to-fasta", "--vcf-input", str(vcf), "--ref", str(library))
+    command = ("consensus", "apply", "--vcf-input", str(vcf), "--ref", str(library))
 
     def write_vcf(length: int) -> None:
         vcf.write_text(
@@ -335,7 +337,7 @@ def test_1183_clinvar_without_a_reference_fasta_is_not_ready(
 
     code, details = ready(
         capsys,
-        "vcf",
+        "annotate",
         "clinvar",
         "--vcf-input",
         str(vcf),
@@ -353,7 +355,7 @@ def test_1183_a_local_vcf_input_is_read_instead_of_a_remote_input(
     vcf, clinvar = vcf_and_clinvar
 
     _, details = ready(
-        capsys, "vcf", "clinvar", "--input", "https://example.org/other.vcf.gz",
+        capsys, "annotate", "clinvar", "--input", "https://example.org/other.vcf.gz",
         "--vcf-input", str(vcf), "--clinvar-file", str(clinvar),
     )  # fmt: skip
 

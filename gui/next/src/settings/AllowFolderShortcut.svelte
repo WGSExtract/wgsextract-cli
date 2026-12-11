@@ -1,8 +1,8 @@
 <script lang="ts">
   import { FolderPlus } from "@lucide/svelte";
   import { desktopLocation } from "../desktop-location.ts";
-  import { allowedRootsError, updateAllowedRoots } from "./allowed-roots.ts";
-  import { desktop, pickFolder, type DesktopSettings } from "./api.ts";
+  import { allowedRootsError, updateAllowedRoots, type AllowedRootsChange } from "./allowed-roots.ts";
+  import { desktop, pickAllowedFolder, type AllowedFolderPick, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
 
   let {
@@ -19,7 +19,7 @@
   const uid = $props.id();
   const titleId = `allow-folder-title-${uid}`;
   const unmount = new AbortController();
-  let pending = $state<{ folder: string; settings: DesktopSettings }>();
+  let pending = $state<{ picked: AllowedFolderPick; settings: DesktopSettings }>();
   let deferred = $state<{ folder: string; settings: DesktopSettings }>();
   let busy = $state(false);
   let stillBusy = $state(false);
@@ -45,9 +45,9 @@
         error = t.pickError;
         return;
       }
-      const folder = await pickFolder(t.addRoot, settings.workspace);
+      const picked = await pickAllowedFolder(t.addRoot, settings.workspace, requestSignal);
       if (requestSignal.aborted) return;
-      if (folder) pending = { folder, settings };
+      if (picked) pending = { picked, settings };
     } catch {
       if (!requestSignal.aborted) error = t.pickError;
     } finally {
@@ -58,7 +58,7 @@
   async function runRootChange(
     settings: DesktopSettings,
     folder: string,
-    change: { action: "add"; folder: string } | { action: "apply" }
+    change: Exclude<AllowedRootsChange, { action: "remove" }>
   ) {
     const requestSignal = activeSignal();
     busy = true;
@@ -89,7 +89,7 @@
 
   function confirm() {
     if (!pending || busy || disabled) return;
-    void runRootChange(pending.settings, pending.folder, { action: "add", folder: pending.folder });
+    void runRootChange(pending.settings, pending.picked.confirmedCanonicalPath, { action: "add", ...pending.picked });
   }
 
   function applyPending() {
@@ -113,7 +113,7 @@
     {#if pending}
       <div class="allow-confirm" role="group" aria-labelledby={titleId}>
         <strong id={titleId}>{t.allowRoot}</strong>
-        <code>{pending.folder}</code>
+        <code>{pending.picked.confirmedCanonicalPath}</code>
         <p>{t.allowRootHelp}</p>
         <div class="allow-actions">
           <button

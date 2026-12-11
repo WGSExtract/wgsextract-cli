@@ -7,17 +7,20 @@
     "environ.get() 'SystemRoot'": 1,
     "environ.get() variable": 1
   },
-  "src/wgsextract_cli/commands/_vep_run.py": {
-    "environ.items()": 1
-  },
   "src/wgsextract_cli/commands/ancestry/relate.py": {
     "environ": 1
+  },
+  "src/wgsextract_cli/commands/annotate/vep.py": {
+    "environ.items()": 1
   },
   "src/wgsextract_cli/commands/benchmark/execution.py": {
     "environ.copy()": 1
   },
   "src/wgsextract_cli/commands/benchmark/reports.py": {
     "environ.get() 'GITHUB_STEP_SUMMARY'": 1
+  },
+  "src/wgsextract_cli/commands/call/phasing.py": {
+    "environ": 1
   },
   "src/wgsextract_cli/commands/health/acmg.py": {
     "environ": 1
@@ -32,9 +35,6 @@
     "environ": 1
   },
   "src/wgsextract_cli/commands/vcf/deepvariant_pipeline/models.py": {
-    "environ": 1
-  },
-  "src/wgsextract_cli/commands/vcf/phasing.py": {
     "environ": 1
   },
   "src/wgsextract_cli/commands/vcf/reference_evidence.py": {

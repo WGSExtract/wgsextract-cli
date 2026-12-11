@@ -10,24 +10,24 @@ chips.
 
 ```bash
 # Convert a gVCF (or VCF) to a bgzipped, faidx-indexed diploid consensus .dfna.gz
-wgsextract raw to-fasta --input sample.g.vcf.gz --ref hs38.fa.gz
+wgsextract consensus dfasta --input sample.g.vcf.gz --ref hs38.fa.gz
 
 # Apply depth/GQ thresholds before stripping quality fields
-wgsextract raw to-fasta --input sample.g.vcf.gz --ref hs38.fa.gz --min-dp 10 --min-gq 20
+wgsextract consensus dfasta --input sample.g.vcf.gz --ref hs38.fa.gz --min-dp 10 --min-gq 20
 
 # Reconstruct a standard bgzipped, tabix-indexed gVCF from a .dfna / .dfna.gz
-wgsextract raw from-fasta --input sample.dfna.gz --ref hs38.fa.gz
+wgsextract consensus to-gvcf --input sample.dfna.gz --ref hs38.fa.gz
 
 # Emit haploid genotypes (0/1/.) on haploid contigs when converting back
-wgsextract raw from-fasta --input sample.dfna.gz --ref hs38.fa.gz --haploid-contigs chrY,chrM
+wgsextract consensus to-gvcf --input sample.dfna.gz --ref hs38.fa.gz --haploid-contigs chrY,chrM
 ```
 
-`raw to-fasta` also takes a BAM/CRAM: it first calls the sample's gVCF into
-the output folder (`bcftools.g.vcf.gz`, as `vcf call --reference-evidence
+`consensus dfasta` also takes a BAM/CRAM: it first calls the sample's gVCF into
+the output folder (`bcftools.g.vcf.gz`, as `call all --reference-evidence
 gvcf` writes it), then converts that, in one run.
 
 ```bash
-wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz
+wgsextract consensus dfasta --input sample.cram --ref hs38.fa.gz
 ```
 
 In the desktop app, **Tasks: Generate dFASTA** makes a .dfna
@@ -63,7 +63,7 @@ from a BAM/CRAM or a gVCF: choose the input type, then the file. **RAW: Extract
 
 ## Comparison with `bcftools consensus --iupac-codes`
 
-| Feature | `.dfna` standard (`wgsextract raw to-fasta`) | `bcftools consensus -I` (v1.25) |
+| Feature | `.dfna` standard (`wgsextract consensus dfasta`) | `bcftools consensus -I` (v1.25) |
 |---|---|---|
 | Homozygous & het SNVs / MNVs | `ACGT` + `RYSWKM` | Same (`ACGT` + `RYSWKM`) |
 | Raw gVCF (`<NON_REF>` / `<*>`) | Supported natively (with `MIN_DP`/`GQ`) | Fails unless pre-trimmed with `bcftools view --trim-alt-alleles` |

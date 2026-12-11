@@ -15,7 +15,7 @@ import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.
 import { yfullRecipe } from "./yfull-recipe.ts";
 import { validPgsIds } from "./ordered-values.ts";
 
-export const scoresOp = "vcf/chain-annotate";
+export const scoresOp = "annotate/chain";
 const registry: Readonly<Record<string, Recipe | undefined>> = {
   ...recipes,
   ...fileRecipes,

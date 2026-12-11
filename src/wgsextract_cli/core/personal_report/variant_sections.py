@@ -273,7 +273,7 @@ _NOT_CARRIED = {"0/0", "0|0", "./.", ".|.", ".", "0"}
 
 def _structural_variants(ctx: _Context) -> ReportSvDocument:
     source = ctx.latest_vcf(
-        _command_or_role("vcf sv-freq", "sv_frequencies"),
+        _command_or_role("annotate gnomad-sv", "sv_frequencies"),
         lambda candidate: candidate.metrics.get("sample"),
     )
     section: ReportSvDocument = {
@@ -281,12 +281,12 @@ def _structural_variants(ctx: _Context) -> ReportSvDocument:
         **ReportSvFields(),
     }
     if source is None or source.status != "ok":
-        command = ctx.command_for("vcf sv-freq", "sv.vcf.gz", "vcf.gz")
+        command = ctx.command_for("annotate gnomad-sv", "sv.vcf.gz", "vcf.gz")
         if ctx.alignment:
             command = (
-                f"{ctx.command_for('vcf sv', ctx.alignment, 'cram')}, then {command}"
+                f"{ctx.command_for('call sv', ctx.alignment, 'cram')}, then {command}"
             )
-        _missing(section, "SV population frequencies (vcf sv-freq)", command)
+        _missing(section, "SV population frequencies (annotate gnomad-sv)", command)
         return section
     table = source.output("sv_frequencies")
     rows: list[dict[str, str]] = []

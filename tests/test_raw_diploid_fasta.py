@@ -1,4 +1,4 @@
-"""Tests for ``wgsextract raw to-fasta`` and ``raw from-fasta`` (.dfna format)."""
+"""Tests for ``wgsextract consensus dfasta`` and ``consensus to-gvcf`` (.dfna format)."""
 
 from __future__ import annotations
 
@@ -182,8 +182,8 @@ def test_gvcf_to_dfna_encodes_all_variant_classes_and_headers(tmp_path: Path) ->
     outdir = tmp_path / "out"
 
     run_wgsextract(
-        "raw",
-        "to-fasta",
+        "consensus",
+        "dfasta",
         "--input",
         str(gvcf),
         "--ref",
@@ -268,8 +268,8 @@ def test_spanning_deletion_star_and_symbolic_del(tmp_path: Path) -> None:
     outdir = tmp_path / "out"
 
     run_wgsextract(
-        "raw",
-        "to-fasta",
+        "consensus",
+        "dfasta",
         "--input",
         str(gvcf),
         "--ref",
@@ -340,7 +340,9 @@ def test_bidirectional_roundtrip_gvcf_dfna_gvcf_dfna(tmp_path: Path) -> None:
     out3 = tmp_path / "step3"
 
     # Step 1: gVCF -> .dfna.gz via Python API
-    res1 = api.raw.to_fasta(api.RawToFastaParams(input=gvcf1, ref=ref, outdir=out1))
+    res1 = api.consensus.dfasta(
+        api.ConsensusDfastaParams(input=gvcf1, ref=ref, outdir=out1)
+    )
     dfna1 = out1 / "sample.dfna.gz"
     assert res1.outputs[0].path == str(dfna1)
     assert res1.metrics["contigs_written"] == 3
@@ -448,7 +450,7 @@ def test_variant_only_vcf_and_contig_renaming(tmp_path: Path) -> None:
     vcf = Path(bgzip_index(plain, tmp_path / "vars.vcf.gz"))
     outdir = tmp_path / "out"
 
-    api.raw.to_fasta(api.RawToFastaParams(input=vcf, ref=ref, outdir=outdir))
+    api.consensus.dfasta(api.ConsensusDfastaParams(input=vcf, ref=ref, outdir=outdir))
     _, seqs = _read_dfna(outdir / "vars.dfna.gz")
     assert seqs == {"chr1": "ACRTACGTAC", "chrM": "TTAATCGGTT"}
 
@@ -468,14 +470,14 @@ def _query(vcf: Path, fmt: str, *extra: str) -> list[str]:
 
 
 def _to(inp: Path, ref: Path, out: Path, **kw: object) -> api.CommandResult:
-    return api.raw.to_fasta(
-        api.RawToFastaParams(input=inp, ref=ref, outdir=out, **kw)  # type: ignore[arg-type]
+    return api.consensus.dfasta(
+        api.ConsensusDfastaParams(input=inp, ref=ref, outdir=out, **kw)  # type: ignore[arg-type]
     )
 
 
 def _from(inp: Path, ref: Path, out: Path, **kw: object) -> api.CommandResult:
-    return api.raw.from_fasta(
-        api.RawFromFastaParams(input=inp, ref=ref, outdir=out, **kw)  # type: ignore[arg-type]
+    return api.consensus.to_gvcf(
+        api.ConsensusToGvcfParams(input=inp, ref=ref, outdir=out, **kw)  # type: ignore[arg-type]
     )
 
 
@@ -788,10 +790,13 @@ def test_1850_ref_block_mismatch_undetermined_ins_haploid_het_and_csi_retire(
     ).stdout.splitlines()
     assert samples == ["patient.v2"]
     implied_to = {
-        p for _, p in api.RawToFastaParams(input=n_ins, ref=ref).implied_paths()
+        p for _, p in api.ConsensusDfastaParams(input=n_ins, ref=ref).implied_paths()
     }
     implied_from = {
-        p for _, p in api.RawFromFastaParams(input=dotted, ref=tmp_path).implied_paths()
+        p
+        for _, p in api.ConsensusToGvcfParams(
+            input=dotted, ref=tmp_path
+        ).implied_paths()
     }
     assert {Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_to
     assert {ref, Path(f"{ref}.fai"), Path(f"{ref}.gzi")} <= implied_from

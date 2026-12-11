@@ -10,18 +10,18 @@ from wgsextract_cli.cli.platform_support import verify_platform_support
 from wgsextract_cli.core.config import settings
 
 UNSUPPORTED = [
-    (["vcf", "phylop"], "pyBigWig"),
-    (["vcf", "gerp"], "pyBigWig"),
+    (["annotate", "phylop"], "pyBigWig"),
+    (["annotate", "gerp"], "pyBigWig"),
     (["ref", "phylop"], "pyBigWig"),
     (["ref", "gerp"], "pyBigWig"),
-    (["vcf", "cnv"], "delly"),
-    (["vcf", "sv"], "delly"),
-    (["vcf", "sv", "--caller", "pbsv"], "pbsv"),
-    (["vcf", "sv", "--caller", "sniffles"], "sniffles"),
-    (["vcf", "sv", "--pacbio"], "pbsv/sniffles"),
+    (["call", "cnv"], "delly"),
+    (["call", "sv"], "delly"),
+    (["call", "sv", "--caller", "pbsv"], "pbsv"),
+    (["call", "sv", "--caller", "sniffles"], "sniffles"),
+    (["call", "sv", "--pacbio"], "pbsv/sniffles"),
     (["vcf", "freebayes"], "FreeBayes"),
     (["vcf", "deepvariant"], "DeepVariant"),
-    (["vep", "run", "--engine", "ensembl"], "Ensembl VEP"),
+    (["annotate", "vep", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "download", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "verify", "--engine", "ensembl"], "Ensembl VEP"),
     (["health", "cyp2d6"], "Cyrius"),
@@ -127,7 +127,7 @@ def test_windows_phylop_tables_remain_supported(
     resource = library / f"phylop_hg38{extension}"
     resource.touch()
     settings["reference_library"] = str(library)
-    argv = ["vcf", "phylop"]
+    argv = ["annotate", "phylop"]
     if source == "explicit":
         argv += ["--phylop-file", str(resource)]
     elif source == "config":
@@ -139,7 +139,7 @@ def test_windows_phylop_tables_remain_supported(
 def test_windows_restrictions_do_not_change_unix_dispatch(
     platform: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _passes_platform_check(["vcf", "phylop"], platform, monkeypatch)
+    _passes_platform_check(["annotate", "phylop"], platform, monkeypatch)
 
 
 def test_issue_629_acmg_packaging_removes_windows_refusal(

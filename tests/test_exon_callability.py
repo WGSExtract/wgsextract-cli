@@ -127,8 +127,8 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
         encoding="utf-8",
         newline="\n",
     )
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=folder / "bcftools.g.vcf.gz",
             clinvar_file=Path(bgzip_index_fast(clinvar)),
             ref=ref,
@@ -647,8 +647,8 @@ def test_1177_unplaced_clinvar_calls_leave_no_gene_not_reported(
     clinvar.write_text(
         text.replace(";GENEINFO=GENEA:1", ""), encoding="utf-8", newline="\n"
     )
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=folder / "bcftools.g.vcf.gz",
             ref=folder / "ref.fa",
             threads=1,
@@ -675,8 +675,8 @@ def test_1177_clinvar_on_another_call_set_is_not_combined(
             threads=1, region="chr7:1-5500", ploidy="GRCh38",
         )
     )  # fmt: skip
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=folder / "indels.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )
@@ -698,8 +698,8 @@ def test_1177_clinvar_on_rewritten_calls_is_not_combined_with_a_stale_assessment
             threads=1, region="chr7:1-5000", ploidy="GRCh38", reference_evidence="gvcf",
         )
     )  # fmt: skip
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=folder / "bcftools.g.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )
@@ -714,8 +714,8 @@ def test_1357_snp_only_annotation_does_not_exclude_indel_findings(
     _called_sample: Path, tmp_path: Path
 ) -> None:
     folder = _copy_with_callability(_called_sample, tmp_path)
-    api.vcf.clinvar(
-        api.VcfClinvarParams(
+    api.annotate.clinvar(
+        api.AnnotateClinvarParams(
             vcf_input=folder / "snps.vcf.gz", ref=folder / "ref.fa", threads=1,
             clinvar_file=folder / "clinvar.vcf.gz", outdir=folder,
         )

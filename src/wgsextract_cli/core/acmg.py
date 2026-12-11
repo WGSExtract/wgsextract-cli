@@ -1,7 +1,7 @@
 """What `health acmg` (issue 629) writes, for the commands that read it back.
 
 `health acmg` adds fastVEP's automated ACMG/AMP class of each ALT allele to a
-VCF as three Number=A INFO fields. `vcf table` turns them into columns and
+VCF as three Number=A INFO fields. `vcf export` turns them into columns and
 `report` lists the P/LP calls; both repeat the disclaimer, because the classes
 are a research aid, never a diagnosis.
 """

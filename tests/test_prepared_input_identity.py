@@ -46,8 +46,8 @@ def test_1093_api_annotation_expands_tilde_before_creating_input_scratch(
     resource = _plain_vcf(tmp_path / "resources" / "gnomad.vcf", frequency=True)
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 1000})
     with _python_writes(monkeypatch) as written:
-        result = api.vcf.gnomad(
-            api.VcfGnomadParams(
+        result = api.annotate.gnomad(
+            api.AnnotateGnomadParams(
                 vcf_input=source, gnomad_file=resource, ref=ref, outdir=Path("~/out"),
                 threads=1,
             )
@@ -242,7 +242,7 @@ def test_1093_region_table_keeps_original_name_provenance_and_default_outputs(
             pytest.skip(f"Symlinks unavailable: {error}")
     original = source.read_bytes()
     result = _wgsextract(
-        capsys, "vcf", "table", "--vcf-input", str(source), "--region", "chr1:1-20"
+        capsys, "vcf", "export", "--vcf-input", str(source), "--region", "chr1:1-20"
     )
     assert result["status"] == "ok", result["error"]
     output = source.parent / "WGSEv6"
@@ -263,7 +263,7 @@ def test_1093_annotation_manifest_keeps_the_supplied_plain_resource_path(
     source = _plain_vcf(tmp_path / "lab" / "sample.vcf")
     annotation = _plain_vcf(tmp_path / "resources" / "frequencies.vcf", frequency=True)
     result = _wgsextract(
-        capsys, "vcf", "annotate", "--vcf-input", str(source),
+        capsys, "annotate", "custom", "--vcf-input", str(source),
         "--ann-vcf", str(annotation), "--cols", "INFO/AF",
         "--outdir", str(tmp_path / "out"),
     )  # fmt: skip
@@ -346,7 +346,7 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
         monkeypatch.setattr(os, "replace", cross_volume)
     for cached in (False, True):
         result = _wgsextract(
-            capsys, "vcf", "gnomad", "--vcf-input", str(source),
+            capsys, "annotate", "gnomad", "--vcf-input", str(source),
             "--gnomad-file", str(annotation), "--ref", str(ref),
             "--outdir", str(output), "--threads", "1", *options,
         )  # fmt: skip
