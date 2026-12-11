@@ -209,11 +209,15 @@ def _extract_vcf(
         seen.add(chrom)
         length = re.search(r"[,<]length=([0-9]+)", line)
         md5 = re.search(r"[,<](?:md5|MD5)=([0-9a-fA-F]+)", line)
+        expected = catalogue.contigs[chrom].md5
+        if chrom == "chrY":
+            # The chrY the FASTA has, masked or unmasked PARs (#2609).
+            expected = getattr(names, "chrY_md5", "") or expected
         if (
             length
             and int(length[1]) != catalogue.contigs[chrom].length
             or md5
-            and md5[1].lower() != catalogue.contigs[chrom].md5
+            and md5[1].lower() != expected
         ):
             raise WGSExtractError(f"Native VCF reference signature mismatch: {actual}")
     if not seen:

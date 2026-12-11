@@ -320,3 +320,77 @@ def test_2609_v1_targets_come_from_the_archived_templates(
             source, tmp_path / "b", "1.0.0", digest, chosen, tmp_path / "cache"
         )
     assert roots[0][0] == chosen
+
+
+def test_2609_ref_bootstrap_repairs_a_missing_target_or_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review: with the v1 marker present, `ref bootstrap` returned early, so
+    the fix it recommends for a missing target or chain repaired nothing."""
+    import io
+
+    from wgsextract_cli.core.constants import BOOTSTRAP_VERSION
+    from wgsextract_cli.core.liftover_chains import CHAINS
+    from wgsextract_cli.core.microarray.all_sites import all_sites_name
+    from wgsextract_cli.core.ref_library import processing
+
+    library = tmp_path / "reference"
+    targets = library / "microarray" / "all_sites"
+    targets.mkdir(parents=True)
+    (library / f".bootstrap-{BOOTSTRAP_VERSION}").write_text("ok\n", encoding="utf-8")
+    shipped = [chain.name for chain in CHAINS.values()]
+    tags = ("GRCh37", "GRCh38", "CHM13v2")
+    sites = [all_sites_name(tag, prefixed) for tag in tags for prefixed in (1, 0)]
+    for name in shipped:
+        (library / name).write_bytes(b"installed")
+    for name in sites:
+        (targets / name).write_bytes(b"installed")
+    listed = [f"reference/{n}" for n in shipped] + [
+        f"reference/microarray/all_sites/{n}" for n in sites
+    ]
+    (library / "bootstrap_manifest.json").write_text(
+        json.dumps({"files": dict.fromkeys([*listed, "reference/00README.txt"], "0")}),
+        encoding="utf-8",
+    )
+    assert processing.missing_shipped_resources(str(library)) == []
+    downloads: list[str] = []
+
+    def download(_url: str, dest: str, *_args: object) -> bool:
+        downloads.append(dest)
+        with tarfile.open(dest, "w:gz") as tar:
+            for name in (
+                f"reference/{shipped[0]}",
+                f"reference/microarray/all_sites/{sites[0]}",
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(b"restored")
+                tar.addfile(info, io.BytesIO(b"restored"))
+        return True
+
+    monkeypatch.setattr(processing, "_download_bootstrap_archive", download)
+    monkeypatch.setattr(processing, "install_bootstrap_support_files", lambda _d: True)
+    # Installed: nothing is downloaded.
+    assert processing.download_bootstrap(str(library))
+    assert downloads == []
+    (library / shipped[0]).unlink()
+    (targets / sites[0]).unlink()
+    assert processing.missing_shipped_resources(str(library)) == [
+        shipped[0],
+        f"microarray/all_sites/{sites[0]}",
+    ]
+    assert processing.download_bootstrap(str(library))
+    assert len(downloads) == 1
+    assert (library / shipped[0]).read_bytes() == b"restored"
+    assert (targets / sites[0]).read_bytes() == b"restored"
+    # Files that were never missing are kept, not overwritten.
+    assert (library / shipped[1]).read_bytes() == b"installed"
+
+
+def test_2609_all_sites_reads_vendor_par_chromosomes_as_x() -> None:
+    """Review: Ancestry's 25 and FTDNA's XY are X's PAR, not mitochondria
+    and not dropped: 218 GRCh37 sites were missing from the v1.0.0 targets."""
+    for vendor, name in (("25", "chrX"), ("XY", "chrX"), ("26", "chrM")):
+        assert build_all_sites.chr_name(vendor) == name
+    for vendor, name in (("23", "chrX"), ("24", "chrY"), ("MT", "chrM")):
+        assert build_all_sites.chr_name(vendor) == name
+    assert build_all_sites.chr_name("0") is None

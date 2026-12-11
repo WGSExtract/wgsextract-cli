@@ -9,7 +9,7 @@ import subprocess
 import zlib
 from collections.abc import Mapping
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
@@ -58,7 +58,9 @@ class CHM13Catalogue:
     cache_key: str = ""
     # chrY MD5 -> "masked" or "unmasked": the analysis set's chrY and the
     # official release's, identical outside the PARs (#2609).
-    chrY_variants: Mapping[str, str] = MappingProxyType({})
+    chrY_variants: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def chrY_masking(self, md5: str) -> str | None:
         if not self.chrY_variants:

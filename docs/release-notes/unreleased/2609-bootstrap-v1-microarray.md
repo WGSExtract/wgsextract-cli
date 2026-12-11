@@ -1,6 +1,6 @@
 ## Changed
 
-- **Reference bootstrap v1.0.0 (major, incompatible).** Run `wgsextract ref
+- **Reference bootstrap v1.0.1 (major, incompatible).** Run `wgsextract ref
   bootstrap` (Reference page) to update. `microarray` refuses a library
   without bootstrap v1 and says so. The bootstrap now ships:
   - every liftOver chain the tools use: Ensembl's NCBI36, GRCh37 and GRCh38

@@ -322,9 +322,10 @@ REF_GENOME_FILENAMES = {
 # chains replace UCSC's, every template is on its native build (23andMe v2 on
 # Build 36) and prebuilt all-sites VCFs drive microarray calling. A new major
 # version marks an incompatible change; BOOTSTRAP_MAJOR is what commands require.
-BOOTSTRAP_VERSION = "1.0.0"
+# v1.0.1 reads Ancestry's chromosome 25 and FTDNA's XY as X, adding 218 sites.
+BOOTSTRAP_VERSION = "1.0.1"
 BOOTSTRAP_URL = f"https://github.com/WGSExtract/wgsextract-cli/releases/download/reference-bootstrap-v{BOOTSTRAP_VERSION}/wgsextract-reference-bootstrap-{BOOTSTRAP_VERSION}.tar.gz"
-BOOTSTRAP_SHA256 = "b5d827a51b2bca45054b3bed7da48c1aba3d92738695bacfedf5b1923478d66d"
+BOOTSTRAP_SHA256 = "e68d922649c46b784e4a63590f6779780b7f888415b89dcdfa478215c8c1a430"
 BOOTSTRAP_MAJOR = int(BOOTSTRAP_VERSION.split(".", 1)[0])
 BOOTSTRAP_FILENAME = "wgsextract-reference-bootstrap.tar.gz"
 

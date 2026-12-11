@@ -29,6 +29,7 @@ from pyliftover import LiftOver
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from wgsextract_cli.core.chromosomes import vendor_chrom  # noqa: E402
 from wgsextract_cli.core.microarray.all_sites import all_sites_name  # noqa: E402
 from wgsextract_cli.core.microarray.formats import (  # noqa: E402
     get_template_format,
@@ -65,8 +66,9 @@ Lift = Callable[[str, int], Site | None]
 
 def chr_name(chrom: str) -> str | None:
     """``chrN``/``chrM`` for a vendor chromosome name, else None."""
-    bare = chrom.strip().upper().removeprefix("CHR")
-    bare = {"M": "MT", "23": "X", "24": "Y", "25": "MT", "26": "MT"}.get(bare, bare)
+    # Vendors' own numbering: Ancestry's 25 and FTDNA's XY are X's PAR (#2609).
+    bare = vendor_chrom(chrom.strip().upper().removeprefix("CHR"))
+    bare = "MT" if bare == "M" else bare
     name = "chrM" if bare == "MT" else f"chr{bare}"
     return name if name in _PRIMARY else None
 

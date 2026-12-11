@@ -356,3 +356,43 @@ def test_2609_unmasked_chrY_no_calls_chrX_par_sites(tmp_path: Path) -> None:
         ("chrX", 950),
     ]
     assert command._unmasked_chrx_par_sites(catalogue, masked) == []
+
+
+def test_2609_catalogue_defaults_are_hashable_on_python_3_11() -> None:
+    """Python 3.11's dataclass refuses an unhashable default, and a
+    mappingproxy is unhashable before 3.12: importing the module failed."""
+    from dataclasses import MISSING, fields
+
+    (variants,) = (f for f in fields(CHM13Catalogue) if f.name == "chrY_variants")
+    assert variants.default is MISSING and variants.default_factory is not MISSING
+
+
+@pytest.mark.parametrize("fasta_chrY", ["masked", "unmasked"])
+@pytest.mark.parametrize("vcf_chrY", ["masked", "unmasked"])
+def test_2609_vcf_chrY_signature_must_match_the_references_chrY(
+    tmp_path: Path, fasta_chrY: str, vcf_chrY: str
+) -> None:
+    from wgsextract_cli.commands._microarray import chm13 as command
+
+    catalogue = load_chm13_catalogue(_catalogue(tmp_path, chrY_variants=True))
+    md5 = {
+        "masked": catalogue.contigs["chrY"].md5,
+        "unmasked": hashlib.md5(_UNMASKED_Y).hexdigest(),
+    }
+    names = CHM13Names({chrom: chrom for chrom in catalogue.contigs})
+    names.chrY_md5 = md5[fasta_chrY]
+    header = [
+        f"##contig=<ID={chrom},length={contig.length},"
+        f"md5={md5[vcf_chrY] if chrom == 'chrY' else contig.md5}>"
+        for chrom, contig in catalogue.contigs.items()
+    ]
+    with (
+        patch.object(command, "_command_lines", lambda *_a: iter(header)),
+        patch.object(command, "run_pipeline") as extract,
+    ):
+        if fasta_chrY == vcf_chrY:
+            command._extract_vcf("in.vcf.gz", "t", "o", catalogue, names, tmp_path)
+            extract.assert_called_once()
+        else:
+            with pytest.raises(WGSExtractError, match="signature mismatch: chrY"):
+                command._extract_vcf("in.vcf.gz", "t", "o", catalogue, names, tmp_path)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import logging
 import os
 import re
@@ -501,8 +502,13 @@ def download_bootstrap(
 
     normalize_bootstrap_layout(reflib_dir)
     if bootstrap_is_current(reflib_dir):
-        logging.info("Reference bootstrap assets are already installed.")
-        return install_bootstrap_support_files(reflib_dir)
+        if not (missing := missing_shipped_resources(reflib_dir)):
+            logging.info("Reference bootstrap assets are already installed.")
+            return install_bootstrap_support_files(reflib_dir)
+        # The marker stays: only the missing files are restored (#2609).
+        logging.info(
+            "Reinstalling the reference bootstrap to restore: " + ", ".join(missing)
+        )
 
     dest_path = str(Path(reflib_dir, BOOTSTRAP_FILENAME))
     # An archive left by an interrupted run is re-extracted if it still verifies.
@@ -657,6 +663,31 @@ def _bootstrap_has_leftover_archive(root: Path) -> bool:
     archive = root / BOOTSTRAP_FILENAME
     leftovers = ("", ".partial", ".partial.segments", ".partial.source")
     return any(Path(f"{archive}{suffix}").exists() for suffix in leftovers)
+
+
+def missing_shipped_resources(reflib_dir: str) -> list[str]:
+    """The liftOver chains and all-sites microarray targets the installed
+    bootstrap's manifest lists that ``reflib_dir`` lacks (#2609)."""
+    root = Path(reflib_dir)
+    manifest = root / "bootstrap_manifest.json"
+    if not (read_scope.may_follow(manifest) and manifest.is_file()):
+        return []
+    try:
+        shipped = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    missing = []
+    for name in shipped:
+        relative = name.removeprefix("reference/")
+        if not (
+            relative.startswith("microarray/all_sites/")
+            or ("/" not in relative and ".chain" in relative)
+        ):
+            continue
+        path = root / relative
+        if read_scope.may_follow(path) and not path.is_file():
+            missing.append(relative)
+    return missing
 
 
 def bootstrap_is_current(reflib_dir: str) -> bool:

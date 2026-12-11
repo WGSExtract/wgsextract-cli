@@ -53,7 +53,7 @@ else:
 SOURCE_SHA256 = "03d7f58ba813c12e1efed048466f62959dc51f996d95aace76105c49fefca8e9"
 VERSION = "0.4.0"
 # Bootstrap v1 derives from the published v0.4.0 archive.
-V1_VERSION = "1.0.0"
+V1_VERSION = "1.0.1"
 V1_SOURCE_SHA256 = "32d7fc08ec4b727a27d2f4bf5f2129451873afeae44c116535c696639018130c"
 V1_DROPPED = frozenset(
     {"reference/hg38ToHg19.over.chain.gz", "reference/hg38ToHg19.over.chain.gz.gzi"}

@@ -1,7 +1,7 @@
 ## Changed
 
 - **DNA test files** use the reference bootstrap's prebuilt microarray targets
-  and liftOver chains. Update the bootstrap on the Reference page (v1.0.0)
+  and liftOver chains. Update the bootstrap on the Reference page (v1.0.1)
   before generating files. The "Allow missing public-data downloads" checkbox
   is gone from DNA test file generation, and **Lift over** no longer offers a
   chain download: everything ships with the bootstrap
