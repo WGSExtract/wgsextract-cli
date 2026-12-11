@@ -1,4 +1,4 @@
-"""``ancestry``: admixture proportions, relatedness/kinship and runs of homozygosity."""
+"""``ancestry``: Ancestral Roots (Admixture), relatedness/kinship and runs of homozygosity."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def admixture(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Estimate HGDP+1KG reference proportions (output role ``ancestry_table``;
+    """Estimate HGDP+1KG reference mixture shares (output role ``ancestry_table``;
     ``details["levels"]`` holds the K=7 and K=12 components and 95% intervals)."""
     from wgsextract_cli.commands.ancestry.admixture import run_ancestry
 

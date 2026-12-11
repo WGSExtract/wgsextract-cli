@@ -20,7 +20,7 @@ SEXES = ("male", "female")
 @dataclass(frozen=True, kw_only=True)
 class _HealthTypingParams(Params):
     input: Path = input_param(
-        "Indexed BAM or CRAM aligned to GRCh37/hg19 or GRCh38.",
+        "Indexed BAM or CRAM aligned to build 37 or build 38.",
         "--input (a BAM or CRAM file) is required.",
     )
     ref: Path | None = ref_param()

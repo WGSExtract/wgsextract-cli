@@ -35,7 +35,7 @@ REPOSITORY_GUARD = True
 
 # Ratchet ceiling for scripts/check_terminology_baseline.json. Lower this number
 # as baseline entries are cleaned up; never raise it for existing rules.
-MAX_BASELINE_VIOLATIONS = 151
+MAX_BASELINE_VIOLATIONS = 118
 
 
 def test_terminology_baseline_is_current() -> None:
