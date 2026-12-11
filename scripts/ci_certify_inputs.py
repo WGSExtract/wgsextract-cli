@@ -229,6 +229,11 @@ def validate_bootstrap(
         raise ValueError("Reference bootstrap contains no files")
 
 
+_FASTA_SEQ_BYTES = bytes(range(0x21, 0x7F))
+_FASTA_FAST_LF_BYTES = bytes(b for b in range(0x21, 0x7F) if b != ord(">")) + b"\n"
+_FASTA_FAST_CRLF_BYTES = _FASTA_FAST_LF_BYTES + b"\r"
+
+
 def expected_bgzf_fasta_indexes(fasta: Path) -> tuple[bytes, bytes]:
     """Compute the exact ``.fai`` and ``.gzi`` bytes for a BGZF-compressed FASTA."""
     gzi_entries: list[tuple[int, int]] = []
@@ -240,22 +245,46 @@ def expected_bgzf_fasta_indexes(fasta: Path) -> tuple[bytes, bytes]:
     seq_offset = 0
     line_blen = 0
     line_len = 0
+    line_eol = b""
+    file_eol = b""
+    saw_short = False
     offset = 0
     carry = b""
 
     def flush_record() -> None:
         if name is not None:
+            if seq_len == 0:
+                raise ValueError(
+                    f"Empty FASTA sequence record {name.decode('ascii')} in {fasta}"
+                )
             fai_records.append(
                 f"{name.decode('ascii')}\t{seq_len}\t{seq_offset}\t"
                 f"{line_blen}\t{line_len}\n".encode("ascii")
             )
 
     def feed_line(line: bytes) -> None:
-        nonlocal name, seq_len, seq_offset, line_blen, line_len, offset
+        nonlocal name, seq_len, seq_offset, line_blen, line_len
+        nonlocal line_eol, file_eol, saw_short, offset
         llen = len(line)
-        if line.startswith(b">"):
+        if line.endswith(b"\r\n"):
+            eol = b"\r\n"
+            body = line[:-2]
+        elif line.endswith(b"\n"):
+            eol = b"\n"
+            body = line[:-1]
+        else:
+            eol = b""
+            body = line
+        if eol:
+            if not file_eol:
+                file_eol = eol
+            elif eol != file_eol:
+                raise ValueError(f"Inconsistent FASTA line endings in {fasta}")
+        if body.startswith(b">"):
+            if b"\r" in body:
+                raise ValueError(f"Invalid carriage return in FASTA header: {fasta}")
             flush_record()
-            tokens = line[1:].split(None, 1)
+            tokens = body[1:].split(None, 1)
             if not tokens:
                 raise ValueError(f"Empty FASTA sequence name in {fasta}")
             try:
@@ -267,11 +296,37 @@ def expected_bgzf_fasta_indexes(fasta: Path) -> tuple[bytes, bytes]:
             seq_offset = offset + llen
             line_blen = 0
             line_len = 0
+            line_eol = b""
+            saw_short = False
         else:
-            blen = len(line.rstrip(b"\r\n"))
-            if line_len == 0 and blen > 0:
+            if name is None:
+                raise ValueError(f"FASTA sequence data before header in {fasta}")
+            blen = len(body)
+            if blen == 0 or body.translate(None, _FASTA_SEQ_BYTES):
+                raise ValueError(
+                    f"Invalid FASTA sequence line in {name.decode('ascii')}: {fasta}"
+                )
+            if saw_short:
+                raise ValueError(
+                    f"Short FASTA sequence line before end of record "
+                    f"{name.decode('ascii')}: {fasta}"
+                )
+            if line_len == 0:
                 line_blen = blen
-                line_len = llen
+                line_eol = eol
+                if eol:
+                    line_len = llen
+                else:
+                    line_len = blen + 1
+                    saw_short = True
+            else:
+                if blen > line_blen:
+                    raise ValueError(
+                        f"Inconsistent FASTA line width in "
+                        f"{name.decode('ascii')}: {fasta}"
+                    )
+                if blen < line_blen or not eol:
+                    saw_short = True
             seq_len += blen
         offset += llen
 
@@ -328,16 +383,28 @@ def expected_bgzf_fasta_indexes(fasta: Path) -> tuple[bytes, bytes]:
             if (
                 name is not None
                 and line_len > 0
-                and b">" not in complete
-                and b"\r" not in complete
-                and b" " not in complete
-                and b"\t" not in complete
+                and not saw_short
+                and len(complete) % line_len == 0
             ):
-                seq_len += len(complete) - complete.count(b"\n")
-                offset += len(complete)
-                continue
-            for line in complete.splitlines(keepends=True):
-                feed_line(line)
+                n_lines = len(complete) // line_len
+                if (
+                    line_eol == b"\n"
+                    and complete.count(b"\n") == n_lines
+                    and complete[line_blen::line_len] == b"\n" * n_lines
+                    and not complete.translate(None, _FASTA_FAST_LF_BYTES)
+                ) or (
+                    line_eol == b"\r\n"
+                    and complete.count(b"\n") == n_lines
+                    and complete.count(b"\r") == n_lines
+                    and complete[line_blen::line_len] == b"\r" * n_lines
+                    and complete[line_blen + 1 :: line_len] == b"\n" * n_lines
+                    and not complete.translate(None, _FASTA_FAST_CRLF_BYTES)
+                ):
+                    seq_len += n_lines * line_blen
+                    offset += len(complete)
+                    continue
+            for raw_line in complete.split(b"\n")[:-1]:
+                feed_line(raw_line + b"\n")
 
     if carry:
         feed_line(carry)
@@ -411,7 +478,8 @@ def check_reference_bytes(
                     f"Shared pinned hs38 FASTA index is missing or empty: {index}"
                 )
             capture(index)
-            actual = index.read_bytes()
+            with index.open("rb") as stream:
+                actual = stream.read(len(expected_index) + 1)
             capture(index)
             if not actual or actual != expected_index:
                 raise ValueError(
@@ -421,18 +489,14 @@ def check_reference_bytes(
     return files
 
 
-def validate_reference(
-    *,
-    lock_timeout: float = 120,
-    before_lock: Callable[[], None] | None = None,
-) -> None:
+def validate_reference(*, lock_timeout: float = 120) -> None:
     checkout = Path.cwd()
     store = ReferenceStore.for_checkout(checkout)
     root = checkout / "reference"
     resolved = root.resolve()
     if is_store_library(resolved, store.store):
         if resolved != store.library or not store.ensure_verified(
-            lock_timeout=lock_timeout, before_lock=before_lock
+            lock_timeout=lock_timeout
         ):
             raise ValueError(
                 f"Shared certification reference is unverified or out of date: {root}; "

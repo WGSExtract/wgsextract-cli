@@ -139,12 +139,7 @@ class ReferenceStore:
             return True
         return self._reverify_device_change_locked()
 
-    def ensure_verified(
-        self,
-        *,
-        lock_timeout: float = 120,
-        before_lock: Callable[[], None] | None = None,
-    ) -> bool:
+    def ensure_verified(self, *, lock_timeout: float = 120) -> bool:
         """Verify the receipt, locking on a miss to handle recovery and races."""
         from wgsextract_cli.core.errors import WGSExtractError
         from wgsextract_cli.core.file_lock import exclusive_lock
@@ -153,8 +148,6 @@ class ReferenceStore:
             return True
         if not self.version.is_dir():
             return False
-        if before_lock is not None:
-            before_lock()
         with contextlib.ExitStack() as stack:
             try:
                 stack.enter_context(
