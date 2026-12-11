@@ -16,7 +16,6 @@ from wgsextract_cli.api._ref_genomes import (
     RefIndexParams,
     RefVerifyParams,
 )
-from wgsextract_cli.api._specs.lineage import LineageMtParams
 from wgsextract_cli.api._specs.ref import RefGeneMapParams
 from wgsextract_cli.core import execution_context, online_only, read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -479,18 +478,20 @@ def online_only_input_entries(
                     # Indexing reads the FASTA and its receipt, not the old indexes.
                     record(field.name, manifest_path(path))
                     continue
-                if (
-                    field.name == "ref"
-                    and isinstance(params, LineageMtParams)
-                    and is_dfasta_path(params.input)
-                    and not is_fasta_path(path)
-                    and read_scope.may_follow(path)
-                    and path.is_file()
-                ):
-                    # The dFASTA worker passes explicit files to faidx regardless of name.
-                    for index in online_only.fasta_index_candidates(path):
-                        record(field.name, index)
-                    continue
+                if op_name == "lineage/mt" and field.name == "ref":
+                    from wgsextract_cli.api._specs.lineage import LineageMtParams
+
+                    if (
+                        isinstance(params, LineageMtParams)
+                        and is_dfasta_path(params.input)
+                        and not is_fasta_path(path)
+                        and read_scope.may_follow(path)
+                        and path.is_file()
+                    ):
+                        # The dFASTA worker uses faidx regardless of the explicit file's name.
+                        for index in online_only.fasta_index_candidates(path):
+                            record(field.name, index)
+                        continue
                 from_dfasta = op_name == "raw/from-fasta" and field.name == "input"
                 # Microarray dispatches VCF/BCF inputs by suffix, before
                 # checking for a dFASTA header.
