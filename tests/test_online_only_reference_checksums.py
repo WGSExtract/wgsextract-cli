@@ -1,4 +1,4 @@
-"""Checksum verification may read cloud files only with exact server approval."""
+"""Checksum verification in CLI runs and jobs needs exact cloud-file approval."""
 
 import gzip
 import hashlib
@@ -33,6 +33,7 @@ from wgsextract_cli.api import (
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs import _target_cnv_data as giab
 from wgsextract_cli.api.vcf_specs.annotations import VcfGerpParams, VcfPhylopParams
+from wgsextract_cli.cli.online_only import check_reference_inputs
 from wgsextract_cli.commands import _vep_resources
 from wgsextract_cli.commands import _vep_rs_cache as vep_rs
 from wgsextract_cli.commands.health import target_cnv_data
@@ -87,11 +88,17 @@ from wgsextract_cli.core.resource_mirrors import (
 from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.results import CommandResult, manifest_path_for
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import online_only_digest
-from wgsextract_cli.server.operations import PathGuard, RequestError, find
+from wgsextract_cli.server.operations import (
+    PathGuard,
+    RequestError,
+    find,
+    params_from_json,
+)
 from wgsextract_cli.server.preflight import estimate
 
 
@@ -116,20 +123,22 @@ def _verify_with_consent(
         ):
             verify()
         assert attempts == []
+    approved = frozenset({execution_context.online_only_key(path)})
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        _offline(patch, path)
+        attempts = _forbid_reads(patch, {path})
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+            verify()
+        assert attempts == []
     # Some verifiers recreate the retained input. Mark its current generation
     # separately for each attempt.
-    with monkeypatch.context() as patch:
-        _offline(patch, path)
-        assert verify() == expected  # The same bytes still verify at the CLI.
-    with (
-        monkeypatch.context() as patch,
-        execution_context.bound(
-            server_job=True,
-            approved_online_only=frozenset({execution_context.online_only_key(path)}),
-        ),
-    ):
-        _offline(patch, path)
-        assert verify() == expected
+    for scope in ("cli_run", "server_job"):
+        with (
+            monkeypatch.context() as patch,
+            execution_context.bound(approved_online_only=approved, **{scope: True}),
+        ):
+            _offline(patch, path)
+            assert verify() == expected
 
 
 def test_cadd_published_md5_requires_exact_approval(
@@ -223,6 +232,86 @@ def _write_gtex_track(table: Path) -> tuple[Path, str]:
         encoding="utf-8",
     )
     return receipt, digest
+
+
+def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = tmp_path / "ref library"
+    table = gtex_data.path(str(library))
+    receipt, digest = _write_gtex_track(table)
+    _offline(monkeypatch, table, receipt)
+    monkeypatch.chdir(tmp_path)
+    cmd = ["ref", "gtex", "--ref", str(library), "--network", "off", "--json"]
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, {table, receipt})
+        for approvals in (
+            [],
+            ["--allow-online-only", str(library)],
+            ["--allow-online-only", str(tmp_path / table.name)],
+        ):
+            with pytest.raises(SystemExit) as exit_info:
+                main([*approvals, *cmd])
+            assert exit_info.value.code == 2
+            message = json.loads(capsys.readouterr().out)["error"]["message"]
+            assert "Make " in message and "available on this device first" in message
+            assert "--allow-online-only PATH" in message
+            assert {str(table), str(receipt)} <= {
+                line.strip() for line in message.splitlines()
+            }
+        assert attempts == []
+
+    table_path = str(table.relative_to(tmp_path))
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, {receipt})
+        with pytest.raises(SystemExit) as exit_info:
+            main([*cmd, f"--allow-online-only={table_path}"])
+        assert exit_info.value.code == 2
+        message = json.loads(capsys.readouterr().out)["error"]["message"]
+        assert str(receipt) in message
+        assert str(table) not in {line.strip() for line in message.splitlines()}
+        assert attempts == []
+
+    # Repeatable global options combine even when split across command levels.
+    main(["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"])
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["details"]["gtex_source"]["database_sha256"] == digest
+
+    # Approval is scoped to one run, never saved in config or process state.
+    with pytest.raises(SystemExit) as exit_info:
+        main(cmd)
+    assert exit_info.value.code == 2
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_2536_vcf_gtex_does_not_require_approval_for_sample_or_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sample = bgzip_index(write_build_vcf(tmp_path / "sample.vcf"))
+    library = tmp_path / "reference"
+    _write_gtex_track(gtex_data.path(str(library)))
+    _offline(monkeypatch, Path(sample), Path(f"{sample}.tbi"))
+
+    main(
+        [
+            "vcf",
+            "gtex",
+            "--input",
+            sample,
+            "--ref",
+            str(library),
+            "--outdir",
+            str(tmp_path / "annotated"),
+            "--network",
+            "off",
+            "--json",
+        ]
+    )
+
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert (tmp_path / "annotated" / "gtex_eqtl.tsv").is_file()
 
 
 @pytest.mark.parametrize(
@@ -911,6 +1000,25 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     _assert_estimate_approval(tmp_path, monkeypatch, op, params, {cloud})
 
 
+@pytest.mark.parametrize("op", ["ref/library", "ref/gene-map", "ref/status"])
+def test_cli_checksum_disclosure_names_retained_reference_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    raw, cloud = _review_case(tmp_path, monkeypatch, op)
+    params = params_from_json(find(op), raw)
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
+    ):
+        check_reference_inputs(params)
+
+    assert f"  {cloud}" in str(denied.value).splitlines()
+    assert attempts == []
+
+
 def _forbid_status_native_reads(
     patch: pytest.MonkeyPatch, path: Path
 ) -> Callable[[Sequence[str]], None] | None:
@@ -1510,6 +1618,7 @@ def test_ref_status_full_discloses_observed_guarded_reads(
 ) -> None:
     database, expected_unread = _status_inventory_files(tmp_path)
     clouds = {path for path in tmp_path.rglob("*") if path.is_file()} - expected_unread
+    params = RefStatusParams(ref=tmp_path)
     guarded: set[Path] = set()
 
     def run() -> CommandResult:
@@ -1517,7 +1626,7 @@ def test_ref_status_full_discloses_observed_guarded_reads(
         with monkeypatch.context() as patch:
             _forbid_reads(patch, expected_unread)
             _observe_status_guarded_reads(patch, guarded)
-            return api.ref.status(RefStatusParams(ref=tmp_path))
+            return api.ref.status(params)
 
     result = _assert_reference_operation_approval(
         tmp_path,
@@ -1532,6 +1641,16 @@ def test_ref_status_full_discloses_observed_guarded_reads(
     assert guarded == clouds
     assert result.details["dbsnp"]["hg38"]["rsidIndexValid"] is True
     assert result.details["ybrowseGrch37"]["installed"] is True
+
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, clouds | expected_unread)
+        _forbid_status_native_reads(patch, database)
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(params)
+        assert set(str(denied.value).splitlines()[1:]) == {
+            f"  {path}" for path in clouds
+        }
+        assert attempts == []
 
 
 def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_reads(
@@ -1558,8 +1677,11 @@ def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_rea
 
     guarded: set[Path] = set()
     _observe_status_guarded_reads(monkeypatch, guarded)
+    params = RefStatusParams(ref=library, inventory_only=True)
+    with execution_context.bound(cli_run=True):
+        check_reference_inputs(params)
     with read_scope.limited_to(guard.allows), execution_context.bound(server_job=True):
-        result = api.ref.status(RefStatusParams(ref=library, inventory_only=True))
+        result = api.ref.status(params)
     assert result.status == "ok"
     assert guarded == set()
     assert attempts == []

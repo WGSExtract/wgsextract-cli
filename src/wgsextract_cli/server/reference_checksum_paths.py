@@ -63,7 +63,11 @@ from wgsextract_cli.core.ref_library.annotation_resolver import (
     annotation_path_spellings,
     resolve_annotation_track,
 )
-from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
+from wgsextract_cli.core.ref_library.assets import (
+    DISCLOSURE_PROBE,
+    ReferenceProbe,
+    ReferenceProbeLimit,
+)
 from wgsextract_cli.core.ref_library.download_manifest import (
     genome_source_manifest_key,
     indexed_download_files,
@@ -117,9 +121,6 @@ INDEXED_ANNOTATIONS: tuple[tuple[type[Params], str, str], ...] = (
 _INDEXED_ANNOTATION_TYPES = tuple(cls for cls, _, _ in INDEXED_ANNOTATIONS)
 
 _ANNOTATION_PROBE = ReferenceProbe()
-# Retry entry-limited searches with a complete listing (islice takes one more
-# than the bound), while still bounding metadata reads.
-DISCLOSURE_PROBE = ReferenceProbe(max_entries=sys.maxsize - 1)
 
 CHECKSUM_OPERATIONS = frozenset(
     cls.COMMAND.replace(" ", "/")

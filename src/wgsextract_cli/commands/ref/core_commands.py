@@ -17,7 +17,7 @@ from wgsextract_cli.api._ref_genomes import (
     RefVerifyParams,
 )
 from wgsextract_cli.commands._messages.ref import LOG_MESSAGES
-from wgsextract_cli.core import bwa_mem2
+from wgsextract_cli.core import bwa_mem2, execution_context, online_only
 from wgsextract_cli.core.annotation_resources import genome_bytes
 from wgsextract_cli.core.bgzf import open_decompressed
 from wgsextract_cli.core.builds import build_from_path, canonical_build, display_build
@@ -33,6 +33,7 @@ from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import (
     fasta_prefix,
     n_count_paths,
+    online_only_fasta_candidates,
     read_fai_lengths,
     reference_dict_path,
     reference_genomes_dir,
@@ -54,6 +55,7 @@ from wgsextract_cli.core.ref_library.ncount import write_n_count_files
 from wgsextract_cli.core.ref_library.processing import has_ref_ns
 from wgsextract_cli.core.ref_library.remote_sizes import cached_sizes, refresh_sizes
 from wgsextract_cli.core.ref_library.removal import genome_removal_token
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import (
     current_result,
     file_snapshot,
@@ -66,10 +68,7 @@ from wgsextract_cli.core.utils import (
     WGSExtractError,
     run_command,
 )
-from wgsextract_cli.core.variant_files import (
-    resolve_reference,
-    verify_paths_exist,
-)
+from wgsextract_cli.core.variant_files import verify_paths_exist
 
 
 def run_download(params: RefDownloadParams) -> None:
@@ -95,11 +94,12 @@ def run_index(params: RefIndexParams) -> None:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
     verify_paths_exist({"--ref": ref})
-    with reference_work_lock(Path(ref)):
+    with online_only.reference_read(ref), reference_work_lock(Path(ref)):
         _index_reference(ref, aligner, bool(params.download))
 
 
 def _index_reference(ref: str, aligner: str, download: bool) -> None:
+    from wgsextract_cli.core.atomic_output import atomic_output
     from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     verify_paths_exist({"--ref": ref})
@@ -116,7 +116,8 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
 
         out_dict = reference_dict_path(ref)
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
-        run_command(["samtools", "dict", ref, "-o", out_dict])
+        with atomic_output(out_dict, retire_indexes=False) as staged_dict:
+            run_command(["samtools", "dict", ref, "-o", staged_dict])
 
         if aligner == "bwa-mem2":
             bwa_mem2.ensure_index(ref, download=download)
@@ -249,17 +250,21 @@ def run_verify(params: RefVerifyParams) -> None:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
 
-    # Auto-resolve ref if a directory was provided
-    resolved_ref = resolve_reference(ref, "")
+    # Resolve a directory without verifying; _verify_reference handles the reads.
+    library = ReferenceLibrary(ref, "", skip_full_search=True, verify_download=False)
+    resolved_ref = library.fasta or ref
     logging.debug(f"Resolved reference: {resolved_ref}")
-    if resolved_ref is None or not Path(resolved_ref).is_file():
-        raise WGSExtractError(f"Reference file not found: {resolved_ref or ref}")
+    if not Path(resolved_ref).is_file():
+        raise WGSExtractError(f"Reference file not found: {resolved_ref}")
     with reference_work_lock(Path(resolved_ref)):
         _verify_reference(resolved_ref)
 
 
 def _verify_reference(resolved_ref: str) -> None:
-    verify_if_recorded(Path(resolved_ref))
+    fasta = Path(resolved_ref)
+    if execution_context.current().cli_run:
+        online_only.refuse_cli_reference_reads(online_only_fasta_candidates(fasta))
+    verify_if_recorded(fasta)
     logging.info(LOG_MESSAGES["ref_verifying"].format(path=resolved_ref))
 
     # 1. Compression integrity

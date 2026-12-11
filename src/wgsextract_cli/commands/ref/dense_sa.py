@@ -3,12 +3,13 @@ suffix-array files beside a FASTA's BWA index (core/dense_suffix_array.py)."""
 
 import logging
 import shutil
+from collections.abc import Iterator
 from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._ref_genomes import RefDenseSaParams
-from wgsextract_cli.core import dense_suffix_array
+from wgsextract_cli.core import dense_suffix_array, execution_context, online_only
 from wgsextract_cli.core.alignment.bwa_index import INDEX_SUFFIXES, has_index
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.native_aligners import NativeAligner, NativeAlignerUnusable
@@ -49,6 +50,40 @@ def _build_or_none() -> NativeAligner | None:
         return None
 
 
+def _native_inputs(ref: str, *, probe: bool) -> Iterator[Path]:
+    # BWA tries opening .64.bwt before .bwt to choose the index prefix.
+    for prefix in (f"{ref}.64", ref):
+        bwt = Path(f"{prefix}.bwt")
+        yield bwt
+        if bwt.exists():
+            yield dense_suffix_array.sampling_index(prefix)
+            if probe:
+                yield from dense_suffix_array.side_files(prefix)
+
+
+def reference_read_paths(params: RefDenseSaParams, fasta: Path) -> Iterator[Path]:
+    """References dense-SA may open, excluding the FASTA used as a prefix."""
+    if params.delete:
+        return
+    ref = str(fasta)
+    files = dense_suffix_array.side_files(ref)
+    if params.list_files and files:
+        if _build_or_none() is not None:
+            yield from _native_inputs(ref, probe=True)
+        return
+    yield dense_suffix_array.sampling_index(ref)
+    if not params.list_files:
+        target = dense_suffix_array.side_file(ref, params.interval)
+        # Building replaces the target; the subsequent probe can read the others.
+        yield from (path for path in _native_inputs(ref, probe=True) if path != target)
+
+
+def _readable_interval(native: NativeAligner, ref: str) -> int | None:
+    if execution_context.current().cli_run:
+        online_only.refuse_cli_reference_reads(_native_inputs(ref, probe=True))
+    return dense_suffix_array.readable_interval(native, ref)
+
+
 def run_dense_sa(params: RefDenseSaParams) -> None:
     ref = _fasta(params)
     if params.delete:
@@ -78,8 +113,8 @@ def _delete(ref: str) -> None:
 
 def _list(ref: str) -> None:
     files = dense_suffix_array.side_files(ref)
-    native = _build_or_none()
-    readable = dense_suffix_array.readable_interval(native, ref) if native else None
+    native = _build_or_none() if files else None
+    readable = _readable_interval(native, ref) if native else None
     rows = []
     for path in files:
         interval = dense_suffix_array.interval_of(path)
@@ -139,6 +174,8 @@ def _build(ref: str, interval: int, threads: int | None) -> None:
     )
     count = get_resource_threads(threads)
     with build_lock(f"{ref}.dense-sa.lock"):
+        if execution_context.current().cli_run:
+            online_only.refuse_cli_reference_reads(_native_inputs(ref, probe=False))
         run_command(
             [
                 native.path,
@@ -164,7 +201,7 @@ def _build(ref: str, interval: int, threads: int | None) -> None:
         "or set dense_suffix_array = true in config.toml, to use it; it is held "
         "in RAM while aligning."
     )
-    readable = dense_suffix_array.readable_interval(native, ref)
+    readable = _readable_interval(native, ref)
     if readable != interval:
         warn(
             dense_suffix_array.UNUSED,
