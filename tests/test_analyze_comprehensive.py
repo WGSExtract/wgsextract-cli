@@ -8,25 +8,71 @@ import pytest
 
 from tests.home_isolation import state_directory_setting
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
     reference_for_vcf,
     sam_to_bam,
     snp_sample,
-    vcf_calls,
     write_fasta,
 )
 from tests.smoke_utils import (
     REPO_ROOT,
     ensure_fake_data,
-    run_cli,
     yleaf_tables_cached,
 )
-from tests.test_analyze_workflows import ids, write_vcf
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    read_vcf_calls,
+    read_vcf_ids,
+    run_cli_in_process,
+)
+from tests.vcf_pipeline_helpers import (
+    in_process_cli_children as in_process_cli_children,
+)
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = pytest.mark.shared_fake_data
+pytestmark = [
+    pytest.mark.shared_fake_data,
+    pytest.mark.usefixtures("reuse_tool_versions", "in_process_cli_children"),
+]
+
+
+@pytest.fixture(scope="module")
+def _analyze_xdg_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("analyze-xdg-cache")
+
+
+@pytest.fixture(autouse=True)
+def _share_analyze_xdg_cache(
+    monkeypatch: pytest.MonkeyPatch, _analyze_xdg_cache: Path
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(_analyze_xdg_cache))
+
+
+def _write_vcf(
+    path: Path,
+    rows: list[tuple[int, str, str, str]],
+    info_ids: list[str] | None = None,
+    *,
+    header: str = "",
+) -> str:
+    info_defs = "".join(
+        f'##INFO=<ID={tag},Number=.,Type=String,Description="d">\n'
+        for tag in (info_ids or [])
+    )
+    text = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=10000>\n"
+        + info_defs
+        + (header + "\n" if header else "")
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(
+            f"chr1\t{pos}\t{vid}\tA\tG\t{qual}\tPASS\t{info}\n"
+            for pos, vid, qual, info in rows
+        )
+    )
+    return fast_bgzip_index_text(path, text)
 
 
 @needs_htslib
@@ -51,7 +97,7 @@ def test_1900_comprehensive_refuses_another_persons_vcf_column_for_cram(tmp_path
         encoding="utf-8",
     )
     out = tmp_path / "out"
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "analyze", "comprehensive", "--input", str(cram), "--ref", str(ref),
         "--vcf-inputs", str(vcf), "--sample", "MOTHER", "--outdir", str(out),
     ])  # fmt: skip
@@ -72,9 +118,9 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
     ):
         folder.mkdir(parents=True, exist_ok=True)
         records = [(pos, f"call{pos}", "50", ".") for pos in positions]
-        source_ids[write_vcf(folder / name, records)] = [r[1] for r in records]
+        source_ids[_write_vcf(folder / name, records)] = [r[1] for r in records]
 
-    clinvar = write_vcf(
+    clinvar = _write_vcf(
         tmp_path / "clinvar.vcf.gz",
         [
             (pos, f"cv{pos}", ".", "CLNSIG=Pathogenic")
@@ -96,7 +142,7 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
         linked_output.symlink_to(next(iter(source_ids)))
     results = []
     for vcfs in (list(source_ids), list(reversed(source_ids))):
-        code, stdout, stderr = run_cli([
+        code, stdout, stderr = run_cli_in_process([
             "--config", str(cfg), "analyze", "comprehensive", "--outdir", str(out / ".." / "out"),
             "--threads", "1", "--vcf-inputs", *vcfs,
         ])  # fmt: skip
@@ -113,8 +159,10 @@ def test_1223_same_named_vcfs_keep_their_own_results_on_resume(tmp_path: Path) -
         paths = {
             record["metrics"]["source_vcf"]: record["path"] for record in significant
         }
-        assert {source: ids(path) for source, path in paths.items()} == source_ids
-        assert {source: ids(source) for source in vcfs} == source_ids
+        assert {
+            source: read_vcf_ids(path) for source, path in paths.items()
+        } == source_ids
+        assert {source: read_vcf_ids(source) for source in vcfs} == source_ids
         if os.name != "nt":
             assert linked_output.is_symlink()
             assert str(linked_output) not in paths.values()
@@ -145,26 +193,22 @@ def test_1223_existing_annotation_folder_cannot_contain_an_input(
     out = tmp_path / "out"
     folder = out / "work_snp-indel_calls"
     folder.mkdir(parents=True)
-    inside = write_vcf(folder / "nested.vcf.gz", [(100, "nested", "50", ".")])
-    calls = write_vcf(tmp_path / "calls.vcf.gz", [(200, "calls", "50", ".")])
+    inside = _write_vcf(folder / "nested.vcf.gz", [(100, "nested", "50", ".")])
+    calls = _write_vcf(tmp_path / "calls.vcf.gz", [(200, "calls", "50", ".")])
 
-    code, _, stderr = run_cli([
+    code, _, stderr = run_cli_in_process([
         "analyze", "comprehensive", "--outdir", str(out), "--vcf-inputs", calls, inside,
     ])  # fmt: skip
     assert code == 2
     assert str(folder) in stderr and "--outdir" in stderr
-    assert ids(inside) == ["nested"]
+    assert read_vcf_ids(inside) == ["nested"]
     assert not (out / "analyze.steps.json").exists()
 
 
-@needs_htslib
-@pytest.mark.parametrize(
-    "selection", ["bam", "configured", "configured-pair", "bam-and-vcf"]
-)
-def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
-    tmp_path: Path, selection: str
-) -> None:
-    sample = snp_sample(tmp_path, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
+@pytest.fixture(scope="module")
+def _test_1220_template(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    root = tmp_path_factory.mktemp("analyze-1220")
+    sample = snp_sample(root, "@RG\tID:rg\tSM:sample_b", snps=(1550,))
     b_call = sample.calls[0]
     sequence = Path(sample.ref).read_text(encoding="utf-8").splitlines()[1]
     a_ref = sequence[999]
@@ -174,21 +218,19 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
     header = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
     columns = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO"
 
-    def sample_vcf(name: str, call: tuple[str, ...]) -> str:
+    def sample_vcf(name: str, call: tuple[str, ...]) -> Path:
         chrom, pos, ref, alt, gt = call
-        path = tmp_path / f"{name}.vcf"
-        path.write_text(
+        text = (
             header
             + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             + f"{columns}\tFORMAT\t{name}\n"
-            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n",
-            encoding="utf-8",
+            + f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t99\tPASS\t.\tGT\t{gt}\n"
         )
-        return bgzip_index(path)
+        return Path(fast_bgzip_index_text(root / f"{name}.vcf.gz", text))
 
     configured_vcf = sample_vcf("sample_a", a_call)
-    clinical = tmp_path / "clinvar.vcf"
-    clinical.write_text(
+    explicit_vcf = sample_vcf("sample_b", b_call)
+    clinvar_text = (
         header
         + '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="Significance">\n'
         + columns
@@ -196,49 +238,99 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         + "".join(
             f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\tCLNSIG=Pathogenic\n"
             for chrom, pos, ref, alt, _ in (a_call, b_call)
-        ),
-        encoding="utf-8",
+        )
+    )
+    clinvar = Path(fast_bgzip_index_text(root / "clinvar.vcf.gz", clinvar_text))
+    hg38_ref = write_fasta(
+        root / "hg38.fa",
+        {"chr1": sequence, "chrM": "A" * 100},
+        assembly="GRCh38",
+    )
+    sam = run_command(
+        [get_tool_path("samtools"), "view", "-h", sample.bam],
+        capture_output=True,
+    ).stdout.splitlines()
+    sam.insert(2, "@SQ\tSN:chrM\tLN:100")
+    bam = Path(sam_to_bam(sam, root / "sample_b.bam"))
+    return {
+        "a_call": a_call,
+        "b_call": b_call,
+        "ref": Path(sample.ref),
+        "hg38_ref": hg38_ref,
+        "bam": bam,
+        "configured_vcf": configured_vcf,
+        "explicit_vcf": explicit_vcf,
+        "clinvar": clinvar,
+    }
+
+
+def _copy_with_sidecars(source: Path, dest_dir: Path, suffixes: tuple[str, ...]) -> str:
+    dest = dest_dir / source.name
+    shutil.copyfile(source, dest)
+    for suffix in suffixes:
+        src_sidecar = Path(f"{source}{suffix}")
+        if src_sidecar.is_file():
+            shutil.copyfile(src_sidecar, Path(f"{dest}{suffix}"))
+    if source.suffix == ".fa":
+        src_dict = source.with_suffix(".dict")
+        if src_dict.is_file():
+            shutil.copyfile(src_dict, dest.with_suffix(".dict"))
+    return str(dest)
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "selection", ["bam", "configured", "configured-pair", "bam-and-vcf"]
+)
+def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
+    tmp_path: Path, selection: str, _test_1220_template: dict[str, object]
+) -> None:
+    a_call = _test_1220_template["a_call"]
+    b_call = _test_1220_template["b_call"]
+    configured_vcf = _copy_with_sidecars(
+        Path(str(_test_1220_template["configured_vcf"])), tmp_path, (".tbi",)
+    )
+    clinvar = _copy_with_sidecars(
+        Path(str(_test_1220_template["clinvar"])), tmp_path, (".tbi",)
     )
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
         + f"reference_library = {json.dumps(str(tmp_path))}\n"
-        + f"clinvar_vcf_path = {json.dumps(bgzip_index(clinical))}\n"
+        + f"clinvar_vcf_path = {json.dumps(clinvar)}\n"
         + f"vcf_input_paths = [{json.dumps(configured_vcf)}]\n",
         encoding="utf-8",
     )
     outdir = tmp_path / "out"
     args = []
     expected_inputs = set()
-    reference = sample.ref
     if selection != "configured":
         # A non-rCRS chrM skips mitochondrial classification.
-        reference = str(
-            write_fasta(
-                tmp_path / "hg38.fa",
-                {"chr1": sequence, "chrM": "A" * 100},
-                assembly="GRCh38",
-            )
+        reference = _copy_with_sidecars(
+            Path(str(_test_1220_template["hg38_ref"])), tmp_path, (".fai",)
         )
-        sam = run_command(
-            [get_tool_path("samtools"), "view", "-h", sample.bam],
-            capture_output=True,
-        ).stdout.splitlines()
-        sam.insert(2, "@SQ\tSN:chrM\tLN:100")
-        bam = sam_to_bam(sam, tmp_path / "sample_b.bam")
+        bam = _copy_with_sidecars(
+            Path(str(_test_1220_template["bam"])), tmp_path, (".bai",)
+        )
         expected_inputs.add(("input", bam))
         with config.open("a", encoding="utf-8") as stream:
             stream.write(f"input_path = {json.dumps(bam)}\n")
         if selection != "configured-pair":
             args += ["--input", bam]
+    else:
+        reference = _copy_with_sidecars(
+            Path(str(_test_1220_template["ref"])), tmp_path, (".fai",)
+        )
     if selection == "bam-and-vcf":
-        explicit_vcf = sample_vcf("sample_b", b_call)
+        explicit_vcf = _copy_with_sidecars(
+            Path(str(_test_1220_template["explicit_vcf"])), tmp_path, (".tbi",)
+        )
         args += ["--vcf-inputs", explicit_vcf]
         expected_inputs.add(("vcf_input", explicit_vcf))
     elif selection in {"configured", "configured-pair"}:
         expected_inputs.add(("vcf_input", configured_vcf))
 
-    code, stdout, stderr = run_cli([
+    code, stdout, stderr = run_cli_in_process([
         "--config", str(config), "analyze", "comprehensive", "--ref", reference,
         "--threads", "1", "--outdir", str(outdir), *args,
     ])  # fmt: skip
@@ -261,7 +353,7 @@ def test_1220_comprehensive_keeps_configured_vcf_out_of_explicit_bam_run(
         call
         for record in manifest["outputs"]
         if record["role"] == "significant_variants"
-        for call in vcf_calls(record["path"])
+        for call in read_vcf_calls(record["path"])
     ]
     assert findings == [
         a_call if selection in {"configured", "configured-pair"} else b_call
@@ -307,7 +399,7 @@ class TestAnalyzeComprehensive(unittest.TestCase):
         # Let's try with --skip-calling just to check the other parts
         args.append("--skip-calling")
 
-        rc, stdout, stderr = run_cli(args)
+        rc, stdout, stderr = run_cli_in_process(args)
 
         # Even if it fails due to missing tools in this environment,
         # we want to see it try.
@@ -337,7 +429,7 @@ class TestAnalyzeComprehensive(unittest.TestCase):
             "--debug",
         ]
 
-        rc, stdout, stderr = run_cli(args)
+        rc, stdout, stderr = run_cli_in_process(args)
         print(stdout)
         print(stderr)
 
