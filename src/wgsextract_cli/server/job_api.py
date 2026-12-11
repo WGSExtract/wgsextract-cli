@@ -147,6 +147,8 @@ def rerun(
                     {**values, "network": mode, "download": True},
                     guard,
                     rerun=True,
+                    saved_fallback=job.output_fallback,
+                    resume=True,
                     allow_online_only=flag(query, "allow_online_only"),
                 ).require_admissible(
                     allow_online_only=flag(query, "allow_online_only"),
@@ -154,7 +156,7 @@ def rerun(
                 )
         current = describe_rerun(
             job,
-            guard,
+            manager.saved_output_guard(guard, job),
             review=not job.is_download,
             allow_online_only=flag(query, "allow_online_only"),
             online_only_digest=online_only_digest(query),
@@ -208,6 +210,8 @@ def rerun(
         card=job.card,
         rerun_of=job.id,
         origin=job.origin,
+        saved_fallback=job.output_fallback,
+        resume=resume,
         approved_download_plan=plan,
         allow_online_only=flag(query, "allow_online_only"),
         online_only_digest=online_only_digest(query),

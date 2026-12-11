@@ -68,7 +68,7 @@ def run_comprehensive(
 
 
 def cmd_comprehensive(job: AnalyzeJob) -> None:
-    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.config import output_directory, settings
 
     verify_dependencies(["bcftools", "samtools", "tabix"])
     log_dependency_info(["bcftools", "samtools", "tabix"])
@@ -120,7 +120,11 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
     )
     job = replace(job, sample_bindings=sample_bindings)
 
-    outdir = str(absolute_path(job.outdir or os.getcwd()))
+    outdir = str(
+        absolute_path(
+            job.outdir or output_directory([input_file, vcf_inputs]) or os.getcwd()
+        )
+    )
     vcf_plan = _plan_vcf_workflows(vcf_inputs, outdir, input_file)
     Path(outdir).mkdir(parents=True, exist_ok=True)
     result = current_result()

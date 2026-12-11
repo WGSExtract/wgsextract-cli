@@ -37,6 +37,7 @@ from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
 from .job_ids import require_job
 from .job_logs import job_log_openapi, read_job_log, serve_raw_log
 from .job_origin import ORIGIN_HEADER, submitted_origin
+from .job_paths import require_uuid4
 from .job_record import JobSnapshot
 from .job_rerun_plan import describe_rerun
 from .jobs import JobManager
@@ -122,6 +123,8 @@ class Server(LimitedHTTPServer):
         )
         self.token = token
         self.manager = manager
+        if self.loopback:
+            manager.enable_output_fallback()
         self.guard = guard
         self._wait_slots = BoundedSemaphore(max(1, max_connections // 2))
         self._cache_janitor = working_copies.CacheJanitor(
@@ -416,12 +419,24 @@ class Handler(LimitedHandler):
 
     def estimate(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         body = read_json_body(self)
+        job_id = self.headers.get("X-WGSE-Job-ID")
+        if job_id is not None:
+            require_uuid4(job_id)
+        origin = submitted_origin(
+            self.headers.get("X-WGSE-Origin"),
+            local=self.server.loopback and bool(self.server.token),
+            op=body.get("op", "")
+            if isinstance(body, dict) and isinstance(body.get("op"), str)
+            else "",
+        )
         self._send_json(
             200,
             preflight.estimate(
                 body,
                 self.server.guard,
                 self.server.manager,
+                job_id=job_id,
+                origin=origin,
                 variant_verdicts=self.server.library_registry.variant_verdicts,
                 check_dependencies=query.get("check_dependencies") == ["1"],
                 caller_checks=self.server.loopback
@@ -545,11 +560,12 @@ class Handler(LimitedHandler):
         self._send_json(202, job_view(new, query))
 
     def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        job = self._job(match)
         self._send_json(
             200,
             describe_rerun(
-                self._job(match),
-                self.server.guard,
+                job,
+                self.server.manager.saved_output_guard(self.server.guard, job),
                 review=_flag(query, "download"),
                 allow_online_only=_flag(query, "allow_online_only"),
                 online_only_digest=job_api.online_only_digest(query),

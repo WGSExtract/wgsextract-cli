@@ -8,8 +8,8 @@ import { checkFile, localAbsolute, type FileRecord } from "./next-job-results.js
 
 export const artifactRoute = /^\/v1\/jobs\/([A-Za-z0-9-]+)\/(variants|report)$/;
 
-export async function readJobServerJSON<T>(address: JobServerAddress, target: string, signal: AbortSignal): Promise<T> {
-    const response = await openJobServerResponse(address, "GET", target, {}, undefined, signal)
+export async function readJobServerJSON<T>(address: JobServerAddress, target: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
+    const response = await openJobServerResponse(address, "GET", target, headers, undefined, signal)
         .catch(() => { throw new HttpError(502, "Could not read the local job server."); });
     const status = response.statusCode ?? 502;
     if (status !== 200 || !response.headers["content-type"]?.startsWith("application/json")) {

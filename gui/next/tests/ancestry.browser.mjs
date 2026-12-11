@@ -239,6 +239,7 @@ test("#2301: guided Y-STR preflight and submission accept only schema fields", {
   ]);
   assert.equal(defaultEstimate.ok(), true, await defaultEstimate.text());
   assert.equal(defaultEstimate.request().postDataJSON().params.outdir, undefined);
+  assert.match(defaultEstimate.request().headers()["x-wgse-job-id"], /^[a-f0-9-]{36}$/);
   const [estimate] = await Promise.all([
     page.waitForResponse(
       (response) =>

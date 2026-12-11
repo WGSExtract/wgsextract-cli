@@ -573,6 +573,12 @@ def test_1906_help_changes_run_budget_guard_on_merged_tree(path: str) -> None:
     )
 
 
+def test_desktop_output_defaults_guard_is_selected_for_a_gui_source_edit() -> None:
+    path = "gui/next/src/guided/Convert.svelte"
+    assert "tests/test_desktop_output_defaults.py" in select_tests([path])
+    assert "tests/test_desktop_output_defaults.py" in queue_test_targets([path])
+
+
 def test_914_real_leaf_module_does_not_select_unrelated_ci_tests() -> None:
     paths = ["src/wgsextract_cli/commands/benchmark/chip.py"]
     selected = select_tests(paths)

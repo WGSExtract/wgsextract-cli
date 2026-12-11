@@ -32,6 +32,7 @@ from wgsextract_cli.core.artifacts import edge, input_artifact
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.output_location import fallback_output_directory
 from wgsextract_cli.core.result_files import FileRecord, fingerprint
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server import library_lineage
@@ -280,7 +281,7 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
         "default": source / "WGSEv6",
         "settings": configured,
         "per-run": requested,
-        "read-only": workspace / "output",
+        "read-only": fallback_output_directory(bam, workspace / "output"),
     }[choice]
     config = tmp_path / "config.toml"
     config.write_text(
@@ -296,22 +297,31 @@ def test_guided_fastq_export_isolates_outputs_inside_the_selected_location(
         job_id = str(uuid4())
         run = output / f"convert-{job_id}"
         explicit = {"outdir": str(run)} if choice == "per-run" else {}
+        params = {
+            "input": str(bam),
+            "se": "unpaired.fastq.gz",
+            "network": "off",
+            "threads": 1,
+            **explicit,
+        }
+        headers = {"X-WGSE-Origin": '{"surface":"guided"}', "X-WGSE-Job-ID": job_id}
         with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+            estimate_status, estimate = client.request(
+                "POST",
+                "/estimate",
+                {"op": "bam/unalign", "params": params},
+                headers=headers,
+            )
             status, job = client.request(
                 "POST",
                 "/ops/bam/unalign?wait=30&full=1",
-                {
-                    "input": str(bam),
-                    "se": "unpaired.fastq.gz",
-                    "network": "off",
-                    "threads": 1,
-                    **explicit,
-                },
-                headers={
-                    "X-WGSE-Origin": '{"surface":"guided"}',
-                    "X-WGSE-Job-ID": job_id,
-                },
+                params,
+                headers=headers,
             )
+        assert (
+            estimate_status == 200
+            and estimate["params"]["outdir"] == job["params"]["outdir"]
+        ), estimate
         assert status == 200 and job["status"] == "succeeded", job
         files = {item["role"]: Path(item["path"]) for item in job["result"]["outputs"]}
         assert {file.parent for file in files.values()} == {run}

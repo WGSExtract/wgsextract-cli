@@ -10,6 +10,7 @@ import os
 import re
 import typing
 from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -424,6 +425,14 @@ class PathGuard(FolderScope):
         self.allow_destructive = allow_destructive
         self.allow_reference_removal = allow_reference_removal
         self.catalog_root = catalog_root
+
+    def with_verified_output(self, destination: Path) -> PathGuard:
+        """Authorize just the resolved job destination without refreshing host grants."""
+        guard = copy(self)
+        guard.roots = (*self.roots, destination)
+        guard._real_roots = (*self._real_roots, str(destination))
+        guard._lexical_roots = (*self._lexical_roots, str(destination))
+        return guard
 
     def refusal(self, path: str | os.PathLike[str]) -> PathRefusal | None:
         refusal = super().refusal(path)

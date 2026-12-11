@@ -112,6 +112,8 @@ class Job:
     invocation: JobInvocation | None = field(default=None, repr=False)
     origin: JobOrigin | None = None
     output_fallback: OutputFallbackNotice | None = None
+    fallback_root: Path | None = field(default=None, repr=False)
+    pinned_outputs: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -161,6 +163,8 @@ class Job:
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
             "allowed": allowed,
+            "pinned_outputs": self.pinned_outputs,
+            "fallback_root": str(self.fallback_root) if self.fallback_root else None,
             "log_invocation": self.origin is not None,
             # A read-only MCP server writes no card, whatever the job asks.
             "card": False
@@ -178,6 +182,8 @@ class Job:
             if k
             not in {
                 "events",
+                "pinned_outputs",
+                "fallback_root",
                 "conversion_evidence",
                 "approved_download_plan",
                 "approved_online_only",
@@ -423,6 +429,10 @@ class JobSnapshot:
     @property
     def origin(self) -> JobOrigin | None:
         return deepcopy(self._data.get("origin"))
+
+    @property
+    def output_fallback(self) -> OutputFallbackNotice | None:
+        return deepcopy(self._data.get("output_fallback"))
 
     @property
     def error(self) -> JobError | None:

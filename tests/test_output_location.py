@@ -99,9 +99,11 @@ def test_1087_vcf_override_places_outputs_beside_the_file_actually_read(tmp_path
     )
 
 
-def test_1087_working_folder_workflows_keep_their_declared_output_default(tmp_path):
-    params = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
-    assert with_config_defaults(params).outdir is None
+def test_comprehensive_defaults_to_the_primary_input_or_no_folder_for_a_batch(tmp_path):
+    alignment = AnalyzeComprehensiveParams(input=tmp_path / "lab" / "sample.bam")
+    assert with_config_defaults(alignment).outdir == tmp_path / "lab" / "WGSEv6"
+    batch = AnalyzeComprehensiveParams(batch=tmp_path / "batch.csv")
+    assert with_config_defaults(batch).outdir is None
 
 
 def test_1087_zipped_microarray_outputs_do_not_land_in_lab_folder(tmp_path):

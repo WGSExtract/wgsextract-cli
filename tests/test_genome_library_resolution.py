@@ -406,6 +406,53 @@ def test_the_parsed_command_line_resolves_genome_inputs(library):
     assert (args.input, args.outdir) == (str(genome / "ken.cram"), None)
 
 
+@needs_htslib
+def test_comprehensive_with_genome_resolves_output_beside_catalogued_lab_input(
+    library, tmp_path
+):
+    from wgsextract_cli.core.mygenomes.catalog import CatalogFile, Entry
+
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    bam = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:248956422",
+                "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            ],
+            lab / "sample.bam",
+        )
+    )
+    entry = library / "sample"
+    entry.mkdir()
+    Entry(
+        "sample", entry, "Sample", files=[CatalogFile(bam, "alignment", "lab")]
+    ).save()
+    (entry / GENOME_CONFIG_NAME).write_text(
+        f'alignment = "{bam.as_posix()}"\n', encoding="utf-8"
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(f'mygenomes_library = "{library.as_posix()}"\n', encoding="utf-8")
+    receipt = tmp_path / "result.json"
+    main(
+        [
+            "--config",
+            str(config),
+            "--result-file",
+            str(receipt),
+            "--genome",
+            "sample",
+            "analyze",
+            "comprehensive",
+            "--dry-run",
+            "--skip-calling",
+        ]
+    )
+    params = json.loads(receipt.read_text(encoding="utf-8"))["provenance"]["params"]
+    assert (params["input"], params["outdir"]) == (str(bam), str(lab / "WGSEv6"))
+
+
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")
 def test_a_symlinked_genome_folder_is_allowed(library, tmp_path):
     nas = tmp_path / "nas" / "ken"

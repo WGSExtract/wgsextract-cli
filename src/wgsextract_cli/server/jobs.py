@@ -72,6 +72,7 @@ from .job_waits import job_events, wait_for_job
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .online_only_approval import approval_path_key
 from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
+from .preflight_callers import CALLER_OPERATIONS
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import (
     JobDetail,
@@ -164,6 +165,7 @@ class JobManager:
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
         self.catalog_root = catalog_root
         self.default_outdir = default_outdir
+        self.fallback_root: Path | None = None
         self.config_path = config_path
         self.working_copy_overrides = working_copy_overrides()
         self.max_jobs = max(1, max_jobs)
@@ -327,6 +329,8 @@ class JobManager:
         origin: JobOrigin | None = None,
         allow_online_only: bool = False,
         online_only_digest: str | None = None,
+        saved_fallback: OutputFallbackNotice | None = None,
+        resume: bool = False,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op,
@@ -334,14 +338,10 @@ class JobManager:
             guard,
             rerun=rerun_of is not None,
             allow_online_only=allow_online_only,
-            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
-            batch_job_id=(
-                job_id
-                if origin
-                and origin["surface"] == "batch"
-                and op.name in _SINGLE_BATCH_ANALYSES
-                else None
-            ),
+            job_id=job_id,
+            origin=origin,
+            saved_fallback=saved_fallback,
+            resume=resume,
         )
         return self.submit_prepared(
             op,
@@ -399,8 +399,31 @@ class JobManager:
                 }
                 if fallback is not None
                 else None,
+                fallback_root=submission.fallback_root,
+                pinned_outputs=submission.pinned_outputs,
                 reserved=reserved,
             )
+
+    def enable_output_fallback(self) -> None:
+        from wgsextract_cli.core.folder_scope import is_network_path
+        from wgsextract_cli.core.output_location import workspace_output_directory
+
+        path = workspace_output_directory()
+        if not is_network_path(str(path)):
+            try:
+                root = path.parent.resolve() / path.name
+            except (OSError, RuntimeError):
+                return
+            if job_paths.unchanged_destination(path, root):
+                self.fallback_root = root
+
+    def saved_output_guard(self, guard: PathGuard, job: JobSnapshot) -> PathGuard:
+        notice = job.output_fallback
+        if notice is not None and job.params.get("outdir") == notice["destination"]:
+            destination = Path(notice["destination"])
+            job_paths.check_fallback_destination(destination, self.fallback_root)
+            return guard.with_verified_output(destination)
+        return guard
 
     def _effective_allowed(self) -> list[str] | None:
         if self.allowed is None or self.catalog_root is None:
@@ -418,8 +441,11 @@ class JobManager:
         *,
         rerun: bool = False,
         allow_online_only: bool = False,
-        guided_job_id: str | None = None,
+        job_id: str | None = None,
+        origin: JobOrigin | None = None,
         batch_job_id: str | None = None,
+        saved_fallback: OutputFallbackNotice | None = None,
+        resume: bool = False,
     ) -> job_paths.Submission:
         return job_paths.prepare_submission(
             op,
@@ -431,8 +457,22 @@ class JobManager:
             rerun=rerun,
             default_outdir=self.default_outdir,
             allow_online_only=allow_online_only,
-            guided_job_id=guided_job_id,
-            batch_job_id=batch_job_id,
+            guided_job_id=job_id if origin and origin["surface"] == "guided" else None,
+            batch_job_id=batch_job_id
+            or (
+                job_id
+                if origin
+                and origin["surface"] == "batch"
+                and (
+                    op.name in _SINGLE_BATCH_ANALYSES
+                    or op.name in job_paths.DURABLE_BATCH_ANALYSES
+                    or op.name in CALLER_OPERATIONS
+                )
+                else None
+            ),
+            fallback_root=self.fallback_root,
+            saved_fallback=saved_fallback,
+            resume=resume,
         )
 
     def _submit(
@@ -449,6 +489,8 @@ class JobManager:
         origin: JobOrigin | None,
         approved_online_only: tuple[Path, ...] = (),
         output_fallback: OutputFallbackNotice | None = None,
+        fallback_root: Path | None = None,
+        pinned_outputs: tuple[tuple[str, str], ...] = (),
         reserved: bool = False,
     ) -> JobSnapshot:
         if job_id is not None and not reserved:
@@ -468,6 +510,8 @@ class JobManager:
             batch_member=batch is not None,
             origin=origin,
             output_fallback=output_fallback,
+            fallback_root=fallback_root,
+            pinned_outputs=pinned_outputs,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:

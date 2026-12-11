@@ -120,8 +120,8 @@ test(
     await page.goto(`${url}/next/jobs/saved-qc`);
     await page.reload();
     await nativeFolder.waitFor();
-    await region.getByText("The lab folder /lab isn’t in your allowed folders.").waitFor();
-    await region.getByText("Saved in /allowed.", { exact: true }).waitFor();
+    await page.getByText("The lab folder /lab isn’t in your allowed folders.").waitFor();
+    await page.getByText("Saved in /allowed.", { exact: true }).waitFor();
     await region.getByText("/allowed/qc-report.html", { exact: true }).waitFor();
     await page.route("**/api/path/pick", (route) => {
       const { defaultPath, newRoot } = route.request().postDataJSON();
@@ -134,8 +134,8 @@ test(
       grants.push(route.request().postDataJSON());
       return route.fulfill({ json: { allowedRoots: ["/lab"], allowedRootLabels: ["/lab"] } });
     });
-    await region.getByRole("button", { name: "Allow this folder" }).click();
-    const confirmation = region.getByRole("group", { name: "Allow access to this folder?" });
+    await page.getByRole("button", { name: "Allow this folder" }).click();
+    const confirmation = page.getByRole("group", { name: "Allow access to this folder?" });
     await confirmation.getByText("/lab", { exact: true }).waitFor();
     assert.equal(grants.length, 0);
     await confirmation.getByRole("button", { name: "Allow folder", exact: true }).click();
@@ -182,6 +182,10 @@ test(
     const saveLog = page.waitForRequest((request) => request.url().endsWith("/logs/saved-qc/save"));
     await page.getByRole("button", { name: "Download full log" }).click();
     assert.equal((await saveLog).method(), "POST");
+    job.status = "failed";
+    delete job.result;
+    await page.reload();
+    await page.getByText("Output folder: /allowed", { exact: true }).waitFor();
   }
 );
 

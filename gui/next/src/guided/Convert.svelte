@@ -174,7 +174,8 @@
           if (choice?.op === op ? preflightLocked : !basic.some((item) => item.op === op)) return;
           const request = requestFor(op);
           if (request) return conversionJobParams(op, request, nextId);
-        }
+        },
+        () => nextId
       ),
     ])
   );

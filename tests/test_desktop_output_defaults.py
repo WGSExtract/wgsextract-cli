@@ -1,7 +1,15 @@
 """Guard the desktop-to-CLI output-directory boundary."""
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
+import tomllib
+
+REPOSITORY_GUARD = True
 
 ROOT = Path(__file__).resolve().parents[1]
 # Direct workspace-derived assignments are never defaults. A workspace location
@@ -32,8 +40,6 @@ def test_desktop_does_not_inject_workspace_output_defaults():
 
 
 def test_classic_settings_author_never_prefills_output_directory():
-    import json
-
     settings = ROOT / "gui/examples/WGSExtract/pages/settings.json"
     document = json.loads(settings.read_text(encoding="utf-8"))
 
@@ -53,16 +59,34 @@ def test_classic_settings_author_never_prefills_output_directory():
     )
 
 
-def test_first_run_output_settings_keep_the_unset_sentinel():
+@pytest.mark.parametrize("platform", ["posix", "windows"])
+def test_first_run_output_settings_keep_the_unset_sentinel(
+    platform, tmp_path, monkeypatch
+):
     scripts = ROOT / "gui/examples/WGSExtract/scripts"
-    # The fresh setting is blank; the platform helpers preserve any previous
-    # choice when they write config.toml.
-    for script, assignment in (
-        ("posix/bootstrap-wgsextract-config.sh", r'setting output_directory ""'),
-        (
-            "windows/bootstrap-wgsextract-config.ps1",
-            r'Add-Setting "output_directory" ""',
-        ),
-    ):
-        text = (scripts / script).read_text(encoding="utf-8")
-        assert re.search(assignment, text), script
+    shell = shutil.which("sh" if platform == "posix" else "powershell.exe")
+    if shell is None:
+        pytest.skip(f"{platform} bootstrap interpreter unavailable")
+    command = (
+        [shell, str(scripts / "posix/bootstrap-wgsextract-config.sh")]
+        if platform == "posix"
+        else [
+            shell,
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(scripts / "windows/bootstrap-wgsextract-config.ps1"),
+        ]
+    )
+    config = tmp_path / "config.toml"
+    monkeypatch.setenv("WGSEXTRACT_GUI_CONFIG_PATH", str(config))
+    monkeypatch.setenv("WGSEXTRACT_GUI_USERS_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("WGSEXTRACT_GUI_BUNDLE_WORKSPACE", str(tmp_path / "app"))
+    bootstrap = subprocess.run(
+        command, check=True, capture_output=True, encoding="utf-8", timeout=30
+    )
+    generated = json.loads(bootstrap.stdout)
+    assert Path(generated["path"]) == config
+    config.write_text(generated["contents"], encoding="utf-8")
+    assert tomllib.loads(config.read_text(encoding="utf-8"))["output_directory"] == ""

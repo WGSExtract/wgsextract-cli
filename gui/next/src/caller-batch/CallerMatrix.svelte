@@ -128,7 +128,10 @@
         const candidate = candidates[cursor++];
         try {
           const signal = AbortSignal.any([active.signal, AbortSignal.timeout(30_000)]);
-          const { ready, diagnostics } = await estimateCaller(candidate.cell.op, candidate.params, signal);
+          const { ready, diagnostics } = await estimateCaller(candidate.cell.op, candidate.params, signal, {
+            id: candidate.id,
+            origin: { surface: "batch" },
+          });
           if (!active.signal.aborted) checks.set(candidate.cell.id, { candidate, ready, diagnostics });
         } catch (error) {
           if (!active.signal.aborted)

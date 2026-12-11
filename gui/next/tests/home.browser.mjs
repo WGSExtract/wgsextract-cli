@@ -260,11 +260,26 @@ test(
       jobs.push({ id, op, created: "2026-01-01", params: route.request().postDataJSON() });
       return route.fulfill({ status: 202, json: { id } });
     });
-    await page.route(`${url}/v1/estimate`, (route) =>
-      route.fulfill({
-        json: { ready: true, diagnostics: [], output_bytes: 10, temp_bytes: null, wall_time_class: "under_hour" },
-      })
-    );
+    const reviewIds = new Map();
+    const fallbackNotice = "The lab folder isn't writable. Output folder: /workspace/output/gordon-fixture";
+    await page.route(`${url}/v1/estimate`, (route) => {
+      const request = route.request();
+      const { input, outdir } = request.postDataJSON().params;
+      assert.equal(outdir, undefined);
+      assert.equal(JSON.parse(decodeURIComponent(request.headers()["x-wgse-origin"])).surface, "batch");
+      reviewIds.set(input, request.headers()["x-wgse-job-id"]);
+      return route.fulfill({
+        json: {
+          ready: true,
+          diagnostics: input.endsWith("gordon.cram")
+            ? [{ code: "output_fallback", severity: "warning", message: fallbackNotice }]
+            : [],
+          output_bytes: 10,
+          temp_bytes: null,
+          wall_time_class: "under_hour",
+        },
+      });
+    });
     await page.route(new RegExp(`${url}/v1/jobs/[^/?]+$`), (route) => {
       const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
       return route.fulfill({ json: { ...job, status: "succeeded", result: { metrics: { ard_mapped: 27.1 } } } });
@@ -311,6 +326,7 @@ test(
     await page.getByRole("button", { name: "Review batch" }).click();
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
     await confirm.getByText("gordon.cram").waitFor(); // locator-guard: dynamic — fixture filename
+    await confirm.getByText(fallbackNotice, { exact: true }).waitFor(); // locator-guard: dynamic — server diagnostic fixture
     await confirm.getByText("30 bytes").waitFor(); // locator-guard: dynamic — formatted fixture measurement or count
     await confirm.getByText("Up to 3 hr").waitFor();
     assert.equal(await confirm.getByText(/unknown/i).count(), 0);
@@ -336,6 +352,7 @@ test(
     );
     assert.equal(jobs.length, 3);
     // contract: operations with fixed filenames must never overwrite another person's batch output.
+    assert.ok(jobs.every(({ id, params }) => reviewIds.get(params.input) === id));
     assert.ok(jobs.every(({ params }) => !Object.hasOwn(params, "outdir")));
     await page.getByRole("button", { name: "Review batch" }).click();
     await confirm.getByText("Skipped · 3 with current results").waitFor();

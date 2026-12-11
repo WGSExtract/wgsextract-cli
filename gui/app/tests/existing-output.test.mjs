@@ -119,6 +119,25 @@ test("fresh result-card and HTML-report outputs return kind=display and distingu
   assert.equal((await findExistingOutput(baseManifest, reportAction, ctx, root, new ResultPaths())).kind, "none");
 });
 
+test("Classic finds the saved result in the input's workspace fallback", async (t) => {
+  const { root, bam } = await makeWorkspace(t);
+  const fallback = path.join(root, "output", "sample-950bb2be0a4b11ab4892");
+  const manifests = path.join(fallback, "manifests");
+  await mkdir(manifests, { recursive: true });
+  const output = path.join(fallback, "sample.tsv");
+  await writeFile(output, "output");
+  const args = ["vcf", "export", "--input", bam];
+  await writeManifest(manifests, "sample.manifest.json", {
+    schema: "wgsextract.result/1", command: "vcf export", status: "ok", exit_code: 0,
+    inputs: [{ path: bam, role: "input" }], outputs: [{ path: output, exists: true }],
+    provenance: { argv: args },
+  });
+  const action = { id: "export", command: { executable: "tool", arguments: args } };
+  const found = await findExistingOutput(baseManifest, action, {}, root, new ResultPaths());
+  assert.equal(found.kind, "already-run");
+  assert.deepEqual(found.outputs, ["sample.tsv"]);
+});
+
 test("#1721: primary and associated extractions do not reuse each other's BAMs", async (t) => {
   const { root, wgseDir, manifestsDir, bam } = await makeWorkspace(t);
   const output = path.join(wgseDir, "sample_Y_associated.bam");

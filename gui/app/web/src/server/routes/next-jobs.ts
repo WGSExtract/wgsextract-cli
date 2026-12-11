@@ -117,7 +117,7 @@ export async function serveNextJobs(
                 }
             }
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
-            if (method === "GET" && !action && !result && local) {
+            if (method === "GET" && !action && local) {
                 headers["x-wgse-job-inputs"] = "1";
             }
             if (method === "GET" && id && !action && local) {

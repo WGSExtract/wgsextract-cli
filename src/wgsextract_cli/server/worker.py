@@ -13,8 +13,10 @@ import json
 import os
 import sys
 import threading
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, TextIO
 
 from wgsextract_cli import api
@@ -54,6 +56,40 @@ def main() -> int:
         return _run(request, control_in, out)
 
 
+@contextmanager
+def _fallback_folder(destination: Path) -> Iterator[None]:
+    from wgsextract_cli.core.output_location import remove_if_empty
+
+    from .job_paths import unchanged_destination
+
+    created = False
+    try:
+        if sys.platform != "win32":
+            # Walk from the canonical anchor without following a link inserted
+            # between the destination check and directory creation.
+            flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+            parent = os.open(destination.anchor, flags)
+            try:
+                for component in destination.parts[1:]:
+                    try:
+                        os.mkdir(component, 0o700, dir_fd=parent)
+                        created = True
+                    except FileExistsError:
+                        created = False
+                    child = os.open(component, flags, dir_fd=parent)
+                    os.close(parent)
+                    parent = child
+            finally:
+                os.close(parent)
+        else:
+            created = not destination.exists()
+            destination.mkdir(parents=True, exist_ok=True)
+        yield
+    finally:
+        if created and unchanged_destination(destination, destination):
+            remove_if_empty(destination)
+
+
 def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.cli.bootstrap import configure_logging
     from wgsextract_cli.core import execution_context, read_scope
@@ -66,7 +102,8 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
 
     from .job_invocation import recorded_invocation
     from .job_origin import log_line
-    from .operations import PathGuard, find, params_from_json
+    from .job_paths import check_fallback_destination, unchanged_destination
+    from .operations import PathGuard, RequestError, find, params_from_json
     from .repair_hints import failed_job_hint
 
     configure_logging(debug=bool(request.get("debug")))
@@ -130,6 +167,37 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         )
 
     allowed = request.get("allowed")
+    fallback = None
+    if root := request.get("fallback_root"):
+        fallback = Path(request["params"]["outdir"])
+        allowed = [*(allowed or []), str(fallback)]
+
+    def check_destinations() -> None:
+        if fallback is not None and root is not None:
+            check_fallback_destination(fallback, Path(root))
+        guard = PathGuard(allowed) if allowed is not None else None
+        for path, expected in request.get("pinned_outputs", ()):
+            if not unchanged_destination(Path(path), Path(expected)) or (
+                guard is not None and not guard.allows_in_roots(path)
+            ):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Output destination changed before the job started: {path}.",
+                )
+
+    def refuse_destination(error: Exception) -> int:
+        from wgsextract_cli.core.results import CommandResult
+
+        result = CommandResult(op.command)
+        result.fail("failure", str(error), 1, code="path_not_allowed")
+        emit({"event": "result", "result": result.to_dict()})
+        return 0
+
+    try:
+        check_destinations()
+    except RequestError as error:
+        return refuse_destination(error)
     origins = None
     if approved := request.get("approved_download_plan"):
         from .job_rerun_plan import public_download_plan
@@ -171,7 +239,14 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         if invocation:
             emit({"event": "invocation", "invocation": invocation})
         boundary("start", 0.0)
-        outcome = op.run(params, progress=progress, cancel=token, check=False)
+        with ExitStack() as stack:
+            try:
+                if fallback is not None:
+                    stack.enter_context(_fallback_folder(fallback))
+                check_destinations()
+            except (OSError, RequestError) as error:
+                return refuse_destination(error)
+            outcome = op.run(params, progress=progress, cancel=token, check=False)
         result = outcome.to_dict()
         if outcome.error and outcome.failure_artifact and allowed is not None:
             repair = failed_job_hint(

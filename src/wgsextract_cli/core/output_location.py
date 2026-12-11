@@ -15,6 +15,7 @@ into a ``manifests/`` subfolder of the output directory: when a run writes an
 index into the lab's folder, its manifest goes to the output directory's
 ``manifests/``. (``sign create`` writes beside its inputs by design.)"""
 
+import hashlib
 import logging
 import os
 import stat
@@ -117,6 +118,15 @@ def workspace_output_directory() -> Path:
     return users_workspace() / "output"
 
 
+def fallback_output_directory(source: Path, root: Path) -> Path:
+    # The readable stem is not unique: independent lab folders often deliver
+    # files named sample.bam. Use the canonical input path to separate them.
+    identity = os.fsencode(os.path.normcase(str(source.resolve())))
+    digest = hashlib.sha256(identity).hexdigest()[:20]
+    stem = source.stem[:48].rstrip(". ")
+    return root / f"{stem}-{digest}"
+
+
 def _writable_directory(folder: Path) -> bool:
     # Estimates and API parameter binding must not create directories or files.
     for ancestor in (folder, *folder.parents):
@@ -139,7 +149,7 @@ def default_output_directory(
     *,
     on_fallback: Callable[[OutputFallback], None] | None = None,
 ) -> Path | None:
-    """Use a writable, allowed WGSEv6/ beside the primary input, else workspace output/."""
+    """Use a writable, allowed WGSEv6/ beside the primary input, else an input folder under workspace output/."""
     from wgsextract_cli.core import read_scope
 
     source = primary_input(values)
@@ -156,7 +166,9 @@ def default_output_directory(
         return folder
     else:
         reason = "not_writable"
-    notice = OutputFallback(reason, parent, workspace_output_directory())
+    notice = OutputFallback(
+        reason, parent, fallback_output_directory(source, workspace_output_directory())
+    )
     if on_fallback is not None:
         on_fallback(notice)
     else:

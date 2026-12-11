@@ -131,11 +131,8 @@ def review_or_launch(
                     op,
                     {**selection, **extra},
                     guard,
-                    guided_job_id=(
-                        job_id
-                        if origin and origin["surface"] == "guided" and not review
-                        else None
-                    ),
+                    job_id=job_id,
+                    origin=origin,
                 )
                 # Consent for public downloads never approves online-only inputs.
                 submission.require_approved(frozenset())
@@ -145,9 +142,14 @@ def review_or_launch(
                     "analysis_download_unavailable",
                     "This operation does not support reviewed public data downloads.",
                 )
+            plan_guard = (
+                guard.with_verified_output(Path(submission.outdir))
+                if submission.fallback_root
+                else guard
+            )
             plan = public_download_plan(
                 submission.params,
-                guard,
+                plan_guard,
                 unavailable=(
                     _analysis_download_unavailable if kind == "analysis" else None
                 ),

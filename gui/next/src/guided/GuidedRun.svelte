@@ -64,7 +64,8 @@
   );
   const preflight = usePreflight(
     () => op,
-    () => (operation === "ready" && !locked && !recovering ? planned : undefined)
+    () => (operation === "ready" && !locked && !recovering ? planned : undefined),
+    () => nextId
   );
 
   $effect(() => {

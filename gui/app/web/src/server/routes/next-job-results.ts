@@ -121,6 +121,13 @@ async function relatednessTable(outputs: FileRecord[], role: string, roots: stri
     }
 }
 
+export async function savedFallbackRoot(bundleRoot: string, destination: unknown): Promise<string | undefined> {
+    if (!localAbsolute(destination)) return;
+    const workspace = await realpath(usersWorkspaceFor(bundleRoot)).catch(() => undefined);
+    if (workspace && inside(path.join(workspace, "output"), destination) &&
+        await realpath(destination).catch(() => undefined) === destination) return destination;
+}
+
 export async function serveNextJobResult(
     route: NonNullable<ReturnType<typeof nextResultRoute>>, response: ServerResponse,
     context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal, local: boolean,
@@ -134,7 +141,7 @@ export async function serveNextJobResult(
     }
     const job = await snapshot.json() as {
         id?: string; op?: string; status?: string; started?: string; finished?: string;
-        result?: Result; params?: Record<string, unknown>;
+        result?: Result; params?: Record<string, unknown>; output_fallback?: { destination?: unknown };
     };
     if (job.id !== id || !job.result) throw new HttpError(404, "No result was saved for this job.");
     if (action === "provenance") {
@@ -163,6 +170,8 @@ export async function serveNextJobResult(
     if (!Array.isArray(allowed)) throw new HttpError(502, "The job server did not report its allowed folders.");
     // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
     const roots = allowed.filter(localAbsolute);
+    const fallback = local ? await savedFallbackRoot(context.bundleRoot, job.output_fallback?.destination) : undefined;
+    if (fallback) roots.push(fallback);
     if (action === "relatedness") {
         const [pairs, samples] = await Promise.all(
             ["relate_pairs", "relate_samples"].map((role) => relatednessTable(outputs, role, roots, signal)),

@@ -2,7 +2,6 @@
   import { message } from "../locale.ts";
   import { systemOpenable } from "../../../app/shared/artifact-type.ts";
   import { FolderOpen } from "@lucide/svelte";
-  import AllowFolderShortcut from "../settings/AllowFolderShortcut.svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
   import { desktopLocation } from "../desktop-location.ts";
@@ -30,8 +29,6 @@
   const { remote } = desktopLocation();
   const outputs = $derived(job.result?.outputs ?? []);
   const recorded = $derived(outputs.map(listedFile));
-  const fallback = $derived(!remote() ? job.output_fallback : undefined);
-  let labAllowed = $state(false);
   let checked = $state<SavedOutput[]>();
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
@@ -114,29 +111,6 @@
       </button>
     {/if}
   </div>
-  {#if fallback}
-    <StateNotice
-      kind="info"
-      title={fallback.reason === "not_allowed"
-        ? message("next.jobs.labFolderNotAllowed", { folder: fallback.lab_folder })
-        : message("next.jobs.labFolderNotWritable", { folder: fallback.lab_folder })}
-    >
-      {#snippet description()}
-        <p>{message("next.jobs.savedInFolder", { folder: fallback.destination })}</p>
-      {/snippet}
-      {#snippet actions()}
-        {#if fallback.reason === "not_allowed" && !labAllowed}
-          <AllowFolderShortcut
-            defaultPath={fallback.lab_folder}
-            label={message("next.jobs.allowLabFolder")}
-            onAllowed={(folder) => {
-              labAllowed = folder === fallback.lab_folder;
-            }}
-          />
-        {/if}
-      {/snippet}
-    </StateNotice>
-  {/if}
   {#if files.length}
     <ul class="sheet sheet-rows job-list">
       {#each files as file, index (file)}

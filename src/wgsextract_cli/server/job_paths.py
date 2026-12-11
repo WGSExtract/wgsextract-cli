@@ -9,6 +9,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
+from uuid import uuid4
 
 from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
 from wgsextract_cli.api._ref_genomes import (
@@ -69,7 +70,9 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
-from .transport import Diagnostic, JobInputs
+from .transport import Diagnostic, JobInputs, OutputFallbackNotice
+
+DURABLE_BATCH_ANALYSES = ("lineage/mt", "lineage/y", "microarray")
 
 # Guided jobs use private run directories even when Settings chooses the root.
 _GUIDED_RUN_PREFIXES = {
@@ -584,6 +587,8 @@ class Submission:
     outdir: str
     diagnostic: Diagnostic | None
     output_fallback: OutputFallback | None = None
+    fallback_root: Path | None = None
+    pinned_outputs: tuple[tuple[str, str], ...] = ()
     online_only: tuple[Path, ...] = ()
     online_only_fields: tuple[tuple[str, Path], ...] = ()
     # Where a worker's FASTA is unknown, so its online-only files can't be
@@ -651,17 +656,37 @@ def prepare_submission(
     allow_online_only: bool = False,
     guided_job_id: str | None = None,
     batch_job_id: str | None = None,
+    fallback_root: Path | None = None,
+    saved_fallback: OutputFallbackNotice | None = None,
+    resume: bool = False,
 ) -> Submission:
     """Resolve and check the same request for a job or an offline estimate."""
     from .repair_hints import safe_ref_index_destination
 
     original = params_from_json(op, raw)
-    if guard is not None:
-        guard.check_request(original)
     values = op.request_values(original)
+    fallbacks: list[OutputFallback] = []
+    if (
+        saved_fallback is not None
+        and values.get("outdir") == saved_fallback["destination"]
+    ):
+        saved = Path(saved_fallback["destination"])
+        check_fallback_destination(saved, fallback_root)
+        destination = saved if resume else saved / f"rerun-{uuid4()}"
+        fallbacks.append(
+            OutputFallback(
+                saved_fallback["reason"],
+                Path(saved_fallback["lab_folder"]),
+                destination,
+            )
+        )
+        if guard is not None:
+            guard.check_request(params_from_json(op, {**values, "outdir": None}))
+        values["outdir"] = str(destination)
+    elif guard is not None:
+        guard.check_request(original)
     if default_outdir and "outdir" in values and not values["outdir"]:
         values["outdir"] = default_outdir
-    fallbacks: list[OutputFallback] = []
     scope = (
         read_scope.limited_to(guard.allows)
         if guard is not None
@@ -671,10 +696,26 @@ def prepare_submission(
         filled = with_config_defaults(
             params_from_json(op, values), on_output_fallback=fallbacks.append
         )
-    # Keep host defaults for execution without turning them into requested paths.
     values = op.request_values(filled)
-    if guard is not None:
-        guard.check_request(params_from_json(op, values))
+    if fallbacks and guard is not None:
+        # The private root is not permission to name an arbitrary path there.
+        notice = fallbacks[0]
+        if fallback_root is None:
+            raise RequestError(
+                403,
+                "path_not_allowed"
+                if notice.reason == "not_allowed"
+                else "output_not_writable",
+                f"The lab folder {notice.lab_folder} is {notice.reason.replace('_', ' ')}. "
+                "This server does not provide a fallback; choose a writable, allowed output folder.",
+            )
+        # The resolver uses the workspace spelling; the server pins its canonical parent.
+        destination = (
+            fallback_root / notice.destination.name
+            if saved_fallback is None
+            else notice.destination
+        )
+        values["outdir"] = str(destination)
     job_id = batch_job_id or guided_job_id
     prefix = "batch" if batch_job_id else _GUIDED_RUN_PREFIXES.get(op.name)
     if (
@@ -685,7 +726,17 @@ def prepare_submission(
     ):
         require_uuid4(job_id)
         values["outdir"] = str(Path(root) / f"{prefix}-{job_id}")
-        filled = with_config_defaults(params_from_json(op, values))
+    if fallbacks and fallback_root is not None:
+        destination = Path(values["outdir"])
+        check_fallback_destination(destination, fallback_root)
+        if guard is not None:
+            guard = guard.with_verified_output(destination)
+    request_params = params_from_json(op, values)
+    if guard is not None:
+        guard.check_explicit_locations(request_params)
+    # Binding installers needs host defaults that request_values intentionally
+    # left out of the transport, such as a configured FASTA's library.
+    filled = with_config_defaults(request_params)
     bound = bind_destination(filled) if op.kind != "query" else {}
     values.update(bound)
     ceiling = network or network_mode()
@@ -706,6 +757,27 @@ def prepare_submission(
     if location_guard is not None:
         location_guard.check_explicit_locations(checked)
     effective = with_config_defaults(checked)
+    pinned_outputs = []
+    if location_guard is not None:
+        for item in op.fields():
+            if not (item.spec.writes or item.name == "output"):
+                continue
+            if isinstance(path := getattr(checked, item.name), Path):
+                try:
+                    canonical = path.resolve()
+                except (OSError, RuntimeError):
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        f"Cannot resolve output destination: {path}.",
+                    ) from None
+                if not location_guard.allows_in_roots(canonical):
+                    raise RequestError(
+                        403,
+                        "path_not_allowed",
+                        f"Output destination is outside the allowed folders: {path}.",
+                    )
+                pinned_outputs.append((str(path), str(canonical)))
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):
@@ -741,11 +813,35 @@ def prepare_submission(
         output_folder(op, values, default_outdir),
         issue,
         output_fallback=fallbacks[0] if fallbacks else None,
+        fallback_root=fallback_root if fallbacks else None,
+        pinned_outputs=tuple(pinned_outputs),
         online_only=tuple(path for _, path in online_only_entries),
         online_only_fields=online_only_entries,
         unconfirmed_references=inputs.unconfirmed_references,
         unconfirmed_annotations=inputs.unconfirmed_annotations,
     )
+
+
+def check_fallback_destination(destination: Path, root: Path | None) -> None:
+    if (
+        root is None
+        or destination == root
+        or not destination.is_relative_to(root)
+        or ".." in destination.parts
+        or not unchanged_destination(destination, destination)
+    ):
+        raise RequestError(
+            403,
+            "path_not_allowed",
+            "The workspace fallback destination is not allowed.",
+        )
+
+
+def unchanged_destination(path: Path, expected: Path) -> bool:
+    try:
+        return not is_network_path(str(path)) and path.resolve() == expected
+    except (OSError, RuntimeError):
+        return False
 
 
 def require_uuid4(job_id: str) -> None:
@@ -843,7 +939,7 @@ def require_output_folder(
 ) -> None:
     names = {f.name for f in op.fields()}
     # With no input to save beside, outputs would go to the working folder.
-    if op.params.SAVES_IN_WORKING_FOLDER:
+    if op.params.SAVES_IN_WORKING_FOLDER or op.name == "analyze/comprehensive":
         in_working_folder = not (params.get("outdir") or default_outdir)
     else:
         in_working_folder = (

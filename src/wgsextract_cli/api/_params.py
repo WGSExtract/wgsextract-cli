@@ -451,7 +451,9 @@ def output_directory_default(
         )
     inputs = (
         []
-        if cls.COMMAND in BESIDE_INPUT_COMMANDS or cls.SAVES_IN_WORKING_FOLDER
+        if cls.COMMAND in BESIDE_INPUT_COMMANDS
+        or cls.SAVES_IN_WORKING_FOLDER
+        or (cls.COMMAND == "analyze comprehensive" and values.get("batch"))
         else [
             values.get(item.name)
             for item in param_fields(cls)
