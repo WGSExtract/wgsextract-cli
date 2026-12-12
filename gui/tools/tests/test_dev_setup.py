@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import os
 import re
 import socket
 import socketserver
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,8 +127,12 @@ class DesktopPrerequisiteTests(unittest.TestCase):
                 self.subTest(failure=failure),
                 smoke_server(["html", failure, "html"]) as (url, received),
             ):
-                source = f"print('Web UI: {url}', flush=True);import time; time.sleep(60)"
-                with self.assertRaisesRegex(RuntimeError, "remained alive after cleanup"):
+                source = (
+                    f"print('Web UI: {url}', flush=True);import time; time.sleep(60)"
+                )
+                with self.assertRaisesRegex(
+                    RuntimeError, "remained alive after cleanup"
+                ):
                     setup.smoke([sys.executable, "-c", source])
                 self.assertIn("html", received[2:])
 
@@ -307,7 +315,11 @@ class CompileCacheAdviceTests(unittest.TestCase):
                 setup.shutil, "which", return_value="/bin/sccache" if sccache else None
             ),
         ):
-            for name in ("RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "SCCACHE_BASEDIRS"):
+            for name in (
+                "RUSTC_WRAPPER",
+                "CARGO_BUILD_RUSTC_WRAPPER",
+                "SCCACHE_BASEDIRS",
+            ):
                 environ.pop(name, None)
             if env_basedirs is not None:
                 environ["SCCACHE_BASEDIRS"] = env_basedirs
@@ -325,7 +337,9 @@ class CompileCacheAdviceTests(unittest.TestCase):
 
     def test_no_advice_once_sccache_strips_this_worktree_root(self) -> None:
         self.assertIsNone(
-            self.advice({"config.toml": self.SCCACHE}, sccache_config=self.basedirs(self.ROOT))
+            self.advice(
+                {"config.toml": self.SCCACHE}, sccache_config=self.basedirs(self.ROOT)
+            )
         )
 
     def test_a_parent_folder_in_basedirs_covers_the_worktree(self) -> None:
@@ -340,7 +354,9 @@ class CompileCacheAdviceTests(unittest.TestCase):
         sibling = self.ROOT.parent / "wgsextract-cli"
         for config in (None, self.basedirs(sibling)):
             with self.subTest(config=config):
-                advice = self.advice({"config.toml": self.SCCACHE}, sccache_config=config)
+                advice = self.advice(
+                    {"config.toml": self.SCCACHE}, sccache_config=config
+                )
                 assert advice is not None
                 self.assertIn(f"basedirs = ['{self.ROOT}']", advice)
 
@@ -348,18 +364,27 @@ class CompileCacheAdviceTests(unittest.TestCase):
         # Issue: a Windows path printed bare, pasted inside double quotes, is invalid TOML.
         # POSIX allows backslashes in a folder name, so this runs everywhere.
         windows_style = "C:\\Users\\me\\src"
-        root = Path(windows_style) if setup.os.name == "nt" else Path("/work", windows_style)
+        root = (
+            Path(windows_style)
+            if setup.os.name == "nt"
+            else Path("/work", windows_style)
+        )
         advice = self.advice({"config.toml": self.SCCACHE}, root=root)
         assert advice is not None
         line = re.search(r"basedirs = \[.*\]", advice)
         assert line is not None
         self.assertIsNone(
-            self.advice({"config.toml": self.SCCACHE}, sccache_config=line.group() + "\n", root=root)
+            self.advice(
+                {"config.toml": self.SCCACHE},
+                sccache_config=line.group() + "\n",
+                root=root,
+            )
         )
 
     def test_reports_an_sccache_config_that_does_not_parse(self) -> None:
         advice = self.advice(
-            {"config.toml": self.SCCACHE}, sccache_config='basedirs = ["C:\\Users\\me"]\n'
+            {"config.toml": self.SCCACHE},
+            sccache_config='basedirs = ["C:\\Users\\me"]\n',
         )
         assert advice is not None
         self.assertIn("not valid TOML", advice)
@@ -374,7 +399,9 @@ class CompileCacheAdviceTests(unittest.TestCase):
             self.advice(
                 cargo,
                 sccache_config=None,
-                env_basedirs=setup.os.pathsep.join(["/elsewhere", str(self.ROOT.parent)]),
+                env_basedirs=setup.os.pathsep.join(
+                    ["/elsewhere", str(self.ROOT.parent)]
+                ),
             )
         )
 
@@ -401,12 +428,198 @@ class CompileCacheAdviceTests(unittest.TestCase):
         self.assertIn("basedirs", advice)
 
     def test_advises_only_configuring_when_sccache_is_installed(self) -> None:
-        for cargo in ({}, {"config.toml": "[net]\nretry = 3\n"}, {"config.toml": "not = [valid toml"}):
+        for cargo in (
+            {},
+            {"config.toml": "[net]\nretry = 3\n"},
+            {"config.toml": "not = [valid toml"},
+        ):
             with self.subTest(cargo=cargo):
                 advice = self.advice(cargo)
                 assert advice is not None
                 self.assertIn('rustc-wrapper = "sccache"', advice)
                 self.assertNotIn("cargo install", advice)
+
+
+class NpmCiRetryTests(unittest.TestCase):
+    """Bounded CI-only retry and diagnostics for Windows npm 0xC0000409 crashes (#2612)."""
+
+    @staticmethod
+    def fake_tool_output(*args: str) -> str:
+        if args == ("node", "--version"):
+            return "v24.15.0"
+        if args == ("npm", "--version"):
+            return "11.3.0"
+        return "unavailable (unexpected)"
+
+    def make_log_workspace(
+        self, root: Path, *, fresh_text: str | None = None
+    ) -> tuple[Path, Path, Path | None]:
+        logs_dir = root / "_logs"
+        logs_dir.mkdir()
+        stale = logs_dir / "2026-01-01T00_00_00_000Z-debug-0.log"
+        stale.write_text("stale log line\n", encoding="utf-8")
+        old_time = time.time() - 3600
+        os.utime(stale, (old_time, old_time))
+        fresh: Path | None = None
+        if fresh_text is not None:
+            fresh = logs_dir / "2026-12-10T06_31_00_000Z-debug-0.log"
+            fresh.write_text(fresh_text, encoding="utf-8")
+        archive_dir = root / "archive"
+        return logs_dir, archive_dir, fresh
+
+    def invoke_npm_ci(
+        self,
+        *,
+        platform: str,
+        side_effect: list[object],
+        retry_on_windows_crash: bool,
+        fresh_log_text: str | None = "verbose stack trace line\n",
+    ) -> tuple[int, str, str, list[Path], subprocess.CalledProcessError | None]:
+        (setup.ROOT / "tmp").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=setup.ROOT / "tmp") as directory:
+            logs_dir, archive_dir, _ = self.make_log_workspace(
+                Path(directory), fresh_text=fresh_log_text
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            raised: subprocess.CalledProcessError | None = None
+            with (
+                patch.object(setup.sys, "platform", platform),
+                patch.object(setup, "run", side_effect=side_effect) as mock_run,
+                patch.object(
+                    setup, "capture_command_output", side_effect=self.fake_tool_output
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                try:
+                    setup.run_npm_ci(
+                        "app",
+                        retry_on_windows_crash=retry_on_windows_crash,
+                        log_dirs=[logs_dir],
+                        archive_dir=archive_dir,
+                    )
+                except subprocess.CalledProcessError as error:
+                    raised = error
+            archived = sorted(archive_dir.glob("*.log")) if archive_dir.is_dir() else []
+            return (
+                mock_run.call_count,
+                stdout.getvalue(),
+                stderr.getvalue(),
+                archived,
+                raised,
+            )
+
+    def test_issue_2612_windows_stack_buffer_overrun_retries_once_and_logs_diagnostics(
+        self,
+    ) -> None:
+        for code in (3221226505, -1073740791):
+            with self.subTest(returncode=code):
+                error = subprocess.CalledProcessError(
+                    code, ["npm", "--prefix", "app", "ci"]
+                )
+                calls, stdout, stderr, archived, raised = self.invoke_npm_ci(
+                    platform="win32",
+                    side_effect=[error, None],
+                    retry_on_windows_crash=True,
+                )
+                self.assertIsNone(raised)
+                self.assertEqual(calls, 2)
+                self.assertIn("0xC0000409", stdout)
+                self.assertIn("node v24.15.0", stdout)
+                self.assertIn("npm 11.3.0", stdout)
+                self.assertIn("verbose stack trace line", stdout)
+                self.assertNotIn("stale log line", stdout)
+                self.assertEqual(stderr, "")
+                self.assertEqual(len(archived), 1)
+
+    def test_issue_2612_windows_stack_buffer_overrun_retry_is_bounded(self) -> None:
+        for code in (3221226505, -1073740791):
+            with self.subTest(returncode=code):
+                error = subprocess.CalledProcessError(
+                    code, ["npm", "--prefix", "app", "ci"]
+                )
+                calls, stdout, stderr, archived, raised = self.invoke_npm_ci(
+                    platform="win32",
+                    side_effect=[error, error, None],
+                    retry_on_windows_crash=True,
+                )
+                self.assertIs(raised, error)
+                self.assertEqual(calls, 2)
+                self.assertIn("retrying once", stdout)
+                self.assertIn("failing setup", stderr)
+                self.assertIn("node v24.15.0", stderr)
+                self.assertIn("npm 11.3.0", stderr)
+                self.assertIn("verbose stack trace line", stderr)
+                self.assertEqual(len(archived), 2)
+
+    def test_issue_2612_non_crash_exit_code_does_not_retry(self) -> None:
+        error = subprocess.CalledProcessError(1, ["npm", "--prefix", "app", "ci"])
+        calls, stdout, stderr, _, raised = self.invoke_npm_ci(
+            platform="win32",
+            side_effect=[error, None],
+            retry_on_windows_crash=True,
+        )
+        self.assertIs(raised, error)
+        self.assertEqual(calls, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("failing setup", stderr)
+        self.assertIn("node v24.15.0", stderr)
+        self.assertIn("npm 11.3.0", stderr)
+
+    def test_issue_2612_retry_disabled_fails_immediately_on_crash(self) -> None:
+        for code in (3221226505, -1073740791):
+            with self.subTest(returncode=code):
+                error = subprocess.CalledProcessError(
+                    code, ["npm", "--prefix", "app", "ci"]
+                )
+                calls, stdout, stderr, _, raised = self.invoke_npm_ci(
+                    platform="win32",
+                    side_effect=[error, None],
+                    retry_on_windows_crash=False,
+                    fresh_log_text=None,
+                )
+                self.assertIs(raised, error)
+                self.assertEqual(calls, 1)
+                self.assertEqual(stdout, "")
+                self.assertIn("0xC0000409", stderr)
+                self.assertIn("no recent npm debug log found", stderr)
+
+    def test_issue_2612_non_windows_does_not_retry_even_when_enabled(self) -> None:
+        error = subprocess.CalledProcessError(
+            3221226505, ["npm", "--prefix", "app", "ci"]
+        )
+        calls, stdout, stderr, _, raised = self.invoke_npm_ci(
+            platform="linux",
+            side_effect=[error, None],
+            retry_on_windows_crash=True,
+        )
+        self.assertIs(raised, error)
+        self.assertEqual(calls, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("failing setup", stderr)
+
+    def test_issue_2612_main_cli_flag_controls_npm_ci_retry(self) -> None:
+        for flags, expected in [([], False), (["--retry-npm-crash"], True)]:
+            with (
+                self.subTest(flags=flags),
+                patch.object(sys, "argv", ["dev_setup.py", "--skip-smoke", *flags]),
+                patch.object(setup, "desktop_prerequisites", return_value=[]),
+                patch.object(setup, "run"),
+                patch.object(setup, "run_npm_ci") as mock_npm_ci,
+                patch.object(setup, "succeeds", return_value=True),
+                patch.object(setup, "compile_cache_advice", return_value=None),
+            ):
+                self.assertEqual(setup.main(), 0)
+                self.assertEqual(
+                    mock_npm_ci.call_args_list,
+                    [
+                        (("app",), {"retry_on_windows_crash": expected}),
+                        (
+                            ("next", "--ignore-scripts"),
+                            {"retry_on_windows_crash": expected},
+                        ),
+                    ],
+                )
 
 
 if __name__ == "__main__":

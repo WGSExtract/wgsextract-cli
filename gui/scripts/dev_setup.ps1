@@ -1,6 +1,7 @@
 param(
     [switch]$SkipSmoke,
-    [switch]$WebOnly
+    [switch]$WebOnly,
+    [switch]$RetryNpmCrash
 )
 
 $ErrorActionPreference = "Stop"
@@ -89,6 +90,7 @@ Invoke-Checked "uv" @("sync", "--locked")
 $arguments = @("run", "--locked", "python", "scripts/dev_setup.py")
 if ($SkipSmoke) { $arguments += "--skip-smoke" }
 if ($WebOnly) { $arguments += "--web-only" }
+if ($RetryNpmCrash) { $arguments += "--retry-npm-crash" }
 Invoke-Checked "uv" $arguments
 }
 
