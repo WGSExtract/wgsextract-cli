@@ -149,7 +149,9 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
             read_scope.may_follow(found) and found.is_file() and read_fai_lengths(found)
         ):
             continue
-        status = _manifest_status_for_source(found, source)
+        status = _manifest_status_for_source(
+            found, source, require_whole_genome_uncalled_n=True
+        )
         if status == "match" or (
             status == "untracked"
             and int(found.stat().st_mtime) >= int(source.stat().st_mtime)
@@ -168,6 +170,7 @@ def routed_dfasta(params: AncestryAdmixtureParams, path: str, outdir: Path) -> s
         "outdir": outdir,
         "threads": params.threads,
         "sample": params.sample,
+        "uncalled": "n",
     }
     # The nested run records into this command's result, which keeps the
     # dFASTA and gVCF it writes as outputs with their lineage; its metrics

@@ -226,7 +226,11 @@ def _manifest_lists_artifact(outputs: list[object], target_resolved: str) -> boo
 
 
 def _manifest_status_for_source(
-    artifact: Path, source: Path, *, ref: Path | None = None
+    artifact: Path,
+    source: Path,
+    *,
+    ref: Path | None = None,
+    require_whole_genome_uncalled_n: bool = False,
 ) -> str:
     """Return ``"match"``, ``"mismatch"``, or ``"untracked"`` for ``artifact``.
 
@@ -314,6 +318,16 @@ def _manifest_status_for_source(
             )
             if not _reference_record_matches(ref_entry, ref, ref_desc.fingerprint):
                 continue
+        if require_whole_genome_uncalled_n:
+            provenance = doc.get("provenance")
+            params_doc = (
+                provenance.get("params") if isinstance(provenance, dict) else None
+            )
+            if isinstance(params_doc, dict):
+                if params_doc.get("region"):
+                    continue
+                if params_doc.get("uncalled") not in (None, "n"):
+                    continue
         return "match"
     return "mismatch" if tracked else "untracked"
 
@@ -413,12 +427,19 @@ def _cached_gvcf_valid(
         return False
     expected_ploidy = " ".join(p_args[1:2]) if p_args else ""
     if "--ploidy-file" in p_args:
-        expected_ploidy = Path(expected_ploidy).name
+        ploidy_path = Path(expected_ploidy)
+        try:
+            if int(candidate.stat().st_mtime) < int(ploidy_path.stat().st_mtime):
+                return False
+        except OSError:
+            return False
+        expected_ploidy = ploidy_path.name
     if provenance.ploidy != expected_ploidy:
         return False
     sex_dependent = sex_dependent_ploidy(
         list(p_args), params.region, contigs=set(lengths)
     )
+    expected_sex = ""
     if sex_dependent or provenance.sex:
         from wgsextract_cli.core.alignment.metrics import sample_sex_evidence
 
@@ -430,6 +451,15 @@ def _cached_gvcf_valid(
             return False
         expected_sex = {"Male": "M", "Female": "F"}.get(effective_sex, "")
         if expected_sex != provenance.sex:
+            return False
+    if "--ploidy-file" in p_args:
+        from wgsextract_cli.core.reference_evidence import (
+            ploidy_definitions,
+            ploidy_zero,
+        )
+
+        expected_zero = ploidy_zero(ploidy_definitions(p_args), expected_sex, lengths)
+        if not provenance.region and provenance.ploidy_zero != expected_zero:
             return False
     cached_region = (provenance.region or "").strip()
     requested_region = (params.region or "").strip()

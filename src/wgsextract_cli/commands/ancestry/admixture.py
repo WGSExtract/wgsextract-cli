@@ -569,6 +569,27 @@ def pca_projection(
     return pcs, float(have.mean())
 
 
+def _ploidy_ready_for_dfasta(path: str, ref: Path | None) -> str | None:
+    """None when alignment calling can resolve its ploidy policy, else the
+    reason it cannot (for example an unconfirmed build or T2T without a ploidy
+    table), so non-paint ``--build`` runs can fall back to read likelihoods."""
+    from wgsextract_cli.core.sample_ploidy import ploidy_args
+
+    given = expand_path(ref) if ref else None
+    library = ReferenceLibrary(
+        given,
+        calculate_bam_md5(path),
+        skip_full_search=True,
+        input_path=path,
+        verify_download=False,
+    )
+    try:
+        ploidy_args(None, None, library)
+    except (UsageError, WGSExtractError) as err:
+        return str(err)
+    return None
+
+
 def _too_shallow_to_call(path: str, outdir: Path, ref: Path | None) -> bool:
     """Whether the alignment's autosomes are known to be below the depth that
     diploid calls need (qc_min_diploid_depth)."""
@@ -634,16 +655,19 @@ def run_ancestry(params: AncestryAdmixtureParams) -> None:
     elif kind == "alignment" or (params.paint and kind == "vcf" and is_gvcf(path)):
         # BAM/CRAM (and gVCF when painting) route through the sample's dFASTA
         # (creating <stem>_snp.indel.cnv.g.vcf.gz -> <stem>.dfna.gz when missing).
-        try:
-            dfasta = _dfasta.routed_dfasta(params, path, outdir)
-            kind = "dfasta"
-        except UsageError as err:
-            if kind != "alignment" or params.paint or not _given_build(params):
-                raise
+        ploidy_reason = (
+            _ploidy_ready_for_dfasta(path, params.ref)
+            if kind == "alignment" and not params.paint and _given_build(params)
+            else None
+        )
+        if ploidy_reason is not None:
             logging.warning(
-                f"Cannot call dFASTA for {Path(path).name} ({err}); "
+                f"Cannot call dFASTA for {Path(path).name} ({ploidy_reason}); "
                 "falling back to read genotype likelihoods."
             )
+        else:
+            dfasta = _dfasta.routed_dfasta(params, path, outdir)
+            kind = "dfasta"
     chip = None
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_ancestry_"
