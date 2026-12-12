@@ -33,6 +33,7 @@ from wgsextract_cli.commands._certification import (
 )
 from wgsextract_cli.core.folder_scope import FolderScope, PathRefusal
 from wgsextract_cli.core.folder_scope import is_network_path as is_network_path
+from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
@@ -44,6 +45,56 @@ from .transport import Error, Kind, OperationDescription, OperationSummary
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
 REFERENCE_REMOVAL = "ref/library-delete"
+_BAM_UNALIGN_OUTPUT_FIELDS = ("r1", "r2", "se")
+
+
+def _is_bare_output_name(text: str, pathmod: Any = os.path) -> bool:
+    if not text or "\0" in text or text.startswith("~") or text in {".", ".."}:
+        return False
+    drive, _ = pathmod.splitdrive(text)
+    return not (
+        "/" in text
+        or "\\" in text
+        or pathmod.isabs(text)
+        or bool(drive)
+        or is_network_path(text)
+    )
+
+
+def resolved_fastq_outputs(
+    params: Params, *, pathmod: Any = os.path
+) -> tuple[tuple[str, str], ...]:
+    """Return ``(field, resolved_path)`` pairs for ``bam unalign`` FASTQ outputs.
+
+    Bare file names (and omitted ``r1``/``r2`` defaults) resolve inside ``outdir``.
+    """
+    if params.COMMAND != "bam unalign":
+        return ()
+    outdir = getattr(params, "outdir", None)
+    input_path = getattr(params, "input", None)
+    stem = (
+        input_stem(pathmod.basename(os.fspath(input_path)))
+        if input_path is not None
+        else None
+    )
+    defaults = (
+        {"r1": f"{stem}_R1.fastq.gz", "r2": f"{stem}_R2.fastq.gz"}
+        if stem is not None
+        else {}
+    )
+    resolved: list[tuple[str, str]] = []
+    for field in _BAM_UNALIGN_OUTPUT_FIELDS:
+        raw = getattr(params, field, None)
+        value = raw if isinstance(raw, str) and raw else defaults.get(field)
+        if not value:
+            continue
+        if _is_bare_output_name(value, pathmod):
+            if outdir is None:
+                continue
+            resolved.append((field, pathmod.join(os.fspath(outdir), value)))
+        else:
+            resolved.append((field, value))
+    return tuple(resolved)
 
 
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
@@ -543,6 +594,30 @@ class PathGuard(FolderScope):
                 "(serve --allow DIR, or config server_allowed_paths).",
             )
 
+    def check_output_path(self, name: str, value: str | os.PathLike[str]) -> None:
+        text = os.fspath(value)
+        refusal = super().refusal(text)
+        if refusal == "nul":
+            raise RequestError(400, "usage", f"{name!r} contains a NUL character.")
+        if refusal == "relative":
+            expanded = self.pathmod.expanduser(text)
+            raise RequestError(
+                400, "usage", f"{name!r} must be an absolute path, not {expanded!r}."
+            )
+        if refusal == "outside":
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"{name!r}: {text} is outside the folders this server may use "
+                "(serve --allow DIR, or config server_allowed_paths).",
+            )
+        if self.pathmod is os.path and Path(text).is_symlink():
+            raise RequestError(
+                403,
+                "path_not_allowed",
+                f"{name!r}: {text} is a symbolic link and cannot be overwritten.",
+            )
+
     def check(self, params: Params) -> Params:
         self.check_request(params)
         return self.check_locations(params)
@@ -596,11 +671,18 @@ class PathGuard(FolderScope):
             self.check_path(name, path)
 
     def _check_paths(self, params: Params) -> None:
+        bam_unalign = params.COMMAND == "bam unalign"
         for item in param_fields(type(params)):
             value = getattr(params, item.name)
             for path in value if isinstance(value, tuple) else (value,):
                 if isinstance(path, Path):
                     self.check_path(item.name, path)
+                elif (
+                    bam_unalign
+                    and item.name in _BAM_UNALIGN_OUTPUT_FIELDS
+                    and isinstance(path, str)
+                ):
+                    self._check_output_name(item.name, path)
                 elif isinstance(path, str) and item.spec.splits:
                     for one in item.spec.splits(params, path):
                         self._check_text(item.name, one)
@@ -613,6 +695,20 @@ class PathGuard(FolderScope):
                         f"{item.name!r}: a server request can't read a file "
                         "with an @FILE operand.",
                     )
+        if bam_unalign and getattr(params, "outdir", None) is not None:
+            for name, resolved in resolved_fastq_outputs(params, pathmod=self.pathmod):
+                self.check_output_path(name, resolved)
+
+    def _check_output_name(self, name: str, text: str) -> None:
+        """Check an output file name that resolves inside ``outdir`` when bare."""
+        if text.startswith("~"):
+            raise RequestError(
+                400, "usage", f"{name!r}: name a file by its absolute path, not ~."
+            )
+        if text in {".", ".."}:
+            raise RequestError(400, "usage", f"{name!r}: name a file, not {text!r}.")
+        if not _is_bare_output_name(text, self.pathmod):
+            self.check_output_path(name, text)
 
     def _check_text(self, name: str, text: str) -> None:
         """A text value that names a file when one exists there (a BED file

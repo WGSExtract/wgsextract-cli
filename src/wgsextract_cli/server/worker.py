@@ -68,7 +68,13 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from .job_invocation import recorded_invocation
     from .job_origin import log_line
     from .job_paths import unchanged_destination
-    from .operations import PathGuard, RequestError, find, params_from_json
+    from .operations import (
+        PathGuard,
+        RequestError,
+        find,
+        params_from_json,
+        resolved_fastq_outputs,
+    )
     from .repair_hints import failed_job_hint
 
     configure_logging(debug=bool(request.get("debug")))
@@ -144,6 +150,9 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
                     "path_not_allowed",
                     f"Output destination changed before the job started: {path}.",
                 )
+        if guard is not None:
+            for field, path in resolved_fastq_outputs(params):
+                guard.check_output_path(field, path)
 
     def refuse_destination(error: Exception) -> int:
         from wgsextract_cli.core.results import CommandResult

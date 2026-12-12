@@ -10,7 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from wgsextract_cli.api._params import Params, param_fields, with_config_defaults
+from wgsextract_cli.api._params import (
+    Params,
+    output_directory_inputs,
+    param_fields,
+    with_config_defaults,
+)
 from wgsextract_cli.api._ref_genomes import (
     RefDenseSaParams,
     RefIndexParams,
@@ -74,6 +79,7 @@ from .operations import (
     get_operation,
     is_network_path,
     params_from_json,
+    resolved_fastq_outputs,
 )
 from .preflight_sex import sex_diagnostic
 from .transport import Diagnostic, JobInputs
@@ -92,6 +98,8 @@ _GUIDED_RUN_PREFIXES = {
     "lineage/y": "ancestry",
     "lineage/mt": "ancestry",
     "lineage/y-str": "ancestry",
+    "extract/y-mt-extract": "yfull",
+    "consensus/dfasta": "dfasta",
 }
 
 # In precedence order: a trio's proband overrides its other inputs.
@@ -800,16 +808,7 @@ class Submission:
 def _lab_folder_for(
     op: Operation, values: Mapping[str, Any], resolved_root: Path
 ) -> Path:
-    source = primary_input(
-        [
-            values.get(item.name)
-            for item in op.fields()
-            if item.name
-            in {"input", "inputs", "r1", "r2", "vcf_input", "vcf_inputs", "proband"}
-            and item.spec.path
-            and not item.spec.writes
-        ]
-    )
+    source = primary_input(output_directory_inputs(op.params, values))
     if source is not None:
         return source.parent
     if resolved_root.name == OUTPUT_FOLDER and resolved_root != resolved_root.parent:
@@ -943,25 +942,37 @@ def prepare_submission(
     effective = with_config_defaults(checked)
     pinned_outputs = []
     if location_guard is not None and not unallowed_outdir:
-        for item in op.fields():
-            if not (item.spec.writes or item.name == "output"):
-                continue
-            if isinstance(path := getattr(checked, item.name), Path):
-                try:
-                    canonical = path.resolve()
-                except (OSError, RuntimeError):
-                    raise RequestError(
-                        403,
-                        "path_not_allowed",
-                        f"Cannot resolve output destination: {path}.",
-                    ) from None
-                if not location_guard.allows_in_roots(canonical):
-                    raise RequestError(
-                        403,
-                        "path_not_allowed",
-                        f"Output destination is outside the allowed folders: {path}.",
-                    )
-                pinned_outputs.append((str(path), str(canonical)))
+        output_targets: list[tuple[Path, bool]] = [
+            (path, False)
+            for item in op.fields()
+            if item.spec.writes or item.name == "output"
+            if isinstance(path := getattr(checked, item.name), Path)
+        ]
+        output_targets.extend(
+            (Path(path), True) for _, path in resolved_fastq_outputs(checked)
+        )
+        for path, refuse_symlink in output_targets:
+            if refuse_symlink and path.is_symlink():
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Output destination is a symbolic link: {path}.",
+                )
+            try:
+                canonical = path.resolve()
+            except (OSError, RuntimeError):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Cannot resolve output destination: {path}.",
+                ) from None
+            if not location_guard.allows_in_roots(canonical):
+                raise RequestError(
+                    403,
+                    "path_not_allowed",
+                    f"Output destination is outside the allowed folders: {path}.",
+                )
+            pinned_outputs.append((str(path), str(canonical)))
     inputs = online_only_input_entries(op.name, effective, values, guard)
     online_only_entries = inputs.entries
     if location_guard is not None and (allow_online_only or not online_only_entries):

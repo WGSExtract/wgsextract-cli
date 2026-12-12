@@ -21,6 +21,7 @@ from wgsextract_cli.core.dependency_checks import (
     verify_dependencies,
 )
 from wgsextract_cli.core.messages import LOG_MESSAGES
+from wgsextract_cli.core.output_location import make_output_folder
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.steps import Step, StepJournal, resume_policy
@@ -126,7 +127,7 @@ def cmd_comprehensive(job: AnalyzeJob) -> None:
         )
     )
     vcf_plan = _plan_vcf_workflows(vcf_inputs, outdir, input_file)
-    Path(outdir).mkdir(parents=True, exist_ok=True)
+    make_output_folder(outdir)
     result = current_result()
     for vcf in vcf_inputs:
         result.add_input(vcf, "vcf_input")
