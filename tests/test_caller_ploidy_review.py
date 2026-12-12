@@ -76,7 +76,9 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
     common = {"input": sample.bam, "ref": sample.ref, "outdir": out, "threads": 1}
     if caller == "gatk":
         request.getfixturevalue("gatk")
-        result = api.call.small(api.CallSmallParams(caller="gatk", **common))
+        result = api.call.small(
+            api.CallSmallParams(caller="gatk", **common), check=False
+        )
     elif caller == "clair3":
         request.getfixturevalue("linux_x86")
         request.getfixturevalue("fake_clair3")
@@ -87,13 +89,25 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
                 **common,
                 model=str(model),
                 region=",".join(("chr20", x, y, mt)),
-            )
+            ),
+            check=False,
         )
     else:
         request.getfixturevalue("dv")
         result = api.call.small(
-            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS")
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
+            check=False,
         )
+    if sex is None:
+        assert result.status == "failed"
+        assert result.exit_code == 2
+        assert result.error is not None
+        assert result.error.kind == "usage"
+        assert "Unknown sex" in result.error.message
+        assert "refusing sex-dependent ploidy" in result.error.message
+        assert not any(w.code == "caller_sex_unknown" for w in result.warnings)
+        assert not (out / f"s_snp.indel.{caller}.vcf.gz").exists()
+        return
     assert result.status == "ok", result.error
     calls = {
         row[0]: row[-1].replace("|", "/")
@@ -106,8 +120,6 @@ def test_sex_par_alias_y_exclusion_and_mitochondrial_calls(
         assert calls[y] == haploid
     else:
         assert y not in calls
-    if sex is None:
-        assert any(w.code == "caller_sex_unknown" for w in result.warnings)
 
 
 def test_custom_open_bound_is_split_at_its_finite_end(sex_par, request):

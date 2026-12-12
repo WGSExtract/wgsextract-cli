@@ -29,6 +29,7 @@ from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli import api
 from wgsextract_cli.core.constants import REFERENCE_MODELS
 from wgsextract_cli.core.ref_library.assets import sequence_signature
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
 pytestmark = needs_htslib
 
@@ -131,15 +132,14 @@ def test_1346_clair3_uses_the_validated_build_of_unindexed_gzip(
     ]
 
 
-@pytest.mark.parametrize("sex", ["Male", "Female", "Unknown"])
+@pytest.mark.parametrize("sex", ["Male", "Female"])
 @pytest.mark.parametrize("bounded", [False, True])
 @pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
 def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
     sex_par, caller, sex, bounded, request
 ):
     require_bare_name_fakes()
-    if sex != "Unknown":
-        run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", sex)
+    run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", sex)
     common = {
         "input": sex_par.bam,
         "ref": sex_par.ref,
@@ -185,8 +185,121 @@ def test_sex_par_850_caller_genotypes_preserve_par_and_autosomes(
         ("chrX", str(sex_par.boundary + 1), "0/1"),
     ]
     assert all(".ploidy_" not in str(output.path) for output in result.outputs)
-    if sex == "Unknown":
-        assert any(w.code == "caller_sex_unknown" for w in result.warnings)
+
+
+@pytest.mark.parametrize("scope", ["whole-genome", "chrX", "chrY"])
+@pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
+def test_2634_unknown_sex_refuses_sex_dependent_calling(
+    tmp_path, caller, scope, request
+):
+    """#2634: DeepVariant, Clair3, and GATK refuse sex-dependent ploidy when
+    sample sex is Unknown rather than silently applying female ploidy."""
+    require_bare_name_fakes()
+    rng = random.Random(2634)
+    sequences = {
+        chrom: "".join(rng.choice("ACGT") for _ in range(12000))
+        for chrom in ("chr20", "chrX", "chrY")
+    }
+    ref = write_fasta(tmp_path / "hg38.fa", sequences, assembly="hg38")
+    rows = ["@HD\tVN:1.6\tSO:coordinate", "@RG\tID:r\tSM:sample\tPL:ONT"]
+    rows += [f"@SQ\tSN:{chrom}\tLN:{len(seq)}" for chrom, seq in sequences.items()]
+    for chrom, pos in (("chr20", 1000), ("chrX", 9999), ("chrY", 1000)):
+        seq = sequences[chrom]
+        mutated = seq[: pos - 1] + ("A" if seq[pos - 1] != "A" else "C") + seq[pos:]
+        for i in range(30):
+            start = pos - 70 + i
+            rows.append(
+                f"{chrom}_{pos}_{i}\t0\t{chrom}\t{start}\t60\t150M\t*\t0\t0"
+                f"\t{mutated[start - 1 : start + 149]}\t{'I' * 150}\tRG:Z:r"
+            )
+    bam = Path(sam_to_bam(rows, tmp_path / "sample.bam"))
+    region = None if scope == "whole-genome" else scope
+    outdir = tmp_path / "refused"
+    common = {
+        "input": bam,
+        "ref": ref,
+        "outdir": outdir,
+        "region": region,
+        "threads": 1,
+    }
+    if caller == "gatk":
+        request.getfixturevalue("gatk")
+        result = api.call.small(
+            api.CallSmallParams(caller="gatk", **common), check=False
+        )
+    elif caller == "clair3":
+        request.getfixturevalue("linux_x86")
+        request.getfixturevalue("fake_clair3")
+        model = make_model(tmp_path, "custom")
+        result = api.call.small(
+            api.CallSmallParams(caller="clair3", **common, model=str(model)),
+            check=False,
+        )
+    else:
+        request.getfixturevalue("dv")
+        result = api.call.small(
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS"),
+            check=False,
+        )
+    assert result.status == "failed"
+    assert result.exit_code == 2
+    assert result.error is not None
+    assert result.error.kind == "usage"
+    assert "Unknown sex" in result.error.message
+    assert "refusing sex-dependent ploidy" in result.error.message
+    assert "sample set" in result.error.message
+    assert "--sex" in result.error.message
+    assert "--ploidy" in result.error.message
+    assert result.metrics.get("calling_sex") == "Unknown"
+    assert not any(w.code == "caller_sex_unknown" for w in result.warnings)
+    assert not (outdir / f"sample_snp.indel.{caller}.vcf.gz").exists()
+
+
+@pytest.mark.parametrize("region_kind", ["autosome", "par"])
+@pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])
+def test_2634_unknown_sex_allows_sex_independent_regions(
+    sex_par, caller, region_kind, request
+):
+    """#2634: autosome-only and PAR-only regions where male and female ploidy
+    agree still work without requiring sample sex."""
+    require_bare_name_fakes()
+    if region_kind == "autosome":
+        region = "chr20:900-1100"
+        expected = [("chr20", "1000", "0/1")]
+    else:
+        region = f"chrX:{sex_par.boundary + 1}-{sex_par.boundary + 200}"
+        expected = [("chrX", str(sex_par.boundary + 1), "0/1")]
+    outdir = sex_par.root / "calls"
+    common = {
+        "input": sex_par.bam,
+        "ref": sex_par.ref,
+        "outdir": outdir,
+        "region": region,
+        "threads": 1,
+    }
+    if caller == "gatk":
+        request.getfixturevalue("gatk")
+        result = api.call.small(api.CallSmallParams(caller="gatk", **common))
+    elif caller == "clair3":
+        request.getfixturevalue("linux_x86")
+        request.getfixturevalue("fake_clair3")
+        model = make_model(sex_par.root, "custom")
+        result = api.call.small(
+            api.CallSmallParams(caller="clair3", **common, model=str(model))
+        )
+    else:
+        request.getfixturevalue("dv")
+        result = api.call.small(
+            api.CallSmallParams(caller="deepvariant", **common, model_type="WGS")
+        )
+    assert result.status == "ok", result.error
+    observed = [
+        (c[0], c[1], c[-1].replace("|", "/"))
+        for c in vcf_calls(outdir / f"sample_snp.indel.{caller}.vcf.gz")
+    ]
+    assert observed == expected
+    assert not any(w.code == "caller_sex_unknown" for w in result.warnings)
+    assert SampleWorkspace(sex_par.root).detected("sex", str(sex_par.bam)) is None
 
 
 @pytest.mark.parametrize("architecture", ["x86_64", "aarch64"])
