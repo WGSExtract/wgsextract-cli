@@ -196,10 +196,11 @@ export const lookupJob = (id: string, signal?: AbortSignal) =>
   request<ToolJob>(`jobs/${encodeURIComponent(id)}`, signal);
 
 export type PickerEntry = BrowseEntry & { absolute: string };
-export const browsePicker = (location: Location | undefined, signal: AbortSignal) => {
+export const browsePicker = (location: Location | undefined, signal: AbortSignal, metadataOnly = false) => {
   const query = new URLSearchParams(
     location ? { root: location.root, path: location.path, picker: "1" } : { picker: "1" }
   );
+  if (metadataOnly) query.set("files", "all");
   return request<Omit<FolderListing, "entries"> & { entries: PickerEntry[]; folder?: string }>(
     `browse?${query}`,
     signal

@@ -7,8 +7,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core import messages
+from wgsextract_cli.core import messages, online_only, read_scope
+from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.paths import absolute_path, append_suffix
+from wgsextract_cli.core.ref_library.assets import ReferenceProbe, ReferenceProbeLimit
 from wgsextract_cli.core.utils import UsageError
 
 from .._params import Params, param
@@ -29,7 +31,14 @@ def _yield_ref_companions(
             if dfna_header:
                 from wgsextract_cli.core.raw._io import resolve_ref_for_dfna
 
-                found = resolve_ref_for_dfna(ref, os.fspath(input_path))
+                with online_only.local_reads_only():
+                    found = (
+                        resolve_ref_for_dfna(
+                            ref, os.fspath(input_path), probe=ReferenceProbe()
+                        )
+                        if read_scope.may_follow(input_path)
+                        else None
+                    )
             else:
                 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
@@ -37,17 +46,21 @@ def _yield_ref_companions(
                 found = ReferenceLibrary(ref, None, input_path=in_arg).fasta
             if found:
                 resolved = Path(found)
-        except OSError:
+        except (OSError, OnlineOnlyError, ReferenceProbeLimit):
             resolved = None
     if resolved is not None:
-        ref_p = absolute_path(resolved) if ".." in resolved.parts else resolved
+        ref_p = (
+            absolute_path(resolved)
+            if not dfna_header and ".." in resolved.parts
+            else resolved
+        )
         yield "ref", ref_p
         yield "ref", append_suffix(ref_p, ".fai")
         yield "ref", append_suffix(ref_p, ".gzi")
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawToFastaParams(Params):
+class ConsensusDfastaParams(Params):
     """Build a coordinate-preserving diploid consensus multi-FASTA
     (``<stem>.dfna.gz`` + ``.fai``/``.gzi``, or ``<stem>.dfna`` with
     ``--no-compress``) from a gVCF or VCF and its matching reference FASTA.
@@ -61,11 +74,11 @@ class RawToFastaParams(Params):
     an insertion occurs immediately after the base.
 
     From a BAM/CRAM it first calls the sample's gVCF into the output folder
-    (``bcftools.g.vcf.gz``, as ``vcf call --reference-evidence gvcf`` writes
+    (``bcftools.g.vcf.gz``, as ``call all --reference-evidence gvcf`` writes
     it), then converts that.
     """
 
-    COMMAND = "raw to-fasta"
+    COMMAND = "consensus dfasta"
 
     input: Path = input_param(
         "Input gVCF or VCF file (.g.vcf.gz, .vcf.gz, .bcf, or .vcf), or a "
@@ -152,13 +165,13 @@ class RawToFastaParams(Params):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RawFromFastaParams(Params):
+class ConsensusToGvcfParams(Params):
     """Convert a diploid consensus multi-FASTA (``.dfna`` or ``.dfna.gz``) back
     into a standard bgzipped and tabix-indexed gVCF (``<stem>.g.vcf.gz`` +
     ``.tbi``) using the matching reference genome FASTA.
     """
 
-    COMMAND = "raw from-fasta"
+    COMMAND = "consensus to-gvcf"
 
     input: Path = input_param(
         "Input diploid consensus FASTA file (.dfna, .dfna.gz, .fa, or .fa.gz)."

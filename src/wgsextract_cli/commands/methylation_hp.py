@@ -168,7 +168,7 @@ def phased_pileup(
     if not hp_reads:
         raise WGSExtractError(
             "No targeted primary reads with MM/ML carry HP:i:1 or HP:i:2. Use an "
-            "indexed haplotagged BAM/CRAM (for example from `vcf phase --haplotag`)."
+            "indexed haplotagged BAM/CRAM (for example from `call phase --haplotag`)."
         )
     partitions = work / "partitions"
     partitions.mkdir()

@@ -66,7 +66,7 @@ Consensus sequence for mitochondrial analysis.
 A mitochondrial FASTA is useful when a downstream tool wants a sequence rather than a variant table. It is a compact output, but the consensus still depends on coverage, read quality, and how heteroplasmy or ambiguous positions are handled.
 
 ```
-wgsextract --input sample.bam extract mito-fasta
+wgsextract --input sample.bam consensus mt
 ```
 :::
 
@@ -77,7 +77,7 @@ Mitochondrial variants for Haplogrep-style workflows.
 A mitochondrial VCF records differences from the reference. The command finds the mitochondrial contig itself and calls it as haploid.
 
 ```
-wgsextract --input sample.bam extract mito-vcf
+wgsextract --input sample.bam call mt
 ```
 :::
 
@@ -89,7 +89,7 @@ Y-DNA extraction can produce smaller alignment or variant files for lineage tool
 
 ```
 wgsextract --input sample.bam extract ydna-bam
-wgsextract --input sample.bam extract ydna-vcf
+wgsextract --input sample.bam call y
 wgsextract --input sample.bam lineage y
 wgsextract --input sample.bam lineage y-str --panel Y-37
 ```
@@ -127,12 +127,12 @@ wgsextract --input sample.bam --ref /refs/hs38.fa vcf snp
 wgsextract --input sample.bam --ref /refs/hs38.fa vcf indel
 
 # Structural variants (Delly; --pacbio uses pbsv or Sniffles)
-wgsextract --input sample.bam --ref /refs/hs38.fa vcf sv
+wgsextract --input sample.bam --ref /refs/hs38.fa call sv
 
 # Annotation and filtering
 wgsextract vep download --assembly GRCh38
-wgsextract --input calls.vcf.gz vep run
-wgsextract vcf chain-annotate --vcf-input calls.vcf.gz --annotations clinvar,gnomad,revel
+wgsextract --input calls.vcf.gz annotate vep
+wgsextract annotate chain --vcf-input calls.vcf.gz --annotations clinvar,gnomad,revel
 wgsextract ref gene-map
 wgsextract vcf filter --vcf-input calls.vcf.gz --gene BRCA1
 wgsextract vcf filter --vcf-input calls.vcf.gz --expr 'QUAL>30'
@@ -155,15 +155,15 @@ DeepVariant uses an already-installed local runner or Docker image (standard x86
 
 ::: card
 ### Structural and copy-number calls
-SV and CNV workflows look for larger changes. These can be sensitive to sequencing technology, read length, depth, and caller assumptions, so compare outputs cautiously. `vcf cnv` runs Delly 2, which estimates mappability from the reads itself (no map file needed), and takes an integer `--ploidy` (default 2). For PacBio data, `vcf sv --pacbio` uses pbsv or Sniffles, and combining `--pacbio` with `--caller delly` is an error.
+SV and CNV workflows look for larger changes. These can be sensitive to sequencing technology, read length, depth, and caller assumptions, so compare outputs cautiously. `call cnv` runs Delly 2, which estimates mappability from the reads itself (no map file needed), and takes an integer `--ploidy` (default 2). For PacBio data, `call sv --pacbio` uses pbsv or Sniffles, and combining `--pacbio` with `--caller delly` is an error.
 :::
 
 ::: card
 ### Annotation and filtering
 Annotation tools such as VEP add biological context. Download annotation data with the `ref` commands first; `ref spliceai` fetches Ensembl's open hg38 scores, while hg19 needs a manual BaseSpace download. Gene filters need gene maps from `ref gene-map` (hg19/hg38 only). A filtered list is not a diagnosis. Some genes need reads rather than a VCF: `health` calls CYP2D6, HLA and repeat expansions from a whole-genome BAM/CRAM.
 
-For research on noncoding variants, `vcf regulatory` adds offline [SCREEN cCRE overlap](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/regulatory-annotation.md){.inline-link} on GRCh38, including promoter-like and enhancer-like elements.
-`vcf gtex` separately writes offline [GTEx v10 eQTL matches](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/gtex-annotation.md){.inline-link} for exact GRCh38 alleles.
+For research on noncoding variants, `annotate regulatory` adds offline [SCREEN cCRE overlap](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/regulatory-annotation.md){.inline-link} on GRCh38, including promoter-like and enhancer-like elements.
+`annotate gtex` separately writes offline [GTEx v10 eQTL matches](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/gtex-annotation.md){.inline-link} for exact GRCh38 alleles.
 :::
 :::
 
@@ -192,7 +192,7 @@ An explicit `--aligner` is always used as given, and combinations that make no s
 
 Ultima data includes MyHeritage and Nebula/DNA360 WGS. Automatic DeepVariant `ULTIMA` selection requires an Ultima read group, its flow order (`FO`), and detected flow tags; prepare the experimental `google/deepvariant:gh1100-ultima` image for that path, which is not enabled on ARM64. MyHeritage CRAMs without flow tags are called as ordinary short reads instead: by default DeepVariant selects `WGS`, using `google/deepvariant:1.10.0` on Linux x86_64/macOS or the locally built ARM64 image on Linux ARM64. The selected image must already be installed for the Docker path. Low-pass MyHeritage WGS (about 2x) is too shallow for reliable genotypes without imputation, which WGS Extract does not provide. `info` recognizes MyHeritage's Ultima read names (v0.6.6 and later).
 
-Oxford Nanopore reads are detected from `PL:ONT` read groups or UUID read names (or set `--platform ont`): alignment uses minimap2's `map-ont` preset and keeps MM/ML methylation tags, DeepVariant selects `ONT_R104` on x86-64, `vcf sv` uses Sniffles, and `vcf clair3` is an optional caller on Linux and Apple Silicon macOS. Whole-genome ONT calling is still **unvalidated**, not a supported end-to-end promise; see the [Nanopore guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ont.md){.inline-link}. Track real-data validation and caller/model work in [#301](https://github.com/WGSExtract/wgsextract-cli/issues/301){.inline-link}.
+Oxford Nanopore reads are detected from `PL:ONT` read groups or UUID read names (or set `--platform ont`): alignment uses minimap2's `map-ont` preset and keeps MM/ML methylation tags, DeepVariant selects `ONT_R104` on x86-64, `call sv` uses Sniffles, and `vcf clair3` is an optional caller on Linux and Apple Silicon macOS. Whole-genome ONT calling is still **unvalidated**, not a supported end-to-end promise; see the [Nanopore guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/ont.md){.inline-link}. Track real-data validation and caller/model work in [#301](https://github.com/WGSExtract/wgsextract-cli/issues/301){.inline-link}.
 
 Paired short-read realignment streams into BWA/BWA-MEM2 without FASTQ intermediates whenever one collate bucket fits in RAM beside alignment, including 30x genomes; otherwise it uses the file-based path. Fixed BWA batches and memory/disk preflight help reproducibility and planning, but do not guarantee runtime.
 :::

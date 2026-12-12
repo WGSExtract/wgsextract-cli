@@ -309,8 +309,8 @@
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
-              "raw",
-              "from-fasta",
+              "consensus",
+              "to-gvcf",
               "--input",
               "{{dfna_fasta_input}}"
             ],

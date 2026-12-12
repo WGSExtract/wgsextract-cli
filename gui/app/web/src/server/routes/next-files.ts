@@ -8,6 +8,7 @@ import { inlineType, systemOpenable } from "../../../../shared/artifact-type.js"
 import { isOnlineOnlyPath } from "../cloud-offline.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
+import { requiredString } from "../request-bodies.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { pickSavePath } from "../path-picker.js";
 import { extractNamedCookies, type RemoteSessionSummary } from "../remote-access.js";
@@ -16,10 +17,11 @@ import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
 import { sameViewerOutput } from "../viewer-scope.js";
 import type { RequestHandlerContext } from "./context.js";
+import { readBody } from "./json.js";
 import { openPersonPhoto, sendOpenedPersonPhoto } from "./job-server.js";
 import { checkFile, receiptFor, type FileRecord } from "./next-job-results.js";
 import { isRemoteAccessSuppressed } from "./remote-access.js";
-import { allowedPaths, readJobServerJSON } from "./tool-bridge.js";
+import { allowedPaths, readJobServerJSON, resolveBrowseSelection } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const prefix = "/api/next/files/";
@@ -178,10 +180,6 @@ export async function serveNextFiles(
     if (context.manifest.id !== "wgs-extract" || !allowedUrl || (!library && !match && !logId && !photoPersonId)) {
         throw new HttpError(404, "Not found");
     }
-    if (request.headers["transfer-encoding"] ||
-        (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
-        throw new HttpError(400, "File requests do not accept a body.");
-    }
     const [, jobId, receipt, libraryId, action] = match ?? [];
     const save = action === "save" || logAction === "save";
     const native = action === "open" || action === "reveal" || save;
@@ -191,6 +189,12 @@ export async function serveNextFiles(
         (native && !prepare) || (!prepare && request.method !== "HEAD" && request.method !== "GET")) {
         throw new HttpError(405, "Method not allowed.");
     }
+    const bodyPresent = request.headers["transfer-encoding"] ||
+        (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0");
+    const picker = context.nativePicker;
+    const browserSave = save && !picker;
+    if (bodyPresent && !browserSave) throw new HttpError(400, "File requests do not accept a body.");
+    const destinationRequest = bodyPresent ? await readBody(request, context) : undefined;
     if (remoteSession && !library && !photoPersonId && !prepare && extractNamedCookies(request.headers.cookie, cookieName).length > 0 &&
         !hasFileNavigationGrant(request, url.pathname, context, remoteSession.id)) {
         throw new HttpError(401, "Missing or invalid file navigation grant.", "unauthorized");
@@ -200,14 +204,6 @@ export async function serveNextFiles(
     response.once("close", disconnect);
     if (response.destroyed) disconnect();
     try {
-        const picker = context.nativePicker;
-        if (save && !picker) throw new HttpError(404, "Native Save As is not available.");
-        const choose = async (filename: string) => {
-            if (!picker) throw new HttpError(404, "Native Save As is not available.");
-            const destination = await pickSavePath(picker, artifactFilename(filename), controller.signal);
-            controller.signal.throwIfAborted();
-            return destination;
-        };
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
         const checked = await withCurrentWorkspace(context, async () => {
             const server = context.jobServer;
@@ -219,6 +215,24 @@ export async function serveNextFiles(
                 if (context.jobServer !== server || context.setupContextChanging || server?.activeAddress() !== address) {
                     throw new HttpError(409, "The job server changed. Refresh and try again.");
                 }
+            };
+            const choose = async (filename: string) => {
+                if (picker) {
+                    const destination = await pickSavePath(picker, artifactFilename(filename), controller.signal);
+                    controller.signal.throwIfAborted();
+                    return destination;
+                }
+                if (!destinationRequest) {
+                    json(response, { picker: "browse", filename: artifactFilename(filename) });
+                    return;
+                }
+                const name = requiredString(destinationRequest, "filename");
+                if (artifactFilename(name) !== name || /[. ]$/.test(name) ||
+                    /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(name)) {
+                    throw new HttpError(400, "Invalid save file name.");
+                }
+                const folder = await resolveBrowseSelection(address, destinationRequest.folder, "directory", signal);
+                return path.join(folder, name);
             };
             if (library) {
                 const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library", signal);
@@ -247,11 +261,11 @@ export async function serveNextFiles(
                     const { log: probe } = await openRawLog(logId, address, request, signal);
                     probe.destroy();
                     const destination = await choose(`${logId}.log`);
-                    if (!destination) return json(response, { cancelled: true });
+                    if (!destination) return picker ? json(response, { cancelled: true }) : undefined;
                     ensureCurrentJobServer();
                     const { log } = await openRawLog(logId, address, request, controller.signal, true);
                     try {
-                        await saveArtifact(destination, log, controller.signal);
+                        await saveArtifact(destination, log, controller.signal, browserSave);
                     } finally {
                         log.destroy();
                     }
@@ -278,7 +292,7 @@ export async function serveNextFiles(
             }
             if (save) {
                 const destination = await choose(path.basename(file.path));
-                if (!destination) return json(response, { cancelled: true });
+                if (!destination) return picker ? json(response, { cancelled: true }) : undefined;
                 ensureCurrentJobServer();
                 const rechecked = await checkFile(file, roots);
                 if (rechecked.state !== "available") throw new HttpError(409, "The saved file changed.");
@@ -290,7 +304,7 @@ export async function serveNextFiles(
                 const handle = await openCheckedArtifact(checked.resolved, checked.identity);
                 const source = handle.createReadStream();
                 try {
-                    await saveArtifact(destination, source, controller.signal);
+                    await saveArtifact(destination, source, controller.signal, browserSave);
                 } finally {
                     source.destroy();
                     await handle.close();

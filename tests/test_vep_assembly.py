@@ -1,4 +1,4 @@
-"""`vep run` assembly and FASTA choice."""
+"""`annotate vep` assembly and FASTA choice."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,17 +6,17 @@ from types import SimpleNamespace
 import pytest
 
 from tests.test_vep_run import _value, ensembl_test_cache
-from wgsextract_cli.api import VepRunParams
+from wgsextract_cli.api import AnnotateVepParams
 
 
 def _command(lib, **overrides):
-    from wgsextract_cli.commands._vep_run import _build_vep_command, _vep_assembly
+    from wgsextract_cli.commands.annotate.vep import _build_vep_command, _vep_assembly
 
     fields = {
         "input": Path("in.vcf.gz"),
         "engine": "ensembl",
     }
-    params = VepRunParams(**{**fields, **overrides})
+    params = AnnotateVepParams(**{**fields, **overrides})
     return _build_vep_command(
         params, "in.vcf.gz", "out.vcf", "snp-indel", lib, "2",
         assembly=_vep_assembly(params, lib, "in.vcf.gz"),
@@ -67,7 +67,7 @@ def test_vep_fast_preset_replaces_everything(tmp_path):
     ],
 )
 def test_forced_assembly_drops_a_conflicting_fasta(fasta, forced, kept):
-    from wgsextract_cli.commands._vep_run import _apply_forced_assembly
+    from wgsextract_cli.commands.annotate.vep import _apply_forced_assembly
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     lib = ReferenceLibrary(None)
@@ -79,7 +79,7 @@ def test_forced_assembly_drops_a_conflicting_fasta(fasta, forced, kept):
 
 @pytest.mark.parametrize("name", ["GRCh38.fa", "custom.fa"])
 def test_issue_1004_forced_assembly_keeps_fasta_under_misleading_parent(name):
-    from wgsextract_cli.commands._vep_run import _apply_forced_assembly
+    from wgsextract_cli.commands.annotate.vep import _apply_forced_assembly
     from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 
     lib = ReferenceLibrary(None)

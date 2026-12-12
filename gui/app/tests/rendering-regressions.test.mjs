@@ -80,14 +80,14 @@ test("#1984 DNA-test files uses the selected shared input without falling back t
 test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF and Merged per run", () => {
   // bcftools: SNP and InDel checked, one file per type, and no gVCF even if config.toml asks for one.
   assert.deepEqual(wgsCommand("extract", "vcf-call"), [
-    "vcf", "call", "--input", "sample.bam", "--types", "indel,snp", "--reference-evidence=none",
+    "call", "all", "--input", "sample.bam", "--types", "indel,snp", "--reference-evidence=none",
   ]);
   const both = { vcf_merge: ["--merge"], vcf_gvcf: ["--reference-evidence=gvcf"] };
   const bcftools = wgsCommand("extract", "vcf-call", {}, { vcf_call_types: ["snp"], ...both });
   assert.deepEqual(bcftools.slice(4, 6), ["--types", "snp"]);
   assert.ok(bcftools.includes("--merge") && bcftools.includes("--reference-evidence=gvcf"), bcftools.join(" "));
   // Delly's row calls its checked types with Delly alone; Merged joins its SV and CNV VCFs.
-  // contract: --sv-caller names the row's caller, so vcf call never picks another from the reads.
+  // contract: --sv-caller names the row's caller, so call all never picks another from the reads.
   const delly = wgsCommand("extract", "vcf-call-delly", {}, { vcf_types_delly: ["cnv"], ...both });
   assert.deepEqual(delly.slice(4, 8), ["--types", "cnv", "--sv-caller", "delly"]);
   assert.ok(delly.includes("--merge") && !delly.includes("--reference-evidence=gvcf"), delly.join(" "));

@@ -18,8 +18,8 @@ from tests.test_clair3 import DORADO_RG, as_cram, make_model
 from tests.test_clair3 import fake_clair3 as fake_clair3
 from tests.test_clair3 import linux_x86 as linux_x86
 from tests.test_info import tiny_bam as tiny_bam
+from wgsextract_cli.commands.call import structural
 from wgsextract_cli.commands.info import metrics, render
-from wgsextract_cli.commands.vcf import structural
 from wgsextract_cli.core.reference_evidence import ReferenceEvidence
 from wgsextract_cli.core.region_selection import (
     alignment_intervals,
@@ -186,7 +186,7 @@ def test_1895_table_selects_contigs_only_listed_in_the_index(tmp_path):
     )
     vcf = bgzip_index(plain)
     run_wgsextract(
-        "vcf", "table", "--vcf-input", vcf, "--outdir", str(tmp_path),
+        "vcf", "export", "--vcf-input", vcf, "--outdir", str(tmp_path),
         "--no-sqlite", "--region", "2:20",
     )  # fmt: skip
     with (tmp_path / "undeclared_variants.tsv").open(

@@ -454,12 +454,11 @@ def identify_vcf_reference(
     ``may_read_online_only`` lets it read the ones it accepts, asked for each
     file just before detection reads it."""
     path_str = os.fspath(vcf_path)
-    job_approved = execution_context.current().approved_online_only
 
     def may_read(path: Path) -> bool:
         return (
             allow_online_only
-            or execution_context.online_only_key(path) in job_approved
+            or execution_context.has_online_only_approval(path)
             or may_read_online_only(path)
         )
 

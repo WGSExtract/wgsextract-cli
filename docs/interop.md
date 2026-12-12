@@ -18,7 +18,7 @@ Oxford Nanopore. This page covers three things:
 | `reads align`, `reads realign` | Coordinate-sorted, indexed BAM or CRAM (`--format`). There is one read group: `ID` is the reads' file stem, `SM`/`LB` come from `--sample`, and `PL` comes from `--platform`. Duplicates are marked with samblaster on short reads. There is no base quality recalibration. |
 | CRAM | Decodes only with the exact FASTA it was written against, which is the one in your reference library (`ref library --list`). Pass the same file to every downstream tool. A different "GRCh38" (for example GATK's `Homo_sapiens_assembly38.fasta` against our `hs38DH`) has different extra contigs and cannot decode it. When in doubt, convert with `bam to-bam`. Tools we run never fetch a CRAM's reference over the network: while a command runs, htslib's `REF_PATH` keeps only your local entries (http, https and ftp entries are dropped), or is htslib's local `hts-ref` cache folder when you have none, so a missing reference fails instead of being looked up on EBI's server. |
 | `vcf snp`/`indel`/`gatk`/`deepvariant`/... | bgzipped, tabix-indexed, single-sample VCF named after the input, with chromosome names as in the reference. |
-| `vcf table` | `<stem>_variants.tsv` and `<stem>_variants.sqlite`: one row per carried ALT allele with fixed, typed columns (position, gene, consequence, HGVS, ClinVar, gnomAD AF, genotype, depth, ...). See [Variant table](variant-table.md). |
+| `vcf export` | `<stem>_variants.tsv` and `<stem>_variants.sqlite`: one row per carried ALT allele with fixed, typed columns (position, gene, consequence, HGVS, ClinVar, gnomAD AF, genotype, depth, ...). See [Variant table](variant-table.md). |
 | `--format parquet` | Typed, zstd-compressed Parquet copies of our tables (variant table, methylation, `info`, microarray genotypes) with provenance in the footer, for DuckDB, Polars, Spark or pandas. See [Parquet output](parquet.md). |
 | `*.manifest.json` | The [result manifest](result-manifest.md) of each run: inputs, outputs, metrics, warnings and provenance. |
 | `wgsextract.sample.toml` | The [sample workspace](sample-workspace.md) of a genome folder: detected sex, platform, build and depth per input, and your overrides. |
@@ -65,9 +65,9 @@ Sarek's germline outputs, and what to do with them here:
 
 | Sarek output | Bring back with |
 | :--- | :--- |
-| `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray --input ...`, `lineage ...`, `vcf annotate`/`vcf clinvar`, `vcf to-fasta` |
+| `variant_calling/<tool>/<sample>/<sample>.<tool>.vcf.gz` | `microarray --input ...`, `lineage ...`, `annotate custom`/`annotate clinvar`, `consensus apply` |
 | `variant_calling/deepvariant/<sample>/<sample>.deepvariant.g.vcf.gz`, `.../haplotypecaller/<sample>/<sample>.haplotypecaller.g.vcf.gz` (gVCF) | `microarray --input ...` (see [Bringing VCFs back](#bringing-vcfs-back)) |
-| `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray --input ... --sample P1_N`, `vcf to-fasta --sample P1_N` |
+| `variant_calling/haplotypecaller/joint_variant_calling/joint_germline.vcf.gz` (multi-sample) | `microarray --input ... --sample P1_N`, `consensus apply --sample P1_N` |
 | `preprocessing/recalibrated/<sample>/<sample>.recal.cram` | Any BAM/CRAM command, such as `lineage`, `microarray`, `extract`, `health` and `info`. Use sarek's reference (`--ref`). |
 | `multiqc/multiqc_data/` and the report | Combine with ours; see [MultiQC](#multiqc) below. |
 
@@ -113,7 +113,7 @@ that GATK's Best Practices preprocessing starts from.
   - `microarray` refuses them unless you choose a sample with `--sample`. The
     error lists the samples.
   - The kit and its manifest are named `<vcf>_<sample>_...`, and the manifest
-    records the sample. `vcf to-fasta` takes `--sample` the same way.
+    records the sample. `consensus apply` takes `--sample` the same way.
 - **gVCF input.**
   - `microarray` recognises gVCFs by their reference blocks (`<NON_REF>`,
     `<*>` or `.` with `END=`, as GATK, DeepVariant and DRAGEN write them;

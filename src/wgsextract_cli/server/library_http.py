@@ -103,9 +103,20 @@ def _browse(http: Handler, match: re.Match[str], query: dict[str, list[str]]) ->
     from .library_browse import browse
 
     root, path = query.get("root", [""]), query.get("path", [""])
-    if len(root) != 1 or len(path) != 1 or set(query) - {"root", "path"}:
-        raise RequestError(400, "usage", "Expected one root and one relative path.")
-    http._send_json(200, browse(http.server.browse_guard, root[0], path[0]))
+    files = query.get("files")
+    if (
+        len(root) != 1
+        or len(path) != 1
+        or (files is not None and files != ["all"])
+        or set(query) - {"root", "path", "files"}
+    ):
+        raise RequestError(
+            400, "usage", "Expected one root and relative path and optional files=all."
+        )
+    http._send_json(
+        200,
+        browse(http.server.browse_guard, root[0], path[0], all_files=files is not None),
+    )
 
 
 def _read_mutation(http: Handler, query: dict[str, list[str]]) -> object:

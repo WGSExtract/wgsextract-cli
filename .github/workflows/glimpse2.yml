@@ -95,7 +95,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pixi install -e dev -e imputation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pixi run -e dev python -c "from wgsextract_cli.core.dependencies import get_tool_path; from wgsextract_cli.commands.vcf.imputation import beagle_command; from wgsextract_cli.core.pixi_tools import pixi_env_prefix; tools = ['bcftools', 'bgzip', 'tabix', 'GLIMPSE2_chunk', 'GLIMPSE2_split_reference', 'GLIMPSE2_phase', 'GLIMPSE2_ligate']; assert all(get_tool_path(t) for t in tools), 'Missing smoke tools'; print(beagle_command(pixi_env_prefix('imputation')))"
+          pixi run -e dev python -c "from wgsextract_cli.core.dependencies import get_tool_path; from wgsextract_cli.commands.call.imputation import beagle_command; from wgsextract_cli.core.pixi_tools import pixi_env_prefix; tools = ['bcftools', 'bgzip', 'tabix', 'GLIMPSE2_chunk', 'GLIMPSE2_split_reference', 'GLIMPSE2_phase', 'GLIMPSE2_ligate']; assert all(get_tool_path(t) for t in tools), 'Missing smoke tools'; print(beagle_command(pixi_env_prefix('imputation')))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pixi run -e dev pytest -q --basetemp=out/glimpse-smoke tests/test_imputation.py `
             -k "installs_a_chromosome_once or imputes_1x_reads or beagle_preserves_hom_alt"

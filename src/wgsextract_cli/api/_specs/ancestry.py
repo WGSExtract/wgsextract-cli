@@ -100,9 +100,9 @@ class AncestryRelateParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class AncestryAdmixtureParams(DownloadParams):
-    """Admixture-style proportions of 7 continental and 12 sub-continental
-    HGDP+1KG reference components (not an ethnicity), with 95% intervals,
-    from a BAM/CRAM, VCF, diploid FASTA or microarray file. Writes
+    """Ancestral Roots (Admixture) mixture shares of 7 continental and 12
+    sub-continental HGDP+1KG reference components (not an ethnicity), with 95%
+    intervals, from a BAM/CRAM, VCF, diploid FASTA or microarray file. Writes
     ``<stem>.ancestry.tsv`` and the ``ancestry`` fact, and with ``--paint``
     ``<stem>.ancestry.painting.tsv``; see docs/ancestry.md."""
 

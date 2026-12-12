@@ -52,15 +52,15 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
   const recipes = [
-    "vcf/call",
+    "call/all",
     "vcf/snp",
     "vcf/indel",
     "vcf/deepvariant",
     "vcf/gatk",
     "vcf/clair3",
     "vcf/freebayes",
-    "vcf/sv",
-    "vcf/cnv",
+    "call/sv",
+    "call/cnv",
   ].map((op) => ({
     op,
     kind: "job",
@@ -115,7 +115,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
     assert.equal(op, undefined);
     assert.deepEqual(
       jobs.map(({ op }) => op),
-      ["vcf/snp", "vcf/gatk", "vcf/sv"]
+      ["vcf/snp", "vcf/gatk", "call/sv"]
     );
     for (const { id, op, params } of jobs) {
       assert.equal(params.input, reads);
@@ -123,7 +123,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
       assert.equal(params.network, "off");
       assert.equal(params.download, undefined);
       assert.ok(params.outdir.startsWith("/fixture/results/WGSEv6/") && params.outdir.endsWith(id));
-      if (op === "vcf/sv") assert.equal(params.caller, "sniffles");
+      if (op === "call/sv") assert.equal(params.caller, "sniffles");
       receipts.push({ id, op, created: "2026-01-01", status: "succeeded" });
     }
     assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
@@ -1055,6 +1055,8 @@ test(
     const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
     const parts = page.getByRole("navigation", { name: "Choose what to do", exact: true });
+    // Generating dFASTA now opens the guided page; converting dFASTA to gVCF still uses the full tool form.
+    const dfastaToolHref = toolTaskHref("diploid-consensus", { op: "consensus/to-gvcf" });
     for (const [href, expectedTools] of [
       [
         "/next/task/extract",
@@ -1074,7 +1076,7 @@ test(
       ["/next/task/align", [["Realign", "reference-genome"]]],
       ["/next/task/variants", [["Variant calling", "vcf"]]],
       ["/next/task/check", [["Detailed Coverage", "coverage"]]],
-      ["/next/task/dfasta", [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
+      [dfastaToolHref, [["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"]]],
     ]) {
       await page.goto(`${url}${href}`);
       await parts.waitFor();
@@ -1095,7 +1097,7 @@ test(
     await fastqLink.waitFor();
     assert.equal(await fastqLink.locator("svg").count(), 0);
 
-    await page.goto(`${url}/next/task/dfasta`);
+    await page.goto(`${url}${dfastaToolHref}`);
     const activeIcon = parts.locator('[aria-current="page"] svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
     await activeIcon.waitFor();
     const iconState = await activeIcon.evaluate((svg) => {
@@ -1737,7 +1739,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",
@@ -1831,7 +1833,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",
@@ -1864,7 +1866,8 @@ test(
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+    const matchesOperation = (url) => url.pathname === `/v1/ops/${op}`;
+    await page.route(matchesOperation, (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: operation });
       const query = new URL(route.request().url()).searchParams;
       const id = route.request().headers()["x-wgse-job-id"];
@@ -2098,7 +2101,7 @@ test(
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential";
     });
-    const op = "vcf/chain-annotate";
+    const op = "annotate/chain";
     const operation = {
       op,
       kind: "job",
@@ -2121,7 +2124,8 @@ test(
       return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
     });
     await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
-    await page.route(/\/v1\/ops\/vcf\/chain-annotate(?:\?.*)?$/, (route) => {
+    const matchesOperation = (url) => url.pathname === `/v1/ops/${op}`;
+    await page.route(matchesOperation, (route) => {
       if (route.request().method() !== "POST") return route.fulfill({ json: operation });
       const id = route.request().headers()["x-wgse-job-id"];
       attempts.push({ id, digest: new URL(route.request().url()).searchParams.get("online_only_digest") });

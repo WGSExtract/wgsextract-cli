@@ -4,7 +4,7 @@ A command that follows paths other runs recorded (``report`` reads the outputs
 their manifests list) asks :func:`may_follow` first. A server job limits that
 to the folders the server allows, so a manifest can't lead it elsewhere; on
 the command line every path may be followed. The wgsextract subprocesses a
-run starts (``analyze``'s steps, ``vcf chain-annotate``'s annotators) are
+run starts (``analyze``'s steps, ``annotate chain``'s annotators) are
 limited to the same folders: :func:`child_args` passes them on, and the
 child's dispatcher applies them (:func:`from_argument`).
 """

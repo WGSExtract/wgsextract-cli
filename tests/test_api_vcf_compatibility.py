@@ -1,6 +1,7 @@
 """Compatibility of parameter objects created before the VCF API split.
 
-Protocol-0 fixtures were captured at a61d3e9a with portable Path reductions.
+The SNP command is unchanged by the CLI reorganisation. The protocol-0
+fixture was captured at a61d3e9a with portable Path reductions.
 """
 
 import inspect
@@ -19,16 +20,6 @@ from wgsextract_cli import api
             api.VcfSnpParams,
             "snp",
             {"input": "legacy.bam", "region": "chr1:1-20", "ploidy": "2"},
-        ),
-        (
-            api.VcfTableParams,
-            "table",
-            {"input": "legacy.vcf.gz", "outdir": "tables"},
-        ),
-        (
-            api.VcfClinvarParams,
-            "clinvar",
-            {"input": "legacy.vcf.gz", "ref": "references", "threads": 2},
         ),
     ],
 )

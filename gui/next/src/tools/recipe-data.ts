@@ -54,7 +54,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       field("sample", "next.data.recipe.sample-name", "next.data.recipe.written-to-the-read-group-of"),
     ],
   },
-  "vcf/call": {
+  "call/all": {
     action: "next.data.recipe.call-variants",
     output: "next.data.recipe.variant-calls-vcf",
     topic: "variants",
@@ -116,7 +116,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       evidence,
     ],
   },
-  "vep/run": {
+  "annotate/vep": {
     action: "next.data.recipe.annotate-with-vep",
     output: "next.data.recipe.annotated-variants",
     topic: "health",
@@ -162,7 +162,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       ),
     ],
   },
-  "vcf/table": {
+  "vcf/export": {
     action: "next.data.recipe.make-the-table",
     output: "next.data.recipe.variant-table-and-optional-sqlite-index",
     topic: "variants",
@@ -223,7 +223,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "proband_sex",
     ],
   },
-  "vcf/chain-annotate": {
+  "annotate/chain": {
     action: "next.data.recipe.run-chain",
     output: "next.data.recipe.one-annotated-vcf",
     topic: "health",
@@ -274,7 +274,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sample",
     "bootstrap"
   ),
-  "vcf/annotate": recipe(
+  "annotate/custom": recipe(
     "next.data.run.vcf-annotate.action",
     "next.data.run.vcf-annotate.output",
     "next.data.run.vcf-annotate.lesson",
@@ -350,7 +350,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     evidence,
     "gpu"
   ),
-  "vcf/clinvar": {
+  "annotate/clinvar": {
     ...recipe(
       "next.data.run.vcf-clinvar.action",
       "next.data.run.vcf-clinvar.output",
@@ -363,7 +363,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     topic: "health",
     caveat: "next.data.recipe.not-a-diagnosis-clinvar-entries-can",
   },
-  "vcf/cnv": recipe(
+  "call/cnv": recipe(
     "next.data.run.vcf-cnv.action",
     "next.data.run.vcf-cnv.output",
     "next.data.run.vcf-cnv.lesson",
@@ -382,7 +382,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     title: "next.data.recipe.sample-analysis-recipe",
     dryRun: true,
   },
-  "vcf/to-fasta": recipe(
+  "consensus/apply": recipe(
     "next.data.run.vcf-to-fasta.action",
     "next.data.run.vcf-to-fasta.output",
     "next.data.run.vcf-to-fasta.lesson",
@@ -529,7 +529,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sample",
     "export"
   ),
-  "vcf/impute": recipe(
+  "call/impute": recipe(
     "next.data.run.vcf-impute.action",
     "next.data.run.vcf-impute.output",
     "next.data.run.vcf-impute.lesson",
@@ -610,12 +610,12 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "sample",
     "contamination"
   ),
-  "extract/mito-fasta": recipe(
+  "consensus/mt": recipe(
     "next.data.run.extract-mito-fasta.action",
     "next.data.run.extract-mito-fasta.output",
     "next.data.run.extract-mito-fasta.lesson"
   ),
-  "extract/mito-vcf": recipe(
+  "call/mt": recipe(
     "next.data.run.extract-mito-vcf.action",
     "next.data.run.extract-mito-vcf.output",
     "next.data.run.extract-mito-vcf.lesson"
@@ -678,13 +678,13 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "alignment",
     "outside_call"
   ),
-  "vcf/pharmgkb": recipe(
+  "annotate/pharmgkb": recipe(
     "next.data.run.vcf-pharmgkb.action",
     "next.data.run.vcf-pharmgkb.output",
     "next.data.run.vcf-pharmgkb.lesson",
     field("pharmgkb_file", "next.data.recipe.local-pharmgkb-data")
   ),
-  "vcf/phase": recipe(
+  "call/phase": recipe(
     "next.data.run.vcf-phase.action",
     "next.data.run.vcf-phase.output",
     "next.data.run.vcf-phase.lesson",
@@ -788,7 +788,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "allowed_signers"
   ),
   ...sortIndexRecipes,
-  "vcf/sv": recipe(
+  "call/sv": recipe(
     "next.data.run.vcf-sv.action",
     "next.data.run.vcf-sv.output",
     "next.data.run.vcf-sv.lesson",
@@ -796,7 +796,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     svRegion,
     "tandem_repeats"
   ),
-  "vcf/sv-freq": recipe(
+  "annotate/gnomad-sv": recipe(
     "next.data.run.vcf-sv-freq.action",
     "next.data.run.vcf-sv-freq.output",
     "next.data.run.vcf-sv-freq.lesson",
@@ -846,7 +846,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     yScope,
     "poz"
   ),
-  "extract/ydna-vcf": recipe(
+  "call/y": recipe(
     "next.data.run.extract-ydna-vcf.action",
     "next.data.run.extract-ydna-vcf.output",
     "next.data.run.extract-ydna-vcf.lesson",
@@ -864,7 +864,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "min_reads",
     "min_fraction"
   ),
-  "vcf/gnomad": recipe(
+  "annotate/gnomad": recipe(
     "next.data.run.vcf-gnomad.action",
     "next.data.run.vcf-gnomad.output",
     scoreCaveat,
@@ -872,21 +872,21 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "max_af",
     "sample"
   ),
-  "vcf/revel": recipe(
+  "annotate/revel": recipe(
     "next.data.run.vcf-revel.action",
     "next.data.run.vcf-revel.output",
     scoreCaveat,
     "revel_file",
     "min_score"
   ),
-  "vcf/alphamissense": recipe(
+  "annotate/alphamissense": recipe(
     "next.data.run.vcf-alphamissense.action",
     "next.data.run.vcf-alphamissense.output",
     scoreCaveat,
     "am_file",
     "min_score"
   ),
-  "vcf/cadd": recipe(
+  "annotate/cadd": recipe(
     "next.data.run.vcf-cadd.action",
     "next.data.run.vcf-cadd.output",
     scoreCaveat,
@@ -894,20 +894,20 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "cadd_indel_file",
     "min_score"
   ),
-  "vcf/spliceai": recipe(
+  "annotate/spliceai": recipe(
     "next.data.run.vcf-spliceai.action",
     "next.data.run.vcf-spliceai.output",
     scoreCaveat,
     "spliceai_file"
   ),
-  "vcf/gerp": recipe(
+  "annotate/gerp": recipe(
     "next.data.run.vcf-gerp.action",
     "next.data.run.vcf-gerp.output",
     scoreCaveat,
     "gerp_file",
     "min_score"
   ),
-  "vcf/phylop": recipe(
+  "annotate/phylop": recipe(
     "next.data.run.vcf-phylop.action",
     "next.data.run.vcf-phylop.output",
     scoreCaveat,

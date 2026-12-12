@@ -13,9 +13,9 @@ from wgsextract_cli.api._specs.microarray import (
     MicroarrayParams,
 )
 from wgsextract_cli.api.vcf_specs.annotations import (
-    VcfChainAnnotateParams,
-    VcfGtexParams,
-    VcfRegulatoryParams,
+    AnnotateChainParams,
+    AnnotateGtexParams,
+    AnnotateRegulatoryParams,
 )
 from wgsextract_cli.core import haplogrep_trees, online_only, read_scope
 from wgsextract_cli.core.builds import build_from_path, canonical_build
@@ -432,7 +432,7 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
         None,
     )
     if single is None and not isinstance(
-        params, (VcfRegulatoryParams, VcfGtexParams, VcfChainAnnotateParams)
+        params, (AnnotateRegulatoryParams, AnnotateGtexParams, AnnotateChainParams)
     ):
         return []
     filled_params = with_config_defaults(params)
@@ -447,15 +447,15 @@ def _annotation_missing(params: Params, build: str | None) -> list[Asset]:
         except ReferenceProbeLimit:
             pass  # This is only a hint for choosing annotation download assets.
         effective_build = effective_build or build_from_path(roots.fasta)
-    if isinstance(filled_params, VcfRegulatoryParams):
+    if isinstance(filled_params, AnnotateRegulatoryParams):
         asset = _track_missing("regulatory", root, resource_roots, effective_build)
         return [asset] if asset else []
-    if isinstance(filled_params, VcfGtexParams):
+    if isinstance(filled_params, AnnotateGtexParams):
         asset = _track_missing(
             "gtex", root, resource_roots, effective_build, pairs=filled_params.pairs
         )
         return [asset] if asset else []
-    if isinstance(filled_params, VcfChainAnnotateParams):
+    if isinstance(filled_params, AnnotateChainParams):
         found: list[Asset] = []
         for track in dict.fromkeys(
             raw.strip().lower()
@@ -698,9 +698,7 @@ def analysis_data_diagnostics(
         values.get("network") == "full"
         or (values.get("network") == "low" and values.get("allow_large_download"))
     )
-    skip_missing = name == "vcf/chain-annotate" and bool(
-        values.get("continue_on_error")
-    )
+    skip_missing = name == "annotate/chain" and bool(values.get("continue_on_error"))
     for assets in groups.values():
         target = assets[0].download_target()
         names = ", ".join(asset.describe() for asset in assets)
@@ -711,8 +709,10 @@ def analysis_data_diagnostics(
             hint = (
                 f"Install {target['label']} first with 'wgsextract ref {target['id']}'."
             )
-            if name == "vcf/chain-annotate":
-                from wgsextract_cli.commands.vcf.chain import MANDATORY_CHAIN_TRACKS
+            if name == "annotate/chain":
+                from wgsextract_cli.commands.annotate.chain import (
+                    MANDATORY_CHAIN_TRACKS,
+                )
 
                 optional_track = target["id"] not in MANDATORY_CHAIN_TRACKS
                 severity = "warning" if (optional_track or skip_missing) else "error"

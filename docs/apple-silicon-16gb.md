@@ -89,8 +89,8 @@ Two passes ran every command family:
 | `reads realign` of the CRAM | 247 s | 7.83 GiB |
 | `vcf snp`, whole genome, contigs in parallel (4 threads) | 211 s | 0.46 GiB |
 | `vcf snp`, whole genome, one stream (before) | 849 s | 0.52 GiB |
-| `vcf cnv` | 182 s | 4.46 GiB |
-| `vcf sv` | 47 s | 1.40 GiB |
+| `call cnv` | 182 s | 4.46 GiB |
+| `call sv` | 47 s | 1.40 GiB |
 | `health hla` | 161 s | 2.71 GiB |
 | `microarray` | 35 s | 1.05 GiB |
 
@@ -206,8 +206,8 @@ process list every 30 s
 | `lineage mt` | 3 s | 0.23 GiB |
 | `lineage y` | 11 s | 0.59 GiB |
 | `lineage y-str` (Y-37) | 1 s | 0.12 GiB |
-| `extract mito-fasta` | 5 s | 0.11 GiB |
-| `extract ydna-vcf` | 69 s | 0.11 GiB |
+| `consensus mt` | 5 s | 0.11 GiB |
+| `call y` | 69 s | 0.11 GiB |
 | `extract unmapped` | 70 s | 0.12 GiB |
 | `health hla` | 162 s | 3.60 GiB |
 | `health cyp2d6` | 25 s | 0.58 GiB |

@@ -51,7 +51,7 @@ def annotation_job(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize("approve", [False, True], ids=["no-consent", "exact-consent"])
-def test_vcf_annotate_discloses_inferred_table_and_index(
+def test_annotate_custom_discloses_inferred_table_and_index(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -69,7 +69,7 @@ def test_vcf_annotate_discloses_inferred_table_and_index(
         },
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/annotate?wait=30"
+        route = "/ops/annotate/custom?wait=30"
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         assert status == 409, refused
@@ -101,7 +101,7 @@ def test_vcf_annotate_discloses_inferred_table_and_index(
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize("sidecar", [False, True], ids=["table", "index"])
-def test_vcf_annotate_refuses_a_table_dependency_that_goes_online_only_after_admission(
+def test_annotate_custom_refuses_a_table_dependency_that_goes_online_only_after_admission(
     tmp_path: Path,
     annotation_job: tuple[Path, dict[str, str]],
     sidecar: bool,
@@ -111,7 +111,7 @@ def test_vcf_annotate_refuses_a_table_dependency_that_goes_online_only_after_adm
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[path])
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        status, done = client.request("POST", "/ops/vcf/annotate?wait=30", params)
+        status, done = client.request("POST", "/ops/annotate/custom?wait=30", params)
         assert status == 200 and done["status"] == "failed", done
         assert path.name in done["result"]["error"]["message"]
     read_worker_access(trace).assert_disclosed()
@@ -123,7 +123,7 @@ def test_vcf_annotate_refuses_a_table_dependency_that_goes_online_only_after_adm
     [(False, False), (True, False), (True, True)],
     ids=["within-budget", "over-budget", "over-budget-local-table"],
 )
-def test_vcf_annotate_discloses_and_reads_tables_in_large_library_folders(
+def test_annotate_custom_discloses_and_reads_tables_in_large_library_folders(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -151,7 +151,7 @@ def test_vcf_annotate_discloses_and_reads_tables_in_large_library_folders(
         },
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/annotate?wait=30"
+        route = "/ops/annotate/custom?wait=30"
         status, response = client.request("POST", route, params)
         assert status == 409, response
         assert response["error"]["code"] == "file_online_only"
@@ -173,7 +173,7 @@ def test_vcf_annotate_discloses_and_reads_tables_in_large_library_folders(
 @pytest.mark.parametrize(
     "online_only_folder", [False, True], ids=["unlistable", "online-only"]
 )
-def test_vcf_annotate_reports_folders_that_cannot_be_listed(
+def test_annotate_custom_reports_folders_that_cannot_be_listed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -199,7 +199,7 @@ def test_vcf_annotate_reports_folders_that_cannot_be_listed(
     worker_online_only = [hidden] if online_only_folder else []
     worker = recorded_worker(trace, online_only=worker_online_only)
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/annotate?wait=30"
+        route = "/ops/annotate/custom?wait=30"
         status, refused = client.request("POST", route, params)
         assert status == 409, refused
         assert refused["error"]["code"] == "reference_unconfirmed"
@@ -224,7 +224,7 @@ def test_vcf_annotate_reports_folders_that_cannot_be_listed(
 @needs_tools("bcftools", "bgzip", "tabix")
 @pytest.mark.parametrize("short_name", [False, True], ids=["appended-csi", "short-csi"])
 @pytest.mark.parametrize("location", ["library", "explicit", "configured"])
-def test_vcf_sv_freq_discloses_gnomad_sv_index(
+def test_annotate_gnomad_sv_discloses_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_name: bool, location: str
 ) -> None:
     library = tmp_path / "library"
@@ -279,7 +279,7 @@ def test_vcf_sv_freq_discloses_gnomad_sv_index(
         {_cloud_stat_key(index.stat()): (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG)},
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/sv-freq?wait=30"
+        route = "/ops/annotate/gnomad-sv?wait=30"
         with record_consent_access() as access:
             status, refused = client.request("POST", route, params)
         assert status == 409, refused
@@ -298,7 +298,7 @@ def test_vcf_sv_freq_discloses_gnomad_sv_index(
 
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
-@pytest.mark.parametrize("op", ["vcf/revel", "vcf/chain-annotate"])
+@pytest.mark.parametrize("op", ["annotate/revel", "annotate/chain"])
 def test_annotation_workers_refuse_new_online_only_library_tracks(
     tmp_path: Path, annotation_job: tuple[Path, dict[str, str]], op: str
 ) -> None:
@@ -307,7 +307,7 @@ def test_annotation_workers_refuse_new_online_only_library_tracks(
     table.rename(revel)
     trace = tmp_path / "consent-access.json"
     worker = recorded_worker(trace, online_only=[revel])
-    if op == "vcf/chain-annotate":
+    if op == "annotate/chain":
         params["annotations"] = "revel"
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
         status, done = client.request("POST", f"/ops/{op}?wait=30", params)
@@ -317,7 +317,7 @@ def test_annotation_workers_refuse_new_online_only_library_tracks(
 
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
-def test_vcf_annotate_discloses_the_table_selected_from_records(
+def test_annotate_custom_discloses_the_table_selected_from_records(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -346,7 +346,7 @@ def test_vcf_annotate_discloses_the_table_selected_from_records(
         },
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/annotate?wait=30"
+        route = "/ops/annotate/custom?wait=30"
         status, refused = client.request("POST", route, params)
         assert status == 409, refused
         assert not trace.exists()
@@ -369,7 +369,7 @@ def test_vcf_annotate_discloses_the_table_selected_from_records(
 
 
 @needs_tools("samtools", "bcftools", "bgzip", "tabix")
-def test_2552_vcf_chain_annotate_rejects_parent_path_before_disclosure(
+def test_2552_annotate_chain_rejects_parent_path_before_disclosure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     annotation_job: tuple[Path, dict[str, str]],
@@ -389,7 +389,7 @@ def test_2552_vcf_chain_annotate_rejects_parent_path_before_disclosure(
         },
     )
     with _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client:
-        route = "/ops/vcf/chain-annotate?wait=30"
+        route = "/ops/annotate/chain?wait=30"
         status, refused = client.request("POST", route, params)
         assert status == 409, refused
         review = refused["online_only"]

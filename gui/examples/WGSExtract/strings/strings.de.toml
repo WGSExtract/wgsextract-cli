@@ -131,7 +131,7 @@
 "controls.microarray.microarray-inputs.bam_path.label" = "BAM/CRAM-Eingabe"  # i18n-source-hash:d5294c18
 "controls.microarray.microarray-inputs.bam_path.tooltip" = "Eingabe-BAM- oder CRAM-Datei."  # i18n-source-hash:1165be08
 "controls.microarray.microarray-inputs.out_dir.label" = "Ausgabeverzeichnis"  # i18n-source-hash:772dbe47
-"controls.microarray.microarray-inputs.out_dir.tooltip" = "Verzeichnis, in das die erzeugten Mikroarray-Kit-Dateien geschrieben werden."  # i18n-source-hash:b6d2a02d
+"controls.microarray.microarray-inputs.out_dir.tooltip" = "Verzeichnis, in das die erzeugten Mikroarray-Dateien geschrieben werden."  # i18n-source-hash:495b8f2b
 "sections.microarray.microarray-formats.title" = "Mikroarray-Zielformate erzeugen"  # i18n-source-hash:90fd5cda
 "controls.microarray.microarray-formats.microarray_formats.label" = "Formate"  # i18n-source-hash:2804d9f1
 "options.microarray.microarray-formats.microarray_formats.mthfr-genetics-uk.title" = "MTHFR Genetics UK"  # i18n-ignore i18n-source-hash:ab8f87db
@@ -605,7 +605,7 @@
 "rows.library.genome-management.reference_genomes.hs38DH.source" = "GATK"  # i18n-ignore i18n-source-hash:a074603e
 "rows.library.genome-management.reference_genomes.GRCh38.build" = "GRCh38"  # i18n-ignore i18n-source-hash:a38f4f7f
 "rows.library.genome-management.reference_genomes.GRCh38.source" = "Genome Reference Consortium"  # i18n-ignore i18n-source-hash:7601c1c0
-"rows.library.genome-management.reference_genomes.GRCh37.build" = "GRCh37 / GRCh37"  # i18n-ignore i18n-source-hash:47ae3606
+"rows.library.genome-management.reference_genomes.GRCh37.build" = "GRCh37"  # i18n-ignore i18n-source-hash:7c8c5b46
 "rows.library.genome-management.reference_genomes.GRCh37.source" = "Genome Reference Consortium"  # i18n-ignore i18n-source-hash:7601c1c0
 "rows.library.genome-management.reference_genomes.T2T-CHM13.build" = "CHM13 v2"  # i18n-ignore i18n-source-hash:19f08799
 "rows.library.genome-management.reference_genomes.T2T-CHM13.source" = "Telomere-to-Telomere"  # i18n-ignore i18n-source-hash:cafdd528
@@ -1074,8 +1074,8 @@
 "options.cli.value.Female.title" = "Female"  # i18n-ignore i18n-source-hash:b7c17e97
 "controls.cli.sample_platform.label" = "Vorgegebene Plattform"  # i18n-source-hash:890866a1
 "controls.cli.sample_platform.tooltip" = "Wird statt der erkannten Plattform genutzt."  # i18n-source-hash:9149c94b
-"options.cli.value.illumina.title" = "illumina"  # i18n-ignore i18n-source-hash:c728bc93
-"options.cli.value.ont.title" = "ont"  # i18n-ignore i18n-source-hash:5b78082a
+"options.cli.value.illumina.title" = "Illumina"  # i18n-ignore i18n-source-hash:d6775835
+"options.cli.value.ont.title" = "ONT"  # i18n-ignore i18n-source-hash:3d76f259
 "options.cli.value.pacbio.title" = "pacbio"  # i18n-ignore i18n-source-hash:fdbf1042
 "options.cli.value.ultima.title" = "ultima"  # i18n-ignore i18n-source-hash:47584bad
 "options.cli.value.dnbseq.title" = "dnbseq"  # i18n-ignore i18n-source-hash:cfef19cd
@@ -1512,8 +1512,8 @@
 "controls.cli.raw_liftover_target.label" = "Ziel-Build"  # i18n-source-hash:1599a3fe
 "controls.cli.raw_liftover_target.tooltip" = "Der Referenz-Build, auf den die Datei geschrieben wird. Ein Build ist ausgegraut, wenn die Datei schon darauf liegt oder keine liftOver-Chain der Referenzbibliothek ihn erreicht."  # i18n-source-hash:5e6bd028
 "options.cli.raw_liftover_target.NCBI36.title" = "Build 36 (NCBI36 / hg18)"  # i18n-ignore
-"options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37 / hg19)"  # i18n-ignore
-"options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38 / hg38)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh37.title" = "Build 37 (GRCh37)"  # i18n-ignore
+"options.cli.raw_liftover_target.GRCh38.title" = "Build 38 (GRCh38)"  # i18n-ignore
 "options.cli.raw_liftover_target.CHM13v2.title" = "T2T CHM13 v2.0"  # i18n-ignore
 "options.cli.raw_liftover_target.disabled.tooltip" = "Für diese Datei nicht verfügbar: Sie liegt schon auf diesem Build, oder die nötige liftOver-Chain fehlt in der Referenzbibliothek. Aktivieren Sie den Download, um eine fehlende Chain zu laden."  # i18n-source-hash:28a259e9
 "controls.cli.raw_liftover_download.tooltip" = "Erlaubt der Umwandlung, eine fehlende öffentliche liftOver-Chain (UCSC oder T2T-Konsortium) herunterzuladen. Geladen wird nur die Chain-Datei; Ihre Genotypen verlassen diesen Computer nie."  # i18n-source-hash:ec10624d

@@ -23,6 +23,7 @@ import {
   conversionControls,
   microarrayControls,
   remainingOptionFields,
+  genomeExportControls,
 } from "../src/guided/guided-options.ts";
 
 const LOCALES: readonly Locale[] = ["en", "de", "fr", "pt-BR"];
@@ -66,9 +67,9 @@ test("#2301: nothing is command-line only; every API operation has a task or its
   assert.ok(entrySlugs.has("call-variants"), "the bcftools callers run from Find variants");
 });
 
-test("#2301: the full forms for the graduated guided tasks keep every task field", () => {
+test("#2301: the full forms for DNA tests, Convert, Ancestry and HIrisPlex-S keep every task field", () => {
   const api = apiSchema();
-  const guidedTasks = tasks.filter(({ page }) => page !== "tools");
+  const guidedTasks = tasks.filter(({ page }) => page !== "tools" && page !== "yfull" && page !== "dfasta");
   const forms = new Map(
     guidedTasks.flatMap(({ parts }) => parts.flatMap((part) => partOps(part).map((op) => [op, part.tool] as const)))
   );
@@ -101,6 +102,7 @@ test("#2301: inline guided options cover the schema without duplicating a curate
   assert.ok(ancestry);
   const cases = [
     { op: "microarray", curated: microarrayControls },
+    ...["extract/y-mt-extract", "consensus/dfasta"].map((op) => ({ op, curated: genomeExportControls(op) })),
     ...conversions.map(({ op }) => ({ op, curated: conversionControls(op) })),
     ...ancestry.parts.flatMap((part) => partOps(part).map((op) => ({ op, curated: ancestryControls(op, false) }))),
     { op: "ancestry/admixture", curated: ancestryControls("ancestry/admixture", true) },
@@ -188,9 +190,9 @@ test("#2301: expert actions and capabilities that were CLI-only have tasks", () 
   const advanced = new Map([
     ["reads/unsort", "indexes"],
     ["reads/unindex", "indexes"],
-    ["vcf/bgzf", "indexes"],
-    ["vcf/annotate", "copy-annotations"],
-    ["vcf/chain-annotate", "annotation-chain"],
+    ["vcf/compress", "indexes"],
+    ["annotate/custom", "copy-annotations"],
+    ["annotate/chain", "annotation-chain"],
     ["health/panel/audit", "panel-audit"],
     ["qc/multiqc-metrics", "multiqc-metrics"],
   ]);
@@ -241,6 +243,9 @@ test("#2301: the registry is consistent: unique ids, known groups, known tools a
     "dna-test": "microarray",
     ancestry: "haplogroups",
     convert: "convert",
+    dfasta: "dfasta",
+    yfull: "yfull",
+    "hirisplex-s": "hirisplex-s",
   });
   assert.deepEqual(
     tasks.filter(({ multiPerson }) => multiPerson).map(({ id }) => id),
@@ -301,7 +306,7 @@ test("#2301: task routes carry the person, file and wrapped tool", (t) => {
     new RegExp(`^/next/task/haplogroups/${p}/[0-9a-z]{6}\\?tool=mt-haplogroup$`)
   );
   assert.equal(toolTaskHref("sort-index", { op: "reads/index" }), "/next/task/check?tool=sort-index&op=reads%2Findex");
-  assert.equal(toolTaskHref("sort-index", { op: "vcf/bgzf" }), "/next/task/indexes?op=vcf%2Fbgzf");
+  assert.equal(toolTaskHref("sort-index", { op: "vcf/compress" }), "/next/task/indexes?op=vcf%2Fcompress");
   assert.equal(
     toolTaskHref("convert-format", { op: "bam/to-cram" }),
     "/next/task/convert?tool=convert-format&op=bam%2Fto-cram"
@@ -333,7 +338,7 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   );
   assert.deepEqual(
     topTasks([fastq], { health: true }).map(({ id }) => id),
-    ["check", "align"]
+    ["convert", "check", "align"]
   );
   const cram = file({ id: "cram", tag: "CRAM" });
   const person = { id: "p", name: "Pat", files: [bam, cram, vcf, fastq] } as Person;
@@ -350,6 +355,16 @@ test("#2301: the person page's short list is the top tasks that fit, with health
   assert.equal(fileOf(personTaskHref(align, person, [bam, fastq])), undefined);
   assert.equal(fileOf(personTaskHref(annotate, person, [bam, vcf])), fileOf(personTaskHref(annotate, person, [vcf])));
   assert.ok(fileOf(personTaskHref(annotate, person, [bam, vcf])));
+});
+
+test("#2568: the HIrisPlex-S person task keeps its preferred alignment", () => {
+  const hirisplex = taskById("hirisplex-s");
+  assert.ok(hirisplex);
+  const bam = file({ id: "bam", tag: "BAM" });
+  const cram = file({ id: "cram", tag: "CRAM" });
+  const vcf = file({ id: "vcf", tag: "VCF" });
+  const person = { id: "p", name: "Pat", files: [bam, cram, vcf] } as Person;
+  assert.equal(personTaskHref(hirisplex, person, person.files, bam), taskHref(hirisplex.id, { person, file: bam }));
 });
 
 test("#2301: dFASTA preselects the only usable file and leaves two usable choices open", () => {

@@ -6,7 +6,7 @@
   import type { JobInvocation, JobsApi } from "./api.ts";
   import JobCommand from "./JobCommand.svelte";
   import { jobsText as text } from "./text.ts";
-  const { remote } = desktopLocation();
+  const { installed, remote } = desktopLocation();
 
   let {
     id,
@@ -117,7 +117,7 @@
       {#if shown?.text.trim()}
         <button type="button" class="job-button" onclick={copy}>{text.copyLog}</button>
       {/if}
-      {#if desktopWebview() && latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
+      {#if (installed || desktopWebview()) && latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
         <ArtifactActions
           name={`${id}.log`}
           target={`logs/${id}`}

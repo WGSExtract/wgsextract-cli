@@ -1,19 +1,19 @@
 """One flat row per variant allele, from a VCF and whatever annotations it carries.
 
-`vcf table` turns a VCF into a table an agent, a spreadsheet or SQL can query
+`vcf export` turns a VCF into a table an agent, a spreadsheet or SQL can query
 without VCF knowledge: one row per ALT allele, fixed typed columns, no nested
 values. The annotations come from the INFO fields our own commands write:
 
-- VEP's ``CSQ`` (`vep run`) or SnpEff's ``ANN``: gene, consequence, impact
+- VEP's ``CSQ`` (`annotate vep`) or SnpEff's ``ANN``: gene, consequence, impact
   and HGVS of one transcript per allele (see ``pick_csq``), rsIDs, ClinVar
   and gnomAD values when the VCF lacks the dedicated fields below, and VEP's
   1000 Genomes ``AF`` and ``MAX_AF``. Each frequency column names its source:
   a vep-rs cache built by `vep download` has 1000 Genomes frequencies but no
   gnomAD ones, and 1000 Genomes values never fill ``gnomad_af``.
-- ``CLNSIG``/``CLNDN`` (`vcf clinvar`), ``GNOMAD_AF`` (`vcf gnomad`),
-  ``PHARMGKB`` (`vcf pharmgkb`) and ``WGSE_CONF``/``WGSE_CONF_REASONS`` (depth-aware
-  confidence labels, `vcf clinvar`/`vcf gnomad`/`health pgx`).
-- ``SV_AF``/``SV_FREQ`` (`vcf sv-freq`): structural variants' population
+- ``CLNSIG``/``CLNDN`` (`annotate clinvar`), ``GNOMAD_AF`` (`annotate gnomad`),
+  ``PHARMGKB`` (`annotate pharmgkb`) and ``WGSE_CONF``/``WGSE_CONF_REASONS`` (depth-aware
+  confidence labels, `annotate clinvar`/`annotate gnomad`/`health pgx`).
+- ``SV_AF``/``SV_FREQ`` (`annotate gnomad-sv`): structural variants' population
   frequency and class (common, low, rare or novel).
 - ``ACMG_CLASS``/``ACMG_CRITERIA``/``ACMG_TRANSCRIPT`` (`health acmg`): fastVEP's
   automated ACMG/AMP class, research only (core/acmg.py).
@@ -97,7 +97,7 @@ PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
         "gnomad_af",
         REAL,
         "gnomAD allele frequency of this ALT (0-1). Empty when gnomAD lacks the "
-        "ALT or when the VCF has no gnomAD annotation (`vcf gnomad`).",
+        "ALT or when the VCF has no gnomAD annotation (`annotate gnomad`).",
     ),
     Column("genotype", TEXT, "The sample's GT, as in the VCF (e.g. 0/1, 1|1)."),
     Column(
@@ -143,18 +143,18 @@ PANEL_AUDIT_COLUMNS: tuple[Column, ...] = (
     Column(
         "sv_af",
         REAL,
-        "Population allele frequency of the matching gnomAD SV (SV_AF, `vcf sv-freq`).",
+        "Population allele frequency of the matching gnomAD SV (SV_AF, `annotate gnomad-sv`).",
     ),
     Column(
         "sv_freq",
         TEXT,
-        "SV frequency class: common, low, rare or novel (SV_FREQ, `vcf sv-freq`).",
+        "SV frequency class: common, low, rare or novel (SV_FREQ, `annotate gnomad-sv`).",
     ),
     Column(
         "imputed",
         INTEGER,
         "1 when the genotype was imputed from a reference panel (INFO/IMP, "
-        "`vcf impute`), not read from the sample; else 0.",
+        "`call impute`), not read from the sample; else 0.",
     ),
     Column(
         "genotype_probability",
@@ -449,7 +449,7 @@ def _rsids(
 
 
 def _pharmgkb(raw: str | None) -> tuple[str | None, str | None, str | None]:
-    """(gene, best level, drugs) from `vcf pharmgkb`'s rsID|gene|level|category|drugs."""
+    """(gene, best level, drugs) from `annotate pharmgkb`'s rsID|gene|level|category|drugs."""
     if not raw:
         return None, None, None
     genes: list[str] = []

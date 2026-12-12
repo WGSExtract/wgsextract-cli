@@ -26,7 +26,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   if (facts?.variant_problem) return { kind: "decision", reason: facts.variant_problem };
   if (facts?.index_blocker) return { kind: "decision", reason: facts.index_blocker };
   const hint = facts?.repairs?.find(
-    ({ op, path }) => path === file.location && (op === recipe?.op || op === "vcf/bgzf" || op === "vcf/sort")
+    ({ op, path }) => path === file.location && (op === recipe?.op || op === "vcf/compress" || op === "vcf/sort")
   );
   if (facts?.quick_sort && file.location) {
     return {
@@ -39,8 +39,8 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   if (facts?.quick_compress && file.location) {
     return {
       kind: "eligible",
-      op: "vcf/bgzf",
-      params: hint?.op === "vcf/bgzf" ? hint.params : { input: file.location, new_copy: true },
+      op: "vcf/compress",
+      params: hint?.op === "vcf/compress" ? hint.params : { input: file.location, new_copy: true },
       creates: message("next.library.repair.bgzf", { name: file.name.replace(/\.vcf\.(?:gz|bgz)$/i, "_bgzf.vcf") }),
     };
   }
@@ -96,7 +96,7 @@ export function repairPlan(
   ];
   const makesCopy = items.some(
     ({ eligibility }) =>
-      eligibility.kind === "eligible" && (eligibility.op === "vcf/bgzf" || eligibility.op === "vcf/sort")
+      eligibility.kind === "eligible" && (eligibility.op === "vcf/compress" || eligibility.op === "vcf/sort")
   );
   return {
     title: makesCopy ? message("next.library.repair.fix") : message("next.library.repair.index"),

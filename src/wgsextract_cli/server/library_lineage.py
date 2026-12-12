@@ -23,7 +23,7 @@ from wgsextract_cli.core.result_files import fingerprint
 from .job_record import Job
 from .library import file_stamp
 from .library_browse import canonical_library_scope
-from .operations import PathGuard, operations
+from .operations import PathGuard, get_operation
 from .transport import LibraryFile
 
 if sys.platform == "win32":
@@ -252,7 +252,7 @@ def _single_sample(
 
 def selects_sample(job: Job) -> bool:
     if job.params.get("sample"):
-        op = operations().get(job.op)
+        op = get_operation(job.op)
         if op is None or not any(
             field.name == "sample" and field.spec.sample_role == "output_label"
             for field in op.fields()
@@ -348,7 +348,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 complete and all(source.path != output.path for source in sources),
                 person_safe,
                 tuple(alignments) if person_safe else (),
-                job.op == "vcf/bgzf"
+                job.op == "vcf/compress"
                 and job.params.get("new_copy") is True
                 and isinstance(artifact, dict)
                 and record.get("role") == "bgzf_vcf",

@@ -17,8 +17,8 @@ _MT = "wgsextract lineage mt {source}"
 _CHECK_BAM = "wgsextract info --input {bam}"
 _REPORT = "wgsextract report {source}"
 _ANNOTATE = (
-    "wgsextract vcf clinvar --vcf-input {vcf}",
-    "wgsextract vep run --input {vcf}",
+    "wgsextract annotate clinvar --vcf-input {vcf}",
+    "wgsextract annotate vep --input {vcf}",
 )
 
 NEXT_STEPS: dict[str, tuple[str, ...]] = {
@@ -32,9 +32,9 @@ NEXT_STEPS: dict[str, tuple[str, ...]] = {
     "reads align": (_CHECK_BAM,),
     "reads realign": (_CHECK_BAM,),
     "vcf snp": _ANNOTATE,
-    "vcf call": _ANNOTATE,
+    "call all": _ANNOTATE,
     "vcf indel": _ANNOTATE,
-    "vcf prepare": _ANNOTATE,
-    "vcf clinvar": (_REPORT,),
+    "vcf repair": _ANNOTATE,
+    "annotate clinvar": (_REPORT,),
     "health pgx": (_REPORT,),
 }

@@ -200,7 +200,7 @@ test("output-only commands return kind=already-run when fresh, and kind=none whe
   assert.equal((await findExistingOutput(baseManifest, indexAction, ctx, root, new ResultPaths())).kind, "none");
 
   // actionWithForce appends --force for force commands and --restart for step workflows.
-  const vepAction = { id: "vep-run", title: "VEP", command: { executable: "tool", arguments: ["vep", "run", "--input", "{{bam_path}}"] } };
+  const vepAction = { id: "vep-run", title: "VEP", command: { executable: "tool", arguments: ["annotate", "vep", "--input", "{{bam_path}}"] } };
   const forcedVep = await actionWithForce(vepAction, ctx, root);
   assert.deepEqual(forcedVep.command.optionalArguments, [["--force"]]);
   const realignAction = {

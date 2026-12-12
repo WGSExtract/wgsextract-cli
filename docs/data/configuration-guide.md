@@ -223,7 +223,7 @@ partial files. See [hardware-specific index requirements](../hardware.md#cpu-ali
 for native versions that do not need `.0123`.
 
 `reads align` always validates and publishes atomically, even with `--no-atomic-output`,
-so validation failure preserves previous alignments. `vcf to-fasta` also stages
+so validation failure preserves previous alignments. `consensus apply` also stages
 its FASTA, indexes, and requested chain beside their destinations; if generation
 or indexing fails, the previous files are unchanged. A hidden lock file stays
 in the output directory so concurrent retries cannot mix results.

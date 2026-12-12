@@ -6,7 +6,7 @@
   import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import {
-    acceptsAlignment,
+    acceptsConversionSource,
     acceptsFastq,
     alignmentKind,
     conversionChoices,
@@ -70,7 +70,9 @@
   const fieldId = $props.id();
   const sourceFiles = $derived(
     (person?.files ?? [])
-      .filter((file) => file.status === "ready" && file.path && validPath(file.path) && acceptsAlignment(file.path))
+      .filter(
+        (file) => file.status === "ready" && file.path && validPath(file.path) && acceptsConversionSource(file.path)
+      )
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b))))
   );
   const sourcePerson = $derived(person && { ...person, files: sourceFiles });
@@ -79,7 +81,6 @@
   const input = $derived(person ? (assignedFile?.path ?? "") : source);
   const kind = $derived(alignmentKind(input));
   const fastq = $derived(acceptsFastq(input));
-  const accepts = (path: string) => acceptsAlignment(path) || acceptsFastq(path);
 
   let selected = $state<Conversion>();
   const choices = $derived(conversionChoices(input));
@@ -225,7 +226,7 @@
     unavailable={person && !sourceFiles.length ? message("next.ui.guided.convert.there-s-no-ready-bam-or") : undefined}
     person={sourcePerson}
     bind:input={() => input, chooseSource}
-    {accepts}
+    accepts={acceptsConversionSource}
     label={message("next.ui.guided.convert.from")}
     hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
     manualHref={taskHref("convert")}

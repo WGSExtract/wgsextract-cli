@@ -116,7 +116,7 @@ class MethylationRegionsParams(Params):
     phase_blocks: Path | None = param(
         None,
         path="file",
-        help="Matching phased.blocks.tsv from vcf phase; require region containment in one block.",
+        help="Matching phased.blocks.tsv from call phase; require region containment in one block.",
     )
     threads: int | None = threads_param()
     hydroxymethyl: bool = param(

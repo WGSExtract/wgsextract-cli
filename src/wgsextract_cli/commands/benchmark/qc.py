@@ -105,8 +105,8 @@ def _run_heavy_coverage_extract_and_qc_steps(
             name="Mitochondrial FASTA consensus",
             slug="14a-mito-fasta",
             command_args=[
-                "extract",
-                "mito-fasta",
+                "consensus",
+                "mt",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -127,8 +127,8 @@ def _run_heavy_coverage_extract_and_qc_steps(
             name="Mitochondrial VCF extraction",
             slug="14b-mito-vcf",
             command_args=[
-                "extract",
-                "mito-vcf",
+                "call",
+                "mt",
                 "--input",
                 str(analysis_bam),
                 "--ref",
@@ -152,8 +152,8 @@ def _run_heavy_coverage_extract_and_qc_steps(
             name="Y-DNA VCF extraction",
             slug="14c-ydna-vcf",
             command_args=[
-                "extract",
-                "ydna-vcf",
+                "call",
+                "y",
                 "--input",
                 str(analysis_bam),
                 "--ref",

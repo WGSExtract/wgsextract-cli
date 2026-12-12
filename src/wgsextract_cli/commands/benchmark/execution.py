@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import IO, Any, TextIO
 
 from wgsextract_cli.api._runtime import Cancelled, checkpoint
+from wgsextract_cli.core import online_only
 from wgsextract_cli.core.benchmark_models import (
     BenchmarkJob,
     BenchmarkResult,
@@ -30,6 +31,7 @@ def _cli_command(job: BenchmarkJob, command_args: list[str]) -> list[str]:
         "--parent-pid",
         str(os.getpid()),
         *config_args(keep_awake=job.keep_awake),
+        *online_only.child_args(),
     ]
     if job.debug:
         command.append("--debug")

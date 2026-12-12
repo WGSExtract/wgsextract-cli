@@ -39,8 +39,10 @@ JOURNEY = [
     "lineage",
     "extract",
     "reads",
+    "call",
+    "consensus",
+    "annotate",
     "vcf",
-    "vep",
     "report",
 ]
 
@@ -208,12 +210,13 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["--help"],
         ["--version"],
         ["help", "--all", "--json"],
+        ["help", "--all", "--json", "--full"],
         ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
         ["ancestry", "admixture", "--help"],
         ["health", "pgs", "--help"],
-        ["vcf", "impute", "--help"],
+        ["call", "impute", "--help"],
     ],
 )
 def test_startup_regression_help_does_not_import_analysis_libraries(
@@ -230,6 +233,7 @@ import runpy
 import sys
 
 preloaded = set(sys.modules)
+import wgsextract_cli.main
 argv = {argv!r}
 with contextlib.redirect_stdout(io.StringIO()):
     if argv is None:
@@ -242,13 +246,14 @@ with contextlib.redirect_stdout(io.StringIO()):
         except SystemExit as error:
             assert error.code == 0, error.code
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
+command_metadata = {{
+    "_advanced_options", "_certification", "_command_needs", "_help_catalog",
+    "_help_topics", "_messages", "registry",
+}}
 implementations = {{
-    "wgsextract_cli.commands.ancestry.admixture",
     "wgsextract_cli.core.ancestry",
     "wgsextract_cli.core.ancestry_reference",
-    "wgsextract_cli.commands.health.pgs",
     "wgsextract_cli.core.pgs",
-    "wgsextract_cli.commands.vcf.imputation",
     "wgsextract_cli.server",
 }}
 if argv in (
@@ -279,9 +284,13 @@ if argv in (["--help"], ["--version"]):
     }})
 if argv == ["info", "--help"]:
     implementations.update({{"wgsextract_cli.api.vcf", "wgsextract_cli.api._public"}})
+if argv == ["help", "--all", "--json", "--full"]:
+    implementations.add("wgsextract_cli.api._public")
 print(json.dumps(sorted(
     name for name in sys.modules.keys() - preloaded
     if name.split(".")[0] in heavy or name in implementations
+    or (name.startswith("wgsextract_cli.commands.")
+        and name.split(".")[2] not in command_metadata)
 )))
 """
     if argv == ["help", "--all", "--json"]:
@@ -389,7 +398,7 @@ def test_help_for_a_command_shows_its_examples_and_outputs(capsys):
         (["linage"], "unknown command 'linage'. Did you mean 'lineage'?"),
         (["vcf", "snpp"], "unknown 'vcf' subcommand 'snpp'. Did you mean 'snp'?"),
         (["help", "vcf", "snpp"], "Did you mean 'snp'? See 'wgsextract help vcf'."),
-        (["vep", "run", "--assembly", "grch38"], "Did you mean 'GRCh38'?"),
+        (["annotate", "vep", "--assembly", "grch38"], "Did you mean 'GRCh38'?"),
         (
             ["info", "--inptu", "x.bam"],
             "unrecognized option '--inptu'. Did you mean '--input'?",
@@ -597,7 +606,7 @@ def test_a_deprecated_command_still_runs_warns_and_is_listed_apart(
 )
 def test_removed_duplicate_commands_are_usage_errors(argv, error, capsys):
     # #352: 'ref library-list' (use 'ref library --list') and bare 'vep' (use
-    # 'vep run') were removed; they fail like any unknown or incomplete command.
+    # 'annotate vep') were removed; they fail like any unknown or incomplete command.
     with pytest.raises(SystemExit) as exit_info:
         main(argv)
     assert exit_info.value.code == 2
@@ -830,7 +839,7 @@ def test_next_step_hints_only_on_a_terminal_and_not_for_json_or_quiet(monkeypatc
 
     tty = _Tty()
     hints.print_next_steps(args, result, tty)
-    assert "vcf clinvar --vcf-input /data/snps.vcf.gz" in tty.getvalue()
+    assert "annotate clinvar --vcf-input /data/snps.vcf.gz" in tty.getvalue()
     assert ANSI.search(tty.getvalue())
 
     for changes in ({"json": True}, {"quiet": True}):

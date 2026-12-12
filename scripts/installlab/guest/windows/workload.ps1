@@ -30,7 +30,7 @@ W "sample_sex" @("sample", "set", "--input", $BAM, "--sex", "Male")
 W "info" @("info", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "info"), "--detailed")
 W "info_cram" @("info", "--input", $CRAM, "--ref", $REF, "--outdir", (Join-Path $Out "info_cram"))
 W "mt_bam" @("extract", "mt-bam", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_bam"))
-W "mito_vcf" @("extract", "mito-vcf", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mito_vcf"))
+W "mito_vcf" @("call", "mt", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mito_vcf"))
 W "mt_haplo" @("lineage", "mt", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "mt_haplo"))
 W "y_haplo" @("lineage", "y", "--download", "--input", $BAM, "--ref", $REF, "--outdir", (Join-Path $Out "y_haplo"))
 # Evidence includes predictions, not the downloaded reference-table cache.

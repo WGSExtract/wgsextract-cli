@@ -1,4 +1,4 @@
-"""``vcf call``: several variant types in one run, optionally merged."""
+"""``call all``: several variant types in one run, optionally merged."""
 
 import gzip
 import json
@@ -11,17 +11,31 @@ from typing import Any
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
     snp_sample,
     write_fasta,
 )
-from tests.smoke_utils import run_cli
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index_text,
+    read_vcf_gt,
+    read_vcf_rows,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    run_cli_in_process as run_cli,
+)
 from wgsextract_cli.commands.vcf.merge import merge_vcfs
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 _HEADER = (
     "##fileformat=VCFv4.2\n"
@@ -33,13 +47,30 @@ _HEADER = (
 
 
 def _vcf(path: Path, sample: str, records: list[str], info: str = "") -> str:
-    path.write_text(
-        _HEADER.format(sample=sample, info=info) + "".join(records), encoding="utf-8"
-    )
-    return bgzip_index(path)
+    text = _HEADER.format(sample=sample, info=info) + "".join(records)
+    return fast_bgzip_index_text(Path(f"{path}.gz"), text)
 
 
 def _query(vcf: str, fmt: str) -> list[str]:
+    if fmt == "%CHROM\n":
+        return [row[0] for row in read_vcf_rows(vcf)]
+    if fmt == "%POS\t%ALT[\t%GT]\n":
+        return [
+            "\t".join(
+                [row[1], row[4], *(read_vcf_gt(row, i) for i in range(len(row) - 9))]
+            )
+            for row in read_vcf_rows(vcf)
+        ]
+    if fmt == "[%SAMPLE]\n":
+        with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+            samples: list[str] = []
+            count = 0
+            for line in stream:
+                if line.startswith("#CHROM\t"):
+                    samples = line.rstrip("\r\n").split("\t")[9:]
+                elif line and not line.startswith("#"):
+                    count += 1
+        return [sample for _ in range(count) for sample in samples]
     out = run_command(
         [get_tool_path("bcftools"), "query", "-f", fmt, vcf], capture_output=True
     )
@@ -86,7 +117,7 @@ def test_1865_merge_keeps_records_under_the_first_sample_even_with_spaces(
 
 def test_unknown_type_is_a_usage_error():
     rc, _stdout, stderr = run_cli(
-        ["vcf", "call", "--input", "x.bam", "--types", "snp,snv"]
+        ["call", "all", "--input", "x.bam", "--types", "snp,snv"]
     )
     assert rc == 2
     assert "not snv" in stderr
@@ -95,7 +126,7 @@ def test_unknown_type_is_a_usage_error():
 @pytest.mark.skipif(sys.platform != "win32", reason="Delly is refused on Windows")
 def test_windows_refuses_sv_as_a_usage_error():
     rc, _stdout, stderr = run_cli(
-        ["vcf", "call", "--input", "x.bam", "--types", "snp,sv"]
+        ["call", "all", "--input", "x.bam", "--types", "snp,sv"]
     )
     assert rc == 2
     assert "delly is not supported on Windows" in stderr
@@ -129,7 +160,7 @@ def _call(
     bam, fasta = sample
     rc, stdout, stderr = run_cli(
         [
-            "vcf", "call",
+            "call", "all",
             "--input", bam,
             "--ref", str(fasta),
             "--outdir", str(tmp_path),
@@ -149,8 +180,18 @@ def _vcfs(folder):
     return sorted(p.name for p in folder.glob("*.vcf.gz"))
 
 
+@pytest.fixture(scope="module")
+def _plain_records_cache() -> dict[tuple[str, ...], list[list[str]]]:
+    return {}
+
+
+def _read_vcf_records(path: Path) -> list[list[str]]:
+    with gzip.open(path, "rt", encoding="utf-8") as vcf:
+        return [line.split("\t") for line in vcf if not line.startswith("#")]
+
+
 @needs_htslib
-def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample):
+def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample, _plain_records_cache):
     roles, document = _call(tmp_path, small_sample, "--merge")
     assert roles == ["merged_variants"]
     assert _vcfs(tmp_path) == ["variants.vcf.gz"]
@@ -160,10 +201,13 @@ def test_merge_leaves_only_the_merged_vcf(tmp_path, small_sample):
         "chr1",
         "chr2",
     }
+    _plain_records_cache[("--merge",)] = _read_vcf_records(tmp_path / "variants.vcf.gz")
 
 
 @needs_htslib
-def test_gvcf_replaces_the_snp_and_indel_vcfs(tmp_path, small_sample):
+def test_gvcf_replaces_the_snp_and_indel_vcfs(
+    tmp_path, small_sample, _plain_records_cache
+):
     roles, _document = _call(tmp_path, small_sample, "--reference-evidence", "gvcf")
     assert roles == ["reference_evidence", "reference_evidence_index"]
     assert _vcfs(tmp_path) == ["bcftools.g.vcf.gz"]
@@ -171,6 +215,9 @@ def test_gvcf_replaces_the_snp_and_indel_vcfs(tmp_path, small_sample):
         "chr1",
         "chr2",
     }
+    _plain_records_cache[("--reference-evidence", "gvcf")] = _read_vcf_records(
+        tmp_path / "bcftools.g.vcf.gz"
+    )
 
 
 def _male_cram(tmp_path: Path, name: str | None) -> Namespace:
@@ -234,7 +281,7 @@ def test_1865_gvcf_keeps_custom_ploidy_intervals_for_spaced_sample(
     ],
 )
 def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
-    tmp_path, small_sample, flags, filename
+    tmp_path, small_sample, _plain_records_cache, flags, filename
 ):
     bam, fasta = small_sample
     sequences = {
@@ -244,20 +291,19 @@ def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
     }
     masked = write_fasta(tmp_path / "masked.fa", sequences)
 
-    _call(tmp_path / "plain", small_sample, *flags)
+    key = tuple(flags)
+    if key not in _plain_records_cache:
+        _call(tmp_path / "plain", small_sample, *flags)
+        _plain_records_cache[key] = _read_vcf_records(tmp_path / "plain" / filename)
     _call(tmp_path / "masked", (bam, masked), *flags)
 
-    def records(folder):
-        with gzip.open(tmp_path / folder / filename, "rt", encoding="utf-8") as vcf:
-            return [line.split("\t") for line in vcf if not line.startswith("#")]
-
-    original = records("plain")
+    original = _plain_records_cache[key]
     assert any(
         len(alt) == len(fields[3]) + 3 and not alt.startswith("<")
         for fields in original
         for alt in fields[4].split(",")
     )
-    assert records("masked") == original
+    assert _read_vcf_records(tmp_path / "masked" / filename) == original
 
 
 @needs_htslib
@@ -370,7 +416,7 @@ def test_vcf_merge_refuses_an_output_that_is_an_extra_input(tmp_path):
 
 def test_vcf_call_names_an_sv_only_merge_after_its_caller():
     # PR 1868 review: each caller's merge in one folder keeps its own file.
-    from wgsextract_cli.commands.vcf.call import _merged_name
+    from wgsextract_cli.commands.call.all import _merged_name
 
     assert _merged_name(True, False, ["delly"]) == "variants.vcf.gz"
     assert _merged_name(True, True, []) == "variants.g.vcf.gz"

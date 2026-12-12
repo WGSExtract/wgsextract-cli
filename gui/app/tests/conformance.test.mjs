@@ -336,11 +336,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(sectionIds("extract-fastq").includes("basecall"));
   assert.ok(!sectionIds("extract-raw").includes("basecall"));
   // Diploid consensus FASTA (.dfna) is its own task, Generate dFASTA, from a BAM/CRAM (calling its gVCF first, in one
-  // `raw to-fasta` run) or a gVCF; the .dfna itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
+  // `consensus dfasta` run) or a gVCF; the .dfna itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
   const dfnaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
     .find((section) => section.id === "diploid-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
-  assert.deepEqual(dfnaCommands("dfasta"), ["raw to-fasta --input {{selectedPath.dfasta_input_source}}"]);
-  assert.deepEqual(dfnaCommands("extract-raw"), ["raw from-fasta --input {{dfna_fasta_input}}"]);
+  assert.deepEqual(dfnaCommands("dfasta"), ["consensus dfasta --input {{selectedPath.dfasta_input_source}}"]);
+  assert.deepEqual(dfnaCommands("extract-raw"), ["consensus to-gvcf --input {{dfna_fasta_input}}"]);
   assert.ok(!sectionIds("extract").includes("diploid-fasta"));
   assert.ok(!sectionIds("extract-vcf").includes("diploid-fasta"));
   const dfasta = bundle.manifest.pages.find((page) => page.id === "dfasta");
@@ -442,7 +442,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     .sections.find((section) => section.id === "variant-calling");
   const callAction = variantCalling.actions.find((action) => action.id === "vcf-call");
   assert.equal(callAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
-  assert.deepEqual(callAction.command.arguments.slice(0, 3), ["vcf", "call", "--input"]);
+  assert.deepEqual(callAction.command.arguments.slice(0, 3), ["call", "all", "--input"]);
   assert.equal(callAction.estimatedDurationMinutes, 68);
   // Per-command inputs are chosen on each command's page, and Haplogrep ships with the CLI.
   for (const removed of ["ref_fasta", "vcf_path", "mother_vcf_path", "father_vcf_path", "haplogrep_path"]) {
@@ -566,7 +566,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.deepEqual(vcfInfo.actions[0].command.arguments, ["info", "--input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[1].command.arguments, ["qc", "vcf", "--vcf-input", "{{vcf_path}}"]);
   assert.equal(vcfInfo.actions[2].viewerInput, "vcf_path");
-  assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["vcf", "to-fasta", "--vcf-input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["consensus", "apply", "--vcf-input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[3].command.arguments, ["vcf", "variantqc", "--vcf-input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[3].openOutput, ["variantqc_report"]);
   assert.equal(vcfInfo.actions[3].resultCard, undefined);

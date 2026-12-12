@@ -1,4 +1,4 @@
-"""vcf to-fasta: exact consensus sequences from real bcftools on tiny genomes."""
+"""consensus apply: exact consensus sequences from real bcftools on tiny genomes."""
 
 import gzip
 import logging
@@ -10,7 +10,7 @@ import pytest
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf import consensus
+from wgsextract_cli.commands.consensus import apply as consensus
 from wgsextract_cli.core import file_lock
 from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
@@ -53,7 +53,7 @@ def _to_fasta(
     header="",
     seq=REF,
 ):
-    """Run `vcf to-fasta` and return {header: sequence} of the consensus."""
+    """Run `consensus apply` and return {header: sequence} of the consensus."""
     ref_path = tmp_path / "ref.fa"
     ref_path.write_text(
         "".join(f">{c}\n{seq}\n" for c in ref or ("chr1",)), encoding="utf-8"
@@ -61,7 +61,7 @@ def _to_fasta(
     vcf = _vcf(tmp_path / "v.vcf.gz", body, contigs, header=header, length=len(seq))
     out = tmp_path / "out"
     run_wgsextract(
-        "vcf", "to-fasta", "--input", vcf, "--ref", str(ref_path),
+        "consensus", "apply", "--input", vcf, "--ref", str(ref_path),
         "--outdir", str(out), *argv,
     )  # fmt: skip
     seqs: dict[str, str] = {}
@@ -261,7 +261,7 @@ def test_issue_1243_bgz_named_vcf_still_has_its_contig_lengths_checked(tmp_path)
     vcf = _vcf(tmp_path / "v.bgz", _rec(12, "T", "C", "1/1"), length=300)
     with pytest.raises(WGSExtractError, match="different reference"):
         run_wgsextract(
-            "vcf", "to-fasta", "--input", vcf, "--ref", str(ref),
+            "consensus", "apply", "--input", vcf, "--ref", str(ref),
             "--outdir", str(tmp_path / "out"),
         )  # fmt: skip
 
@@ -282,13 +282,13 @@ def test_unknown_sample_and_sites_only_vcf_are_rejected(tmp_path):
     ref = tmp_path / "ref.fa"
     vcf = _vcf(tmp_path / "s.vcf.gz", "chr1\t12\t.\tT\tC\t50\tPASS\t.\n", samples=())
     with pytest.raises(WGSExtractError, match="no samples"):
-        run_wgsextract("vcf", "to-fasta", "--input", vcf, "--ref", str(ref))
+        run_wgsextract("consensus", "apply", "--input", vcf, "--ref", str(ref))
 
 
 def test_missing_reference_fails_before_writing(tmp_path):
     vcf = _vcf(tmp_path / "v.vcf.gz", _rec(12, "T", "C", "1/1"))
     with pytest.raises(WGSExtractError, match="consensus generation"):
-        run_wgsextract("vcf", "to-fasta", "--input", vcf, "--outdir", str(tmp_path))
+        run_wgsextract("consensus", "apply", "--input", vcf, "--outdir", str(tmp_path))
     assert not list(tmp_path.glob("*consensus*"))
 
 
@@ -417,7 +417,7 @@ def test_1236_cancelled_api_retry_waiting_to_publish_preserves_outputs(
     _to_fasta(tmp_path, _rec(12, "TA", "T", "1/1"), "--chain", "--threads", "1")
     expected = _consensus_outputs(out)
     _vcf(vcf, _rec(12, "T", "C", "1/1"))
-    params = api.vcf.VcfToFastaParams(
+    params = api.ConsensusApplyParams(
         input=vcf, ref=ref, outdir=out, chain=True, threads=1
     )
     cancel = api.CancelToken()
@@ -442,7 +442,8 @@ def test_1236_cancelled_api_retry_waiting_to_publish_preserves_outputs(
     with exclusive_lock(lock_path):
         monkeypatch.setattr(file_lock, "exclusive_lock", cancel_during_lock_wait)
         assert (
-            api.vcf.to_fasta(params, cancel=cancel, check=False).status == "cancelled"
+            api.consensus.apply(params, cancel=cancel, check=False).status
+            == "cancelled"
         )
 
     assert _consensus_outputs(out) == expected

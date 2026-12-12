@@ -1,4 +1,4 @@
-"""Checksum verification may read cloud files only with exact server approval."""
+"""Checksum verification in CLI runs and jobs needs exact cloud-file approval."""
 
 import gzip
 import hashlib
@@ -6,7 +6,7 @@ import io
 import json
 import sqlite3
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +16,7 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_tools, write_build_vcf
 from tests.http_server import serving
+from tests.microarray_template_cache import chm13_site_map_cache_dir
 from tests.server_helpers import _serve
 from tests.test_online_only_approvals import _offline
 from tests.test_online_only_files import _forbid_reads
@@ -32,17 +33,21 @@ from wgsextract_cli.api import (
 )
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.api._specs import _target_cnv_data as giab
-from wgsextract_cli.api.vcf_specs.annotations import VcfGerpParams, VcfPhylopParams
+from wgsextract_cli.api.vcf_specs.annotations import (
+    AnnotateGerpParams,
+    AnnotatePhylopParams,
+)
+from wgsextract_cli.cli.online_only import check_reference_inputs
 from wgsextract_cli.commands import _vep_resources
 from wgsextract_cli.commands import _vep_rs_cache as vep_rs
+from wgsextract_cli.commands.annotate.deleteriousness import run_gerp
+from wgsextract_cli.commands.annotate.population import run_phylop
 from wgsextract_cli.commands.health import target_cnv_data
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.commands.ref.gtex import run_gtex
 from wgsextract_cli.commands.ref.library_commands import run_gnomad
 from wgsextract_cli.commands.vcf import clair3_models
 from wgsextract_cli.commands.vcf.annotation_helpers import require_annotation_file
-from wgsextract_cli.commands.vcf.deleteriousness import run_gerp
-from wgsextract_cli.commands.vcf.population import run_phylop
 from wgsextract_cli.core import (
     _acmg_data_build,
     _acmg_data_checksums,
@@ -84,13 +89,20 @@ from wgsextract_cli.core.resource_mirrors import (
     mirror_chunks,
     mirror_for,
 )
-from wgsextract_cli.core.results import CommandResult
+from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.results import CommandResult, manifest_path_for
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
 from wgsextract_cli.server.job_record import Job, job_timestamp, save_record
 from wgsextract_cli.server.job_rerun_plan import describe_rerun
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.online_only_approval import online_only_digest
-from wgsextract_cli.server.operations import PathGuard, RequestError, find
+from wgsextract_cli.server.operations import (
+    PathGuard,
+    RequestError,
+    find,
+    params_from_json,
+)
 from wgsextract_cli.server.preflight import estimate
 
 
@@ -115,20 +127,22 @@ def _verify_with_consent(
         ):
             verify()
         assert attempts == []
+    approved = frozenset({execution_context.online_only_key(path)})
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        _offline(patch, path)
+        attempts = _forbid_reads(patch, {path})
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH"):
+            verify()
+        assert attempts == []
     # Some verifiers recreate the retained input. Mark its current generation
     # separately for each attempt.
-    with monkeypatch.context() as patch:
-        _offline(patch, path)
-        assert verify() == expected  # The same bytes still verify at the CLI.
-    with (
-        monkeypatch.context() as patch,
-        execution_context.bound(
-            server_job=True,
-            approved_online_only=frozenset({execution_context.online_only_key(path)}),
-        ),
-    ):
-        _offline(patch, path)
-        assert verify() == expected
+    for scope in ("cli_run", "server_job"):
+        with (
+            monkeypatch.context() as patch,
+            execution_context.bound(approved_online_only=approved, **{scope: True}),
+        ):
+            _offline(patch, path)
+            assert verify() == expected
 
 
 def test_cadd_published_md5_requires_exact_approval(
@@ -224,6 +238,86 @@ def _write_gtex_track(table: Path) -> tuple[Path, str]:
     return receipt, digest
 
 
+def test_2536_ref_gtex_cli_approves_only_exact_online_only_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    library = tmp_path / "ref library"
+    table = gtex_data.path(str(library))
+    receipt, digest = _write_gtex_track(table)
+    _offline(monkeypatch, table, receipt)
+    monkeypatch.chdir(tmp_path)
+    cmd = ["ref", "gtex", "--ref", str(library), "--network", "off", "--json"]
+
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, {table, receipt})
+        for approvals in (
+            [],
+            ["--allow-online-only", str(library)],
+            ["--allow-online-only", str(tmp_path / table.name)],
+        ):
+            with pytest.raises(SystemExit) as exit_info:
+                main([*approvals, *cmd])
+            assert exit_info.value.code == 2
+            message = json.loads(capsys.readouterr().out)["error"]["message"]
+            assert "Make " in message and "available on this device first" in message
+            assert "--allow-online-only PATH" in message
+            assert {str(table), str(receipt)} <= {
+                line.strip() for line in message.splitlines()
+            }
+        assert attempts == []
+
+    table_path = str(table.relative_to(tmp_path))
+    with monkeypatch.context() as patch:
+        attempts = _forbid_reads(patch, {receipt})
+        with pytest.raises(SystemExit) as exit_info:
+            main([*cmd, f"--allow-online-only={table_path}"])
+        assert exit_info.value.code == 2
+        message = json.loads(capsys.readouterr().out)["error"]["message"]
+        assert str(receipt) in message
+        assert str(table) not in {line.strip() for line in message.splitlines()}
+        assert attempts == []
+
+    # Repeatable global options combine even when split across command levels.
+    main(["--allow-online-only", table_path, *cmd, f"--allow-online-only={receipt}"])
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["details"]["gtex_source"]["database_sha256"] == digest
+
+    # Approval is scoped to one run, never saved in config or process state.
+    with pytest.raises(SystemExit) as exit_info:
+        main(cmd)
+    assert exit_info.value.code == 2
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_2536_annotate_gtex_does_not_require_approval_for_sample_or_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sample = bgzip_index(write_build_vcf(tmp_path / "sample.vcf"))
+    library = tmp_path / "reference"
+    _write_gtex_track(gtex_data.path(str(library)))
+    _offline(monkeypatch, Path(sample), Path(f"{sample}.tbi"))
+
+    main(
+        [
+            "annotate",
+            "gtex",
+            "--input",
+            sample,
+            "--ref",
+            str(library),
+            "--outdir",
+            str(tmp_path / "annotated"),
+            "--network",
+            "off",
+            "--json",
+        ]
+    )
+
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+    assert (tmp_path / "annotated" / "gtex_eqtl.tsv").is_file()
+
+
 @pytest.mark.parametrize(
     "cloud_file,verify_digest", [("receipt", False), ("table", False), ("table", True)]
 )
@@ -288,11 +382,19 @@ def test_screen_track_requires_exact_approval(
     )
 
 
+@pytest.fixture(scope="module")
+def _chm13_catalogue() -> chm13.CHM13Catalogue:
+    return chm13.load_chm13_catalogue(cache_dir=chm13_site_map_cache_dir())
+
+
 @pytest.mark.parametrize("cloud_file", ["fasta", "fai", "gzi"])
 def test_validate_chm13_reference_checks_each_asset_with_exact_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cloud_file: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_file: str,
+    _chm13_catalogue: chm13.CHM13Catalogue,
 ) -> None:
-    catalogue = chm13.load_chm13_catalogue()
+    catalogue = _chm13_catalogue
     fasta = tmp_path / "ref.fa.gz"
     paths = {"fasta": fasta, "fai": Path(f"{fasta}.fai"), "gzi": Path(f"{fasta}.gzi")}
     data = {
@@ -821,12 +923,12 @@ def _review_case(
             params.pop("ref")
             monkeypatch.setitem(settings, "reference_library", str(tmp_path))
             cloud = tmp_path / "pharmcat" / pharmcat_resources.REFERENCE_ARCHIVE
-        elif op == "vcf/sv-freq":
+        elif op == "annotate/gnomad-sv":
             cat = gnomad_sv.CATALOGUES["sr", "hg38"]
             cloud = gnomad_sv.receipt_path(gnomad_sv.folder(str(tmp_path)) / cat.table)
-        elif op == "vcf/gtex":
+        elif op == "annotate/gtex":
             cloud = gtex_data.receipt_path(gtex_data.path(str(tmp_path)))
-        elif op == "vcf/regulatory":
+        elif op == "annotate/regulatory":
             cloud = regulatory_data.marker(regulatory_data.path(str(tmp_path)))
         else:
             cloud = tmp_path / "downloads" / "phylop_hg38.bw"
@@ -874,11 +976,11 @@ def _assert_estimate_approval(
 @pytest.mark.parametrize(
     "op",
     [
-        "vcf/phylop",
-        "vcf/sv-freq",
+        "annotate/phylop",
+        "annotate/gnomad-sv",
         "vcf/deepvariant",
-        "vcf/gtex",
-        "vcf/regulatory",
+        "annotate/gtex",
+        "annotate/regulatory",
         "health/target-cnv",
         "health/pgx",
         "methylation/regions",
@@ -910,6 +1012,50 @@ def test_checksum_estimate_discloses_but_never_opens_online_only_asset(
     _assert_estimate_approval(tmp_path, monkeypatch, op, params, {cloud})
 
 
+@pytest.mark.parametrize("op", ["ref/library", "ref/gene-map", "ref/status"])
+def test_cli_checksum_disclosure_names_retained_reference_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    raw, cloud = _review_case(tmp_path, monkeypatch, op)
+    params = params_from_json(find(op), raw)
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
+
+    with (
+        execution_context.bound(cli_run=True),
+        pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied,
+    ):
+        check_reference_inputs(params)
+
+    assert f"  {cloud}" in str(denied.value).splitlines()
+    assert attempts == []
+
+
+def _forbid_status_native_reads(
+    patch: pytest.MonkeyPatch, path: Path
+) -> Callable[[Sequence[str]], None] | None:
+    if path.suffix == ".sqlite":
+        connect = sqlite3.connect
+
+        def reject_database(
+            database: str | Path, *args: Any, **kwargs: Any
+        ) -> sqlite3.Connection:
+            assert path.name not in str(database), f"Unexpected SQLite read of {path}"
+            return connect(database, *args, **kwargs)
+
+        patch.setattr(sqlite3, "connect", reject_database)
+    if path.suffix not in {".tbi", ".csi"}:
+        return None
+
+    def reject_tabix(command: Sequence[str]) -> None:
+        assert not (
+            any(Path(arg).stem == "tabix" for arg in command)
+            and str(path.with_suffix("")) in command
+        ), f"Unexpected tabix read of {path}"
+
+    return reject_tabix
+
+
 def _assert_reference_operation_approval(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -919,6 +1065,7 @@ def _assert_reference_operation_approval(
     run: Callable[[], CommandResult],
     *,
     clouds: set[Path] | None = None,
+    check_refusal: set[Path] | None = None,
 ) -> CommandResult:
     # By default every retained file is online-only. The worker then detects
     # any undisclosed read, not just a missing approval for `required`.
@@ -958,19 +1105,28 @@ def _assert_reference_operation_approval(
         )
         assert attempts == []
     with read_scope.limited_to(guard.allows), execution_context.bound(server_job=True):
-        with monkeypatch.context() as patch:
-            attempts = _forbid_reads(patch, {required})
-            with (
-                execution_context.bound(
-                    approved_online_only=approved
-                    - {execution_context.online_only_key(required)}
-                ),
-                pytest.raises(api.CommandFailed, match="Make .* available") as failed,
-            ):
-                run()
-            assert isinstance(failed.value.__cause__, OnlineOnlyError)
-            assert required.name in str(failed.value)
-            assert attempts == []
+        for withheld in sorted(check_refusal or {required}):
+            with monkeypatch.context() as patch:
+                attempts = _forbid_reads(patch, {withheld})
+                hook = (
+                    _forbid_status_native_reads(patch, withheld)
+                    if op == "ref/status"
+                    else None
+                )
+                with (
+                    execution_context.bound(
+                        approved_online_only=approved
+                        - {execution_context.online_only_key(withheld)},
+                        tool_hook=hook,
+                    ),
+                    pytest.raises(
+                        api.CommandFailed, match="Make .* available"
+                    ) as failed,
+                ):
+                    run()
+                assert isinstance(failed.value.__cause__, OnlineOnlyError)
+                assert withheld.name in str(failed.value)
+                assert attempts == []
         with execution_context.bound(approved_online_only=approved):
             result = run()
     assert result.status == "ok"
@@ -1095,8 +1251,12 @@ def test_ref_gene_map_approves_raw_receipts_and_resume_files(
 
 
 def _status_bootstrap_files(
-    library: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[set[Path], Path]:
+    library: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variant: str,
+    *,
+    asset_folder: Path | None = None,
+) -> Path:
     for name in (
         "microarray/raw_file_templates/head/MyHeritage_V2.csv",
         "xgen_plus_spikein.GRCh38num.bed",
@@ -1106,7 +1266,6 @@ def _status_bootstrap_files(
         path = library / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("synthetic support file\n", encoding="ascii")
-    chains = set()
     for module, constant in (
         (raw_liftover_chains, "HG19_TO_CHM13_CHAIN"),
         (raw_liftover_chains, "CHM13_TO_GRCH38_CHAIN"),
@@ -1122,15 +1281,33 @@ def _status_bootstrap_files(
             constant,
             replace(chain, sha256=hashlib.sha256(path.read_bytes()).hexdigest()),
         )
-        chains.add(path)
-    ploidy = library / "ploidy_hg19.txt"
-    receipt = _retained_receipt(ploidy)
-    return chains | {ploidy, receipt}, receipt
+    _retained_receipt(library / "ploidy_hg19.txt")
+    asset = (asset_folder or library) / "bootstrap-asset.txt"
+    asset.write_text("recorded fingerprint\n", encoding="ascii")
+    manifest = manifest_path_for(library / "bootstrap")
+    if variant == "legacy-cloud-manifest":
+        manifest = library / manifest.name
+    manifest.parent.mkdir(exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "outputs": [
+                    {
+                        "role": "reference_resource",
+                        "exists": True,
+                        "path": str(asset),
+                        "size_bytes": asset.stat().st_size,
+                        "fingerprint": fingerprint(asset),
+                    }
+                ]
+            }
+        ),
+        encoding="ascii",
+    )
+    return asset
 
 
-def _status_ancestry_files(
-    library: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[set[Path], Path]:
+def _status_ancestry_files(library: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     import numpy as np
 
     base = ancestry_reference.path(str(library))
@@ -1145,10 +1322,10 @@ def _status_ancestry_files(
         monkeypatch.setattr(
             ancestry_reference, pin, hashlib.sha256(path.read_bytes()).hexdigest()
         )
-    return {base, regions, painting}, base
+    return base
 
 
-def _status_ybrowse_files(library: Path, build: str) -> tuple[set[Path], Path]:
+def _status_ybrowse_files(library: Path, build: str) -> set[Path]:
     version = "a" * 64
     root = library / "ybrowse" / build
     directory = root / version
@@ -1171,6 +1348,7 @@ def _status_ybrowse_files(library: Path, build: str) -> tuple[set[Path], Path]:
         "source_url": ybrowse.SOURCE_URL,
         "files": files,
     }
+    assets = {root / "current.json", directory / "manifest.json"}
     if build == "hg19":
         manifest.update(
             assembly="GRCh37",
@@ -1181,19 +1359,21 @@ def _status_ybrowse_files(library: Path, build: str) -> tuple[set[Path], Path]:
         parent = root.parent / "hg38" / "current.json"
         parent.parent.mkdir()
         parent.write_text(json.dumps({"version": version}), encoding="ascii")
+        assets.add(parent)
     (directory / "manifest.json").write_text(json.dumps(manifest), encoding="ascii")
-    return {directory / name for name in files}, directory / "sites.vcf.gz"
+    return assets | {directory / name for name in files}
 
 
 def _status_verification_files(
     library: Path, monkeypatch: pytest.MonkeyPatch, kind: str, build: str, variant: str
-) -> tuple[set[Path], Path]:
+) -> Path:
     if kind == "bootstrap":
-        return _status_bootstrap_files(library, monkeypatch)
+        return _status_bootstrap_files(library, monkeypatch, variant)
     if kind == "ancestry":
         return _status_ancestry_files(library, monkeypatch)
     if kind == "ybrowse":
-        return _status_ybrowse_files(library, build)
+        _status_ybrowse_files(library, build)
+        return library / "ybrowse" / build / "current.json"
     if kind == "aadr":
         path = aadr_resources.aadr_2m_path(str(library))
         path.parent.mkdir()
@@ -1203,7 +1383,7 @@ def _status_verification_files(
             "AADR_2M_SHA256",
             hashlib.sha256(path.read_bytes()).hexdigest(),
         )
-        return {path}, path
+        return path
 
     folder = library / "downloads"
     folder.mkdir()
@@ -1212,16 +1392,14 @@ def _status_verification_files(
         path.write_text(
             "symbol\tchrom\tstart\tend\nGENE1\tchr1\t1\t4\n", encoding="ascii"
         )
-        receipt = _retained_receipt(path)
-        return {path, receipt}, receipt
+        return path  # Legacy tables need not have a download receipt.
     if kind == "gerp" or (kind == "phylop" and variant != "tabix"):
         pybigwig = pytest.importorskip("pyBigWig")
         path = folder / f"{kind}_{build}.bw"
         with pybigwig.open(str(path), "w") as bw:
             bw.addHeader([("chr1", 10)])
             bw.addEntries("chr1", 1, values=[4.0], span=1, step=1)
-        receipt = _retained_receipt(path)
-        return {path, receipt}, receipt
+        return _retained_receipt(path)
 
     if kind == "microarray-targets":
         names = [library / "microarray" / f"All_SNPs_{build}_ref.tab.gz"]
@@ -1242,7 +1420,7 @@ def _status_verification_files(
     for tool in ("bgzip", "tabix"):
         if not get_tool_path(tool):
             pytest.skip(f"{tool} missing")
-    assets = set()
+    payloads = set()
     for target in names:
         plain = target.with_suffix("")
         if ".vcf." in target.name:
@@ -1260,17 +1438,33 @@ def _status_verification_files(
             plain.unlink()
             run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(target)])
         if kind == "dbsnp":
-            dbsnp.build_rsid_sqlite(
-                target, folder / f"dbsnp_common_{build}.rsid.sqlite", build
-            )
+            database = folder / f"dbsnp_common_{build}.rsid.sqlite"
+            dbsnp.build_rsid_sqlite(target, database, build)
         if kind == "phylop":
             # Exercise both receipt types on the same payload.
             run_command(["tabix", "-C", "-s", "1", "-b", "2", "-e", "2", str(target)])
-            assets.add(Path(f"{target}.csi"))
-        assets.update((target, Path(f"{target}.tbi")))
-    return assets | {_retained_receipt(path) for path in assets}, manifest_path(
-        names[0]
-    )
+            payloads.add(Path(f"{target}.csi"))
+        payloads.update((target, Path(f"{target}.tbi")))
+    # Exercise the index guard independently of any receipt.
+    unrecorded_index = Path(f"{names[0]}.tbi")
+    for path in sorted(payloads - {unrecorded_index}):
+        _retained_receipt(path)
+    return unrecorded_index
+
+
+def _observe_status_guarded_reads(
+    patch: pytest.MonkeyPatch, guarded: set[Path]
+) -> None:
+    # The reference-read guard consults this key for each attempted file read.
+    key = execution_context.online_only_key
+
+    def observe(path: PathInput) -> str:
+        candidate = Path(path)
+        if candidate.is_file():
+            guarded.add(candidate)
+        return key(path)
+
+    patch.setattr(execution_context, "online_only_key", observe)
 
 
 @pytest.mark.parametrize(
@@ -1286,6 +1480,7 @@ def _status_verification_files(
         ("gnomad", "2.1.1"),
         ("gnomad", "4.1"),
         ("ybrowse", "hg19"),
+        ("bootstrap", "legacy-cloud-manifest"),
     ],
 )
 def test_ref_status_verify_resource_discloses_observed_guarded_reads(
@@ -1296,29 +1491,44 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
     raw = {"ref": ref, "verify_resource": kind, "resource_build": build}
     if kind == "gnomad" and variant != "default":
         raw["resource_release"] = variant
-    clouds, required = _status_verification_files(
-        tmp_path, monkeypatch, kind, build, variant
-    )
+    required = _status_verification_files(tmp_path, monkeypatch, kind, build, variant)
     params = RefStatusParams(
         ref=tmp_path,
         verify_resource=kind,
         resource_build=build,
         resource_release=raw.get("resource_release"),
     )
-    guarded = set()
-    # The reference-read guard consults this key for each attempted file read.
-    key = execution_context.online_only_key
-
-    def observe(path: PathInput) -> str:
-        candidate = Path(path)
-        if candidate.is_file():
-            guarded.add(candidate)
-        return key(path)
+    expected_unread = set()
+    locally_read = set()
+    if kind in {"dbsnp", "gene-map", "microarray-targets"}:
+        # Verification must not consult the unrelated yBrowse inventory.
+        expected_unread.update(_status_ybrowse_files(tmp_path, "hg38"))
+        unrelated = dbsnp.dbsnp_sqlite_path(tmp_path, "hg19")
+        unrelated.parent.mkdir(exist_ok=True)
+        unrelated.write_bytes(b"unused database")
+        expected_unread.add(unrelated)
+    elif kind == "bootstrap":
+        expected_unread.update(
+            {
+                tmp_path / "microarray/raw_file_templates/head/MyHeritage_V2.csv",
+                tmp_path / "xgen_plus_spikein.GRCh38num.bed",
+            }
+        )
+        if variant != "legacy-cloud-manifest":
+            locally_read.add(manifest_path_for(tmp_path / "bootstrap"))
+    elif kind == "gnomad" and variant == "2.1.1":
+        expected_unread.add(tmp_path / "downloads" / f"gnomad_{build}.tsv.gz")
+    clouds = {path for path in tmp_path.rglob("*") if path.is_file()}
+    clouds -= expected_unread | locally_read
+    guarded: set[Path] = set()
 
     def run() -> CommandResult:
         guarded.clear()
         with monkeypatch.context() as patch:
-            patch.setattr(execution_context, "online_only_key", observe)
+            _forbid_reads(patch, expected_unread)
+            for path in expected_unread:
+                _forbid_status_native_reads(patch, path)
+            _observe_status_guarded_reads(patch, guarded)
             return api.ref.status(params)
 
     result = _assert_reference_operation_approval(
@@ -1329,15 +1539,173 @@ def test_ref_status_verify_resource_discloses_observed_guarded_reads(
         required,
         run,
         clouds=clouds,
+        # The pre-existing pinned-chain resolver deliberately skips unknown
+        # candidate copies, rather than opening them or requiring approval.
+        check_refusal=clouds - {tmp_path / microarray_targets.HG19_TO_HG38_CHAIN.name},
     )
     assert result.details["resource"] == kind
+    assert guarded == clouds | locally_read
+
+
+def test_ref_status_bootstrap_discloses_resolved_paths_through_a_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(library, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    asset = _status_bootstrap_files(library, monkeypatch, "default")
+    manifest = manifest_path_for(library / "bootstrap")
+    alias_manifest = alias / manifest.relative_to(library)
+    clouds = {manifest, asset, alias_manifest, alias / asset.name}
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(alias), "verify_resource": "bootstrap"},
+        asset,
+        lambda: api.ref.status(RefStatusParams(ref=alias, verify_resource="bootstrap")),
+        clouds=clouds,
+        check_refusal={alias_manifest, asset},
+    )
+    assert result.details["resource"] == "bootstrap"
+
+
+def test_ref_status_bootstrap_discloses_assets_through_symlinked_child_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    library.mkdir()
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    downloads = library / "downloads"
+    alias = library / "other-downloads"
+    try:
+        downloads.symlink_to(shared, target_is_directory=True)
+        alias.symlink_to(shared, target_is_directory=True)
+        (shared / "back-to-library").symlink_to(library, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable")
+    asset = _status_bootstrap_files(
+        library, monkeypatch, "default", asset_folder=downloads
+    )
+    manifest = manifest_path_for(library / "bootstrap")
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(library), "verify_resource": "bootstrap"},
+        asset,
+        lambda: api.ref.status(
+            RefStatusParams(ref=library, verify_resource="bootstrap")
+        ),
+        clouds={manifest, asset, alias / asset.name},
+        check_refusal={manifest, asset},
+    )
+    assert result.details["resource"] == "bootstrap"
+
+
+def _status_inventory_files(library: Path) -> tuple[Path, set[Path]]:
+    ybrowse_files = _status_ybrowse_files(library, "hg19")
+    database = dbsnp.dbsnp_sqlite_path(library, "hg38")
+    database.parent.mkdir()
+    with closing(sqlite3.connect(database)) as conn:
+        conn.executescript("""
+            CREATE TABLE meta (key TEXT, value TEXT);
+            INSERT INTO meta VALUES ('schema_version', '1'), ('build', 'hg38'), ('count', '1');
+            CREATE TABLE chroms (cid INTEGER, name TEXT);
+            INSERT INTO chroms VALUES (1, 'chr1');
+            CREATE TABLE rsids (cid INTEGER, pos INTEGER);
+            INSERT INTO rsids VALUES (1, 2);
+            """)
+    # Neither status mode reads snapshot manifests or payloads.
+    return database, {path for path in ybrowse_files if path.name != "current.json"}
+
+
+def test_ref_status_full_discloses_observed_guarded_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database, expected_unread = _status_inventory_files(tmp_path)
+    clouds = {path for path in tmp_path.rglob("*") if path.is_file()} - expected_unread
+    params = RefStatusParams(ref=tmp_path)
+    guarded: set[Path] = set()
+
+    def run() -> CommandResult:
+        guarded.clear()
+        with monkeypatch.context() as patch:
+            _forbid_reads(patch, expected_unread)
+            _observe_status_guarded_reads(patch, guarded)
+            return api.ref.status(params)
+
+    result = _assert_reference_operation_approval(
+        tmp_path,
+        monkeypatch,
+        "ref/status",
+        {"ref": str(tmp_path)},
+        database,
+        run,
+        clouds=clouds,
+        check_refusal=clouds,
+    )
     assert guarded == clouds
+    assert result.details["dbsnp"]["hg38"]["rsidIndexValid"] is True
+    assert result.details["ybrowseGrch37"]["installed"] is True
+
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, clouds | expected_unread)
+        _forbid_status_native_reads(patch, database)
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as denied:
+            check_reference_inputs(params)
+        assert set(str(denied.value).splitlines()[1:]) == {
+            f"  {path}" for path in clouds
+        }
+        assert attempts == []
+
+
+def test_ref_status_inventory_accepts_online_only_sqlite_and_ybrowse_without_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    database, expected_unread = _status_inventory_files(library)
+    clouds = {path for path in library.rglob("*") if path.is_file()} - expected_unread
+    _offline(monkeypatch, *clouds)
+    attempts = _forbid_reads(monkeypatch, clouds | expected_unread)
+    _forbid_status_native_reads(monkeypatch, database)
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    raw = {"ref": str(library), "inventory_only": True}
+    try:
+        report = estimate({"op": "ref/status", "params": raw}, guard, manager)
+        assert not any(
+            row["code"] == "input_online_only" for row in report["diagnostics"]
+        )
+        submission = manager.prepare_submission(find("ref/status"), raw, guard)
+        assert submission.require_admissible() == frozenset()
+    finally:
+        manager.shutdown()
+
+    guarded: set[Path] = set()
+    _observe_status_guarded_reads(monkeypatch, guarded)
+    params = RefStatusParams(ref=library, inventory_only=True)
+    with execution_context.bound(cli_run=True):
+        check_reference_inputs(params)
+    with read_scope.limited_to(guard.allows), execution_context.bound(server_job=True):
+        result = api.ref.status(params)
+    assert result.status == "ok"
+    assert guarded == set()
+    assert attempts == []
+    resources = result.details["managedResources"]
+    assert resources["hg38"]["dbsnp"] == "unindexed"
+    assert resources["hg19"]["ybrowse"] == resources["hg38"]["ybrowse"] == "unindexed"
 
 
 def test_ref_status_ybrowse_estimate_does_not_open_online_only_pointer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    clouds, _ = _status_ybrowse_files(tmp_path, "hg38")
+    clouds = _status_ybrowse_files(tmp_path, "hg38")
     pointer = tmp_path / "ybrowse" / "hg38" / "current.json"
     _offline(monkeypatch, pointer)
     attempts = _forbid_reads(monkeypatch, {pointer})
@@ -1394,7 +1762,13 @@ def test_clair3_review_discloses_weights_when_bam_header_is_online_only(
 
 @pytest.mark.parametrize(
     "op",
-    ["vcf/phylop", "health/pgx", "methylation/regions", "vcf/clair3", "vep/verify"],
+    [
+        "annotate/phylop",
+        "health/pgx",
+        "methylation/regions",
+        "vcf/clair3",
+        "vep/verify",
+    ],
 )
 def test_offline_rerun_review_discloses_checksum_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op: str
@@ -1483,15 +1857,15 @@ def test_reviewed_bigwig_public_download_cannot_authorize_a_cloud_track(
     "op,field,names,explicit",
     [
         (
-            "vcf/cadd",
+            "annotate/cadd",
             "cadd_file",
             ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
             False,
         ),
-        ("vcf/clinvar", "clinvar_file", ("clinvar_hg38.vcf.gz",), False),
-        ("vcf/clinvar", "clinvar_file", ("custom-clinvar.vcf.gz",), True),
+        ("annotate/clinvar", "clinvar_file", ("clinvar_hg38.vcf.gz",), False),
+        ("annotate/clinvar", "clinvar_file", ("custom-clinvar.vcf.gz",), True),
         (
-            "vcf/chain-annotate",
+            "annotate/chain",
             "",
             ("cadd_hg38.tsv.gz", "cadd_indel_hg38.tsv.gz"),
             False,
@@ -1518,7 +1892,7 @@ def test_annotation_review_approval_covers_payload_indexes_and_all_receipts(
     params = {"input": str(sample), "ref": str(tmp_path), "outdir": str(tmp_path)}
     if explicit:
         params[field] = str(targets[0])
-    if op == "vcf/chain-annotate":
+    if op == "annotate/chain":
         params["annotations"] = "cadd"
     approved, _ = _assert_estimate_approval(tmp_path, monkeypatch, op, params, clouds)
     with (
@@ -1547,15 +1921,15 @@ def test_library_bigwig_review_approval_includes_its_receipt(
     approved, _ = _assert_estimate_approval(
         tmp_path,
         monkeypatch,
-        f"vcf/{track}",
+        f"annotate/{track}",
         {field: str(path) for field, path in paths.items()},
         {dest, receipt},
     )
     with execution_context.bound(server_job=True, approved_online_only=approved):
         if track == "phylop":
-            run_phylop(VcfPhylopParams(input=sample, ref=tmp_path, outdir=outdir))
+            run_phylop(AnnotatePhylopParams(input=sample, ref=tmp_path, outdir=outdir))
         else:
-            run_gerp(VcfGerpParams(input=sample, ref=tmp_path, outdir=outdir))
+            run_gerp(AnnotateGerpParams(input=sample, ref=tmp_path, outdir=outdir))
     assert (outdir / f"{track}_annotated.vcf.gz").is_file()
 
 

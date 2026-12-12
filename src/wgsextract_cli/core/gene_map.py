@@ -5,6 +5,7 @@ import logging
 import tempfile
 import zlib
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from wgsextract_cli.core.gene_models import (
     from_refgene,
     write_transcripts,
 )
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import library_of_genomes_dir
 from wgsextract_cli.core.ref_library.download_manifest import (
     manifest_path,
@@ -71,7 +73,7 @@ class GeneMap:
         self.reflib_dir = reflib_dir
         self.maps: dict[str, dict[str, str]] = {}
 
-    def load(self, build: str = "hg38") -> bool:
+    def load(self, build: str = "hg38", *, guard_reads: bool = False) -> bool:
         build_key = gene_map_build(build)
         if build_key in self.maps:
             return True
@@ -86,7 +88,8 @@ class GeneMap:
         try:
             ranges: dict[str, tuple[str, int, int]] = {}
             stale_rows = 0
-            with open(map_file, encoding="utf-8") as f:
+            guard = reference_read(found) if guard_reads else nullcontext()
+            with guard, found.open(encoding="utf-8") as f:
                 for row in csv.DictReader(f, delimiter="\t"):
                     symbol = (row.get("symbol") or "").upper()
                     chrom = row.get("chrom") or ""

@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import IO, TypeVar
 
 from wgsextract_cli.core.fasta_index import build_fasta_indexes
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.ref_library.assets import ReferenceProbe
 from wgsextract_cli.core.region_selection import comma_region_items
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -266,7 +267,8 @@ def _ensure_ref_indexed(ref_fasta: str | Path) -> Path:
     compressed = ref_path.name.lower().endswith((".gz", ".bgz"))
     gzi = Path(f"{ref_path}.gzi")
     if not fai.is_file() or (compressed and not gzi.is_file()):
-        build_fasta_indexes(str(ref_path))
+        with reference_read(ref_path):
+            build_fasta_indexes(str(ref_path))
     return ref_path
 
 
@@ -310,7 +312,7 @@ def extract_dfasta_target_vcf(
 
     with (
         DiploidFastaReader(dfna_path) as dfna_reader,
-        DiploidFastaReader(ref_path) as ref_reader,
+        DiploidFastaReader(ref_path, reference=True) as ref_reader,
     ):
         sample_name = _normalized_sample_name(dfna_reader.sample)
         ref_lengths = ref_reader.contig_lengths or reference_contig_lengths(
@@ -503,7 +505,7 @@ def validate_dfasta_microarray_params(
     if (min_dp is not None and min_dp > 0) or (min_gq is not None and min_gq > 0):
         raise UsageError(
             "dFASTA (.dfna) stores pre-filtered genotypes without per-site "
-            "DP/GQ; apply --min-dp/--min-gq when running 'raw to-fasta', "
+            "DP/GQ; apply --min-dp/--min-gq when running 'consensus dfasta', "
             "or omit them here."
         )
 

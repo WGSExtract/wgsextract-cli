@@ -234,7 +234,7 @@ def test_no_annotation_data_skips_discovery_instead_of_reporting_zero(
 def test_annotation_that_writes_nothing_is_left_out_of_the_report(
     fake: FakeSteps, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    del fake.outputs["vcf chain-annotate"]
+    del fake.outputs["annotate chain"]
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     run = fake.run("--vcf-inputs", vcf, "--outdir", str(tmp_path / "out"))
     assert run.ran == ["annotate:snp-indel_s"]
@@ -260,7 +260,7 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
         "chr1\t100\tp\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\t"
         "GT:AD:DP:GQ\t0/1:7,7:14:99\n", encoding="utf-8"
     )  # fmt: skip
-    fake.outputs["vcf chain-annotate"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
+    fake.outputs["annotate chain"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     out = tmp_path / "out"
     # 14 reads: moderate at the default depth thresholds (10, 20).
@@ -749,7 +749,7 @@ def test_console_text_survives_a_narrow_stdout_encoding(
 def test_vcf_input_end_to_end_with_clinvar(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Annotate with a tiny ClinVar through the real `vcf chain-annotate`."""
+    """Annotate with a tiny ClinVar through the real `annotate chain`."""
     clinvar = write_vcf(
         tmp_path / "clinvar.vcf.gz",
         [(100, "cv1", ".", "CLNSIG=Pathogenic"), (200, "cv2", ".", "CLNSIG=Benign")],

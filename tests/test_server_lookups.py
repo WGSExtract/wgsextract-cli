@@ -10,12 +10,14 @@ import sqlite3
 import sys
 import time
 import urllib.parse
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.server_helpers import Client, Mcp, _serve
+from tests.server_fast_runtime import InProcessMcp, install_fast_server_workers
+from tests.server_helpers import Client, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from wgsextract_cli.server import queries
@@ -24,6 +26,12 @@ from wgsextract_cli.server.mcp_server import McpTools
 from wgsextract_cli.server.operations import (
     PathGuard,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fast_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    install_fast_server_workers(monkeypatch)
+    yield
 
 
 def test_1711_large_lookup_document_and_nul_path_are_rejected(client, work):
@@ -158,10 +166,13 @@ _TABLE_RECORDS = [
 ]
 
 
-@pytest.fixture
-def variant_tables(work: Path) -> dict[str, Path]:
+@pytest.fixture(scope="module")
+def _variant_tables_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, Path]:
     from tests.htslib_helpers import bgzip_index, run_wgsextract
 
+    base = tmp_path_factory.mktemp("lookup_variant_tables")
     lines = [
         "\t".join(
             [
@@ -191,21 +202,33 @@ def variant_tables(work: Path) -> dict[str, Path]:
         )  # fmt: skip
         for chrom, pos, rsid, ref, alt, gene, clnsig, conf in _TABLE_RECORDS
     ]
-    plain = work / "sample.vcf"
+    plain = base / "sample.vcf"
     plain.write_text(_TABLE_HEADER + "\n".join(lines) + "\n", encoding="utf-8")
     vcf = bgzip_index(plain)
-    run_wgsextract("vcf", "table", "--vcf-input", vcf, "--outdir", str(work))
+    run_wgsextract("vcf", "export", "--vcf-input", vcf, "--outdir", str(base))
     tables = {
-        "sqlite": work / "sample_variants.sqlite",
-        "tsv": work / "sample_variants.tsv",
+        "sqlite": base / "sample_variants.sqlite",
+        "tsv": base / "sample_variants.tsv",
     }
     if importlib.util.find_spec("pyarrow"):
         run_wgsextract(
-            "vcf", "table", "--vcf-input", vcf, "--outdir", str(work),
+            "vcf", "export", "--vcf-input", vcf, "--outdir", str(base),
             "--no-sqlite", "--format", "parquet",
         )  # fmt: skip
-        tables["parquet"] = work / "sample_variants.parquet"
+        tables["parquet"] = base / "sample_variants.parquet"
     return tables
+
+
+@pytest.fixture
+def variant_tables(
+    work: Path, _variant_tables_template: dict[str, Path]
+) -> dict[str, Path]:
+    copied: dict[str, Path] = {}
+    for kind, src in _variant_tables_template.items():
+        dst = work / src.name
+        shutil.copy2(src, dst)
+        copied[kind] = dst
+    return copied
 
 
 @pytest.mark.parametrize("through_link", [False, True])
@@ -247,7 +270,7 @@ def test_a_server_report_reads_no_evidence_outside_the_allowed_folders(
         assert over_http(client) == {"CYP2C19"}
         _pharmcat_run(sample, outside)
         assert over_http(client) == set()
-    mcp = Mcp("--allow", str(allowed), "--allow-jobs")
+    mcp = InProcessMcp("--allow", str(allowed), "--allow-jobs")
 
     def over_mcp() -> set[str]:
         started = mcp.call("report", workspace=str(sample))["structuredContent"]
@@ -535,7 +558,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
     shutil.copy(variant_tables["sqlite"], db)
     with contextlib.closing(sqlite3.connect(db)) as con, con:
         con.execute("UPDATE variants SET gene = ? WHERE rsid = 'rs4'", (b"GENEB",))
-    mcp = Mcp("--allow", str(work))
+    mcp = InProcessMcp("--allow", str(work))
     result = mcp.call("query_variants", path=str(db), rsid="rs4")
     assert result["isError"] is False
     assert [r["gene"] for r in result["structuredContent"]["rows"]] == ["GENEB"]
@@ -547,7 +570,7 @@ def test_a_blob_in_a_variant_database_is_returned_as_text(
 
 
 def test_mcp_offers_lookups_without_allow_jobs(work, variant_tables):
-    mcp = Mcp("--allow", str(work))
+    mcp = InProcessMcp("--allow", str(work))
     tools = {t["name"]: t for t in mcp.request("tools/list", {})["result"]["tools"]}
     for name in ("read_manifest", "query_variants", "report_section"):
         assert tools[name]["annotations"]["readOnlyHint"] is True
@@ -580,7 +603,7 @@ def test_1623_variant_faf95_and_other_allele_annotations_are_queryable(
         status, answer = http.request("GET", f"/variants?{query}")
         assert status == 200, answer
         assert answer["rows"] == [expected]
-    mcp = Mcp("--allow", str(work))
+    mcp = InProcessMcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",
@@ -618,7 +641,7 @@ def test_1622_protein_columns_are_typed_and_older_tables_are_readable(
                 assert next(row for row in answer["rows"] if row["pos"] == 100) == {
                     "pos": 100
                 }
-    mcp = Mcp("--allow", str(work))
+    mcp = InProcessMcp("--allow", str(work))
     try:
         result = mcp.call(
             "query_variants",

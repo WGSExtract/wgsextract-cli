@@ -26,13 +26,14 @@ const yfullOp = {
 };
 
 const dfastaOp = {
-  op: "raw/to-fasta",
+  op: "consensus/dfasta",
   kind: "job",
   params: {
     required: ["input"],
     properties: {
       input: path,
       ref: path,
+      outdir: path,
       output: path,
       region: text,
       sample: text,
@@ -46,6 +47,13 @@ const dfastaOp = {
 const catalogOps = [
   yfullOp,
   dfastaOp,
+  { op: "consensus/to-gvcf", kind: "job", params: { required: ["input"], properties: { input: path } } },
+  {
+    op: "raw/compare",
+    kind: "job",
+    params: { required: ["input", "input2"], properties: { input: path, input2: path } },
+  },
+  { op: "raw/phase", kind: "job", params: { required: ["input"], properties: { input: path, mother: path } } },
   { op: "microarray", kind: "job", params: { required: ["input"], properties: { input: path, formats: text } } },
   { op: "lineage/y", kind: "job", params: { required: ["input"], properties: { input: path } } },
   { op: "lineage/mt", kind: "job", params: { required: ["input"], properties: { input: path } } },
@@ -204,12 +212,7 @@ test(
     await dfastaLink.click();
     await page.waitForURL(new RegExp(`/next/task/dfasta/${bamPersonSlug}/${cramFileSlug}$`));
     await main.getByRole("heading", { level: 1, name: "Generate dFASTA", exact: true }).waitFor();
-    await main
-      .getByRole("navigation", { name: "Choose what to do" })
-      .getByRole("link", { name: "Generate dFASTA (diploid consensus FASTA, .dfna)", exact: true })
-      .and(main.locator('[aria-current="page"]'))
-      .waitFor();
-    await main.getByRole("region", { name: "Source" }).getByText("gordon_hg38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await main.getByRole("region", { name: "Source file" }).getByText("gordon_hg38.cram", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 2. gVCF person's Tasks page offers Generate dFASTA (deep-linked) and NOT Upload to YFull.
     await page.goto(`${url}/next/tasks/${gvcfPersonSlug}`);
@@ -220,7 +223,7 @@ test(
 
     await gvcfDfasta.click();
     await page.waitForURL(new RegExp(`/next/task/dfasta/${gvcfPersonSlug}/${gvcfFileSlug}$`));
-    await main.getByRole("region", { name: "Source" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
+    await main.getByRole("region", { name: "Source file" }).getByText("helen.g.vcf.gz", { exact: true }).waitFor(); // locator-guard: dynamic — fixture filename
 
     // 3. A raw-data-only person's Tasks page offers neither, but does offer the raw data task.
     await page.goto(`${url}/next/tasks/${kitPersonSlug}`);
@@ -338,9 +341,24 @@ test(
       }
       return route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
     });
-    await page.route("**/v1/jobs/*", (route) =>
-      route.fulfill({ json: { id: "yfull-job-1", op: "extract/y-mt-extract", status: "queued" } })
+    const savedYfull = {
+      id: "yfull-job-1",
+      op: "extract/y-mt-extract",
+      status: "succeeded",
+      result: { outputs: [{ path: "/fixture/gordon_hg38_Y_MT_T2T.bam" }] },
+    };
+    await page.route("**/v1/jobs?source=*", (route) =>
+      route.fulfill({
+        json: {
+          jobs:
+            startedJobs.length &&
+            new URL(route.request().url()).searchParams.get("source") === "/fixture/gordon_hg38.cram"
+              ? [savedYfull]
+              : [],
+        },
+      })
     );
+    await page.route("**/v1/jobs/yfull-job-1", (route) => route.fulfill({ json: savedYfull }));
     await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [] } }));
 
     const bamPersonSlug = `gordon-mcdonald-${slugFor("person-bam")}`;
@@ -389,7 +407,10 @@ test(
     //    - Preflight sends t2t: true + network: "off" and blocks Start with T2Tv20 download repair
     //    - External link makes zero network calls until clicked, then calls /api/docs/open with yfull.com/faq/
     await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
+    const allOptions = main.getByText("All options", { exact: true });
     const t2tSwitch = main.getByRole("checkbox", { name: "Align to T2T CHM13 v2.0 (YFull preset)", exact: true });
+    assert.equal(await t2tSwitch.isVisible(), false);
+    await allOptions.click();
     await t2tSwitch.waitFor();
     assert.equal(await t2tSwitch.isChecked(), true);
     assert.equal(await main.getByText("Also associated contigs").count(), 0);
@@ -405,11 +426,9 @@ test(
 
     // Wait for auto-preflight to complete with t2t: true.
     const startButton = main
-      .getByRole("region", { name: "Tool actions" })
+      .getByRole("region", { name: "Generate YFull BAM" })
       .getByRole("button", { name: "Generate YFull BAM", exact: true });
-    const downloadRepair = main
-      .getByRole("region", { name: "Tool actions" })
-      .getByRole("link", { name: "Review reference download", exact: true });
+    const downloadRepair = main.getByRole("link", { name: "Review reference download", exact: true });
     await downloadRepair.waitFor();
     assert.equal(await downloadRepair.getAttribute("href"), "/next/references/genomes?genome=T2Tv20");
     assert.equal(await startButton.isDisabled(), true);
@@ -434,6 +453,7 @@ test(
     await page.waitForFunction(() => document.activeElement?.matches("tr[data-requested]") ?? false);
 
     await page.goto(`${url}/next/task/yfull/${bamPersonSlug}/${cramFileSlug}`);
+    await allOptions.click();
     await t2tSwitch.waitFor();
 
     // Toggling off T2T exposes y_scope and stops sending t2t: true.
@@ -441,6 +461,7 @@ test(
     await main.getByText("Also associated contigs", { exact: true }).waitFor();
     assert.equal(await main.getByRole("region", { name: "Local reference data" }).count(), 0);
     await t2tSwitch.check();
+    await allOptions.click();
 
     // 4. When T2T has .fai/.gzi but is missing .dict, banner reports missing index files (not ready)
     //    and Start stays disabled to match preflight.
@@ -452,7 +473,7 @@ test(
       await readiness.getByRole("link", { name: "Reference data", exact: true }).getAttribute("href"),
       "/next/references/genomes?genome=T2Tv20"
     );
-    await main.getByRole("region", { name: "Tool actions" }).getByText("Blocked", { exact: true }).waitFor();
+    await main.getByRole("list", { name: "Check results" }).waitFor();
     assert.equal(await startButton.isDisabled(), true);
 
     // 5. When T2T IS installed with .fai, .gzi, and .dict, preflight passes and Start submits
@@ -460,11 +481,6 @@ test(
     t2tState = "installed";
     await page.reload();
     await readiness.getByText("Installed locally — ready for realignment.", { exact: true }).waitFor();
-    await startButton.waitFor();
-    await page.waitForFunction(() => {
-      const btn = document.querySelector('section[aria-label="Tool actions"] button[data-kind="primary"]');
-      return Boolean(btn && !btn.disabled);
-    });
     const submission = page.waitForRequest(
       (request) => request.method() === "POST" && request.url().includes("/v1/ops/extract/y-mt-extract")
     );
@@ -475,5 +491,97 @@ test(
     assert.equal(startedJobs[0].params.input, "/fixture/gordon_hg38.cram");
     assert.equal(startedJobs[0].params.t2t, true);
     assert.equal(startedJobs[0].params.network, "off");
+    assert.equal(Object.hasOwn(startedJobs[0].params, "outdir"), false);
+    assert.deepEqual(startedJobs[0].params, estimateBodies.at(-1)?.params);
+    await page.reload();
+    await main.getByRole("link", { name: "View saved result", exact: true }).waitFor();
+  }
+);
+
+test(
+  "#2301: single-source dFASTA uses one action, retains All options edits, and reloads saved results",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(12_000);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const source = "/fixture/helen.gvcf.gz";
+    const savedId = "saved-export";
+    const savedOp = "consensus/dfasta";
+    let started = false;
+    const saved = () => ({
+      id: savedId,
+      op: savedOp,
+      status: "succeeded",
+      result: { outputs: [{ path: "/fixture/helen.dfna" }] },
+    });
+    const estimates = [];
+    const submissions = [];
+    await page.route("**/v1/estimate", (route) => {
+      estimates.push(route.request().postDataJSON().params);
+      return route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } });
+    });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: catalogOps } }));
+    await page.route("**/v1/ops/**", (route) => {
+      const op = new URL(route.request().url()).pathname.slice(8);
+      if (route.request().method() === "POST") {
+        submissions.push({ op, params: route.request().postDataJSON() });
+        started = true;
+        return route.fulfill({ status: 202, json: { id: savedId } });
+      }
+      const schema = catalogOps.find((item) => item.op === op);
+      return schema ? route.fulfill({ json: schema }) : route.fulfill({ status: 404 });
+    });
+    await page.route("**/v1/jobs?source=*", (route) =>
+      route.fulfill({
+        json: {
+          jobs: started && new URL(route.request().url()).searchParams.get("source") === source ? [saved()] : [],
+        },
+      })
+    );
+    await page.route(`**/v1/jobs/${savedId}`, (route) => route.fulfill({ json: saved() }));
+    const openTask = async () => {
+      await page.goto(`${url}/next/task/dfasta?op=consensus%2Fdfasta`);
+      await page.getByRole("textbox", { name: "Source file", exact: true }).fill(source);
+    };
+    await openTask();
+    const main = page.getByRole("main");
+    const action = main.getByRole("button", { name: "Generate dFASTA", exact: true });
+    const options = main.getByText("All options", { exact: true });
+    const region = main.getByRole("textbox", { name: "Region", exact: true });
+    assert.equal(await region.isVisible(), false);
+    await options.click();
+    const folder = main.getByRole("textbox", { name: "Output folder", exact: true });
+    assert.equal(await folder.inputValue(), "");
+    await region.fill("chr20");
+    assert.equal(await main.getByRole("textbox", { name: "Source file", exact: true }).count(), 1);
+    assert.equal(await action.count(), 1);
+    await assertMainFits(page);
+    await options.click();
+    await action.click();
+    await main.getByRole("link", { name: "View job", exact: true }).waitFor();
+    const expected = { input: source, network: "off", region: "chr20" };
+    assert.deepEqual(submissions, [{ op: savedOp, params: expected }]);
+    assert.deepEqual(estimates.at(-1), expected);
+
+    await openTask();
+    const result = main.getByRole("link", { name: "View saved result", exact: true });
+    await result.waitFor();
+    assert.match(await result.getAttribute("href"), /^\/next\/jobs\//);
+    await main.getByText("helen.dfna", { exact: true }).waitFor(); // locator-guard: dynamic — fixture output name
+
+    await main.getByText("Related tools", { exact: true }).click();
+    const decode = main.getByRole("link", { name: "Decode to gVCF", exact: true });
+    assert.equal(await decode.getAttribute("href"), "/next/task/dfasta?tool=diploid-consensus&op=consensus%2Fto-gvcf");
+    const compare = main.getByRole("link", { name: "Compare dFASTA files", exact: true });
+    const phase = main.getByRole("link", { name: "Trio-phase dFASTA (.hfna)", exact: true });
+    assert.equal(await compare.getAttribute("href"), "/next/task/dfasta?tool=dfasta-compare");
+    assert.equal(await phase.getAttribute("href"), "/next/task/dfasta?tool=dfasta-phase");
+    await compare.click();
+    await main.getByText("Show fewer options", { exact: true }).waitFor();
   }
 );

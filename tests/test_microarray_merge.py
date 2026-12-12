@@ -7,11 +7,6 @@ import zipfile
 
 from tests.microarray_cli_helpers import cached_cli as cached_cli
 from tests.microarray_cli_helpers import merge_cli as merge_cli
-from tests.smoke_utils import run_cli
-
-
-def _subprocess_merge(*args: object) -> tuple[int, str, str]:
-    return run_cli(["microarray", "merge", *(str(a) for a in args)])
 
 
 def _parse_superkit(path) -> dict[tuple[str, int, str], tuple[str, str]]:
@@ -242,7 +237,7 @@ def test_microarray_merge_vendor_exports_retire_html_and_build_guard(
     )
 
     outdir = tmp_path / "out_vendor"
-    rc, stdout, stderr = _subprocess_merge(
+    rc, stdout, stderr = merge_cli(
         k1, k2, "--formats", "23andme_v4,ancestry_v2", "--outdir", outdir, "--json"
     )
     assert rc == 0, stderr

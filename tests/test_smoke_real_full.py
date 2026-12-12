@@ -439,7 +439,7 @@ def test_real_structural_variant_calling(
     region = _delly_region(real_dataset)
     _run_ok(
         [
-            "vcf",
+            "call",
             "sv",
             "--input",
             str(real_dataset.bam),
@@ -460,7 +460,7 @@ def test_real_cnv_calling(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     _run_ok(
         [
-            "vcf",
+            "call",
             "cnv",
             "--input",
             str(real_dataset.bam),
@@ -581,8 +581,8 @@ def test_real_vep(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     _run_ok(
         [
+            "annotate",
             "vep",
-            "run",
             "--input",
             str(real_dataset.vcf),
             "--ref",

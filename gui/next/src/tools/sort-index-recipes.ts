@@ -34,7 +34,7 @@ export const sortIndexRecipes = {
     "next.data.run.vcf-index.output",
     "next.data.run.vcf-index.lesson"
   ),
-  "vcf/bgzf": recipe(
+  "vcf/compress": recipe(
     "next.data.run.vcf-bgzf.action",
     "next.data.run.vcf-bgzf.output",
     "next.data.run.vcf-bgzf.lesson",

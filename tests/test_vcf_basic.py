@@ -1,4 +1,4 @@
-"""`vcf snp`, `vcf indel` and `vcf annotate` with bcftools on tiny data, and the
+"""`vcf snp`, `vcf indel` and `annotate custom` with bcftools on tiny data, and the
 helpers that pick their inputs, ploidy and reference."""
 
 import argparse
@@ -16,12 +16,23 @@ from pathlib import Path
 import pytest
 
 from tests.htslib_helpers import (
-    bgzip_index,
     needs_htslib,
-    run_wgsextract,
     sam_to_bam,
-    vcf_calls,
+    vcf_body,
     write_fasta,
+)
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
+from tests.vcf_pipeline_helpers import (
+    cached_lazy_parser,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_bgzip_index as bgzip_index,
+)
+from tests.vcf_pipeline_helpers import (
+    fast_run_wgsextract as run_wgsextract,
+)
+from tests.vcf_pipeline_helpers import (
+    read_vcf_calls as vcf_calls,
 )
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import basic
@@ -31,6 +42,8 @@ from wgsextract_cli.core.sample_ploidy import ploidy_args
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
 
 # A het SNP (A>G) at 500 and a het 2 bp deletion (CGT>C) at 700, each carried by
 # half of 24 reads; the deletion's flanks differ, so it can't be left-shifted.
@@ -129,9 +142,7 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
         )
         assert result.provenance.params["baq"] is bool(mode)
         vcf = output / f"{kind}s.vcf.gz"
-        bodies[mode] = run_command(
-            ["bcftools", "view", "-H", str(vcf)], capture_output=True
-        ).stdout
+        bodies[mode] = vcf_body(vcf)
         assert vcf_calls(vcf) == [
             ("chr1", "500", "A", "G", "0/1")
             if kind == "snp"
@@ -149,14 +160,14 @@ def test_982_baq_opt_in_records_choice_and_preserves_default_calls(
 @pytest.mark.parametrize("kind", ["snp", "indel"])
 def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, kind):
     from wgsextract_cli.cli.dispatch import dispatch_command
-    from wgsextract_cli.cli.parser import build_parser, parse_args
+    from wgsextract_cli.cli.parser import parse_args
 
     for configured, flag in ((True, "--no-baq"), (False, "--baq")):
         monkeypatch.setitem(settings, "baq", configured)
         for extra in ((), (flag,)):
             output = tmp_path / f"{configured}-{bool(extra)}"
             args, explicit = parse_args(
-                *build_parser(),
+                *cached_lazy_parser(),
                 [
                     "vcf", kind, "--input", sample["bam"], "--ref", sample["ref"],
                     "--outdir", str(output), "--ploidy", "GRCh38",
@@ -176,36 +187,42 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
             assert manifest["provenance"]["params"]["baq"] is expected
 
 
-@needs_htslib
-@pytest.mark.parametrize("kind", ["snp", "indel"])
-def test_982_ultima_profile_cannot_silently_disable_requested_baq(
-    sample, tmp_path, monkeypatch, kind
-):
+@pytest.fixture(scope="module")
+def _ultima_sample(sample, tmp_path_factory):
+    root = tmp_path_factory.mktemp("ultima")
     header = run_command(
         ["samtools", "view", "-H", sample["bam"]], capture_output=True
     ).stdout
-    header_path = tmp_path / "ultima.sam"
+    header_path = root / "ultima.sam"
     header_path.write_text(
         header + "@RG\tID:ultima\tPL:ULTIMA\tSM:sample\n", encoding="utf-8"
     )
-    bam = tmp_path / "ultima.bam"
+    bam = root / "ultima.bam"
     with bam.open("wb") as target:
         run_command(
             ["samtools", "reheader", str(header_path), sample["bam"]], stdout=target
         )
     run_command(["samtools", "index", str(bam)])
+    return {"bam": str(bam), "ref": sample["ref"]}
+
+
+@needs_htslib
+@pytest.mark.parametrize("kind", ["snp", "indel"])
+def test_982_ultima_profile_cannot_silently_disable_requested_baq(
+    _ultima_sample, tmp_path, monkeypatch, kind
+):
     monkeypatch.setitem(settings, "baq", True)
     output = tmp_path / "rejected"
     with pytest.raises(WGSExtractError, match="Ultima.*disables BAQ"):
         _call(
             kind,
-            {"bam": str(bam), "ref": sample["ref"]},
+            _ultima_sample,
             output,
             "--reference-evidence",
             "gvcf",
         )
     assert not output.exists()
-    _call(kind, {"bam": str(bam), "ref": sample["ref"]}, tmp_path, "--no-baq")
+    _call(kind, _ultima_sample, tmp_path, "--no-baq")
     argv = _mpileup_argv(tmp_path / f"{kind}s.vcf.gz")
     # contract: rejecting the opt-in must not change Ultima's default profile.
     assert argv[argv.index("-X") + 1] == "ultima" and "-B" in argv
@@ -408,7 +425,14 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
     outdir = tmp_path / "out"
     outdir.mkdir()
     run_wgsextract(
-        "vcf", "annotate", "--input", sample, "--ann-vcf", ann, "--outdir", str(outdir)
+        "annotate",
+        "custom",
+        "--input",
+        sample,
+        "--ann-vcf",
+        ann,
+        "--outdir",
+        str(outdir),
     )
     out = outdir / "annotated.vcf.gz"
     query = ["bcftools", "query", "-f", "%POS %ID %INFO/HG\n", str(out)]
@@ -423,12 +447,12 @@ def test_annotate_copies_ids_and_hg_from_the_annotation_vcf(tmp_path):
 def test_annotate_without_an_annotation_file_fails(tmp_path):
     sample = _vcf(tmp_path / "sample.vcf", ["chr1\t100\t.\tA\tG\t50\tPASS\t."])
     with pytest.raises(WGSExtractError, match="--ann-vcf is required"):
-        run_wgsextract("vcf", "annotate", "--input", sample)
+        run_wgsextract("annotate", "custom", "--input", sample)
 
 
 def test_annotate_requires_input():
     with pytest.raises(WGSExtractError, match="--input is required"):
-        run_wgsextract("vcf", "annotate", "--ann-vcf", "ann.vcf.gz")
+        run_wgsextract("annotate", "custom", "--ann-vcf", "ann.vcf.gz")
 
 
 def _write_index_test_vcf(vcf: Path, *positions: int, length: int = 100000) -> None:
@@ -537,7 +561,7 @@ def test_1231_index_refresh_fails_when_source_changes_mid_build(
 
     result = subprocess.run(
         [
-            sys.executable, "-m", "wgsextract_cli.main", "vcf", "annotate",
+            sys.executable, "-m", "wgsextract_cli.main", "annotate", "custom",
             "--input", str(vcf), "--ann-vcf", ann, "--outdir", str(tmp_path),
         ], capture_output=True, text=True, encoding="utf-8", check=False,
     )  # fmt: skip
@@ -653,7 +677,7 @@ def test_1231_refresh_preserves_compressed_annotation_table_support(tmp_path):
         run_command(["bgzip", "-c", table], stdout=output)
 
     run_wgsextract(
-        "vcf", "annotate", "--input", sample, "--ann-vcf", str(compressed),
+        "annotate", "custom", "--input", sample, "--ann-vcf", str(compressed),
         "--cols", "CHROM,POS,ID,REF,ALT", "--outdir", str(tmp_path),
     )  # fmt: skip
 
@@ -681,7 +705,7 @@ def test_1231_failed_refresh_stops_annotation(rewritten_vcf, tmp_path, capsys, p
                 pytest.skip("This account can write to the read-only fixture")
         with pytest.raises(SystemExit) as failure:
             main(
-                ["vcf", "annotate", "--input", str(vcf), "--ann-vcf", ann,
+                ["annotate", "custom", "--input", str(vcf), "--ann-vcf", ann,
                  "--outdir", str(outdir)]
             )  # fmt: skip
         assert failure.value.code == 1

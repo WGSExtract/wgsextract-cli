@@ -184,7 +184,7 @@ class RefHaplogrepParams(_InLibrary, Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefGnomadSvParams(_InLibrary, Params):
-    """Install the gnomAD structural-variant sites tables that ``vcf sv-freq``
+    """Install the gnomAD structural-variant sites tables that ``annotate gnomad-sv``
     matches SV calls against, or delete them. Each sites VCF is checked
     against a pinned SHA-256, reduced to a small table and deleted. gnomAD
     data have no use restriction.

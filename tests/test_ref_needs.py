@@ -224,8 +224,8 @@ def test_a_bam_needs_no_reference_to_read_but_one_to_call_variants(
     assert _needs(capsys, library, "info", "--input", bam) == []
     calls = _needs(capsys, library, "vcf", "snp", "--input", bam)
     assert [m["id"] for m in calls] == ["hs37d5"]
-    # The GUI's Default calling button runs vcf call (PR 1060 review).
-    calls = _needs(capsys, library, "vcf", "call", "--input", bam)
+    # The GUI's Default calling button runs call all (PR 1060 review).
+    calls = _needs(capsys, library, "call", "all", "--input", bam)
     assert [m["id"] for m in calls] == ["hs37d5"]
 
 
@@ -255,7 +255,7 @@ def test_missing_annotation_data_names_its_download(tmp_path, library, capsys):
         encoding="utf-8",
     )
 
-    missing = _needs(capsys, library, "vcf", "clinvar", "--vcf-input", str(vcf))
+    missing = _needs(capsys, library, "annotate", "clinvar", "--vcf-input", str(vcf))
 
     assert [(m["kind"], m["id"]) for m in missing] == [("annotation", "clinvar")]
     assert missing[0]["installArguments"][:2] == ["ref", "clinvar"]
@@ -274,7 +274,9 @@ def _vcf(tmp_path: Path) -> str:
 def test_1419_gnomad_install_suggestion_explicitly_enables_download(
     tmp_path, library, capsys
 ):
-    missing = _needs(capsys, library, "vcf", "gnomad", "--vcf-input", _vcf(tmp_path))
+    missing = _needs(
+        capsys, library, "annotate", "gnomad", "--vcf-input", _vcf(tmp_path)
+    )
 
     assert [resource["id"] for resource in missing] == ["gnomad"]
     assert "--download" in missing[0]["installArguments"]
@@ -283,7 +285,7 @@ def test_1419_gnomad_install_suggestion_explicitly_enables_download(
 def test_annotation_reads_the_vcf_the_command_would(tmp_path, library, capsys):
     vcf = _vcf(tmp_path)
 
-    by_input = _needs(capsys, library, "vcf", "clinvar", "--input", vcf)
+    by_input = _needs(capsys, library, "annotate", "clinvar", "--input", vcf)
 
     assert [m["id"] for m in by_input] == ["clinvar"]
 
@@ -299,7 +301,7 @@ def test_annotation_reads_the_configured_default_vcf(tmp_path, library, capsys):
         encoding="utf-8",
     )
 
-    missing = _needs(capsys, library, "vcf", "clinvar", "--config", str(config))
+    missing = _needs(capsys, library, "annotate", "clinvar", "--config", str(config))
 
     # The configured CRAM isn't read, so its genome isn't needed.
     assert [m["id"] for m in missing] == ["clinvar"]

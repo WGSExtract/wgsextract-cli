@@ -677,7 +677,7 @@ def _evidence_of(result: api.Result, role: str) -> dict | None:
 def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
     woman: tuple[str, str], tmp_path: Path
 ) -> None:
-    """Issue #863: `vcf clinvar` on a variant-only VCF listed only the
+    """Issue #863: `annotate clinvar` on a variant-only VCF listed only the
     pathogenic calls, so a site it doesn't list read as "not carried" even
     where nobody looked. With the caller's gVCF beside the VCF it reports each
     ClinVar pathogenic site's state and warns about those neither called nor
@@ -687,8 +687,8 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
     clinvar = _clinvar(tmp_path / "clinvar.vcf", _seq(ref))
 
     def run() -> api.Result:
-        return api.vcf.clinvar(
-            api.VcfClinvarParams(
+        return api.annotate.clinvar(
+            api.AnnotateClinvarParams(
                 vcf_input=tmp_path / "snps.vcf.gz", clinvar_file=clinvar,
                 ref=Path(ref), outdir=tmp_path / "clinvar", threads=1,
             )
@@ -718,7 +718,7 @@ def test_863_clinvar_reports_the_gvcf_state_of_pathogenic_sites_not_carried(
 def test_863_gnomad_rare_calls_report_their_gvcf_state(
     woman: tuple[str, str], tmp_path: Path
 ) -> None:
-    """Issue #863: `vcf gnomad --max-af` reports the gVCF's state at the rare
+    """Issue #863: `annotate gnomad --max-af` reports the gVCF's state at the rare
     calls it labelled, when the caller published one beside the VCF."""
     _, ref = woman
     _snp(woman, tmp_path, "gvcf")
@@ -729,8 +729,8 @@ def test_863_gnomad_rare_calls_report_their_gvcf_state(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
         encoding="utf-8",
     )
-    result = api.vcf.gnomad(
-        api.VcfGnomadParams(
+    result = api.annotate.gnomad(
+        api.AnnotateGnomadParams(
             vcf_input=tmp_path / "snps.vcf.gz", gnomad_file=gnomad, max_af=0.01,
             ref=Path(ref), outdir=tmp_path / "gnomad", threads=1,
         )

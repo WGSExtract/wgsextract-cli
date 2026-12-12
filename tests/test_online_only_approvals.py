@@ -5,7 +5,9 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import json
 import os
+import struct
 import subprocess
 import sys
 from collections.abc import Callable
@@ -15,8 +17,9 @@ from typing import Any
 import pytest
 
 from tests.consent_disclosure import record_consent_access
+from tests.consent_worker import read_worker_access, recorded_worker
 from tests.fake_tool_launchers import python_tool
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, write_fasta
 from tests.server_helpers import _serve
 from tests.test_online_only_files import (
     _CLOUD_REPARSE_TAG,
@@ -36,7 +39,7 @@ from wgsextract_cli.core import (
     pgs_reference,
     vcf_reference,
 )
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.dataless_io import OnlineOnlyError
 from wgsextract_cli.core.microarray import targets, templates
 from wgsextract_cli.core.microarray.ref_bases import find_local_fasta_for_build
@@ -50,7 +53,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.utils import UsageError, run_command
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
@@ -88,18 +91,26 @@ def test_record_consent_access_records_dir_fd_open(
     _offline(monkeypatch, placeholder, unrelated)
     monkeypatch.chdir(tmp_path)
 
+    empty = directory / "empty"
+    empty.mkdir()
     dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        with record_consent_access() as access:
+        with record_consent_access(deletion_roots=[directory]) as access:
             fd = os.open(os.fsencode(placeholder.name), os.O_RDONLY, dir_fd=dir_fd)
             with os.fdopen(fd, "rb") as stream:
                 assert stream.read() == b"sample"
+            os.unlink(os.fsencode(placeholder.name), dir_fd=dir_fd)
+            os.rmdir(empty)
+            unrelated.unlink()  # Not part of the selected deletion scope.
     finally:
         os.close(dir_fd)
 
     assert access.opened_paths == {placeholder.resolve()}
-    with pytest.raises(AssertionError, match="Undisclosed job access"):
-        access.assert_disclosed()
+    assert access.deleted_paths == {placeholder.resolve(), empty.resolve()}
+    with pytest.raises(AssertionError, match="paths=.*sample.txt"):
+        access.assert_disclosed(deletions=[placeholder, empty])
+    with pytest.raises(AssertionError, match="deletions=.*sample.txt"):
+        access.assert_disclosed(paths=[placeholder], deletions=[empty])
 
 
 def _fasta(folder: Path, name: str, chr1: int) -> Path:
@@ -114,7 +125,7 @@ def _use_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reflib: Path) 
     (its config.toml)."""
     monkeypatch.setitem(settings, "reference_library", str(reflib))
     (tmp_path / "config.toml").write_text(
-        f"reference_library = {str(reflib)!r}\n", encoding="utf-8"
+        f"reference_library = {json.dumps(str(reflib))}\n", encoding="utf-8"
     )
 
 
@@ -191,6 +202,85 @@ def run_approved_job(
         access.assert_disclosed(paths=submission.online_only)
     assert status == 0
     return submission.online_only, observed[0]
+
+
+def _dense_sa_listing_worker(placeholder: Path) -> list[str]:
+    return [
+        sys.executable,
+        "-c",
+        """
+import sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.test_online_only_approvals import _offline
+from wgsextract_cli.server.worker import main
+
+with MonkeyPatch.context() as patch:
+    _offline(patch, Path(sys.argv[1]))
+    raise SystemExit(main())
+""",
+        str(placeholder),
+    ]
+
+
+def test_2536_dense_sa_listing_discloses_and_guards_online_only_sampling_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    sa = Path(f"{fasta}.sa")
+    sa.write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
+    route = "/ops/ref/dense-sa"
+    params = {"ref": str(fasta), "list_files": True, "network": "off"}
+    with _serve(
+        tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(sa)
+    ) as client:
+        # An index can become online-only after admission. The worker must refuse it.
+        status, job = client.request("POST", route, params)
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "failed"), done
+        assert f"Make {sa.name} available" in done["result"]["error"]["message"]
+
+        _offline(monkeypatch, sa)
+        attempts = _forbid_reads(monkeypatch, {sa})
+        status, denied = client.request("POST", route, params)
+        assert (status, denied.get("error", {}).get("code")) == (
+            409,
+            "file_online_only",
+        ), denied
+        assert denied["online_only"]["files"] == [sa.name]
+        digest = denied["online_only"]["digest"]
+        status, job = client.request(
+            "POST", f"{route}?allow_online_only=1&online_only_digest={digest}", params
+        )
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "succeeded"), done
+        assert done["result"]["details"]["dense_suffix_array_files"] == []
+        assert not attempts
+
+
+def test_2536_dense_sa_listing_needs_no_approval_for_online_only_locator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fasta = tmp_path / "ref.fa"
+    fasta.touch()
+    Path(f"{fasta}.sa").write_bytes(struct.pack("<7Q", 0, 0, 0, 0, 0, 32, 800_000))
+    _offline(monkeypatch, fasta)
+    attempts = _forbid_reads(monkeypatch, {fasta})
+    with _serve(
+        tmp_path, [tmp_path], worker_command=_dense_sa_listing_worker(fasta)
+    ) as client:
+        status, job = client.request(
+            "POST",
+            "/ops/ref/dense-sa",
+            {"ref": str(fasta), "list_files": True, "network": "off"},
+        )
+        assert status == 202, job
+        status, done = client.request("GET", f"/jobs/{job['id']}?wait=20")
+        assert (status, done["status"]) == (200, "succeeded"), done
+    assert not attempts
 
 
 def test_2516_offline_ancestry_rerun_discloses_and_guards_the_reference(
@@ -335,8 +425,9 @@ def test_2516_offline_pgs_rerun_discloses_only_possible_calibration_inputs(
         assert attempts == []
 
 
-def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("cli", [False, True], ids=["server", "cli"])
+def test_haplogrep_requires_exact_online_only_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: bool
 ) -> None:
     tree_id = haplogrep_trees.DEFAULT_TREE
     tree = haplogrep_trees.tree_location(tree_id, tmp_path)
@@ -355,9 +446,11 @@ def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
     )
     _offline(monkeypatch, tree.path)
 
-    assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
     approved = frozenset({execution_context.online_only_key(tree.path)})
-    with monkeypatch.context() as patch, execution_context.bound(server_job=True):
+    with (
+        monkeypatch.context() as patch,
+        execution_context.bound(server_job=not cli, cli_run=cli),
+    ):
         attempts = _forbid_reads(patch, {tree.path})
         with pytest.raises(OnlineOnlyError, match="Make tree.yaml available"):
             haplogrep_trees.ensure_tree(tree_id, tmp_path)
@@ -369,7 +462,9 @@ def test_2516_haplogrep_still_verifies_in_cli_but_server_jobs_require_approval(
             haplogrep_trees.ensure_tree(tree_id, tmp_path)
         assert attempts == []
 
-    with execution_context.bound(server_job=True, approved_online_only=approved):
+    with execution_context.bound(
+        server_job=not cli, cli_run=cli, approved_online_only=approved
+    ):
         assert haplogrep_trees.ensure_tree(tree_id, tmp_path) == tree
 
 
@@ -471,7 +566,7 @@ def test_2274_approved_bam_index_does_not_let_signature_search_read_other_fai(
 def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Confirming a buildless online-only VCF for vcf annotate, which reads
+    """Confirming a buildless online-only VCF for annotate custom, which reads
     no FASTA for it, approves only the VCF: REF-base sampling skips an
     online-only hg19 FASTA and uses the local hg38 one."""
     reflib = tmp_path / "reflib"
@@ -506,7 +601,7 @@ def test_2274_approved_vcf_does_not_let_body_sampling_read_other_references(
     disclosed, detection = run_approved_job(
         tmp_path,
         monkeypatch,
-        "vcf/annotate",
+        "annotate/custom",
         {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
         lambda: vcf_reference.identify_vcf_reference(vcf, ref_lib_dir=str(reflib)),
     )
@@ -690,22 +785,25 @@ def test_2351_chip_reference_lookup_lists_a_bounded_folder(
 
 
 @pytest.mark.parametrize("command", ["align", "realign"])
+@pytest.mark.parametrize("cli_run", [False, True], ids=["server", "cli"])
 def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, cli_run: bool
 ) -> None:
-    """reads align/realign with a library folder as --ref: admission can't
-    name the FASTA the worker picks, so a server job stops before aligning
-    to an online-only one instead of downloading it, and doesn't download it
-    to check a managed FASTA's SHA-256 either."""
+    """Admission doesn't disclose aligner indexes for a library-selected FASTA."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
     fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
     _write_download_manifest(fasta)
+    # The CLI's FASTA guard would already refuse an online-only FASTA. Use
+    # an aligner index to exercise the later guard; keep the server FASTA case.
+    cloud = Path(f"{fasta}.ann") if cli_run else fasta
+    if cli_run:
+        cloud.touch()
     reads = tmp_path / "reads.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n", encoding="utf-8")
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
-    _offline(monkeypatch, fasta)
-    attempts = _forbid_reads(monkeypatch, {fasta})
+    _offline(monkeypatch, cloud)
+    attempts = _forbid_reads(monkeypatch, {cloud})
     options: dict[str, Any] = {
         "r1": reads,
         "ref": tmp_path / "reflib",
@@ -714,7 +812,7 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
         "native_aligners": "off",
     }
 
-    with execution_context.bound(server_job=True):
+    with execution_context.bound(server_job=not cli_run, cli_run=cli_run):
         result = (
             api.reads.align(api.ReadsAlignParams(**options), check=False)
             if command == "align"
@@ -724,10 +822,14 @@ def test_2351_alignment_refuses_an_undisclosed_online_only_library_target(
         )
 
     assert result.error is not None
-    assert "hg38.fa is online-only" in result.error.message
-    # A job's fields, not the CLI's flags.
-    assert "choose hg38.fa as ref so the job" in result.error.message
-    assert "--ref" not in result.error.message
+    if cli_run:
+        assert "--allow-online-only PATH" in result.error.message
+        assert str(cloud) in result.error.message
+    else:
+        # A job's fields, not the CLI's flags.
+        assert "hg38.fa is online-only" in result.error.message
+        assert "choose hg38.fa as ref so the job" in result.error.message
+        assert "--ref" not in result.error.message
     assert attempts == []
 
 
@@ -896,10 +998,11 @@ def test_2351_alignment_ignores_an_online_only_partial_download(
         refuse_unapproved_online_only_reference(fasta)
 
 
+@needs_tools("bcftools", "bgzip", "tabix")
 def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vcf annotate's ReferenceLibrary (annotation_context) names the
+    """annotate custom's ReferenceLibrary (annotation_context) names the
     library's managed FASTA without reading it; a server job doesn't hash an
     online-only one it wasn't approved to read, which would download it."""
     genomes = tmp_path / "reflib" / "genomes"
@@ -913,31 +1016,39 @@ def test_2351_vcf_annotate_job_does_not_hash_an_online_only_library_fasta(
         "chr1\t10\t.\tA\tG\t50\tPASS\t.\n",
         encoding="utf-8",
     )
+    table = tmp_path / "reflib" / "All_SNPs_hg38_ref.tab"
+    table.write_text("#CHROM\tPOS\tID\nchr1\t10\trsFixture\n", encoding="utf-8")
+    run_command(["bgzip", str(table)])
+    table = Path(f"{table}.gz")
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(table)])
     _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
     _offline(monkeypatch, fasta)
-    hashed: list[Path] = []
-    monkeypatch.setattr(
-        "wgsextract_cli.core.ref_library.download_manifest.file_digest",
-        lambda path, _cancel=None: hashed.append(path) or ("0" * 64, 0),
-    )
-
-    disclosed, selected = run_approved_job(
-        tmp_path,
-        monkeypatch,
-        "vcf/annotate",
-        {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
-        lambda: ReferenceLibrary(None, None, input_path=str(vcf)).fasta,
-    )
-
-    assert disclosed == ()
-    assert selected == str(fasta)
-    assert hashed == []
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[fasta])
+    request_path = "/ops/annotate/custom?wait=30"
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
+    ):
+        status, job = client.request(
+            "POST",
+            request_path,
+            {"vcf_input": str(vcf), "outdir": str(tmp_path / "out")},
+        )
+    read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
+    assert status == 200 and job["status"] == "succeeded", job
+    with gzip.open(
+        tmp_path / "out" / "annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as out:
+        assert "chr1\t10\trsFixture\t" in out.read()
 
 
 def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """vep run passes the library's FASTA to VEP (--fasta) for a VCF input
+    """annotate vep passes the library's FASTA to VEP (--fasta) for a VCF input
     too, so admission discloses an online-only one."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
@@ -955,7 +1066,7 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
     try:
         submission = manager.prepare_submission(
-            find("vep/run"), params, PathGuard([tmp_path])
+            find("annotate/vep"), params, PathGuard([tmp_path])
         )
     finally:
         manager.shutdown()
@@ -963,12 +1074,53 @@ def test_2351_vep_run_discloses_the_library_fasta_it_passes_for_a_vcf(
     assert submission.online_only == (fasta,)
 
 
+@needs_tools("bwa", "samtools")
 def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Trace admission and a real alignment worker with an online-only manifest."""
+    genomes = tmp_path / "reflib" / "genomes"
+    genomes.mkdir(parents=True)
+    sequence = "ACGT" * 30
+    fasta = write_fasta(genomes / "hg38.fa", {"chr1": sequence * 10})
+    run_command(["bwa", "index", str(fasta)])
+    manifest = _write_download_manifest(fasta)
+    reads = tmp_path / "reads.fastq"
+    reads.write_text(f"@r1\n{sequence}\n+\n{'I' * len(sequence)}\n", encoding="utf-8")
+    _use_library(tmp_path, monkeypatch, tmp_path / "reflib")
+    _offline(monkeypatch, manifest)
+    trace = tmp_path / "consent-access.json"
+    worker = recorded_worker(trace, online_only=[manifest])
+    request_path = "/ops/reads/align?wait=30&full=1"
+    with (
+        scoped_config(tmp_path / "config.toml"),
+        _serve(tmp_path, [tmp_path], network="off", worker_command=worker) as client,
+        record_consent_access() as admission_access,
+    ):
+        status, job = client.request(
+            "POST",
+            request_path,
+            {
+                "r1": str(reads),
+                "ref": str(tmp_path / "reflib"),
+                "outdir": str(tmp_path / "out"),
+                "aligner": "bwa",
+                "native_aligners": "off",
+                "threads": 1,
+            },
+        )
+    read_worker_access(trace).assert_disclosed()
+    admission_access.assert_disclosed(urls=[client.url + request_path])
+    assert status == 200 and job["status"] == "succeeded", job
+    assert job["result"]["provenance"]["reference"]["path"] == str(fasta)
+
+
+def test_reference_library_verify_fasta_refuses_unapproved_cli_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With a local library FASTA and an online-only .download.json manifest,
-    admission discloses neither file, so a server job skips verification
-    instead of opening the manifest; the CLI still verifies as before."""
+    admission discloses neither file. A server job skips verification,
+    whereas the CLI refuses unless the exact manifest was approved."""
     genomes = tmp_path / "reflib" / "genomes"
     genomes.mkdir(parents=True)
     fasta = _fasta(genomes, "hg38.fa", _HG38_CHR1)
@@ -1005,7 +1157,17 @@ def test_2351_server_job_does_not_open_an_online_only_download_manifest(
     assert hashed == []
     assert attempts == []
 
-    # Outside a server job, the CLI keeps verifying the managed FASTA.
-    cli_library = ReferenceLibrary(tmp_path / "reflib", None)
-    assert cli_library.fasta == str(fasta)
+    with monkeypatch.context() as patch, execution_context.bound(cli_run=True):
+        attempts = _forbid_reads(patch, {manifest})
+        with pytest.raises(OnlineOnlyError, match="--allow-online-only PATH") as error:
+            ReferenceLibrary(tmp_path / "reflib", None)
+        assert str(manifest) in str(error.value)
+        assert attempts == []
+
+    with execution_context.bound(
+        cli_run=True,
+        approved_online_only=frozenset({execution_context.online_only_key(manifest)}),
+    ):
+        cli_library = ReferenceLibrary(tmp_path / "reflib", None)
+        assert cli_library.fasta == str(fasta)
     assert hashed == [fasta]

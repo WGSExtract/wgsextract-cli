@@ -32,6 +32,10 @@ You rarely need to name it. --ref takes a FASTA file or a folder; without
 (the 'reflib' setting). WGS Extract picks the FASTA whose sequence dictionary
 matches the BAM/CRAM header, so a library can hold several builds.
 
+If a reference file is online-only, make it available on this device first.
+To let the cloud provider download it in one CLI run, pass --allow-online-only
+PATH for each exact file you approve. A FASTA and its indexes are separate.
+
 Set up the reference library once, then check a FASTA if a command complains:
   wgsextract ref library --list
   wgsextract ref library --install hs38
@@ -40,14 +44,14 @@ Set up the reference library once, then check a FASTA if a command complains:
 """,
     ),
     "builds": HelpTopic(
-        "Genome builds (hg19, hg38, T2T) and moving between them.",
+        "Genome builds (build 37, build 38, T2T) and moving between them.",
         """\
 A build is a version of the human reference genome. The same position has
 different coordinates in different builds, so a BAM/CRAM, its reference and
 any VCF or annotation used with it must all be the same build.
-  hg19 / GRCh37   older; many older BAMs and consumer tests use it
-  hg38 / GRCh38   the current standard for most labs
-  T2T / CHM13     the first complete, gap-free human genome
+  Build 37  older coordinates (GRCh37 and hg19 differ in naming and MT)
+  Build 38  current standard (GRCh38 and hg38 differ in naming and decoys)
+  T2T       CHM13, the first complete, gap-free human genome
 
 'info' reports a file's build. To move a BAM/CRAM to another build, re-map
 its reads with 'reads realign' (--ref names the build to move to):

@@ -10,6 +10,10 @@ import pytest
 
 from tests.fakes.parabricks import FakeParabricks
 from tests.htslib_helpers import needs_tools, sam_to_bam, write_fasta
+from tests.realign_fixtures import prepare_realign_sample
+from tests.realign_fixtures import (
+    reuse_realign_tool_versions as reuse_realign_tool_versions,
+)
 from tests.test_realign import (
     _args as _args,
 )
@@ -44,6 +48,8 @@ from wgsextract_cli.core import parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.atomic_output import atomic_output_mode
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_realign_tool_versions")
 
 
 def test_existing_fastqs_are_reused_and_kept(tmp_path, monkeypatch, source):
@@ -185,12 +191,30 @@ def filtered_alignments(
     return bam, str(cram), ref, input_ref, pairs
 
 
+@pytest.fixture(scope="module")
+def paired_files_baselines(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[
+    Path,
+    dict[tuple[str, bool], tuple[str, str]],
+    dict[str, tuple[Path, Path]],
+]:
+    return tmp_path_factory.mktemp("paired-files-baselines"), {}, {}
+
+
 @needs_tools("samtools")
 @pytest.mark.parametrize("cram", [False, True], ids=["bam", "cram"])
 @pytest.mark.parametrize("markdup", [False, True], ids=["auto-marker", "markdup"])
 @pytest.mark.parametrize("aligner", ["bwa", "bwa-mem2", "minimap2"])
 def test_paired_stream_body_matches_files_including_discarded_reads(
-    tmp_path, filtered_alignments, monkeypatch, ram, cram, markdup, aligner
+    tmp_path,
+    filtered_alignments,
+    paired_files_baselines,
+    monkeypatch,
+    ram,
+    cram,
+    markdup,
+    aligner,
 ):
     if realign.align_cmd.get_tool_path(aligner) is None:
         pytest.skip(f"{aligner} unavailable")
@@ -206,22 +230,59 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
                 "get_tool_path",
                 lambda tool: None if tool == "samblaster" else original(tool),
             )
-    for mode in ("files", "stream"):
+    baselines_root, baselines, extracted_fastqs = paired_files_baselines
+    key = (aligner, markdup)
+    if key not in baselines:
+        files_dir = baselines_root / f"{aligner}-{int(markdup)}"
+        files_dir.mkdir(parents=True, exist_ok=True)
+        # Exercise real file extraction on both BAM and CRAM inputs, then reuse
+        # the identical extracted FASTQs for the remaining aligner baselines.
+        if "bam" in extracted_fastqs and "cram" in extracted_fastqs:
+            r1_src, r2_src = extracted_fastqs["bam"]
+            (files_dir / r1_src.name).write_bytes(r1_src.read_bytes())
+            (files_dir / r2_src.name).write_bytes(r2_src.read_bytes())
+            baseline_cram = False
+        else:
+            baseline_cram = (
+                cram
+                if ("cram" if cram else "bam") not in extracted_fastqs
+                else ("cram" not in extracted_fastqs)
+            )
         realign.run(
             _args(
-                source,
+                encoded if baseline_cram else bam,
                 ref=ref,
-                input_ref=input_ref if cram else None,
+                input_ref=input_ref if baseline_cram else None,
                 aligner=aligner,
-                outdir=str(tmp_path / mode),
-                keep_fastq=mode == "files",
+                outdir=str(files_dir),
+                keep_fastq=True,
                 **({"native_aligners": "off"} if aligner == "minimap2" else {}),
             )
         )
-    files = tmp_path / "files" / "filtered_aligned.bam"
+        fmt_key = "cram" if baseline_cram else "bam"
+        if fmt_key not in extracted_fastqs:
+            extracted_fastqs[fmt_key] = (
+                files_dir / "filtered_R1.fastq.gz",
+                files_dir / "filtered_R2.fastq.gz",
+            )
+        files = files_dir / "filtered_aligned.bam"
+        baselines[key] = (_view("view", files), _view("view", "-H", files))
+    files_body, files_header = baselines[key]
+
+    realign.run(
+        _args(
+            source,
+            ref=ref,
+            input_ref=input_ref if cram else None,
+            aligner=aligner,
+            outdir=str(tmp_path / "stream"),
+            keep_fastq=False,
+            **({"native_aligners": "off"} if aligner == "minimap2" else {}),
+        )
+    )
     stream = tmp_path / "stream" / "filtered_aligned.bam"
     body = _view("view", stream)
-    assert body == _view("view", files)
+    assert body == files_body
     assert len(body.splitlines()) == pairs * 2
     assert "singleton" not in body
     header = _view("view", "-H", stream)
@@ -230,17 +291,16 @@ def test_paired_stream_body_matches_files_including_discarded_reads(
         assert ".fastq.gz" not in header
     else:
         assert "-p " in header
-    assert ".fastq.gz" in _view("view", "-H", files)
+    assert ".fastq.gz" in files_header
     assert not list((tmp_path / "stream").glob("*.fastq.gz"))
     assert not list((tmp_path / "stream").glob(".collate_*"))
 
 
 @needs_tools("minimap2", "samtools")
 def test_1125_minimap2_memory_fallback_keeps_extraction_step(
-    tmp_path, genome_and_ref, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog
 ):
-    genome, ref = genome_and_ref
-    source, pairs = _old_alignment(tmp_path, genome)
+    _, ref, source, pairs = prepare_realign_sample(tmp_path, bwa_index=False)
     monkeypatch.setattr(realign_steps, "available_memory", lambda: 256 * 1024**2)
     with caplog.at_level(logging.INFO):
         realign.run(
@@ -259,9 +319,8 @@ def test_1125_minimap2_memory_fallback_keeps_extraction_step(
 
 
 @needs_tools("minimap2", "samtools")
-def test_1125_forced_minimap2_extract_replaces_cached_mates(tmp_path, genome_and_ref):
-    genome, ref = genome_and_ref
-    source, pairs = _old_alignment(tmp_path, genome)
+def test_1125_forced_minimap2_extract_replaces_cached_mates(tmp_path):
+    _, ref, source, pairs = prepare_realign_sample(tmp_path, bwa_index=False)
     outdir = tmp_path / "out"
     options = {
         "ref": ref,
@@ -279,10 +338,9 @@ def test_1125_forced_minimap2_extract_replaces_cached_mates(tmp_path, genome_and
 
 @needs_tools("minimap2", "samtools")
 def test_1125_failed_late_memory_fallback_keeps_previous_alignment(
-    tmp_path, genome_and_ref, monkeypatch, caplog
+    tmp_path, monkeypatch, caplog
 ):
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path, bwa_index=False)
     outdir = tmp_path / "out"
     output = outdir / "x_aligned.bam"
     options = {
@@ -345,11 +403,10 @@ def test_single_end_reads_are_refused_before_extraction(
 
 
 @needs_tools("bwa", "samtools")
-def test_streamed_cram_output_matches_file_path(tmp_path, genome_and_ref, monkeypatch):
+def test_streamed_cram_output_matches_file_path(tmp_path, monkeypatch):
     for module in (realign.align_cmd, preparation, short_reads):
         monkeypatch.setattr(module, "streaming_mapping_fits", lambda *_a, **_kw: True)
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path)
     for mode in ("files", "stream"):
         realign.run(
             _args(
@@ -374,13 +431,11 @@ def test_streamed_cram_output_matches_file_path(tmp_path, genome_and_ref, monkey
 @needs_tools("bwa", "samtools")
 def test_native_stream_failure_removes_partial_output_and_collation(
     tmp_path,
-    genome_and_ref,
     monkeypatch,
 ):
     for module in (realign.align_cmd, preparation, short_reads):
         monkeypatch.setattr(module, "streaming_mapping_fits", lambda *_a, **_kw: True)
-    genome, ref = genome_and_ref
-    source, _ = _old_alignment(tmp_path, genome)
+    _, ref, source, _ = prepare_realign_sample(tmp_path, bwa_index=False)
     monkeypatch.setattr(preparation, "ensure_bwa_index", lambda _ref: None)
     outdir = tmp_path / "failure"
     with pytest.raises(WGSExtractError, match="bwa alignment failed"):

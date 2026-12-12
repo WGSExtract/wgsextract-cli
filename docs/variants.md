@@ -25,14 +25,14 @@ SNP site's values.
 
 `vcf indel` normalizes IUPAC reference codes to their first alphabetical
 base (`R` → `A`), as VCF requires, preventing full hs38DH calls aborting at
-ambiguous bases. Ordinary alleles are unchanged. `vcf to-fasta` reconciles
+ambiguous bases. Ordinary alleles are unchanged. `consensus apply` reconciles
 compatible ambiguity in temporary input, not exported VCFs or called ALTs.
 With `--uncalled auto`, a gVCF declared by WGS Extract's reference-evidence
 header or GATK-style reference confidence bands masks uncovered bases as `N`,
 even if there are no multi-base reference blocks. Without a declaration,
 the command checks the first records for reference blocks; for a variant-only
 VCF, it leaves uncovered positions as reference bases.
-Regional `vcf to-fasta --uncalled n` reads only indexed overlapping records,
+Regional `consensus apply --uncalled n` reads only indexed overlapping records,
 including deletions/gVCF blocks beginning before the region; whole-genome
 masking is unchanged.
 
@@ -198,7 +198,7 @@ name rather than group digits, use a BED file to make the selection explicit.
 VCFs from sequencing services often stop other tools: plain gzip instead of
 BGZF, no or a stale index, unsorted records, `1` where the reference says
 `chr1`, or records on contigs and INFO/FORMAT/FILTER IDs the header never
-declares. `vcf prepare` reads the VCF once, repairs what it finds and writes
+declares. `vcf repair` reads the VCF once, repairs what it finds and writes
 `<stem>_prepared.vcf.gz` with a `.tbi` (`.csi` for contigs over 512 Mb). It
 never changes the input, and checks the prepared record count before
 publishing, so no record is lost.
@@ -231,9 +231,9 @@ number of `repairs`.
 `vcf index` indexes a bgzipped VCF in place (`.tbi`, or `.csi` for contigs
 over 512 Mb) or a BCF (`.csi`), replacing any index it has; `vcf unindex`
 deletes them. A plain or gzip VCF can't be indexed. Lab vendors often deliver
-plain gzip, which many tools refuse: `vcf bgzf` recompresses it as BGZF and
+plain gzip, which many tools refuse: `vcf compress` recompresses it as BGZF and
 indexes it, changing nothing else (`bgzip` keeps every byte). It writes the
-input's name in the output folder, never over the input; `vcf prepare` also
+input's name in the output folder, never over the input; `vcf repair` also
 repairs what else stops other tools.
 
 `vcf info` says whether a file is a gVCF, with reference (no-variant) blocks
@@ -261,13 +261,13 @@ renamed to the first VCF's sample, with a `merge_sample_renamed` warning, so
 merge only VCFs of the same person. VCFs whose headers give a chromosome
 different lengths, however they spell it (`1` or `chr1`), were called on
 different reference builds and are refused, as are VCFs that spell one
-chromosome differently: give them the reference's names with `vcf prepare
+chromosome differently: give them the reference's names with `vcf repair
 --ref` first. The merge
 is `<stem>_merged.vcf.gz`, from the first VCF, unless `--output` names it.
 
 ## Structural variants
 
-`vcf sv` defaults to Delly 2 (`delly sr`); `vcf cnv` uses `delly cnv`,
+`call sv` defaults to Delly 2 (`delly sr`); `call cnv` uses `delly cnv`,
 which needs no mappability map (`--map` is accepted but ignored).
 On macOS, install Delly with `pixi install --locked -e delly`. WGS Extract
 finds it in that environment; Delly still requires htslib 1.24, while the
@@ -276,7 +276,7 @@ ONT detection/`--ont` or `--long-read` selects Sniffles; `--pacbio` supports
 pbsv/Sniffles. Explicit `--caller` wins, but Delly with a long-read flag
 or pbsv with ONT is rejected. See [structural variants](ont.md#structural-variants).
 
-Delly (`vcf sv` and `vcf cnv`) and Sniffles accept a single region, a
+Delly (`call sv` and `call cnv`) and Sniffles accept a single region, a
 comma-separated list such as `chr1:1-10000,chr1:20000-40000`, or a BED file.
 Text ranges are 1-based and inclusive; BED intervals are 0-based and half-open.
 Low-coverage checks sample the same selected intervals with either format.
@@ -284,7 +284,7 @@ For Delly and Sniffles, `chr1:1000` or `chr1:1000-` runs through the end of
 the contig, and `chr1:-1000` starts at base 1. BEDPE files are not supported.
 Region contigs must be present in both the alignment and the reference. pbsv
 accepts one region only, not a list or BED file. The same limits apply to
-`vcf call --types sv` or `--types cnv`. If SNPs or indels are also requested,
+`call all --types sv` or `--types cnv`. If SNPs or indels are also requested,
 use text regions: the small-variant stage does not accept a BED file.
 
 ## One gene
@@ -293,7 +293,7 @@ use text regions: the small-variant stage does not accept a BED file.
 span from the bundled NCBI RefSeq annotations (aliases resolve, as in
 `health panel bed`), its RefSeq transcripts and exons when `ref gene-map` installed
 them, the sample's carried variants in it from `--vcf-input` (the same columns
-as `vcf table`: consequence, ClinVar, gnomAD frequency, research-only ACMG
+as `vcf export`: consequence, ClinVar, gnomAD frequency, research-only ACMG
 class) and `samtools depth` over each exon of `--input` (BAM or CRAM) against
 `--min-depth` (default: config `confidence_min_depth`). Each variant is tagged
 with the filters it passes: `rare_damaging` (gnomAD AF below 1%, or absent from
@@ -309,8 +309,8 @@ wgsextract info gene --gene BRCA1 --input sample.cram --vcf-input sample_annotat
 `transcripts`, `variants` (rows, the annotations present and the header lines
 each came from), `coverage` (gene, 100 bins and each distinct exon, with
 `below` when any base is under the threshold) and `notices`. A notice names
-what is missing and the command that makes it (`ref gene-map`, `vep run`,
-`vcf clinvar`, `vcf gnomad`, `health acmg`, `vcf call`); nothing is downloaded.
+what is missing and the command that makes it (`ref gene-map`, `annotate vep`,
+`annotate clinvar`, `annotate gnomad`, `health acmg`, `call all`); nothing is downloaded.
 
 `info gene` has no online mode. The desktop's optional
 [gene.iobio hand-off](../gui/docs/gene-page.md#open-in-geneiobio) requires
@@ -323,7 +323,7 @@ The desktop app's [gene page](../gui/docs/gene-page.md) shows this document.
 
 Gene filtering (`--gene`) requires rebuilt/current `ref gene-map` maps,
 hg19/hg38 only, not T2T; see [reference verification](reference-genomes.md#verification-and-gene-maps).
-`vcf clinvar`, `vcf gnomad --max-af` and analyze's discovery report write
+`annotate clinvar`, `annotate gnomad --max-af` and analyze's discovery report write
 technical `high`/`moderate`/`low` labels and reason codes to INFO/WGSE_CONF,
 `.confidence.tsv` and manifests. `health pgx` publishes confidence labels
 only in its `.confidence.tsv` and manifest, not in an annotated VCF.
@@ -334,7 +334,7 @@ See [rules, rationale and validation](variant-confidence.md).
 - `ref gnomad --release 4.1 --download` streams the native-GRCh38 joint
   exome/genome VCFs (~880 GB, hours). For each passing ALT with positive joint
   frequency, the table keeps the joint frequency, maximum ancestry-group
-  frequency and alternate homozygote count. `vcf gnomad` transfers them to
+  frequency and alternate homozygote count. `annotate gnomad` transfers them to
   `GNOMAD_AF`, `GNOMAD_POPMAX_AF` and `GNOMAD_NHOMALT`, respectively.
   Older tables remain readable, but may omit fields or combine multiple ALTs
   in one row. The same `--download` command rebuilds them in the current
@@ -357,7 +357,7 @@ See [rules, rationale and validation](variant-confidence.md).
 ## Pharmacogenomics and repeat typing
 
 `ref pharmgkb` builds `downloads/pharmgkb_hg38.tsv.gz` from ClinPGx (formerly
-PharmGKB) clinical annotations and variant locations. `vcf pharmgkb` matches
+PharmGKB) clinical annotations and variant locations. `annotate pharmgkb` matches
 annotated SNV alleles only, not star alleles/haplotypes (CYP2D6*4) or indels;
 hg38 only. Data is CC BY-SA 4.0 under the
 [ClinPGx policy](https://www.clinpgx.org/page/dataUsagePolicy), research use,

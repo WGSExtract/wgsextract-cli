@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -441,7 +442,8 @@ def _run_fake_gatk(
     if not state_path.is_file():
         return None
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    if state.get("on_contig") or state.get("windows"):
+    on_contig = state.get("on_contig") or {}
+    if any(action != "slow" for action in on_contig.values()):
         return None
     if args[:1] == ["--version"]:
         ver = state.get("version", "4.6.2.0")
@@ -471,9 +473,17 @@ def _run_fake_gatk(
 
     def local(flag: str) -> str:
         value = opts[flag]
+        if state.get("windows") and "/" in value:
+            raise _ScriptExit(
+                f"A USER ERROR has occurred: {flag} {value} is not a Windows path"
+            )
         return value.replace("\\", "/") if os.sep == "/" else value
 
-    ref, alignment, out, tmp = (local(f) for f in ("-R", "-I", "-O", "--tmp-dir"))
+    try:
+        ref, alignment, out, tmp = (local(f) for f in ("-R", "-I", "-O", "--tmp-dir"))
+        l_path = local("-L") if "-L" in opts else None
+    except _ScriptExit as exc:
+        return 1, "", f"{exc.code}\n"
     stem = ref[: -len(".gz")] if ref.endswith(".gz") else ref
     if not os.path.isfile(stem.rsplit(".", 1)[0] + ".dict"):
         return (
@@ -497,13 +507,14 @@ def _run_fake_gatk(
             "",
             "htsjdk.samtools.cram.CRAMException: CRAM version 3.1 is not supported\n",
         )
-    intervals = (
-        Path(local("-L")).read_text(encoding="utf-8").split() if "-L" in opts else []
-    )
+    intervals = Path(l_path).read_text(encoding="utf-8").split() if l_path else []
     if state["fail"]:
         return 1, "", f"A USER ERROR has occurred: {state['fail']}\n"
+    for contig, action in on_contig.items():
+        if action == "slow" and any(i.split(":")[0] == contig for i in intervals):
+            time.sleep(0.05)
     if intervals:
-        l_path = local("-L")
+        assert l_path is not None
         if l_path.endswith(".bed"):
             regions = ["-R", l_path]
             regions_key = "R:" + Path(l_path).read_text(encoding="utf-8")
@@ -778,10 +789,11 @@ def _run_fake_pbrun(
     if not args:
         return None
     tool, rest = args[0], args[1:]
-    if tool not in ("deepvariant", "haplotypecaller"):
+    if tool not in ("deepvariant", "haplotypecaller", "fq2bam", "minimap2"):
         return None
     log_path = _parse_header_var(script_text, "LOG")
     gpus_path = _parse_header_var(script_text, "GPUS")
+    tools_map = _parse_header_var(script_text, "TOOLS")
     beds = [rest[i + 1] for i, arg in enumerate(rest) if arg == "--interval-file"]
     intervals = [
         line.split()[:3]
@@ -801,13 +813,20 @@ def _run_fake_pbrun(
         for g in json.loads(Path(gpus_path).read_text(encoding="utf-8"))
         if g is not None
     ]
-    low = {"haplotypecaller": "--htvc-low-memory"}.get(tool)
-    need = (
-        ({"haplotypecaller": 11_001}.get(tool, 13_865))
-        if low in rest
-        else ({"haplotypecaller": 17_563}.get(tool, 13_211))
-    )
-    if any(g["total"] - g["used"] < need for g in gpus):
+    low = {
+        "fq2bam": "--low-memory",
+        "minimap2": "--low-memory",
+        "haplotypecaller": "--htvc-low-memory",
+    }.get(tool)
+
+    def need(gpu: Mapping[str, int]) -> int:
+        if low in rest:
+            return {"haplotypecaller": 11_001}.get(tool, 13_865)
+        if tool == "fq2bam":
+            return gpu["total"] - 2_527
+        return {"minimap2": 17_500, "haplotypecaller": 17_563}.get(tool, 13_211)
+
+    if any(g["total"] - g["used"] < need(g) for g in gpus):
         return 1, "", f"pbrun {tool}: cudaErrorMemoryAllocation: out of memory\n"
 
     def opt(name: str) -> str | None:
@@ -821,6 +840,73 @@ def _run_fake_pbrun(
     if not tmp_dir or not os.path.isdir(tmp_dir):
         return 1, "", "pbrun: --tmp-dir isn't a directory\n"
     assert ref is not None
+    if tool in ("fq2bam", "minimap2"):
+        if not isinstance(tools_map, dict):
+            return None
+
+        def pipe(stages: list[list[str]], out_path: str) -> tuple[int, str, str]:
+            procs: list[subprocess.Popen[Any]] = []
+            for stage in stages:
+                stdin_arg = procs[-1].stdout if procs else subprocess.DEVNULL
+                procs.append(
+                    _REAL_POPEN(stage, stdin=stdin_arg, stdout=subprocess.PIPE)
+                )
+            cram = (
+                ["-O", "cram", "--reference", ref] if out_path.endswith(".cram") else []
+            )
+            sort = _REAL_RUN(
+                [tools_map["samtools"], "sort", *cram, "-o", out_path, "-"],
+                stdin=procs[-1].stdout,
+            )
+            if any(p.wait() for p in procs) or sort.returncode:
+                return 1, "", f"pbrun {tool}: alignment failed\n"
+            _REAL_RUN([tools_map["samtools"], "index", out_path], check=True)
+            Path(out_path.rsplit(".", 1)[0] + "_chrs.txt").write_text(
+                "chr1\n", encoding="utf-8"
+            )
+            return 0, "", ""
+
+        out_bam = opt("--out-bam")
+        assert out_bam is not None
+        if tool == "fq2bam":
+            paired = "--in-fq" in rest
+            at = rest.index("--in-fq" if paired else "--in-se-fq") + 1
+            reads, rg = rest[at : at + 1 + paired], rest[at + 1 + paired]
+            if "\\tPU:" not in rg:
+                return 1, "", "pbrun fq2bam: the read group needs a PU\n"
+            return pipe([[tools_map["bwa"], "mem", "-R", rg, ref, *reads]], out_bam)
+        preset_map = {
+            "map-hifi": "map-hifi",
+            "map-ont": "map-ont",
+            "map-pbmm2": "map-hifi",
+        }
+        preset = opt("--preset")
+        assert preset is not None
+        mm2 = [tools_map["minimap2"], "-a", "-y", "-x", preset_map[preset]]
+        if "--in-bam" in rest:
+            in_bam_arg = opt("--in-bam")
+            assert in_bam_arg is not None
+            header = _REAL_RUN(
+                [tools_map["samtools"], "view", "-H", in_bam_arg],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            rg = next(line for line in header.splitlines() if line.startswith("@RG"))
+            return pipe(
+                [
+                    [tools_map["samtools"], "fastq", "-T", "RG", in_bam_arg],
+                    [*mm2, "-R", rg.replace("\t", "\\t"), ref, "-"],
+                ],
+                out_bam,
+            )
+        in_fq = opt("--in-fq")
+        assert in_fq is not None
+        rg = (
+            f"@RG\\tID:{opt('--read-group-id-prefix')}\\tSM:{opt('--read-group-sm')}"
+            f"\\tLB:{opt('--read-group-lb')}\\tPL:{opt('--read-group-pl')}"
+        )
+        return pipe([[*mm2, "-R", rg, ref, in_fq]], out_bam)
     starts: list[tuple[str, int]] = []
     for interval in every("-L"):
         if os.path.isabs(interval) or interval.endswith(".bed"):
@@ -1046,7 +1132,8 @@ def _run_fake_docker(
     if tool_name == "pbrun":
         if (
             len(effective_command) < 2
-            or effective_command[1] not in ("deepvariant", "haplotypecaller")
+            or effective_command[1]
+            not in ("deepvariant", "haplotypecaller", "fq2bam", "minimap2")
             or _parse_header_var(tool_script, "LOG") is None
             or _parse_header_var(tool_script, "GPUS") is None
         ):
@@ -1315,9 +1402,111 @@ def _is_vcf_alleles_cmd(cmd: list[str]) -> bool:
         return False
 
 
+def _run_fake_wgse_clair3(
+    script_text: str,
+    args: list[str],
+    env: Mapping[str, str],
+    stdin_obj: Any,
+    *,
+    bcftools: str,
+    samtools: str,
+) -> tuple[int, str, str] | None:
+    state_match = re.search(r"Path\((['\"].*?['\"])\)\.read_text\(\)", script_text)
+    exec_match = re.search(r"os\.execv\((['\"].*?['\"]),", script_text)
+    if state_match is None or exec_match is None:
+        return None
+    state_path = Path(ast.literal_eval(state_match.group(1)))
+    target_path = Path(ast.literal_eval(exec_match.group(1)))
+    if args == ["--wgse-device-check"]:
+        text = state_path.read_text(encoding="utf-8")
+        if text == "unusable":
+            return 4, "", ""
+        return 0, text + "\n", ""
+    target_script = _read_tool_script(target_path)
+    if target_script is None:
+        return None
+    meta = _parse_clair3_meta(target_script)
+    if meta is None:
+        return None
+    return _run_fake_clair3(
+        target_path.parent,
+        args,
+        meta,
+        env,
+        stdin_obj,
+        bcftools=bcftools,
+        samtools=samtools,
+    )
+
+
+def _run_fake_pharmcat_pipeline(
+    script_path: Path, args: list[str], cwd: str | Path | None
+) -> tuple[int, str, str] | None:
+    try:
+        script = script_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if '"shadow_jar"' not in script or '"omit-phenotypes"' not in script:
+        return None
+    here = script_path.parent
+    out = Path(args[args.index("-o") + 1])
+    bf = args[args.index("-bf") + 1]
+    outside = out / f"{bf}.outside.tsv"
+    shutil.copy(args[0], here / "seen.vcf.gz")
+    cwd_path = Path(cwd) if cwd is not None else Path.cwd()
+    (here / "run.json").write_text(
+        json.dumps(
+            {
+                "argv": args,
+                "shadow_jar": (cwd_path / "pharmcat.jar").is_file(),
+                "outside": outside.read_text(encoding="utf-8")
+                if outside.exists()
+                else None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    if (here / "exit").exists():
+        return int((here / "exit").read_text(encoding="utf-8")), "", ""
+    (out / f"{bf}.report.html").write_text("<html></html>", encoding="utf-8")
+    if (here / "omit-phenotypes").exists():
+        return 0, "", ""
+    genes: dict[str, Any] = {
+        "CYP2C19": {
+            "callSource": "MATCHER",
+            "recommendationDiplotypes": [
+                {
+                    "allele1": {"name": "*1"},
+                    "allele2": {"name": "*17"},
+                    "phenotypes": ["Rapid Metabolizer"],
+                    "lookupKey": ["Rapid Metabolizer"],
+                }
+            ],
+        }
+    }
+    if outside.exists():
+        for line in outside.read_text(encoding="utf-8").splitlines():
+            gene, genotype = line.split("\t")[:2]
+            a, b = genotype.split("/")
+            genes[gene] = {
+                "recommendationDiplotypes": [
+                    {
+                        "allele1": {"name": a},
+                        "allele2": {"name": b},
+                        "phenotypes": ["Outside call"],
+                    }
+                ]
+            }
+    (out / f"{bf}.phenotype.json").write_text(
+        json.dumps({"geneReports": genes}), encoding="utf-8"
+    )
+    return 0, "", ""
+
+
 def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi
-    and pipeline vcf_alleles.py stages in-process at ``ProcessRegistry.spawn``."""
+    """Run FakeGatk, FakeClair3, FakeParabricks, FakeDocker, fake nvidia-smi,
+    fake wgse-clair3, fake pharmcat_pipeline, and pipeline vcf_alleles.py stages
+    in-process at ``ProcessRegistry.spawn``."""
 
     def spawn(
         self: process_registry.ProcessRegistry,
@@ -1341,6 +1530,20 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                         stderr=kwargs.get("stderr"),
                     ),
                 )
+            if (
+                len(cmd) >= 2
+                and cmd[0] == sys.executable
+                and Path(cmd[1]).name == "pharmcat_pipeline"
+            ):
+                pharmcat_result = _run_fake_pharmcat_pipeline(
+                    Path(cmd[1]), cmd[2:], kwargs.get("cwd")
+                )
+                if pharmcat_result is not None:
+                    code, out_s, err_s = pharmcat_result
+                    return cast(
+                        subprocess.Popen[Any],
+                        _build_process(cmd, code, out_s, err_s, kwargs),
+                    )
             env = cast(Mapping[str, str] | None, kwargs.get("env"))
             resolved = _resolve_executable(cmd[0], env)
             script = _read_tool_script(resolved) if resolved is not None else None
@@ -1370,6 +1573,15 @@ def install_in_process_caller_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
                             bcftools=_BCFTOOLS,
                             samtools=_SAMTOOLS,
                         )
+                elif name == "wgse-clair3" and "--wgse-device-check" in script:
+                    result = _run_fake_wgse_clair3(
+                        script,
+                        cmd[1:],
+                        env or os.environ,
+                        kwargs.get("stdin"),
+                        bcftools=_BCFTOOLS,
+                        samtools=_SAMTOOLS,
+                    )
                 elif name == "docker" and "FAKE_DV_IN_IMAGE" in script:
                     result = _run_fake_docker(
                         script,

@@ -147,7 +147,7 @@ def test_compare_1295_counts_carried_alt_and_genotype_separately(callsets, tmp_p
         capture_output=True,
     ).stdout
     assert indexed.splitlines() == ["G\tcarried,carried", "T\tcarried,carried"]
-    table = api.vcf.table(api.VcfTableParams(vcf_input=anchor, outdir=outdir))
+    table = api.vcf.export(api.VcfExportParams(vcf_input=anchor, outdir=outdir))
     exported = _rows(
         Path(
             next(

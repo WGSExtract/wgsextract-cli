@@ -1,18 +1,25 @@
+import gzip
 import hashlib
 import json
 import logging
 import os
 import sys
+import tempfile
 from contextlib import closing
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, write_fasta
+from tests.fakes.in_process_callers import install_in_process_caller_fakes
+from tests.htslib_helpers import bgzip_index, needs_htslib, write_fasta
 from tests.http_server import RangeServer
 from tests.test_pharmcat_resources import reference_archive, update_positions
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli import api
+from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands.health import pharmcat
 from wgsextract_cli.commands.health.pharmcat import (
     merge_outside_calls,
@@ -21,8 +28,26 @@ from wgsextract_cli.commands.health.pharmcat import (
 )
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core import runtime
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _fast_caller_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_caller_fakes(monkeypatch)
+
+
+@cache
+def _cli_parser() -> tuple[Any, Any]:
+    return build_parser(lazy=True)
+
+
+def run_wgsextract(*argv: str) -> None:
+    args, _ = parse_args(*_cli_parser(), list(argv))
+    args.func(args)
 
 
 def test_summary_lists_called_genes_and_preserves_unknown(tmp_path):
@@ -147,24 +172,48 @@ if outside.exists():
 REF_SEQS = {"chr1": "ACGT" * 100, "chr2": "TTGCA" * 80}
 
 
+_RELEASE_TEMPLATE_CACHE: dict[tuple[str | None, str | None], dict[str, bytes]] = {}
+_VCF_CACHE: dict[tuple[str, str | None, str | None], tuple[bytes, bytes]] = {}
+
+
 def _release(directory: Path) -> Path:
     """A PharmCAT release whose pipeline is FAKE_PIPELINE, with gene regions
     chr1:101-200 and chr2:11-50 and its GRCh38 reference already fetched."""
     directory.mkdir(parents=True)
+    key = (get_tool_path("bgzip"), get_tool_path("samtools"))
+    cached = _RELEASE_TEMPLATE_CACHE.get(key)
+    if cached is None:
+        with tempfile.TemporaryDirectory() as stage_name:
+            stage = Path(stage_name)
+            update_positions(
+                stage,
+                "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+            )
+            plain = write_fasta(stage / "reference.fna", REF_SEQS)
+            with open(stage / REFERENCE_FASTA, "wb") as f:
+                run_command(["bgzip", "-c", str(plain)], stdout=f)
+            run_command(["samtools", "faidx", str(stage / REFERENCE_FASTA)])
+            cached = {
+                name: (stage / name).read_bytes()
+                for name in (
+                    "pharmcat_positions.vcf",
+                    "pharmcat_positions.vcf.bgz",
+                    "reference.fna",
+                    "reference.fna.fai",
+                    REFERENCE_FASTA,
+                    f"{REFERENCE_FASTA}.fai",
+                    f"{REFERENCE_FASTA}.gzi",
+                )
+            }
+            _RELEASE_TEMPLATE_CACHE[key] = cached
     (directory / "pharmcat_pipeline").write_text(FAKE_PIPELINE, encoding="utf-8")
     (directory / "pharmcat.jar").write_text("", encoding="utf-8")
     (directory / "pharmcat_regions.bed").write_text(
         "chr1\t100\t200\tPX=CYP2C19\nchr2\t10\t50\tPX=DPYD\n", encoding="utf-8"
     )
-    update_positions(
-        directory,
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
-    )
-    plain = write_fasta(directory / "reference.fna", REF_SEQS)
-    with open(directory / REFERENCE_FASTA, "wb") as f:
-        run_command(["bgzip", "-c", str(plain)], stdout=f)
-    run_command(["samtools", "faidx", str(directory / REFERENCE_FASTA)])
+    for name, payload in cached.items():
+        (directory / name).write_bytes(payload)
     return directory
 
 
@@ -177,8 +226,7 @@ def _vcf(
     length: int | None = 400,
 ) -> str:
     """A bgzipped, indexed single-sample VCF on ``contig`` (body uses {c})."""
-    plain = path.with_suffix("")
-    plain.write_text(
+    text = (
         "##fileformat=VCFv4.2\n"
         f"##reference={build}\n"
         + header
@@ -190,9 +238,23 @@ def _vcf(
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="a">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
-        + body.format(c=contig), encoding="utf-8"
-    )  # fmt: skip
-    return bgzip_index(plain, path)
+        + body.format(c=contig)
+    )
+    key = (text, get_tool_path("bgzip"), get_tool_path("tabix"))
+    cached = _VCF_CACHE.get(key)
+    if cached is None:
+        plain = path.with_suffix("")
+        plain.write_text(text, encoding="utf-8")
+        out = bgzip_index(plain, path)
+        _VCF_CACHE[key] = (
+            Path(out).read_bytes(),
+            Path(f"{out}.tbi").read_bytes(),
+        )
+        return out
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(cached[0])
+    Path(f"{path}.tbi").write_bytes(cached[1])
+    return str(path)
 
 
 def _base(pos: int) -> str:
@@ -200,6 +262,14 @@ def _base(pos: int) -> str:
 
 
 def _view(vcf: str | Path, *options: str) -> list[str]:
+    if str(vcf).endswith(".gz") and options in ((), ("-H",), ("-h",)):
+        with gzip.open(vcf, "rt", encoding="utf-8") as stream:
+            lines = stream.read().splitlines()
+        if options == ("-H",):
+            return [line for line in lines if not line.startswith("#")]
+        if options == ("-h",):
+            return [line for line in lines if line.startswith("#")]
+        return lines
     out = run_command(["bcftools", "view", *options, str(vcf)], capture_output=True)
     return out.stdout.splitlines()
 
@@ -846,7 +916,7 @@ def test_863_definition_partly_outside_the_gvcfs_region_is_not_reference(tmp_pat
 def test_a_depth_only_gvcf_given_directly_reads_its_blocks_as_reference_evidence(
     tmp_path, pharmcat_env, monkeypatch
 ):
-    """PR 1060 review: vcf call --reference-evidence gvcf writes SNPs and
+    """PR 1060 review: call all --reference-evidence gvcf writes SNPs and
     indels only as bcftools' depth-only gVCF. Given to health pgx directly,
     its variants are the calls and its blocks the reference evidence, so a
     covered definition is reference, not a no-call for want of GQ."""

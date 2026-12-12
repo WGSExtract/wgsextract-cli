@@ -1,3 +1,4 @@
+import { hirisplexOp, hirisplexTask } from "../guided/hirisplex-s.ts";
 import { message } from "../locale.ts";
 
 // The one list of what people can do in the New UI. Each task names the
@@ -7,7 +8,7 @@ import { message } from "../locale.ts";
 export type TaskGroupId = "share" | "lineage" | "health" | "check" | "make" | "specialist" | "advanced";
 export type FileKind = "BAM" | "CRAM" | "VCF" | "GVCF" | "BCF" | "FASTQ" | "RAW" | "POD5" | "DFASTA";
 /** Which page leads a task: a guided page, the Gene page, or the wrapped tool forms. */
-export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "tools";
+export type TaskPageKind = "dna-test" | "convert" | "ancestry" | "yfull" | "dfasta" | typeof hirisplexTask | "tools";
 
 /** A tool form the task wraps; `ops` limits a shared tool to some of its operations. */
 export interface TaskPart {
@@ -69,6 +70,13 @@ const genomes: readonly FileKind[] = [...alignments, ...variants];
 
 export const taskOnlyTools: readonly TaskOnlyTool[] = [
   {
+    slug: hirisplexTask,
+    get label() {
+      return message("next.tasks.hirisplex.name");
+    },
+    ops: [hirisplexOp],
+  },
+  {
     slug: "lookup",
     get label() {
       return message("next.jobs.task.lookup");
@@ -115,21 +123,21 @@ export const taskOnlyTools: readonly TaskOnlyTool[] = [
     get label() {
       return message("next.jobs.task.vcfPrepare");
     },
-    ops: ["vcf/prepare"],
+    ops: ["vcf/repair"],
   },
   {
     slug: "gtex",
     get label() {
       return message("next.jobs.task.vcfGtex");
     },
-    ops: ["vcf/gtex"],
+    ops: ["annotate/gtex"],
   },
   {
     slug: "regulatory",
     get label() {
       return message("next.jobs.task.vcfRegulatory");
     },
-    ops: ["vcf/regulatory"],
+    ops: ["annotate/regulatory"],
   },
   {
     slug: "paralogs",
@@ -189,10 +197,22 @@ export const tasks: readonly TaskDefinition[] = [
   ),
   task(
     {
+      id: hirisplexTask,
+      group: "share",
+      kinds: [...genomes, "DFASTA", "RAW"],
+      page: hirisplexTask,
+      parts: [{ tool: hirisplexTask }],
+      aliases: "iris pigmentation phenotype traits Erasmus",
+    },
+    "next.tasks.hirisplex.name",
+    "next.tasks.hirisplex.about"
+  ),
+  task(
+    {
       id: "yfull",
       group: "share",
       kinds: alignments,
-      page: "tools",
+      page: "yfull",
       parts: [{ tool: "yfull" }],
       top: 3,
       aliases: "yFull y-mt t2t chm13 upload",
@@ -430,7 +450,7 @@ export const tasks: readonly TaskDefinition[] = [
     {
       id: "convert",
       group: "make",
-      kinds: alignments,
+      kinds: [...alignments, "FASTQ"],
       page: "convert",
       parts: [{ tool: "convert-format" }],
       top: 4,
@@ -457,7 +477,7 @@ export const tasks: readonly TaskDefinition[] = [
       id: "dfasta",
       group: "make",
       kinds: [...genomes, "DFASTA"],
-      page: "tools",
+      page: "dfasta",
       parts: [
         { tool: "diploid-consensus" },
         { tool: "consensus" },
@@ -575,7 +595,7 @@ export const tasks: readonly TaskDefinition[] = [
       group: "advanced",
       kinds: genomes,
       page: "tools",
-      parts: [{ tool: "sort-index", ops: ["reads/unsort", "reads/unindex", "vcf/bgzf"] }, { tool: "unindex-vcf" }],
+      parts: [{ tool: "sort-index", ops: ["reads/unsort", "reads/unindex", "vcf/compress"] }, { tool: "unindex-vcf" }],
       aliases: "unsort unindex bgzf compress BAM Management VCF Management",
     },
     "next.tasks.sortIndex.name",

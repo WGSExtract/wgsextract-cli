@@ -204,10 +204,10 @@ class HaploidFastaWriter:
                         stdout=out_fh,
                     )
                 staged_gz.replace(self.target)
-                build_fasta_indexes(self.target)
             elif publish:
                 self._plain_path.replace(self.target)
-                build_fasta_indexes(self.target)
+            if publish:
+                build_fasta_indexes(self.target, generated=True)
         finally:
             self._tmpdir.cleanup()
 

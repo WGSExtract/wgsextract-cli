@@ -6,17 +6,38 @@ download, nor make any network request."""
 
 import json
 import os
+import shutil
 import socket
 import sys
 import time
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
 
-from tests.fakes.pixi import fake_pixi as fake_pixi
+from tests.fakes.pixi import _read_checkout_sizes
+from tests.fakes.pixi import fast_fake_pixi as fast_fake_pixi
 from tests.htslib_helpers import needs_tools, snp_sample, write_fasta
+from tests.tool_version_cache import reuse_tool_versions as reuse_tool_versions
 from wgsextract_cli.api import deps
+from wgsextract_cli.core import pixi_lock
+from wgsextract_cli.core.runtime import source_checkout_root
 from wgsextract_cli.main import main
+
+pytestmark = pytest.mark.usefixtures("reuse_tool_versions")
+
+
+@pytest.fixture(autouse=True)
+def _cache_checkout_pixi_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout = source_checkout_root()
+    read_sizes = pixi_lock.read_locked_environment_sizes
+
+    def load_sizes(path: Path) -> dict[tuple[str, str], int]:
+        if checkout is not None and path == checkout / "pixi.lock":
+            return _read_checkout_sizes(path)
+        return read_sizes(path)
+
+    monkeypatch.setattr(pixi_lock, "read_locked_environment_sizes", load_sizes)
 
 
 @pytest.fixture
@@ -43,7 +64,9 @@ def ready(capsys, *command: str) -> tuple[int, dict]:
         code = 0
     except SystemExit as exit_:
         code = int(exit_.code or 0)
-    return code, json.loads(capsys.readouterr().out)["details"]
+    result = json.loads(capsys.readouterr().out)
+    assert result["details"] is not None, result["error"]
+    return code, result["details"]
 
 
 def item(details: dict, kind: str, name: str | None = None) -> dict:
@@ -54,9 +77,23 @@ def item(details: dict, kind: str, name: str | None = None) -> dict:
     )
 
 
+@pytest.fixture(scope="module")
+def _sample_template(tmp_path_factory: pytest.TempPathFactory) -> Namespace:
+    return snp_sample(tmp_path_factory.mktemp("deps-ready-sample"))
+
+
 @pytest.fixture
-def sample(tmp_path):
-    return snp_sample(tmp_path)
+def sample(tmp_path: Path, _sample_template: Namespace) -> Namespace:
+    src_dir = Path(_sample_template.ref).parent
+    for file in src_dir.iterdir():
+        if file.is_file():
+            shutil.copy2(file, tmp_path / file.name)
+    return Namespace(
+        ref=str(tmp_path / Path(_sample_template.ref).name),
+        bam=str(tmp_path / Path(_sample_template.bam).name),
+        cram=str(tmp_path / Path(_sample_template.cram).name),
+        calls=list(_sample_template.calls),
+    )
 
 
 @needs_tools("samtools", "bcftools", "tabix")
@@ -86,7 +123,7 @@ def test_1183_reports_the_vcf_reference_found_by_ref_needs(offline, tmp_path, ca
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t2\t.\tA\tG\t.\tPASS\t.\n"
     )
-    command = ("vcf", "to-fasta", "--vcf-input", str(vcf), "--ref", str(library))
+    command = ("consensus", "apply", "--vcf-input", str(vcf), "--ref", str(library))
 
     def write_vcf(length: int) -> None:
         vcf.write_text(
@@ -335,7 +372,7 @@ def test_1183_clinvar_without_a_reference_fasta_is_not_ready(
 
     code, details = ready(
         capsys,
-        "vcf",
+        "annotate",
         "clinvar",
         "--vcf-input",
         str(vcf),
@@ -353,7 +390,7 @@ def test_1183_a_local_vcf_input_is_read_instead_of_a_remote_input(
     vcf, clinvar = vcf_and_clinvar
 
     _, details = ready(
-        capsys, "vcf", "clinvar", "--input", "https://example.org/other.vcf.gz",
+        capsys, "annotate", "clinvar", "--input", "https://example.org/other.vcf.gz",
         "--vcf-input", str(vcf), "--clinvar-file", str(clinvar),
     )  # fmt: skip
 

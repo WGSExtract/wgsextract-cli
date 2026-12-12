@@ -38,11 +38,7 @@ from tests.htslib_helpers import (
 from tests.prepared_data import cacheable_tool, copy_prepared, prepared_files
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
-from wgsextract_cli.core import (
-    containers,
-    native_deepvariant,
-    parabricks,
-)
+from wgsextract_cli.core import containers, native_deepvariant, parabricks
 from wgsextract_cli.core.alignment import memory as alignment_memory
 from wgsextract_cli.core.dependencies import clear_tool_caches, get_tool_path
 from wgsextract_cli.core.reference_evidence import (

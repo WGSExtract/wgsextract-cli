@@ -18,6 +18,11 @@ from types import MappingProxyType
 from typing import Any
 
 from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.sample_types import SCHEMA_ID as _SAMPLE_SCHEMA
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, render, tomllib
+from wgsextract_cli.core.step_documents import SCHEMA as _STEPS_SCHEMA
+from wgsextract_cli.core.step_documents import journal_lock_path, step_key
+from wgsextract_cli.core.utils import WGSExtractError
 
 _RESULT_SCHEMA = "wgsextract.result/1"
 _JOB_SCHEMA = "wgsextract.job/1"
@@ -33,6 +38,11 @@ _CHECKSUM_MANIFEST_NAME = "SHA256SUMS"
 _MAX_CHECKSUM_BYTES = 10 * 1024 * 1024
 _REMOTE_SCHEME_RX = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]+:/")
 _MAX_JSON_BYTES = 50 * 1024 * 1024
+_REPORT_COMMAND_SEPARATOR = ", then "
+_REPORT_RECOMMENDATION_TOKEN_RX = re.compile(
+    r"""(?<![^\s=])(?:"(?:\\.|[^"\\])*"|'[^']*')"""
+    rf"|(?P<separator>{re.escape(_REPORT_COMMAND_SEPARATOR)})(?=wgsextract )"
+)
 _SKIP_DIR_NAMES = frozenset(
     {
         ".git",
@@ -76,14 +86,14 @@ class MigrationSummary:
         }
 
 
-def _rewrite_command_field(
+def _rewrite_name_field(
     mapping: dict[str, Any],
-    renamed_commands: Mapping[str, str],
+    renamed: Mapping[str, str],
     key: str = "command",
 ) -> bool:
     value = mapping.get(key)
-    if isinstance(value, str) and value in renamed_commands:
-        mapping[key] = renamed_commands[value]
+    if isinstance(value, str) and value in renamed:
+        mapping[key] = renamed[value]
         return True
     return False
 
@@ -101,6 +111,25 @@ def _rewrite_command_prefix(
     return None
 
 
+def _rewrite_report_recommendation(
+    value: str, renamed_commands: Mapping[str, str]
+) -> str | None:
+    # Report builders join commands with ", then ". Consume quoted arguments
+    # as a unit so the same text inside a path does not start a new command.
+    segments = []
+    start = 0
+    for token in _REPORT_RECOMMENDATION_TOKEN_RX.finditer(value):
+        if token["separator"] is not None:
+            segments.append(value[start : token.start()])
+            start = token.end()
+    segments.append(value[start:])
+    rewritten = _REPORT_COMMAND_SEPARATOR.join(
+        _rewrite_command_prefix(segment, renamed_commands) or segment
+        for segment in segments
+    )
+    return rewritten if rewritten != value else None
+
+
 def _rewrite_report_sections(
     sections: object, renamed_commands: Mapping[str, str]
 ) -> bool:
@@ -115,10 +144,10 @@ def _rewrite_report_sections(
             for source in sources:
                 if not isinstance(source, dict):
                     continue
-                if _rewrite_command_field(source, renamed_commands):
+                if _rewrite_name_field(source, renamed_commands):
                     changed = True
                 latest_attempt = source.get("latest_attempt")
-                if isinstance(latest_attempt, dict) and _rewrite_command_field(
+                if isinstance(latest_attempt, dict) and _rewrite_name_field(
                     latest_attempt, renamed_commands
                 ):
                     changed = True
@@ -131,7 +160,9 @@ def _rewrite_report_sections(
                 if (
                     isinstance(command, str)
                     and (
-                        rewritten := _rewrite_command_prefix(command, renamed_commands)
+                        rewritten := _rewrite_report_recommendation(
+                            command, renamed_commands
+                        )
                     )
                     is not None
                 ):
@@ -140,18 +171,90 @@ def _rewrite_report_sections(
     return changed
 
 
+def _rewrite_result_runs(metrics: object, renamed_commands: Mapping[str, str]) -> bool:
+    runs = metrics.get("result_runs") if isinstance(metrics, dict) else None
+    changed = False
+    if isinstance(runs, list):
+        for item in runs:
+            if isinstance(item, dict):
+                changed |= _rewrite_name_field(item, renamed_commands)
+    return changed
+
+
+def _rewrite_step_argv(
+    argv: object, renamed_commands: Mapping[str, str]
+) -> list[str] | None:
+    if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
+        return None
+    for old in sorted(renamed_commands, key=len, reverse=True):
+        words = old.split()
+        if argv[: len(words)] == words:
+            return [*renamed_commands[old].split(), *argv[len(words) :]]
+    return None
+
+
+def _rewrite_step_journal(
+    document: dict[str, Any], renamed_commands: Mapping[str, str]
+) -> bool:
+    workflow, steps = document.get("workflow"), document.get("steps")
+    if not isinstance(workflow, str) or not isinstance(steps, dict):
+        return False
+    # Some workflow identifiers (e.g. the reads realignment workflow) were
+    # not renamed with their commands. Only change the one tied to its path.
+    current = (
+        "annotate chain"
+        if renamed_commands.get(workflow) == "annotate chain"
+        else workflow
+    )
+    changed = current != workflow
+    document["workflow"] = current
+    for name, record in steps.items():
+        if not isinstance(record, dict):
+            continue
+        old_params = record.get("params")
+        new_params = old_params
+        if workflow == "analyze comprehensive" and isinstance(old_params, dict):
+            if (
+                argv := _rewrite_step_argv(old_params.get("command"), renamed_commands)
+            ) is not None:
+                new_params = {**old_params, "command": argv}
+                record["params"] = new_params
+                changed = True
+        version, tools = record.get("version"), record.get("tools")
+        # Running records lack version/tool metadata. Keep their opaque keys
+        # and tokens; the normal resume path will retry those steps.
+        if (
+            (current != workflow or new_params is not old_params)
+            and record.get("status") == "complete"
+            and type(version) is int
+            and isinstance(tools, dict)
+            and isinstance(old_params, dict)
+            and record.get("key")
+            == step_key(workflow, name, version, old_params, tools)
+        ):
+            record["key"] = step_key(current, name, version, new_params, tools)
+        changed |= _rewrite_result_runs(record.get("metrics"), renamed_commands)
+        outputs = record.get("outputs")
+        if isinstance(outputs, list):
+            for output in outputs:
+                producer = (
+                    output.get("result_producer") if isinstance(output, dict) else None
+                )
+                if isinstance(producer, dict):
+                    changed |= _rewrite_name_field(producer, renamed_commands)
+    return changed
+
+
 def _rewrite_result_dict(
     document: dict[str, Any], renamed_commands: Mapping[str, str]
 ) -> bool:
-    changed = _rewrite_command_field(document, renamed_commands)
+    changed = _rewrite_name_field(document, renamed_commands)
 
     run = document.get("run")
     children = run.get("children") if isinstance(run, dict) else None
     if isinstance(children, list):
         for child in children:
-            if isinstance(child, dict) and _rewrite_command_field(
-                child, renamed_commands
-            ):
+            if isinstance(child, dict) and _rewrite_name_field(child, renamed_commands):
                 changed = True
 
     for list_key in ("inputs", "outputs"):
@@ -161,19 +264,12 @@ def _rewrite_result_dict(
         for entry in entries:
             artifact = entry.get("artifact") if isinstance(entry, dict) else None
             producer = artifact.get("producer") if isinstance(artifact, dict) else None
-            if isinstance(producer, dict) and _rewrite_command_field(
+            if isinstance(producer, dict) and _rewrite_name_field(
                 producer, renamed_commands
             ):
                 changed = True
 
-    metrics = document.get("metrics")
-    result_runs = metrics.get("result_runs") if isinstance(metrics, dict) else None
-    if isinstance(result_runs, list):
-        for item in result_runs:
-            if isinstance(item, dict) and _rewrite_command_field(
-                item, renamed_commands
-            ):
-                changed = True
+    changed |= _rewrite_result_runs(document.get("metrics"), renamed_commands)
 
     details = document.get("details")
     if isinstance(details, dict) and _rewrite_report_sections(
@@ -192,13 +288,18 @@ def _rewrite_document(
     schema = document.get("schema")
     if schema == _RESULT_SCHEMA:
         return _rewrite_result_dict(document, renamed_commands)
+    if schema == _STEPS_SCHEMA:
+        return _rewrite_step_journal(document, renamed_commands)
     if schema == _JOB_SCHEMA:
-        changed = False
-        op = document.get("op")
-        if isinstance(op, str) and op in renamed_ops:
-            document["op"] = renamed_ops[op]
+        changed = _rewrite_name_field(document, renamed_ops, "op")
+        if changed:
             document.pop("invocation", None)
-            changed = True
+        error = document.get("error")
+        if isinstance(error, dict):
+            changed |= _rewrite_name_field(error, renamed_ops, "repair_op")
+            repair = error.get("repair")
+            if isinstance(repair, dict):
+                changed |= _rewrite_name_field(repair, renamed_ops, "op")
         result = document.get("result")
         if isinstance(result, dict) and _rewrite_result_dict(result, renamed_commands):
             changed = True
@@ -211,6 +312,42 @@ def _rewrite_document(
     if schema == _REPORT_SCHEMA:
         return _rewrite_report_sections(document.get("sections"), renamed_commands)
     return False
+
+
+def _rewritten_sample_workspace(
+    raw: bytes, renamed_commands: Mapping[str, str]
+) -> str | None:
+    try:
+        workspace = tomllib.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    outputs = workspace.get("outputs")
+    if workspace.get("schema") != _SAMPLE_SCHEMA or not isinstance(outputs, dict):
+        return None
+    changed = False
+    for entry in outputs.values():
+        if isinstance(entry, dict):
+            changed |= _rewrite_name_field(entry, renamed_commands)
+    return render(workspace) if changed else None
+
+
+def _step_journal_needs_migration(
+    path: Path, renamed_commands: Mapping[str, str]
+) -> bool:
+    if _is_network_root(path):
+        return False
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_JSON_BYTES:
+            return False
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return (
+        isinstance(document, dict)
+        and document.get("schema") == _STEPS_SCHEMA
+        and _rewrite_step_journal(document, renamed_commands)
+    )
 
 
 def _is_remote_cohort_path(value: str) -> bool:
@@ -407,11 +544,11 @@ def _collect_walk_targets(
     exclude_dirs: frozenset[Path] = frozenset(),
     check_network: bool = True,
 ) -> tuple[list[Path], dict[Path, Path]]:
-    """Collect candidate JSON files and any paths protected by ``SHA256SUMS`` manifests."""
+    """Collect candidate records and any paths protected by ``SHA256SUMS`` manifests."""
     seen_dirs: set[Path] = set()
     seen_files: set[Path] = set()
     seen_manifests: set[Path] = set()
-    json_files: list[Path] = []
+    record_files: list[Path] = []
     manifest_files: list[Path] = []
 
     def _record_manifest(candidate: Path) -> None:
@@ -435,7 +572,7 @@ def _collect_walk_targets(
             if root.is_file():
                 if resolved_root not in seen_files:
                     seen_files.add(resolved_root)
-                    json_files.append(root)
+                    record_files.append(root)
                 continue
             if not root.is_dir():
                 continue
@@ -475,7 +612,7 @@ def _collect_walk_targets(
                     _record_manifest(current / name)
                 elif name.endswith(".sig") and name[:-4] in filename_set:
                     _record_manifest(current / name[:-4])
-                if not name.lower().endswith(".json"):
+                if not name.lower().endswith(".json") and name != WORKSPACE_FILE:
                     continue
                 candidate = current / name
                 try:
@@ -486,13 +623,13 @@ def _collect_walk_targets(
                     continue
                 if resolved_file not in seen_files:
                     seen_files.add(resolved_file)
-                    json_files.append(candidate)
+                    record_files.append(candidate)
 
     protected: dict[Path, Path] = {}
     for manifest in manifest_files:
         for target in _read_checksum_manifest_targets(manifest):
             protected.setdefault(target, manifest)
-    return json_files, protected
+    return record_files, protected
 
 
 def _migrate_paths_with_digests(
@@ -520,9 +657,9 @@ def _migrate_paths_with_digests(
     rewritten_by_path: dict[Path, tuple[str, str]] = {}
     rewritten_digests: dict[str, str] = {}
     cohort_docs: list[tuple[Path, dict[str, Any]]] = []
-    json_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
+    record_files, protected = _collect_walk_targets(roots, exclude_dirs=excluded)
 
-    for path in json_files:
+    for path in record_files:
         scanned += 1
         try:
             info = path.lstat()
@@ -536,6 +673,38 @@ def _migrate_paths_with_digests(
             )
             skipped += 1
             skipped_files.append(str(path))
+            continue
+
+        if path.name == WORKSPACE_FILE:
+            try:
+                updated_workspace = _rewritten_sample_workspace(
+                    raw_bytes, renamed_commands
+                )
+                if updated_workspace is None:
+                    unchanged += 1
+                    continue
+                if manifest := protected.get(path.resolve()):
+                    raise PermissionError(f"Covered by {manifest}")
+                from wgsextract_cli.core.file_lock import exclusive_lock
+
+                with exclusive_lock(path.with_name(f".{WORKSPACE_FILE}"), timeout=0):
+                    mode = _check_writable_regular_file(path)
+                    updated_workspace = _rewritten_sample_workspace(
+                        path.read_bytes(), renamed_commands
+                    )
+                    if updated_workspace is None:
+                        unchanged += 1
+                        continue
+                    _atomic_rewrite_text(path, updated_workspace, mode=mode)
+                rewritten += 1
+            except (OSError, WGSExtractError, ValueError, RecursionError) as exc:
+                logging.warning(
+                    "Could not rewrite sample workspace %s during migration: %s",
+                    path,
+                    exc,
+                )
+                skipped += 1
+                skipped_files.append(str(path))
             continue
 
         # Fast path: skip foreign JSON files without UTF-8 decoding or parsing.
@@ -584,16 +753,33 @@ def _migrate_paths_with_digests(
             skipped_files.append(str(path))
             continue
 
-        old_sha = hashlib.sha256(raw_bytes).hexdigest()
         indent = 1 if document.get("schema") == _JOB_SCHEMA else 2
         try:
-            updated = json.dumps(document, indent=indent) + "\n"
-            file_mode = _check_writable_regular_file(path)
-            new_sha = hashlib.sha256(updated.encode("utf-8")).hexdigest()
-            if on_before_rewrite is not None:
-                on_before_rewrite(old_sha, new_sha)
-            _atomic_rewrite_text(path, updated, mode=file_mode)
-        except (OSError, ValueError, RecursionError) as exc:
+            with contextlib.ExitStack() as locks:
+                file_mode = _check_writable_regular_file(path)
+                if document.get("schema") == _STEPS_SCHEMA:
+                    from wgsextract_cli.core.file_lock import build_lock
+
+                    locks.enter_context(
+                        build_lock(str(journal_lock_path(path)), timeout=0)
+                    )
+                    # Do not publish a stale journal if a workflow wrote it after the scan.
+                    raw_bytes = path.read_bytes()
+                    document = json.loads(raw_bytes.decode("utf-8"))
+                    if (
+                        not isinstance(document, dict)
+                        or document.get("schema") != _STEPS_SCHEMA
+                        or not _rewrite_step_journal(document, renamed_commands)
+                    ):
+                        unchanged += 1
+                        continue
+                old_sha = hashlib.sha256(raw_bytes).hexdigest()
+                updated = json.dumps(document, indent=indent) + "\n"
+                new_sha = hashlib.sha256(updated.encode("utf-8")).hexdigest()
+                if on_before_rewrite is not None:
+                    on_before_rewrite(old_sha, new_sha)
+                _atomic_rewrite_text(path, updated, mode=file_mode)
+        except (OSError, WGSExtractError, ValueError, RecursionError) as exc:
             logging.warning("Could not rewrite %s during migration: %s", path, exc)
             skipped += 1
             skipped_files.append(str(path))

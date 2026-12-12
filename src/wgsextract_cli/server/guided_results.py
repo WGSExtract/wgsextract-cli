@@ -10,7 +10,9 @@ from .job_record import Job
 from .library_lineage import PathResolver, selects_sample
 from .transport import Job as JobView
 
-_REPORT_OPERATIONS = frozenset({"ancestry/admixture", "lineage/y", "lineage/mt"})
+_REPORT_OPERATIONS = frozenset(
+    {"ancestry/admixture", "extract/hirisplex-s", "lineage/y", "lineage/mt"}
+)
 _ALIGNMENT_KINDS = ("bam", "cram")
 GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
     {
@@ -20,6 +22,8 @@ GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
         "bam/unalign",
         "bam/to-ubam",
         "reads/subset",
+        "extract/y-mt-extract",
+        "consensus/dfasta",
     }
 )
 

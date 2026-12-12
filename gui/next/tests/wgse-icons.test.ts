@@ -107,7 +107,7 @@ test("tool and category icon mappings cover real catalog entries and finalized i
 
 test("#2289: jobIcon maps job ops to finalized WGSE icons and leaves unknown ops undefined", () => {
   assert.equal(jobIcon("reads/realign"), "reference-genome");
-  assert.equal(jobIcon("vcf/call"), "vcf");
+  assert.equal(jobIcon("call/all"), "vcf");
   assert.equal(jobIcon("vcf/snp"), "vcf");
   assert.equal(jobIcon("ancestry/admixture"), "ancestry");
   assert.equal(jobIcon("lineage/y"), "haplogroup");

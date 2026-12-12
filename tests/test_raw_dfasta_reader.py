@@ -10,9 +10,10 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib
 from tests.library_scan_helpers import _files, _scan, _scan_server
+from tests.vep_pgs_helpers import bgzf_block
 from wgsextract_cli import api
 from wgsextract_cli.api._specs.info import InfoParams
-from wgsextract_cli.api._specs.raw import RawToFastaParams
+from wgsextract_cli.api._specs.raw import ConsensusDfastaParams
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.core.input_kinds import input_kind
 from wgsextract_cli.core.mygenomes.facts import file_facts
@@ -238,8 +239,8 @@ def test_raw_to_fasta_records_provenance_and_reader_matches_faidx(
 
     for compress in (True, False):
         outdir = tmp_path / ("gz" if compress else "plain")
-        res = api.raw.to_fasta(
-            RawToFastaParams(
+        res = api.consensus.dfasta(
+            ConsensusDfastaParams(
                 input=gvcf,
                 ref=ref,
                 outdir=outdir,
@@ -249,6 +250,7 @@ def test_raw_to_fasta_records_provenance_and_reader_matches_faidx(
             )
         )
         assert res.exit_code == 0
+        assert res.metrics["vcf_multisample"] is False
         dfna = outdir / ("sample.dfna.gz" if compress else "sample.dfna")
         assert dfna.is_file()
 
@@ -403,7 +405,7 @@ def test_long_insertion_header_and_truncated_bgzf_raise_cleanly(tmp_path: Path) 
         assert ins.alleles == (long_ins_a, long_ins_b)
 
     # Truncated BGZF block must raise WGSExtractError instead of returning partial bytes.
-    raw_block = gzip.compress(b">chr1\n" + b"ACGT" * 2000)
+    raw_block = bgzf_block(b">chr1\n" + b"ACGT" * 2000)
     truncated = tmp_path / "trunc.dfna.gz"
     truncated.write_bytes(raw_block[:-10])
     Path(f"{truncated}.fai").write_text(

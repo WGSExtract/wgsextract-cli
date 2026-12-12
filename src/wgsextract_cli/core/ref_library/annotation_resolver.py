@@ -149,10 +149,13 @@ def annotation_index_paths(table: Path) -> Iterator[Path]:
 
 def require_annotation_access(table: str) -> str:
     """Refuse undisclosed tracks and indexes before Python or native readers."""
-    if execution_context.current().server_job:
+    context = execution_context.current()
+    if context.cli_run or context.server_job:
         path = Path(table)
         for candidate in (path, *annotation_index_paths(path)):
-            if is_network_path(str(candidate)) or not read_scope.may_follow(candidate):
+            if context.server_job and (
+                is_network_path(str(candidate)) or not read_scope.may_follow(candidate)
+            ):
                 raise UsageError(
                     f"Annotation resource {candidate} is outside the allowed folders."
                 )

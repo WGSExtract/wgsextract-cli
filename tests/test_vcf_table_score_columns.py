@@ -1,4 +1,4 @@
-"""`vcf table`'s in-silico pathogenicity, splicing and conservation columns
+"""`vcf export`'s in-silico pathogenicity, splicing and conservation columns
 (issue 1284), from VCFs annotated the way our annotators, Ensembl VEP and
 fastVEP write them."""
 
@@ -95,7 +95,7 @@ def test_1284_vep_scores_follow_the_chosen_transcript():
 
 
 def test_1284_our_annotators_info_field_comes_before_vep():
-    # `vcf revel` after `vep run`: INFO/REVEL wins over the plugin's.
+    # `annotate revel` after `annotate vep`: INFO/REVEL wins over the plugin's.
     record = _record("chr1", "100", ".", "A", "G", "50", "PASS",
                      "REVEL=0.55;" + _csq(MANE), "GT", "0/1")  # fmt: skip
     assert _rows(VEP_HEADER, [record])["100", "G"]["revel"] == 0.55
@@ -209,7 +209,7 @@ def test_1284_per_site_scores_of_a_multiallelic_record():
     assert _scores(rows["200", "T"]) == {"revel": 0.7}
 
 
-# --- end to end: our annotators, then vcf table ----------------------------
+# --- end to end: our annotators, then vcf export ----------------------------
 
 pytestmark_tools = needs_tools("bcftools", "bgzip", "tabix")
 
@@ -275,7 +275,7 @@ def _annotate(tmp_path: Path, sample: str) -> str:
     for command, *options in steps:
         outdir = tmp_path / command
         run_wgsextract(
-            "vcf", command, "--input", vcf, *options, "--outdir", str(outdir)
+            "annotate", command, "--input", vcf, *options, "--outdir", str(outdir)
         )
         vcf = str(outdir / f"{command}_annotated.vcf.gz")
     return vcf
@@ -293,7 +293,7 @@ def test_1284_annotator_scores_match_across_tsv_parquet_and_sqlite(tmp_path):
     annotated = _annotate(tmp_path, sample)
     out = tmp_path / "table"
     for fmt in ("tsv", "parquet"):
-        run_wgsextract("vcf", "table", "--vcf-input", annotated, "--outdir", str(out),
+        run_wgsextract("vcf", "export", "--vcf-input", annotated, "--outdir", str(out),
                        "--format", fmt)  # fmt: skip
 
     tsv = {
@@ -404,11 +404,11 @@ def test_1284_spliceai_refresh_scores_the_normalized_alt_without_reviving_stale_
     )
     out = tmp_path / "results"
     run_wgsextract(
-        "vcf", "spliceai", "--input", str(sample), "--spliceai-file", resource,
+        "annotate", "spliceai", "--input", str(sample), "--spliceai-file", resource,
         "--outdir", str(out),
     )  # fmt: skip
     run_wgsextract(
-        "vcf", "table", "--vcf-input", str(out / "spliceai_annotated.vcf.gz"),
+        "vcf", "export", "--vcf-input", str(out / "spliceai_annotated.vcf.gz"),
         "--outdir", str(out), "--format", "tsv",
     )  # fmt: skip
     row = _table_tsv(out / "spliceai_annotated_variants.tsv")["300", "T"]

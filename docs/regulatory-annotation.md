@@ -4,11 +4,11 @@ Install the opt-in GRCh38 track, then annotate a coordinate-sorted VCF or BCF:
 
 ```sh
 wgsextract ref regulatory --source screen --build hg38 --download
-wgsextract vcf regulatory --input sample.vcf.gz
-wgsextract vcf table --input regulatory_annotated.vcf.gz
+wgsextract annotate regulatory --input sample.vcf.gz
+wgsextract vcf export --input regulatory_annotated.vcf.gz
 ```
 
-Or include `regulatory` by name in `vcf chain-annotate --annotations
+Or include `regulatory` by name in `annotate chain --annotations
 regulatory,vep --to-table` (each step needs its own local data). The chain
 does not enable this track by default. Annotation checks the VCF header for
 a GRCh38 assembly declaration, matching primary-contig lengths or matching
@@ -43,7 +43,7 @@ never fetches a missing or damaged track.
 `CCRE_CLASS` and `CCRE_ID` are per-ALT INFO fields (`Number=A`). Each ALT's
 classes and accessions are separately sorted and deduplicated and joined by
 `|`. A dot marks an ALT without a hit when another ALT at that site has a
-hit. `vcf table` exposes the nullable `ccre_class` column. Labels are retained
+hit. `vcf export` exposes the nullable `ccre_class` column. Labels are retained
 as published, for example `PLS` (promoter-like), `pELS` (proximal enhancer-like),
 `dELS` (distal enhancer-like) and `CA-TF`.
 

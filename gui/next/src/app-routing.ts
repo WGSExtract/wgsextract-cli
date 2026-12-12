@@ -13,7 +13,7 @@ import { taskById } from "./tasks/registry.ts";
 import { tasksHref } from "./tasks/routes.ts";
 
 // Guided pages laid out for reading rather than for wide option forms.
-const narrowTasks = new Set(["microarray", "convert"]);
+const narrowTasks = new Set(["microarray", "convert", "hirisplex-s"]);
 
 export type ActiveAppScreen = "overlay" | "jobs" | "library" | "person" | "other";
 
