@@ -15,6 +15,7 @@ const { createRequestHandler } = await import("../dist/web/src/server/routes.js"
 const { RemoteAccessStore } = await import("../dist/web/src/server/remote-access.js");
 const { buildRemoteAddresses } = await import("../dist/web/src/server/remote-addresses.js");
 const { createRemoteListener } = await import("../dist/web/src/server/remote-listener.js");
+const { isLocalDesktopRequest, isTrustedDesktopRequest, markRemoteListenerRequest } = await import("../dist/web/src/server/request-guard.js");
 const { isRemoteAccessSuppressed, syncRemoteListenerFromConfig } = await import("../dist/web/src/server/routes/remote-access.js");
 const { hashRemotePassword, passwordFingerprint, verifyRemotePassword } = await import("../dist/web/src/server/remote-access-config.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
@@ -586,11 +587,13 @@ test("#2260: remote session can browse Library and view/download allowed results
         assert.equal(res.status, 403, `Remote session must be refused ${tokenPage}`);
         assert.ok(!res.text.includes(apiToken), `Desktop token leaked on ${tokenPage}`);
     }
-    // Even over loopback, a request carrying a remote session cookie is refused token pages!
+    // Proxied loopback traffic carrying a remote session cookie is refused token pages!
     for (const tokenPage of ["/classic/", "/viewer"]) {
-        const loopbackWithSession = await rawRequest(env.baseURL, tokenPage, { headers: { cookie } });
-        assert.equal(loopbackWithSession.status, 403, `Loopback remote session must be refused ${tokenPage}`);
-        assert.ok(!loopbackWithSession.text.includes(apiToken));
+        const proxiedWithSession = await rawRequest(env.baseURL, tokenPage, {
+            headers: { cookie, "x-forwarded-proto": "https" },
+        });
+        assert.equal(proxiedWithSession.status, 403, `Proxied loopback remote session must be refused ${tokenPage}`);
+        assert.ok(!proxiedWithSession.text.includes(apiToken));
     }
     // Signed-in remote devices receive the app shell for /next/* deep links without the desktop token.
     for (const deepPath of ["/next/people/alice-abc123", "/next/jobs/qc1", "/next/settings"]) {
@@ -599,9 +602,15 @@ test("#2260: remote session can browse Library and view/download allowed results
         assert.ok(!deepRes.text.includes(apiToken), `${deepPath} must never contain desktop apiToken`);
         assert.ok(deepRes.text.includes('<meta name="wgse-remote-access" content="1">'));
     }
-    const loopbackNextWithSession = await rawRequest(env.baseURL, "/next/", { headers: { cookie } });
-    assert.equal(loopbackNextWithSession.status, 200);
-    assert.ok(!loopbackNextWithSession.text.includes(apiToken));
+    const proxiedNextWithSession = await rawRequest(env.baseURL, "/next/", {
+        headers: { cookie, "x-forwarded-proto": "https" },
+    });
+    assert.equal(proxiedNextWithSession.status, 200);
+    assert.ok(!proxiedNextWithSession.text.includes(apiToken));
+    // Direct desktop loopback traffic is NOT locked out by a port-shared wgse_session cookie (#2647).
+    const desktopNextWithSession = await rawRequest(env.baseURL, "/next/", { headers: { cookie } });
+    assert.equal(desktopNextWithSession.status, 200);
+    assert.ok(desktopNextWithSession.text.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
 
     // Refused job submissions (403).
     for (const [method, target, body] of [
@@ -1953,7 +1962,19 @@ test("#2269: remote session gets 403 on all Library cluster mutating/local route
     for (const [method, target, body, extraHeaders] of refusedRoutes) {
         const res = await env.remote(target, { method, body, cookie, headers: extraHeaders });
         assert.equal(res.status, 403, `Remote session must get 403 on ${method} ${target}`);
-        // Also verify a loopback request carrying only a remote session cookie gets 403.
+        // Proxied loopback traffic carrying a remote session cookie still gets 403.
+        const proxiedRes = await rawRequest(env.baseURL, target, {
+            method,
+            body,
+            headers: {
+                cookie,
+                "x-forwarded-proto": "https",
+                ...(method === "POST" ? { "content-type": "application/json", origin: `https://127.0.0.1:${env.port}` } : {}),
+                ...extraHeaders,
+            },
+        });
+        assert.equal(proxiedRes.status, 403, `Proxied loopback remote session must get 403 on ${method} ${target}`);
+        // Direct desktop loopback traffic without x-gfc-token is refused with 401 (never authenticated by wgse_session).
         const loopbackRes = await rawRequest(env.baseURL, target, {
             method,
             body,
@@ -1963,7 +1984,7 @@ test("#2269: remote session gets 403 on all Library cluster mutating/local route
                 ...extraHeaders,
             },
         });
-        assert.equal(loopbackRes.status, 403, `Loopback remote session must get 403 on ${method} ${target}`);
+        assert.equal(loopbackRes.status, 401, `Unauthenticated loopback API request must get 401 on ${method} ${target}`);
     }
     assert.deepEqual(env.upstreamRequests, [], "Refused remote requests must never reach the local CLI server");
 
@@ -3754,4 +3775,131 @@ test("#2273: remote requests paused in authenticate() or login verifyPassword() 
     assert.equal(refusedPausedLogin.status, 403);
     assert.equal(refusedPausedLogin.json().code, "remote_access_suppressed");
     assert.equal(refusedPausedLogin.headers["set-cookie"], undefined);
+});
+
+test("#2647: port-agnostic wgse_session cookie on 127.0.0.1 never locks out local desktop Web UI while remote listener keeps all protections", async (t) => {
+    let desktopPort = 0;
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => desktopPort);
+    env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+    await writeFile(path.join(env.tempRoot, "styles.css"), "body { color: black; }\n");
+
+    // Enable Remote Access (starts dedicated remote listener on a separate port).
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "loopback-cookie-test-pw" },
+    });
+    assert.equal(enableRes.status, 200);
+    const remotePort = enableRes.json().remotePort;
+    assert.ok(remotePort > 0 && remotePort !== desktopPort);
+    const remoteBase = `http://127.0.0.1:${remotePort}`;
+
+    // Sign in from the same machine via http://127.0.0.1:<remotePort> — sets a port-agnostic wgse_session cookie.
+    const loginRes = await rawRequest(remoteBase, "/api/remote-access/login", {
+        method: "POST",
+        body: { password: "loopback-cookie-test-pw" },
+        headers: { "content-type": "application/json", origin: remoteBase },
+    });
+    assert.equal(loginRes.status, 200);
+    const sessionCookie = cookiePair(loginRes.headers["set-cookie"]);
+    assert.ok(sessionCookie?.startsWith("wgse_session="));
+
+    // Remote listener enforces remote-mode HTML, session auth, CSRF/Origin, and blocks desktop-only routes.
+    const remoteNext = await rawRequest(remoteBase, "/next/", { headers: { cookie: sessionCookie } });
+    assert.equal(remoteNext.status, 200);
+    assert.ok(!remoteNext.text.includes(apiToken), "Remote listener must never embed apiToken");
+    assert.ok(remoteNext.text.includes('<meta name="wgse-remote-access" content="1">'));
+    assert.equal((await rawRequest(remoteBase, "/classic/", { headers: { cookie: sessionCookie } })).status, 403);
+    assert.equal((await rawRequest(remoteBase, "/api/next/library")).status, 401);
+    assert.equal((await rawRequest(remoteBase, "/api/next/library", { headers: { cookie: sessionCookie } })).status, 200);
+    assert.equal((await rawRequest(remoteBase, "/api/remote-access/config", {
+        method: "POST",
+        body: { action: "disable" },
+        headers: { cookie: sessionCookie, "content-type": "application/json", origin: remoteBase },
+    })).status, 403);
+    assert.equal((await rawRequest(remoteBase, "/api/remote-access/logout", {
+        method: "POST",
+        body: {},
+        headers: { cookie: sessionCookie, "content-type": "application/json", origin: "http://evil.example" },
+    })).status, 403);
+
+    // While Remote Access is ENABLED, local desktop Web UI on 127.0.0.1:<desktopPort> receives the
+    // port-agnostic wgse_session cookie from the browser and must stay in full desktop mode.
+    for (const target of ["/next/", "/classic/", "/viewer"]) {
+        const res = await rawRequest(env.baseURL, target, { headers: { cookie: sessionCookie } });
+        assert.equal(res.status, 200, `Desktop ${target} must succeed with wgse_session while remote access is enabled`);
+        assert.ok(res.text.includes(`<meta name="gfc-api-token" content="${apiToken}">`), `Desktop ${target} must include apiToken`);
+        assert.ok(!res.text.includes('<meta name="wgse-remote-access" content="1">'));
+    }
+    const desktopStatus = await env.desktop("/api/remote-access/status", {
+        method: "GET",
+        headers: { cookie: sessionCookie },
+    });
+    assert.equal(desktopStatus.status, 200);
+    assert.equal(desktopStatus.json().remote, false);
+    // Desktop API endpoints without x-gfc-token are still unauthorized (never authenticated via wgse_session).
+    assert.equal((await rawRequest(env.baseURL, "/api/next/library", { headers: { cookie: sessionCookie } })).status, 401);
+    // Desktop file downloads with a wgse_file navigation grant still succeed alongside wgse_session.
+    const downloadPath = `/api/next/files/library/${env.libraryId}/download`;
+    const prep = await rawRequest(env.baseURL, downloadPath, {
+        method: "POST",
+        headers: {
+            "x-gfc-token": apiToken,
+            "content-type": "application/json",
+            cookie: sessionCookie,
+        },
+    });
+    assert.equal(prep.status, 200);
+    const fileGrant = cookiePair(prep.headers["set-cookie"]);
+    const downloaded = await rawRequest(env.baseURL, downloadPath, {
+        headers: { cookie: `${sessionCookie}; ${fileGrant}` },
+    });
+    assert.equal(downloaded.status, 200);
+    assert.equal(downloaded.text, "vcf-binary-payload-bytes");
+
+    // Disable Remote Access: the browser still carries the stale wgse_session cookie for 30 days.
+    // The local desktop Web UI must NEVER lock out with 403 remote_access_disabled / desktop_only!
+    const disableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "disable" },
+        headers: { cookie: sessionCookie },
+    });
+    assert.equal(disableRes.status, 200);
+
+    const rootRes = await rawRequest(env.baseURL, "/", { headers: { cookie: sessionCookie } });
+    assert.equal(rootRes.status, 302);
+    assert.equal(rootRes.headers.location, "/next/");
+    const signInRedirect = await rawRequest(env.baseURL, "/sign-in", { headers: { cookie: sessionCookie } });
+    assert.equal(signInRedirect.status, 302);
+    assert.equal(signInRedirect.headers.location, "/");
+    for (const target of ["/next/", "/classic/", "/viewer"]) {
+        const res = await rawRequest(env.baseURL, target, { headers: { cookie: sessionCookie } });
+        assert.equal(res.status, 200, `Desktop ${target} must not lock out with stale wgse_session after disable`);
+        assert.ok(res.text.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
+    }
+    for (const asset of ["/next/assets/app.js", "/styles.css"]) {
+        const res = await rawRequest(env.baseURL, asset, { headers: { cookie: sessionCookie } });
+        assert.equal(res.status, 200, `Desktop asset ${asset} must not lock out with stale wgse_session`);
+    }
+
+    // Direct unit check on request-guard helpers: loopback desktop ignores wgse_session;
+    // remote-listener and forwarded requests never qualify as desktop.
+    const desktopReq = {
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", localPort: desktopPort },
+        headers: { host: `127.0.0.1:${desktopPort}`, cookie: sessionCookie },
+    };
+    assert.equal(isLocalDesktopRequest(desktopReq), true);
+    assert.equal(isTrustedDesktopRequest(desktopReq), true);
+    const remoteListenerReq = {
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", localPort: remotePort },
+        headers: { host: `127.0.0.1:${remotePort}`, cookie: sessionCookie },
+    };
+    markRemoteListenerRequest(remoteListenerReq);
+    assert.equal(isLocalDesktopRequest(remoteListenerReq), false);
+    assert.equal(isTrustedDesktopRequest(remoteListenerReq), false);
+    const forwardedReq = {
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", localPort: desktopPort },
+        headers: { host: `127.0.0.1:${desktopPort}`, cookie: sessionCookie, "x-forwarded-proto": "https" },
+    };
+    assert.equal(isLocalDesktopRequest(forwardedReq), false);
+    assert.equal(isTrustedDesktopRequest(forwardedReq), false);
 });

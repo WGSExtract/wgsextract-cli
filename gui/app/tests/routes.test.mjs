@@ -109,7 +109,7 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
     await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "deferred" }));
   }
 
-  const calls = { loadBundle: [], localizedLoads: [], runProcess: [], shutdown: [] };
+  const calls = { loadBundle: [], localizedLoads: [], runProcess: [], launchExternalProcess: [], shutdown: [] };
   const manifest = testManifest();
   const context = {
     addDevReloadClient() {},
@@ -120,6 +120,9 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
     distRoot: tempRoot,
     dynamicActions: new Map(),
     enableDevReload: false,
+    async launchExternalProcess(executable, args, options = {}) {
+      calls.launchExternalProcess.push({ executable, args, options });
+    },
     localizedBundleLoader: {
       async load(locale, preferredLocales) {
         calls.localizedLoads.push({ locale, preferredLocales });
@@ -375,8 +378,10 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   assert.equal((await show(files[2].receipt)).status, 404);
   assert.equal((await apiFetch(baseURL, "/api/result/open", { body: { path: valid, reveal: true } })).status, 403);
   assert.equal(calls.runProcess.length, 0);
+  assert.equal(calls.launchExternalProcess.length, 0);
   assert.equal((await show(files[0].receipt)).status, 200);
-  assert.equal(calls.runProcess.length, 1);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal(calls.launchExternalProcess.length, 1);
   allowed = [];
   assert.equal((await show(files[0].receipt)).status, 403);
   allowed = [root];
@@ -398,7 +403,8 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   }
   saved = false;
   assert.equal((await show(files[0].receipt)).status, 404);
-  assert.equal(calls.runProcess.length, 1);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal(calls.launchExternalProcess.length, 1);
 });
 
 test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful job receipt", async (t) => {
@@ -3167,7 +3173,8 @@ test("a declared result document is read from stdout, and only its files can be 
   assert.equal(events[2].result.resultDocument.outputs[0].role, "alignment");
   assert.equal(unlisted.status, 403);
   assert.equal(listed.status, 200);
-  assert.deepEqual(calls.runProcess.slice(1).map((call) => call.args), [[output]]);
+  assert.equal(calls.runProcess.length, 1);
+  assert.deepEqual(calls.launchExternalProcess.map((call) => call.args), [[output]]);
 });
 
 test("only result cards listed in a result document can be shown, as text for a sandboxed frame", async (t) => {
@@ -3355,9 +3362,10 @@ test("review regression: a listed relative output stays tied to its run's worksp
   await mkdir(otherRoot);
   await writeFile(path.join(tempRoot, "report.html"), "first");
   await writeFile(path.join(otherRoot, "report.html"), "second");
-  context.runProcess = async (executable) => executable === "tool"
-    ? { exitCode: 0, stdout: JSON.stringify(document), stderr: "" }
-    : { exitCode: 4, stdout: "", stderr: "no application can open report.html\n" };
+  context.runProcess = async () => ({ exitCode: 0, stdout: JSON.stringify(document), stderr: "" });
+  context.launchExternalProcess = async () => {
+    throw new Error("no application can open report.html");
+  };
 
   await readNDJSON(await apiFetch(baseURL, "/api/run/stream", {
     body: { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: runContext },
@@ -3366,10 +3374,8 @@ test("review regression: a listed relative output stays tied to its run's worksp
   context.bundleRoot = otherRoot;
   const otherBundle = await apiFetch(baseURL, "/api/result/open", { body: { path: "report.html", reveal: false } });
 
-  if (process.platform !== "win32") {
-    assert.equal(failedOpen.status, 500);
-    assert.match((await failedOpen.json()).error, /no application can open/);
-  }
+  assert.equal(failedOpen.status, 500);
+  assert.match((await failedOpen.json()).error, /no application can open/);
   assert.equal(otherBundle.status, 403);
 });
 
@@ -3379,9 +3385,10 @@ test("Open App Data Folder opens the bundle workspace in a window the user can s
   const response = await apiFetch(baseURL, "/api/open-bundle-workspace", { body: {} });
 
   assert.equal(response.status, 200);
-  assert.equal(calls.runProcess.length, 1);
-  assert.deepEqual(calls.runProcess[0].args, [context.bundleRoot]);
-  assert.equal(calls.runProcess[0].options.showWindow, true);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal(calls.launchExternalProcess.length, 1);
+  assert.deepEqual(calls.launchExternalProcess[0].args, [context.bundleRoot]);
+  assert.equal(calls.launchExternalProcess[0].options.showWindow, true);
 });
 
 test("POST /api/run/stream rejects command bodies and unknown actions without running anything", async (t) => {
@@ -4196,6 +4203,7 @@ test("#2187: server rejects bundle-bound requests carrying a stale x-wgse-bundle
     assert.equal((await res.json()).code, "stale_bundle_generation", `stale code expected on ${route}`);
   }
   assert.equal(calls.runProcess.length, 0, "stale requests must not spawn any process");
+  assert.equal(calls.launchExternalProcess.length, 0, "stale requests must not launch external openers");
   assert.equal(await readFile(path.join(bundleB, "config.toml"), "utf8"), "threads = 8\n", "stale config save must not modify bundle B");
 
   // Even the current generation is rejected with 412 while setupContextChanging is true.
@@ -4628,4 +4636,97 @@ test("#2603: Allow Folder returns the canonical target and rejects a retargeted 
   const added = await add(confirmedTarget);
   assert.equal(added.status, 200);
   assert.deepEqual((await added.json()).allowedRoots, [confirmedTarget]);
+});
+
+test("#2647: open-bundle-workspace and result/open launch detached without processManager tracking", async (t) => {
+  const childProcess = await import("node:child_process");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
+  const { systemOpener } = await import("../dist/web/src/server/result-paths.js");
+  const realSpawn = childProcess.default.spawn;
+  const spawned = [];
+  const openerCalls = [];
+  const mockSpawn = t.mock.method(childProcess.default, "spawn", (program, args, options) => {
+    if (program === systemOpener()) {
+      openerCalls.push({ program, args, options });
+      // Simulate an opener/file manager that stays alive after launching.
+      const child = realSpawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], options);
+      spawned.push(child);
+      return child;
+    }
+    return realSpawn(program, args, options);
+  });
+  syncBuiltinESMExports();
+  const isAlive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code === "EPERM";
+    }
+  };
+  t.after(() => {
+    mockSpawn.mock.restore();
+    syncBuiltinESMExports();
+    for (const child of spawned) {
+      if (child.pid != null && isAlive(child.pid)) {
+        try {
+          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  });
+
+  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
+  let runProcessCalls = 0;
+  const { baseURL, context, tempRoot } = await withTestServer(t, {
+    launchExternalProcess: undefined,
+    runProcess(executable, args, options) {
+      runProcessCalls += 1;
+      return manager.runProcess(executable, args, options);
+    },
+  });
+  context.manifest.resultDocument = { format: "wgsextract.result/1", executables: ["tool"], arguments: ["--json"] };
+  const report = path.join(tempRoot, "report.html");
+  await writeFile(report, "<h1>ok</h1>");
+  const document = { schema: "wgsextract.result/1", status: "ok", outputs: [{ path: report, role: "report" }] };
+  const originalRunProcess = context.runProcess;
+  context.runProcess = (executable, args, options) => {
+    if (executable === "tool") {
+      return Promise.resolve({ exitCode: 0, stdout: JSON.stringify(document), stderr: "" });
+    }
+    return originalRunProcess(executable, args, options);
+  };
+
+  await readNDJSON(await apiFetch(baseURL, "/api/run/stream", {
+    body: { action: { pageID: "main", sectionID: "run", actionID: "run" }, context: runContext },
+  }));
+
+  const workspaceOpen = await fetch(`${baseURL}/api/open-bundle-workspace`, {
+    method: "POST",
+    signal: AbortSignal.timeout(3000),
+    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(workspaceOpen.status, 200);
+  const resultOpen = await fetch(`${baseURL}/api/result/open`, {
+    method: "POST",
+    signal: AbortSignal.timeout(3000),
+    headers: { "x-gfc-token": apiToken, "content-type": "application/json" },
+    body: JSON.stringify({ path: report, reveal: false }),
+  });
+  assert.equal(resultOpen.status, 200);
+  assert.equal(runProcessCalls, 0, "open/reveal must not route through processManager.runProcess");
+  assert.equal(openerCalls.length, 2);
+  for (const call of openerCalls) {
+    assert.equal(call.options.detached, true);
+    assert.equal(call.options.stdio, "ignore");
+    assert.equal(call.options.windowsHide, false);
+  }
+  await manager.terminateAllProcesses();
+  for (const child of spawned) {
+    assert.ok(child.pid != null && isAlive(child.pid), "terminateAllProcesses must not kill externally opened apps");
+  }
 });

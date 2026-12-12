@@ -5,12 +5,13 @@ import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
 import { passwordFingerprint } from "./remote-access-config.js";
-import { hasSessionCookie, RemoteAccessStore } from "./remote-access.js";
+import { RemoteAccessStore } from "./remote-access.js";
 import {
     apiTokenHeader,
     applySecurityHeaders,
     guardRequest,
     hasForwardedHeaders,
+    hasRemoteSessionCookie,
     isJobServerBridgePath,
     isLocalDesktopRequest,
     isRemoteListenerRequest,
@@ -108,7 +109,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             if (needsRemoteConfig && (!remoteConfig.enabled || !remoteConfig.passwordHash || suppressedBeforeAuth)) {
                 remoteAccessStore.destroyActiveResponses();
             }
-            const authenticatedSession = !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.enabled && remoteConfig.passwordHash && hasSessionCookie(request)
+            const authenticatedSession = !desktopAuthenticated && !suppressedBeforeAuth && remoteConfig.enabled && remoteConfig.passwordHash && hasRemoteSessionCookie(request)
                 ? await remoteAccessStore.authenticate(request.headers.cookie, passwordFingerprint(remoteConfig.passwordHash))
                 : undefined;
             // Re-read suppression after await authenticate(), which can pause on a last-seen write.

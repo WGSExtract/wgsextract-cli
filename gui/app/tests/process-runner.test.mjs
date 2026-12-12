@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 
 const { createProcessManager } = await import("../dist/web/src/server/process-runner.js");
-const { launchBrowserProcess } = await import("../dist/web/src/server/system-browser.js");
+const { revealCommand } = await import("../dist/web/src/server/result-paths.js");
+const { launchBrowserProcess, launchExternalProcess } = await import("../dist/web/src/server/system-browser.js");
 const { TailBuffer } = await import("../dist/web/src/server/tail-buffer.js");
 const { windowsAdminCommand, windowsAdminLauncherScript, windowsAdminWrapperScript } = await import("../dist/web/src/server/windows-admin.js");
 
@@ -533,4 +534,80 @@ test("Windows admin wrapper script adds a deadline when a timeout is provided", 
 
   assert.match(script, /\$deadline = \(Get-Date\)\.AddSeconds\(5\)/);
   assert.match(script, /Admin command did not complete before the process timeout\./);
+});
+
+test("#2647: launchExternalProcess spawns detached outside processManager and reports immediate errors", async (t) => {
+  const realSpawn = childProcess.spawn;
+  const spawned = [];
+  const spawnOptions = [];
+  const mockSpawn = t.mock.method(childProcess, "spawn", (program, args, options) => {
+    spawnOptions.push({ program, args, options });
+    const child = realSpawn(program, args, options);
+    spawned.push(child);
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    mockSpawn.mock.restore();
+    syncBuiltinESMExports();
+    for (const child of spawned) {
+      if (child.pid != null && processExists(child.pid)) {
+        try {
+          process.kill(child.pid, process.platform === "win32" ? undefined : "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  });
+
+  const manager = createProcessManager({ maxOutputBytes: 1_048_576, maxErrorBytes: 65_536 });
+  const startedAt = Date.now();
+  await launchExternalProcess(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    showWindow: true,
+    explorer: false,
+  });
+  const elapsed = Date.now() - startedAt;
+  assert.ok(elapsed < 2000, `launchExternalProcess should resolve without waiting for the external app (${elapsed}ms)`);
+  assert.equal(spawnOptions.length, 1);
+  assert.equal(spawnOptions[0].options.detached, true);
+  assert.equal(spawnOptions[0].options.stdio, "ignore");
+  assert.equal(spawnOptions[0].options.shell, false);
+  assert.equal(spawnOptions[0].options.windowsHide, false);
+
+  const externalPid = spawned[0].pid;
+  assert.ok(externalPid != null && processExists(externalPid), "external app stays alive after launcher settles");
+  await manager.terminateAllProcesses();
+  assert.equal(processExists(externalPid), true, "processManager.terminateAllProcesses must not kill detached external apps");
+
+  // Immediate spawn failures (ENOENT) and immediate non-zero exits are reported.
+  await assert.rejects(
+    launchExternalProcess(path.join(path.sep, "nonexistent-wgse-opener-2647"), ["file.txt"]),
+    /ENOENT|spawn/i,
+  );
+  await assert.rejects(
+    launchExternalProcess(process.execPath, ["-e", "process.exit(4)"], {
+      failureMessage: (code) => `opener failed (exit ${code})`,
+    }),
+    /opener failed \(exit 4\)/,
+  );
+});
+
+test("#2647: revealCommand formats Windows Explorer /select verbatim and validates unsafe characters", () => {
+  const spaced = "C:\\Path With Spaces\\wgs-extract\\report.html";
+  assert.deepEqual(revealCommand(spaced, "win32"), {
+    opener: "explorer.exe",
+    args: [`/select,"${spaced}"`],
+    windowsVerbatimArguments: true,
+  });
+  assert.throws(() => revealCommand('C:\\Path With "Quotes"\\report.html', "win32"), /cannot be revealed/i);
+  assert.throws(() => revealCommand("C:\\Path With\nNewline\\report.html", "win32"), /cannot be revealed/i);
+  assert.deepEqual(revealCommand("/tmp/my folder/report.html", "darwin"), {
+    opener: "/usr/bin/open",
+    args: ["-R", "/tmp/my folder/report.html"],
+  });
+  assert.deepEqual(revealCommand("/tmp/my folder/report.html", "linux"), {
+    opener: "xdg-open",
+    args: ["/tmp/my folder"],
+  });
 });
