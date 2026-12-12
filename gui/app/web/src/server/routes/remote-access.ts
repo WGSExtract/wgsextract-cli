@@ -24,6 +24,7 @@ import {
 } from "../remote-access.js";
 import type { RemoteListenerStatus } from "../remote-listener.js";
 import {
+    hasRemoteSessionCookie,
     isHttpsRequest,
     isLocalDesktopRequest,
     remoteAccessSuppressedError,
@@ -353,8 +354,23 @@ export function remoteAccessPostRoutes(
         },
         "/api/remote-access/logout": async (request, response) => {
             const auth = getAuth(request);
-            if (auth?.remoteSession) {
-                await store.revokeSession(auth.remoteSession.id);
+            let session = auth?.remoteSession;
+            // routes.ts skips cookie authentication on direct desktop requests and desktop-token requests
+            // so a port-shared wgse_session cookie never authorizes or classifies desktop traffic as remote (#2647).
+            // Logout still authenticates the cookie so signing out on the desktop port revokes the session
+            // and closes its open streams on the remote listener.
+            if (
+                !session
+                && (auth?.desktopAuthenticated || !hasRemoteSessionCookie(request))
+                && hasSessionCookie(request)
+                && auth?.config.enabled
+                && auth.config.passwordHash
+                && !isRemoteAccessSuppressed(context)
+            ) {
+                session = await store.authenticate(request.headers.cookie, passwordFingerprint(auth.config.passwordHash));
+            }
+            if (session) {
+                await store.revokeSession(session.id);
             } else {
                 // Taken before the flush below, whose reload can clear it: authentication then couldn't read the
                 // sessions file, so this cookie's session may still be in it (#2377).
@@ -366,8 +382,8 @@ export function remoteAccessPostRoutes(
                     // Once the file can be read again, sign out the session authentication couldn't find in it.
                     const passwordHash = auth?.config.passwordHash;
                     if (readErrorAtAuthentication && passwordHash && !store.activeStoreReadError()) {
-                        const session = await store.authenticate(request.headers.cookie, passwordFingerprint(passwordHash));
-                        if (session) await store.revokeSession(session.id);
+                        const retried = await store.authenticate(request.headers.cookie, passwordFingerprint(passwordHash));
+                        if (retried) await store.revokeSession(retried.id);
                     }
                     // While the sessions file can't be read, this cookie's session may still be in it and become valid
                     // again once it can be read, so the sign-out fails instead of reporting success (#2377).

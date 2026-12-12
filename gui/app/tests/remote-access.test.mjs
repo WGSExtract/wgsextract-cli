@@ -3903,3 +3903,83 @@ test("#2647: port-agnostic wgse_session cookie on 127.0.0.1 never locks out loca
     assert.equal(isLocalDesktopRequest(forwardedReq), false);
     assert.equal(isTrustedDesktopRequest(forwardedReq), false);
 });
+
+test("#2647: POST /api/remote-access/logout on the desktop port revokes the remote session and closes its streams", async (t) => {
+    let desktopPort = 0;
+    let env;
+    const remoteListener = createTestRemoteListener(t, () => env.handler, () => desktopPort);
+    env = await setupServer(t, { remoteListener });
+    desktopPort = env.port;
+
+    const enableRes = await env.desktop("/api/remote-access/config", {
+        body: { action: "enable", password: "desktop-logout-pw" },
+    });
+    assert.equal(enableRes.status, 200);
+    const remotePort = enableRes.json().remotePort;
+    assert.ok(remotePort > 0 && remotePort !== desktopPort);
+    const remoteBase = `http://127.0.0.1:${remotePort}`;
+    const remoteHost = `127.0.0.1:${remotePort}`;
+
+    const signInRemote = async () => {
+        const res = await rawRequest(remoteBase, "/api/remote-access/login", {
+            method: "POST",
+            body: { password: "desktop-logout-pw" },
+            headers: { "content-type": "application/json", origin: remoteBase },
+        });
+        assert.equal(res.status, 200);
+        const cookie = cookiePair(res.headers["set-cookie"]);
+        assert.ok(cookie?.startsWith("wgse_session="));
+        return cookie;
+    };
+
+    // 1. Public desktop-port logout (cookie only, no x-gfc-token) revokes the session and closes its stream.
+    const cookieA = await signInRemote();
+    assert.equal((await rawRequest(remoteBase, "/api/next/library", { headers: { cookie: cookieA } })).status, 200);
+    // Other desktop routes still never treat wgse_session as authorization.
+    assert.equal((await rawRequest(env.baseURL, "/api/next/library", { headers: { cookie: cookieA } })).status, 401);
+    const sseA = await openRemoteStream(remoteBase, remoteHost, "/api/next/jobs/qc1/events", cookieA);
+    t.after(() => sseA.close());
+
+    const logoutA = await rawRequest(env.baseURL, "/api/remote-access/logout", {
+        method: "POST",
+        body: {},
+        headers: {
+            cookie: cookieA,
+            "content-type": "application/json",
+            origin: env.baseURL,
+        },
+    });
+    assert.equal(logoutA.status, 200);
+    assert.match(String(logoutA.headers["set-cookie"]), /wgse_session=;.*Max-Age=0/);
+    await waitClosed(sseA, "remote SSE stream after desktop-port logout");
+    assert.equal(
+        (await rawRequest(remoteBase, "/api/next/library", { headers: { cookie: cookieA } })).status,
+        401,
+        "Remote listener must reject the original cookie after desktop-port logout",
+    );
+    const remoteStatusA = await rawRequest(remoteBase, "/api/remote-access/status", { headers: { cookie: cookieA } });
+    assert.equal(remoteStatusA.status, 200);
+    assert.equal(remoteStatusA.json().authenticated, false);
+    const desktopStatusA = await env.desktop("/api/remote-access/status", { method: "GET" });
+    assert.deepEqual(desktopStatusA.json().sessions, []);
+
+    // 2. Desktop-token logout (with x-gfc-token and port-shared wgse_session cookie) also revokes the session.
+    const cookieB = await signInRemote();
+    const sseB = await openRemoteStream(remoteBase, remoteHost, "/api/next/jobs/qc1/events", cookieB);
+    t.after(() => sseB.close());
+
+    const logoutB = await env.desktop("/api/remote-access/logout", {
+        body: {},
+        headers: { cookie: cookieB },
+    });
+    assert.equal(logoutB.status, 200);
+    assert.match(String(logoutB.headers["set-cookie"]), /wgse_session=;.*Max-Age=0/);
+    await waitClosed(sseB, "remote SSE stream after desktop-token logout");
+    assert.equal(
+        (await rawRequest(remoteBase, "/api/next/library", { headers: { cookie: cookieB } })).status,
+        401,
+        "Remote listener must reject the original cookie after desktop-token logout",
+    );
+    const desktopStatusB = await env.desktop("/api/remote-access/status", { method: "GET" });
+    assert.deepEqual(desktopStatusB.json().sessions, []);
+});
