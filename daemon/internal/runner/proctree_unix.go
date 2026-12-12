@@ -14,6 +14,17 @@ const groupPollInterval = 50 * time.Millisecond
 
 const canConfirmTreeByLivenessPlatform = true
 
+// ConfigureProcessGroup puts cmd in its own OS process group so TerminateProcessTree
+// can cleanly signal and kill the worker and every descendant it spawns.
+func ConfigureProcessGroup(cmd *exec.Cmd, showWindow bool) {
+	configureProcessGroup(cmd, showWindow)
+}
+
+// ExitSignalName returns the terminating signal name for an ExitError, if signaled.
+func ExitSignalName(ps *exec.ExitError) string {
+	return exitSignalName(ps)
+}
+
 func configureProcessGroup(cmd *exec.Cmd, _ bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid: true,

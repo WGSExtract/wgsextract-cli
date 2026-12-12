@@ -254,6 +254,11 @@ func (s *Server) handleV1Proxy(w http.ResponseWriter, r *http.Request, info requ
 		}
 	}
 
+	// Phase 2 native Go job manager & SSE hub routes (when configured).
+	if s.handleNativeV1Jobs(w, r, info) {
+		return
+	}
+
 	if !isAllowedV1Route(method, pathname) {
 		writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "No matching desktop job route.", Code: "not_found"}, true)
 		return

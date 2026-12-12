@@ -19,6 +19,16 @@ const (
 	winStillActive                   = 259
 )
 
+// ConfigureProcessGroup configures Windows process-creation attributes for managed children.
+func ConfigureProcessGroup(cmd *exec.Cmd, showWindow bool) {
+	configureProcessGroup(cmd, showWindow)
+}
+
+// ExitSignalName returns the terminating signal name for an ExitError (empty on Windows).
+func ExitSignalName(ps *exec.ExitError) string {
+	return exitSignalName(ps)
+}
+
 func configureProcessGroup(cmd *exec.Cmd, showWindow bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow: !showWindow,

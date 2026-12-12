@@ -16,6 +16,7 @@ import (
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/confined"
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobs"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/jobserver"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/opener"
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/runner"
@@ -128,6 +129,13 @@ type Config struct {
 	BundleLoaderFunc func(ctx context.Context, bundlePath string) (string, *runner.BundleManifest, error)
 	// IsOnlineOnlyPath optionally overrides platform cloud-offline metadata inspection (useful in tests).
 	IsOnlineOnlyPath func(ctx context.Context, filePath string) (bool, error)
+	// NativeJobManager optionally supplies the Phase 2 native Go job manager + SSE EventHub.
+	// When non-nil, job listing/detail/cancel/log/history/SSE routes are served natively in Go.
+	NativeJobManager *jobs.Manager
+	// SSEKeepalive optionally overrides the SSE heartbeat keepalive interval (defaults to 15s).
+	SSEKeepalive time.Duration
+	// SSEWriteTimeout optionally overrides individual SSE frame write deadlines (defaults to 5s).
+	SSEWriteTimeout time.Duration
 }
 
 // NewJobServerLifecycle adapts a managed jobserver.Manager directly into Slice 2's

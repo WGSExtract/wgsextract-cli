@@ -311,7 +311,12 @@ func (s *Server) handleNextJobs(w http.ResponseWriter, r *http.Request, info req
 		return
 	}
 
-	// 2. Job list, single job, DELETE job, events, log, coverage, report, variants
+	// 2. Native Go job manager & SSE hub routes (when configured).
+	if s.handleNativeNextJobs(w, r, info) {
+		return
+	}
+
+	// 3. Job list, single job, DELETE job, events, log, coverage, report, variants
 	if pathname == "/api/next/jobs" {
 		if method != http.MethodGet {
 			writeHTTPError(w, &auth.HTTPError{Status: http.StatusNotFound, Message: "Not found.", Code: "not_found"}, false)
