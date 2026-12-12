@@ -258,10 +258,20 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
     except OSError as e:
         raise WGSExtractError(f"Yleaf did not write {prediction}: {e}") from e
     rows = list(csv.DictReader(io.StringIO(content), delimiter="\t"))
+    called = next(
+        (row for row in rows if (row.get("Hg") or "").strip() not in ("", "NA")),
+        None,
+    )
+    run_record = Path(yleaf_outdir) / "run.json"
+    if called is None and not run_record.is_file():
+        raise WGSExtractError(
+            "Yleaf could not predict a Y haplogroup: no Y-chromosome markers "
+            "matched or passed QC. Check that the input has chrY reads and that its reference "
+            f"build is correct; details are in {yleaf_outdir}."
+        )
     from wgsextract_cli.ydna.yleaf_native.data import manifest
 
     version = manifest()["upstream"]["tag"]
-    run_record = Path(yleaf_outdir) / "run.json"
     try:
         run = json.loads(run_record.read_text(encoding="utf-8"))
         provenance = run["tree"]
@@ -270,17 +280,17 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             f"Yleaf did not record its tree in {run_record}: {e}"
         ) from e
     tree_calls = run.get("tree_calls") or []
-    called = next(
-        (row for row in rows if (row.get("Hg") or "").strip() not in ("", "NA")),
-        None,
-    )
-    called_secondary = next(
-        (
-            entry
-            for entry in tree_calls
-            if (entry.get("haplogroup") or "").strip() not in ("", "NA")
-        ),
-        None,
+    called_secondary = (
+        None
+        if called is not None
+        else next(
+            (
+                entry
+                for entry in tree_calls
+                if (entry.get("haplogroup") or "").strip() not in ("", "NA")
+            ),
+            None,
+        )
     )
     # Newer Yleaf writes an NA row instead of a header alone when no call is possible.
     if called is None and called_secondary is None:
@@ -289,16 +299,23 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             "matched or passed QC. Check that the input has chrY reads and that its reference "
             f"build is correct; details are in {yleaf_outdir}."
         )
+    if called is not None:
+        reported_tree = provenance
+        reported_path = prediction
+    else:
+        assert called_secondary is not None
+        reported_tree = called_secondary
+        reported_path = Path(str(called_secondary.get("report") or prediction))
     result = current_result()
     result.set_reference(lib.fasta, lib.build)
-    result.add_output(prediction, "haplogroup_report")
+    result.add_output(reported_path, "haplogroup_report")
     result.set_details(
         {
             "build": yleaf_build,
             "tree": {
-                key: provenance[key]
+                key: reported_tree[key]
                 for key in ("id", "name", "version", "date", "license", "terms")
-                if key in provenance
+                if key in reported_tree
             },
             "tables": version,
             "predictions": rows,
@@ -314,14 +331,17 @@ def run_y_haplogroup(params: LineageYParams, *, tree_links: bool = False) -> Non
             qc2_score=_number(called.get("QC-2")),
             qc3_score=_number(called.get("QC-3")),
         )
+        if marker_counts := run.get("prediction_marker_counts"):
+            result.add_metrics(**marker_counts)
     elif called_secondary is not None:
         result.add_metrics(
             haplogroup=called_secondary.get("haplogroup"),
-            haplogroup_marker=called_secondary.get("marker"),
+            haplogroup_marker=called_secondary.get("haplogroup_marker"),
             qc_score=_number(called_secondary.get("qc_score")),
+            qc1_score=_number(called_secondary.get("qc1_score")),
+            qc2_score=_number(called_secondary.get("qc2_score")),
+            qc3_score=_number(called_secondary.get("qc3_score")),
         )
-    if marker_counts := run.get("prediction_marker_counts"):
-        result.add_metrics(**marker_counts)
     human_output(
         f"\n🧬 {CREDIT}\nTables {version}; build {yleaf_build}; "
         f"tree {tree_label(provenance)}\n"

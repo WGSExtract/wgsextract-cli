@@ -213,13 +213,21 @@ def _load_tree_markers(
 def _tree_call_record(
     selected: YleafTree,
     row: list[str],
+    *,
+    report: Path | None = None,
 ) -> dict[str, Any]:
     """Summarize one tree's prediction row for ``run.json`` and result cards."""
     by_col = dict(zip(PREDICTION_HEADER, row, strict=False))
-    return {
+    provenance = selected.provenance()
+    record: dict[str, Any] = {
         "id": selected.id,
         "name": selected.name,
         "version": selected.version,
+        **{
+            key: provenance[key]
+            for key in ("date", "license", "terms")
+            if key in provenance
+        },
         "haplogroup": by_col.get("Hg", ""),
         "haplogroup_marker": by_col.get("Hg_marker", ""),
         "qc_score": by_col.get("QC-score", ""),
@@ -227,6 +235,9 @@ def _tree_call_record(
         "qc2_score": by_col.get("QC-2", ""),
         "qc3_score": by_col.get("QC-3", ""),
     }
+    if report is not None:
+        record["report"] = str(report)
+    return record
 
 
 def analyze(
@@ -435,7 +446,7 @@ def analyze(
             newline="\n",
         )
         primary_row = prediction_row(sample, haplotypes, scores, total_reads)
-        tree_calls = [_tree_call_record(selected, primary_row)]
+        tree_calls = [_tree_call_record(selected, primary_row, report=prediction)]
         for extra_tree, extra_markers in extra_loaded:
             extra_passing, _ = match_markers(
                 extra_markers,
@@ -454,7 +465,14 @@ def analyze(
             extra_row = prediction_row(
                 sample, extra_haplotypes, extra_scores, total_reads
             )
-            tree_calls.append(_tree_call_record(extra_tree, extra_row))
+            extra_prediction = output / f"out.{extra_tree.id}.hg"
+            with extra_prediction.open("w", encoding="utf-8", newline="") as stream:
+                extra_writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+                extra_writer.writerow(PREDICTION_HEADER)
+                extra_writer.writerow(extra_row)
+            tree_calls.append(
+                _tree_call_record(extra_tree, extra_row, report=extra_prediction)
+            )
         with prediction.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writer.writerow(PREDICTION_HEADER)
