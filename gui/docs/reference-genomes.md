@@ -5,7 +5,7 @@ human reference genome FASTA files and their indexes (`.fai`, `.dict`, and
 aligner indexes) used for CRAM decoding, read alignment, variant calling, and
 viewing reads in the [Genome Viewer](genome-viewer.md).
 
-For scientific background on choosing a build (GRCh37/hg19, GRCh38/hg38, or
+For scientific background on choosing a build (GRCh37, GRCh38, or
 T2T-CHM13) and data provenance, see the CLI
 [Reference genomes guide](../../docs/reference-genomes.md).
 

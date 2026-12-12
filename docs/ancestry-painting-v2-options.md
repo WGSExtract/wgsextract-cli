@@ -152,10 +152,10 @@ What this means:
 
 ## Measurement 3: what a chip would get
 
-Sites a v2 painting reference could offer each kit. Coverage is computed on
+Sites a v2 painting reference could offer each microarray. Coverage is computed on
 GRCh37 from the shipped chip templates and AADR v66.p1 HO `.snp`:
 
-| kit | today's chip reference | HO ∩ chip reference | base sites | v2 sites |
+| microarray | today's chip reference | HO ∩ chip reference | base sites | v2 sites |
 |---|---|---|---|---|
 | 23andMe V4 | 460,549 | 104,747 | 24,972 | 5,807 |
 | Ancestry V2cd | 489,060 | 115,237 | 37,434 | 7,675 |
@@ -166,7 +166,7 @@ The HO panel holds 579,720 autosomal sites. 216,169 of them are in the
 chip reference, and 14,844 are in the base reference (v2's site set).
 
 Continental painting of 23andMe V4 genotypes (the same held-out mosaics,
-restricted to the kit's sites), share of the genome right / confident:
+restricted to the microarray's sites), share of the genome right / confident:
 
 | mixture | today's chip reference (460,549) | HO ∩ chip reference (104,747) | base sites (24,271) |
 |---|---|---|---|
@@ -176,7 +176,7 @@ restricted to the kit's sites), share of the genome right / confident:
 | GBR+TSI (within Europe) | 0.92 / 0.38 | 0.98 / 0.61 | 1.00 / 0.26 |
 | CHB+JPT (within East Asia) | 1.00 / 1.00 | 1.00 / 1.00 | 1.00 / 1.00 |
 
-The same kit at 37-region level gets 0.11–0.49 of the genome right, with
+The same microarray at 37-region level gets 0.11–0.49 of the genome right, with
 0.00–0.05 confident, at every site set, including today's chip reference.
 
 So a 58-column painting file at HO sites would make the clearest chip case

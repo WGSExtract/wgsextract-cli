@@ -159,6 +159,55 @@
     {
       "path": "gui/resources/BuiltinStrings/strings.en.toml",
       "rule": "app-plumbing-terms",
+      "location": "app.desktop.about.bundleVersion",
+      "match": "Bundle",
+      "reason": "About dialog diagnostic row identifying the installed workflow bundle version for bug reports."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.bundleLoadFailed",
+      "match": "bundle",
+      "reason": "Developer/unbranded desktop shell error when loading a .bundle manifest package."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.bundleLoaded",
+      "match": "bundle",
+      "reason": "Developer/unbranded desktop shell status line after loading a .bundle manifest package."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.loadingBundle",
+      "match": "bundle",
+      "reason": "Developer/unbranded desktop shell status while loading a .bundle manifest package."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.manifestMissing",
+      "match": "Bundle",
+      "reason": "Developer/unbranded desktop shell diagnostic when no .bundle manifest is loaded."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.menu.loadBundle",
+      "match": "Bundle",
+      "reason": "Developer/unbranded desktop shell File menu action (enabled only in debug/unbranded builds) to open a .bundle package."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "app.desktop.picker.bundle",
+      "match": "Bundle",
+      "reason": "File picker filter label for .bundle packages in the developer/unbranded desktop shell."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
       "location": "next.learn.glossary.cuda.short",
       "match": "runtime",
       "reason": "Technical glossary definition of NVIDIA CUDA as a parallel-computing runtime."
@@ -176,6 +225,20 @@
       "location": "next.learn.glossary.staralleles.short",
       "match": "bundle",
       "reason": "Plain-English 'bundle of variants' in haplotype glossary entry, not app bundle plumbing."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "next.shell.aboutBundleVersion",
+      "match": "Bundle",
+      "reason": "About dialog diagnostic row (#2204) distinguishing app, bundle and CLI versions for bug reports."
+    },
+    {
+      "path": "gui/resources/BuiltinStrings/strings.en.toml",
+      "rule": "app-plumbing-terms",
+      "location": "next.shell.aboutCliVersion",
+      "match": "CLI",
+      "reason": "About dialog diagnostic row (#2204) distinguishing app, bundle and CLI versions for bug reports."
     },
     {
       "path": "gui/resources/BuiltinStrings/strings.en.toml",

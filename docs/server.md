@@ -428,7 +428,7 @@ A damaged stream reports `variant_truncated`; a stream that exceeds the
 16 MiB inspection budget is unverified. Neither gets a copy hint.
 
 Lineage and microarray preflight also report missing local Haplogrep trees,
-Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
+Yleaf data, and the GRCh38-to-GRCh37 chain for microarray exports. These are local
 availability checks, not verification of the full asset content. An ordinary
 BAM does not need a FASTA for sampled coverage or Y haplogroup prediction.
 Estimate and submission use the same bounded Y-lineage sex check. If it
@@ -765,9 +765,9 @@ relationships from the saved job history remain.
 
 The Library can report `caller` from recognized VCF header declarations and
 `kit` (vendor and declared chip, when present) plus a declared `build` from a
-plain or gzipped raw kit header. It reads a bounded prefix offline and caches
+plain or gzipped raw microarray header. It reads a bounded prefix offline and caches
 the facts against the file stamp. It does not derive these labels from filenames
-or inspect raw-kit ZIP contents.
+or inspect raw microarray ZIP contents.
 
 `GET /v1/browse` without parameters returns the folders explicitly enabled
 by `--allow` or `server_allowed_paths`; implicit reference, output and

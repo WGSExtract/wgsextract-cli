@@ -6,7 +6,7 @@
 
 - **Is this file really mine?** It infers the sex from chrX and chrY and checks
   it against the sex already recorded for the file.
-- **Are these kits from relatives?** It estimates the relatedness of every pair
+- **Are these samples from relatives?** It estimates the relatedness of every pair
   of inputs: about 1 for the same person, 0.5 for parent and child or full
   siblings, 0.25 for second-degree relatives and about 0 for unrelated people.
 - **Which continental group?** It predicts one of the five 1000 Genomes
@@ -31,7 +31,7 @@ header, as for other commands, or given with `--ref`. The sketches are kept in
 theirs instead of a whole genome.
 
 somalier picks the sites file that matches each input's build and contig
-names (hg38, hg19/GRCh37 and T2T-CHM13). Kits on different builds can be
+names (GRCh38, GRCh37 and T2T-CHM13). Samples on different builds can be
 compared. `--sites` uses your own sites VCF instead, for example for an
 exome.
 

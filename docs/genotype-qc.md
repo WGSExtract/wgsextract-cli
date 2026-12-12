@@ -3,7 +3,7 @@
 Genotype outputs are only as good as the reads behind them. A consumer
 "low-pass" genome (often 0.5–5x) cannot see both alleles at most heterozygous
 sites, and the provider usually fills the gaps by imputing genotypes from a
-population panel. Such files convert without errors, but their microarray kits
+population panel. Such files convert without errors, but their microarray exports
 and haplogroups can be wrong, and some analysis services reject them. WGS
 Extract warns about this; it never changes, blocks or deletes outputs.
 
@@ -96,7 +96,7 @@ The same commands also warn (`sample_contamination`) when
 [`qc contamination`](contamination.md) has recorded that more than 3% of the
 sample's reads (`qc_max_contamination`) are another person's. Another
 person's reads turn homozygous sites heterozygous, so genotypes, microarray
-kits and haplogroups can be wrong. The estimate comes from the sample
+exports and haplogroups can be wrong. The estimate comes from the sample
 workspace; nothing is measured unless you run `qc contamination`.
 
 ## After: genotype rates

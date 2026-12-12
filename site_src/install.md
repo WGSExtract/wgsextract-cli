@@ -263,7 +263,7 @@ Since v0.6.6, the catalog also recognizes and resolves hs38d1c (GRCh38 with addi
 :::
 
 ::: callout
-{{ text: **Reference builds matter.** hg19/GRCh37, hg38/GRCh38, and T2T coordinates differ. Do not mix BAMs, VCFs, annotation files, and gene coordinates from different builds unless you intentionally lift over or re-run the analysis. }}
+{{ text: **Reference builds matter.** GRCh37, GRCh38, and T2T-CHM13 coordinates differ. Do not mix BAMs, VCFs, annotation files, and gene coordinates from different builds unless you intentionally lift over or re-run the analysis. }}
 :::
 :::
 :::

@@ -23,7 +23,7 @@ function renderSettingsStorageBody() {
   const facts = [
     [state.labels.storageTotalLabel ?? "Total", formatStorageBytes(summary.totalBytes), ""],
     [state.labels.storageAppDataLabel ?? "GUI App Data", formatStorageBytes(summary.appData.bytes), summary.appData.path],
-    [state.labels.storageRuntimeLabel ?? "Pixi & CLI", formatStorageBytes(summary.runtime.bytes), summary.runtime.path],
+    [state.labels.storageRuntimeLabel ?? "Installed tools", formatStorageBytes(summary.runtime.bytes), summary.runtime.path],
     [state.labels.storageWorkspaceLabel ?? "Users Workspace", formatStorageBytes(summary.workspace.bytes), summary.workspace.path],
   ];
   return `<dl class="library-facts">${facts.map(([label, value, folderPath]) => `<div${folderPath ? ` data-tooltip="${escapeAttribute(folderPath)}"` : ""}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join("")}</dl>`;
