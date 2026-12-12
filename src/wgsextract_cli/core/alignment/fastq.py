@@ -115,10 +115,14 @@ def fastq_input(path: str) -> bool:
         raise WGSExtractError(f"Cannot read complete FASTQ {path}: {error}") from error
 
 
+class _DecodedBudgetReached(Exception):
+    """Raised when _FastqReader reaches its decoded byte cap before EOF."""
+
+
 class _FastqReader:
     """Chunked plain/gzip/BGZF FASTQ reader with exact byte accounting."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, max_decoded_bytes: int | None = None) -> None:
         self.path = path
         if not Path(path).is_file():
             raise WGSExtractError(f"FASTQ input must be a regular file: {path}")
@@ -132,12 +136,14 @@ class _FastqReader:
             raise WGSExtractError(
                 f"Cannot read complete FASTQ {path}: {error}"
             ) from error
+        self._max_decoded_bytes = max_decoded_bytes
         self._inflater = zlib.decompressobj(31) if self._compressed else None
         self._pending = b""
         self._raw_eof = False
         self._eof = False
+        self._budget_exhausted = False
         self._lines: deque[bytes] = deque()
-        self._partial = b""
+        self._partial: list[bytes] = []
         self.raw_consumed = 0
         self.decoded_total = 0
         self.decoded_used = 0
@@ -148,11 +154,32 @@ class _FastqReader:
     def __exit__(self, *_exc: object) -> None:
         self._raw.close()
 
+    def _remaining_budget(self) -> int:
+        if self._max_decoded_bytes is None:
+            return _CHUNK_BYTES
+        return max(0, self._max_decoded_bytes - self.decoded_total)
+
     def _push_decoded(self, chunk: bytes) -> None:
-        pieces = (self._partial + chunk).split(b"\n")
-        self._partial = pieces.pop()
-        if pieces:
-            self._lines.extend(line + b"\n" for line in pieces)
+        if not chunk:
+            return
+        if b"\n" not in chunk:
+            self._partial.append(chunk)
+            return
+        first, rest = chunk.split(b"\n", 1)
+        if self._partial:
+            self._partial.append(first)
+            self._partial.append(b"\n")
+            self._lines.append(b"".join(self._partial))
+            self._partial.clear()
+        else:
+            self._lines.append(first + b"\n")
+        if rest:
+            pieces = rest.split(b"\n")
+            tail = pieces.pop()
+            if pieces:
+                self._lines.extend(line + b"\n" for line in pieces)
+            if tail:
+                self._partial.append(tail)
 
     def _advance_member(self) -> None:
         from wgsextract_cli.core.operation_signals import checkpoint
@@ -160,6 +187,7 @@ class _FastqReader:
         while True:
             if self._pending:
                 stripped = self._pending.lstrip(b"\x00")
+                self.raw_consumed += len(self._pending) - len(stripped)
                 if stripped:
                     self._pending = stripped
                     self._inflater = zlib.decompressobj(31)
@@ -175,6 +203,60 @@ class _FastqReader:
                 self._eof = True
                 return
 
+    def _probe_gzip_eof(self) -> bool:
+        """Return True iff the remaining gzip stream reaches valid EOF with
+        zero further decoded bytes, without advancing past the decoded budget."""
+        from wgsextract_cli.core.operation_signals import checkpoint
+
+        if self._eof:
+            return True
+        assert self._inflater is not None
+        raw_pos = self._raw.tell()
+        inflater = self._inflater.copy()
+        pending = self._pending
+        raw_eof = self._raw_eof
+        try:
+            while True:
+                if not pending and not raw_eof:
+                    checkpoint()
+                    pending = self._raw.read(_CHUNK_BYTES)
+                    if not pending:
+                        raw_eof = True
+                        if not inflater.eof:
+                            raise EOFError(
+                                "Compressed file ended before the end-of-stream "
+                                "marker was reached"
+                            )
+                        self._eof = True
+                        return True
+                chunk = inflater.decompress(pending, 1)
+                if chunk:
+                    self._raw.seek(raw_pos)
+                    return False
+                pending = inflater.unused_data or inflater.unconsumed_tail
+                if inflater.eof:
+                    while True:
+                        if pending:
+                            stripped = pending.lstrip(b"\x00")
+                            if stripped:
+                                pending = stripped
+                                inflater = zlib.decompressobj(31)
+                                break
+                            pending = b""
+                        if raw_eof:
+                            self._eof = True
+                            return True
+                        checkpoint()
+                        pending = self._raw.read(_CHUNK_BYTES)
+                        if not pending:
+                            raw_eof = True
+                            self._eof = True
+                            return True
+        except (OSError, EOFError, zlib.error) as error:
+            raise WGSExtractError(
+                f"Cannot read complete FASTQ {self.path}: {error}"
+            ) from error
+
     def _fill(self) -> None:
         from wgsextract_cli.core.operation_signals import checkpoint
 
@@ -183,8 +265,18 @@ class _FastqReader:
         try:
             if not self._compressed:
                 while not self._lines and not self._eof:
+                    remaining = self._remaining_budget()
+                    if remaining == 0:
+                        if self.raw_consumed >= self.file_size:
+                            pos = self._raw.tell()
+                            if not self._raw.read(1):
+                                self._eof = True
+                                break
+                            self._raw.seek(pos)
+                        self._budget_exhausted = True
+                        raise _DecodedBudgetReached()
                     checkpoint()
-                    chunk = self._raw.read(_CHUNK_BYTES)
+                    chunk = self._raw.read(min(_CHUNK_BYTES, remaining))
                     if not chunk:
                         self._eof = True
                         break
@@ -192,12 +284,18 @@ class _FastqReader:
                     self.decoded_total += len(chunk)
                     self._push_decoded(chunk)
                 if self._eof and self._partial:
-                    self._lines.append(self._partial)
-                    self._partial = b""
+                    self._lines.append(b"".join(self._partial))
+                    self._partial.clear()
                 return
 
             assert self._inflater is not None
             while not self._lines and not self._eof:
+                remaining = self._remaining_budget()
+                if remaining == 0:
+                    if self._probe_gzip_eof():
+                        break
+                    self._budget_exhausted = True
+                    raise _DecodedBudgetReached()
                 if not self._pending and not self._raw_eof:
                     checkpoint()
                     self._pending = self._raw.read(_CHUNK_BYTES)
@@ -210,7 +308,9 @@ class _FastqReader:
                             )
                         self._eof = True
                         break
-                chunk = self._inflater.decompress(self._pending, _CHUNK_BYTES)
+                chunk = self._inflater.decompress(
+                    self._pending, min(_CHUNK_BYTES, remaining)
+                )
                 tail = self._inflater.unused_data or self._inflater.unconsumed_tail
                 self.raw_consumed += len(self._pending) - len(tail)
                 self._pending = tail
@@ -220,8 +320,8 @@ class _FastqReader:
                 if self._inflater.eof:
                     self._advance_member()
             if self._eof and self._partial:
-                self._lines.append(self._partial)
-                self._partial = b""
+                self._lines.append(b"".join(self._partial))
+                self._partial.clear()
         except (OSError, EOFError, zlib.error) as error:
             raise WGSExtractError(
                 f"Cannot read complete FASTQ {self.path}: {error}"
@@ -237,34 +337,61 @@ class _FastqReader:
         return line
 
     def has_more_data(self) -> bool:
-        while not self._lines and not self._eof:
-            self._fill()
-        return bool(self._lines)
+        if self._lines or self._partial:
+            return True
+        if self._eof:
+            return False
+        if not self._compressed:
+            try:
+                pos = self._raw.tell()
+                more = bool(self._raw.read(1))
+                if more:
+                    self._raw.seek(pos)
+                else:
+                    self._eof = True
+                return more
+            except OSError as error:
+                raise WGSExtractError(
+                    f"Cannot read complete FASTQ {self.path}: {error}"
+                ) from error
+        return not self._probe_gzip_eof()
 
     def next_record(self) -> tuple[bytes, int] | None:
-        header = self.readline()
-        if not header:
-            return None
-        name = header[1:].split()
-        if not header.startswith(b"@") or not name:
-            raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
-        bases = 0
-        line = b""
-        while line := self.readline():
-            if line.startswith(b"+"):
-                break
-            bases += len(line.rstrip(b"\r\n"))
-        if not line or not bases:
-            raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
-        qualities = 0
-        while qualities < bases and (line := self.readline()):
-            qualities += len(line.rstrip(b"\r\n"))
-        if qualities != bases:
-            raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
-        token = name[0]
-        if token.endswith((b"/1", b"/2")):
-            token = token[:-2]
-        return token, bases
+        start_used = self.decoded_used
+        try:
+            try:
+                header = self.readline()
+            except _DecodedBudgetReached:
+                if self._partial and not self._partial[0].startswith(b"@"):
+                    raise WGSExtractError(
+                        f"Invalid or truncated FASTQ: {self.path}"
+                    ) from None
+                raise
+            if not header:
+                return None
+            name = header[1:].split()
+            if not header.startswith(b"@") or not name:
+                raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
+            bases = 0
+            line = b""
+            while line := self.readline():
+                if line.startswith(b"+"):
+                    break
+                bases += len(line.rstrip(b"\r\n"))
+            if not line or not bases:
+                raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
+            qualities = 0
+            while qualities < bases and (line := self.readline()):
+                qualities += len(line.rstrip(b"\r\n"))
+            if qualities != bases:
+                raise WGSExtractError(f"Invalid or truncated FASTQ: {self.path}")
+            token = name[0]
+            if token.endswith((b"/1", b"/2")):
+                token = token[:-2]
+            return token, bases
+        except _DecodedBudgetReached:
+            self.decoded_used = start_used
+            raise
 
     def estimate_reads(self, sampled: int) -> int:
         if sampled <= 0 or self.decoded_used <= 0 or self.decoded_total <= 0:
@@ -310,28 +437,74 @@ def validate_fastq(
 
     reads = bases = 0
     if r2 is None:
-        with _FastqReader(r1) as left:
-            while (record := left.next_record()) is not None:
-                reads += 1
-                bases += record[1]
-                if reads % 1024 == 0:
-                    report("reads_validation", f"Validated {reads:,} reads.")
-                    checkpoint()
-                if (record_limit is not None and reads >= record_limit) or (
-                    byte_limit is not None and left.decoded_used >= byte_limit
-                ):
-                    if left.has_more_data():
-                        return FastqStatistics(
-                            left.estimate_reads(reads), bases / reads, exact=False
-                        )
-                    break
+        with _FastqReader(r1, max_decoded_bytes=byte_limit) as left:
+            try:
+                while (record := left.next_record()) is not None:
+                    reads += 1
+                    bases += record[1]
+                    if reads % 1024 == 0:
+                        report("reads_validation", f"Validated {reads:,} reads.")
+                        checkpoint()
+                    if (record_limit is not None and reads >= record_limit) or (
+                        byte_limit is not None and left.decoded_used >= byte_limit
+                    ):
+                        if left.has_more_data():
+                            return FastqStatistics(
+                                left.estimate_reads(reads), bases / reads, exact=False
+                            )
+                        break
+            except _DecodedBudgetReached:
+                if reads > 0:
+                    return FastqStatistics(
+                        left.estimate_reads(reads), bases / reads, exact=False
+                    )
+                return FastqStatistics(1, None, exact=False)
         return FastqStatistics(reads, bases / reads if reads else None, exact=True)
 
-    with _FastqReader(r1) as left, _FastqReader(r2) as right:
+    with (
+        _FastqReader(r1, max_decoded_bytes=byte_limit) as left,
+        _FastqReader(r2, max_decoded_bytes=byte_limit) as right,
+    ):
         pairs = 0
         while True:
-            left_rec = left.next_record()
-            right_rec = right.next_record()
+            left_budget = False
+            right_budget = False
+            left_rec: tuple[bytes, int] | None = None
+            right_rec: tuple[bytes, int] | None = None
+            try:
+                left_rec = left.next_record()
+            except _DecodedBudgetReached:
+                left_budget = True
+            if not left_budget:
+                try:
+                    right_rec = right.next_record()
+                except _DecodedBudgetReached:
+                    right_budget = True
+
+            if left_budget:
+                if not right.has_more_data():
+                    raise WGSExtractError(
+                        f"Paired FASTQ read count mismatch at pair {pairs + 1}: "
+                        f"{r1}, {r2}"
+                    )
+                if pairs > 0:
+                    estimated = left.estimate_reads(pairs) + right.estimate_reads(pairs)
+                    return FastqStatistics(estimated, bases / reads, exact=False)
+                return FastqStatistics(2, None, exact=False)
+
+            if right_budget:
+                if left_rec is None:
+                    raise WGSExtractError(
+                        f"Paired FASTQ read count mismatch at pair {pairs + 1}: "
+                        f"{r1}, {r2}"
+                    )
+                if pairs > 0:
+                    estimated = left.estimate_reads(pairs + 1) + right.estimate_reads(
+                        pairs
+                    )
+                    return FastqStatistics(estimated, bases / reads, exact=False)
+                return FastqStatistics(2, None, exact=False)
+
             if left_rec is None and right_rec is None:
                 break
             pairs += 1

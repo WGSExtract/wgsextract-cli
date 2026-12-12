@@ -92,6 +92,7 @@ class AlignJob:
     chunk_input: str | None = None
     working_copy_disk: tuple[tuple[str, int], ...] = ()
     exact_reads: int | None = None
+    is_fastq_input: bool = False
     read_cleanup: ExitStack | None = None
     retire_fastqs: tuple[str, ...] = ()
 

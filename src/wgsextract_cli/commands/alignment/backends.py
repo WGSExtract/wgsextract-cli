@@ -593,9 +593,9 @@ def align_pbmm2(job: AlignJob) -> None:
         "-j",
         setup.alignment_threads or setup.threads,
     ]
-    if preset == "SUBREAD" and job.exact_reads is None:
+    if preset == "SUBREAD" and not job.is_fastq_input:
         cmd.append("--median-filter")
-    if job.exact_reads is not None:
+    if job.is_fastq_input:
         cmd.append("--unmapped")
     if setup.r1.lower().endswith((".fastq", ".fastq.gz", ".fq", ".fq.gz")):
         cmd.extend(["--rg", f"@RG\\tID:{setup.stem}\\tSM:{sample}"])

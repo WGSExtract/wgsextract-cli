@@ -1,11 +1,13 @@
 """Regression for unequal mates silently losing reads during alignment."""
 
+import builtins
 import gzip
 import os
 import random
 import subprocess
 import sys
 import threading
+import zlib
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,8 @@ from tests.htslib_helpers import needs_tools, write_fasta, write_read_pairs
 from wgsextract_cli import api
 from wgsextract_cli.commands.align import run_streamed_alignment
 from wgsextract_cli.core.alignment.fastq import (
+    DEFAULT_VALIDATION_RECORDS,
+    _FastqReader,
     check_primary_reads,
     validate_fastq,
 )
@@ -43,18 +47,43 @@ def _align(tmp_path, ref, r1, r2=None):
 
 
 @pytest.mark.parametrize(
-    "damage", ["short_r1", "short_r2", "names", "fastq", "gzip", "unequal_bgz"]
+    "damage",
+    [
+        "short_r1",
+        "short_r2",
+        "short_r1_past_prefix",
+        "short_r2_past_prefix",
+        "names",
+        "fastq",
+        "gzip",
+        "unequal_bgz",
+    ],
 )
 def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
     tmp_path, reads, damage
 ):
-    ref, r1, r2, _ = reads
+    ref, r1, r2, seq = reads
     result = _align(tmp_path, ref, r1, r2)
     bam = tmp_path / "aligned/reads_aligned.bam"
     original = bam.read_bytes()
     index = bam.with_suffix(".bam.bai")
     original_index = index.read_bytes()
-    if damage.startswith("short") or damage == "unequal_bgz":
+    if damage in {"short_r1_past_prefix", "short_r2_past_prefix"}:
+        # Both mates exceed the 4,096-record prefix so validation samples;
+        # BWA's unequal-mate diagnostic must still fail before publication.
+        count = DEFAULT_VALIDATION_RECORDS + 2
+        write_read_pairs(seq, r1, r2, [100] * count)
+        shorter = r1 if damage == "short_r1_past_prefix" else r2
+        shorter.write_text(
+            "\n".join(shorter.read_text(encoding="utf-8").splitlines()[:-4]) + "\n",
+            encoding="utf-8",
+        )
+        message = (
+            "1st file has fewer sequences"
+            if damage == "short_r1_past_prefix"
+            else "2nd file has fewer sequences"
+        )
+    elif damage.startswith("short") or damage == "unequal_bgz":
         mate = r1 if damage == "short_r1" else r2
         mate.write_text(
             "\n".join(mate.read_text(encoding="utf-8").splitlines()[:-4]) + "\n",
@@ -335,13 +364,143 @@ def test_bounded_prefix_validation_extrapolates_and_respects_exhaustive_opt_in(
     with pytest.raises(WGSExtractError, match="read count mismatch at pair 51"):
         validate_fastq(str(exact_r1), str(longer_r2), max_records=50)
 
-    # Single read longer than max_bytes still validates cleanly.
+    # Single read longer than max_bytes stops strictly within the byte cap.
     long_fq = tmp_path / "long.fq"
-    long_fq.write_text(f"@long0\n{'A' * 500}\n+\n{'I' * 500}\n" * 3, encoding="utf-8")
+    long_fq.write_text(
+        f"@long0\n{'A' * 50000}\n+\n{'I' * 50000}\n" * 3, encoding="utf-8"
+    )
     capped = validate_fastq(str(long_fq), max_bytes=200)
     assert capped.exact is False
-    assert capped.read_length == 500.0
-    assert capped.reads == 3
+    assert capped.reads == 1
+    assert capped.read_length is None
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("kind", ["long_record", "missing_plus"])
+def test_validate_fastq_strictly_bounds_decoded_bytes(
+    tmp_path, monkeypatch, compressed, kind
+):
+    cap = 200
+    if kind == "long_record":
+        payload = f"@long0\n{'A' * 50000}\n+\n{'I' * 50000}\n".encode("ascii")
+    else:
+        payload = b"@noplus\n" + b"ACGT\n" * 10000
+    path = tmp_path / (f"{kind}.fq.gz" if compressed else f"{kind}.fq")
+    path.write_bytes(gzip.compress(payload) if compressed else payload)
+
+    bytes_read = 0
+    if not compressed:
+        real_open = builtins.open
+
+        class _CountingStream:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def read(self, size=-1):
+                nonlocal bytes_read
+                data = self._inner.read(size)
+                bytes_read += len(data)
+                return data
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        def counting_open(file, mode="r", *args, **kwargs):
+            handle = real_open(file, mode, *args, **kwargs)
+            if str(file) == str(path) and "b" in mode:
+                return _CountingStream(handle)
+            return handle
+
+        monkeypatch.setattr(builtins, "open", counting_open)
+    else:
+        real_decompressobj = zlib.decompressobj
+
+        class _CountingDecompressor:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def decompress(self, data, max_length=0):
+                nonlocal bytes_read
+                out = self._inner.decompress(data, max_length)
+                bytes_read += len(out)
+                return out
+
+            def copy(self):
+                return _CountingDecompressor(self._inner.copy())
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        monkeypatch.setattr(
+            zlib,
+            "decompressobj",
+            lambda *args, **kwargs: _CountingDecompressor(
+                real_decompressobj(*args, **kwargs)
+            ),
+        )
+
+    stats = validate_fastq(str(path), max_bytes=cap)
+    assert stats.exact is False
+    # Plain includes the 2-byte gzip-magic sniff; gzip includes at most 1 EOF-probe byte.
+    assert bytes_read <= cap + 2
+
+    # Non-FASTQ data with no newline still fails within the cap.
+    garbage = tmp_path / (
+        f"garbage_{kind}.fq.gz" if compressed else f"garbage_{kind}.fq"
+    )
+    raw_garbage = b"X" * 50000
+    garbage.write_bytes(gzip.compress(raw_garbage) if compressed else raw_garbage)
+    with pytest.raises(WGSExtractError, match="Invalid or truncated FASTQ"):
+        validate_fastq(str(garbage), max_bytes=cap)
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_fastq_reader_has_more_data_and_exact_byte_boundary(tmp_path, compressed):
+    # Exact EOF at max_bytes (with and without trailing newline) returns exact=True.
+    record = b"@r1\nACGT\n+\nIIII\n"
+    for suffix, content in [("nl", record * 4), ("nonl", (record * 4)[:-1])]:
+        exact_path = tmp_path / f"exact_{suffix}.fq{'.gz' if compressed else ''}"
+        exact_path.write_bytes(gzip.compress(content) if compressed else content)
+        stats = validate_fastq(str(exact_path), max_bytes=len(content))
+        assert stats.exact is True and stats.reads == 4
+
+    # has_more_data() after a full chunk must not decode a huge following line.
+    first_chunk = record * 4096  # exactly 64 KiB
+    huge_next = b"@r4096\n" + b"A" * 200_000 + b"\n+\n" + b"I" * 200_000 + b"\n"
+    probe_path = tmp_path / f"probe.fq{'.gz' if compressed else ''}"
+    probe_path.write_bytes(
+        gzip.compress(first_chunk + huge_next)
+        if compressed
+        else (first_chunk + huge_next)
+    )
+    with _FastqReader(str(probe_path)) as reader:
+        for _ in range(4096):
+            assert reader.next_record() is not None
+        decoded_before = reader.decoded_total
+        assert reader.has_more_data() is True
+        assert reader.decoded_total == decoded_before
+
+
+def test_validate_fastq_counts_gzip_zero_padding_in_estimate(tmp_path):
+    seq = "ACGT" * 25
+    qual = "I" * 100
+    member_payload = "".join(f"@r{i}\n{seq}\n+\n{qual}\n" for i in range(5)).encode(
+        "ascii"
+    )
+    member = gzip.compress(member_payload)
+    # Pad every member heavily with legal NUL padding bytes.
+    padded_stream = (member + b"\x00" * 4096) * 40
+    path = tmp_path / "padded.fq.gz"
+    path.write_bytes(padded_stream)
+
+    bounded = validate_fastq(str(path), max_records=50)
+    assert bounded.exact is False
+    assert bounded.read_length == 100.0
+    assert bounded.reads == pytest.approx(200, rel=0.05)
+
+    exact = validate_fastq(str(path), exhaustive=True)
+    assert exact.exact is True
+    assert exact.reads == 200
 
 
 @pytest.mark.parametrize(
