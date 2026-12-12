@@ -10,6 +10,7 @@ this boot and PID namespace is (#2354)."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import socket
@@ -402,3 +403,492 @@ def test_2335_a_lock_records_its_machine_boot_and_pid_namespace_on_linux(
     assert {
         key: record[key] for key in ("machine_id", "pid_namespace") if key in record
     } == expected
+
+
+@_needs_identity
+def test_2646_shared_lock_from_previous_boot_with_reused_live_pid_is_reclaimed(
+    tmp_path: Path,
+) -> None:
+    # After a reboot, the old owner's PID is now held by a live process (os.getppid()).
+    target = tmp_path / "config.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    owner = {
+        "pid": os.getppid(),
+        "host": socket.gethostname(),
+        "token": "before-reboot",
+        "machine_id": _THIS_MACHINE_ID,
+        "pid_namespace": _OTHER_BOOT_PID_NAMESPACE,
+    }
+    lock.write_text(json.dumps(owner), encoding="utf-8")
+
+    with shared_file_lock_at(target, timeout=2):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()
+
+
+@_needs_identity
+def test_2646_builder_lock_from_previous_boot_is_reclaimed_even_on_access_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import psutil
+
+    lock = tmp_path / "index.lock"
+    owner = {
+        "pid": os.getppid(),
+        "created": 0,
+        "host": socket.gethostname(),
+        "machine_id": _THIS_MACHINE_ID,
+        "pid_namespace": _OTHER_BOOT_PID_NAMESPACE,
+    }
+    lock.write_text(json.dumps(owner), encoding="utf-8")
+
+    def deny(pid: int) -> object:
+        raise psutil.AccessDenied(pid)
+
+    monkeypatch.setattr(psutil, "Process", deny)
+    assert not file_lock.held(str(lock))
+
+
+def test_2646_same_boot_pid_reuse_detected_via_start_time_and_live_owner_kept(
+    tmp_path: Path,
+) -> None:
+    import psutil
+
+    target = tmp_path / "config.toml"
+    lock = target.with_name(f".{target.name}.lock")
+    parent_pid = os.getppid()
+    parent_created = psutil.Process(parent_pid).create_time()
+    parent_ticks = file_lock._process_start_ticks(parent_pid)
+
+    # Stale start time on a live PID proves the PID was reused -> reclaim immediately.
+    stale_owner: dict[str, object] = {
+        "pid": parent_pid,
+        "host": socket.gethostname(),
+        "token": "reused-pid",
+        "created": parent_created - 100.0,
+    }
+    if parent_ticks is not None:
+        stale_owner["proc_start_ticks"] = max(0, parent_ticks - 100)
+    lock.write_text(
+        json.dumps(file_lock._with_process_identity(stale_owner)), encoding="utf-8"
+    )
+
+    with shared_file_lock_at(target, timeout=2):
+        recorded = json.loads(lock.read_text(encoding="utf-8"))
+        assert recorded["pid"] == os.getpid()
+        assert isinstance(recorded["created"], (int, float))
+        if sys.platform == "linux":
+            assert isinstance(recorded["proc_start_ticks"], int)
+    assert not lock.exists()
+
+    # Matching start time on a live PID means the original owner is still alive -> keep.
+    live_owner: dict[str, object] = {
+        "pid": parent_pid,
+        "host": socket.gethostname(),
+        "token": "live-owner",
+        "created": parent_created,
+    }
+    if parent_ticks is not None:
+        live_owner["proc_start_ticks"] = parent_ticks
+    lock.write_text(
+        json.dumps(file_lock._with_process_identity(live_owner)), encoding="utf-8"
+    )
+
+    with pytest.raises(WGSExtractError, match="Timed out waiting"):
+        with shared_file_lock_at(target, timeout=0.15):
+            pytest.fail("took a lock held by a live same-start-time owner")
+    assert json.loads(lock.read_text(encoding="utf-8"))["token"] == "live-owner"
+
+
+def test_2646_publish_write_failure_does_not_unlink_replacement_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    lock = file_lock._LockFile(lock_path)
+    replacement = json.dumps(
+        {"pid": os.getppid(), "host": socket.gethostname(), "token": "new-holder"}
+    ).encode()
+
+    def fail_after_swap(fd: int, data: bytes) -> int:
+        # Simulate a stall where another saver reclaimed and replaced the empty lock.
+        lock_path.unlink()
+        lock_path.write_bytes(replacement)
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(os, "write", fail_after_swap)
+
+    with pytest.raises(OSError, match="disk full"):
+        file_lock._publish_shared_lock(lock, b'{"pid":1,"host":"x","token":"mine"}')
+
+    # The replacement holder's lock must remain intact.
+    assert lock_path.read_bytes() == replacement
+
+
+def test_2646_two_waiters_with_stale_lock_and_stale_guard_fail_closed_without_overlap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+    stale_lock = json.dumps(
+        file_lock._with_process_identity(
+            {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale-lock"}
+        )
+    )
+    stale_guard = json.dumps(
+        file_lock._with_process_identity(
+            {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale-guard"}
+        )
+    )
+    lock_path.write_text(stale_lock, encoding="utf-8")
+    guard_path.write_text(stale_guard, encoding="utf-8")
+
+    barrier = threading.Barrier(2, timeout=5)
+    real_open = os.open
+
+    def sync_guard_open(
+        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        if Path(path) == guard_path and (flags & os.O_EXCL):
+            barrier.wait()
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", sync_guard_open)
+
+    entered = 0
+    entered_lock = threading.Lock()
+
+    def waiter() -> BaseException | None:
+        nonlocal entered
+        try:
+            with shared_file_lock_at(target, timeout=1.0):
+                with entered_lock:
+                    entered += 1
+        except BaseException as error:
+            return error
+        return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = [
+            f.result(timeout=5) for f in (pool.submit(waiter), pool.submit(waiter))
+        ]
+
+    assert entered == 0
+    for outcome in outcomes:
+        assert isinstance(outcome, WGSExtractError)
+        assert "Abandoned lock reclaim guard" in str(outcome)
+    assert lock_path.read_text(encoding="utf-8") == stale_lock
+    assert guard_path.read_text(encoding="utf-8") == stale_guard
+
+
+def test_2646_two_waiters_with_stale_lock_never_overlap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    guard_path = lock_path.with_name(f"{lock_path.name}.reclaim")
+    lock_path.write_text(
+        json.dumps(
+            file_lock._with_process_identity(
+                {"pid": _NO_SUCH_PID, "host": socket.gethostname(), "token": "stale"}
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    barrier = threading.Barrier(2, timeout=5)
+    synced = False
+    sync_lock = threading.Lock()
+    real_open = os.open
+
+    def sync_first_guard_open(
+        path: os.PathLike[str] | str, flags: int, mode: int = 0o777, **kwargs: object
+    ) -> int:
+        nonlocal synced
+        if Path(path) == guard_path and (flags & os.O_EXCL):
+            wait_now = False
+            with sync_lock:
+                if not synced:
+                    wait_now = True
+            if wait_now:
+                if barrier.wait() == 0:
+                    with sync_lock:
+                        synced = True
+        return real_open(path, flags, mode, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", sync_first_guard_open)
+
+    active = 0
+    max_active = 0
+    completed = 0
+    state_lock = threading.Lock()
+
+    def waiter() -> None:
+        nonlocal active, max_active, completed
+        with shared_file_lock_at(target, timeout=5.0):
+            with state_lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with state_lock:
+                active -= 1
+                completed += 1
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for fut in (pool.submit(waiter), pool.submit(waiter)):
+            fut.result(timeout=5)
+
+    assert completed == 2
+    assert max_active == 1
+    assert not lock_path.exists()
+    assert not guard_path.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX hidepid=2 procfs behavior")
+def test_2646_hidden_linux_pid_with_missing_procfs_and_eperm_preserves_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import psutil
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    hidden_pid = 424242
+    owner = file_lock._with_process_identity(
+        {
+            "pid": hidden_pid,
+            "host": socket.gethostname(),
+            "token": "other-user-live",
+            "proc_start_ticks": 123456,
+            "created": 1700000000.0,
+        }
+    )
+    lock_path.write_text(json.dumps(owner), encoding="utf-8")
+
+    # Simulate Linux hidepid=2: /proc/<pid>/stat yields ENOENT (so both
+    # _process_start_ticks returns None and psutil.Process raises NoSuchProcess),
+    # while os.kill(pid, 0) returns EPERM (live process owned by another user).
+    kill_error: list[OSError] = [
+        PermissionError(errno.EPERM, "Operation not permitted")
+    ]
+    real_kill = os.kill
+
+    def fake_kill(pid: int, sig: int) -> None:
+        if pid == hidden_pid and sig == 0:
+            raise kill_error[0]
+        real_kill(pid, sig)
+
+    real_process = psutil.Process
+
+    def fake_process(pid: int | None = None) -> object:
+        if pid == hidden_pid:
+            raise psutil.NoSuchProcess(hidden_pid)
+        return real_process(pid)
+
+    real_read_text = Path.read_text
+
+    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if str(self) == f"/proc/{hidden_pid}/stat":
+            raise FileNotFoundError(
+                errno.ENOENT, "No such file or directory", str(self)
+            )
+        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    monkeypatch.setattr(os, "kill", fake_kill)
+    monkeypatch.setattr(psutil, "Process", fake_process)
+
+    # EPERM proves the hidden PID is live -> shared lock MUST be preserved.
+    with pytest.raises(WGSExtractError, match="Timed out waiting"):
+        with shared_file_lock_at(target, timeout=0.15):
+            pytest.fail("overtook live lock hidden by hidepid=2")
+    assert (
+        json.loads(lock_path.read_text(encoding="utf-8"))["token"] == "other-user-live"
+    )
+
+    # Build lock also preserves a hidden live PID when psutil raises NoSuchProcess.
+    index_lock = tmp_path / "index.lock"
+    index_lock.write_text(json.dumps(owner), encoding="utf-8")
+    assert file_lock.held(str(index_lock))
+
+    # Only ESRCH proves the PID exited -> reclaim both locks cleanly.
+    kill_error[0] = ProcessLookupError(errno.ESRCH, "No such process")
+    assert not file_lock.held(str(index_lock))
+    with shared_file_lock_at(target, timeout=2.0):
+        assert json.loads(lock_path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock_path.exists()
+
+
+def test_2646_windows_shared_lock_creation_time_matching_and_reused_live_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ctypes
+    from types import SimpleNamespace
+    from typing import Any
+    from unittest.mock import Mock
+
+    import psutil
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    peer_pid = os.getppid() if os.getppid() > 0 else 1
+    # Exact 64-bit Windows FILETIME values (> JS Number.MAX_SAFE_INTEGER).
+    own_ft = "134150123456789012"
+    peer_ft = "134150123456789099"
+    stale_ft = "134150123456789001"
+    current_peer_ft: list[str | None] = [peer_ft]
+
+    def open_process(access: int, inherit: bool, pid: int) -> int:
+        if pid == peer_pid:
+            return 0 if current_peer_ft[0] is None else 200
+        return 0
+
+    def get_process_times(
+        handle: int, created: Any, exited: Any, kernel: Any, user: Any
+    ) -> int:
+        raw = own_ft if handle == 100 else current_peer_ft[0]
+        if raw is None:
+            return 0
+        ft = int(raw)
+        created._obj.dwLowDateTime = ft & 0xFFFFFFFF
+        created._obj.dwHighDateTime = (ft >> 32) & 0xFFFFFFFF
+        return 1
+
+    kernel32 = SimpleNamespace(
+        GetCurrentProcess=Mock(return_value=100),
+        OpenProcess=Mock(side_effect=open_process),
+        GetProcessTimes=Mock(side_effect=get_process_times),
+        CloseHandle=Mock(return_value=1),
+    )
+
+    monkeypatch.setattr(file_lock.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name, **kw: kernel32, raising=False)
+    file_lock._process_identity.cache_clear()
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: pid == peer_pid)
+
+    try:
+        # 1. Python writer publishes win_proc_creation_time for Node readers.
+        record = json.loads(file_lock._shared_lock_record())
+        assert record["win_proc_creation_time"] == own_ft
+
+        # 2. Node-written record (win_proc_creation_time only, no 'created') with
+        #    matching live PID creation time is preserved.
+        live_node_record = json.dumps(
+            {
+                "pid": peer_pid,
+                "host": socket.gethostname(),
+                "token": "node-live",
+                "win_proc_creation_time": peer_ft,
+            }
+        )
+        lock_path.write_text(live_node_record, encoding="utf-8")
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target, timeout=0.15):
+                pytest.fail("overtook matching Windows Node lock owner")
+        assert lock_path.read_text(encoding="utf-8") == live_node_record
+
+        # 3. Node-written record for a reused live PID (different FILETIME) is reclaimed.
+        reused_node_record = json.dumps(
+            {
+                "pid": peer_pid,
+                "host": socket.gethostname(),
+                "token": "node-reused",
+                "win_proc_creation_time": stale_ft,
+            }
+        )
+        lock_path.write_text(reused_node_record, encoding="utf-8")
+        with shared_file_lock_at(target, timeout=2.0):
+            active = json.loads(lock_path.read_text(encoding="utf-8"))
+            assert active["pid"] == os.getpid()
+            assert active["win_proc_creation_time"] == own_ft
+        assert not lock_path.exists()
+
+        # 4. Inaccessible live Windows PID (creation time unreadable) fails closed.
+        current_peer_ft[0] = None
+        lock_path.write_text(reused_node_record, encoding="utf-8")
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target, timeout=0.15):
+                pytest.fail("overtook unreadable live Windows PID")
+        assert lock_path.read_text(encoding="utf-8") == reused_node_record
+    finally:
+        file_lock._process_identity.cache_clear()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Real Windows GetProcessTimes")
+def test_2646_windows_real_get_process_times_matches_and_detects_reuse(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    target = tmp_path / "config.toml"
+    lock_path = target.with_name(f".{target.name}.lock")
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        actual_ft = file_lock._windows_process_creation_time(child.pid)
+        assert actual_ft is not None and actual_ft.isdigit() and int(actual_ft) > 0
+
+        # Matching real creation time -> preserved.
+        live_record = json.dumps(
+            {
+                "pid": child.pid,
+                "host": socket.gethostname(),
+                "token": "win-real-live",
+                "win_proc_creation_time": actual_ft,
+            }
+        )
+        lock_path.write_text(live_record, encoding="utf-8")
+        with pytest.raises(WGSExtractError, match="Timed out waiting"):
+            with shared_file_lock_at(target, timeout=0.2):
+                pytest.fail("overtook real live Windows process")
+        assert lock_path.read_text(encoding="utf-8") == live_record
+
+        # Mismatched creation time on the same live PID -> reclaimed.
+        lock_path.write_text(
+            json.dumps(
+                {
+                    "pid": child.pid,
+                    "host": socket.gethostname(),
+                    "token": "win-real-reused",
+                    "win_proc_creation_time": str(int(actual_ft) - 10_000_000),
+                }
+            ),
+            encoding="utf-8",
+        )
+        with shared_file_lock_at(target, timeout=2.0):
+            assert (
+                json.loads(lock_path.read_text(encoding="utf-8"))["pid"] == os.getpid()
+            )
+        assert not lock_path.exists()
+    finally:
+        child.terminate()
+        child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("raw", ["null", "[]", '"not-an-object"', "42"])
+def test_2646_malformed_non_object_build_lock_uses_age_recovery(
+    tmp_path: Path, raw: str
+) -> None:
+    lock = tmp_path / "index.lock"
+    lock.write_text(raw, encoding="utf-8")
+
+    # Fresh malformed record falls back to age-based recovery instead of raising AttributeError.
+    assert file_lock.held(str(lock), timeout=1800)
+
+    # Once older than timeout, build_lock reclaims it cleanly.
+    old = time.time() - 3600
+    os.utime(lock, (old, old))
+    assert not file_lock.held(str(lock), timeout=1800)
+    with build_lock(str(lock), timeout=0):
+        assert json.loads(lock.read_text(encoding="utf-8"))["pid"] == os.getpid()
+    assert not lock.exists()

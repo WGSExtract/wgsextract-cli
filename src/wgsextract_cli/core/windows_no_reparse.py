@@ -26,14 +26,19 @@ import sys
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NoReturn
 
 if sys.platform == "win32":
     import ctypes
     import msvcrt
     from ctypes import wintypes
 
-    from wgsextract_cli.core.paths import is_reparse_link_tag
+    from wgsextract_cli.core.paths import (
+        FILE_ATTRIBUTE_OFFLINE,
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        is_reparse_link_tag,
+    )
 
     class _UnicodeString(ctypes.Structure):
         _fields_ = [
@@ -60,6 +65,12 @@ if sys.platform == "win32":
 
     class _FileAttributeTagInfo(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
+
+    class _FileIdInfo(ctypes.Structure):
+        _fields_ = [
+            ("volume_serial_number", ctypes.c_uint64),
+            ("file_id", ctypes.c_ubyte * 16),
+        ]
 
     class _FileBasicInfo(ctypes.Structure):
         _fields_ = [
@@ -116,6 +127,7 @@ if sys.platform == "win32":
 
     _FILE_BASIC_INFO = 0
     _FILE_ATTRIBUTE_TAG_INFO = 9
+    _FILE_ID_INFO = 18
     _OBJ_CASE_INSENSITIVE = 0x40
     _OBJ_DONT_REPARSE = 0x1000
     _SYNCHRONIZE = 0x100000
@@ -131,7 +143,13 @@ if sys.platform == "win32":
     _FILE_SHARE_WRITE = 0x02
     _FILE_SHARE_DELETE = 0x04
     _FILE_ATTRIBUTE_READONLY = 0x01
+    _FILE_ATTRIBUTE_DIRECTORY = 0x10
     _FILE_ATTRIBUTE_NORMAL = 0x80
+    _CLOUD_OFFLINE_ATTRIBUTES = (
+        FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    )
     _FILE_OPEN = 1
     _FILE_CREATE = 2
     _FILE_OPEN_IF = 3
@@ -141,10 +159,43 @@ if sys.platform == "win32":
     _FILE_OPEN_REPARSE_POINT = 0x00200000
     _STATUS_REPARSE_POINT_ENCOUNTERED = 0xC000050B
     _STATUS_STOPPED_ON_SYMLINK = 0x80000603
+    _ERROR_INVALID_FUNCTION = 1
+    _ERROR_NOT_SUPPORTED = 50
+    _ERROR_INVALID_PARAMETER = 87
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
 
     def _invalid_component(name: str) -> bool:
         return not name or name in {".", ".."} or any(sep in name for sep in "\\/:")
+
+    def _query_file_id(handle: int, name: str) -> tuple[int, bytes]:
+        """Return ``(volume_serial_number, 128-bit file_id)`` for ``handle``."""
+        info = _FileIdInfo()
+        if not _file_information(
+            handle,
+            _FILE_ID_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            winerror = ctypes.get_last_error()
+            if winerror in (
+                _ERROR_INVALID_FUNCTION,
+                _ERROR_NOT_SUPPORTED,
+                _ERROR_INVALID_PARAMETER,
+            ):
+                raise OSError(
+                    errno.ENOTSUP,
+                    "Cannot verify reparse target identity because this volume "
+                    "does not support FileIdInfo queries; refusing unverified reopen",
+                    name,
+                )
+            raise ctypes.WinError(winerror)
+        return int(info.volume_serial_number), bytes(info.file_id)
+
+    def _raise_nt_status(status: int, name: str) -> NoReturn:
+        code = status & 0xFFFFFFFF
+        if code in (_STATUS_REPARSE_POINT_ENCOUNTERED, _STATUS_STOPPED_ON_SYMLINK):
+            raise OSError(errno.ELOOP, "A link or junction is on the way", name)
+        raise ctypes.WinError(_dos_error(status))
 
     def _create(
         name: str,
@@ -158,7 +209,8 @@ if sys.platform == "win32":
         ignore_case: bool = False,
         retry_reparse: bool = True,
     ) -> int:
-        """Open without following links, optionally checking non-link reparse tags."""
+        """Open without following links, optionally reopening hydrated non-link
+        reparse points (such as OneDrive or NTFS Deduplication) for normal I/O."""
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
         if length > 65535:
@@ -171,16 +223,18 @@ if sys.platform == "win32":
         object_attributes = _ObjectAttributes(
             ctypes.sizeof(_ObjectAttributes), parent, ctypes.pointer(name_string)
         )
-        handle = wintypes.HANDLE()
 
-        def create(*, reparse: bool) -> int:
+        def create_handle(
+            *,
+            desired_access: int,
+            open_disposition: int,
+            create_options: int,
+            share_access: int,
+            dont_reparse: bool,
+        ) -> tuple[int, int]:
+            handle = wintypes.HANDLE()
             object_attributes.attributes = _OBJ_CASE_INSENSITIVE if ignore_case else 0
-            desired_access = access
-            create_options = options | _FILE_SYNCHRONOUS_IO_NONALERT
-            if reparse:
-                desired_access |= _FILE_READ_ATTRIBUTES
-                create_options |= _FILE_OPEN_REPARSE_POINT
-            else:
+            if dont_reparse:
                 object_attributes.attributes |= _OBJ_DONT_REPARSE
             status: int = _create_file(
                 ctypes.byref(handle),
@@ -189,52 +243,110 @@ if sys.platform == "win32":
                 ctypes.byref(_IoStatusBlock()),
                 None,
                 attributes,
-                sharing,
-                disposition,
-                create_options,
+                share_access,
+                open_disposition,
+                create_options | _FILE_SYNCHRONOUS_IO_NONALERT,
                 None,
                 0,
             )
-            return status
+            if status < 0:
+                return status, 0
+            value: int | None = handle.value
+            if value is None:
+                raise OSError(errno.EIO, "NtCreateFile returned no handle", name)
+            return status, value
 
-        status = create(reparse=False)
+        status, value = create_handle(
+            desired_access=access,
+            open_disposition=disposition,
+            create_options=options,
+            share_access=sharing,
+            dont_reparse=True,
+        )
+        if status >= 0:
+            return value
         # Only a single name relative to an already-open parent is eligible:
         # FILE_OPEN_REPARSE_POINT protects the final component, not ancestors.
+        # Exclusive creation (O_CREAT|O_EXCL -> _FILE_CREATE) must never retry
+        # an existing reparse point as _FILE_OPEN.
         retry = (
             retry_reparse
             and parent is not None
+            and disposition != _FILE_CREATE
             and (status & 0xFFFFFFFF == _STATUS_REPARSE_POINT_ENCOUNTERED)
         )
-        if retry:
-            status = create(reparse=True)
-        if status < 0:
-            code = status & 0xFFFFFFFF
-            if code in (_STATUS_REPARSE_POINT_ENCOUNTERED, _STATUS_STOPPED_ON_SYMLINK):
+        if not retry:
+            _raise_nt_status(status, name)
+
+        # Open a probe handle with FILE_OPEN_REPARSE_POINT to inspect the tag
+        # and cloud attributes without hydrating placeholders or following links.
+        # Denying FILE_SHARE_DELETE with read/traverse access prevents renaming
+        # or deleting the entry while we reopen it for normal minifilter I/O.
+        is_dir_request = bool(options & _FILE_DIRECTORY_FILE)
+        probe_access = (
+            _SYNCHRONIZE
+            | _FILE_READ_ATTRIBUTES
+            | (_FILE_TRAVERSE if is_dir_request else _FILE_READ_DATA)
+        )
+        probe_status, probe = create_handle(
+            desired_access=probe_access,
+            open_disposition=_FILE_OPEN,
+            create_options=options | _FILE_OPEN_REPARSE_POINT,
+            share_access=sharing & ~_FILE_SHARE_DELETE,
+            dont_reparse=False,
+        )
+        if probe_status < 0:
+            _raise_nt_status(probe_status, name)
+        try:
+            info = _FileAttributeTagInfo()
+            if not _file_information(
+                probe,
+                _FILE_ATTRIBUTE_TAG_INFO,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and (
+                is_reparse_link_tag(info.tag)
+            ):
                 raise OSError(errno.ELOOP, "A link or junction is on the way", name)
-            raise ctypes.WinError(_dos_error(status))
-        value: int | None = handle.value
-        if value is None:
-            raise OSError(errno.EIO, "NtCreateFile returned no handle", name)
-        if retry:
-            # Check and use the same handle. Reopening by name after checking
-            # the tag could follow a link inserted in the meantime.
+            if (
+                not is_dir_request
+                and not (info.attributes & _FILE_ATTRIBUTE_DIRECTORY)
+                and (info.attributes & _CLOUD_OFFLINE_ATTRIBUTES)
+            ):
+                raise OSError(
+                    errno.EDEADLK,
+                    "Online-only cloud file is not available locally",
+                    name,
+                )
+            probe_id = _query_file_id(probe, name)
+
+            # Reopen without FILE_OPEN_REPARSE_POINT so reads and writes go
+            # through the owning minifilter (cldflt/dedup) instead of raw stubs,
+            # while holding the probe handle open and confirming FileIdInfo matches.
+            reopen_status, reopened = create_handle(
+                desired_access=access,
+                open_disposition=_FILE_OPEN,
+                create_options=options,
+                share_access=sharing,
+                dont_reparse=False,
+            )
+            if reopen_status < 0:
+                _raise_nt_status(reopen_status, name)
             try:
-                info = _FileAttributeTagInfo()
-                if not _file_information(
-                    value,
-                    _FILE_ATTRIBUTE_TAG_INFO,
-                    ctypes.byref(info),
-                    ctypes.sizeof(info),
-                ):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                if info.attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT and (
-                    is_reparse_link_tag(info.tag)
-                ):
-                    raise OSError(errno.ELOOP, "A link or junction is on the way", name)
+                if _query_file_id(reopened, name) != probe_id:
+                    raise OSError(
+                        errno.ELOOP,
+                        "Path changed during reparse check",
+                        name,
+                    )
             except BaseException:
-                _close_handle(value)
+                _close_handle(reopened)
                 raise
-        return value
+            return reopened
+        finally:
+            _close_handle(probe)
 
     def _drive_anchor(path: Path) -> str | None:
         """``C:\\`` for a path on a drive letter, else None."""
@@ -391,7 +503,7 @@ if sys.platform == "win32":
         anchor = _drive_anchor(root)
         if anchor is None or _drive_type(anchor) not in _LOCAL_DRIVE_TYPES:
             raise ValueError("Files must be on a local drive.")
-        if any(_invalid_component(part) for part in parts):
+        if any(_invalid_component(part) for part in (*root.parts[1:], *parts)):
             raise ValueError("Invalid directory path component.")
         sharing = _FILE_SHARE_READ if pin else _FILE_SHARE_READ | _FILE_SHARE_WRITE
         with ExitStack() as stack:

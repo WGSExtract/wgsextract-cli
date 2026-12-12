@@ -211,12 +211,14 @@ def _run(args: argparse.Namespace) -> None:
             "No folders are allowed, so requests can't name any file. Pass "
             "--allow DIR or set server_allowed_paths in config.toml."
         )
-    state = state_directory() / "server"
+    from wgsextract_cli.server.jobs import ensure_private_directory
+
+    state = ensure_private_directory(state_directory() / "server")
     # The HTTP server keeps its jobs across restarts. Each MCP session (one per
     # agent conversation, several may run at once) has its own, removed when
     # it ends: the outputs and their manifests stay where the jobs saved them.
     jobs = (
-        Path(tempfile.mkdtemp(prefix="mcp-", dir=_made(state)))
+        Path(tempfile.mkdtemp(prefix="mcp-", dir=state))
         if transport
         else state / "jobs"
     )
@@ -307,11 +309,6 @@ def _mcp_transport(args: argparse.Namespace) -> str | None:
     if not (args.mcp or args.mcp_transport):
         return None
     return str(args.mcp_transport or typed_settings().server_mcp_transport)
-
-
-def _made(folder: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
 
 
 def _serve_mcp(manager: JobManager, guard: PathGuard, *, allow_jobs: bool) -> None:

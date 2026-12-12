@@ -66,6 +66,7 @@ from .job_record import (
     read_record,
     save_record,
 )
+from .job_record import ensure_private_directory as ensure_private_directory
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .job_waits import job_events, wait_for_job
@@ -204,11 +205,9 @@ class JobManager:
         self._writer_closing = False
         self._ephemeral = ephemeral
         self._remove_discovery = remove_discovery
-        directory.mkdir(parents=True, exist_ok=True)
-        self.log_root = directory.resolve(strict=True)
         # Job records and logs hold results and paths: this user's only.
-        if sys.platform != "win32":
-            directory.chmod(0o700)
+        ensure_private_directory(directory)
+        self.log_root = directory.resolve(strict=True)
         self._owner = contextlib.ExitStack()
         try:
             lock = exclusive_lock(directory / "owner", timeout=owner_lock_timeout)
