@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, BinaryIO
 
+import numpy as np
+
 from wgsextract_cli.core.online_only import (
     fasta_body_read,
     indexed_fasta_read,
@@ -64,13 +66,46 @@ def open_text_maybe_gz(path: str | Path, *, sample: bool = False) -> Iterator[IO
 
 def write_wrapped_sequence(stream: IO[str], seq_bytes: bytes | bytearray | str) -> None:
     """Write a FASTA sequence wrapped to 80 characters per line."""
-    text = (
-        seq_bytes.decode("ascii")
-        if isinstance(seq_bytes, (bytes, bytearray))
-        else seq_bytes
-    )
-    for offset in range(0, len(text), _WRAP_WIDTH):
-        stream.write(text[offset : offset + _WRAP_WIDTH] + "\n")
+    n = len(seq_bytes)
+    if n == 0:
+        return
+    if n < 1600:
+        text = (
+            seq_bytes.decode("ascii")
+            if isinstance(seq_bytes, (bytes, bytearray))
+            else seq_bytes
+        )
+        lines = [
+            text[offset : offset + _WRAP_WIDTH] for offset in range(0, n, _WRAP_WIDTH)
+        ]
+        stream.write("\n".join(lines) + "\n")
+        return
+    if isinstance(seq_bytes, str):
+        try:
+            raw: bytes | bytearray = seq_bytes.encode("ascii")
+        except UnicodeEncodeError:
+            lines = [
+                seq_bytes[offset : offset + _WRAP_WIDTH]
+                for offset in range(0, n, _WRAP_WIDTH)
+            ]
+            stream.write("\n".join(lines) + "\n")
+            return
+    else:
+        raw = seq_bytes
+    arr = np.frombuffer(raw, dtype=np.uint8)
+    chunk_lines = 8192
+    chunk_bases = chunk_lines * _WRAP_WIDTH
+    full_bases = (n // _WRAP_WIDTH) * _WRAP_WIDTH
+    buf = np.empty((chunk_lines, _WRAP_WIDTH + 1), dtype=np.uint8)
+    buf[:, _WRAP_WIDTH] = 10  # '\n'
+    for start in range(0, full_bases, chunk_bases):
+        end = min(full_bases, start + chunk_bases)
+        rows = (end - start) // _WRAP_WIDTH
+        view = buf[:rows]
+        view[:, :_WRAP_WIDTH] = arr[start:end].reshape(rows, _WRAP_WIDTH)
+        stream.write(view.tobytes().decode("ascii"))
+    if full_bases < n:
+        stream.write(bytes(raw[full_bases:]).decode("ascii") + "\n")
 
 
 def default_fasta_metadata(

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+import numpy as np
+
 from wgsextract_cli.core.online_only import indexed_fasta_read, reference_read
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError
@@ -44,6 +46,15 @@ from .diploid_codes import (
 
 _GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 _N_ORD = ord("N")
+_DASH_ORD = ord("-")
+_TALLY_CHUNK_BASES = 4_194_304
+_UPPER_LUT = np.arange(256, dtype=np.uint8)
+_UPPER_LUT[ord("a") : ord("z") + 1] = np.arange(ord("A"), ord("Z") + 1, dtype=np.uint8)
+_ACGT_UPPER_LUT = np.zeros(256, dtype=np.bool_)
+_ACGT_UPPER_LUT[list(b"ACGT")] = True
+_HET_DEL_ORDS = np.frombuffer(b"BDHVbdhv", dtype=np.uint8)
+_HET_SNV_ORDS = np.frombuffer(b"RYSWKMryswkm", dtype=np.uint8)
+_ACGT_ANYCASE_ORDS = np.frombuffer(b"ACGTacgt", dtype=np.uint8)
 # Map any non-ACGTN reference ambiguity code (e.g. R/Y/M/K in GRCh38) to 'N'
 # when copying reference bases into consensus, so reference ambiguities are
 # never misinterpreted as called heterozygous SNVs or deletions.
@@ -511,64 +522,79 @@ def _apply_records_to_contig(
             )
             stats.warnings.append(f"unanchored_insertion_dropped:{anchor_pos1}")
 
-    _tally_contig_stats(buf, safe_ref, len(encoded_insertions), stats)
+    _tally_contig_stats(
+        buf, safe_ref, len(encoded_insertions), stats, ref_sanitized=True
+    )
     return buf, encoded_insertions
 
 
 def _tally_contig_stats(
-    buf: bytearray, ref_bytes: bytes, ins_count: int, stats: GvcfToFastaStats
+    buf: bytearray,
+    ref_bytes: bytes,
+    ins_count: int,
+    stats: GvcfToFastaStats,
+    *,
+    ref_sanitized: bool = False,
 ) -> None:
     stats.contigs_written += 1
-    stats.total_ref_bases += len(buf)
+    length = len(buf)
+    stats.total_ref_bases += length
     stats.insertion_contigs += ins_count
-    # Fast C-level byte counting via bytearray.count().
-    unread = buf.count(b"N")
-    hom_del = buf.count(b"-")
-    het_del = sum(
-        buf.count(ch) for ch in (b"B", b"D", b"H", b"V", b"b", b"d", b"h", b"v")
-    )
-    het_snv = sum(
-        buf.count(ch)
-        for ch in (
-            b"R",
-            b"Y",
-            b"S",
-            b"W",
-            b"K",
-            b"M",
-            b"r",
-            b"y",
-            b"s",
-            b"w",
-            b"k",
-            b"m",
-        )
-    )
+    if length == 0:
+        return
+
+    b_arr = np.frombuffer(buf, dtype=np.uint8)
+    r_arr = np.frombuffer(ref_bytes, dtype=np.uint8)
+    unread = 0
+    hom_del = 0
+    het_del = 0
+    het_snv = 0
+    hom_alt = 0
+    called_ref = 0
+
+    # Process in L3-cache chunks with zero full-contig copies.
+    # For sanitized reference bytes (ACGTN only), every non-'N' position where
+    # buf == ref is guaranteed hom-ref (ACGT), so only the ~0.15% differing
+    # positions need byte-class histogramming.
+    for start in range(0, length, _TALLY_CHUNK_BASES):
+        end = min(length, start + _TALLY_CHUNK_BASES)
+        b_chunk = b_arr[start:end]
+        r_chunk = r_arr[start:end]
+        chunk_len = end - start
+
+        is_n = b_chunk == _N_ORD
+        n_unread = int(np.count_nonzero(is_n))
+        unread += n_unread
+
+        if ref_sanitized:
+            diff_mask = (b_chunk != r_chunk) & (~is_n)
+        else:
+            diff_mask = ((b_chunk != r_chunk) | (~_ACGT_UPPER_LUT[r_chunk])) & (~is_n)
+        diff_idx = np.flatnonzero(diff_mask)
+        n_diff = len(diff_idx)
+        called_ref += chunk_len - n_unread - n_diff
+
+        if n_diff:
+            sub_b = b_chunk[diff_idx]
+            sub_r = r_chunk[diff_idx]
+            sub_counts = np.bincount(sub_b, minlength=256)
+            hom_del += int(sub_counts[_DASH_ORD])
+            het_del += int(sub_counts[_HET_DEL_ORDS].sum())
+            het_snv += int(sub_counts[_HET_SNV_ORDS].sum())
+            sub_acgt = int(sub_counts[_ACGT_ANYCASE_ORDS].sum())
+            sub_u = _UPPER_LUT[sub_b]
+            sub_hom_alt = int(
+                np.count_nonzero((sub_u != sub_r) & _ACGT_UPPER_LUT[sub_u])
+            )
+            hom_alt += sub_hom_alt
+            called_ref += sub_acgt - sub_hom_alt
+
     stats.unread_bases += unread
     stats.called_hom_del_bases += hom_del
     stats.called_het_del_bases += het_del
     stats.called_het_snvs += het_snv
-
-    # Distinguish hom-ref vs hom-alt among ACGT/acgt bases without per-base Python loops
-    # on giant contigs by counting differences on upper-cased chunks.
-    upper_buf = bytes(buf).upper()
-    acgt_total = sum(upper_buf.count(b) for b in (b"A", b"C", b"G", b"T"))
-    # Exact hom-alt count: only scan non-equal positions via memoryview blocks?
-    # Keep fast: for typical contigs, hom_ref + hom_alt == acgt_total; compute exact
-    # hom_alt only on slices that differ from ref_bytes.
-    hom_alt = 0
-    step = 65536
-    for start in range(0, len(upper_buf), step):
-        end = start + step
-        u_slice = upper_buf[start:end]
-        r_slice = ref_bytes[start:end]
-        if u_slice == r_slice:
-            continue
-        for c, r in zip(u_slice, r_slice, strict=True):
-            if c != r and c in (65, 67, 71, 84):  # A, C, G, T
-                hom_alt += 1
     stats.called_hom_alt_snvs += hom_alt
-    stats.called_ref_bases += acgt_total - hom_alt
+    stats.called_ref_bases += called_ref
 
 
 def gvcf_to_diploid_fasta(
