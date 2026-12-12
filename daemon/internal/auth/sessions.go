@@ -100,32 +100,43 @@ const (
 type SessionStoreOptions struct {
 	StorePath         func() string
 	Now               func() time.Time
+	SessionLifetime   time.Duration
 	MaxAttempts       int
 	MaxGlobalAttempts int
 	Window            time.Duration
 }
 
+type trackedStream struct {
+	cancel func()
+	timer  *time.Timer
+}
+
 // SessionStore manages persistent remote-access sessions, rate limiting, fail-closed
-// unreadable-store protection, and active SSE/stream revocation cancellation.
+// unreadable-store protection, multi-instance coordination via shared settings file lock,
+// and active SSE/stream revocation and expiry cancellation.
 type SessionStore struct {
-	mu                sync.Mutex
+	ioMu sync.Mutex // serializes disk read-modify-write operations; always acquired before mu
+	mu   sync.Mutex // guards all in-memory maps and flags
+
 	storePath         func() string
 	now               func() time.Time
+	lifetime          time.Duration
 	maxAttempts       int
 	maxGlobalAttempts int
 	window            time.Duration
 
+	suppressed             bool
 	loadedPath             string
 	loadedStoreReadErr     error
 	sessions               map[string]*storedSession
+	lastPersistedSeen      map[string]time.Time
 	pendingRevocations     map[string]map[string]struct{}
 	sessionStoreFiles      map[string]map[string]struct{}
 	signOutAllIntents      map[string]struct{}
-	signOutAllMarkersRead  map[string]struct{}
 	signOutAllMarkerFailed map[string]struct{}
 
 	nextStreamID  uint64
-	activeStreams map[string]map[uint64]func()
+	activeStreams map[string]map[uint64]trackedStream
 
 	nextAttemptID  uint64
 	failedByClient map[string][]time.Time
@@ -143,6 +154,9 @@ func NewSessionStore(opts ...SessionStoreOptions) *SessionStore {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if o.SessionLifetime <= 0 {
+		o.SessionLifetime = sessionLifetime
+	}
 	if o.MaxAttempts <= 0 {
 		o.MaxAttempts = defaultMaxAttemptsPerIP
 	}
@@ -155,24 +169,56 @@ func NewSessionStore(opts ...SessionStoreOptions) *SessionStore {
 	return &SessionStore{
 		storePath:              o.StorePath,
 		now:                    o.Now,
+		lifetime:               o.SessionLifetime,
 		maxAttempts:            o.MaxAttempts,
 		maxGlobalAttempts:      o.MaxGlobalAttempts,
 		window:                 o.Window,
 		sessions:               make(map[string]*storedSession),
+		lastPersistedSeen:      make(map[string]time.Time),
 		pendingRevocations:     make(map[string]map[string]struct{}),
 		sessionStoreFiles:      make(map[string]map[string]struct{}),
 		signOutAllIntents:      make(map[string]struct{}),
-		signOutAllMarkersRead:  make(map[string]struct{}),
 		signOutAllMarkerFailed: make(map[string]struct{}),
-		activeStreams:          make(map[string]map[uint64]func()),
+		activeStreams:          make(map[string]map[uint64]trackedStream),
 		failedByClient:         make(map[string][]time.Time),
 		inFlightClient:         make(map[string]map[uint64]struct{}),
 		inFlightGlobal:         make(map[uint64]struct{}),
 	}
 }
 
+// SetSuppressed updates the rollback-suppression flag atomically with active-stream cancellation.
+// When suppressed becomes true, all active streams are immediately canceled and any concurrent
+// TrackStream call either was already registered (and canceled) or observes suppressed=true.
+func (s *SessionStore) SetSuppressed(suppressed bool) {
+	s.mu.Lock()
+	s.suppressed = suppressed
+	var cancels []func()
+	if suppressed {
+		cancels = s.collectAllStreamsLocked()
+	}
+	s.mu.Unlock()
+	invokeCancels(cancels)
+}
+
+// IsSuppressed reports whether remote-access rollback suppression is currently active.
+func (s *SessionStore) IsSuppressed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.suppressed
+}
+
 func signOutAllMarkerPath(target string) string {
 	return target + ".sign-out-all"
+}
+
+func canonicalStoreTarget(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if resolved, err := RealPathAllowingMissing(raw); err == nil {
+		return resolved
+	}
+	return raw
 }
 
 func hasSignOutAllMarker(target string) (bool, error) {
@@ -237,31 +283,26 @@ func (s *SessionStore) currentStorePath() string {
 	if s.storePath == nil {
 		return ""
 	}
-	return s.storePath()
+	return canonicalStoreTarget(s.storePath())
 }
 
-// ensureLoadedLocked loads or reloads the active sessions file (retrying if the last load failed).
-func (s *SessionStore) ensureLoadedLocked() {
-	target := s.currentStorePath()
+// reloadFromDiskLocked refreshes in-memory session state directly from target so revocations
+// performed by other daemon instances sharing the same store take effect immediately.
+// Returns any active-stream cancel callbacks for sessions that disappeared on disk.
+func (s *SessionStore) reloadFromDiskLocked(target string) []func() {
 	if target == "" {
-		return
-	}
-	if s.loadedPath == target && s.loadedStoreReadErr == nil {
-		return
+		return nil
 	}
 
-	if _, read := s.signOutAllMarkersRead[target]; !read {
-		hasMarker, err := hasSignOutAllMarker(target)
-		if err != nil {
-			s.sessions = make(map[string]*storedSession)
-			s.loadedPath = target
-			s.loadedStoreReadErr = err
-			return
-		}
-		if hasMarker {
-			s.signOutAllIntents[target] = struct{}{}
-		}
-		s.signOutAllMarkersRead[target] = struct{}{}
+	hasMarker, markerErr := hasSignOutAllMarker(target)
+	if markerErr != nil {
+		s.sessions = make(map[string]*storedSession)
+		s.loadedPath = target
+		s.loadedStoreReadErr = markerErr
+		return nil
+	}
+	if hasMarker {
+		s.signOutAllIntents[target] = struct{}{}
 	}
 
 	loaded, _, readErr := readStoredSessions(target)
@@ -269,19 +310,24 @@ func (s *SessionStore) ensureLoadedLocked() {
 		s.sessions = make(map[string]*storedSession)
 		s.loadedPath = target
 		s.loadedStoreReadErr = readErr
-		return
+		return nil
 	}
 	if _, intent := s.signOutAllIntents[target]; intent {
 		s.sessions = make(map[string]*storedSession)
 		s.loadedPath = target
 		s.loadedStoreReadErr = ErrSessionStoreUnreadable
-		return
+		return s.collectAllStreamsLocked()
 	}
 	if loaded == nil {
 		loaded = make(map[string]*storedSession)
 	}
 	for id := range s.pendingRevocations[target] {
 		delete(loaded, id)
+	}
+	for id, sess := range loaded {
+		if ts, ok := s.lastPersistedSeen[id]; ok {
+			sess.lastPersistedSeen = ts
+		}
 	}
 
 	s.sessions = loaded
@@ -296,6 +342,15 @@ func (s *SessionStore) ensureLoadedLocked() {
 	for id := range loaded {
 		s.addSessionStoreFileLocked(id, target)
 	}
+
+	// Cancel any active streams whose session was revoked externally by another instance.
+	var cancels []func()
+	for id := range s.activeStreams {
+		if _, exists := loaded[id]; !exists {
+			cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+		}
+	}
+	return cancels
 }
 
 func (s *SessionStore) addSessionStoreFileLocked(id, target string) {
@@ -358,91 +413,124 @@ func serializeSessions(sessions map[string]*storedSession) ([]byte, error) {
 	return json.Marshal(list)
 }
 
-func (s *SessionStore) persistLocked() error {
-	target := s.loadedPath
-	if target == "" {
-		return nil
-	}
-	if s.loadedStoreReadErr != nil {
-		return s.loadedStoreReadErr
-	}
-	data, err := serializeSessions(s.sessions)
-	if err != nil {
-		return err
-	}
-	var flushed []string
+func (s *SessionStore) pendingRevocationIDsLocked(target string) []string {
+	var ids []string
 	for id := range s.pendingRevocations[target] {
-		flushed = append(flushed, id)
+		ids = append(ids, id)
 	}
-	if err := writeFileAtomically(target, data, credentialFileMode); err != nil {
-		return err
-	}
-	s.clearPendingRevocationsLocked(target, flushed)
-	return nil
+	return ids
 }
 
-func (s *SessionStore) rewriteStoreFileFromDiskLocked(target string) error {
-	stored, exists, err := readStoredSessions(target)
-	if err != nil {
-		return err
-	}
-	var revoked []string
-	for id := range s.pendingRevocations[target] {
-		revoked = append(revoked, id)
-	}
-	if exists {
-		before := len(stored)
-		for _, id := range revoked {
-			delete(stored, id)
-		}
-		if len(stored) < before {
-			data, merr := serializeSessions(stored)
-			if merr != nil {
-				return merr
-			}
-			if werr := writeFileAtomically(target, data, credentialFileMode); werr != nil {
-				return werr
-			}
-		}
-	}
-	s.clearPendingRevocationsLocked(target, revoked)
-	return nil
-}
+// flushTargetWithLock performs a file-locked read-modify-write for one store target
+// to apply either a pending Sign-out-all replacement or pending individual revocations.
+func (s *SessionStore) flushTargetWithLock(target string) ([]func(), error) {
+	s.mu.Lock()
+	_, hasIntent := s.signOutAllIntents[target]
+	s.mu.Unlock()
 
-func (s *SessionStore) replaceUnreadableStoreFileLocked(target string) error {
-	if _, ok := s.signOutAllIntents[target]; !ok {
+	var cancels []func()
+	err := WithSettingsFileLock(target, func(canonical string) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		_, intent := s.signOutAllIntents[target]
+		if !intent && canonical != target {
+			_, intent = s.signOutAllIntents[canonical]
+		}
+		if intent {
+			return s.replaceUnreadableStoreFileLocked(target, canonical)
+		}
+
+		stored, exists, rerr := readStoredSessions(canonical)
+		if rerr != nil {
+			if s.loadedPath == target || s.loadedPath == canonical {
+				s.loadedStoreReadErr = rerr
+			}
+			return rerr
+		}
+		revoked := s.pendingRevocationIDsLocked(target)
+		if canonical != target {
+			revoked = append(revoked, s.pendingRevocationIDsLocked(canonical)...)
+		}
+		if exists {
+			before := len(stored)
+			for _, id := range revoked {
+				delete(stored, id)
+			}
+			if len(stored) < before {
+				data, merr := serializeSessions(stored)
+				if merr != nil {
+					return merr
+				}
+				if werr := writeFileAtomically(canonical, data, credentialFileMode); werr != nil {
+					return werr
+				}
+			}
+		}
+		s.clearPendingRevocationsLocked(target, revoked)
+		if canonical != target {
+			s.clearPendingRevocationsLocked(canonical, revoked)
+		}
+		if s.loadedPath == target || s.loadedPath == canonical {
+			if stored == nil {
+				stored = make(map[string]*storedSession)
+			}
+			s.sessions = stored
+			s.loadedStoreReadErr = nil
+			for id := range s.activeStreams {
+				if _, ok := stored[id]; !ok {
+					cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+				}
+			}
+		}
 		return nil
-	}
-	marker := signOutAllMarkerPath(target)
-	if err := writeFileAtomically(marker, nil, credentialFileMode); err != nil {
+	})
+	if err != nil && hasIntent {
+		s.mu.Lock()
 		s.signOutAllMarkerFailed[target] = struct{}{}
+		s.mu.Unlock()
+	}
+	return cancels, err
+}
+
+func (s *SessionStore) replaceUnreadableStoreFileLocked(keyTarget, canonical string) error {
+	marker := signOutAllMarkerPath(canonical)
+	// writeFileAtomically syncs both the marker file AND its parent directory.
+	// Only clear signOutAllMarkerFailed when the durable marker write (including dir fsync) succeeds.
+	if err := writeFileAtomically(marker, nil, credentialFileMode); err != nil {
+		s.signOutAllMarkerFailed[keyTarget] = struct{}{}
 	} else {
-		_ = syncDirectory(filepath.Dir(marker))
-		delete(s.signOutAllMarkerFailed, target)
+		delete(s.signOutAllMarkerFailed, keyTarget)
+		delete(s.signOutAllMarkerFailed, canonical)
 	}
-	if err := writeFileAtomically(target, []byte("[]"), credentialFileMode); err != nil {
-		return err
-	}
-	if err := syncDirectory(filepath.Dir(target)); err != nil {
+	if err := writeFileAtomically(canonical, []byte("[]"), credentialFileMode); err != nil {
 		return err
 	}
 	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_ = syncDirectory(filepath.Dir(marker))
-	delete(s.signOutAllIntents, target)
-	delete(s.signOutAllMarkerFailed, target)
-	delete(s.pendingRevocations, target)
-	for id := range s.sessionStoreFiles {
-		s.forgetSessionStoreFileLocked(id, target)
+	if err := syncDirectoryFn(filepath.Dir(marker)); err != nil {
+		return err
 	}
-	if s.loadedPath == target {
+	delete(s.signOutAllIntents, keyTarget)
+	delete(s.signOutAllIntents, canonical)
+	delete(s.signOutAllMarkerFailed, keyTarget)
+	delete(s.signOutAllMarkerFailed, canonical)
+	delete(s.pendingRevocations, keyTarget)
+	delete(s.pendingRevocations, canonical)
+	for id := range s.sessionStoreFiles {
+		s.forgetSessionStoreFileLocked(id, keyTarget)
+		s.forgetSessionStoreFileLocked(id, canonical)
+	}
+	s.sessions = make(map[string]*storedSession)
+	if s.loadedPath == keyTarget || s.loadedPath == canonical {
 		s.loadedStoreReadErr = nil
 	}
 	return nil
 }
 
-func (s *SessionStore) writePendingRevocationsLocked() error {
+func (s *SessionStore) flushAllPendingWithLock() ([]func(), error) {
+	s.mu.Lock()
 	targets := make(map[string]struct{})
 	for t := range s.pendingRevocations {
 		targets[t] = struct{}{}
@@ -450,26 +538,31 @@ func (s *SessionStore) writePendingRevocationsLocked() error {
 	for t := range s.signOutAllIntents {
 		targets[t] = struct{}{}
 	}
+	s.mu.Unlock()
+
+	var allCancels []func()
 	var firstErr error
 	for target := range targets {
-		var err error
-		if _, intent := s.signOutAllIntents[target]; intent {
-			err = s.replaceUnreadableStoreFileLocked(target)
-		} else if target == s.loadedPath && s.loadedStoreReadErr == nil {
-			err = s.persistLocked()
-		} else {
-			err = s.rewriteStoreFileFromDiskLocked(target)
-		}
+		cancels, err := s.flushTargetWithLock(target)
+		allCancels = append(allCancels, cancels...)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	return firstErr
+	return allCancels, firstErr
+}
+
+func (s *SessionStore) parseExpiry(sess *storedSession) (time.Time, bool) {
+	exp, err := time.Parse(time.RFC3339Nano, sess.ExpiresAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return exp, true
 }
 
 func (s *SessionStore) isExpired(sess *storedSession, now time.Time) bool {
-	exp, err := time.Parse(time.RFC3339Nano, sess.ExpiresAt)
-	if err != nil {
+	exp, ok := s.parseExpiry(sess)
+	if !ok {
 		return true
 	}
 	return !exp.After(now)
@@ -480,6 +573,7 @@ func (s *SessionStore) removeSessionLocked(id string) bool {
 		return false
 	}
 	delete(s.sessions, id)
+	delete(s.lastPersistedSeen, id)
 	if s.loadedPath != "" {
 		s.addPendingRevocationLocked(s.loadedPath, id)
 	}
@@ -493,8 +587,11 @@ func (s *SessionStore) collectSessionStreamsLocked(id string) []func() {
 	}
 	delete(s.activeStreams, id)
 	cancels := make([]func(), 0, len(streams))
-	for _, cancel := range streams {
-		cancels = append(cancels, cancel)
+	for _, ts := range streams {
+		if ts.timer != nil {
+			ts.timer.Stop()
+		}
+		cancels = append(cancels, ts.cancel)
 	}
 	return cancels
 }
@@ -506,8 +603,11 @@ func (s *SessionStore) collectAllStreamsLocked() []func() {
 	var cancels []func()
 	for id, streams := range s.activeStreams {
 		delete(s.activeStreams, id)
-		for _, cancel := range streams {
-			cancels = append(cancels, cancel)
+		for _, ts := range streams {
+			if ts.timer != nil {
+				ts.timer.Stop()
+			}
+			cancels = append(cancels, ts.cancel)
 		}
 	}
 	return cancels
@@ -552,7 +652,7 @@ func (s *SessionStore) HasPendingRevocations() bool {
 	return len(s.pendingRevocations) > 0 || len(s.signOutAllIntents) > 0
 }
 
-// HasSignOutAllNotDurable reports whether a Sign out all intent could not write its on-disk marker.
+// HasSignOutAllNotDurable reports whether a Sign out all intent could not durably write its on-disk marker.
 func (s *SessionStore) HasSignOutAllNotDurable() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -561,9 +661,9 @@ func (s *SessionStore) HasSignOutAllNotDurable() bool {
 
 // ListSessions returns active unexpired sessions matching currentPasswordFingerprint, newest lastSeenAt first.
 func (s *SessionStore) ListSessions(currentPasswordFingerprint string) []SessionSummary {
+	target := s.currentStorePath()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureLoadedLocked()
+	cancels := s.reloadFromDiskLocked(target)
 	now := s.now().UTC()
 	var out []SessionSummary
 	for _, sess := range s.sessions {
@@ -571,6 +671,9 @@ func (s *SessionStore) ListSessions(currentPasswordFingerprint string) []Session
 			out = append(out, sess.summary())
 		}
 	}
+	s.mu.Unlock()
+	invokeCancels(cancels)
+
 	sort.Slice(out, func(i, j int) bool { return out[i].LastSeenAt > out[j].LastSeenAt })
 	if out == nil {
 		out = []SessionSummary{}
@@ -578,7 +681,7 @@ func (s *SessionStore) ListSessions(currentPasswordFingerprint string) []Session
 	return out
 }
 
-// CreateSession generates, stores, and persists a new session.
+// CreateSession generates, stores, and durably persists a new session under the shared file lock.
 // Fails closed with ErrSessionStoreUnreadable if the store file could not be read.
 func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent string) (SessionSummary, string, error) {
 	idBytes := make([]byte, 16)
@@ -593,55 +696,104 @@ func (s *SessionStore) CreateSession(currentPasswordFingerprint, userAgent strin
 	secret := base64.RawURLEncoding.EncodeToString(secretBytes)
 	secretSum := sha256.Sum256([]byte(secret))
 
-	s.mu.Lock()
-	s.ensureLoadedLocked()
-	if s.loadedStoreReadErr != nil {
-		err := s.loadedStoreReadErr
-		s.mu.Unlock()
-		return SessionSummary{}, "", err
-	}
-	cancels := s.pruneLocked(currentPasswordFingerprint)
-
-	if len(s.sessions) >= maxActiveSessions {
-		var oldest *storedSession
-		for _, cand := range s.sessions {
-			if oldest == nil || cand.LastSeenAt < oldest.LastSeenAt {
-				oldest = cand
+	target := s.currentStorePath()
+	if target == "" {
+		s.mu.Lock()
+		cancels := s.pruneLocked(currentPasswordFingerprint)
+		if len(s.sessions) >= maxActiveSessions {
+			var oldest *storedSession
+			for _, cand := range s.sessions {
+				if oldest == nil || cand.LastSeenAt < oldest.LastSeenAt {
+					oldest = cand
+				}
+			}
+			if oldest != nil {
+				s.removeSessionLocked(oldest.ID)
+				cancels = append(cancels, s.collectSessionStreamsLocked(oldest.ID)...)
 			}
 		}
-		if oldest != nil {
-			s.removeSessionLocked(oldest.ID)
-			cancels = append(cancels, s.collectSessionStreamsLocked(oldest.ID)...)
+		now := s.now().UTC()
+		nowISO := now.Format(time.RFC3339Nano)
+		stored := &storedSession{
+			ID:                  id,
+			Device:              SummarizeDevice(userAgent),
+			CreatedAt:           nowISO,
+			LastSeenAt:          nowISO,
+			ExpiresAt:           now.Add(s.lifetime).Format(time.RFC3339Nano),
+			SecretHash:          hex.EncodeToString(secretSum[:]),
+			PasswordFingerprint: currentPasswordFingerprint,
+			lastPersistedSeen:   now,
 		}
+		s.sessions[id] = stored
+		s.lastPersistedSeen[id] = now
+		summary := stored.summary()
+		s.mu.Unlock()
+		invokeCancels(cancels)
+		return summary, id + "." + secret, nil
 	}
 
-	now := s.now().UTC()
-	nowISO := now.Format(time.RFC3339Nano)
-	stored := &storedSession{
-		ID:                  id,
-		Device:              SummarizeDevice(userAgent),
-		CreatedAt:           nowISO,
-		LastSeenAt:          nowISO,
-		ExpiresAt:           now.Add(sessionLifetime).Format(time.RFC3339Nano),
-		SecretHash:          hex.EncodeToString(secretSum[:]),
-		PasswordFingerprint: currentPasswordFingerprint,
-		lastPersistedSeen:   now,
-	}
-	s.sessions[id] = stored
-	if s.loadedPath != "" {
-		s.addSessionStoreFileLocked(id, s.loadedPath)
-	}
-	err := s.persistLocked()
-	summary := stored.summary()
-	if err != nil {
-		// Roll back in-memory addition if persistence failed so we never issue an unpersisted cookie.
-		delete(s.sessions, id)
-		if s.loadedPath != "" {
-			s.forgetSessionStoreFileLocked(id, s.loadedPath)
-		}
-	}
-	s.mu.Unlock()
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 
+	var (
+		summary SessionSummary
+		cancels []func()
+	)
+	err := WithSettingsFileLock(target, func(canonical string) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		cancels = append(cancels, s.reloadFromDiskLocked(canonical)...)
+		if s.loadedStoreReadErr != nil {
+			return s.loadedStoreReadErr
+		}
+		cancels = append(cancels, s.pruneLocked(currentPasswordFingerprint)...)
+
+		if len(s.sessions) >= maxActiveSessions {
+			var oldest *storedSession
+			for _, cand := range s.sessions {
+				if oldest == nil || cand.LastSeenAt < oldest.LastSeenAt {
+					oldest = cand
+				}
+			}
+			if oldest != nil {
+				s.removeSessionLocked(oldest.ID)
+				cancels = append(cancels, s.collectSessionStreamsLocked(oldest.ID)...)
+			}
+		}
+
+		now := s.now().UTC()
+		nowISO := now.Format(time.RFC3339Nano)
+		stored := &storedSession{
+			ID:                  id,
+			Device:              SummarizeDevice(userAgent),
+			CreatedAt:           nowISO,
+			LastSeenAt:          nowISO,
+			ExpiresAt:           now.Add(s.lifetime).Format(time.RFC3339Nano),
+			SecretHash:          hex.EncodeToString(secretSum[:]),
+			PasswordFingerprint: currentPasswordFingerprint,
+			lastPersistedSeen:   now,
+		}
+		s.sessions[id] = stored
+		s.addSessionStoreFileLocked(id, canonical)
+		flushed := s.pendingRevocationIDsLocked(canonical)
+
+		data, merr := serializeSessions(s.sessions)
+		if merr != nil {
+			delete(s.sessions, id)
+			s.forgetSessionStoreFileLocked(id, canonical)
+			return merr
+		}
+		if werr := writeFileAtomically(canonical, data, credentialFileMode); werr != nil {
+			delete(s.sessions, id)
+			s.forgetSessionStoreFileLocked(id, canonical)
+			return werr
+		}
+		s.clearPendingRevocationsLocked(canonical, flushed)
+		s.lastPersistedSeen[id] = now
+		summary = stored.summary()
+		return nil
+	})
 	invokeCancels(cancels)
 	if err != nil {
 		return SessionSummary{}, "", err
@@ -662,16 +814,55 @@ func ParseSessionCookie(cookieHeader string) (id, secret string, ok bool) {
 	return m[1], m[2], true
 }
 
-// AuthenticateCookieHeader validates a Cookie header against stored sessions and currentPasswordFingerprint.
+func (s *SessionStore) persistLastSeen(target, id string, seenAt time.Time) {
+	if target == "" {
+		return
+	}
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
+	var cancels []func()
+	_ = WithSettingsFileLock(target, func(canonical string) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		cancels = append(cancels, s.reloadFromDiskLocked(canonical)...)
+		if s.loadedStoreReadErr != nil {
+			return s.loadedStoreReadErr
+		}
+		// Only update if the session STILL exists on disk (never resurrect a session
+		// revoked by another daemon instance!).
+		sess, exists := s.sessions[id]
+		if !exists {
+			return nil
+		}
+		sess.LastSeenAt = seenAt.Format(time.RFC3339Nano)
+		sess.lastPersistedSeen = seenAt
+		flushed := s.pendingRevocationIDsLocked(canonical)
+		data, err := serializeSessions(s.sessions)
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomically(canonical, data, credentialFileMode); err != nil {
+			return err
+		}
+		s.clearPendingRevocationsLocked(canonical, flushed)
+		s.lastPersistedSeen[id] = seenAt
+		return nil
+	})
+	invokeCancels(cancels)
+}
+
+// AuthenticateCookieHeader validates a Cookie header against the live store and currentPasswordFingerprint.
 func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFingerprint string) (SessionSummary, bool) {
 	id, secret, ok := ParseSessionCookie(cookieHeader)
 	if !ok {
 		return SessionSummary{}, false
 	}
 	suppliedSum := sha256.Sum256([]byte(secret))
+	target := s.currentStorePath()
 
 	s.mu.Lock()
-	s.ensureLoadedLocked()
+	cancels := s.reloadFromDiskLocked(target)
 	candidate, exists := s.sessions[id]
 	storedBytes := dummySecretHash
 	if exists {
@@ -682,69 +873,109 @@ func (s *SessionStore) AuthenticateCookieHeader(cookieHeader, currentPasswordFin
 	matches := subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) == 1
 	if !exists || !matches {
 		s.mu.Unlock()
+		invokeCancels(cancels)
 		return SessionSummary{}, false
 	}
 
 	now := s.now().UTC()
 	if s.isExpired(candidate, now) || candidate.PasswordFingerprint != currentPasswordFingerprint {
 		s.removeSessionLocked(candidate.ID)
-		cancels := s.collectSessionStreamsLocked(candidate.ID)
-		_ = s.persistLocked()
+		cancels = append(cancels, s.collectSessionStreamsLocked(candidate.ID)...)
 		s.mu.Unlock()
 		invokeCancels(cancels)
+		if target != "" {
+			s.ioMu.Lock()
+			moreCancels, _ := s.flushTargetWithLock(target)
+			s.ioMu.Unlock()
+			invokeCancels(moreCancels)
+		}
 		return SessionSummary{}, false
 	}
 
 	candidate.LastSeenAt = now.Format(time.RFC3339Nano)
-	if candidate.lastPersistedSeen.IsZero() || now.Sub(candidate.lastPersistedSeen) >= lastSeenPersistInterval {
+	shouldPersistSeen := target != "" && (candidate.lastPersistedSeen.IsZero() || now.Sub(candidate.lastPersistedSeen) >= lastSeenPersistInterval)
+	if shouldPersistSeen {
 		candidate.lastPersistedSeen = now
-		_ = s.persistLocked()
+		s.lastPersistedSeen[id] = now
 	}
 	summary := candidate.summary()
 	s.mu.Unlock()
+	invokeCancels(cancels)
+
+	if shouldPersistSeen {
+		s.persistLastSeen(target, id, now)
+	}
 	return summary, true
 }
 
 // TrackStream registers a cancel callback for an open response/SSE stream belonging to sessionID.
-// Returns (release, true) while the session is active, or (nil, false) if revoked/expired.
-func (s *SessionStore) TrackStream(sessionID string, cancel func()) (release func(), ok bool) {
+// It atomically verifies suppression, reloads live disk state, validates expiry and passwordFingerprint,
+// and arms an expiry timer so already-open streams close automatically when the session expires.
+// Returns (release, suppressed, ok).
+func (s *SessionStore) TrackStream(sessionID, currentPasswordFingerprint string, cancel func()) (release func(), suppressed bool, ok bool) {
+	target := s.currentStorePath()
 	s.mu.Lock()
+	if s.suppressed {
+		s.mu.Unlock()
+		return nil, true, false
+	}
+	cancels := s.reloadFromDiskLocked(target)
 	sess, exists := s.sessions[sessionID]
 	now := s.now().UTC()
-	if !exists || s.isExpired(sess, now) {
+	exp, expOK := time.Time{}, false
+	if exists {
+		exp, expOK = s.parseExpiry(sess)
+	}
+	fingerprintMismatch := exists && currentPasswordFingerprint != "" && sess.PasswordFingerprint != currentPasswordFingerprint
+	if !exists || !expOK || !exp.After(now) || fingerprintMismatch {
 		if exists {
 			s.removeSessionLocked(sessionID)
-			_ = s.persistLocked()
 		}
-		cancels := s.collectSessionStreamsLocked(sessionID)
+		cancels = append(cancels, s.collectSessionStreamsLocked(sessionID)...)
 		s.mu.Unlock()
 		invokeCancels(cancels)
-		return nil, false
+		if exists && target != "" {
+			s.ioMu.Lock()
+			moreCancels, _ := s.flushTargetWithLock(target)
+			s.ioMu.Unlock()
+			invokeCancels(moreCancels)
+		}
+		return nil, false, false
 	}
 
+	remaining := exp.Sub(now)
 	s.nextStreamID++
 	streamID := s.nextStreamID
 	streams, existsMap := s.activeStreams[sessionID]
 	if !existsMap {
-		streams = make(map[uint64]func())
+		streams = make(map[uint64]trackedStream)
 		s.activeStreams[sessionID] = streams
 	}
-	streams[streamID] = cancel
+	streams[streamID] = trackedStream{
+		cancel: cancel,
+	}
+	s.armStreamExpiryTimerLocked(sessionID, streamID, exp, remaining)
 	s.mu.Unlock()
+	invokeCancels(cancels)
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			s.mu.Lock()
-			if current, ok := s.activeStreams[sessionID]; ok {
-				delete(current, streamID)
+			if current, exists := s.activeStreams[sessionID]; exists {
+				if ts, has := current[streamID]; has {
+					if ts.timer != nil {
+						ts.timer.Stop()
+					}
+					delete(current, streamID)
+				}
 				if len(current) == 0 {
 					delete(s.activeStreams, sessionID)
 				}
 			}
 			s.mu.Unlock()
 		})
-	}, true
+	}, false, true
 }
 
 // DestroyActiveStreams immediately cancels all tracked open remote streams across all sessions.
@@ -755,11 +986,45 @@ func (s *SessionStore) DestroyActiveStreams() {
 	invokeCancels(cancels)
 }
 
+func (s *SessionStore) armStreamExpiryTimerLocked(sessionID string, streamID uint64, exp time.Time, delay time.Duration) {
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	streams := s.activeStreams[sessionID]
+	ts, exists := streams[streamID]
+	if !exists {
+		return
+	}
+	ts.timer = time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		curStreams, ok := s.activeStreams[sessionID]
+		if !ok {
+			s.mu.Unlock()
+			return
+		}
+		if _, stillTracked := curStreams[streamID]; !stillTracked {
+			s.mu.Unlock()
+			return
+		}
+		now := s.now().UTC()
+		if exp.After(now) {
+			// Guard against coarse wall-clock / monotonic jitter waking up slightly early.
+			s.armStreamExpiryTimerLocked(sessionID, streamID, exp, exp.Sub(now)+time.Millisecond)
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		s.SweepExpired()
+	})
+	streams[streamID] = ts
+}
+
 // SweepExpired revokes any expired sessions that still have open streams and cancels those streams.
 func (s *SessionStore) SweepExpired() {
+	target := s.currentStorePath()
 	s.mu.Lock()
 	now := s.now().UTC()
-	var cancels []func()
+	cancels := s.reloadFromDiskLocked(target)
 	removedAny := false
 	for id := range s.activeStreams {
 		sess, exists := s.sessions[id]
@@ -770,18 +1035,25 @@ func (s *SessionStore) SweepExpired() {
 			cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
 		}
 	}
-	if removedAny {
-		_ = s.persistLocked()
-	}
 	s.mu.Unlock()
 	invokeCancels(cancels)
+
+	if removedAny && target != "" {
+		s.ioMu.Lock()
+		moreCancels, _ := s.flushTargetWithLock(target)
+		s.ioMu.Unlock()
+		invokeCancels(moreCancels)
+	}
 }
 
 // RevokeSession revokes one session across all store files it appeared in and cancels its active streams.
 func (s *SessionStore) RevokeSession(id string) (bool, error) {
+	target := s.currentStorePath()
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
 	s.mu.Lock()
 	cancels := s.collectSessionStreamsLocked(id)
-	s.ensureLoadedLocked()
 	var storeFiles []string
 	for f := range s.sessionStoreFiles[id] {
 		storeFiles = append(storeFiles, f)
@@ -790,24 +1062,113 @@ func (s *SessionStore) RevokeSession(id string) (bool, error) {
 	for _, sf := range storeFiles {
 		s.addPendingRevocationLocked(sf, id)
 	}
-	if s.loadedPath != "" && s.loadedStoreReadErr != nil {
-		s.addPendingRevocationLocked(s.loadedPath, id)
+	if target != "" {
+		s.addPendingRevocationLocked(target, id)
 	}
 	cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
-	err := s.writePendingRevocationsLocked()
 	s.mu.Unlock()
-
 	invokeCancels(cancels)
+
+	moreCancels, err := s.flushAllPendingWithLock()
+	invokeCancels(moreCancels)
 	return removed, err
+}
+
+// RevokeFromCookieHeader flushes pending revocations, reloads/recovers the store, and
+// resolves + revokes any session matching cookieHeader in one locked store operation.
+// Returns an error if the store remains unreadable or persistence fails, preventing logout
+// from reporting success while a persisted session remains valid.
+func (s *SessionStore) RevokeFromCookieHeader(cookieHeader, currentPasswordFingerprint string) error {
+	target := s.currentStorePath()
+	id, secret, validCookie := ParseSessionCookie(cookieHeader)
+
+	if target == "" {
+		s.mu.Lock()
+		var cancels []func()
+		if validCookie && currentPasswordFingerprint != "" {
+			suppliedSum := sha256.Sum256([]byte(secret))
+			candidate, exists := s.sessions[id]
+			storedBytes := dummySecretHash
+			if exists {
+				if decoded, err := hex.DecodeString(candidate.SecretHash); err == nil && len(decoded) == len(suppliedSum) {
+					storedBytes = decoded
+				}
+			}
+			if exists && subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) == 1 && candidate.PasswordFingerprint == currentPasswordFingerprint {
+				s.removeSessionLocked(id)
+				cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+			}
+		}
+		s.mu.Unlock()
+		invokeCancels(cancels)
+		return nil
+	}
+
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
+	flushedCancels, flushErr := s.flushAllPendingWithLock()
+	invokeCancels(flushedCancels)
+	if flushErr != nil {
+		return flushErr
+	}
+
+	var cancels []func()
+	err := WithSettingsFileLock(target, func(canonical string) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		cancels = append(cancels, s.reloadFromDiskLocked(canonical)...)
+		if s.loadedStoreReadErr != nil {
+			return s.loadedStoreReadErr
+		}
+		if !validCookie || currentPasswordFingerprint == "" {
+			return nil
+		}
+		suppliedSum := sha256.Sum256([]byte(secret))
+		candidate, exists := s.sessions[id]
+		storedBytes := dummySecretHash
+		if exists {
+			if decoded, derr := hex.DecodeString(candidate.SecretHash); derr == nil && len(decoded) == len(suppliedSum) {
+				storedBytes = decoded
+			}
+		}
+		if !exists || subtle.ConstantTimeCompare(suppliedSum[:], storedBytes) != 1 || candidate.PasswordFingerprint != currentPasswordFingerprint {
+			return nil
+		}
+
+		s.removeSessionLocked(id)
+		cancels = append(cancels, s.collectSessionStreamsLocked(id)...)
+		flushed := s.pendingRevocationIDsLocked(canonical)
+		data, merr := serializeSessions(s.sessions)
+		if merr != nil {
+			return merr
+		}
+		if werr := writeFileAtomically(canonical, data, credentialFileMode); werr != nil {
+			return werr
+		}
+		s.clearPendingRevocationsLocked(canonical, flushed)
+		return nil
+	})
+	invokeCancels(cancels)
+	return err
 }
 
 // RevokeAll revokes every session and replaces any unreadable store file with an empty list (#2377, #2398).
 func (s *SessionStore) RevokeAll() error {
+	target := s.currentStorePath()
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+
 	s.mu.Lock()
 	cancels := s.collectAllStreamsLocked()
-	s.ensureLoadedLocked()
-	if s.loadedPath != "" && s.loadedStoreReadErr != nil {
-		s.signOutAllIntents[s.loadedPath] = struct{}{}
+	if target != "" {
+		cancels = append(cancels, s.reloadFromDiskLocked(target)...)
+		// Always record a sign-out-all intent when the store is unreadable or has a marker,
+		// AND revoke all sessions across current + previously tracked files.
+		if s.loadedStoreReadErr != nil {
+			s.signOutAllIntents[target] = struct{}{}
+		}
 	}
 	for id := range s.sessions {
 		s.removeSessionLocked(id)
@@ -818,19 +1179,58 @@ func (s *SessionStore) RevokeAll() error {
 		}
 	}
 	cancels = append(cancels, s.collectAllStreamsLocked()...)
-	err := s.writePendingRevocationsLocked()
 	s.mu.Unlock()
-
 	invokeCancels(cancels)
-	return err
+
+	// For a readable target with zero sessions in memory (e.g. another daemon created sessions),
+	// still replace target with [] under lock so RevokeAll revokes all sessions across instances!
+	var firstErr error
+	if target != "" {
+		s.mu.Lock()
+		_, hasIntent := s.signOutAllIntents[target]
+		s.mu.Unlock()
+		if !hasIntent {
+			err := WithSettingsFileLock(target, func(canonical string) error {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if _, _, rerr := readStoredSessions(canonical); rerr != nil {
+					s.signOutAllIntents[target] = struct{}{}
+					return s.replaceUnreadableStoreFileLocked(target, canonical)
+				}
+				if werr := writeFileAtomically(canonical, []byte("[]"), credentialFileMode); werr != nil {
+					return werr
+				}
+				delete(s.pendingRevocations, target)
+				delete(s.pendingRevocations, canonical)
+				for id := range s.sessionStoreFiles {
+					s.forgetSessionStoreFileLocked(id, target)
+					s.forgetSessionStoreFileLocked(id, canonical)
+				}
+				s.sessions = make(map[string]*storedSession)
+				s.loadedStoreReadErr = nil
+				return nil
+			})
+			if err != nil {
+				firstErr = err
+			}
+		}
+	}
+
+	moreCancels, flushErr := s.flushAllPendingWithLock()
+	invokeCancels(moreCancels)
+	if firstErr != nil {
+		return firstErr
+	}
+	return flushErr
 }
 
 // FlushPendingRevocations retries any pending session revocations or Sign out all replacements.
 func (s *SessionStore) FlushPendingRevocations() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ensureLoadedLocked()
-	return s.writePendingRevocationsLocked()
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	cancels, err := s.flushAllPendingWithLock()
+	invokeCancels(cancels)
+	return err
 }
 
 func filterRecent(times []time.Time, cutoff time.Time) []time.Time {

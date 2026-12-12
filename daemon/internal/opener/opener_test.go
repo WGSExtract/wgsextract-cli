@@ -113,3 +113,58 @@ func TestResultPathsAuthorizationAndOpen(t *testing.T) {
 		t.Fatalf("expected os.ErrNotExist, got %v", err)
 	}
 }
+
+func TestResultPathsRelativeBaseDirAndWindowsUNCRejection(t *testing.T) {
+	// P2-2a: Relative baseDir resolves once to a clean absolute path.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	subDir := t.TempDir()
+	relBase, err := filepath.Rel(cwd, subDir)
+	if err != nil {
+		t.Skipf("cannot express %s relative to %s: %v", subDir, cwd, err)
+	}
+	filePath := filepath.Join(subDir, "summary.html")
+	if err := os.WriteFile(filePath, []byte("ok"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	rp := NewResultPaths()
+	rp.Remember(relBase, "summary.html")
+
+	var launched Command
+	opts := Options{
+		Launcher: func(_ context.Context, cmd Command, _ Options) error {
+			launched = cmd
+			return nil
+		},
+	}
+	if err := rp.OpenAuthorized(context.Background(), "summary.html", false, relBase, opts); err != nil {
+		t.Fatalf("OpenAuthorized with relative baseDir failed: %v", err)
+	}
+	if len(launched.Args) != 1 || !filepath.IsAbs(launched.Args[0]) {
+		t.Fatalf("expected absolute path passed to launcher, got %+v", launched.Args)
+	}
+	if launched.Args[0] != filePath {
+		t.Fatalf("launched path = %q, want %q", launched.Args[0], filePath)
+	}
+
+	// P2-2b: Windows UNC and Win32 device paths are rejected before any os.Stat or launcher call.
+	for _, badWin := range []string{
+		`\\server\share\report.html`,
+		`\\?\C:\secret\file.txt`,
+		`\\.\PhysicalDrive0`,
+		`//server/share/report.html`,
+	} {
+		if err := ValidatePathForOS(badWin, "windows"); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("expected ErrInvalidPath for Windows UNC/device path %q, got %v", badWin, err)
+		}
+		if _, err := OpenFileCommand(badWin, "windows"); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("OpenFileCommand should reject %q on windows, got %v", badWin, err)
+		}
+		if _, err := RevealCommand(badWin, "windows"); !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("RevealCommand should reject %q on windows, got %v", badWin, err)
+		}
+	}
+}

@@ -267,6 +267,22 @@ func IsTrustedDesktopRequest(r *http.Request, listenPort int) bool {
 	return !IsRemoteListenerRequest(r) && !HasForwardedHeaders(r) && IsLocalDesktopRequest(r, listenPort)
 }
 
+// CookieHeaderValue joins all Cookie header fields on r so multi-header requests
+// (HTTP/2 and multi-field HTTP/1.1) are parsed consistently.
+func CookieHeaderValue(r *http.Request) string {
+	if r == nil || r.Header == nil {
+		return ""
+	}
+	vals := r.Header.Values("Cookie")
+	if len(vals) == 0 {
+		return ""
+	}
+	if len(vals) == 1 {
+		return vals[0]
+	}
+	return strings.Join(vals, "; ")
+}
+
 // ExtractNamedCookies returns all cookie values matching name from a raw Cookie header.
 func ExtractNamedCookies(cookieHeader, name string) []string {
 	if cookieHeader == "" {
@@ -283,9 +299,9 @@ func ExtractNamedCookies(cookieHeader, name string) []string {
 	return values
 }
 
-// HasSessionCookie reports whether r carries at least one wgse_session cookie.
+// HasSessionCookie reports whether r carries at least one wgse_session cookie across all Cookie header fields.
 func HasSessionCookie(r *http.Request) bool {
-	return len(ExtractNamedCookies(r.Header.Get("Cookie"), RemoteSessionCookie)) > 0
+	return len(ExtractNamedCookies(CookieHeaderValue(r), RemoteSessionCookie)) > 0
 }
 
 // HasRemoteSessionCookie is true when a request carries a wgse_session cookie on non-desktop traffic
@@ -369,7 +385,7 @@ func GuardRequest(r *http.Request, pathname string, opts GuardOptions) *HTTPErro
 	_, hasTokenHeader := r.Header[http.CanonicalHeaderKey(APITokenHeader)]
 	if hasTokenHeader {
 		supplied := r.Header.Get(APITokenHeader)
-		if IsRemoteListenerRequest(r) || HasForwardedHeaders(r) || !ValidAPIToken(supplied, opts.APIToken) {
+		if !IsLocalDesktopRequest(r, opts.ListenPort) || !ValidAPIToken(supplied, opts.APIToken) {
 			return &HTTPError{Status: http.StatusUnauthorized, Message: "Missing or invalid API token.", Code: "unauthorized"}
 		}
 	} else if opts.AllowPublicAuth {

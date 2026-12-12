@@ -77,16 +77,23 @@ func runSniff(paths []string) int {
 	return exitCode
 }
 
-func takeAPITokenFromEnv() (string, error) {
+func takeAPITokenFromEnv() (token string, injectedByLauncher bool, err error) {
 	provided := strings.TrimSpace(os.Getenv("GFC_API_TOKEN"))
 	_ = os.Unsetenv("GFC_API_TOKEN")
 	if provided == "" {
-		return auth.GenerateAPIToken()
+		tok, genErr := auth.GenerateAPIToken()
+		return tok, false, genErr
 	}
 	if err := auth.ValidateAPITokenFormat(provided); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return provided, nil
+	return provided, true, nil
+}
+
+func takeUpstreamTokenFromEnv() string {
+	tok := strings.TrimSpace(os.Getenv("GFC_UPSTREAM_TOKEN"))
+	_ = os.Unsetenv("GFC_UPSTREAM_TOKEN")
+	return tok
 }
 
 func runServe(args []string) error {
@@ -97,10 +104,9 @@ func runServe(args []string) error {
 	classicWebDir := fs.String("classic-web-dir", "", "directory containing Classic UI index.html and styles.css")
 	classicDistDir := fs.String("classic-dist-dir", "", "directory containing Classic UI built client assets")
 	uiOverride := fs.String("ui", "", "UI preference override (next or classic)")
-	upstreamRaw := fs.String("upstream", "", "upstream Python job-server base URL for /v1/* proxy")
+	upstreamRaw := fs.String("upstream", "", "numeric-loopback upstream Python job-server base URL for /v1/* proxy")
 	configFile := fs.String("config-file", "", "path to config.toml for persistent remote access settings")
 	sessionsFile := fs.String("sessions-file", "", "path to remote-sessions.json for persistent sessions")
-	remoteHash := fs.String("remote-password-hash", "", "optional scrypt password hash for in-memory remote access")
 	remoteBind := fs.String("remote-bind", "", "optional comma-separated bind addresses for the remote listener")
 	pickerPortFlag := fs.Int("picker-port", 0, "Tauri native picker loopback port (overrides GFC_NATIVE_PICKER_PORT)")
 	_ = fs.String("bundle", "", "bundle path (accepted for Tauri launch CLI compatibility)")
@@ -108,10 +114,11 @@ func runServe(args []string) error {
 		return err
 	}
 
-	apiToken, err := takeAPITokenFromEnv()
+	apiToken, injectedByLauncher, err := takeAPITokenFromEnv()
 	if err != nil {
 		return err
 	}
+	upstreamToken := takeUpstreamTokenFromEnv()
 
 	var upstreamURL *url.URL
 	if *upstreamRaw != "" {
@@ -119,7 +126,11 @@ func runServe(args []string) error {
 		if err != nil {
 			return fmt.Errorf("invalid --upstream URL: %w", err)
 		}
-		upstreamURL = u
+		validated, err := server.ValidateLocalJobServerURL(u)
+		if err != nil {
+			return fmt.Errorf("invalid --upstream URL: %w", err)
+		}
+		upstreamURL = validated
 	}
 
 	pickerPort := *pickerPortFlag
@@ -149,19 +160,20 @@ func runServe(args []string) error {
 	}
 
 	srv, err := server.New(server.Config{
-		APIToken:           apiToken,
-		NextDistDir:        *nextDir,
-		ClassicWebDir:      *classicWebDir,
-		ClassicDistDir:     *classicDistDir,
-		UIOverride:         *uiOverride,
-		UpstreamURL:        upstreamURL,
-		NativePickerPort:   pickerPort,
-		ConfigFilePath:     *configFile,
-		SessionsFilePath:   *sessionsFile,
-		RemotePasswordHash: *remoteHash,
-		WildcardHost:       *host == "0.0.0.0" || *host == "::",
-		RemoteBindHosts:    remoteBindHosts,
-		OnShutdown:         triggerShutdown,
+		APIToken:                   apiToken,
+		APITokenInjectedByLauncher: injectedByLauncher,
+		NextDistDir:                *nextDir,
+		ClassicWebDir:              *classicWebDir,
+		ClassicDistDir:             *classicDistDir,
+		UIOverride:                 *uiOverride,
+		UpstreamURL:                upstreamURL,
+		UpstreamToken:              upstreamToken,
+		NativePickerPort:           pickerPort,
+		ConfigFilePath:             *configFile,
+		SessionsFilePath:           *sessionsFile,
+		WildcardHost:               *host == "0.0.0.0" || *host == "::",
+		RemoteBindHosts:            remoteBindHosts,
+		OnShutdown:                 triggerShutdown,
 	})
 	if err != nil {
 		return err
@@ -178,7 +190,7 @@ func runServe(args []string) error {
 	boundPort := ln.Addr().(*net.TCPAddr).Port
 	srv.SetListenPort(boundPort)
 
-	if *configFile != "" || *remoteHash != "" {
+	if *configFile != "" {
 		if _, err := srv.SyncRemoteListenerFromConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "wgsextractd: remote listener sync warning: %v\n", err)
 		}

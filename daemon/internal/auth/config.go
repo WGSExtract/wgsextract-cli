@@ -8,11 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const credentialFileMode os.FileMode = 0o600
+
+// syncDirectoryFn is a package-internal hook so tests can deterministically
+// simulate directory fsync failures during durable revocation and marker writes.
+var syncDirectoryFn = syncDirectory
 
 // RemoteAccessConfig mirrors RemoteAccessConfig in gui/app/web/src/server/remote-access-config.ts.
 type RemoteAccessConfig struct {
@@ -23,7 +28,8 @@ type RemoteAccessConfig struct {
 }
 
 // ReadRemoteAccessConfig reads [remote_access] and [server] settings from a config.toml file.
-// Missing files return a disabled config with nil error; invalid password hashes disable remote access.
+// Missing files return a disabled config with nil error; malformed TOML returns an error
+// (refusing to enable remote access or rewrite corrupt config); invalid password hashes disable remote access.
 func ReadRemoteAccessConfig(configFilePath string) (RemoteAccessConfig, error) {
 	if configFilePath == "" {
 		return RemoteAccessConfig{}, nil
@@ -35,68 +41,76 @@ func ReadRemoteAccessConfig(configFilePath string) (RemoteAccessConfig, error) {
 		}
 		return RemoteAccessConfig{}, err
 	}
-	return ParseRemoteAccessConfigTOML(string(raw)), nil
+	return ParseRemoteAccessConfigTOML(string(raw))
 }
 
-// ParseRemoteAccessConfigTOML parses [remote_access] and [server] keys from flat config.toml text.
-func ParseRemoteAccessConfigTOML(text string) RemoteAccessConfig {
+// ParseRemoteAccessConfigTOML parses [remote_access] and [server] keys using a TOML v1.0 parser.
+// Malformed TOML is rejected with an error rather than partially interpreted.
+func ParseRemoteAccessConfigTOML(text string) (RemoteAccessConfig, error) {
+	doc := make(map[string]any)
+	if strings.TrimSpace(text) != "" {
+		if err := toml.Unmarshal([]byte(text), &doc); err != nil {
+			return RemoteAccessConfig{}, fmt.Errorf("parse config.toml: %w", err)
+		}
+	}
+
 	var cfg RemoteAccessConfig
-	var enabled bool
-	var passwordHash string
+	if serverTable, ok := doc["server"].(map[string]any); ok {
+		if port, ok := extractPort(serverTable["remote_port"]); ok {
+			cfg.RemotePort = port
+		}
+		cfg.AllowedHosts = sanitizeAllowedHosts(extractStringList(serverTable["allowed_hosts"]))
+	}
 
-	section := ""
-	lines := strings.Split(text, "\n")
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(stripTOMLComment(rawLine))
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") && !strings.HasPrefix(line, "[[") {
-			section = strings.TrimSpace(line[1 : len(line)-1])
-			continue
-		}
-		eq := strings.IndexByte(line, '=')
-		if eq <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:eq])
-		val := strings.TrimSpace(line[eq+1:])
-		switch section {
-		case "server":
-			switch key {
-			case "remote_port":
-				if port, err := strconv.Atoi(val); err == nil && port >= 1 && port <= 65535 {
-					cfg.RemotePort = port
-				}
-			case "allowed_hosts":
-				cfg.AllowedHosts = sanitizeAllowedHosts(parseTOMLStringOrList(val))
-			}
-		case "remote_access":
-			switch key {
-			case "enabled":
-				if val == "true" {
-					enabled = true
-				} else if val == "false" {
-					enabled = false
-				}
-			case "password_hash":
-				if s, ok := parseTOMLString(val); ok {
-					passwordHash = s
-				}
-			}
+	if remoteTable, ok := doc["remote_access"].(map[string]any); ok {
+		enabled, _ := remoteTable["enabled"].(bool)
+		passwordHash, _ := remoteTable["password_hash"].(string)
+		if enabled && IsValidPasswordHash(passwordHash) {
+			cfg.Enabled = true
+			cfg.PasswordHash = passwordHash
 		}
 	}
 
-	if enabled && IsValidPasswordHash(passwordHash) {
-		cfg.Enabled = true
-		cfg.PasswordHash = passwordHash
+	return cfg, nil
+}
+
+func extractPort(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int64:
+		if v >= 1 && v <= 65535 {
+			return int(v), true
+		}
+	case int:
+		if v >= 1 && v <= 65535 {
+			return v, true
+		}
 	}
-	return cfg
+	return 0, false
+}
+
+func extractStringList(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		return v
+	default:
+		return nil
+	}
 }
 
 // WriteRemoteAccessConfig atomically updates the [remote_access] section in configFilePath
-// while preserving unrelated sections and keys. When enabled is true, the file mode is
-// enforced to 0600 on non-Windows systems.
+// while holding the shared canonical-target settings lock (matching settings-lock.ts and file_lock.py),
+// preserving symlinks, unrelated tables, and arrays-of-tables. Refuses to overwrite malformed TOML.
+// When enabled is true, the file mode is enforced to 0600 on non-Windows systems.
 func WriteRemoteAccessConfig(configFilePath string, enabled bool, passwordHash string) error {
 	if configFilePath == "" {
 		return errors.New("config file path is empty")
@@ -105,190 +119,56 @@ func WriteRemoteAccessConfig(configFilePath string, enabled bool, passwordHash s
 		return errors.New("invalid password hash for enabled remote access")
 	}
 
-	var existing string
-	var existingMode os.FileMode = 0o644
-	if info, err := os.Stat(configFilePath); err == nil {
-		existingMode = info.Mode().Perm()
-		if enabled && runtime.GOOS != "windows" && (existingMode&0o077) != 0 {
-			if cerr := os.Chmod(configFilePath, credentialFileMode); cerr != nil {
-				return cerr
+	return WithSettingsFileLock(configFilePath, func(target string) error {
+		doc := make(map[string]any)
+		var existingMode os.FileMode = 0o644
+
+		info, err := os.Stat(target)
+		if err == nil {
+			existingMode = info.Mode().Perm()
+			data, rerr := os.ReadFile(target)
+			if rerr != nil {
+				return rerr
+			}
+			if strings.TrimSpace(string(data)) != "" {
+				if uerr := toml.Unmarshal(data, &doc); uerr != nil {
+					return fmt.Errorf("refusing to update malformed config.toml: %w", uerr)
+				}
+			}
+			if enabled && runtime.GOOS != "windows" && (existingMode&0o077) != 0 {
+				if cerr := os.Chmod(target, credentialFileMode); cerr != nil {
+					return cerr
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+
+		if enabled {
+			doc["remote_access"] = map[string]any{
+				"enabled":       true,
+				"password_hash": passwordHash,
+			}
+		} else {
+			doc["remote_access"] = map[string]any{
+				"enabled": false,
 			}
 		}
-		data, rerr := os.ReadFile(configFilePath)
-		if rerr != nil {
-			return rerr
-		}
-		existing = string(data)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 
-	updated := upsertRemoteAccessTOML(existing, enabled, passwordHash)
-	mode := existingMode
-	if enabled {
-		mode = credentialFileMode
-	}
-	if mode == 0 {
-		mode = 0o600
-	}
-	return writeFileAtomically(configFilePath, []byte(updated), mode)
-}
+		encoded, err := toml.Marshal(doc)
+		if err != nil {
+			return fmt.Errorf("encode config.toml: %w", err)
+		}
 
-func upsertRemoteAccessTOML(existing string, enabled bool, passwordHash string) string {
-	var newSection strings.Builder
-	newSection.WriteString("[remote_access]\n")
-	if enabled {
-		newSection.WriteString("enabled = true\n")
-		newSection.WriteString("password_hash = ")
-		newSection.WriteString(strconv.Quote(passwordHash))
-		newSection.WriteByte('\n')
-	} else {
-		newSection.WriteString("enabled = false\n")
-	}
-
-	if strings.TrimSpace(existing) == "" {
-		return newSection.String()
-	}
-
-	lines := strings.Split(strings.ReplaceAll(existing, "\r\n", "\n"), "\n")
-	var kept []string
-	inRemote := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(stripTOMLComment(line))
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") && !strings.HasPrefix(trimmed, "[[") {
-			sec := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-			if sec == "remote_access" {
-				inRemote = true
-				continue
-			}
-			inRemote = false
+		mode := existingMode
+		if enabled {
+			mode = credentialFileMode
 		}
-		if inRemote {
-			continue
+		if mode == 0 {
+			mode = credentialFileMode
 		}
-		kept = append(kept, line)
-	}
-
-	// Trim trailing blank lines before appending the updated [remote_access] section.
-	for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
-		kept = kept[:len(kept)-1]
-	}
-
-	if len(kept) == 0 {
-		return newSection.String()
-	}
-	return strings.Join(kept, "\n") + "\n\n" + newSection.String()
-}
-
-func stripTOMLComment(line string) string {
-	inDouble := false
-	inSingle := false
-	escaped := false
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if inDouble {
-			if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inDouble = false
-			}
-			continue
-		}
-		if inSingle {
-			if c == '\'' {
-				inSingle = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			inDouble = true
-		case '\'':
-			inSingle = true
-		case '#':
-			return line[:i]
-		}
-	}
-	return line
-}
-
-func parseTOMLString(val string) (string, bool) {
-	val = strings.TrimSpace(val)
-	if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-		s, err := strconv.Unquote(val)
-		return s, err == nil
-	}
-	if len(val) >= 2 && val[0] == '\'' && val[len(val)-1] == '\'' {
-		return val[1 : len(val)-1], true
-	}
-	return "", false
-}
-
-func parseTOMLStringOrList(val string) []string {
-	val = strings.TrimSpace(val)
-	if s, ok := parseTOMLString(val); ok {
-		return []string{s}
-	}
-	if !strings.HasPrefix(val, "[") || !strings.HasSuffix(val, "]") {
-		return nil
-	}
-	inner := strings.TrimSpace(val[1 : len(val)-1])
-	if inner == "" {
-		return nil
-	}
-	var out []string
-	var cur strings.Builder
-	inDouble := false
-	inSingle := false
-	escaped := false
-	flush := func() {
-		if s, ok := parseTOMLString(cur.String()); ok {
-			out = append(out, s)
-		}
-		cur.Reset()
-	}
-	for i := 0; i < len(inner); i++ {
-		c := inner[i]
-		if escaped {
-			cur.WriteByte(c)
-			escaped = false
-			continue
-		}
-		if inDouble {
-			cur.WriteByte(c)
-			if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inDouble = false
-			}
-			continue
-		}
-		if inSingle {
-			cur.WriteByte(c)
-			if c == '\'' {
-				inSingle = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			inDouble = true
-			cur.WriteByte(c)
-		case '\'':
-			inSingle = true
-			cur.WriteByte(c)
-		case ',':
-			flush()
-		default:
-			cur.WriteByte(c)
-		}
-	}
-	flush()
-	return out
+		return writeFileAtomically(target, encoded, mode)
+	})
 }
 
 func sanitizeAllowedHosts(items []string) []string {
@@ -306,7 +186,8 @@ func sanitizeAllowedHosts(items []string) []string {
 	return cleaned
 }
 
-// writeFileAtomically writes data to a temporary file beside target with mode, fsyncs, and renames.
+// writeFileAtomically writes data to a temporary file beside target with mode, fsyncs the file,
+// renames it into place, and fsyncs the parent directory so replacements are crash-durable.
 func writeFileAtomically(target string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -339,13 +220,16 @@ func writeFileAtomically(target string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	if runtime.GOOS != "windows" {
-		_ = os.Chmod(tmp, mode)
+		if err := os.Chmod(tmp, mode); err != nil {
+			cleanup()
+			return err
+		}
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		cleanup()
 		return err
 	}
-	return nil
+	return syncDirectoryFn(dir)
 }
 
 func syncDirectory(dir string) error {

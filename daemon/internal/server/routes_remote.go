@@ -9,12 +9,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
 
 func (s *Server) isRemoteAccessSuppressed() bool {
-	return s.remoteSuppressed.Load()
+	return s.sessions.IsSuppressed()
 }
 
 func (s *Server) loadRemoteAccessState() (auth.RemoteAccessConfig, error) {
@@ -102,6 +103,10 @@ func mergeFields(dst, src map[string]any) map[string]any {
 func decodeJSONBody(r *http.Request, maxBytes int64, dst any) *auth.HTTPError {
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return &auth.HTTPError{Status: http.StatusRequestTimeout, Message: "Request body timed out.", Code: "request_timeout"}
+		}
 		return &auth.HTTPError{Status: http.StatusBadRequest, Message: "Could not read request body.", Code: "bad_request"}
 	}
 	if int64(len(data)) > maxBytes {
@@ -112,6 +117,21 @@ func decodeJSONBody(r *http.Request, maxBytes int64, dst any) *auth.HTTPError {
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
 		return &auth.HTTPError{Status: http.StatusBadRequest, Message: "Request body is not valid JSON.", Code: "invalid_json"}
+	}
+	return nil
+}
+
+func decodeJSONBodyWithDeadline(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.Duration, dst any) *auth.HTTPError {
+	rc := http.NewResponseController(w)
+	deadlineSet := timeout > 0 && rc.SetReadDeadline(time.Now().Add(timeout)) == nil
+	herr := decodeJSONBody(r, maxBytes, dst)
+	if herr != nil {
+		// Prevent net/http from trying to drain an unread/stalled body on keep-alive before flushing the error.
+		w.Header().Set("Connection", "close")
+		return herr
+	}
+	if deadlineSet {
+		_ = rc.SetReadDeadline(time.Time{})
 	}
 	return nil
 }
@@ -186,7 +206,7 @@ func (s *Server) handleRemoteLogin(w http.ResponseWriter, r *http.Request, info 
 	defer finalize(auth.LoginAborted)
 
 	var body remoteLoginRequest
-	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &body); herr != nil {
+	if herr := decodeJSONBodyWithDeadline(w, r, s.cfg.MaxBodyBytes, s.cfg.LoginBodyReadTimeout, &body); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
@@ -249,51 +269,33 @@ func (s *Server) handleRemoteLogin(w http.ResponseWriter, r *http.Request, info 
 func (s *Server) handleRemoteLogout(w http.ResponseWriter, r *http.Request, info requestAuthInfo) {
 	// Drain optional JSON body cleanly.
 	var ignored map[string]any
-	if herr := decodeJSONBody(r, s.cfg.MaxBodyBytes, &ignored); herr != nil {
+	if herr := decodeJSONBodyWithDeadline(w, r, s.cfg.MaxBodyBytes, s.cfg.LoginBodyReadTimeout, &ignored); herr != nil {
 		writeHTTPError(w, herr, false)
 		return
 	}
 
-	session := info.remoteSession
-	// Exact #2647 behavior: serveHTTP skips cookie authentication on direct desktop requests
-	// and desktop-token requests so a port-shared wgse_session cookie never authorizes or classifies
-	// desktop traffic as remote. Logout still authenticates the cookie so signing out on the
-	// desktop port revokes the session and closes its open SSE streams on the remote listener.
-	if session == nil &&
-		(info.desktopAuthenticated || !auth.HasRemoteSessionCookie(r, info.listenPort)) &&
-		auth.HasSessionCookie(r) &&
-		info.config.Enabled &&
-		info.config.PasswordHash != "" &&
-		!s.isRemoteAccessSuppressed() {
-		if authed, ok := s.sessions.AuthenticateCookieHeader(r.Header.Get("Cookie"), auth.PasswordFingerprint(info.config.PasswordHash)); ok {
-			session = &authed
+	if info.remoteSession != nil {
+		if _, err := s.sessions.RevokeSession(info.remoteSession.ID); err != nil {
+			writeHTTPError(w, err, false)
+			return
 		}
-	}
-
-	if session != nil {
-		if _, err := s.sessions.RevokeSession(session.ID); err != nil {
+	} else if auth.HasSessionCookie(r) {
+		// Resolve and revoke the presented cookie in one locked store operation after
+		// flushing/recovering the store. This covers both:
+		//   1. Direct desktop-port / desktop-token logout (#2647), where serveHTTP skipped cookie auth.
+		//   2. Remote logout where the store was unreadable during serveHTTP and recovered before logout.
+		fp := ""
+		if info.config.PasswordHash != "" {
+			fp = auth.PasswordFingerprint(info.config.PasswordHash)
+		}
+		if err := s.sessions.RevokeFromCookieHeader(auth.CookieHeaderValue(r), fp); err != nil {
 			writeHTTPError(w, err, false)
 			return
 		}
 	} else {
-		readErrAtAuth := s.sessions.ActiveStoreReadError()
 		if err := s.sessions.FlushPendingRevocations(); err != nil {
 			writeHTTPError(w, err, false)
 			return
-		}
-		if auth.HasSessionCookie(r) {
-			if readErrAtAuth != nil && info.config.PasswordHash != "" && s.sessions.ActiveStoreReadError() == nil {
-				if retried, ok := s.sessions.AuthenticateCookieHeader(r.Header.Get("Cookie"), auth.PasswordFingerprint(info.config.PasswordHash)); ok {
-					if _, err := s.sessions.RevokeSession(retried.ID); err != nil {
-						writeHTTPError(w, err, false)
-						return
-					}
-				}
-			}
-			if readErr := s.sessions.ActiveStoreReadError(); readErr != nil {
-				writeHTTPError(w, readErr, false)
-				return
-			}
 		}
 	}
 
@@ -329,7 +331,7 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 			writeHTTPError(w, err, false)
 			return
 		}
-		s.remoteSuppressed.Store(false)
+		s.sessions.SetSuppressed(false)
 		s.sessions.DestroyActiveStreams()
 		listenerStatus, _ := s.remoteListener.Sync(RemoteListenerSyncOptions{
 			Enabled:           false,
@@ -392,8 +394,7 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 			prevEnabled := previous.Enabled && previous.PasswordHash != ""
 			rollbackErr := s.writeRemoteAccessState(prevEnabled, previous.PasswordHash)
 			if rollbackErr != nil {
-				s.remoteSuppressed.Store(true)
-				s.sessions.DestroyActiveStreams()
+				s.sessions.SetSuppressed(true)
 				_, _ = s.remoteListener.Sync(RemoteListenerSyncOptions{
 					Enabled:           false,
 					ConfiguredPort:    previous.RemotePort,
@@ -425,7 +426,7 @@ func (s *Server) handleRemoteConfig(w http.ResponseWriter, r *http.Request, info
 			return
 		}
 
-		s.remoteSuppressed.Store(false)
+		s.sessions.SetSuppressed(false)
 		writeJSON(w, http.StatusOK, mergeFields(map[string]any{
 			"enabled":     true,
 			"hasPassword": true,

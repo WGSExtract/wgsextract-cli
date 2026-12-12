@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -171,5 +172,56 @@ func TestSniffRealRepoFixtures(t *testing.T) {
 	}
 	if fqInfo.Format != FormatFASTQ || !fqInfo.Compressed || fqInfo.FASTQFirstRead == "" || fqInfo.FASTQReadLength <= 0 {
 		t.Fatalf("unexpected reads.fastq.gz info: %+v", fqInfo)
+	}
+}
+
+func TestSniffGzipDecompressedBudgetEnforcedBeforeAllocation(t *testing.T) {
+	// Build a highly compressible 4 MiB single-line gzip stream with NO newline.
+	// The compressed size is tiny (~4 KiB), well under rawBudget, so only a limit
+	// on the decompressed reader stops bufio.Reader.ReadString before inflating all 4 MiB.
+	for _, tc := range []struct {
+		name   string
+		prefix byte
+	}{
+		{name: "vcf_gzip_bomb", prefix: '#'},
+		{name: "fastq_gzip_bomb", prefix: '@'},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := make([]byte, 4<<20)
+			raw[0] = tc.prefix
+			for i := 1; i < len(raw); i++ {
+				raw[i] = 'A'
+			}
+			var compressed bytes.Buffer
+			gz := gzip.NewWriter(&compressed)
+			if _, err := gz.Write(raw); err != nil {
+				t.Fatalf("gzip write: %v", err)
+			}
+			if err := gz.Close(); err != nil {
+				t.Fatalf("gzip close: %v", err)
+			}
+
+			// Track allocation / read stops at limit=4096 bytes.
+			var allocs float64
+			const limit = 4096
+			_, err := SniffReader(bytes.NewReader(compressed.Bytes()), limit)
+			if !errors.Is(err, ErrHeaderLimit) {
+				t.Fatalf("expected ErrHeaderLimit, got %v", err)
+			}
+			// Verify the decompressed bytes read are bounded near limit (not 4 MiB).
+			var mBefore, mAfter runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&mBefore)
+			_, err = SniffReader(bytes.NewReader(compressed.Bytes()), limit)
+			runtime.ReadMemStats(&mAfter)
+			if !errors.Is(err, ErrHeaderLimit) {
+				t.Fatalf("expected ErrHeaderLimit on second pass, got %v", err)
+			}
+			allocs = float64(mAfter.TotalAlloc - mBefore.TotalAlloc)
+			// Without capping the decompressed reader, ReadString allocates >= 4 MiB.
+			if allocs > 1<<20 {
+				t.Fatalf("gzip text sniffer allocated %.0f bytes (> 1 MiB) for limit=%d", allocs, limit)
+			}
+		})
 	}
 }

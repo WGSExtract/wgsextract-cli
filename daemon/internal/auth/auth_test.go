@@ -108,9 +108,9 @@ func TestRemoteAccessConfigTOMLRoundTripAndPermissions(t *testing.T) {
 		t.Fatalf("unexpected AllowedHosts: %+v", cfg.AllowedHosts)
 	}
 
-	// Ensure unrelated keys were preserved.
+	// Ensure unrelated keys were preserved (both single- and double-quoted TOML strings are valid).
 	raw, _ := os.ReadFile(cfgPath)
-	if !strings.Contains(string(raw), `mygenomes_library = "/data/library"`) {
+	if !strings.Contains(string(raw), `mygenomes_library = "/data/library"`) && !strings.Contains(string(raw), `mygenomes_library = '/data/library'`) {
 		t.Fatalf("WriteRemoteAccessConfig dropped unrelated key: %s", raw)
 	}
 
@@ -293,9 +293,9 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 
 	// 3. TrackStream cancels immediately on RevokeSession.
 	var canceled atomic.Bool
-	release, ok := reloaded.TrackStream(sess.ID, func() { canceled.Store(true) })
-	if !ok {
-		t.Fatal("TrackStream failed for active session")
+	release, suppressed, ok := reloaded.TrackStream(sess.ID, fp, func() { canceled.Store(true) })
+	if !ok || suppressed {
+		t.Fatalf("TrackStream failed for active session: suppressed=%v ok=%v", suppressed, ok)
 	}
 	defer release()
 	if _, err := reloaded.RevokeSession(sess.ID); err != nil {
@@ -360,5 +360,283 @@ func TestPersistentSessionStoreRateLimitStreamsAndFailClosed(t *testing.T) {
 	}
 	if _, _, err := corruptStore.CreateSession(fp, "Chrome/130"); err != nil {
 		t.Fatalf("CreateSession after RevokeAll recovery failed: %v", err)
+	}
+}
+
+func TestNonASCIIPasswordUTF16CodeUnitBoundaries(t *testing.T) {
+	// 4x "é" = 8 UTF-8 bytes, 4 UTF-16 code units -> too short (Node parity).
+	if err := ValidateRemotePassword(strings.Repeat("é", 4)); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("expected password_too_short for 4x 'é', got %v", err)
+	}
+	// 3x "🔐" = 12 UTF-8 bytes, 6 UTF-16 code units -> too short.
+	if err := ValidateRemotePassword(strings.Repeat("🔐", 3)); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("expected password_too_short for 3x emoji, got %v", err)
+	}
+	// 4x "🔐" = 16 UTF-8 bytes, 8 UTF-16 code units -> valid minimum.
+	emojiMin := strings.Repeat("🔐", 4)
+	if err := ValidateRemotePassword(emojiMin); err != nil {
+		t.Fatalf("expected 4x emoji (8 UTF-16 units) valid, got %v", err)
+	}
+	// 200x "é" = 400 UTF-8 bytes, 200 UTF-16 code units -> valid in Node & Go, hashes & verifies!
+	longNonASCII := strings.Repeat("é", 200)
+	if err := ValidateRemotePassword(longNonASCII); err != nil {
+		t.Fatalf("expected 200x 'é' (200 UTF-16 units) valid, got %v", err)
+	}
+	hash, err := HashRemotePassword(longNonASCII)
+	if err != nil {
+		t.Fatalf("HashRemotePassword(200x 'é'): %v", err)
+	}
+	if !VerifyRemotePassword(longNonASCII, hash) {
+		t.Fatal("VerifyRemotePassword rejected valid 200x 'é' password (>256 UTF-8 bytes, <=256 UTF-16 units)")
+	}
+	if VerifyRemotePassword(longNonASCII+"x", hash) {
+		t.Fatal("VerifyRemotePassword accepted mismatched non-ASCII password")
+	}
+	// 256x "é" (256 UTF-16 units) accepted; 257x "é" (257 UTF-16 units) rejected.
+	if err := ValidateRemotePassword(strings.Repeat("é", 256)); err != nil {
+		t.Fatalf("expected 256x 'é' valid, got %v", err)
+	}
+	if err := ValidateRemotePassword(strings.Repeat("é", 257)); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("expected 257x 'é' rejected, got %v", err)
+	}
+	// 128x "🔐" (256 UTF-16 units) accepted; 129x "🔐" (258 UTF-16 units) rejected.
+	if err := ValidateRemotePassword(strings.Repeat("🔐", 128)); err != nil {
+		t.Fatalf("expected 128x emoji valid, got %v", err)
+	}
+	if err := ValidateRemotePassword(strings.Repeat("🔐", 129)); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("expected 129x emoji rejected, got %v", err)
+	}
+}
+
+func TestRemoteAccessConfigTOMLPreservesArraysOfTablesSymlinksAndRejectsMalformed(t *testing.T) {
+	dir := t.TempDir()
+	realCfg := filepath.Join(dir, "real-config.toml")
+	linkCfg := filepath.Join(dir, "config.toml")
+
+	// Include [[plugins]] array-of-tables immediately after [remote_access].
+	initial := strings.Join([]string{
+		`mygenomes_library = "/data/library"`,
+		``,
+		`[server]`,
+		`remote_port = 48155`,
+		``,
+		`[remote_access]`,
+		`enabled = false`,
+		``,
+		`[[plugins]]`,
+		`name = "alpha"`,
+		`enabled = true`,
+		``,
+		`[[plugins]]`,
+		`name = "beta"`,
+		`enabled = false`,
+		``,
+	}, "\n")
+	if err := os.WriteFile(realCfg, []byte(initial), 0o644); err != nil {
+		t.Fatalf("write real config: %v", err)
+	}
+	if err := os.Symlink(realCfg, linkCfg); err != nil {
+		t.Fatalf("symlink config: %v", err)
+	}
+
+	crypto := FastTestPasswordCrypto()
+	hash, err := crypto.HashPassword("valid-toml-password")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+
+	// Update through symlink: target is updated, symlink stays a symlink, and [[plugins]] is preserved.
+	if err := WriteRemoteAccessConfig(linkCfg, true, hash); err != nil {
+		t.Fatalf("WriteRemoteAccessConfig via symlink: %v", err)
+	}
+	linfo, err := os.Lstat(linkCfg)
+	if err != nil {
+		t.Fatalf("lstat symlink: %v", err)
+	}
+	if linfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("WriteRemoteAccessConfig severed symlink %s", linkCfg)
+	}
+	rawAfter, err := os.ReadFile(realCfg)
+	if err != nil {
+		t.Fatalf("read real config: %v", err)
+	}
+	if !strings.Contains(string(rawAfter), "alpha") || !strings.Contains(string(rawAfter), "beta") {
+		t.Fatalf("WriteRemoteAccessConfig dropped [[plugins]] array-of-tables:\n%s", rawAfter)
+	}
+	parsed, err := ReadRemoteAccessConfig(linkCfg)
+	if err != nil {
+		t.Fatalf("ReadRemoteAccessConfig: %v", err)
+	}
+	if !parsed.Enabled || parsed.PasswordHash != hash || parsed.RemotePort != 48155 {
+		t.Fatalf("unexpected parsed config after update: %+v", parsed)
+	}
+
+	// Malformed TOML containing [remote_access] enabled=true MUST be rejected on read AND write.
+	malformedPath := filepath.Join(dir, "malformed.toml")
+	malformedContent := fmt.Sprintf("[remote_access]\nenabled = true\npassword_hash = %q\nbroken = [1, 2\n", hash)
+	if err := os.WriteFile(malformedPath, []byte(malformedContent), 0o600); err != nil {
+		t.Fatalf("write malformed: %v", err)
+	}
+	malCfg, err := ReadRemoteAccessConfig(malformedPath)
+	if err == nil || malCfg.Enabled {
+		t.Fatalf("expected error and Enabled=false for malformed TOML, got cfg=%+v err=%v", malCfg, err)
+	}
+	if err := WriteRemoteAccessConfig(malformedPath, false, ""); err == nil {
+		t.Fatal("WriteRemoteAccessConfig must refuse to overwrite malformed TOML")
+	}
+	stillMalformed, _ := os.ReadFile(malformedPath)
+	if string(stillMalformed) != malformedContent {
+		t.Fatalf("malformed TOML was modified: %q", stillMalformed)
+	}
+
+	// Verify shared settings lock contends with active lock and reclaims dead-PID lock.
+	lockTarget := filepath.Join(dir, "locked.toml")
+	lockPath := filepath.Join(dir, ".locked.toml.lock")
+	activeRec, err := newLockRecord()
+	if err != nil {
+		t.Fatalf("newLockRecord: %v", err)
+	}
+	heldLocksMu.Lock()
+	heldLocks[activeRec] = struct{}{}
+	heldLocksMu.Unlock()
+	if err := os.WriteFile(lockPath, []byte(activeRec), 0o600); err != nil {
+		t.Fatalf("write active lock: %v", err)
+	}
+	if err := WithSettingsFileLockTimeout(lockTarget, 60*time.Millisecond, func(string) error { return nil }); err == nil {
+		t.Fatal("expected lock timeout while active lock is held")
+	}
+	// Release active record from heldLocks (simulating crashed/unreleased same-process lock -> reclaimable).
+	heldLocksMu.Lock()
+	delete(heldLocks, activeRec)
+	heldLocksMu.Unlock()
+	if err := WithSettingsFileLockTimeout(lockTarget, 500*time.Millisecond, func(string) error { return nil }); err != nil {
+		t.Fatalf("expected abandoned lock to be reclaimed, got %v", err)
+	}
+}
+
+func TestSessionStoreMultiInstanceRevocationAndDurability(t *testing.T) {
+	dir := t.TempDir()
+	storeFile := filepath.Join(dir, "remote-sessions.json")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	fp := PasswordFingerprint("hash-multi")
+
+	storeA := NewSessionStore(SessionStoreOptions{StorePath: func() string { return storeFile }, Now: clock})
+	storeB := NewSessionStore(SessionStoreOptions{StorePath: func() string { return storeFile }, Now: clock})
+
+	sess1, cookie1, err := storeA.CreateSession(fp, "Chrome/130")
+	if err != nil {
+		t.Fatalf("storeA CreateSession 1: %v", err)
+	}
+	sess2, cookie2, err := storeA.CreateSession(fp, "Firefox/130")
+	if err != nil {
+		t.Fatalf("storeA CreateSession 2: %v", err)
+	}
+
+	// Store B authenticates session 1 (warms its cache).
+	hdr1 := RemoteSessionCookie + "=" + cookie1
+	hdr2 := RemoteSessionCookie + "=" + cookie2
+	if got, ok := storeB.AuthenticateCookieHeader(hdr1, fp); !ok || got.ID != sess1.ID {
+		t.Fatalf("storeB failed initial auth of sess1: ok=%v got=%+v", ok, got)
+	}
+
+	// Store A revokes session 1.
+	if _, err := storeA.RevokeSession(sess1.ID); err != nil {
+		t.Fatalf("storeA RevokeSession: %v", err)
+	}
+
+	// Store B MUST immediately reject session 1 and not list it!
+	if _, ok := storeB.AuthenticateCookieHeader(hdr1, fp); ok {
+		t.Fatal("storeB accepted session revoked by storeA")
+	}
+	for _, s := range storeB.ListSessions(fp) {
+		if s.ID == sess1.ID {
+			t.Fatalf("storeB still listed session revoked by storeA: %+v", s)
+		}
+	}
+
+	// Store B creates session 3 and updates lastSeen on session 2 -> MUST NOT resurrect session 1!
+	if _, _, err := storeB.CreateSession(fp, "Safari/18"); err != nil {
+		t.Fatalf("storeB CreateSession 3: %v", err)
+	}
+	now = now.Add(time.Minute)
+	if _, ok := storeB.AuthenticateCookieHeader(hdr2, fp); !ok {
+		t.Fatal("storeB failed auth on sess2")
+	}
+	if _, ok := storeA.AuthenticateCookieHeader(hdr1, fp); ok {
+		t.Fatal("session 1 was resurrected on disk by storeB")
+	}
+
+	// Crash-durability: directory fsync failure must prevent clearing pending revocations
+	// and must keep signOutAllNotDurable set on marker failure.
+	origSync := syncDirectoryFn
+	t.Cleanup(func() { syncDirectoryFn = origSync })
+
+	syncDirectoryFn = func(string) error { return errors.New("simulated dir fsync failure") }
+	if _, err := storeA.RevokeSession(sess2.ID); err == nil {
+		t.Fatal("expected RevokeSession to fail when dir fsync fails")
+	}
+	if !storeA.HasPendingRevocations() {
+		t.Fatal("expected HasPendingRevocations=true after dir fsync failure")
+	}
+
+	// Corrupt store + failing dir fsync during RevokeAll must leave HasSignOutAllNotDurable=true.
+	corruptFile := filepath.Join(dir, "corrupt-durable.json")
+	if err := os.WriteFile(corruptFile, []byte("not-json"), 0o600); err != nil {
+		t.Fatalf("write corrupt file: %v", err)
+	}
+	durableStore := NewSessionStore(SessionStoreOptions{StorePath: func() string { return corruptFile }, Now: clock})
+	if err := durableStore.RevokeAll(); err == nil {
+		t.Fatal("expected RevokeAll to fail when dir fsync fails")
+	}
+	if !durableStore.HasSignOutAllNotDurable() {
+		t.Fatal("expected HasSignOutAllNotDurable=true when marker dir fsync fails")
+	}
+
+	// Once dir fsync succeeds again, FlushPendingRevocations completes and clears flags.
+	syncDirectoryFn = origSync
+	if err := durableStore.FlushPendingRevocations(); err != nil {
+		t.Fatalf("FlushPendingRevocations after fsync recovery: %v", err)
+	}
+	if durableStore.HasSignOutAllNotDurable() || durableStore.HasPendingRevocations() {
+		t.Fatal("expected durable flags cleared after recovery flush")
+	}
+}
+
+func TestMultiHeaderCookieParsingAndGuardNonLoopbackTokenRejection(t *testing.T) {
+	// Multi-header Cookie parsing (P2-1): cookie in second header is seen; split duplicate is rejected.
+	const validVal = "0123456789abcdef0123456789abcdef.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)
+	req.Header.Add("Cookie", "theme=dark")
+	req.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
+	if !HasSessionCookie(req) {
+		t.Fatal("HasSessionCookie missed wgse_session in second Cookie header field")
+	}
+	id, _, ok := ParseSessionCookie(CookieHeaderValue(req))
+	if !ok || id != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("ParseSessionCookie failed on multi-header Cookie: ok=%v id=%q", ok, id)
+	}
+
+	// Two wgse_session cookies split across two Cookie header fields -> rejected as duplicate.
+	dupReq := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48121/api/next/library", nil)
+	dupReq.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
+	dupReq.Header.Add("Cookie", RemoteSessionCookie+"="+validVal)
+	if _, _, ok := ParseSessionCookie(CookieHeaderValue(dupReq)); ok {
+		t.Fatal("ParseSessionCookie must reject duplicate wgse_session across multiple Cookie headers")
+	}
+
+	// P1-1: GuardRequest rejects desktop token from non-loopback peer on wildcard primary listener.
+	token := strings.Repeat("t", 32)
+	nonLoopback := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48120/api/next/library", nil)
+	nonLoopback.Host = "192.0.2.10:48120"
+	nonLoopback.RemoteAddr = "192.0.2.55:54321"
+	nonLoopback.Header.Set(APITokenHeader, token)
+	err := GuardRequest(nonLoopback, "/api/next/library", GuardOptions{
+		APIToken:   token,
+		ListenPort: 48120,
+		Hostnames:  []string{"192.0.2.10"},
+	})
+	if err == nil || err.Status != http.StatusUnauthorized || err.Code != "unauthorized" {
+		t.Fatalf("expected 401 unauthorized for non-loopback desktop token, got %+v", err)
 	}
 }

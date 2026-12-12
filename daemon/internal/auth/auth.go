@@ -90,6 +90,20 @@ func (c PasswordCrypto) VerifyPassword(password, storedHash string) bool {
 	return VerifyRemotePassword(password, storedHash)
 }
 
+// utf16CodeUnitLen counts UTF-16 code units, matching JavaScript String.prototype.length
+// in gui/app/web/src/server/remote-access-config.ts.
+func utf16CodeUnitLen(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
 // ValidateRemotePassword enforces the same bounds as Node's remote-access-config.ts.
 func ValidateRemotePassword(password string) error {
 	if strings.ContainsRune(password, 0) {
@@ -100,7 +114,8 @@ func ValidateRemotePassword(password string) error {
 			Cause:   ErrInvalidPassword,
 		}
 	}
-	if len(password) < MinRemotePasswordLength {
+	length := utf16CodeUnitLen(password)
+	if length < MinRemotePasswordLength {
 		return &HTTPError{
 			Status:  400,
 			Message: fmt.Sprintf("Password must be at least %d characters.", MinRemotePasswordLength),
@@ -108,7 +123,7 @@ func ValidateRemotePassword(password string) error {
 			Cause:   ErrInvalidPassword,
 		}
 	}
-	if len(password) > MaxRemotePasswordLength {
+	if length > MaxRemotePasswordLength {
 		return &HTTPError{
 			Status:  400,
 			Message: fmt.Sprintf("Password must be at most %d characters.", MaxRemotePasswordLength),
@@ -192,7 +207,8 @@ func IsValidPasswordHash(storedHash string) bool {
 
 // VerifyRemotePassword verifies a password against a Node-compatible scrypt hash in constant time.
 func VerifyRemotePassword(password, storedHash string) bool {
-	if len(password) == 0 || len(password) > MaxRemotePasswordLength || strings.ContainsRune(password, 0) {
+	length := utf16CodeUnitLen(password)
+	if length == 0 || length > MaxRemotePasswordLength || strings.ContainsRune(password, 0) {
 		return false
 	}
 	parsed, ok := parseScryptHash(storedHash)

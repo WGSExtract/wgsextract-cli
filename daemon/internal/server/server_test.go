@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +25,10 @@ import (
 	"github.com/WGSExtract/wgsextract-cli/daemon/internal/auth"
 )
 
-var testDesktopToken = strings.Repeat("t", 32)
+var (
+	testDesktopToken  = strings.Repeat("t", 32)
+	testUpstreamToken = strings.Repeat("u", 32)
+)
 
 func fastTestPasswordCrypto() auth.PasswordCrypto {
 	hashFn := func(password string) (string, error) {
@@ -280,9 +284,15 @@ func TestStaticAssetsClassicAndNextConfinementCSPAndTokenInjection(t *testing.T)
 }
 
 func TestDualListenerRemoteLoginDesktopLogoutRevocationAndSSEClosure2647(t *testing.T) {
-	// Upstream mock serving /v1/library and /v1/jobs/qc1/events (SSE).
+	// Authenticated upstream mock requiring daemon-held Bearer token, serving /v1/library and /v1/jobs/qc1/events (SSE).
 	var upstreamCanceled atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized"}}`))
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/library":
 			w.Header().Set("Content-Type", "application/json")
@@ -308,6 +318,7 @@ func TestDualListenerRemoteLoginDesktopLogoutRevocationAndSSEClosure2647(t *test
 	srv, err := New(Config{
 		APIToken:         testDesktopToken,
 		UpstreamURL:      upURL,
+		UpstreamToken:    testUpstreamToken,
 		ConfigFilePath:   filepath.Join(tmpDir, "config.toml"),
 		SessionsFilePath: filepath.Join(tmpDir, "remote-sessions.json"),
 		RemoteBindHosts:  []string{"127.0.0.1"},
@@ -735,6 +746,12 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 	disconnectCanceled := make(chan struct{}, 1)
 
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized"}}`))
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/jobs/job-1/events":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -774,8 +791,9 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 
 	upURL, _ := url.Parse(upstream.URL)
 	srv, err := New(Config{
-		APIToken:    testDesktopToken,
-		UpstreamURL: upURL,
+		APIToken:      testDesktopToken,
+		UpstreamURL:   upURL,
+		UpstreamToken: testUpstreamToken,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -784,18 +802,18 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 
 	ts, _ := startDesktopTestServer(t, srv)
 
-	// 1. Verify HTTP/1.1 keep-alive connection reuse on repeated /v1/health calls.
+	// 1. Verify HTTP/1.1 keep-alive connection reuse on repeated /v1/ops calls.
 	for i := 0; i < 5; i++ {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/health", nil)
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/ops", nil)
 		req.Header.Set(auth.APITokenHeader, testDesktopToken)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("GET /v1/health #%d: %v", i, err)
+			t.Fatalf("GET /v1/ops #%d: %v", i, err)
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("unexpected /v1/health status %d", resp.StatusCode)
+			t.Fatalf("unexpected /v1/ops status %d", resp.StatusCode)
 		}
 	}
 	if conns := upstreamConns.Load(); conns != 1 {
@@ -820,7 +838,11 @@ func TestV1ProxyKeepAliveLockFreeSSEAndClientDisconnectCleanup(t *testing.T) {
 
 	doneUpdate := make(chan uint64, 1)
 	go func() {
-		doneUpdate <- srv.UpdateWorkspace(upURL, false)
+		gen, uerr := srv.UpdateWorkspace(upURL, testUpstreamToken, false)
+		if uerr != nil {
+			t.Errorf("UpdateWorkspace: %v", uerr)
+		}
+		doneUpdate <- gen
 	}()
 	select {
 	case gen := <-doneUpdate:
@@ -912,5 +934,772 @@ func TestBuildRemoteAddressesPrioritizationAndFiltering(t *testing.T) {
 		if hostSet[reject] {
 			t.Fatalf("did not expect %q in allowed hostnames: %+v", reject, disc.Hostnames)
 		}
+	}
+}
+
+func TestUpstreamProxyIdentityHeaderAllowlistOfflinePolicyAndURLValidation(t *testing.T) {
+	// P0-2: Upstream URL validation on New and UpdateWorkspace.
+	for _, bad := range []string{
+		"http://localhost:8000",
+		"http://192.0.2.10:8000",
+		"http://user:pass@127.0.0.1:8000",
+		"http://127.0.0.1:8000?k=v",
+		"http://127.0.0.1:8000#frag",
+		"http://127.0.0.1:8000/prefix",
+		"ftp://127.0.0.1:8000",
+	} {
+		u, err := url.Parse(bad)
+		if err != nil {
+			t.Fatalf("parse %q: %v", bad, err)
+		}
+		if _, err := New(Config{APIToken: testDesktopToken, UpstreamURL: u, UpstreamToken: testUpstreamToken}); err == nil {
+			t.Fatalf("New accepted invalid upstream URL %q", bad)
+		}
+	}
+	validLoopback, _ := url.Parse("http://127.0.0.1:8000")
+	if _, err := New(Config{APIToken: testDesktopToken, UpstreamURL: validLoopback}); err == nil {
+		t.Fatal("New accepted UpstreamURL without UpstreamToken")
+	}
+
+	type capturedReq struct {
+		Method  string
+		Path    string
+		Query   string
+		Headers http.Header
+		Body    string
+	}
+	var (
+		mu             sync.Mutex
+		captured       []capturedReq
+		inFlightOps    atomic.Int32
+		maxInFlightOps atomic.Int32
+		opsEntered     = make(chan struct{}, 2)
+		opsRelease     = make(chan struct{})
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"unauthorized"}}`))
+			return
+		}
+		bodyBytes, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		captured = append(captured, capturedReq{
+			Method:  r.Method,
+			Path:    r.URL.Path,
+			Query:   r.URL.RawQuery,
+			Headers: r.Header.Clone(),
+			Body:    string(bodyBytes),
+		})
+		mu.Unlock()
+
+		// Always emit forbidden response headers to verify the proxy strips them.
+		w.Header().Set("Set-Cookie", "evil=1")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+
+		if r.URL.Path == "/v1/ops/qc/slow" {
+			cur := inFlightOps.Add(1)
+			for {
+				prev := maxInFlightOps.Load()
+				if cur <= prev || maxInFlightOps.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			opsEntered <- struct{}{}
+			<-opsRelease
+			inFlightOps.Add(-1)
+		}
+		if r.URL.Path == "/v1/system" {
+			// Emit a 302 redirect to verify proxy rejects redirects as 502.
+			w.Header().Set("Location", "http://evil.example/")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	tmpDir := t.TempDir()
+	fastCrypto := fastTestPasswordCrypto()
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		UpstreamURL:      upURL,
+		UpstreamToken:    testUpstreamToken,
+		ConfigFilePath:   filepath.Join(tmpDir, "config.toml"),
+		SessionsFilePath: filepath.Join(tmpDir, "sessions.json"),
+		RemoteBindHosts:  []string{"127.0.0.1"},
+		PasswordCrypto:   &fastCrypto,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	// UpdateWorkspace must also reject non-loopback URLs and missing tokens without mutating state.
+	badHost, _ := url.Parse("http://localhost:9999")
+	if _, err := srv.UpdateWorkspace(badHost, testUpstreamToken, false); err == nil {
+		t.Fatal("UpdateWorkspace accepted localhost upstream URL")
+	}
+	if _, err := srv.UpdateWorkspace(upURL, "", false); err == nil {
+		t.Fatal("UpdateWorkspace accepted empty upstream token")
+	}
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	// Enable remote access and sign in on remote listener.
+	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
+		map[string]any{"action": "enable", "password": "proxy-boundary-pw"},
+		map[string]string{auth.APITokenHeader: testDesktopToken},
+	)
+	if enableResp.StatusCode != http.StatusOK {
+		t.Fatalf("enable failed: %d %+v", enableResp.StatusCode, enableData)
+	}
+	remoteBase := fmt.Sprintf("http://127.0.0.1:%d", int(enableData["remotePort"].(float64)))
+	loginResp, _ := doJSON(t, client, http.MethodPost, remoteBase+"/api/remote-access/login",
+		map[string]any{"password": "proxy-boundary-pw"},
+		map[string]string{"Origin": remoteBase},
+	)
+	remoteCookie := loginResp.Cookies()[0]
+	remoteCookieHdr := remoteCookie.Name + "=" + remoteCookie.Value
+
+	// 1. Remote client sends spoofed Authorization, Origin, X-WGSE-Job-Inputs/Invocation, and ?full=1.
+	resp, _ := doJSON(t, client, http.MethodGet, remoteBase+"/api/next/jobs/job1?full=1", nil, map[string]string{
+		"Cookie":                remoteCookieHdr,
+		"Authorization":         "Bearer client-spoofed",
+		"Origin":                remoteBase,
+		"X-WGSE-Job-Inputs":     "1",
+		"X-WGSE-Job-Invocation": "1",
+		"X-Custom-Spoof":        "evil",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("remote GET /api/next/jobs/job1 status = %d", resp.StatusCode)
+	}
+	if resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("proxy leaked unsafe upstream response headers: %+v", resp.Header)
+	}
+	mu.Lock()
+	last := captured[len(captured)-1]
+	mu.Unlock()
+	if last.Path != "/v1/jobs/job1" || last.Query != "" {
+		t.Fatalf("remote /api/next/jobs/job1 forwarded unexpected path/query: %s?%s", last.Path, last.Query)
+	}
+	if last.Headers.Get("Authorization") != "Bearer "+testUpstreamToken {
+		t.Fatalf("missing daemon bearer on upstream: %q", last.Headers.Get("Authorization"))
+	}
+	for _, forbidden := range []string{"X-WGSE-Job-Inputs", "X-WGSE-Job-Invocation", "Origin", "Cookie", "X-Custom-Spoof", "X-Forwarded-For", auth.APITokenHeader} {
+		if got := last.Headers.Get(forbidden); got != "" {
+			t.Fatalf("remote request leaked header %s=%q to upstream", forbidden, got)
+		}
+	}
+
+	// 2. Desktop client calling /api/next/jobs/job1?full=1 gets daemon-derived desktop headers, NOT ?full=1 or spoofed headers.
+	resp, _ = doJSON(t, client, http.MethodGet, ts.URL+"/api/next/jobs/job1?full=1", nil, map[string]string{
+		auth.APITokenHeader: testDesktopToken,
+		"Authorization":     "Bearer client-spoofed",
+		"X-Custom-Spoof":    "evil",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("desktop GET /api/next/jobs/job1 status = %d", resp.StatusCode)
+	}
+	mu.Lock()
+	last = captured[len(captured)-1]
+	mu.Unlock()
+	if last.Query != "" {
+		t.Fatalf("desktop /api/next/jobs/job1 must strip ?full=1, got query=%q", last.Query)
+	}
+	if last.Headers.Get("X-WGSE-Job-Inputs") != "1" || last.Headers.Get("X-WGSE-Job-Invocation") != "1" {
+		t.Fatalf("desktop /api/next/jobs/job1 missing derived desktop headers: %+v", last.Headers)
+	}
+	if last.Headers.Get("X-Custom-Spoof") != "" || last.Headers.Get(auth.APITokenHeader) != "" {
+		t.Fatalf("desktop request leaked client headers: %+v", last.Headers)
+	}
+
+	// 3. P1-8: Deferred /api/next/jobs/{id}/(outputs|relatedness|report|variants) MUST return 404 without hitting upstream.
+	mu.Lock()
+	beforeCount := len(captured)
+	mu.Unlock()
+	for _, deferred := range []string{
+		"/api/next/jobs/job1/outputs",
+		"/api/next/jobs/job1/relatedness",
+		"/api/next/jobs/job1/report",
+		"/api/next/jobs/job1/variants",
+	} {
+		r, _ := doJSON(t, client, http.MethodGet, ts.URL+deferred, nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 for deferred route %s, got %d", deferred, r.StatusCode)
+		}
+	}
+
+	// 4. P0-3: Unsupported/unported /v1 routes (including /v1/downloads, /v1/viewer-file, /v1/jobs/{id}/rerun) MUST return 404 before hitting upstream.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPost, "/v1/downloads", map[string]any{"url": "https://example.invalid"}},
+		{http.MethodGet, "/v1/viewer-file", nil},
+		{http.MethodGet, "/v1/openapi.json", nil},
+		{http.MethodGet, "/v1/health", nil},
+		{http.MethodPost, "/v1/jobs/job1/rerun", map[string]any{}},
+		{http.MethodGet, "/v1/browse?picker=1", nil},
+	} {
+		r, _ := doJSON(t, client, tc.method, ts.URL+tc.path, tc.body, map[string]string{auth.APITokenHeader: testDesktopToken})
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 for disallowed desktop route %s %s, got %d", tc.method, tc.path, r.StatusCode)
+		}
+	}
+	mu.Lock()
+	afterCount := len(captured)
+	mu.Unlock()
+	if afterCount != beforeCount {
+		t.Fatalf("disallowed/deferred routes reached upstream (%d unexpected calls)", afterCount-beforeCount)
+	}
+
+	// 5. P0-3: Offline enforcement on POST /v1/ops/* and POST /v1/estimate, plus lossless >53-bit integer preservation.
+	rawOpBody := `{"input":"sample.bam","network":"on","bigInt":9007199254740993}`
+	opReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/v1/ops/qc/bam", strings.NewReader(rawOpBody))
+	opReq.Header.Set(auth.APITokenHeader, testDesktopToken)
+	opReq.Header.Set("Content-Type", "application/json")
+	opReq.Header.Set("X-WGSE-Job-ID", "job-123")
+	opReq.Header.Set("X-WGSE-Job-Inputs", "1") // must NOT be forwarded from client on POST /v1/ops
+	opResp, err := client.Do(opReq)
+	if err != nil {
+		t.Fatalf("POST /v1/ops/qc/bam: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, opResp.Body)
+	opResp.Body.Close()
+	if opResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/ops/qc/bam status = %d", opResp.StatusCode)
+	}
+	mu.Lock()
+	last = captured[len(captured)-1]
+	mu.Unlock()
+	if !strings.Contains(last.Body, `"network":"off"`) || !strings.Contains(last.Body, `9007199254740993`) {
+		t.Fatalf("expected network=off and lossless bigInt in forwarded body, got: %s", last.Body)
+	}
+	if last.Headers.Get("X-WGSE-Job-ID") != "job-123" || last.Headers.Get("X-WGSE-Job-Inputs") != "" {
+		t.Fatalf("unexpected headers on POST /v1/ops/qc/bam: %+v", last.Headers)
+	}
+
+	estResp, _ := doJSON(t, client, http.MethodPost, ts.URL+"/v1/estimate?extra=bad&caller_checks=1",
+		map[string]any{"op": "qc/bam", "params": map[string]any{"network": "on"}},
+		map[string]string{auth.APITokenHeader: testDesktopToken},
+	)
+	if estResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/estimate status = %d", estResp.StatusCode)
+	}
+	mu.Lock()
+	last = captured[len(captured)-1]
+	mu.Unlock()
+	if last.Query != "check_dependencies=1&caller_checks=1" {
+		t.Fatalf("expected rewritten estimate query, got %q", last.Query)
+	}
+	if !strings.Contains(last.Body, `"network":"off"`) {
+		t.Fatalf("expected params.network=off on /v1/estimate, got: %s", last.Body)
+	}
+
+	// Upstream 302 redirect is rejected with 502 Bad Gateway.
+	redirResp, _ := doJSON(t, client, http.MethodGet, ts.URL+"/v1/system", nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if redirResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 on upstream 302 redirect, got %d", redirResp.StatusCode)
+	}
+
+	// 6. P0-3: Job admission gate serializes concurrent POST /v1/ops/* requests.
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, _ := doJSON(t, client, http.MethodPost, ts.URL+"/v1/ops/qc/slow",
+				map[string]any{"input": "a.bam"},
+				map[string]string{auth.APITokenHeader: testDesktopToken},
+			)
+			if r.StatusCode != http.StatusOK {
+				t.Errorf("gated POST status = %d", r.StatusCode)
+			}
+		}()
+	}
+	<-opsEntered
+	time.Sleep(40 * time.Millisecond)
+	if got := maxInFlightOps.Load(); got != 1 {
+		close(opsRelease)
+		wg.Wait()
+		t.Fatalf("expected admission gate max in-flight=1, got %d", got)
+	}
+	close(opsRelease)
+	wg.Wait()
+	if got := maxInFlightOps.Load(); got != 1 {
+		t.Fatalf("expected admission gate max in-flight=1 after completion, got %d", got)
+	}
+}
+
+func TestWildcardPrimaryListenerRejectsNonLoopbackDesktopToken(t *testing.T) {
+	var upstreamHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"entries":[]}`))
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	fastCrypto := fastTestPasswordCrypto()
+	hash, _ := fastCrypto.HashPassword("wildcard-secret-pw")
+	srv, err := New(Config{
+		APIToken:           testDesktopToken,
+		UpstreamURL:        upURL,
+		UpstreamToken:      testUpstreamToken,
+		WildcardHost:       true,
+		ListenPort:         48120,
+		ExtraHostnames:     []string{"192.0.2.10"},
+		RemotePasswordHash: hash,
+		PasswordCrypto:     &fastCrypto,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	// Send directly to the primary listener handler from a non-loopback peer carrying valid X-GFC-Token.
+	for _, target := range []string{"/api/next/library", "/v1/ops"} {
+		req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48120"+target, nil)
+		req.Host = "192.0.2.10:48120"
+		req.RemoteAddr = "192.0.2.55:54321"
+		req.Header.Set(auth.APITokenHeader, testDesktopToken)
+		req = auth.WithLocalPort(req, 48120)
+
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("wildcard primary listener accepted non-loopback desktop token on %s: status=%d body=%s", target, rec.Code, rec.Body.String())
+		}
+	}
+	if upstreamHits.Load() != 0 {
+		t.Fatalf("non-loopback desktop token reached upstream (%d hits)", upstreamHits.Load())
+	}
+}
+
+func TestOpenSSEStreamClosesOnSessionExpiry(t *testing.T) {
+	upstreamCanceled := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"event\":\"open\"}\n\n")
+		flusher.Flush()
+		<-r.Context().Done()
+		upstreamCanceled <- struct{}{}
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	tmpDir := t.TempDir()
+	fastCrypto := fastTestPasswordCrypto()
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		UpstreamURL:      upURL,
+		UpstreamToken:    testUpstreamToken,
+		ConfigFilePath:   filepath.Join(tmpDir, "config.toml"),
+		SessionsFilePath: filepath.Join(tmpDir, "sessions.json"),
+		RemoteBindHosts:  []string{"127.0.0.1"},
+		PasswordCrypto:   &fastCrypto,
+		SessionStoreOptions: &auth.SessionStoreOptions{
+			SessionLifetime: 150 * time.Millisecond,
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
+		map[string]any{"action": "enable", "password": "expiry-sse-pw"},
+		map[string]string{auth.APITokenHeader: testDesktopToken},
+	)
+	if enableResp.StatusCode != http.StatusOK {
+		t.Fatalf("enable failed: %d %+v", enableResp.StatusCode, enableData)
+	}
+	remoteBase := fmt.Sprintf("http://127.0.0.1:%d", int(enableData["remotePort"].(float64)))
+	loginResp, _ := doJSON(t, client, http.MethodPost, remoteBase+"/api/remote-access/login",
+		map[string]any{"password": "expiry-sse-pw"},
+		map[string]string{"Origin": remoteBase},
+	)
+	cookie := loginResp.Cookies()[0]
+
+	req, _ := http.NewRequest(http.MethodGet, remoteBase+"/api/next/jobs/exp1/events", nil)
+	req.AddCookie(cookie)
+	sseResp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("open SSE: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	br := bufio.NewReader(sseResp.Body)
+	line, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(line, `"open"`) {
+		t.Fatalf("unexpected initial SSE line: err=%v line=%q", err, line)
+	}
+
+	closedCh := make(chan struct{}, 1)
+	go func() {
+		_, _ = io.Copy(io.Discard, br)
+		closedCh <- struct{}{}
+	}()
+
+	// Without sending any new request, the open SSE stream MUST close once the 150ms session expires!
+	select {
+	case <-closedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("open SSE stream outlived its expired remote session")
+	}
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream SSE handler was not canceled when session expired")
+	}
+}
+
+func TestStreamRegistrationOverlappingSuppressionOnPrimaryListener(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"entries":[]}`))
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	fastCrypto := fastTestPasswordCrypto()
+	hash, _ := fastCrypto.HashPassword("suppress-race-pw")
+	srv, err := New(Config{
+		APIToken:           testDesktopToken,
+		UpstreamURL:        upURL,
+		UpstreamToken:      testUpstreamToken,
+		WildcardHost:       true,
+		ListenPort:         48120,
+		ExtraHostnames:     []string{"192.0.2.10"},
+		RemotePasswordHash: hash,
+		PasswordCrypto:     &fastCrypto,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	fp := auth.PasswordFingerprint(hash)
+	sess, cookieVal, err := srv.sessions.CreateSession(fp, "Chrome/130")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// Simulate rollback setting suppression while an existing stream is registered and another tries to register.
+	var existingCanceled atomic.Bool
+	rel, wasSuppressed, ok := srv.sessions.TrackStream(sess.ID, fp, func() { existingCanceled.Store(true) })
+	if !ok || wasSuppressed {
+		t.Fatalf("initial TrackStream failed: suppressed=%v ok=%v", wasSuppressed, ok)
+	}
+	defer rel()
+
+	// Rollback suppression atomically cancels existing streams AND blocks new registrations.
+	srv.sessions.SetSuppressed(true)
+	if !existingCanceled.Load() {
+		t.Fatal("SetSuppressed(true) did not cancel existing stream")
+	}
+	if _, wasSuppressed, ok := srv.sessions.TrackStream(sess.ID, fp, func() {}); ok || !wasSuppressed {
+		t.Fatalf("TrackStream after SetSuppressed(true) must report suppressed=true, ok=false; got suppressed=%v ok=%v", wasSuppressed, ok)
+	}
+
+	// Primary listener non-loopback request carrying the valid session cookie MUST receive 403 remote_access_suppressed.
+	req := httptest.NewRequest(http.MethodGet, "http://192.0.2.10:48120/api/next/library", nil)
+	req.Host = "192.0.2.10:48120"
+	req.RemoteAddr = "192.0.2.55:54321"
+	req.Header.Set("Cookie", auth.RemoteSessionCookie+"="+cookieVal)
+	req = auth.WithLocalPort(req, 48120)
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "remote_access_suppressed") {
+		t.Fatalf("expected 403 remote_access_suppressed on primary listener, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLogoutRevokesSessionAfterStoreRecoveryAndMultiHeaderCookie(t *testing.T) {
+	tmpDir := t.TempDir()
+	sessionsPath := filepath.Join(tmpDir, "sessions.json")
+	cfgPath := filepath.Join(tmpDir, "config.toml")
+	fastCrypto := fastTestPasswordCrypto()
+
+	srv, err := New(Config{
+		APIToken:         testDesktopToken,
+		ConfigFilePath:   cfgPath,
+		SessionsFilePath: sessionsPath,
+		RemoteBindHosts:  []string{"127.0.0.1"},
+		PasswordCrypto:   &fastCrypto,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, _ := startDesktopTestServer(t, srv)
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+	enableResp, enableData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/config",
+		map[string]any{"action": "enable", "password": "logout-recover-pw"},
+		map[string]string{auth.APITokenHeader: testDesktopToken},
+	)
+	if enableResp.StatusCode != http.StatusOK {
+		t.Fatalf("enable failed: %d %+v", enableResp.StatusCode, enableData)
+	}
+	remotePort := int(enableData["remotePort"].(float64))
+	remoteBase := fmt.Sprintf("http://127.0.0.1:%d", remotePort)
+
+	// Sign in to create a persisted session.
+	loginResp, _ := doJSON(t, client, http.MethodPost, remoteBase+"/api/remote-access/login",
+		map[string]any{"password": "logout-recover-pw"},
+		map[string]string{"Origin": remoteBase},
+	)
+	cookie := loginResp.Cookies()[0]
+	savedSessions, err := os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatalf("read saved sessions: %v", err)
+	}
+
+	// P1-3: Simulate remote logout where serveHTTP did NOT authenticate remoteSession (info.remoteSession == nil,
+	// e.g. because the store was unreadable during serveHTTP and recovered before handleRemoteLogout ran).
+	// Also split Cookie across multiple header fields (P2-1)!
+	cfg, err := auth.ReadRemoteAccessConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("ReadRemoteAccessConfig: %v", err)
+	}
+	logoutReq := httptest.NewRequest(http.MethodPost, remoteBase+"/api/remote-access/logout", strings.NewReader("{}"))
+	logoutReq.Host = fmt.Sprintf("127.0.0.1:%d", remotePort)
+	logoutReq.Header.Set("Content-Type", "application/json")
+	logoutReq.Header.Add("Cookie", "other=value")
+	logoutReq.Header.Add("Cookie", cookie.Name+"="+cookie.Value)
+	logoutReq = auth.WithLocalPort(auth.WithRemoteListener(logoutReq), remotePort)
+
+	rec := httptest.NewRecorder()
+	srv.handleRemoteLogout(rec, logoutReq, requestAuthInfo{
+		desktopAuthenticated: false,
+		remoteSession:        nil, // simulates store unreadable during serveHTTP, now recovered on disk!
+		config:               cfg,
+		listenPort:           remotePort,
+		isRemoteListener:     true,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on recovered logout, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Persisted session MUST be revoked on disk!
+	if _, ok := srv.sessions.AuthenticateCookieHeader(cookie.Name+"="+cookie.Value, auth.PasswordFingerprint(cfg.PasswordHash)); ok {
+		t.Fatal("logout returned 200 without revoking recovered session on disk")
+	}
+
+	// Restore session, corrupt the store, and verify logout fails closed (500) rather than reporting 200!
+	if err := os.WriteFile(sessionsPath, []byte("corrupt-json"), 0o600); err != nil {
+		t.Fatalf("corrupt sessions file: %v", err)
+	}
+	recCorrupt := httptest.NewRecorder()
+	logoutReq2 := httptest.NewRequest(http.MethodPost, remoteBase+"/api/remote-access/logout", strings.NewReader("{}"))
+	logoutReq2.Host = fmt.Sprintf("127.0.0.1:%d", remotePort)
+	logoutReq2.Header.Set("Content-Type", "application/json")
+	logoutReq2.Header.Add("Cookie", "other=value")
+	logoutReq2.Header.Add("Cookie", cookie.Name+"="+cookie.Value)
+	logoutReq2 = auth.WithLocalPort(auth.WithRemoteListener(logoutReq2), remotePort)
+	srv.Handler().ServeHTTP(recCorrupt, logoutReq2)
+	if recCorrupt.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on logout with unreadable store, got %d %s", recCorrupt.Code, recCorrupt.Body.String())
+	}
+
+	// Restore valid sessions file and verify multi-header Cookie authenticates on remote /status!
+	if err := os.WriteFile(sessionsPath, savedSessions, 0o600); err != nil {
+		t.Fatalf("restore sessions file: %v", err)
+	}
+	statusReq := httptest.NewRequest(http.MethodGet, remoteBase+"/api/remote-access/status", nil)
+	statusReq.Host = fmt.Sprintf("127.0.0.1:%d", remotePort)
+	statusReq.Header.Add("Cookie", "other=value")
+	statusReq.Header.Add("Cookie", cookie.Name+"="+cookie.Value)
+	statusReq = auth.WithLocalPort(auth.WithRemoteListener(statusReq), remotePort)
+	recStatus := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStatus, statusReq)
+	if recStatus.Code != http.StatusOK || !strings.Contains(recStatus.Body.String(), `"authenticated":true`) {
+		t.Fatalf("multi-header Cookie failed to authenticate on /status: %d %s", recStatus.Code, recStatus.Body.String())
+	}
+}
+
+func TestLoginSlowBodyReleasesLimiterAndUpstreamHeaderTimeout(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/ops":
+			// Stall before writing response headers longer than UpstreamResponseHeaderTimeout.
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/v1/jobs/slow-sse/events":
+			// Write headers immediately, then wait 2x ResponseHeaderTimeout before emitting data.
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			flusher := w.(http.Flusher)
+			flusher.Flush()
+			select {
+			case <-time.After(220 * time.Millisecond):
+				_, _ = fmt.Fprint(w, "data: {\"event\":\"delayed\"}\n\n")
+				flusher.Flush()
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	fastCrypto := fastTestPasswordCrypto()
+	hash, _ := fastCrypto.HashPassword("slow-body-test-pw")
+	srv, err := New(Config{
+		APIToken:                      testDesktopToken,
+		UpstreamURL:                   upURL,
+		UpstreamToken:                 testUpstreamToken,
+		RemotePasswordHash:            hash,
+		PasswordCrypto:                &fastCrypto,
+		LoginBodyReadTimeout:          100 * time.Millisecond,
+		UpstreamResponseHeaderTimeout: 90 * time.Millisecond,
+		SessionStoreOptions: &auth.SessionStoreOptions{
+			MaxAttempts:       1, // only 1 concurrent/in-flight slot!
+			MaxGlobalAttempts: 5,
+			Window:            5 * time.Minute,
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer srv.Close()
+
+	ts, port := startDesktopTestServer(t, srv)
+
+	// 1. Slow-body client sends headers with Content-Length: 100 and stalls sending the body.
+	// With MaxAttempts=1 and LoginBodyReadTimeout=100ms, the server MUST time out (408) and release the slot!
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	rawReq := fmt.Sprintf(
+		"POST /api/remote-access/login HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nOrigin: http://127.0.0.1:%d\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"password\":",
+		port, port,
+	)
+	if _, err := conn.Write([]byte(rawReq)); err != nil {
+		t.Fatalf("write slow headers: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	respBuf := make([]byte, 512)
+	n, err := conn.Read(respBuf)
+	if err != nil {
+		t.Fatalf("expected 408 timeout response on stalled login body, read err=%v", err)
+	}
+	if !strings.Contains(string(respBuf[:n]), "408 Request Timeout") {
+		t.Fatalf("expected 408 Request Timeout, got: %q", string(respBuf[:n]))
+	}
+	_ = conn.Close()
+
+	// The rate-limit slot MUST have been released cleanly so a legitimate login immediately succeeds!
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	loginResp, loginData := doJSON(t, client, http.MethodPost, ts.URL+"/api/remote-access/login",
+		map[string]any{"password": "slow-body-test-pw"},
+		map[string]string{"Origin": ts.URL},
+	)
+	if loginResp.StatusCode != http.StatusOK || loginData["authenticated"] != true {
+		t.Fatalf("expected login to succeed after stalled body released reservation, got %d %+v", loginResp.StatusCode, loginData)
+	}
+
+	// 2. Finite UpstreamResponseHeaderTimeout aborts hung upstream headers with 502.
+	hungResp, _ := doJSON(t, client, http.MethodGet, ts.URL+"/v1/ops", nil, map[string]string{auth.APITokenHeader: testDesktopToken})
+	if hungResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 when upstream headers stall past ResponseHeaderTimeout, got %d", hungResp.StatusCode)
+	}
+
+	// 3. Finite ResponseHeaderTimeout does NOT cut off an SSE stream after headers arrive!
+	sseReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/jobs/slow-sse/events", nil)
+	sseReq.Header.Set(auth.APITokenHeader, testDesktopToken)
+	sseResp, err := client.Do(sseReq)
+	if err != nil {
+		t.Fatalf("GET slow-sse: %v", err)
+	}
+	sseBody, _ := io.ReadAll(sseResp.Body)
+	sseResp.Body.Close()
+	if sseResp.StatusCode != http.StatusOK || !strings.Contains(string(sseBody), `"delayed"`) {
+		t.Fatalf("SSE stream was cut off by ResponseHeaderTimeout: status=%d body=%q", sseResp.StatusCode, sseBody)
+	}
+}
+
+func TestServerCloseCancelsDesktopStreamRetainedAcrossWorkspaceSwitch(t *testing.T) {
+	sseStarted := make(chan struct{}, 1)
+	upstreamCanceled := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testUpstreamToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"event\":\"gen1\"}\n\n")
+		flusher.Flush()
+		sseStarted <- struct{}{}
+		<-r.Context().Done()
+		upstreamCanceled <- struct{}{}
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	srv, err := New(Config{
+		APIToken:      testDesktopToken,
+		UpstreamURL:   upURL,
+		UpstreamToken: testUpstreamToken,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ts, _ := startDesktopTestServer(t, srv)
+
+	// Open desktop SSE stream on workspace generation 1.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/jobs/retained1/events", nil)
+	req.Header.Set(auth.APITokenHeader, testDesktopToken)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("open desktop SSE: %v", err)
+	}
+	defer resp.Body.Close()
+	<-sseStarted
+
+	// Switch workspace with cancelExistingStreams=false (retaining gen 1 stream).
+	if gen, err := srv.UpdateWorkspace(upURL, testUpstreamToken, false); err != nil || gen != 2 {
+		t.Fatalf("UpdateWorkspace failed: gen=%d err=%v", gen, err)
+	}
+
+	// Closing Server MUST cancel the retained gen 1 desktop SSE stream immediately!
+	_ = srv.Close()
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Server.Close did not cancel retained desktop SSE stream from earlier workspace")
 	}
 }

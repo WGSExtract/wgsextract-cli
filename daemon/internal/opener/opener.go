@@ -77,9 +77,32 @@ func ValidatePath(filePath string) error {
 	return nil
 }
 
+// ValidatePathForOS enforces ValidatePath plus OS-specific safety rules.
+// On Windows, UNC network shares (\\server\share, //server/share) and Win32 device
+// namespaces (\\?\..., \\.\...) are rejected before any os.Stat or launcher call so
+// opening/revealing a path cannot trigger unintended SMB network access.
+func ValidatePathForOS(filePath, goos string) error {
+	if err := ValidatePath(filePath); err != nil {
+		return err
+	}
+	if goos == "windows" {
+		if isWindowsUNCOrDevicePath(filePath) {
+			return fmt.Errorf("%w: Windows UNC and device paths are not allowed", ErrInvalidPath)
+		}
+	}
+	return nil
+}
+
+func isWindowsUNCOrDevicePath(p string) bool {
+	if len(p) < 2 {
+		return false
+	}
+	return (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/')
+}
+
 // OpenFileCommand constructs the platform command to open a file or folder with the default app.
 func OpenFileCommand(filePath, goos string) (Command, error) {
-	if err := ValidatePath(filePath); err != nil {
+	if err := ValidatePathForOS(filePath, goos); err != nil {
 		return Command{}, err
 	}
 	return Command{
@@ -91,7 +114,7 @@ func OpenFileCommand(filePath, goos string) (Command, error) {
 
 // RevealCommand constructs the platform command to reveal a file in the system file manager.
 func RevealCommand(filePath, goos string) (Command, error) {
-	if err := ValidatePath(filePath); err != nil {
+	if err := ValidatePathForOS(filePath, goos); err != nil {
 		return Command{}, err
 	}
 	switch goos {
@@ -218,9 +241,10 @@ func Launch(ctx context.Context, c Command, opts Options) error {
 	}
 }
 
-// OpenPath validates that filePath is safe and exists on disk, then launches the platform opener or file manager.
+// OpenPath validates that filePath is safe (including Windows UNC/device rejection before stat)
+// and exists on disk, then launches the platform opener or file manager.
 func OpenPath(ctx context.Context, filePath string, reveal bool, opts Options) error {
-	if err := ValidatePath(filePath); err != nil {
+	if err := ValidatePathForOS(filePath, runtime.GOOS); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filePath); err != nil {
@@ -267,19 +291,33 @@ func NewResultPaths() *ResultPaths {
 	}
 }
 
-// Remember resolves each path against baseDir and adds it to the authorized set.
+func resolveAbsolutePath(baseDir, filePath string) (string, error) {
+	if err := ValidatePathForOS(filePath, runtime.GOOS); err != nil {
+		return "", err
+	}
+	target := filePath
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(baseDir, target)
+	}
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if err := ValidatePathForOS(abs, runtime.GOOS); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+// Remember resolves each path once to an absolute path against baseDir and adds it to the authorized set.
 func (r *ResultPaths) Remember(baseDir string, paths ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range paths {
-		if ValidatePath(p) != nil {
+		abs, err := resolveAbsolutePath(baseDir, p)
+		if err != nil {
 			continue
 		}
-		abs := p
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(baseDir, abs)
-		}
-		abs = filepath.Clean(abs)
 		if _, exists := r.set[abs]; exists {
 			// Move to newest position.
 			for i, existing := range r.order {
@@ -302,28 +340,30 @@ func (r *ResultPaths) Remember(baseDir string, paths ...string) {
 
 // Has reports whether absPath is currently authorized.
 func (r *ResultPaths) Has(absPath string) bool {
+	abs, err := filepath.Abs(absPath)
+	if err != nil {
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.set[filepath.Clean(absPath)]
+	_, ok := r.set[abs]
 	return ok
 }
 
-// OpenAuthorized resolves filePath relative to baseDir, checks membership in r, verifies existence,
-// and launches the detached system opener or file manager.
+// OpenAuthorized resolves filePath once to an absolute path relative to baseDir, checks membership
+// in r, verifies existence, and launches the detached system opener or file manager.
 func (r *ResultPaths) OpenAuthorized(ctx context.Context, filePath string, reveal bool, baseDir string, opts Options) error {
-	if err := ValidatePath(filePath); err != nil {
+	abs, err := resolveAbsolutePath(baseDir, filePath)
+	if err != nil {
 		return err
 	}
-	abs := filePath
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(baseDir, abs)
-	}
-	abs = filepath.Clean(abs)
 	if !r.Has(abs) {
 		return ErrPathNotAuthorized
 	}
-	if opts.Dir == "" {
-		opts.Dir = baseDir
+	if opts.Dir == "" && baseDir != "" {
+		if absDir, err := filepath.Abs(baseDir); err == nil {
+			opts.Dir = absDir
+		}
 	}
 	return OpenPath(ctx, abs, reveal, opts)
 }

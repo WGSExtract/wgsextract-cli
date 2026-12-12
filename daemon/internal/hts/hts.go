@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/WGSExtract/wgsextract-cli/daemon/internal/dataless"
 )
 
 // Format identifies a sniffed HTS/bioinformatics file format.
@@ -53,14 +55,25 @@ type HeaderInfo struct {
 	FASTQReadLength int              `json:"fastqReadLength,omitempty"`
 }
 
-// SniffFile opens path and sniffs its HTS format and header facts.
+// SniffFile opens path and sniffs its HTS format and header facts inside
+// dataless.WithoutMaterialization so inspecting a cloud placeholder on macOS
+// cannot trigger an unintended download.
 func SniffFile(path string) (*HeaderInfo, error) {
-	f, err := os.Open(path)
+	var info *HeaderInfo
+	err := dataless.WithoutMaterialization(func() error {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		var sniffErr error
+		info, sniffErr = SniffReader(f, DefaultHeaderLimit)
+		return sniffErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	return SniffReader(f, DefaultHeaderLimit)
+	return info, nil
 }
 
 // SniffReader inspects a seekable stream and extracts header facts for BAM, CRAM, VCF, or FASTQ.
@@ -127,7 +140,9 @@ func sniffGzip(rs io.ReadSeeker, limit int64) (*HeaderInfo, error) {
 	defer gz.Close()
 
 	bgzf := isBGZFExtra(gz.Header.Extra)
-	br := bufio.NewReader(gz)
+	// Cap the decompressed stream before buffering so a gzipped text line
+	// without newlines cannot allocate beyond the header byte budget.
+	br := bufio.NewReader(io.LimitReader(gz, limit+1))
 	peek, err := br.Peek(4)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -493,7 +508,10 @@ func verifyCRAMCRC(rs io.ReadSeeker, start int64) error {
 }
 
 func sniffText(r io.Reader, limit int64, compressed, bgzf bool) (*HeaderInfo, error) {
-	br := bufio.NewReader(r)
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReader(r)
+	}
 	firstByte, err := br.Peek(1)
 	if err != nil {
 		return nil, ErrUnrecognizedFormat
