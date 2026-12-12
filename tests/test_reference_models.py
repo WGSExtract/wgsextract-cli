@@ -242,7 +242,9 @@ def test_issue_701_genomes_install_from_a_pinned_github_copy_first():
     for genome in get_available_genomes():
         first.setdefault(genome["final"], genome)
     from_host = sorted(f for f, g in first.items() if g["source"] != "GitHub")
+    # chm13v2.0_maskedY.fa.gz is pending GitHub mirror via mirror_reference_genomes.yml.
     assert from_host == [
+        "chm13v2.0_maskedY.fa.gz",
         "hg01243_v3.fna.gz",
         "hg19_yseq.fa.gz",
         "hg38_CP086569.fasta.gz",
@@ -250,3 +252,73 @@ def test_issue_701_genomes_install_from_a_pinned_github_copy_first():
     for genome in first.values():
         if genome["source"] == "GitHub":
             assert re.fullmatch(r"[0-9a-f]{64}", genome["sha256"]), genome["final"]
+
+
+def test_t2tv20_masked_y_is_first_recommended_and_unmasked_is_advanced():
+    """T2Tv20 (masked Y PAR) leads the catalog as recommended; unmasked T2Tv20u
+    sits in the advanced section alongside the other T2T/HG002 minor models."""
+    from wgsextract_cli.core.ref_library.catalog import (
+        get_available_genomes,
+        is_y_par_masked,
+    )
+
+    genomes = get_available_genomes()
+    first = genomes[0]
+    assert first["code"] == "T2Tv20"
+    assert first["final"] == "chm13v2.0_maskedY.fa.gz"
+    assert "(Rec)" in first["label"]
+    assert first["y_par_masked"] is True
+
+    last_basic = next(i for i, g in enumerate(genomes) if g["code"] == "THGySeqp")
+    unmasked_indices = [i for i, g in enumerate(genomes) if g["code"] == "T2Tv20u"]
+    assert unmasked_indices and all(i > last_basic for i in unmasked_indices)
+    for i in unmasked_indices:
+        assert genomes[i]["final"] == "chm13v2.0.fa.gz"
+        assert "(Rec)" not in genomes[i]["label"]
+        assert genomes[i]["y_par_masked"] is False
+
+    assert is_y_par_masked("T2Tv20") is True
+    assert is_y_par_masked("chm13v2.0_maskedY.fa.gz") is True
+    assert is_y_par_masked("T2Tv20u") is False
+    assert is_y_par_masked("chm13v2.0.fa.gz") is False
+    assert is_y_par_masked("hs38") is True
+    assert is_y_par_masked("hg38") is False
+    assert is_y_par_masked("hs37d5") is True
+    assert is_y_par_masked("hg19") is False
+    assert is_y_par_masked("T2Tv11") is None
+    assert is_y_par_masked("Dog_UU_GSD") is None
+
+
+def test_catalog_y_par_masked_matches_reference_ncounts():
+    """Every catalog genome's Y PAR Masked flag agrees with its measured chrY N
+    bases in reference_ncounts.tsv."""
+    from wgsextract_cli.core.ref_library.catalog import get_available_genomes
+    from wgsextract_cli.core.ref_library.ncount_table import packaged_table
+
+    ncounts_by_file = {entry.reference: entry for entry in packaged_table()}
+    no_y_codes = {"T2Tv11", "T2Tv10", "T2Tv09", "Dog_UU_GSD", "Cat_Fca126"}
+    masked_y_ns = {57227415: 33591060, 59373566: 36389037, 62460029: 2795540}
+    unmasked_y_ns = {57227415: 30812372, 59373566: 33720000, 62460029: 0}
+
+    seen: set[str] = set()
+    for genome in get_available_genomes():
+        final = genome["final"]
+        if final in seen:
+            continue
+        seen.add(final)
+        assert final in ncounts_by_file, f"{final} missing from reference_ncounts.tsv"
+        entry = ncounts_by_file[final]
+        if genome["code"] in no_y_codes:
+            assert genome["y_par_masked"] is None, final
+            continue
+        assert isinstance(genome["y_par_masked"], bool), final
+        y_row = entry.sequences.get("chrY") or entry.sequences.get("Y")
+        if y_row is None:
+            # 0 Ns on Y (gapless T2T/HG002/PR1 Y) -> unmasked
+            assert genome["y_par_masked"] is False, final
+        else:
+            length, n_bases = y_row
+            if genome["y_par_masked"]:
+                assert n_bases == masked_y_ns[length], (final, length, n_bases)
+            else:
+                assert n_bases == unmasked_y_ns[length], (final, length, n_bases)

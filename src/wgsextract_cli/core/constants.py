@@ -133,7 +133,7 @@ REFERENCE_MODELS = {
         "MT",
         "GCF_018350175.1_F.catus_Fca126_mat1.0_genomic.fna.gz",
     ],
-    "ed9f80c8e04c461cba35dd1b85a2e2e8": ["T2Tv20", "rCRS", "chm13v2.0.fa.gz"],
+    "ed9f80c8e04c461cba35dd1b85a2e2e8": ["T2Tv20", "rCRS", "chm13v2.0_maskedY.fa.gz"],
     # Reference catalog genomes (seed_genomes.csv); compute a new one's with
     # scripts/reference_signatures.py.
     "2777429fbb9f8cbcde449ac60b1b8613": ["hs38d1a", "rCRS", "hs38d1a.fna.gz"],
@@ -202,6 +202,7 @@ MODEL_TAGS_BY_CODE: dict[str, str] = {
     "hs38d1s": "1K38pg",
     "hs38d1t": "1K38pg",
     "T2Tv20": "T2T CHM13",
+    "T2Tv20u": "T2T CHM13",
     "T2Tv20a": "T2T CHM13",
     "T2Tv11": "T2T CHM13",
     "T2Tv10": "T2T CHM13",
@@ -304,7 +305,8 @@ REF_GENOME_FILENAMES = {
     "HPPv1": "CHM13v1Y.fa.gz",
     "THG1243v3": "hg01243_v3.fna.gz",
     "THGySeqp": "hg38_CP086569.fasta.gz",
-    "T2Tv20": "chm13v2.0.fa.gz",
+    "T2Tv20": "chm13v2.0_maskedY.fa.gz",
+    "T2Tv20u": "chm13v2.0.fa.gz",
     "T2Tv20a": "GCA_009914755.4.fna.gz",
     "T2Tv11": "chm13.draft_v1.1.fasta.gz",
     "T2Tv10": "chm13.draft_v1.0.fasta.gz",

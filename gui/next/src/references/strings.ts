@@ -203,9 +203,18 @@ export const referenceText = {
   get noCatalogContext() {
     return message("next.references.noCatalogContext");
   },
+  get yParMasked() {
+    return message("next.references.yParMasked");
+  },
+  get yParUnmasked() {
+    return message("next.references.yParUnmasked");
+  },
   referenceNames: {
     get T2Tv20() {
       return message("next.references.referenceNames.T2Tv20");
+    },
+    get T2Tv20u() {
+      return message("next.references.referenceNames.T2Tv20u");
     },
     get "GRCh37-"() {
       return message("next.references.referenceNames.GRCh37-");
@@ -220,6 +229,9 @@ export const referenceText = {
   referenceUses: {
     get T2Tv20() {
       return message("next.references.referenceUses.T2Tv20");
+    },
+    get T2Tv20u() {
+      return message("next.references.referenceUses.T2Tv20u");
     },
     get hs38() {
       return message("next.references.referenceUses.hs38");

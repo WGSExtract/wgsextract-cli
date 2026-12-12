@@ -22,7 +22,7 @@ def test_864_reference_listing_distinguishes_assembly_terms_from_mirror(tmp_path
     for row in genomes:
         assert row["terms"]["license"], row["code"]
         assert row["terms"]["license_url"].startswith("https://"), row["code"]
-    t2t = next(row for row in genomes if row["code"] == "T2Tv20")
+    t2t = next(row for row in genomes if row["code"] == "T2Tv20u")
     assert "/releases/download/" in t2t["url"]
     assert "marbl/CHM13" in t2t["terms"]["source_url"]
     assert t2t["terms"]["license"] == "CC0-1.0"
@@ -32,10 +32,12 @@ def test_864_reference_listing_distinguishes_assembly_terms_from_mirror(tmp_path
         next(
             row["terms"]["license"]
             for row in fresh.details["genomes"]
-            if row["code"] == "T2Tv20"
+            if row["code"] == "T2Tv20u"
         )
         == "CC0-1.0"
     )
+    t2t_masked = next(row for row in genomes if row["code"] == "T2Tv20")
+    assert t2t_masked["terms"]["license"] == "CC0-1.0"
     hla = next(row for row in genomes if row["code"] == "hs38DH")
     assert hla["terms"]["license"] == "unspecified"
     assert "HLA" in hla["terms"]["reason"]

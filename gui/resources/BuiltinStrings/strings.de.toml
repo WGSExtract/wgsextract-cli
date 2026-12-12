@@ -4058,8 +4058,10 @@
 "next.references.referenceNames.GRCh37-" = "GRCh37 Primärbaugruppe"  # i18n-source-hash:348dd2f4
 "next.references.referenceNames.GRCh38-" = "GRCh38 Primärbaugruppe"  # i18n-source-hash:7b95b6da
 "next.references.referenceNames.T2Tv20" = "T2T-CHM13 v2.0"  # i18n-ignore
+"next.references.referenceNames.T2Tv20u" = "T2T-CHM13 v2.0 (unmaskiertes Y)"  # i18n-source-hash:65242641
 "next.references.referenceNames.hs37-" = "human_g1k_v37"  # i18n-ignore
 "next.references.referenceUses.T2Tv20" = "Vollständige Referenz einschließlich Y, die für die Langleserausrichtung verwendet wird."  # i18n-source-hash:e4a8c3c3
+"next.references.referenceUses.T2Tv20u" = "Vollständige Referenz einschließlich Y ohne Y-PAR-Maskierung."  # i18n-source-hash:5e08a573
 "next.references.referenceUses.hg19" = "UCSC GRCh37 mit Yoruba Mitochondrien; verwendet von frühen Dante-Dateien."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 mit rCRS Mitochondrien; verwendet von YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, einschließlich Dateien von YSEQ."  # i18n-source-hash:a93e8f6c
@@ -4137,6 +4139,8 @@
 "next.references.viewerDataIntro" = "Lokale Genbereiche ermöglichen es Ihnen, zu einem Gen zu springen, und Zytobanden markieren Regionen auf dem Chromosom."  # i18n-source-hash:20044799
 "next.references.viewerDataPrivacy" = "Die Daten für die ACMG-Annotation sind separat. Abfragen bei gnomAD und SpliceAI erfordern für jeden Lauf eine eigene Zustimmung, da sie Variantenpositionen an Google Cloud Storage und Ensembl senden."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Ansicht"  # i18n-source-hash:dbad9f12
+"next.references.yParMasked" = "Y-PAR maskiert"  # i18n-source-hash:41b36fe6
+"next.references.yParUnmasked" = "Y-PAR unmaskiert"  # i18n-source-hash:772c0d9a
 "next.references.ybrowse" = "YBrowse-Snapshot"  # i18n-source-hash:926e16aa
 "next.references.ybrowseScope" = "Installieren lädt GRCh38. Entfernen löscht alle lokalen Snapshots, auch nach GRCh37 übertragene."  # i18n-source-hash:cc386a7b
 "next.relatedness.ancestry" = "Geschätzte Abstammung"  # i18n-source-hash:87a8327f

@@ -4058,8 +4058,10 @@
 "next.references.referenceNames.GRCh37-" = "GRCh37 assemblage primaire"  # i18n-source-hash:348dd2f4
 "next.references.referenceNames.GRCh38-" = "GRCh38 assemblage primaire"  # i18n-source-hash:7b95b6da
 "next.references.referenceNames.T2Tv20" = "T2T-CHM13 v2.0"  # i18n-ignore
+"next.references.referenceNames.T2Tv20u" = "T2T-CHM13 v2.0 (Y non masqué)"  # i18n-source-hash:65242641
 "next.references.referenceNames.hs37-" = "_g1k_v37"  # i18n-source-hash:72466a60
 "next.references.referenceUses.T2Tv20" = "Référence complète y compris Y, utilisée pour l'alignement à lecture longue."  # i18n-source-hash:e4a8c3c3
+"next.references.referenceUses.T2Tv20u" = "Référence complète y compris Y sans masquage PAR du chromosome Y."  # i18n-source-hash:5e08a573
 "next.references.referenceUses.hg19" = "UCSC GRCh37 avec les mitochondries Yoruba; utilisé par les fichiers Dante précoce."  # i18n-source-hash:e44c561e
 "next.references.referenceUses.hg37" = "GRCh37 avec les mitochondries rCRS; utilisé par YSEQ."  # i18n-source-hash:b429ad4c
 "next.references.referenceUses.hg38" = "UCSC GRCh38, y compris les fichiers de YSEQ."  # i18n-source-hash:a93e8f6c
@@ -4137,6 +4139,8 @@
 "next.references.viewerDataIntro" = "Les plages de gènes locaux vous permettent de sauter vers un gène, et les cytobandes étiquettent les régions sur le chromosome. Les chemins ci-dessous sont relatifs à votre bibliothèque de référence configurée."  # i18n-source-hash:20044799
 "next.references.viewerDataPrivacy" = "Les données d’annotation ACMG sont distinctes. Les requêtes gnomAD et SpliceAI nécessitent un consentement séparé pour chaque exécution, car elles envoient des positions de variants à Google Cloud Storage et à Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.viewerTag" = "Visualiseur"  # i18n-source-hash:dbad9f12
+"next.references.yParMasked" = "PAR Y masqué"  # i18n-source-hash:41b36fe6
+"next.references.yParUnmasked" = "PAR Y non masqué"  # i18n-source-hash:772c0d9a
 "next.references.ybrowse" = "Instantané YBrowse"  # i18n-source-hash:926e16aa
 "next.references.ybrowseScope" = "L’installation télécharge GRCh38. La suppression efface tous les instantanés locaux, y compris ceux convertis en GRCh37."  # i18n-source-hash:cc386a7b
 "next.relatedness.ancestry" = "Ascendance estimée"  # i18n-source-hash:87a8327f

@@ -215,7 +215,7 @@ The genomes are public data. Recompressing a file doesn't change its terms.
 
 | Original host | Genomes | Terms |
 | --- | --- | --- |
-| T2T Consortium (AWS) | T2T-CHM13 v2.0 and drafts v0.9 to v1.1, HG002 XY v2.0 and v2.7 | Public domain (CC0); citation of the T2T Consortium is requested ([CHM13](https://github.com/marbl/CHM13#data-reuse-and-license), [HG002](https://github.com/marbl/HG002#data-reuse-and-license)) |
+| T2T Consortium (AWS) | T2T-CHM13 v2.0 (masked Y PAR `T2Tv20` and unmasked `T2Tv20u`) and drafts v0.9 to v1.1, HG002 XY v2.0 and v2.7 | Public domain (CC0); citation of the T2T Consortium is requested ([CHM13](https://github.com/marbl/CHM13#data-reuse-and-license), [HG002](https://github.com/marbl/HG002#data-reuse-and-license)) |
 | Human Pangenome Reference Consortium (AWS) | CHM13v11Y (HPP freeze 1) | Public domain, under the HPRC's [data-use protocol](https://humanpangenome.org/data-use/) |
 | NCBI and 1000 Genomes | GRCh38 analysis sets, hs37d5, human_g1k_v37, T2T-CHM13 (GCA_009914755.4), dog and cat RefSeq | "NCBI places no restrictions on the use or distribution of the GenBank data" ([policy](https://www.ncbi.nlm.nih.gov/genbank/)); submitters may hold rights |
 | UCSC | hg19, hg38 | hg19: "freely available for public use" ([README](https://hgdownload.soe.ucsc.edu/goldenPath/hg19/bigZips/README.txt)); hg38 follows NCBI's terms ([README](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/README.txt)) |
