@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.chromosomes import strip_chr_prefix
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_output import uppercase_vcf
@@ -79,20 +80,22 @@ def is_sex_contig(contig: str) -> bool:
 def canonical_sites(path: str, work: Path) -> str:
     """Somalier itself compares site alleles case-sensitively for alignments."""
     output = str(work / "custom-sites.vcf.gz")
-    run_pipeline(
-        uppercase_vcf(["bcftools", "view", "--no-version"], output, source=path),
-        description="Normalize custom Somalier sites",
-        stderr_dir=work,
-    )
+    with reference_read(path):
+        run_pipeline(
+            uppercase_vcf(["bcftools", "view", "--no-version"], output, source=path),
+            description="Normalize custom Somalier sites",
+            stderr_dir=work,
+        )
     return output
 
 
 def read_sites(path: str) -> list[Site]:
     compressed = path.lower().endswith((".gz", ".bgz"))
     with (
+        reference_read(path),
         gzip.open(path, "rt", encoding="utf-8")
         if compressed
-        else open(path, encoding="utf-8") as f
+        else open(path, encoding="utf-8") as f,
     ):
         sites = []
         for line in f:

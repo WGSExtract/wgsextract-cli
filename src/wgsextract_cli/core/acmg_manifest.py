@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.online_only import reference_read
 from wgsextract_cli.core.utils import WGSExtractError
 
 MANIFEST = "acmg_data.json"
@@ -16,7 +17,8 @@ SITE_DATA = ("library", "per-run")
 def load_manifest(sa_dir: str | Path) -> dict[str, Any]:
     path = Path(sa_dir, MANIFEST)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with reference_read(path):
+            data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
