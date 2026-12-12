@@ -7,6 +7,7 @@ import sys
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
+from typing import BinaryIO
 
 
 def binary_group_splitter_available() -> bool:
@@ -103,6 +104,8 @@ def split_groups(
     fmt: str,
     format_options: list[str],
     threads: int,
+    *,
+    source_stream: BinaryIO | None = None,
 ) -> None:
     pysam = import_module("pysam")
     groups: list[list[str]] = json.loads(manifest.read_bytes())
@@ -118,7 +121,8 @@ def split_groups(
         if cram
         else {}
     )
-    with pysam.AlignmentFile(sys.stdin.buffer, "rb") as source:
+    stream = sys.stdin.buffer if source_stream is None else source_stream
+    with pysam.AlignmentFile(stream, "rb") as source:
         by_id = [group_by_name[name] for name in source.references]
         unplaced = group_by_name["*"]
 

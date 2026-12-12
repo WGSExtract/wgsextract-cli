@@ -65,7 +65,7 @@ class Served:
 def _serve(
     *args: str,
     cancel_grace_seconds: float | None = None,
-    transport_limits: tuple[int, int] | None = None,
+    transport_limits: tuple[int, float] | None = None,
     stderr: IO[str] | int = subprocess.DEVNULL,
     command: list[str] | None = None,
 ) -> Iterator[Served]:
@@ -165,7 +165,7 @@ def limited_served(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Served]
     with _serve(
         "--allow",
         str(tmp_path_factory.mktemp("mcp-http-limited")),
-        transport_limits=(3, 2),
+        transport_limits=(3, 0.5),
     ) as server:
         yield server
 
@@ -610,7 +610,7 @@ async def _all_cancelled(session: Any, pids: Path) -> None:
             statuses = {j["status"] for j in jobs.structured_content["jobs"]}
             if statuses <= {"cancelled"}:
                 break
-            await anyio.sleep(0.2)
+            await anyio.sleep(0.05)
     with anyio.fail_after(30):
         for pid in pids.iterdir():
             while True:
@@ -620,7 +620,7 @@ async def _all_cancelled(session: Any, pids: Path) -> None:
                         break
                 except psutil.NoSuchProcess:
                     break
-                await anyio.sleep(0.2)
+                await anyio.sleep(0.05)
 
 
 def test_cancelling_an_mcp_http_call_stops_its_job(
@@ -635,7 +635,7 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
                 tasks.start_soon(session.call_tool, "info", {"input": str(bam)})
                 with anyio.fail_after(120):
                     while not any(pids.iterdir()):
-                        await anyio.sleep(0.2)
+                        await anyio.sleep(0.05)
                 tasks.cancel_scope.cancel()
             await _all_cancelled(session, pids)
             jobs = await session.call_tool("list_jobs", {})
@@ -652,7 +652,7 @@ def test_cancelling_an_mcp_http_call_stops_its_job(
             str(work),
             "--allow",
             str(FAKE_DIR),
-            cancel_grace_seconds=1.0,
+            cancel_grace_seconds=0.3,
             stderr=stderr,
         ) as served,
     ):

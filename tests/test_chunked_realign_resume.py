@@ -13,18 +13,20 @@ from pathlib import Path
 
 import pytest
 
+from tests.fakes.in_process_cli import install_spawn_hooks
 from tests.htslib_helpers import needs_tools, run_wgsextract
 from tests.test_chunked_realign import (
     GROUP_SORT,
     MAPPING,
     _chunk_size,
     _dying_tools,
-    _realign,
     _realign_cli,
     _records,
     _view,
 )
 from tests.test_chunked_realign import ont as ont
+from tests.test_chunked_realign import whole_realign as whole_realign
+from tests.tool_version_cache import install_tool_version_cache
 from wgsextract_cli.api import Cancelled, CancelToken
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core.alignment._chunk_groups import binary_group_splitter_available
@@ -35,6 +37,13 @@ from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 
+@pytest.fixture(autouse=True)
+def _fast_chunked_spawns(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_spawn_hooks(
+        monkeypatch, cache_minimap2_index=True, in_process_chunk_groups=True
+    )
+
+
 @pytest.mark.skipif(
     platform.system() == "Windows" or not binary_group_splitter_available(),
     reason="requires a Bash shim and the binary chunk splitter",
@@ -42,8 +51,9 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 @needs_tools("samtools", "minimap2")
 @pytest.mark.parametrize("fmt", ["BAM", "CRAM"], ids=["bam", "older-cram-groups"])
 def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
-    tmp_path, ont, fmt, caplog
+    tmp_path, ont, whole_realign, fmt, caplog, monkeypatch
 ):
+    install_tool_version_cache(monkeypatch)
     out = tmp_path / "out"
     ext = fmt.lower()
     argv = [
@@ -79,11 +89,7 @@ def test_1125_killed_during_sorted_stream_keeps_committed_chunks(
     with caplog.at_level("INFO"):
         run_wgsextract("reads", "realign", *argv)
     assert "Resuming the chunked alignment: 2 of " in caplog.text
-    whole = tmp_path / "whole"
-    _realign(ont["cram"], ont["ref"], whole, "--chunk-size", "0", "--format", fmt)
-    assert _records(str(out / f"x_aligned.{ext}"), ont["ref"]) == _records(
-        str(whole / f"x_aligned.{ext}"), ont["ref"]
-    )
+    assert _records(str(out / f"x_aligned.{ext}"), ont["ref"]) == whole_realign[fmt][0]
     assert not workdir.exists()
 
 
